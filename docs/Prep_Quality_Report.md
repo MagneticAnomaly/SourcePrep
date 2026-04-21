@@ -1,11 +1,11 @@
-# CoDRAG Quality Analysis Report
+# Prep Quality Analysis Report
 
 **Date:** Feb 16, 2026
 **Subject:** Quality Analysis of `TEST` and `TEST2` Pipeline Artifacts
 
 ## Executive Summary
 
-A deep dive into the `.codrag` artifacts for `TEST` and `TEST2` projects revealed three major areas for improvement:
+A deep dive into the `.prep` artifacts for `TEST` and `TEST2` projects revealed three major areas for improvement:
 1.  **Data Noise:** High rates of synthetic augmentation entries (40%+) due to empty files (`__init__.py`) and build artifacts (`out/`, `_next/`).
 2.  **Clustering Data Loss:** Severe drop-off in clustered files (only 15/209 files clustered in `TEST2`) due to LLM synthesis failures on large clusters.
 3.  **Hallucinated Tech Debt:** 100% of enriched nodes reported "Tech Debt," indicating overly sensitive prompts.
