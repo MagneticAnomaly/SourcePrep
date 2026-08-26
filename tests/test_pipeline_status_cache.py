@@ -1,0 +1,149 @@
+"""Regression tests for the /pipeline/status stale-while-refresh cache.
+
+Context (2026-08-26 warp dogfood): the dashboard showed warp's fast_sync as
+`paused` at `catalogue` for 20+ minutes while the journal, the queue
+endpoint and the pipeline log all agreed the run was `running` and had
+already finished two stages.  Both endpoints read the same
+`pipeline_orchestrator._runs` dict, so the divergence was not a state-machine
+bug — `/pipeline/status` was serving a cached payload built at daemon
+startup and never replaced.
+
+Two defects combined:
+
+1. On `asyncio.wait_for(...)` timeout the endpoint returned the stale entry
+   and *discarded* the in-flight build.  `run_in_executor` cannot interrupt
+   a thread that already started, so the build still completed — its result
+   was simply thrown away and never written to the cache.
+2. The `finally` block cleared the in-flight marker on timeout, so the very
+   next poll submitted *another* build.  Under a CPU-bound stage (the
+   augmenter pre-pass held the GIL for ~13 min) no build ever finished
+   inside the 2 s budget, so the 4-thread executor filled with duplicate
+   work and the cache froze permanently.
+
+These tests exercise `_cached_status` directly with an injectable builder.
+"""
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+
+from prep.api.routers.pipeline import (
+    _cached_status,
+    _reset_status_cache_for_tests,
+)
+
+
+@pytest.fixture(autouse=True)
+def _clean_cache():
+    _reset_status_cache_for_tests()
+    yield
+    _reset_status_cache_for_tests()
+
+
+async def test_fresh_cache_is_served_without_rebuilding() -> None:
+    calls = []
+
+    async def build():
+        calls.append(1)
+        return {"n": len(calls)}
+
+    first = await _cached_status("p1", build, timeout=1.0, ttl=60.0)
+    second = await _cached_status("p1", build, timeout=1.0, ttl=60.0)
+
+    assert first == {"n": 1}
+    assert second == {"n": 1}
+    assert len(calls) == 1
+
+
+async def test_timed_out_build_still_populates_the_cache_when_it_finishes() -> None:
+    """The core freeze: a slow build's result must not be thrown away."""
+    calls = []
+
+    async def slow_build():
+        calls.append(1)
+        await asyncio.sleep(0.25)
+        return {"build": len(calls)}
+
+    # Seed the cache so there is something stale to serve.
+    await _cached_status("p1", lambda: _immediate({"build": 0}), timeout=1.0, ttl=60.0)
+
+    # This poll times out and gets the stale payload.
+    served = await _cached_status("p1", slow_build, timeout=0.05, ttl=0.0)
+    assert served == {"build": 0}, "expected the stale entry while the build runs"
+
+    # The build that timed out keeps running; when it lands it must be cached.
+    await asyncio.sleep(0.4)
+
+    later = await _cached_status("p1", slow_build, timeout=0.05, ttl=60.0)
+    assert later == {"build": 1}, (
+        "the timed-out build's result was discarded — the cache can never "
+        "advance while builds exceed the timeout"
+    )
+
+
+async def test_polls_during_an_in_flight_build_do_not_stack_more_builds() -> None:
+    """A slow build must not have a duplicate queued behind it on every poll."""
+    calls = []
+
+    async def slow_build():
+        calls.append(1)
+        await asyncio.sleep(0.3)
+        return {"build": len(calls)}
+
+    await _cached_status("p1", lambda: _immediate({"build": 0}), timeout=1.0, ttl=60.0)
+
+    for _ in range(5):
+        await _cached_status("p1", slow_build, timeout=0.02, ttl=0.0)
+
+    await asyncio.sleep(0.5)
+
+    assert len(calls) == 1, (
+        f"{len(calls)} builds were started for 5 polls — each timed-out poll "
+        "re-submitted work and saturated the status executor"
+    )
+
+
+async def test_first_ever_call_waits_for_the_build_instead_of_returning_nothing() -> None:
+    async def build():
+        await asyncio.sleep(0.01)
+        return {"build": "first"}
+
+    assert await _cached_status("cold", build, timeout=1.0, ttl=60.0) == {"build": "first"}
+
+
+async def test_cold_start_timeout_returns_none_rather_than_raising() -> None:
+    async def never():
+        await asyncio.sleep(5)
+        return {"build": "never"}
+
+    assert await _cached_status("cold", never, timeout=0.02, ttl=60.0) is None
+
+
+async def test_a_failing_build_leaves_the_previous_entry_intact() -> None:
+    await _cached_status("p1", lambda: _immediate({"build": "good"}), timeout=1.0, ttl=60.0)
+
+    async def boom():
+        raise RuntimeError("disk gone")
+
+    served = await _cached_status("p1", boom, timeout=1.0, ttl=0.0)
+
+    assert served == {"build": "good"}
+    # And the failure must not wedge the in-flight marker.
+    later = await _cached_status("p1", lambda: _immediate({"build": "recovered"}),
+                                 timeout=1.0, ttl=0.0)
+    assert later == {"build": "recovered"}
+
+
+async def test_projects_do_not_share_a_cache_slot() -> None:
+    await _cached_status("a", lambda: _immediate({"p": "a"}), timeout=1.0, ttl=60.0)
+    await _cached_status("b", lambda: _immediate({"p": "b"}), timeout=1.0, ttl=60.0)
+
+    assert await _cached_status("a", lambda: _immediate({"p": "?"}),
+                                timeout=1.0, ttl=60.0) == {"p": "a"}
+    assert await _cached_status("b", lambda: _immediate({"p": "?"}),
+                                timeout=1.0, ttl=60.0) == {"p": "b"}
+
+
+async def _immediate(value):
+    return value

@@ -23,6 +23,7 @@ Exposes the 15-stage pipeline orchestrator via HTTP endpoints.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import shutil
 from concurrent.futures import ThreadPoolExecutor
@@ -69,15 +70,104 @@ _STATUS_CACHE_TTL = 3.0  # seconds (idle)
 # converges within a single poll cycle. The 3s idle TTL still protects
 # the daemon when nothing is happening.
 _STATUS_CACHE_TTL_RUNNING = 0.5
-# Per-project "in-flight" flags prevent multiple executor threads from
-# computing _build_status for the same project simultaneously.  Without
-# this, toggling between N projects fires N parallel _build_status calls,
-# each doing its own disk I/O, which saturates the USB drive and wedges
-# the daemon.  With dedup, at most 1 thread per project is doing I/O;
-# other callers get the stale cache (or wait for the single in-flight
-# computation to finish if no cache exists at all).
-_status_inflight: dict[str, bool] = {}
+# Per-project in-flight build task.  At most one build per project runs at
+# a time; concurrent pollers either await that task or take the stale cache.
+#
+# 2026-08-26: this replaces a boolean `_status_inflight` flag that was
+# cleared in a `finally` on timeout.  Because `run_in_executor` cannot
+# interrupt a thread that has already started, a timed-out build kept
+# running AND the cleared flag let the next poll submit another one.  Under
+# a CPU-bound stage (the augmenter pre-pass held the GIL for ~13 minutes)
+# no build finished inside the 2s budget, so the 4-thread executor filled
+# with duplicates and the cache never advanced — the dashboard showed a
+# 20-minute-old snapshot while the run had moved on two stages.  Holding
+# the task (rather than a flag) makes the dedup hold across timeouts, and
+# caching from the task itself means a slow build's result still lands.
+_status_tasks: dict[str, "asyncio.Future"] = {}
 _STATUS_STALE_TTL = 30.0  # serve stale cache for up to 30s if a refresh is in-flight
+
+
+async def _run_and_cache(project_id: str, builder: Any) -> Any:
+    """Await one status build and publish it to the cache.
+
+    Never raises: the task may outlive the poll that started it (that is the
+    whole point), and an unretrieved exception on an orphaned task would
+    surface as an asyncio warning.  Failures return None and leave whatever
+    is already cached untouched.
+    """
+    try:
+        result = await builder()
+    except Exception:
+        logger.debug("pipeline status build failed for %s", project_id, exc_info=True)
+        with _status_cache_lock:
+            _status_tasks.pop(project_id, None)
+        return None
+    # Publish before releasing the slot so a poll arriving in between takes
+    # the fresh entry instead of starting a duplicate build.
+    with _status_cache_lock:
+        _status_cache[project_id] = (_time.time(), result)
+        _status_tasks.pop(project_id, None)
+    return result
+
+
+async def _cached_status(
+    project_id: str,
+    builder: Any,
+    timeout: float = 2.0,
+    ttl: float | None = None,
+) -> Any:
+    """Stale-while-refresh wrapper around a status builder.
+
+    `builder` is a zero-arg callable returning an awaitable, so the caller
+    decides where the work runs (the endpoint hands it to the status
+    executor; tests pass a coroutine function).
+
+    Returns the cached payload when it is younger than `ttl`, otherwise
+    starts — or joins — the single in-flight build for this project and
+    waits up to `timeout` for it.  On timeout the stale entry is returned
+    while the build continues in the background; whenever it lands it is
+    cached, so the next poll sees fresh data.  Returns None only when
+    there is nothing cached and the build did not finish in time.
+    """
+    if ttl is None:
+        ttl = _STATUS_CACHE_TTL
+
+    with _status_cache_lock:
+        cached = _status_cache.get(project_id)
+        if cached is not None and (_time.time() - cached[0]) < ttl:
+            return cached[1]
+        task = _status_tasks.get(project_id)
+        if task is None or task.done():
+            task = asyncio.ensure_future(_run_and_cache(project_id, builder))
+            _status_tasks[project_id] = task
+
+    try:
+        result = await asyncio.wait_for(asyncio.shield(task), timeout=timeout)
+    except (asyncio.TimeoutError, TimeoutError):
+        result = None
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        logger.debug("pipeline status wait failed for %s", project_id, exc_info=True)
+        result = None
+
+    if result is not None:
+        return result
+
+    with _status_cache_lock:
+        stale = _status_cache.get(project_id)
+    return stale[1] if stale is not None else None
+
+
+def _reset_status_cache_for_tests() -> None:
+    """Drop cached payloads and cancel in-flight builds. Test helper only."""
+    with _status_cache_lock:
+        _status_cache.clear()
+        tasks = list(_status_tasks.values())
+        _status_tasks.clear()
+    for t in tasks:
+        if not t.done():
+            t.cancel()
 
 
 # ── Request models ───────────────────────────────────────────────
@@ -965,86 +1055,51 @@ async def pipeline_status(project_id: str) -> dict[str, Any]:
 
     # F-57: stale-while-refresh cache with per-project dedup.
     #
-    # _build_status reads multiple files from the USB drive. When the
-    # dashboard toggles between N projects while swarm workers are doing
-    # heavy I/O, all 4 _status_executor threads block on disk reads and
-    # the daemon appears hung.
+    # _build_status reads multiple files from disk. When the dashboard
+    # toggles between N projects while swarm workers are doing heavy I/O,
+    # all 4 _status_executor threads block on disk reads and the daemon
+    # appears hung.  `_cached_status` owns the policy:
+    #   1. Cache younger than the TTL is returned instantly.
+    #   2. Otherwise start — or join — the single in-flight build.
+    #   3. F-70: wait at most 2s, then serve stale.  The build is NOT
+    #      abandoned; whenever it lands it publishes to the cache, so the
+    #      next poll gets fresh data even when every build overruns 2s.
     #
-    # Strategy:
-    #   1. If cache is fresh (< TTL), return it instantly (no executor)
-    #   2. If cache is stale but a refresh is already in-flight for this
-    #      project, return the stale cache instead of queuing another I/O
-    #   3. Only ONE thread per project enters _build_status at a time
-    now = _time.time()
+    # Phase 118 G1: if the last result showed any group running, use the
+    # shorter running-TTL so the dashboard converges within one poll cycle.
     with _status_cache_lock:
         cached = _status_cache.get(project_id)
-        if cached:
-            ts, result = cached
-            age = now - ts
-            # Phase 118 G1: if the previous result shows any group running,
-            # use the shorter running-TTL so the dashboard sees fresh data
-            # within one poll cycle.
-            try:
-                running = bool(
-                    isinstance(result, dict)
-                    and isinstance(result.get("data"), dict)
-                    and result["data"].get("any_running")
-                )
-            except Exception:
-                running = False
-            effective_ttl = _STATUS_CACHE_TTL_RUNNING if running else _STATUS_CACHE_TTL
-            if age < effective_ttl:
-                return result  # fresh enough
-            # Stale cache available + refresh already in-flight for this
-            # project: return whatever we have instead of queuing another
-            # I/O thread.  No age limit — ANY stale data is better than
-            # hanging for 30s while the USB drive is saturated by swarm
-            # workers.  The dashboard polls every few seconds so a fresh
-            # result will arrive as soon as the single in-flight refresh
-            # completes.
-            if _status_inflight.get(project_id):
-                return result  # serve stale — refresh is already running
+    running = False
+    if cached is not None:
+        payload = cached[1]
+        running = bool(
+            isinstance(payload, dict)
+            and isinstance(payload.get("data"), dict)
+            and payload["data"].get("any_running")
+        )
+    effective_ttl = _STATUS_CACHE_TTL_RUNNING if running else _STATUS_CACHE_TTL
 
-    # Mark this project as in-flight so other callers get the stale cache
-    with _status_cache_lock:
-        _status_inflight[project_id] = True
-
-    try:
-        loop = asyncio.get_running_loop()
-        # Timeout: if _build_status blocks on USB I/O for >10s, give up
-        # and return whatever stale cache we have.  The next poll cycle
-        # will retry.  This prevents a single slow disk read from wedging
-        # the entire status endpoint.
-        try:
-            # F-70: Reduced from 10s to 2s. During active cloud model calls,
-            # the executor threads are blocked and the 10s timeout caused the
-            # dashboard to appear frozen for long periods. With 2s, stale cache
-            # is returned quickly and SSE events provide real-time updates.
-            result = await asyncio.wait_for(
-                loop.run_in_executor(_status_executor, _build_status),
-                timeout=2.0,
-            )
-        except TimeoutError:
-            with _status_cache_lock:
-                stale = _status_cache.get(project_id)
-                if stale:
-                    return stale[1]
-            # No cache at all — return a minimal stub so the dashboard
-            # doesn't crash. The next poll will retry.
-            return ok({
-                "fast_sync": None,
-                "deep_enrichment": None,
-                "finalize": None,
-                "stages": {},
-                "any_running": True,  # assume running if we can't tell
-                "crashed_runs": [],
-            })
-        with _status_cache_lock:
-            _status_cache[project_id] = (_time.time(), result)
+    loop = asyncio.get_running_loop()
+    result = await _cached_status(
+        project_id,
+        lambda: loop.run_in_executor(_status_executor, _build_status),
+        timeout=2.0,
+        ttl=effective_ttl,
+    )
+    if result is not None:
         return result
-    finally:
-        with _status_cache_lock:
-            _status_inflight.pop(project_id, None)
+
+    # Nothing cached and the first build did not finish in time — return a
+    # minimal stub so the dashboard doesn't crash. The build is still
+    # running and the next poll will pick up its result.
+    return ok({
+        "fast_sync": None,
+        "deep_enrichment": None,
+        "finalize": None,
+        "stages": {},
+        "any_running": True,  # assume running if we can't tell
+        "crashed_runs": [],
+    })
 
 
 @router.post("/projects/{project_id}/pipeline/cancel")
