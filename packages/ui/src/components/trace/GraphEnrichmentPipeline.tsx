@@ -15,6 +15,7 @@ import { isPipelineRebuilding, computeOverallRebuildPercent, rebuildScope, type 
 import { RebuildingRow } from './RebuildingRow';
 import { ProvenanceChip } from './ProvenanceChip';
 import { i3SafeStageState, shouldApplyFreezeGreen } from './freezeGreen';
+import { rebuildSnapshotDecision } from './rebuildSnapshot';
 import { HealthBadge } from '../pipeline/HealthBadge';
 import type { AugmentationStatus, DeepAnalysisRunStatus, EpistemicStatus, ModuleStatus, DeepeningStatus, KnowledgeEmbeddingStatus, InferredEdgesStatus, AtlasStatus, StageProvenance, RulesStatus, ConceptsStatus, AuditPipelineStatus, AntibodiesStatus, BarrierStatus, PipelineHealth, RebuildScope, StageRebuildProvenance } from '../../types';
 import type { ApiClient } from '../../api/client';
@@ -1150,27 +1151,37 @@ export function GraphEnrichmentPipeline({
   const wasRebuildingRef = useRef<boolean>(false);
 
   const prevProjectIdRef = useRef(projectId);
-  if (prevProjectIdRef.current !== projectId) {
+  const projectChangedThisRender = prevProjectIdRef.current !== projectId;
+  if (projectChangedThisRender) {
     wasCompleteRef.current = {};
     lastGoodStatsRef.current = {};
-    rebuildSnapshotRef.current = {};
-    wasRebuildingRef.current = false;
     prevProjectIdRef.current = projectId;
   }
 
-  // Capture snapshot at the moment a rebuild begins.
-  if (isRebuilding && !wasRebuildingRef.current) {
+  // Capture / clear the rebuild snapshot. The gate lives in
+  // ./rebuildSnapshot so the cross-project contract is unit-tested.
+  //
+  // The important case is `projectChangedThisRender`: the dashboard resets
+  // enrichment state from a useEffect, so on the render where projectId
+  // changes the status props below still describe the OUTGOING project.
+  // Capturing there pinned another project's numbers into the ref for the
+  // rest of the rebuild — warp's panel rendering SourcePrep's catalogue,
+  // knowledge and deep-enrichment counts (2026-08-26 dogfood).
+  const snapshotDecision = rebuildSnapshotDecision({
+    isRebuilding,
+    wasRebuilding: wasRebuildingRef.current,
+    projectChangedThisRender,
+  });
+  if (snapshotDecision.capture) {
     rebuildSnapshotRef.current = {
       rulesStatus, conceptsStatus, auditPipelineStatus, antibodiesStatus,
       atlas, modules, deepening, knowledge, deepKnowledge,
       epistemic, augmentation, inferredEdges,
     };
-  }
-  // Clear snapshot once the rebuild ends so future runs read live values.
-  if (!isRebuilding && wasRebuildingRef.current) {
+  } else if (snapshotDecision.clear) {
     rebuildSnapshotRef.current = {};
   }
-  wasRebuildingRef.current = isRebuilding;
+  wasRebuildingRef.current = snapshotDecision.nextWasRebuilding;
 
   // Helper: pick the live value if it has data, otherwise fall back to
   // the rebuild snapshot. We only fall back for "obviously wiped"

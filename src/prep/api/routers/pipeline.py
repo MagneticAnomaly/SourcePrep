@@ -83,7 +83,7 @@ _STATUS_CACHE_TTL_RUNNING = 0.5
 # 20-minute-old snapshot while the run had moved on two stages.  Holding
 # the task (rather than a flag) makes the dedup hold across timeouts, and
 # caching from the task itself means a slow build's result still lands.
-_status_tasks: dict[str, "asyncio.Future"] = {}
+_status_tasks: dict[str, asyncio.Future] = {}
 _STATUS_STALE_TTL = 30.0  # serve stale cache for up to 30s if a refresh is in-flight
 
 
@@ -143,7 +143,7 @@ async def _cached_status(
 
     try:
         result = await asyncio.wait_for(asyncio.shield(task), timeout=timeout)
-    except (asyncio.TimeoutError, TimeoutError):
+    except TimeoutError:  # asyncio.TimeoutError is an alias since 3.11
         result = None
     except asyncio.CancelledError:
         raise
