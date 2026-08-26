@@ -372,6 +372,15 @@ class TraceAugmenter(HoldAwareMixin, Worker):
         self.augmented_path = self.index_dir / "trace_augmented.jsonl"
         self.augment_manifest_path = self.index_dir / "trace_augment_manifest.json"
 
+        # (edges, nodes, file_path→file_node_id, node_id→imports) — see
+        # `_import_index`. Rebuilt whenever a different graph is passed in.
+        self._import_index_cache: Optional[Tuple[
+            List[Dict[str, Any]],
+            Dict[str, Dict[str, Any]],
+            Dict[str, str],
+            Dict[str, List[str]],
+        ]] = None
+
         from prep.services.settings_store import settings
         self.is_exploratory = settings.get("exploratory_testing_mode", False)
 
@@ -683,22 +692,60 @@ class TraceAugmenter(HoldAwareMixin, Worker):
             output.extend(chunk)
         return "\n".join(output)
 
-    def _get_file_imports(self, file_path: str, edges: List[Dict[str, Any]], nodes: Dict[str, Dict[str, Any]]) -> str:
-        """Get import statements for a file from trace edges."""
-        file_node_id = None
+    def _import_index(
+        self,
+        edges: List[Dict[str, Any]],
+        nodes: Dict[str, Dict[str, Any]],
+    ) -> Tuple[Dict[str, str], Dict[str, List[str]]]:
+        """Build (file_path → file node id, node id → import names) once per graph.
+
+        Cached against the *identity* of the exact `edges` / `nodes` objects
+        it was built from.  Holding those references is what makes the `is`
+        comparison sound — a freed object's ``id()`` can be reused, a live
+        one's cannot.  A caller that passes a different graph gets a rebuild.
+
+        `run()` drops the cache before it loads a fresh graph, so the
+        retained references never outlive the augmentation pass.
+        """
+        cached = self._import_index_cache
+        if cached is not None and cached[0] is edges and cached[1] is nodes:
+            return cached[2], cached[3]
+
+        # First file node wins for a given path — matches the `break` in the
+        # original linear scan, which stopped at the first match in dict order.
+        file_node_ids: Dict[str, str] = {}
         for nid, n in nodes.items():
-            if n.get("file_path") == file_path and n.get("kind") == "file":
-                file_node_id = nid
-                break
+            if n.get("kind") != "file":
+                continue
+            fp = n.get("file_path")
+            if fp and fp not in file_node_ids:
+                file_node_ids[fp] = nid
+
+        imports_by_source: Dict[str, List[str]] = {}
+        for e in edges:
+            if e.get("kind") != "imports":
+                continue
+            imp = (e.get("metadata") or {}).get("import", "")
+            if imp:
+                imports_by_source.setdefault(e.get("source"), []).append(imp)
+
+        self._import_index_cache = (edges, nodes, file_node_ids, imports_by_source)
+        return file_node_ids, imports_by_source
+
+    def _get_file_imports(self, file_path: str, edges: List[Dict[str, Any]], nodes: Dict[str, Dict[str, Any]]) -> str:
+        """Get import statements for a file from trace edges.
+
+        Reads a prebuilt index rather than rescanning `nodes` and `edges`.
+        This is called once per symbol by the batched pre-filter, so the
+        original per-call double scan was O(symbols × (nodes + edges)) —
+        ~13 minutes of pure CPU on an 83k-node/119k-edge repo before the
+        first LLM request went out.
+        """
+        file_node_ids, imports_by_source = self._import_index(edges, nodes)
+        file_node_id = file_node_ids.get(file_path)
         if not file_node_id:
             return ""
-        imports = []
-        for e in edges:
-            if e.get("source") == file_node_id and e.get("kind") == "imports":
-                imp = e.get("metadata", {}).get("import", "")
-                if imp:
-                    imports.append(imp)
-        return ", ".join(imports[:20])
+        return ", ".join(imports_by_source.get(file_node_id, [])[:20])
 
     # ── Synthetic fallback entries ─────────────────────────────────
     #
@@ -2164,6 +2211,10 @@ class TraceAugmenter(HoldAwareMixin, Worker):
         """
         start = time.monotonic()
         result = AugmentResult()
+
+        # Drop any index held from a previous pass before the new graph is
+        # loaded, so we never retain two copies of a large trace.
+        self._import_index_cache = None
 
         nodes = self.load_trace_nodes()
         edges = self.load_trace_edges()
