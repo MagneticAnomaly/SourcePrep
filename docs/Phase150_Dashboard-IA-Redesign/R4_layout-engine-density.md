@@ -3,15 +3,23 @@
 **Needs:** repo access + web (library evaluation).
 **Output:** `R4_FINDINGS_layout-options.md` in this directory.
 **Runs in parallel with:** R1–R3, R5, R6.
-**Read first:** [`00_EVIDENCE_baseline.md`](00_EVIDENCE_baseline.md),
-especially §2 (layout measurements) and §2.4 (engine mechanics).
+**Read first:** [`00_EVIDENCE_baseline.md`](00_EVIDENCE_baseline.md)
+§2 and §2.4, then
+[`00b_EVIDENCE_hand-tuned-layout.md`](00b_EVIDENCE_hand-tuned-layout.md)
+§3.4 and §3.5 — both are load-bearing for this brief.
+
+> **Decided 2026-09-04 — do not re-open.** Free-form drag-and-drop
+> arrangement and per-user layout persistence are **removed**. Compact is
+> **a small window shape for the desktop app** carrying a reduced
+> information set. See the README decision log.
 
 ---
 
 ## 1. Research question
 
-**What should render the dashboard's layout, and how should Standard and
-Compact share one component tree without forking it?**
+**Given that free-form arrangement is gone, what should render the
+dashboard's layout, and how should Standard and Compact share one
+component tree without forking it?**
 
 Plus: is a *density* axis warranted in addition to the
 Standard/Compact information axis, and if so, how is it expressed?
@@ -31,12 +39,17 @@ and its configuration, not of any panel:
   `DashboardGrid.tsx:32` `useState(1200)` plus `overflow-x-hidden`
   (evidence §2.3).
 
-Whether we fix these in place or replace the engine is a real fork, and
-it interacts with the arrangeable-canvas product question (see README
-open questions). If free-form arrangement goes away, most of
-`react-grid-layout`, all of `useLayoutPersistence`'s conflict
-resolution, and the `x`/`y`/`w`/`h` fields in `DashboardLayout` go with
-it.
+That fork is now closed: **arrangement is removed.** Most of
+`react-grid-layout`, all of `useLayoutPersistence`, and the
+`x`/`y`/`w`/`h` fields of `DashboardLayout` are therefore candidates for
+deletion, and this brief should say precisely how much comes out.
+
+The decisive evidence is in `00b` §3.4: the layout was hand-tuned by the
+author over months, and **every one of these three defects survived the
+tuning.** The 59% fill and the 288px hole were measured on the
+hand-optimized layout, not the shipped default. Free positioning was
+tested by the most motivated possible user and did not fix what it
+was supposed to fix.
 
 ## 3. What is already known
 
@@ -46,19 +59,26 @@ Do not re-derive; all in the evidence pack:
   persistence (40 samples / 40s), the three root causes above.
 - `DEFAULT_LAYOUT` is `version: 21` — the schema has been migrated 21
   times, which is itself a signal about the cost of this model.
-- `useLayoutPersistence` reconciles localStorage against the backend
-  using a `savedAt` timestamp.
+- Layout persists to `localStorage` **and** `ui_config.json`'s
+  `module_layout`, reconciled by `savedAt`.
+- **`AutoHeightPanel` exists** in `packages/ui/src/components/layout/`.
+  `00b` §3.5 shows Knowledge Status needed a manual +37% height —
+  find out why auto-height did not cover it. Content-derived height is
+  the natural replacement for a drag handle.
 - The frontend is 77,107 lines; `packages/ui` is consumed by the
   dashboard, the VS Code extension, and Storybook.
 
 ## 4. Lines of inquiry
 
-### 4.1 Fix-in-place vs replace
+### 4.1 What replaces the grid
 
-Cost out both, honestly.
+Arrangement is gone, so the question is no longer "fix or replace" —
+it is "what is the right renderer for a fixed, responsive, two-variant
+layout", plus "what are the minimal fixes worth shipping *before* that
+lands".
 
-**Fix in place.** For each of the three root causes, what is the minimal
-change and what does it risk?
+**Interim fixes.** These are shippable on the current engine, ahead of
+any redesign. Specify each and flag it as independently shippable.
 - The `useState(1200)` default: measure-before-paint (`useLayoutEffect`
   + a synchronous read), or an SSR-safe default, or `overflow-x: auto`
   as a backstop. Which is correct, and does the backstop mask the bug?
@@ -68,11 +88,22 @@ change and what does it risk?
   to compact across groups, or is the grouping load-bearing for
   something (column stability during drag)? Find out *why* it groups.
 
-**Replace.** Candidates to evaluate — CSS Grid with container queries;
-CSS Grid with a fixed named-area template per breakpoint;
-`dnd-kit` for reorder-only (no free positioning); Muuri; a bespoke
-flex/grid layout with no drag at all. For each: bundle cost,
-accessibility, SSR/test friendliness, and what it can't do.
+**The replacement.** With no free positioning, the field narrows
+sharply. Evaluate: CSS Grid with named-area templates per breakpoint;
+CSS Grid + container queries; flexbox column bands; a bespoke
+composition with no layout library at all. For each: bundle cost,
+accessibility, SSR/test friendliness, how it expresses the
+Standard/Compact difference, and what it can't do.
+
+Say explicitly how much code deletion each option enables. Removing
+`react-grid-layout`, `react-resizable`, `useLayoutPersistence`,
+`toGridLayout`/`fromGridLayout`/`reflowLayout`/`adjustLayoutForColChange`
+and the `PanelPicker` is a large simplification and should be quantified
+in lines and dependencies, not hand-waved.
+
+**Do not propose reorder-only drag** (`dnd-kit`, Muuri) as a
+consolation prize. The decision was to remove arrangement, not to
+downgrade it.
 
 ### 4.2 Standard and Compact sharing one tree
 
@@ -102,9 +133,16 @@ Also address: does Compact even use the panel system, or is it a purpose-
 built component? Reusing the grid for a fixed six-item monitor view may
 be over-engineering.
 
+Constrain your answer with two facts: Compact is a **small desktop-app
+window**, and Eric has flagged a **VS Code panel (~320px)** as an
+interesting adjacent surface. An approach that makes the ~320px case
+merely difficult is acceptable; one that makes it impossible is not.
+
 ### 4.3 The density axis
 
-Compact ≠ dense. We may still want a density control on Standard.
+Compact ≠ dense — Compact is a **small window shape with less
+information**. A density control on Standard is a separate question and
+may still be warranted.
 
 - Survey how design systems express density: a token scale (spacing,
   row height, type ramp, control size), a root class, a CSS custom
@@ -128,13 +166,19 @@ Compact ≠ dense. We may still want a density control on Standard.
 - Define the minimum supported content width and what happens below it.
 - Evidence §8 flags that nothing below 1280px was tested at all.
 
-### 4.5 Persistence
+### 4.5 Persistence — what is left after the deletion
 
-If arrangement survives in any form, what persists, and where?
-Currently: panel visibility, collapsed state, x/y/w/h, per user, in
-localStorage *and* the backend, reconciled by timestamp. Enumerate what
-a fixed-layout world would still need (probably: collapsed state and
-which optional panels are on) and what disappears.
+Today the layout persists to **both** `localStorage`
+(`prep_dashboard_layout`, via `useLayoutPersistence`) **and** the
+backend (`ui_config.json` → `module_layout`, synced from `App.tsx:844`),
+reconciled by a `savedAt` timestamp.
+
+All of it is slated for removal. Enumerate what genuinely still needs to
+persist in a fixed-layout world — candidates are the Standard/Compact
+choice, theme, and possibly collapsed state of optional sections — and
+specify where each should live. Argue for the smallest set. Note that
+`ui_config.json` also holds `ui_preferences` and `pipeline_ui`; check
+for overlap before adding anything new.
 
 ### 4.6 Migration
 
@@ -166,8 +210,9 @@ collapse to a single answer — `D1` and Eric choose.
 
 ## 6. Out of scope
 
-- Deciding whether free-form arrangement survives. That is a product
-  call. Cost out **both** worlds.
+- Re-opening the arrangement or persistence decisions. They are made.
+  If you find evidence that strongly contradicts them, record it as a
+  note for Eric — do not design around it.
 - Actual implementation. No code changes; prototypes in a scratch
   directory are fine if they inform the evaluation.
 - Panel-level visual design.

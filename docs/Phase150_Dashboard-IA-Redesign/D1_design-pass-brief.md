@@ -5,9 +5,15 @@ the evidence pack. Repo access. **Do not start until R1–R6 are done.**
 **Output:** `D1_DESIGN_standard-and-compact.md` in this directory, plus
 visual assets under `assets/`.
 **Read first:** [`README.md`](README.md) — especially the decision log
-and the open questions for Eric — then
-[`00_EVIDENCE_baseline.md`](00_EVIDENCE_baseline.md), then all six
-findings docs.
+and what remains open — then
+[`00_EVIDENCE_baseline.md`](00_EVIDENCE_baseline.md) and
+[`00b_EVIDENCE_hand-tuned-layout.md`](00b_EVIDENCE_hand-tuned-layout.md),
+then all six findings docs.
+
+> **Decided 2026-09-04 — do not re-open.** Free-form drag-and-drop
+> arrangement and per-user layout persistence are **removed**. Compact is
+> **a small window shape for the desktop app** carrying a reduced
+> information set. See the README decision log.
 
 ---
 
@@ -38,6 +44,13 @@ The full dashboard. Answers "what does SourcePrep know about my code,
 and is any of it wrong?" Used deliberately, at a desk, on a large
 display.
 
+**Baseline to beat.** `00b` documents the best layout a expert user
+could hand-build. Its structure — a four-panel monitoring band, two
+starved knowledge panels below the fold, four collapsed utility stubs
+between them — is the bar. **Every option must seat that content better
+than `00b` does, and must say how.** An option that cannot beat a
+hand-tuned layout from 2026-08-01 is not worth building.
+
 Must account for, at minimum:
 - The surviving panel set from **R2**'s disposition table (a count, not
   "some panels").
@@ -51,20 +64,39 @@ Must account for, at minimum:
 - The competitive patterns from **R1** — cite them where they informed a
   choice, and note where you deliberately diverged.
 
-### 3.2 Compact — the monitor surface
+### 3.2 Compact — the small-window monitor surface
 
-A deliberately reduced information set. The working definition is "is it
-fresh, is it running, is anything broken" — **but R3 was asked to test
-that definition.** If R3 amended or rejected it, design to R3's answer
-and note the change prominently.
+**A small window shape for the desktop app**, carrying a deliberately
+reduced information set. Not a breakpoint of Standard; a shape someone
+deliberately puts the app into and leaves running beside their editor.
+
+The working definition is "is it fresh, is it running, is anything
+broken" — **but R3 was asked to test that.** If R3 amended or rejected
+it, design to R3's answer and note the change prominently.
 
 Constraints:
-- **One screen. No scrolling.** This is the defining constraint; if it
-  cannot be met, say so and explain what forced it.
-- It must be legible at a glance, in both themes, without relying on
-  colour alone.
-- It should survive being ported to ~320px (a VS Code webview) without a
-  redesign, even though we are not building that now.
+- **One screen. No scrolling.** Defining constraint; if it cannot be
+  met, say so and explain what forced it.
+- Specify the **actual window dimensions** you are designing for, and
+  justify them. R3 was asked for a ranked item list that fits a small
+  window; use it.
+- Legible at a glance, correct in both themes, never colour-alone.
+- Consider whether the cross-project pipeline queue belongs here — R6
+  was asked to argue it both ways. "What is the daemon doing right now,
+  across all my projects" may be Compact's best reason to exist.
+
+### 3.3 The VS Code panel — probe, do not design
+
+Eric flagged a VS Code panel (~320px) as **interesting, not decided.**
+Your job is to report, in no more than a page:
+
+- Does Compact's information design survive at ~320px, or does it need a
+  third design?
+- What would it cost — does `packages/ui` already support it (the VS
+  Code extension consumes that package today), and what breaks?
+- Is it the same product in a smaller box, or a different product?
+
+Do not produce a VS Code design. Produce the answer to "should we?".
 
 ## 4. Required content
 
@@ -82,9 +114,16 @@ For each of the 2–3 options:
 | What it forecloses | The option you can no longer take later. |
 | Open risk | The thing most likely to be wrong. |
 
-At least one option should represent **each side of the arrangeable-
-canvas fork** in the README's open questions. If R1's evidence strongly
-favours one side, still design the other — Eric decides.
+**What the options must differ on.** Arrangement and persistence are
+decided, so options must not differ on those. They should differ on
+**information architecture** — the genuinely open question. For example:
+one route with dense bands vs. explicit Monitor/Explore/Configure
+routes vs. a progressive single surface that reveals depth on demand.
+Pick the axes that R2 and R3's findings actually put in tension.
+
+Each option must state where it lands on: how many surfaces exist, how
+navigation between them works, whether search is prominent (see R3's
+verdict), and where the four `00b` Band B utilities go.
 
 ### 4.2 Compact design
 
@@ -101,6 +140,11 @@ One design, presented in full:
 
 Resolve these once, applying to all options:
 
+- **What replaces arrangement for power users.** R1 was asked for the
+  substitution list — saved views, pinning, filters, per-route defaults.
+  Removing a capability without a substitute is a regression; name the
+  substitute or argue explicitly that none is needed.
+
 - **Naming.** A concrete rename table for the surviving panels. The four
   `Knowledge *` and three graph panels must be resolved. Name things
   after the question they answer.
@@ -115,7 +159,11 @@ Resolve these once, applying to all options:
 
 ### 4.4 Migration and sequencing
 
-- What happens to a user's persisted `version: 21` layout.
+- What happens to a user's persisted `version: 21` layout, given
+  persistence is being removed. Note the one layout worth preserving is
+  already archived at `assets/eric-saved-layout-2026-08-01.json`; the
+  question is whether any *user's* arrangement is honoured, migrated to
+  the nearest new surface, or discarded with notice.
 - A staged path from today to the design: what ships first, what can
   ship independently, what must land together. R4 was asked to flag the
   three root-cause fixes as independently shippable — sequence them

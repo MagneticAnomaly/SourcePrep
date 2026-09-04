@@ -4,7 +4,13 @@
 `trace`, `src/prep/api/routers`) + web (library evaluation).
 **Output:** `R5_FINDINGS_dataviz-plan.md` in this directory.
 **Runs in parallel with:** R1–R4, R6.
-**Read first:** [`00_EVIDENCE_baseline.md`](00_EVIDENCE_baseline.md) §4.
+**Read first:** [`00_EVIDENCE_baseline.md`](00_EVIDENCE_baseline.md) §4
+and [`00b_EVIDENCE_hand-tuned-layout.md`](00b_EVIDENCE_hand-tuned-layout.md) §3.2.
+
+> **Decided 2026-09-04 — do not re-open.** Free-form drag-and-drop
+> arrangement and per-user layout persistence are **removed**. Compact is
+> **a small window shape for the desktop app** carrying a reduced
+> information set. See the README decision log.
 
 ---
 
@@ -133,12 +139,20 @@ cover to say no.
 
 ### 4.5 Micro-visualization for Compact
 
-Compact is a monitor surface with a reduced information set. It likely
-needs *micro*-viz: sparklines, a single progress bar, a status dot row,
-a stage tracker strip. Propose a small vocabulary — no more than four
-or five marks — that Compact composes from. Constraint: it must be
-legible at a glance, in both themes, and it must not rely on colour
-alone.
+Compact is **a small desktop-app window** with a reduced information
+set. It needs *micro*-viz: sparklines, a single progress bar, a status
+dot row, a stage-tracker strip. Propose a small vocabulary — no more
+than four or five marks — that Compact composes from.
+
+Constraints: legible at a glance, correct in both themes, never
+colour-alone, and each mark must still read at **~320px wide** (Eric has
+flagged a VS Code panel as an interesting adjacent surface). A mark that
+needs 600px is not in the vocabulary.
+
+Note also `00b` §3.2: Codebase Atlas and Concepts — the richest
+candidates for real visualization — currently sit starved at 16 rows,
+below the fold, at the bottom of a 2.3-screen scroll. The redesign
+frees that space. Say what you would do with it.
 
 ### 4.6 Accessibility and theming
 

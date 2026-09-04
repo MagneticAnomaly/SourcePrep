@@ -1,0 +1,195 @@
+{
+  "panels": [
+    {
+      "collapsed": false,
+      "height": 26,
+      "id": "graph-structure",
+      "visible": true,
+      "w": 4,
+      "x": 0,
+      "y": 0
+    },
+    {
+      "collapsed": false,
+      "height": 32,
+      "id": "trace-pipeline",
+      "visible": true,
+      "w": 4,
+      "x": 4,
+      "y": 0
+    },
+    {
+      "collapsed": false,
+      "height": 22,
+      "id": "file-tree",
+      "visible": true,
+      "w": 4,
+      "x": 8,
+      "y": 0
+    },
+    {
+      "collapsed": false,
+      "height": 11,
+      "id": "status",
+      "visible": true,
+      "w": 4,
+      "x": 8,
+      "y": 22
+    },
+    {
+      "collapsed": true,
+      "height": 15,
+      "id": "agent-ops",
+      "visible": true,
+      "w": 4,
+      "x": 0,
+      "y": 26
+    },
+    {
+      "collapsed": true,
+      "height": 15,
+      "id": "audit",
+      "visible": true,
+      "w": 4,
+      "x": 0,
+      "y": 28
+    },
+    {
+      "collapsed": true,
+      "height": 12,
+      "id": "mcp-snippet",
+      "visible": true,
+      "w": 4,
+      "x": 4,
+      "y": 32
+    },
+    {
+      "collapsed": true,
+      "height": 16,
+      "id": "log-console",
+      "visible": true,
+      "w": 8,
+      "x": 4,
+      "y": 34
+    },
+    {
+      "collapsed": false,
+      "height": 16,
+      "id": "concepts",
+      "visible": true,
+      "w": 6,
+      "x": 6,
+      "y": 36
+    },
+    {
+      "collapsed": false,
+      "height": 16,
+      "id": "atlas",
+      "visible": true,
+      "w": 6,
+      "x": 0,
+      "y": 36
+    },
+    {
+      "collapsed": false,
+      "height": 10,
+      "id": "agent-scope",
+      "visible": false,
+      "w": 4,
+      "x": 4,
+      "y": 32
+    },
+    {
+      "collapsed": false,
+      "height": 6,
+      "id": "search",
+      "visible": false,
+      "w": 4,
+      "x": 0,
+      "y": 12
+    },
+    {
+      "collapsed": false,
+      "height": 13,
+      "id": "trace",
+      "visible": false,
+      "w": 4,
+      "x": 8,
+      "y": 10
+    },
+    {
+      "collapsed": false,
+      "height": 12,
+      "id": "deep-analysis",
+      "visible": false,
+      "w": 4,
+      "x": 8,
+      "y": 23
+    },
+    {
+      "collapsed": true,
+      "height": 20,
+      "id": "usage-guide",
+      "visible": false,
+      "w": 4,
+      "x": 4,
+      "y": 0
+    },
+    {
+      "collapsed": true,
+      "height": 7,
+      "id": "context-options",
+      "visible": false,
+      "w": 4,
+      "x": 4,
+      "y": 2
+    },
+    {
+      "collapsed": true,
+      "height": 9,
+      "id": "results",
+      "visible": false,
+      "w": 4,
+      "x": 4,
+      "y": 14
+    },
+    {
+      "collapsed": true,
+      "height": 10,
+      "id": "context-output",
+      "visible": false,
+      "w": 4,
+      "x": 4,
+      "y": 16
+    },
+    {
+      "collapsed": false,
+      "height": 6,
+      "id": "llm-status",
+      "visible": false,
+      "w": 4,
+      "x": 0,
+      "y": 26
+    },
+    {
+      "collapsed": false,
+      "height": 4,
+      "id": "watch",
+      "visible": false,
+      "w": 4,
+      "x": 0,
+      "y": 0
+    },
+    {
+      "collapsed": false,
+      "height": 8,
+      "id": "token-budget",
+      "visible": false,
+      "w": 12,
+      "x": 0,
+      "y": 46
+    }
+  ],
+  "savedAt": 1785587611678,
+  "version": 21
+}

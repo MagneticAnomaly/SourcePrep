@@ -108,6 +108,7 @@ consumes all six plus the evidence pack.
 | # | Brief | Needs | Output |
 |---|---|---|---|
 | — | [`00_EVIDENCE_baseline.md`](00_EVIDENCE_baseline.md) | — | Shared facts. **Every agent reads this first.** |
+| — | [`00b_EVIDENCE_hand-tuned-layout.md`](00b_EVIDENCE_hand-tuned-layout.md) | — | Eric's hand-optimized layout, analysed. Primary design evidence. |
 | R1 | [Competitive teardowns](R1_competitive-teardowns.md) | Web | `R1_FINDINGS_competitive-patterns.md` |
 | R2 | [Panel census & internal audit](R2_panel-census-internal.md) | Repo | `R2_FINDINGS_panel-disposition.md` |
 | R3 | [Task model / JTBD](R3_task-model-jtbd.md) | Repo + product judgment | `R3_FINDINGS_task-model.md` |
@@ -145,19 +146,29 @@ Decisions made so far, and by whom. Append; do not rewrite.
 | 2026-09-04 | Compact = **reduced information set**, not a density toggle | Compact answers "is it fresh, is it running, is anything broken" — a *monitor* view. Standard is the *explore* view. Density is a separate, orthogonal axis (see R4). |
 | 2026-09-04 | Seven briefs + shared evidence pack | Six parallel research paths avoid re-deriving the same baseline; `D1` synthesises. |
 | 2026-09-04 | `D1` must return 2–3 **competing** layout options | The cohesive plan is chosen *after* research, by Eric. A single recommendation dressed as options forecloses that. |
+| 2026-09-04 | **Free-form drag-and-drop arrangement is removed.** | Eric's call. Corroborated by [`00b_EVIDENCE_hand-tuned-layout.md`](00b_EVIDENCE_hand-tuned-layout.md) §3.4: the most motivated possible user hand-tuned the layout and the engine's defects (59% fill, the 288px hole, the 392px cap) survived unchanged. Arrangement was tested in the field and did not deliver. |
+| 2026-09-04 | **Per-user layout persistence is removed.** | Eric's call — it existed to make the shipped default usable, which is a defect the redesign fixes at the source. Deletes `useLayoutPersistence`'s localStorage/`module_layout` reconciliation and the `x`/`y`/`w`/`h` fields. The one artifact worth keeping was rescued to `assets/eric-saved-layout-2026-08-01.json`. |
+| 2026-09-04 | **Compact = a small window shape for the desktop app**, carrying a reduced information set. | Eric's framing. It is a real app shape, not a browser breakpoint. The VS Code panel is an *interesting adjacent surface* — probe it in `D1`, do not commit to it. |
 
-### Open questions for Eric (not for the research agents)
+### Resolved 2026-09-04
 
-These are product calls that research can inform but not make. `D1`
-should present them as explicit forks:
+Three questions that were open at phase start are now decided; see the
+decision log above. **Briefs must not re-open them.**
 
-- **Is free-form drag-and-drop panel arrangement a keeper?** It is
-  currently the primary organizing principle. Retaining it as a
-  power-user escape hatch inside a fixed route is a different product
-  than retaining it as the top-level model.
-- **Is per-user layout persistence worth its cost?** `useLayoutPersistence`
-  spans localStorage + backend with conflict resolution via `savedAt`.
-  A fixed layout deletes that entire class of bug.
-- **Does Compact ship as a mode of the dashboard, or as the seed of a
-  separate surface** (VS Code webview / menubar)? The information design
-  is the same either way; the delivery is not.
+- Free-form arrangement → **removed**
+- Per-user layout persistence → **removed**
+- Compact → **a small window shape for the desktop app**
+
+Consequence for `R4`: it no longer needs to cost out both worlds. The
+arrangeable canvas is gone; the question is what replaces it.
+
+### Still open for Eric
+
+- **Does the VS Code panel become a real third surface?** Eric flagged
+  it as interesting, not decided. `D1` should probe whether Compact's
+  information design survives a ~320px webview, and report what it would
+  take — without designing it.
+- **Is the never-enabled search flow unwanted, or merely undiscovered?**
+  The hand-tuned layout never turned on `search` / `results` /
+  `context-options` / `context-output`. `R3` is asked to determine which.
+  See [`00b_EVIDENCE_hand-tuned-layout.md`](00b_EVIDENCE_hand-tuned-layout.md) §3.3.

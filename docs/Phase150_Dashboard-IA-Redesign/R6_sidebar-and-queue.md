@@ -4,7 +4,13 @@
 `status`; `src/prep/api/routers/queue.py`, `system.py`).
 **Output:** `R6_FINDINGS_sidebar-queue.md` in this directory.
 **Runs in parallel with:** R1–R5.
-**Read first:** [`00_EVIDENCE_baseline.md`](00_EVIDENCE_baseline.md) §5.
+**Read first:** [`00_EVIDENCE_baseline.md`](00_EVIDENCE_baseline.md) §5
+and [`00b_EVIDENCE_hand-tuned-layout.md`](00b_EVIDENCE_hand-tuned-layout.md).
+
+> **Decided 2026-09-04 — do not re-open.** Free-form drag-and-drop
+> arrangement and per-user layout persistence are **removed**. Compact is
+> **a small window shape for the desktop app** carrying a reduced
+> information set. See the README decision log.
 
 ---
 
@@ -121,18 +127,37 @@ for collisions.
 
 ### 4.5 Sidebar in Compact
 
-Compact is a monitor surface answering roughly "is it fresh, is it
-running, is anything broken" (see README; R3 is testing that). Does it
-have a sidebar at all?
+Compact is **a small window shape for the desktop app** carrying a
+reduced information set — roughly "is it fresh, is it running, is
+anything broken" (R3 is testing that definition). At that size a 280px
+sidebar is most of the window, so this is a forcing question:
 
-- If Compact is a mode of the dashboard, is the sidebar retained,
-  reduced to a rail, or dropped?
-- If Compact is one project's status, how is the project chosen — and
-  does the global queue still belong?
-- If Compact later becomes a VS Code webview at ~320px total, does any
-  of this survive? Design for that possibility without committing to it.
+- Does Compact have a sidebar at all, or does it become a single
+  header row?
+- If Compact shows one project, how is that project chosen and shown,
+  given `ProjectList` is gone? A title row, a dropdown, or "whatever
+  Standard last selected"?
+- **Does the cross-project queue belong in Compact?** It is arguably the
+  best reason for Compact to exist — "what is the daemon working on
+  right now, across everything" is exactly a monitor question. Make the
+  case either way.
+- Eric has flagged a **VS Code panel (~320px)** as interesting, not
+  decided. Sketch what survives at that width. Do not design it.
 
-### 4.6 Dead code
+### 4.6 Band B: the four collapsed stubs
+
+`00b` §2 shows the hand-tuned layout parks four panels — Agent
+Operations, Codebase Audit, MCP Setup Snippet, Process Logs — as
+collapsed 64px title bars wedged between the monitoring and knowledge
+bands. Two of those (MCP Setup Snippet, Process Logs) are arguably
+chrome or utility surfaces rather than dashboard content.
+
+Assess whether any of them should leave the grid entirely — into the
+sidebar, a status bar, a drawer, or Settings. This overlaps R2's
+disposition work; if you disagree with R2, say so explicitly rather than
+silently differing.
+
+### 4.7 Dead code
 
 Confirm and quantify: `AppShell.tabs`, `ProjectTabs`' remaining use, and
 whether the sidebar's collapsed state should be persisted. Recommend
@@ -152,7 +177,8 @@ deletions with what is lost.
    effect on the content budget in pixels.
 5. **Chrome-layer inventory** (§4.4) and a proposal for what it is.
 6. **Compact sidebar options** (§4.5).
-7. **Dead-code list** (§4.6).
+7. **Band B relocation proposal** (§4.6).
+8. **Dead-code list** (§4.7).
 
 Observation and recommendation in separate sections.
 

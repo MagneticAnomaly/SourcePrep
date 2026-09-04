@@ -3,7 +3,13 @@
 **Needs:** repo access (source, `docs/`, git history). No web required.
 **Output:** `R3_FINDINGS_task-model.md` in this directory.
 **Runs in parallel with:** R1, R2, R4–R6.
-**Read first:** [`00_EVIDENCE_baseline.md`](00_EVIDENCE_baseline.md).
+**Read first:** [`00_EVIDENCE_baseline.md`](00_EVIDENCE_baseline.md) and
+[`00b_EVIDENCE_hand-tuned-layout.md`](00b_EVIDENCE_hand-tuned-layout.md).
+
+> **Decided 2026-09-04 — do not re-open.** Free-form drag-and-drop
+> arrangement and per-user layout persistence are **removed**. Compact is
+> **a small window shape for the desktop app** carrying a reduced
+> information set. See the README decision log.
 
 ---
 
@@ -117,10 +123,38 @@ an explore surface (low frequency, high deliberation) versus settings
 (rare, deliberate). Call out anything that lands awkwardly — those are
 the genuinely hard placement decisions and `D1` needs them named.
 
-### 4.5 Test the Compact hypothesis
+### 4.5 The question only R3 can settle
+
+`00b` §3.3: the author's hand-tuned layout **never enabled a single
+hidden panel** — including the entire search and context-assembly flow
+(`search`, `results`, `context-options`, `context-output`), which is the
+product's headline capability.
+
+Two readings, and the design depends on which is true:
+
+- **(A)** The search flow does not belong in the dashboard at all. The
+  real search surface is the MCP tool; the dashboard is for
+  *monitoring the thing that feeds the agent*. If so, `D1` should not
+  reserve prime space for search.
+- **(B)** It belongs, but the picker (flat, unsearchable, 20 items,
+  colliding names) meant it was never discovered.
+
+Look for discriminating evidence: does any dogfood note, commit message,
+support doc or marketing page describe a human using dashboard search?
+Is dashboard search functionally equivalent to `prep_search`, or weaker?
+If a human already has an agent wired to MCP, what would drive them to
+the dashboard's own search box?
+
+State your verdict plainly, with confidence, and say what would change
+your mind.
+
+### 4.6 Test the Compact hypothesis
 
 The README asserts Compact answers three questions: fresh / running /
 broken. Test that against your task list:
+
+Note Compact is now defined as a **small desktop-app window**, so its
+budget is a real constraint: perhaps 6–10 items total.
 
 - Are those actually the top-3 by frequency?
 - Is there a fourth that belongs (e.g. "is my agent connected?",
@@ -134,18 +168,22 @@ result, not a problem. Say so plainly.
 
 `R3_FINDINGS_task-model.md`:
 
-1. **The ranked task list** (§4.2), ordered by frequency × urgency.
-2. **Mode matrix** (§4.3) — task × situation, with the minimum on-screen
+1. **Search verdict** (§4.5) — (A) or (B), with reasoning. This is
+   listed first deliberately: it is the finding most likely to change
+   the design.
+2. **The ranked task list** (§4.2), ordered by frequency × urgency.
+3. **Mode matrix** (§4.3) — task × situation, with the minimum on-screen
    set per mode.
-3. **Frequency × urgency plot** (§4.4), with the monitor / explore /
+4. **Frequency × urgency plot** (§4.4), with the monitor / explore /
    settings partition drawn on it and the awkward cases named.
-4. **Compact hypothesis verdict** (§4.5) — confirmed, amended, or
-   rejected, with reasoning.
-5. **Unanswered questions** — tasks the product should serve and
+5. **Compact hypothesis verdict** (§4.6) — confirmed, amended, or
+   rejected, with reasoning, plus the ranked item list that fits a small
+   window.
+6. **Unanswered questions** — tasks the product should serve and
    currently cannot at all. These are feature gaps, not layout gaps;
    flag them clearly so `D1` does not try to lay out something that
    doesn't exist.
-6. **Evidence provenance** — for each task, where the claim came from,
+7. **Evidence provenance** — for each task, where the claim came from,
    and whether it is observed, stated, or inferred. Be honest about how
    much is inference; we have no telemetry.
 

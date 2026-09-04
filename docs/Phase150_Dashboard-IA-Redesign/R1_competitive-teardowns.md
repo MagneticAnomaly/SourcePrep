@@ -5,6 +5,11 @@
 **Runs in parallel with:** R2–R6. Do not wait for them.
 **Read first:** [`00_EVIDENCE_baseline.md`](00_EVIDENCE_baseline.md).
 
+> **Decided 2026-09-04 — do not re-open.** Free-form drag-and-drop
+> arrangement and per-user layout persistence are **removed**. Compact is
+> **a small window shape for the desktop app** carrying a reduced
+> information set. See the README decision log.
+
 ---
 
 ## 1. Research question
@@ -24,14 +29,19 @@ SourcePrep's dashboard currently has no monitor/explore distinction —
 the Compact variant *is* the monitor surface. We should not invent this
 from first principles when a decade of prior art exists.
 
-The most important thing we can learn is not layout — it is **which
-products kept free-form panel arrangement and which abandoned it, and
-what predicted the difference.** Our hypothesis (unverified, and R1
-should try to falsify it) is that arrangeable canvases survive in
-products where *the user's data model is unknown to the vendor*
-(Grafana, Datadog, Retool — arbitrary metrics), and are abandoned where
-*the vendor knows what the user needs to see* (Linear, Sentry, Vercel).
-SourcePrep is in the second category: we know what a code index is.
+**Note the scope change.** SourcePrep has *already decided* to remove
+free-form arrangement (README decision log, 2026-09-04). So the
+arrangeable-canvas question is no longer ours to settle — but it remains
+worth researching for a different reason: **what did products that
+removed arrangement replace it with, and what did they have to give
+their power users instead?** That is directly actionable for us.
+
+The working hypothesis is that arrangeable canvases survive where *the
+vendor does not know the user's data model* (Grafana, Datadog, Retool —
+arbitrary metrics) and are abandoned where *the vendor does* (Linear,
+Sentry, Vercel). SourcePrep is in the second category. Try to falsify
+it; if it holds, it tells us which products' *replacements* are worth
+copying.
 
 ## 3. What is already known
 
@@ -79,7 +89,10 @@ Study products that ship a genuinely reduced surface, not a shrunken one:
    arrangeable, or hybrid? If hybrid, what is fixed and what is not?
    Look for public design rationale (changelogs, engineering blogs,
    conference talks) explaining *why*. Actively look for evidence
-   against our hypothesis in §2.
+   against our hypothesis in §2. **Where a product removed
+   arrangement, find what it offered instead** — saved views, filters,
+   pinning, per-route defaults, a separate "custom dashboard" product.
+   That substitution list is the most useful thing R1 can produce.
 2. **Default view composition.** How many distinct "things" are on the
    default view? Count them the way we counted our 10. Is there a
    defensible upper bound in practice?
@@ -121,7 +134,9 @@ Study products that ship a genuinely reduced surface, not a shrunken one:
    monitor/explore split mechanism, arrangeable (Y/N/hybrid), density
    control (Y/N, and which axis), source + date.
 2. **The arrangeable-canvas verdict** — what the evidence says about
-   our hypothesis in §2, including anything that contradicts it.
+   our hypothesis in §2, including anything that contradicts it, **plus
+   the substitution list**: what products gave users in place of
+   arrangement.
 3. **Patterns worth stealing** — each with the product it came from, why
    it fits SourcePrep, and what it would cost us.
 4. **Patterns to avoid** — with the failure mode observed.

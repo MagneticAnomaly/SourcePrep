@@ -5,7 +5,13 @@
 **Output:** `R2_FINDINGS_panel-disposition.md` in this directory.
 **Runs in parallel with:** R1, R3–R6.
 **Read first:** [`00_EVIDENCE_baseline.md`](00_EVIDENCE_baseline.md),
-especially §1 (the census table) and §7 (dead code).
+especially §1 (the census table) and §7 (dead code), plus
+[`00b_EVIDENCE_hand-tuned-layout.md`](00b_EVIDENCE_hand-tuned-layout.md).
+
+> **Decided 2026-09-04 — do not re-open.** Free-form drag-and-drop
+> arrangement and per-user layout persistence are **removed**. Compact is
+> **a small window shape for the desktop app** carrying a reduced
+> information set. See the README decision log.
 
 ---
 
@@ -115,7 +121,24 @@ each can do that the others cannot. Do the same for reset/destroy, which
 appears in Settings → Danger Zone, Settings → Selective Reset, and the
 `build` panel.
 
-### 4.6 Category taxonomy
+### 4.6 Weight by observed use
+
+`00b` records the only real usage evidence we have: the author's
+hand-tuned layout kept exactly 10 panels visible (6 expanded, 4
+collapsed) and never enabled any of the other 19. Weight the 10
+accordingly in your disposition — but **read `00b` §3.3 before treating
+the other 19 as unwanted.** The never-enabled set includes the whole
+search flow, and R3 is separately determining whether that reflects a
+real judgement or an undiscoverable picker. Where your verdict for a
+panel depends on that answer, say so and give both branches.
+
+The six panels Eric kept expanded — Graph Scope, Graph Enrichment,
+Knowledge Scope, Knowledge Status, Codebase Atlas, Concepts — are the
+strongest `keep` candidates in the product. If your analysis says one of
+them should be merged or killed, that is an interesting result; make the
+argument explicitly rather than letting it pass silently.
+
+### 4.7 Category taxonomy
 
 The existing four categories are 17/4/4/4. Propose a taxonomy that
 actually partitions the surviving panels — but derive it from the data,
@@ -135,7 +158,7 @@ disagreement is itself a finding for `D1`.
    goes with them.
 5. **Bug list** — anything found that is broken today, separated from
    design opinions. File genuine defects as `FINDING_*.md`.
-6. **Taxonomy proposal** (§4.6), flagged as provisional pending R3.
+6. **Taxonomy proposal** (§4.7), flagged as provisional pending R3.
 
 Observation and recommendation in separate sections.
 

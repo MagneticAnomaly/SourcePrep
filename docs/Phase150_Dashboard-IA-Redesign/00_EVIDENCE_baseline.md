@@ -9,6 +9,15 @@
 If you believe one is wrong, state your own measurement explicitly in
 your findings and flag the disagreement — do not silently substitute it.
 
+> **Important scoping correction.** The live measurements in §2 and §3
+> were taken against **Eric's hand-tuned saved layout**, not the shipped
+> `DEFAULT_LAYOUT`. The dashboard loads the persisted layout from
+> `localStorage`, so that is what rendered. This makes the findings
+> *stronger*, not weaker — see
+> [`00b_EVIDENCE_hand-tuned-layout.md`](00b_EVIDENCE_hand-tuned-layout.md) §3.4.
+> §1 (the panel census) is read from source and describes the shipped
+> default correctly.
+
 **Reproduction.** Everything below was measured either by reading source
 or by executing JavaScript against the live page. Where a number came
 from the live page, the method is given so you can re-run it.
@@ -106,6 +115,9 @@ from `.react-grid-item` bounding rects; fill rate computed as
 Σ(panel w×h) ÷ (grid width × canvas height).
 
 ### 2.1 At 1600×1000 — the design target
+
+*(Rendering Eric's saved layout. Panel heights confirm it: Graph Scope
+1120px = `26 × 20 + 25 × 24`; Graph Enrichment 1384px = `32 × 20 + 31 × 24`.)*
 
 - Sidebar 280px; content column **1272px**; canvas **2,264px tall**
   (2.3 screens of scroll).
