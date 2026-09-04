@@ -1,0 +1,315 @@
+# Phase 150 — Baseline Evidence
+
+**Measured:** 2026-09-04, against `main` @ `2691fc91`, daemon running on
+:8400, dashboard dev server on :5174, real SourcePrep project
+(`f1636374-abc6-410d-99ee-822120379e79`, 2,191 files / 31,874 nodes).
+
+**Purpose.** This is the shared factual ground for briefs R1–R6 and D1.
+**Read it before starting your brief. Do not re-derive these numbers.**
+If you believe one is wrong, state your own measurement explicitly in
+your findings and flag the disagreement — do not silently substitute it.
+
+**Reproduction.** Everything below was measured either by reading source
+or by executing JavaScript against the live page. Where a number came
+from the live page, the method is given so you can re-run it.
+
+---
+
+## 1. Panel census
+
+29 panels in `PANEL_REGISTRY` (`packages/ui/src/config/panelRegistry.ts`).
+21 appear in `DEFAULT_LAYOUT` (`packages/ui/src/types/layout.ts:79`).
+10 are visible on first run; 3 of those 10 are collapsed to 64px stubs.
+25 have content wired in `useDashboardPanels.tsx`; 7 have an expanded
+"details" view.
+
+| id | title | category | devOnly | in layout | visible | collapsed | content | details |
+|---|---|---|---|---|---|---|---|---|
+| `log-console` | Process Logs | status | – | Y | ✔ | **collapsed** | ✔ | – |
+| `usage-guide` | Quick Start | status | – | Y | ✘ | ✔ | ✔ | – |
+| `mcp-snippet` | MCP Setup Snippet | config | – | Y | ✔ | **collapsed** | ✔ | – |
+| `status` | Knowledge Status | status | – | Y | ✔ | – | ✔ | – |
+| `build` | Rebuild Knowledge | status | **Y** | **NO** | – | – | ✔ | – |
+| `llm-status` | AI Gateway | status | **Y** | Y | ✘ | – | ✔ | ✔ |
+| `search` | Search | search | – | Y | ✘ | – | ✔ | – |
+| `context-options` | Context Assembler | context | – | Y | ✘ | ✔ | ✔ | – |
+| `results` | Retrieved Context | search | – | Y | ✘ | ✔ | ✔ | – |
+| `context-output` | Prompt Buffer | context | – | Y | ✘ | ✔ | ✔ | – |
+| `file-tree` | Knowledge Scope | search | – | Y | ✔ | – | ✔ | ✔ |
+| `trace` | Code Graph Explorer | search | – | Y | ✘ | – | ✔ | – |
+| `deep-analysis` | Deep Analysis | config | – | Y | ✘ | – | ✔ | – |
+| `trace-pipeline` | Graph Enrichment | status | – | Y | ✔ | – | ✔ | – |
+| `graph-structure` | Graph Scope | status | – | Y | ✔ | – | ✔ | ✔ |
+| `index-health` | Knowledge Health | status | – | **NO** | – | – | ✔ | – |
+| `atlas` | Codebase Atlas | status | – | Y | ✔ | – | ✔ | – |
+| `token-budget` | Token Budget | config | – | Y | ✘ | – | ✔ | – |
+| `audit` | Codebase Audit | status | – | Y | ✔ | – | ✔ | – |
+| `spaghetti` | Spaghetti Finder | status | **Y** | **NO** | – | – | ✔ | – |
+| `activity-heatmap` | Knowledge Activity | status | – | **NO** | – | – | **NO** | – |
+| `goalposts` | Goalposts | status | **Y** | **NO** | – | – | **NO** | – |
+| `health_scanner` | Health Scanner | status | **Y** | **NO** | – | – | ✔ | – |
+| `advisor` | Advisor | status | **Y** | **NO** | – | – | **NO** | – |
+| `roadmap` | Roadmap | status | **Y** | **NO** | – | – | **NO** | – |
+| `opportunities` | Opportunities | status | **Y** | **NO** | – | – | ✔ | – |
+| `agent-ops` | Agent Operations | config | – | Y | ✔ | **collapsed** | ✔ | ✔ |
+| `architecture` | Architecture | context | – | **NO** | – | – | ✔ | ✔ |
+| `concepts` | Concepts | context | – | Y | ✔ | – | ✔ | ✔ |
+
+### 1.1 Derived facts
+
+- **4 panels are registered with no content wired**: `activity-heatmap`,
+  `advisor`, `goalposts`, `roadmap`. Enabling them renders an empty
+  panel body.
+  - `activity-heatmap` is **not** `devOnly`, so it appears in the panel
+    picker for ordinary users under the name "Knowledge Activity". It
+    was present in the live picker list; it has no content entry. **A
+    normal user can toggle on a permanently empty panel.**
+- **2 `DEFAULT_LAYOUT` entries have no registry definition**:
+  `agent-scope`, `watch`. Dangling.
+- **8 registry panels have no default position** at all.
+- **5 panels are marked "Sunset" in their own source comments** and are
+  still registered: `llm-status` (Phase 74), `spaghetti` (Phase 65),
+  `goalposts` (Phase 65), `health_scanner` (Phase 65), `advisor`
+  (Phase 65). Three of them — `spaghetti`, `health_scanner`, `advisor` —
+  say their functionality "merged into Opportunities panel".
+  `opportunities` is itself `devOnly` and absent from the default
+  layout, **so the merge target ships to nobody.** `goalposts`' comment
+  is different: "future revisit with roadmap_layout_concept.png".
+- **Category distribution is degenerate**: `status` 17, `search` 4,
+  `context` 4, `config` 4. 59% of panels are one category.
+- **`getPanelsByCategory()` is exported from the package index and
+  called by nothing.** The `category` field is written 29 times and read
+  zero times for UI purposes. `PanelPicker` renders
+  `panelDefinitions.map(...)` as a flat list.
+- The live picker showed **20 items**, flat, unsearchable, in a 256px
+  dropdown.
+
+### 1.2 Naming collisions
+
+- Four `Knowledge *`: Status, Scope, Health, Activity.
+- Three graph panels: Graph Scope, Graph Enrichment, Code Graph Explorer.
+- **`file-tree` ("Knowledge Scope") and `graph-structure` ("Graph Scope")
+  map to the identical `<FileExplorerDetail>` with identical props** in
+  `useDashboardPanels.tsx` (the two `panelDetails` entries are
+  character-for-character the same call). Two names, one detail view.
+- The search flow is split across four independently draggable panels:
+  `search` → `results` → `context-options` → `context-output`
+  ("Search" → "Retrieved Context" → "Context Assembler" → "Prompt
+  Buffer"). **All four are `visible: false` by default.**
+
+---
+
+## 2. Layout measurements
+
+Method: JavaScript executed against the live page; panel geometry read
+from `.react-grid-item` bounding rects; fill rate computed as
+Σ(panel w×h) ÷ (grid width × canvas height).
+
+### 2.1 At 1600×1000 — the design target
+
+- Sidebar 280px; content column **1272px**; canvas **2,264px tall**
+  (2.3 screens of scroll).
+- Three top panels at **392px each**.
+- **Fill rate: 59%.** 41% of the canvas is empty.
+- Dead zones: **288px** vertical hole in column 1 (between `audit` and
+  `atlas`); **156px** in column 3 (between `status` and the bottom row).
+- Three collapsed 64px stubs sit *between* the two content clusters:
+  Agent Operations (392×64), MCP Setup Snippet (392×64), Process Logs
+  (**808×64** — a full-width strip that is only a title bar).
+- Three different column rhythms stacked vertically: `3×392`, then
+  `392 + 808`, then `2×600`.
+
+### 2.2 At 2560×1000 — a normal developer monitor
+
+- Panels are **still 392px**, occupying x=328…1552.
+- Roughly **1000px of horizontal screen is unused.**
+- Root cause: `computeGridCols()` (`layout.ts:354`) caps column width at
+  `maxColWidth = 120` and responds to extra width by **adding more,
+  narrower columns** rather than widening existing ones.
+  `adjustLayoutForColChange()` then re-centres the same 4-unit panels.
+  A 4-unit panel is therefore capped at ≈480px on any display.
+
+### 2.3 At 1280×800 — a common laptop
+
+- Content column 1000px, but the grid renders at **1200px**.
+- **200px of the right column overflows and is unreachable**:
+  `main.scrollWidth === main.clientWidth === 1000`, so there is no
+  horizontal scrollbar, and `.prep-dashboard-grid` is `overflow-x-hidden`.
+- **Persistence measured: 40 samples at 500ms intervals over 40 seconds,
+  `overflowPx: 200` on every sample.** It does not self-correct. It
+  corrected only after dispatching a synthetic `window.resize`.
+- Root cause: `DashboardGrid.tsx:32` — `const [width, setWidth] =
+  useState(1200)`. The grid renders at a hardcoded 1200px until a
+  `ResizeObserver` callback lands and a layout pass re-commits; on a
+  1280px viewport that correction did not occur unaided.
+
+### 2.4 Layout engine mechanics
+
+`toGridLayout()` (`layout.ts:271`) groups panels by a `` `${x}:${w}` ``
+key and stacks **each group independently** with its own `nextY`
+cursor. A short group leaves a hole beneath it that no panel from
+another group can fill. This is the mechanical cause of §2.1's 288px
+and 156px gaps and of the 59% fill rate — it is not a tuning problem.
+
+---
+
+## 3. Readability
+
+### 3.1 Truncation
+
+12 leaf text nodes clipped at 1600×1000. Worst case: **184px shown of
+727px needed (25%)**. The Graph Scope queue lists document paths
+truncated from the *right*, but the distinguishing token is at the end:
+
+```
+docs/Phase145_Pipeline-UI-Reliability/PROPOSAL_a…   ← renders
+docs/Phase145_Pipeline-UI-Reliability/PROPOSAL_a…   ← renders identically
+docs/Phase145_Pipeline-UI-Reliability/PROPOSAL_r…   ← renders identically
+```
+
+Meanwhile the low-information `Created: 12d ago` column gets a
+guaranteed ≈90px of the 392px row.
+
+### 3.2 Panels contradicting each other on screen
+
+Captured simultaneously, adjacent in the same viewport:
+
+| Graph Scope | Knowledge Status |
+|---|---|
+| `2190/2201 files traced` · **99.5%** | **No project loaded** |
+| `2190 traced & embedded` · `0 stale` | `Stats stale` |
+| | `0 Code · 0 Docs · 31.9k Graph · 0 Total` |
+
+`Knowledge Status` is also internally inconsistent: it reports
+`31.9k Graph` and `0 Total` in the same row group.
+
+### 3.3 Competing units in one panel
+
+`Graph Scope` stacks two progress bars under one heading with no
+distinguishing label:
+
+- `2190/2201 files traced` → **99.5%**
+- `0/7767 nodes enriched & embedded` → **0%**
+
+Different units (files vs nodes), different denominators, adjacent bars.
+
+---
+
+## 4. Data visualization inventory
+
+### 4.1 What exists
+
+| Component | LOC | Panel id | Shipped by default? |
+|---|---|---|---|
+| `viz/ActivityHeatmap.tsx` | 277 | `activity-heatmap` | **No** — not in layout, **and no content wired** |
+| `viz/IndexHealthPanel.tsx` | 269 | `index-health` | **No** — not in `DEFAULT_LAYOUT` |
+| `viz/TokenBudgetPanel.tsx` | 104 | `token-budget` | **No** — `visible: false` |
+| `architecture/ArchitectureDiagramDetail.tsx` | — | `architecture` | **No** — not in `DEFAULT_LAYOUT` |
+| `trace/TraceGraph.tsx` | — | `trace` | **No** — `visible: false` |
+
+**Every visualization component in the product is invisible on first
+run.** The architecture diagram runs a real graph-layout stack
+(`@xyflow/react` + `elkjs`).
+
+### 4.2 The Tremor situation
+
+`@tremor/react` is a **charting** library. It is imported 24 times
+across `packages/ui/src`. Every single import pulls layout/typography
+primitives — `Card`, `Flex`, `Text`, `Badge`, `Title`, `TextInput`,
+`Select`, `SelectItem`, `Switch`, `Divider`, `Table`, `TableBody`.
+**Zero chart components are imported anywhere.**
+
+Consequence: two overlapping primitive systems (Tremor's + the
+project's own `primitives/`, 19 components) coexist, and the dependency's
+actual purpose is unused. This is a live decision for R5 — adopt Tremor's
+charts, or drop Tremor and consolidate primitives.
+
+### 4.3 Backend data with no frontend consumer
+
+Endpoints that exist and are never fetched by `packages/ui/src` or
+`src/prep/dashboard/src`:
+
+| Endpoint | What it holds |
+|---|---|
+| `GET /projects/{id}/pipeline/history` | Run-over-run pipeline history |
+| `GET /projects/{id}/pipeline/runs/{run_id}` | A single run's detail |
+| `GET /projects/{id}/pipeline/runs/{run_id}/stages/{stage_id}/manifest` | Per-stage manifests |
+| `GET /projects/{id}/observations/stats` | Observation store growth |
+
+Fetched, but only for non-visual purposes (single consumer each):
+`/compute/endpoint-probe/history`, `/pipeline/last-rebuild-duration`,
+`/projects/{id}/token-usage`, `/projects/{id}/activity`,
+`/agents/researcher/history`, `/pipeline/budget`, `/concepts/stats`.
+
+---
+
+## 5. Sidebar & queue inventory
+
+| Component | LOC | Notes |
+|---|---|---|
+| `navigation/SidebarPipelineQueue.tsx` | 472 | Polls `/system/pipeline-queue`; pause/resume/cancel/priority writes |
+| `navigation/SidebarAIGateway.tsx` | 344 | Model slot status; opens `llm-status` details overlay |
+| `navigation/ProjectList.tsx` | 303 | Project rows, star/priority/active toggles, archive/delete |
+| `navigation/Sidebar.tsx` | 142 | Shell; drag-resize 240–480px, persisted to `localStorage` |
+| `navigation/ProjectTabs.tsx` | 78 | **Only consumer is `PinnedTextFilesPanel` + stories** |
+| `navigation/AppShell.tsx` | 48 | Has a `tabs` prop — **never passed by `App.tsx`** |
+| `team/SyncStatusCard.tsx` | 108 | Rendered above the grid, outside the panel system |
+| `team/TeamSyncIndicator.tsx` | 104 | Rendered in `ModularDashboard`'s `headerRight` |
+
+The sidebar is a fixed 280px (default) and carries four stacked
+concerns — project list, pipeline queue, AI gateway, panel picker —
+with no hierarchy between them. `PanelPicker` is injected into
+`ProjectList` via an `extraActions` prop.
+
+---
+
+## 6. Code size
+
+| File | Lines |
+|---|---|
+| `src/prep/dashboard/src/hooks/useDashboardPanels.tsx` | 1,607 |
+| `src/prep/dashboard/src/App.tsx` | 1,352 |
+| `hooks/useTraceSystem.ts` | 973 |
+| `hooks/useEnrichment.ts` | 959 |
+| `hooks/useProjectManager.ts` | 715 |
+| All dashboard hooks (24 files) | 7,908 |
+| Frontend total (`packages/ui/src` + `dashboard/src`) | **77,107** |
+
+`App.tsx` composes **20 hooks** and uses ref-forwarding placeholders
+(`watchHookPlaceholder`, `fetchFileTreeRef`, `includedPathsRef`) to
+break circular dependencies between them. Its comments cite Phases 29,
+43, 49, 52, 57, 59, 63, 70, 71, 74, 96F, 114, 117 and 145 — the file
+reads as an archaeological record rather than a design.
+
+---
+
+## 7. Dead or vestigial code found
+
+- `getPanelsByCategory()` — exported, never called.
+- `AppShell.tabs` — prop defined, never passed.
+- `PanelDefinition.category` — set on 29 panels, never read for UI.
+- `agent-scope`, `watch` — `DEFAULT_LAYOUT` entries with no registry def.
+- 4 registry panels with no content: `activity-heatmap`, `advisor`,
+  `goalposts`, `roadmap`.
+- `@tremor/react` charts — dependency shipped, charts never used.
+
+---
+
+## 8. What was NOT measured
+
+Gaps an agent should not assume are covered. If your brief depends on
+one of these, measure it and say so.
+
+- **Any viewport below 1280px.** No tablet/narrow behaviour was tested.
+- **Light mode.** All observation was in dark mode.
+- **The settings overlay's live behaviour.** Read from source only
+  (12 pages across Project / Global / Developer groups).
+- **Performance.** No render profiling, no measurement of the polling
+  load from ~20 concurrent hooks.
+- **Accessibility.** No keyboard-navigation, focus-order, screen-reader
+  or contrast audit was performed at all.
+- **A second project.** All live measurement used one large project
+  (2,191 files). Empty-state and small-project behaviour is unverified.
+- **First-run / onboarding.** The measured session had existing state;
+  the true cold-start experience was not observed.
+- **Tauri desktop shell.** Measured in a browser only.
