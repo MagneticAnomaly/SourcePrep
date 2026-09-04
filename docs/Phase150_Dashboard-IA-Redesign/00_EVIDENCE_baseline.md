@@ -90,8 +90,47 @@ from the live page, the method is given so you can re-run it.
   called by nothing.** The `category` field is written 29 times and read
   zero times for UI purposes. `PanelPicker` renders
   `panelDefinitions.map(...)` as a flat list.
-- The live picker showed **20 items**, flat, unsearchable, in a 256px
-  dropdown.
+- The live picker showed **21 items**, flat, unsearchable, in a 256px
+  dropdown. 21 is exactly the non-`devOnly` set — dev panels were off in
+  that session, so this is what an ordinary user is offered.
+
+### 1.3 The dev gate does not cover the unfinished panels
+
+**Eric, 2026-09-04:** *"hidden panels are things I didn't ask for, half
+built ideas and partial plans eventually rolled into other plans, none
+are prepared for users and are behind the dev build."*
+
+The first half is authoritative product context. The second half is not
+true of most of them.
+
+Of the 19 panels that are not visible by default, only **8 carry
+`devOnly: true`**. The other **11 appear in an ordinary user's panel
+picker**:
+
+| Offered to users, not ready for them | Dev-gated (correctly hidden) |
+|---|---|
+| `usage-guide` — Quick Start | `build` — Rebuild Knowledge |
+| `search` — Search | `llm-status` — AI Gateway |
+| `context-options` — Context Assembler | `spaghetti` — Spaghetti Finder |
+| `results` — Retrieved Context | `goalposts` — Goalposts |
+| `context-output` — Prompt Buffer | `health_scanner` — Health Scanner |
+| `trace` — Code Graph Explorer | `advisor` — Advisor |
+| `deep-analysis` — Deep Analysis | `roadmap` — Roadmap |
+| `index-health` — Knowledge Health | `opportunities` — Opportunities |
+| `token-budget` — Token Budget | |
+| `activity-heatmap` — Knowledge Activity | |
+| `architecture` — Architecture | |
+
+`activity-heatmap` is the worst case: not dev-gated, **and no content
+wired** (§1.1), so a user who toggles "Knowledge Activity" gets a
+permanently empty panel.
+
+**This is a shipping-quality defect, not just a design problem.** The
+intent — unfinished work stays behind the dev build — is correct and
+already expressed in the `devOnly` mechanism; it simply was not applied
+to 11 panels. It is independently fixable ahead of any redesign: set
+`devOnly: true` on the 11, or delete them. R2 owns the
+gate-or-delete call per panel.
 
 ### 1.2 Naming collisions
 

@@ -123,30 +123,37 @@ an explore surface (low frequency, high deliberation) versus settings
 (rare, deliberate). Call out anything that lands awkwardly — those are
 the genuinely hard placement decisions and `D1` needs them named.
 
-### 4.5 The question only R3 can settle
+### 4.5 The question only R3 can settle: does the dashboard need search?
 
-`00b` §3.3: the author's hand-tuned layout **never enabled a single
-hidden panel** — including the entire search and context-assembly flow
-(`search`, `results`, `context-options`, `context-output`), which is the
-product's headline capability.
+**Read `00b` §3.3 first.** An earlier version of this brief asked whether
+dashboard search had been "evaluated and rejected". It had not. Eric has
+confirmed the four search panels are unfinished work never prepared for
+users, so their hidden state is **not evidence in either direction** —
+do not treat it as such.
 
-Two readings, and the design depends on which is true:
+The live question is forward-looking:
 
-- **(A)** The search flow does not belong in the dashboard at all. The
-  real search surface is the MCP tool; the dashboard is for
-  *monitoring the thing that feeds the agent*. If so, `D1` should not
-  reserve prime space for search.
-- **(B)** It belongs, but the picker (flat, unsearchable, 20 items,
-  colliding names) meant it was never discovered.
+> Should the redesigned dashboard have search at all — built properly
+> this time — or is search the MCP surface's job, with the dashboard
+> existing to monitor the thing that feeds the agent?
 
-Look for discriminating evidence: does any dogfood note, commit message,
-support doc or marketing page describe a human using dashboard search?
-Is dashboard search functionally equivalent to `prep_search`, or weaker?
-If a human already has an agent wired to MCP, what would drive them to
-the dashboard's own search box?
+Discriminating evidence to look for:
+
+- Does any dogfood note, commit message, support doc or marketing page
+  describe a **human** searching from the dashboard, as opposed to an
+  agent calling `prep_search`?
+- Is the dashboard's search functionally equivalent to `prep_search`, or
+  a weaker reimplementation? Compare the code paths.
+- If a user already has an agent wired to MCP, what concrete situation
+  drives them to a search box in the dashboard? Name it, or conclude
+  there isn't one.
+- Is there a *different* search need — over the atlas, concepts, or
+  audit findings rather than the code — that the half-built panels were
+  simply the wrong shape for?
 
 State your verdict plainly, with confidence, and say what would change
-your mind.
+your mind. **"Yes, but a different search than the one that was
+half-built" is a legitimate and possibly correct answer.**
 
 ### 4.6 Test the Compact hypothesis
 

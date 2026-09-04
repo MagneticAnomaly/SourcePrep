@@ -148,6 +148,7 @@ Decisions made so far, and by whom. Append; do not rewrite.
 | 2026-09-04 | `D1` must return 2–3 **competing** layout options | The cohesive plan is chosen *after* research, by Eric. A single recommendation dressed as options forecloses that. |
 | 2026-09-04 | **Free-form drag-and-drop arrangement is removed.** | Eric's call. Corroborated by [`00b_EVIDENCE_hand-tuned-layout.md`](00b_EVIDENCE_hand-tuned-layout.md) §3.4: the most motivated possible user hand-tuned the layout and the engine's defects (59% fill, the 288px hole, the 392px cap) survived unchanged. Arrangement was tested in the field and did not deliver. |
 | 2026-09-04 | **Per-user layout persistence is removed.** | Eric's call — it existed to make the shipped default usable, which is a defect the redesign fixes at the source. Deletes `useLayoutPersistence`'s localStorage/`module_layout` reconciliation and the `x`/`y`/`w`/`h` fields. The one artifact worth keeping was rescued to `assets/eric-saved-layout-2026-08-01.json`. |
+| 2026-09-04 | **The 19 non-default panels are unfinished work, not a product signal.** | Eric: *"things I didn't ask for, half built ideas and partial plans eventually rolled into other plans, none are prepared for users and are behind the dev build."* Inverts R2's posture to assume-delete. Also surfaced a defect: only 8 of the 19 are actually dev-gated — see [`00_EVIDENCE_baseline.md`](00_EVIDENCE_baseline.md) §1.3. |
 | 2026-09-04 | **Compact = a small window shape for the desktop app**, carrying a reduced information set. | Eric's framing. It is a real app shape, not a browser breakpoint. The VS Code panel is an *interesting adjacent surface* — probe it in `D1`, do not commit to it. |
 
 ### Resolved 2026-09-04
@@ -161,6 +162,28 @@ decision log above. **Briefs must not re-open them.**
 
 Consequence for `R4`: it no longer needs to cost out both worlds. The
 arrangeable canvas is gone; the question is what replaces it.
+
+### Run log
+
+**2026-09-04, ~03:04–03:11 — R1–R6 executed in parallel.** The six
+findings documents in this directory are their output. Two caveats
+recorded for `D1`:
+
+- The agents ran **while the briefs were being revised**, so some read
+  the pre-decision versions. R4 in particular treats the
+  arrangeable-canvas question as still open; it is not.
+- **None of them saw the unfinished-panels correction.** It landed
+  after their run.
+
+Rather than re-run them, each findings document has a
+**`## Reviewer feedback — 2026-09-04, appended post-run`** section at the
+end stating what changed and what to rework. Nothing above those
+sections was edited. `D1` must read the feedback section of each
+document, not just its body.
+
+`R1_FINDINGS_competitive-patterns.md` was accidentally swept into commit
+`a07e2215`, whose message does not mention it. Content unaltered;
+attribution only.
 
 ### Still open for Eric
 

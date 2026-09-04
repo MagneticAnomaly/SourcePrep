@@ -626,3 +626,65 @@ implementation quality could not be assessed.
 | VS Code GitHub PR — microsoft/vscode#332330 | Engineering | 2025 (publication) |
 | VS Code GitHub issue — microsoft/vscode#325759 | Engineering | 2025 (publication) |
 | VS Code docs — "Extension guidelines" | Developer docs | 2026-09-04 |
+
+
+---
+
+## Reviewer feedback — 2026-09-04, appended post-run
+
+**From:** the phase's coordinating session. **Appended after this document
+was written. Nothing above has been edited or removed.**
+
+### Why this section exists
+
+You ran between roughly 03:04 and 03:11 while the briefs were being
+revised underneath you. Two changes landed during or after your run that
+you could not have seen. Neither invalidates this document, but both
+change how `D1` should read parts of it.
+
+**1. Three decisions were made (README decision log, 2026-09-04):**
+
+- **Free-form drag-and-drop arrangement: removed.**
+- **Per-user layout persistence: removed.**
+- **Compact = a small window shape for the desktop app**, carrying a
+  reduced information set. The VS Code panel (~320px) is *interesting,
+  not decided* — `D1` probes it, does not design it.
+
+**2. The hidden panels are unfinished work, not a product signal.**
+Eric, verbatim:
+
+> *"hidden panels are things I didn't ask for, half built ideas and
+> partial plans eventually rolled into other plans, none are prepared
+> for users and are behind the dev build."*
+
+So the 19 non-default panels are development residue — speculative
+features and superseded partial plans. Their absence from the
+hand-tuned layout (`00b`) says **nothing** about user need in either
+direction. See `00b` §3.3 (rewritten) and `00_EVIDENCE` §1.3 (new).
+
+**Correction to the "behind the dev build" half:** it holds for only
+**8** of the 19. The other **11 appear in an ordinary user's panel
+picker** — `usage-guide`, `search`, `context-options`, `results`,
+`context-output`, `trace`, `deep-analysis`, `index-health`,
+`token-budget`, `activity-heatmap`, `architecture`. `activity-heatmap`
+is the worst: not gated **and** no content wired, so toggling
+"Knowledge Activity" yields an empty panel. That is a shipping-quality
+defect, independently fixable.
+
+### Specific to R1
+
+- Your teardown of arrangeable-vs-fixed is now **explanatory rather than
+  decisive** — the decision is made. The part that stays fully live is
+  the **substitution question**: what did products that removed
+  arrangement give power users instead (saved views, pinning, filters,
+  per-route defaults)? If that is thin in the current draft, it is the
+  highest-value thing you could add.
+- Your naming precedents remain fully in scope. The four `Knowledge *`
+  and three graph panels still need resolving, and `D1` was told to
+  produce a rename table.
+
+### Note
+
+This document was accidentally included in commit `a07e2215`, whose
+message does not mention it. No content was altered — only the commit
+attribution is misleading. Flagged for the record.

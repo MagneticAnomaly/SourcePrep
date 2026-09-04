@@ -96,23 +96,41 @@ monitoring panels above them. If the task model (R3) finds that
 understanding the codebase is a primary job, this layout does not
 serve it, and the reason is structural: **there was no room left.**
 
-### 3.3 The "no visibility changes" signal is ambiguous — R3 must resolve it
+### 3.3 Why nothing was ever enabled — settled
 
-Two readings, both plausible:
+An earlier draft of this document framed the never-enabled panels as an
+open question with two readings (the default set is endorsed vs. the
+picker is undiscoverable). **Both were wrong.** Eric's answer,
+2026-09-04:
 
-- **(A) Endorsement.** The default visible set is correct; only sizing
-  was wrong. If so, the surviving panel set is close to these ten.
-- **(B) Resignation.** The picker is a flat, unsearchable, 20-item
-  256px dropdown with colliding names (four `Knowledge *`, three graph
-  panels). Exploring it is unrewarding, so it was never explored, and
-  the visible set persisted by default rather than by choice.
+> *"hidden panels are things I didn't ask for, half built ideas and
+> partial plans eventually rolled into other plans, none are prepared
+> for users and are behind the dev build."*
 
-**Do not assume (A).** The 11 never-enabled panels include `search`,
-`results`, `context-options` and `context-output` — the entire search
-and context-assembly flow, which is the product's headline capability.
-That the author never turned them on is either a strong statement that
-they are not needed in the dashboard, or a strong statement about the
-picker. R3 should treat this as a specific question to answer.
+So the correct reading is a third one: **the hidden panels were never
+candidates.** They are accumulated unfinished work — speculative
+features and superseded partial plans — not a considered product set
+that was evaluated and declined. Their absence from the hand-tuned
+layout carries **no signal about user need**, in either direction.
+
+Two consequences that matter downstream:
+
+1. **Do not mine the hidden panels for product intent.** They are
+   development residue. R2's disposition work should treat them as
+   candidates for deletion by default, and require a positive argument
+   to keep any of them — not the reverse.
+2. **The search question survives, but reframed.** It is *not* "was
+   dashboard search evaluated and rejected?" — it was never built to a
+   shippable state, so it was never evaluated. The live question is
+   forward-looking: **should the redesigned dashboard have search at
+   all, built properly this time — or is search the MCP surface's job,
+   with the dashboard existing to monitor the thing that feeds the
+   agent?** That is a real fork and R3 still owns it. See `R3` §4.5.
+
+See also `00_EVIDENCE_baseline.md` §1.3: the "behind the dev build" half
+of the statement holds for only 8 of the 19; the other 11 — including
+all four search panels and the empty `activity-heatmap` — are offered
+to ordinary users today.
 
 ### 3.4 The hand-tuned layout does not escape the engine's defects
 
@@ -169,8 +187,8 @@ handle.**
 
 | Brief | Implication |
 |---|---|
-| **R2** | The 10 visible panels are the empirically-used set. Weight them accordingly in disposition — but read §3.3 before treating the other 19 as unwanted. |
-| **R3** | §3.3 is a specific question for you: is the never-enabled search flow unwanted, or undiscovered? Your answer materially changes the design. |
+| **R2** | The 10 visible panels are the empirically-used set. Per §3.3 the other 19 are unfinished work: **default to delete, require a positive argument to keep.** Also own the gate-or-delete call on the 11 ungated panels in `00_EVIDENCE` §1.3. |
+| **R3** | §3.3 is settled — hidden panels are unfinished work, not a product signal. Your remaining question is forward-looking: should the redesign have dashboard search at all? |
 | **R4** | §3.4 is your strongest evidence: arrangement was tested and failed. Also §3.5 — derive height from content type; investigate why `AutoHeightPanel` did not cover Knowledge Status. |
 | **R5** | Band C (Atlas + Concepts) is the natural home for richer visualization, and it is currently starved and below the fold. |
 | **R6** | Band B — four collapsed stubs — is a candidate for relocation into chrome or the sidebar rather than the grid. |

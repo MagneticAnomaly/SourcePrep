@@ -125,12 +125,23 @@ appears in Settings → Danger Zone, Settings → Selective Reset, and the
 
 `00b` records the only real usage evidence we have: the author's
 hand-tuned layout kept exactly 10 panels visible (6 expanded, 4
-collapsed) and never enabled any of the other 19. Weight the 10
-accordingly in your disposition — but **read `00b` §3.3 before treating
-the other 19 as unwanted.** The never-enabled set includes the whole
-search flow, and R3 is separately determining whether that reflects a
-real judgement or an undiscoverable picker. Where your verdict for a
-panel depends on that answer, say so and give both branches.
+collapsed) and never enabled any of the other 19.
+
+**Per `00b` §3.3, those 19 are unfinished work** — Eric's words: *"things
+I didn't ask for, half built ideas and partial plans eventually rolled
+into other plans, none are prepared for users."* Development residue,
+not a product set that was evaluated and declined.
+
+This inverts the default posture: **assume delete; require a positive
+argument to keep.** For each of the 19 the question is not "why remove
+it?" but "what does this do that the surviving set cannot, and is anyone
+asking for it?" A panel surviving on "it might be useful" does not
+survive.
+
+Handle two exceptions carefully: `architecture` runs a real
+`@xyflow/react` + `elkjs` stack, and `index-health` may be a better
+implementation of something we ship a worse version of (see R5 §4.1).
+Unfinished is not worthless — but the burden of proof sits on keeping.
 
 The six panels Eric kept expanded — Graph Scope, Graph Enrichment,
 Knowledge Scope, Knowledge Status, Codebase Atlas, Concepts — are the
@@ -138,7 +149,24 @@ strongest `keep` candidates in the product. If your analysis says one of
 them should be merged or killed, that is an interesting result; make the
 argument explicitly rather than letting it pass silently.
 
-### 4.7 Category taxonomy
+### 4.7 The dev-gate call
+
+`00_EVIDENCE` §1.3 records a shipping-quality defect: only 8 of the 19
+non-default panels carry `devOnly: true`. The other **11 appear in an
+ordinary user's picker**, including all four search panels,
+`architecture`, and `activity-heatmap` — which has no content wired and
+renders an empty box.
+
+You own the per-panel call: **gate it or delete it.** For each of the 11
+recommend `devOnly: true` (keep for development, hide from users) or
+removal from the registry. Present it as its own small change set with a
+concrete diff sketch, not folded into the consolidation proposal — it is
+shippable ahead of the redesign.
+
+File the `activity-heatmap` empty-panel case as a `FINDING_*.md`; it is
+a live user-facing defect, not a design opinion.
+
+### 4.8 Category taxonomy
 
 The existing four categories are 17/4/4/4. Propose a taxonomy that
 actually partitions the surviving panels — but derive it from the data,
@@ -158,7 +186,9 @@ disagreement is itself a finding for `D1`.
    goes with them.
 5. **Bug list** — anything found that is broken today, separated from
    design opinions. File genuine defects as `FINDING_*.md`.
-6. **Taxonomy proposal** (§4.7), flagged as provisional pending R3.
+6. **Dev-gate change set** (§4.7) — gate-or-delete for each of the 11
+   ungated panels, shippable independently.
+7. **Taxonomy proposal** (§4.8), flagged as provisional pending R3.
 
 Observation and recommendation in separate sections.
 
