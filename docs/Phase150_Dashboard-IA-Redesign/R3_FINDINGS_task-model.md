@@ -431,10 +431,20 @@ direction. See `00b` §3.3 (rewritten) and `00_EVIDENCE` §1.3 (new).
 **8** of the 19. The other **11 appear in an ordinary user's panel
 picker** — `usage-guide`, `search`, `context-options`, `results`,
 `context-output`, `trace`, `deep-analysis`, `index-health`,
-`token-budget`, `activity-heatmap`, `architecture`. `activity-heatmap`
-is the worst: not gated **and** no content wired, so toggling
-"Knowledge Activity" yields an empty panel. That is a shipping-quality
-defect, independently fixable.
+`token-budget`, `activity-heatmap`, `architecture`. That gating gap is a shipping-quality defect, independently fixable.
+
+**Retraction — the baseline was wrong, and R2 caught it.** An earlier
+version of this block claimed `activity-heatmap` also had "no content
+wired" and rendered an empty panel. That is false. **All 29 registry ids
+have a `panelContent` entry.** The baseline's extraction pattern missed
+four panels written as ternaries
+(`'activity-heatmap': props.activityData ? (…) : (…)`).
+`activity-heatmap` is wired, has a real data source
+(`GET /projects/{id}/activity`, fetched at `App.tsx:895`) and a proper
+empty state. Retracted in `00_EVIDENCE` §1.1. **Where your document
+repeated the "no content wired" claim from the baseline, it inherits
+this error — please correct it.** The dev-gating gap itself stands and
+is independently verified.
 
 ### Specific to R3 — T7's premise is invalidated; the task may survive
 
@@ -472,3 +482,38 @@ not in the dashboard, is evidence *toward* the MCP-surface answer.
 
 "Yes, but a different search than the one that was half-built" remains a
 legitimate and possibly correct verdict.
+
+### Content review — 2026-09-04
+
+**Verdict: accept, with the T7 rework noted above still required.**
+
+**Your Compact amendment is the most valuable single finding in the
+research set, and I think it is correct.** Specifically:
+
+- Adding **T12 — "is my agent connected and getting good context?"** as
+  a first-class Compact question. Your reasoning — that the steady-state
+  user is *supervising an agent*, not *watching a build* — reframes what
+  the monitor surface is for. The README's original three questions were
+  a pipeline operator's, and you are right that designing to them would
+  produce exactly the squeezed-Standard outcome the phase is trying to
+  avoid.
+- Reframing **T6 from ambient to incident-triggered**. "Is anything
+  broken" is an alert that interrupts calm, not a thing you glance at.
+  That distinction should shape Compact's whole visual grammar.
+
+This amendment supersedes the README's working definition. It has been
+noted for `D1`; Eric will confirm.
+
+**Also strong:** §3's "awkward cases", particularly T20 (daemon logs).
+Your description of the current placement — *"always visible, never
+useful until it is, and then it's too small"* — is the sharpest
+articulation in the research of what is wrong with treating everything
+as a panel. Note it converges with R6's slide-over drawer proposal and
+R2's `keep` verdict on `log-console`; `D1` should reconcile those three
+into one answer (an incident surface that expands on demand).
+
+**Outstanding:** the T7 rework described in the feedback section above.
+Your placement of T7 in Explore may well survive — your evidence for it
+came from marketing and the dogfood record, not from panel visibility —
+but the *justification* has to be rewritten, and the forward-looking
+question answered.

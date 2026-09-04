@@ -325,10 +325,20 @@ direction. See `00b` §3.3 (rewritten) and `00_EVIDENCE` §1.3 (new).
 **8** of the 19. The other **11 appear in an ordinary user's panel
 picker** — `usage-guide`, `search`, `context-options`, `results`,
 `context-output`, `trace`, `deep-analysis`, `index-health`,
-`token-budget`, `activity-heatmap`, `architecture`. `activity-heatmap`
-is the worst: not gated **and** no content wired, so toggling
-"Knowledge Activity" yields an empty panel. That is a shipping-quality
-defect, independently fixable.
+`token-budget`, `activity-heatmap`, `architecture`. That gating gap is a shipping-quality defect, independently fixable.
+
+**Retraction — the baseline was wrong, and R2 caught it.** An earlier
+version of this block claimed `activity-heatmap` also had "no content
+wired" and rendered an empty panel. That is false. **All 29 registry ids
+have a `panelContent` entry.** The baseline's extraction pattern missed
+four panels written as ternaries
+(`'activity-heatmap': props.activityData ? (…) : (…)`).
+`activity-heatmap` is wired, has a real data source
+(`GET /projects/{id}/activity`, fetched at `App.tsx:895`) and a proper
+empty state. Retracted in `00_EVIDENCE` §1.1. **Where your document
+repeated the "no content wired" claim from the baseline, it inherits
+this error — please correct it.** The dev-gating gap itself stands and
+is independently verified.
 
 ### Specific to R4 — your open fork is now closed, to the fixed side
 
@@ -364,3 +374,56 @@ breakpoint. An approach that keys off container width alone cannot
 express a genuine *content* reduction. Please state which of B/E
 handles that better, and note the ~320px VS Code case as a soft
 constraint (must not be made impossible; may be made difficult).
+
+### Content review — 2026-09-04
+
+**Verdict: accept with one root-cause correction. Technically the most
+rigorous document in the set** — the §1.2 arithmetic, the "why it
+groups" answer (column affinity during drag), and the honest
+"does the backstop mask the bug?" self-interrogation are all excellent.
+
+**Correction — §1.2's attribution is wrong, and you nearly caught it
+yourself.** You computed that a 4-unit panel at 16 columns on a 2240px
+container should be ≈532px, observed that the baseline measured 392px,
+and explained the gap as the panels "still on the 12-col grid… getting
+re-centred."
+
+I re-measured on a **fresh load at 2560×1000**: container **2232px**,
+panels **368px** at x=328/720/1112. And 368px is the 12-column value for
+a **1200px** grid — `(1200 − 13×24)/12 = 74`, `4×74 + 3×24 = 368`.
+
+So the panels are not narrow because of the `maxColWidth` cap. They are
+narrow because **the grid is still rendering at the hardcoded 1200px
+from `useState(1200)`** — the identical defect you root-caused in §1.1.
+The ResizeObserver correction does not land at 2560px any more than it
+does at 1280px.
+
+Two consequences, both of which raise the value of your §1.1 fix:
+
+1. **One defect explains two of the three headline symptoms.** The
+   1280px clip and the 2560px under-use are the same bug. Your §1.1
+   measure-before-paint fix is therefore the single highest-leverage
+   change in the phase, not one of three parallel patches. Please
+   re-sequence accordingly.
+2. **The `maxColWidth` cap is real but latent.** It only bites *after*
+   §1.1 lands — at which point 2232px would yield 16 columns of ~114px
+   and 528px panels: better than 368px, still capped. Your §1.2 fix
+   remains correct and worth shipping; it is second in line, not first.
+
+*Caveat on my measurement:* the 2560px viewport was browser-emulated
+and scaled to fit the pane. The arithmetic is unambiguous, but confirm
+on a physical wide display before treating the number as final.
+
+**Your §1.2 "does the product want widening?" caveat is answered: yes.**
+`00b` shows Eric manually enlarged three panels (Graph Scope +73%). The
+demonstrated preference is for more room, not a fixed reading width.
+
+**§1.3 is superseded, not pending** — arrangement is removed, so a fixed
+layout has no holes by construction. Your own caveat anticipated this.
+
+**Most useful remaining work:** discriminate **B vs E**. You call them
+"the same product differing only in implementation," which makes this a
+small decision — but `D1` still has to make it. Testability, how each
+expresses the Standard/Compact content difference, and container-query
+fit are the axes that would settle it. Also please tighten the −45KB
+figure to a measured gzipped number and add a deleted-line count.

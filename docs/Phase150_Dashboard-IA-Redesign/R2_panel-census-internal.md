@@ -154,8 +154,7 @@ argument explicitly rather than letting it pass silently.
 `00_EVIDENCE` §1.3 records a shipping-quality defect: only 8 of the 19
 non-default panels carry `devOnly: true`. The other **11 appear in an
 ordinary user's picker**, including all four search panels,
-`architecture`, and `activity-heatmap` — which has no content wired and
-renders an empty box.
+`architecture`, and `activity-heatmap`.
 
 You own the per-panel call: **gate it or delete it.** For each of the 11
 recommend `devOnly: true` (keep for development, hide from users) or
@@ -163,8 +162,10 @@ removal from the registry. Present it as its own small change set with a
 concrete diff sketch, not folded into the consolidation proposal — it is
 shippable ahead of the redesign.
 
-File the `activity-heatmap` empty-panel case as a `FINDING_*.md`; it is
-a live user-facing defect, not a design opinion.
+*(An earlier version of this brief asked you to file an
+`activity-heatmap` "empty panel" finding. Disregard — that claim was a
+baseline error, since retracted in `00_EVIDENCE` §1.1. All 29 panels are
+wired. Your disagreement on this point was correct.)*
 
 ### 4.8 Category taxonomy
 

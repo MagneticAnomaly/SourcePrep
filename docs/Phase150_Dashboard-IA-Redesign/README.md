@@ -185,6 +185,52 @@ document, not just its body.
 `a07e2215`, whose message does not mention it. Content unaltered;
 attribution only.
 
+### Research review — 2026-09-04
+
+All six findings documents were read, spot-checked against source, and
+reviewed. Each carries a **`### Content review`** subsection at the end.
+**Verdict: all six accepted.** Every document separated observation from
+recommendation as instructed, and cited files and lines that verified.
+
+**Two agents corrected the baseline and both were right:**
+
+- **R2** disputed "4 panels have no content wired". It was a regex
+  artifact of mine — four entries are ternaries. All 29 are wired;
+  `activity-heatmap` has a real endpoint and a proper empty state.
+  Retracted in §1.1, and the derived "user-toggleable empty panel"
+  defect **does not exist**.
+- **R4**'s §1.2 arithmetic did not fit the baseline's 2560px number,
+  which prompted a re-measurement. The 2560px under-use is **not** the
+  `maxColWidth` cap — it is the same `useState(1200)` staleness as the
+  1280px clip. `00_EVIDENCE` §2.2 corrected. **One defect now explains
+  two of the three headline symptoms**, which makes the one-line
+  measure-before-paint fix the highest-leverage change in the phase.
+
+**Findings that change the phase:**
+
+- **R3 amended the Compact definition** and the amendment looks right.
+  It adds *"is my agent connected and getting good context?"* as a
+  first-class monitor question, and reframes *"is anything broken"* from
+  ambient to incident-alert. Its argument: the steady-state user is
+  **supervising an agent**, not watching a build, so the README's
+  original three questions were a pipeline operator's. **Eric to
+  confirm** — this supersedes the working definition in the decision log.
+- **Three tracks independently converged on a missing primitive:** an
+  **on-demand incident surface**. R6's slide-over drawer, R3's verdict
+  that daemon logs are an incident tool, and R2's `keep` on
+  `log-console` are one design element, not three. `D1` should treat it
+  as such.
+- **R2 quantified the idle cost:** ~44 req/min across 6 endpoints, with
+  hooks composed at the App root so closing a panel does not stop its
+  fetches. That is an IA finding as much as a performance one — the
+  panel is not the unit of data ownership.
+
+**Verified external claim:** R5's Tremor maintenance case checks out —
+installed 3.18.7, npm latest 3.18.7, last published 2025-01-13.
+
+**Outstanding reworks before `D1`:** R2's `graph-structure` / Queue-list
+answer, R3's T7 rewrite, R4's B-vs-E discrimination.
+
 ### Still open for Eric
 
 - **Does the VS Code panel become a real third surface?** Eric flagged

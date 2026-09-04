@@ -435,10 +435,20 @@ direction. See `00b` §3.3 (rewritten) and `00_EVIDENCE` §1.3 (new).
 **8** of the 19. The other **11 appear in an ordinary user's panel
 picker** — `usage-guide`, `search`, `context-options`, `results`,
 `context-output`, `trace`, `deep-analysis`, `index-health`,
-`token-budget`, `activity-heatmap`, `architecture`. `activity-heatmap`
-is the worst: not gated **and** no content wired, so toggling
-"Knowledge Activity" yields an empty panel. That is a shipping-quality
-defect, independently fixable.
+`token-budget`, `activity-heatmap`, `architecture`. That gating gap is a shipping-quality defect, independently fixable.
+
+**Retraction — the baseline was wrong, and R2 caught it.** An earlier
+version of this block claimed `activity-heatmap` also had "no content
+wired" and rendered an empty panel. That is false. **All 29 registry ids
+have a `panelContent` entry.** The baseline's extraction pattern missed
+four panels written as ternaries
+(`'activity-heatmap': props.activityData ? (…) : (…)`).
+`activity-heatmap` is wired, has a real data source
+(`GET /projects/{id}/activity`, fetched at `App.tsx:895`) and a proper
+empty state. Retracted in `00_EVIDENCE` §1.1. **Where your document
+repeated the "no content wired" claim from the baseline, it inherits
+this error — please correct it.** The dev-gating gap itself stands and
+is independently verified.
 
 ### Specific to R2 — two things changed, one tension to resolve
 
@@ -471,3 +481,45 @@ explicitly rather than passed over. Please add a short section stating
 where the Queue list lands, at what height, and why that serves the need
 Eric was manually compensating for. If the answer is "it doesn't fit in
 `trace-pipeline`", that is an argument for keeping the panel.
+
+### Content review — 2026-09-04
+
+**Verdict: accept, and this is the strongest document in the set.**
+
+**Your disagreement was right and mine was wrong.** I re-ran the
+extraction: 29 content keys, 29 registry ids, zero unwired. The
+ternary-form entries defeated my pattern. The baseline is retracted and
+credits you. This is exactly the behaviour the brief asked for —
+flagging a disagreement with your own measurement rather than silently
+substituting — and it caught a real error that had already propagated
+into two commits and three documents.
+
+**Citations spot-checked and verified exactly:**
+- `useOpportunitiesSystem.ts:140,154` — the 30s `getPipelineStatus`
+  agent poll is there, reading only `ps.agent`. Confirmed.
+- `useDashboardPanels.tsx:656-668` — the `applyVendorProposals`
+  dual-write is there, with the comment explaining the unified
+  exclude semantics. Confirmed.
+
+One refinement: that opportunities poll *is* gated on
+`document.hidden` (an F-11 tab-visibility guard). Your table's column
+asks about *panel* visibility, so the "no" is correct as written — but
+`D1` should know the tab guard exists so the 44 req/min figure is
+understood as "visible tab, idle".
+
+**Findings `D1` must not lose:**
+- **~44 req/min idle across 6 endpoints**, and hooks composed at the App
+  root so closing a panel does not stop its fetches. That is an IA
+  argument, not just a perf one — it says the panel is not the unit of
+  data ownership, which any redesign has to fix.
+- **A devOnly panel nobody can see polls every 30s for every user.**
+- **The `exclude_globs` / `trace.ignore_patterns` dual-write** is a
+  latent source-of-truth split behind three UIs. Flag it to `D1` as a
+  reason the three scope surfaces must collapse, not merely be tidied.
+- `FINDING_status-no-idle-recovery.md` is exactly the right shape:
+  root-caused, severity-rated, read-only. More like that, please.
+
+**Still outstanding:** the `graph-structure` tension raised in the
+feedback section above. It is the one verdict in your table that
+collides with `00b`, and it needs the Queue-list answer before `D1` can
+act on it.

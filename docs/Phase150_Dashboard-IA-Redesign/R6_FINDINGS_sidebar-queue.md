@@ -482,10 +482,20 @@ direction. See `00b` §3.3 (rewritten) and `00_EVIDENCE` §1.3 (new).
 **8** of the 19. The other **11 appear in an ordinary user's panel
 picker** — `usage-guide`, `search`, `context-options`, `results`,
 `context-output`, `trace`, `deep-analysis`, `index-health`,
-`token-budget`, `activity-heatmap`, `architecture`. `activity-heatmap`
-is the worst: not gated **and** no content wired, so toggling
-"Knowledge Activity" yields an empty panel. That is a shipping-quality
-defect, independently fixable.
+`token-budget`, `activity-heatmap`, `architecture`. That gating gap is a shipping-quality defect, independently fixable.
+
+**Retraction — the baseline was wrong, and R2 caught it.** An earlier
+version of this block claimed `activity-heatmap` also had "no content
+wired" and rendered an empty panel. That is false. **All 29 registry ids
+have a `panelContent` entry.** The baseline's extraction pattern missed
+four panels written as ternaries
+(`'activity-heatmap': props.activityData ? (…) : (…)`).
+`activity-heatmap` is wired, has a real data source
+(`GET /projects/{id}/activity`, fetched at `App.tsx:895`) and a proper
+empty state. Retracted in `00_EVIDENCE` §1.1. **Where your document
+repeated the "no content wired" claim from the baseline, it inherits
+this error — please correct it.** The dev-gating gap itself stands and
+is independently verified.
 
 ### Specific to R6
 
@@ -506,3 +516,29 @@ defect, independently fixable.
   relocating `mcp-snippet` and `log-console` out of the panel system
   into chrome or a drawer is now cheaper, not harder. Worth revisiting
   if you hedged.
+
+### Content review — 2026-09-04
+
+**Verdict: accept.**
+
+**The Option 2 header-pill + slide-over drawer is the strongest
+structural proposal in the research set.** It resolves the scope
+mismatch cleanly (a global concern gets global chrome rather than
+per-project chrome), reclaims sidebar width, survives sidebar collapse,
+and gives the queue 380px — enough to show full paths, which directly
+addresses the truncation in baseline §3.1. It also survives Compact
+better than any sidebar-based option, which matters now that Compact is
+a small desktop-app window rather than a breakpoint.
+
+**Convergence `D1` should notice:** your drawer, R3's T20 verdict
+(daemon logs are an incident tool that should expand on demand, not
+occupy permanent space), and R2's `keep` on `log-console` all point at
+the same missing primitive — **an on-demand incident surface**. Three
+independent tracks arrived at it. `D1` should treat that as one design
+element, not three.
+
+**Still outstanding** (from the feedback section above): a target window
+size for Compact, and whether the cross-project queue belongs in it. I
+lean yes — "what is the daemon doing right now, across everything" is
+close to the purest monitor question available, and R3's amended set
+puts agent-supervision at its centre. Make the argument either way.

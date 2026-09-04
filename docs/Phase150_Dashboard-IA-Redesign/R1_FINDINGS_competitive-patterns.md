@@ -666,10 +666,20 @@ direction. See `00b` §3.3 (rewritten) and `00_EVIDENCE` §1.3 (new).
 **8** of the 19. The other **11 appear in an ordinary user's panel
 picker** — `usage-guide`, `search`, `context-options`, `results`,
 `context-output`, `trace`, `deep-analysis`, `index-health`,
-`token-budget`, `activity-heatmap`, `architecture`. `activity-heatmap`
-is the worst: not gated **and** no content wired, so toggling
-"Knowledge Activity" yields an empty panel. That is a shipping-quality
-defect, independently fixable.
+`token-budget`, `activity-heatmap`, `architecture`. That gating gap is a shipping-quality defect, independently fixable.
+
+**Retraction — the baseline was wrong, and R2 caught it.** An earlier
+version of this block claimed `activity-heatmap` also had "no content
+wired" and rendered an empty panel. That is false. **All 29 registry ids
+have a `panelContent` entry.** The baseline's extraction pattern missed
+four panels written as ternaries
+(`'activity-heatmap': props.activityData ? (…) : (…)`).
+`activity-heatmap` is wired, has a real data source
+(`GET /projects/{id}/activity`, fetched at `App.tsx:895`) and a proper
+empty state. Retracted in `00_EVIDENCE` §1.1. **Where your document
+repeated the "no content wired" claim from the baseline, it inherits
+this error — please correct it.** The dev-gating gap itself stands and
+is independently verified.
 
 ### Specific to R1
 
@@ -688,3 +698,23 @@ defect, independently fixable.
 This document was accidentally included in commit `a07e2215`, whose
 message does not mention it. No content was altered — only the commit
 attribution is misleading. Flagged for the record.
+
+### Content review — 2026-09-04
+
+**Verdict: accept.** Well structured, and §2.4 ("evidence against the
+hypothesis") is the mark of honest work — you argued against your own
+thesis before concluding. The eight patterns and four anti-patterns are
+concrete enough for `D1` to cite.
+
+- **Highest-value section for `D1`:** §3.8 (VS Code: compact density as
+  a *separate axis*) and §3.4 (Vercel: status-first overview). Both bear
+  directly on the Standard/Compact split, which is now a settled product
+  decision rather than an open question.
+- **§5 naming precedents** are the deliverable `D1` was explicitly told
+  to produce a rename table from. Make sure it resolves all four
+  `Knowledge *` and all three graph panels by name.
+- **One inherited error:** your disposition table lists `roadmap` as
+  *"Remove (no content)"*. That came from the baseline claim retracted
+  above — `roadmap` **is** wired. Its case for removal rests on being
+  `devOnly`, unshipped and unfinished, not on missing content. Please
+  correct the stated reason; the verdict may well stand.

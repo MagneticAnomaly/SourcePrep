@@ -726,10 +726,20 @@ direction. See `00b` §3.3 (rewritten) and `00_EVIDENCE` §1.3 (new).
 **8** of the 19. The other **11 appear in an ordinary user's panel
 picker** — `usage-guide`, `search`, `context-options`, `results`,
 `context-output`, `trace`, `deep-analysis`, `index-health`,
-`token-budget`, `activity-heatmap`, `architecture`. `activity-heatmap`
-is the worst: not gated **and** no content wired, so toggling
-"Knowledge Activity" yields an empty panel. That is a shipping-quality
-defect, independently fixable.
+`token-budget`, `activity-heatmap`, `architecture`. That gating gap is a shipping-quality defect, independently fixable.
+
+**Retraction — the baseline was wrong, and R2 caught it.** An earlier
+version of this block claimed `activity-heatmap` also had "no content
+wired" and rendered an empty panel. That is false. **All 29 registry ids
+have a `panelContent` entry.** The baseline's extraction pattern missed
+four panels written as ternaries
+(`'activity-heatmap': props.activityData ? (…) : (…)`).
+`activity-heatmap` is wired, has a real data source
+(`GET /projects/{id}/activity`, fetched at `App.tsx:895`) and a proper
+empty state. Retracted in `00_EVIDENCE` §1.1. **Where your document
+repeated the "no content wired" claim from the baseline, it inherits
+this error — please correct it.** The dev-gating gap itself stands and
+is independently verified.
 
 ### Specific to R5
 
@@ -741,10 +751,41 @@ defect, independently fixable.
   "rework", weigh that as *building something new that reuses code*
   rather than *finishing something nearly done* — the effort estimates
   may need adjusting upward.
-- **`activity-heatmap` has no content wired at all** (`00_EVIDENCE`
-  §1.1) — the component exists but is not reachable. If your salvage
-  verdict assumed it renders today, revisit it.
+- **Correction (mine, not yours):** an earlier version of this note
+  said `activity-heatmap` has no content wired. That was a baseline
+  error, since retracted. It **is** wired, with a real data source and a
+  proper empty state. Treat it as a working component that is simply
+  absent from the default layout — which, if anything, strengthens a
+  "ship it" verdict.
 - **Compact is a small desktop-app window.** Your micro-viz vocabulary
   should state the actual pixel budget it targets, and each mark should
   still read at ~320px (the VS Code case, flagged as interesting but
   not decided).
+
+### Content review — 2026-09-04
+
+**Verdict: accept.**
+
+**Your Tremor maintenance claim was independently verified.** Installed
+`3.18.7`; npm's latest is also `3.18.7`, last published `2025-01-13` —
+20 months stale as of today. Your "no releases in 20 months" is exact.
+(Note the baseline said "we are on `^3.14.0`"; that is the declared
+range, resolving to 3.18.7. No conflict.)
+
+**"Drop Tremor; add Recharts only when a chart proposal is actually
+implemented" is the right shape of answer** — it separates the
+dependency-hygiene decision from the charting decision, so neither
+blocks the other. The 2–4 hour mechanical migration estimate is
+credible given the imports are all primitives.
+
+**Note the retraction above changes one input.** `activity-heatmap` is
+wired and working, with a real endpoint and a proper empty state. If
+your salvage verdict discounted it as unreachable, it deserves
+re-weighting — it is a finished component that is simply absent from the
+default layout, which is the cheapest possible "ship it".
+
+**For `D1`:** your §3 proposals converge with R3's finding that the
+steady-state user is supervising an agent rather than watching a build.
+A visualization that answers *"is my agent getting good context?"* would
+be the highest-value new chart in the set, and it is not currently on
+your ranked list. Worth adding.

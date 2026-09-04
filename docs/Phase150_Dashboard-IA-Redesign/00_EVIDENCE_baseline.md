@@ -66,13 +66,25 @@ from the live page, the method is given so you can re-run it.
 
 ### 1.1 Derived facts
 
-- **4 panels are registered with no content wired**: `activity-heatmap`,
-  `advisor`, `goalposts`, `roadmap`. Enabling them renders an empty
-  panel body.
-  - `activity-heatmap` is **not** `devOnly`, so it appears in the panel
-    picker for ordinary users under the name "Knowledge Activity". It
-    was present in the live picker list; it has no content entry. **A
-    normal user can toggle on a permanently empty panel.**
+- ~~**4 panels are registered with no content wired**~~ — **RETRACTED
+  2026-09-04.** This was wrong. R2's findings disputed it, and R2 was
+  right. **All 29 registry ids have a `panelContent` entry.**
+
+  The error was mine and it was a regex artifact: `activity-heatmap`,
+  `advisor`, `goalposts` and `roadmap` are written as *ternaries*
+  (`'activity-heatmap': props.activityData ? (…) : (…)`), and the
+  extraction pattern required `:` followed directly by `(`. Re-run with
+  a corrected pattern: 29 content keys, 29 registry ids, **zero
+  unwired**.
+
+  `activity-heatmap` in particular has a proper empty state — *"No
+  activity data available yet. Build your index to see activity."* —
+  and a real data source (`GET /projects/{id}/activity`, fetched in
+  `App.tsx:895`). It is not an empty panel; it is an empty *state*
+  before the first build. The claimed defect does not exist.
+
+  What the four do share is a **loading/empty placeholder** until their
+  backing hook resolves, which is ordinary behaviour, not a defect.
 - **2 `DEFAULT_LAYOUT` entries have no registry definition**:
   `agent-scope`, `watch`. Dangling.
 - **8 registry panels have no default position** at all.
@@ -121,11 +133,13 @@ picker**:
 | `activity-heatmap` — Knowledge Activity | |
 | `architecture` — Architecture | |
 
-`activity-heatmap` is the worst case: not dev-gated, **and no content
-wired** (§1.1), so a user who toggles "Knowledge Activity" gets a
-permanently empty panel.
+*(An earlier draft called `activity-heatmap` the worst case on the
+grounds that it also had no content wired. That was wrong — see the
+retraction in §1.1. It renders correctly and has a proper empty state.
+The gating gap below is unaffected and independently verified.)*
 
-**This is a shipping-quality defect, not just a design problem.** The
+**The gating gap is a shipping-quality defect, not just a design
+problem.** The
 intent — unfinished work stays behind the dev build — is correct and
 already expressed in the `devOnly` mechanism; it simply was not applied
 to 11 panels. It is independently fixable ahead of any redesign: set
@@ -174,11 +188,26 @@ from `.react-grid-item` bounding rects; fill rate computed as
 
 - Panels are **still 392px**, occupying x=328…1552.
 - Roughly **1000px of horizontal screen is unused.**
-- Root cause: `computeGridCols()` (`layout.ts:354`) caps column width at
-  `maxColWidth = 120` and responds to extra width by **adding more,
-  narrower columns** rather than widening existing ones.
-  `adjustLayoutForColChange()` then re-centres the same 4-unit panels.
-  A 4-unit panel is therefore capped at ≈480px on any display.
+- **Root cause corrected 2026-09-04** (re-measured on a fresh load;
+  R4's §1.2 arithmetic prompted the recheck). Fresh load at 2560×1000:
+  container **2232px**, panels **368px** at x=328/720/1112. 368px is the
+  12-column value for a **1200px** grid — `(1200 − 13×24)/12 = 74`,
+  `4×74 + 3×24 = 368`.
+
+  So the panels are narrow for the **same reason as §2.3**: the grid is
+  still rendering at the hardcoded `useState(1200)` because the
+  `ResizeObserver` correction does not land. **One defect explains both
+  the 1280px clip and the 2560px under-use.**
+
+  The `computeGridCols()` cap (`layout.ts:354`, `maxColWidth = 120`) is
+  real but **latent** — it only bites once the width bug is fixed, at
+  which point 2232px yields 16 columns of ~114px and 528px panels:
+  better than 368px, still capped. Fix the width bug first; the cap is
+  second in line.
+
+  *Caveat:* the 2560px viewport was browser-emulated and scaled to fit
+  the pane. The arithmetic is unambiguous but should be confirmed on a
+  physical wide display.
 
 ### 2.3 At 1280×800 — a common laptop
 
@@ -252,7 +281,7 @@ Different units (files vs nodes), different denominators, adjacent bars.
 
 | Component | LOC | Panel id | Shipped by default? |
 |---|---|---|---|
-| `viz/ActivityHeatmap.tsx` | 277 | `activity-heatmap` | **No** — not in layout, **and no content wired** |
+| `viz/ActivityHeatmap.tsx` | 277 | `activity-heatmap` | **No** — wired and working, but absent from `DEFAULT_LAYOUT` |
 | `viz/IndexHealthPanel.tsx` | 269 | `index-health` | **No** — not in `DEFAULT_LAYOUT` |
 | `viz/TokenBudgetPanel.tsx` | 104 | `token-budget` | **No** — `visible: false` |
 | `architecture/ArchitectureDiagramDetail.tsx` | — | `architecture` | **No** — not in `DEFAULT_LAYOUT` |
