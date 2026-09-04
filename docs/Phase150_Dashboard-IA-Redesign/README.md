@@ -63,10 +63,11 @@ The short version:
 | Finding | Measurement |
 |---|---|
 | Canvas is mostly empty | **59% fill** at 1600×1000; 288px and 156px holes between column groups |
-| Panels never widen | Still **392px** at a 2560px viewport; ~1000px of screen unused |
+| Panels never widen | **368px** in a 2232px container at 2560×1000 (fresh load); ~750px unused. Same `useState(1200)` cause as the clip below — *not* the `maxColWidth` cap, which is latent |
 | Right column clipped | **200px overflow, no scrollbar**, persists 40s+ at 1280×800 |
 | Registry bloat | **29 panels**; 10 visible by default, 3 of those collapsed to 64px stubs |
-| Panels that render nothing | **4** registered with no content wired; one is user-toggleable |
+| Dev gate incomplete | Only **8 of 19** non-default panels carry `devOnly`; 11 are in the ordinary user's picker |
+| ~~Panels that render nothing~~ | **RETRACTED** — regex artifact; all 29 are wired. R2 caught it. See §1.1 |
 | Truncation | Queue rows show **184px of a 727px** string — 25% |
 | Contradictory panels | "99.5% traced · 0 stale" adjacent to "No project loaded · 0 Total" |
 | Unused charting dep | `@tremor/react` imported 24× for **zero** chart components |
