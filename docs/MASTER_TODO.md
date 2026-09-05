@@ -68,6 +68,19 @@ The list below covers phases opened after the original 1-19 sequence.
 These don't all carry per-phase TODO.md files; the README.md plus the
 per-phase RESULTS.md is authoritative.
 
+- **Phase 150 (Dashboard-IA-Redesign) — research complete, design pass
+  not yet run.** Full execution tracker:
+  `docs/Phase150_Dashboard-IA-Redesign/TODO.md`.
+  Six research tracks (R1–R6) executed and reviewed; `D1` design pass
+  pending. Three decisions taken: free-form panel arrangement removed,
+  per-user layout persistence removed, Compact = a small desktop-app
+  window with a reduced information set.
+  **Blocking Eric:** confirm R3's amendment to the Compact question set.
+  **Shippable independent of the redesign:** `DashboardGrid.tsx:34`
+  measure-before-paint (one defect causes both the 1280px unreachable
+  clip and the 2560px under-use) and `devOnly` gating for the 11
+  unfinished panels currently offered to ordinary users.
+  **Largest untouched area:** accessibility — nothing was audited.
 - Phase 82 (MCP-Dogfooding) — methodology baseline; reused as
   rubric template by Phase 124
 - Phase 104 (SubAtlas) — role lens panel + per-role overrides
