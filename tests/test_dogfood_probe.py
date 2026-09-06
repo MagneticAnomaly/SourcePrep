@@ -97,6 +97,18 @@ def test_unbuilt_index_skips_every_probe():
     assert (score.passed, score.failed, score.skipped) == (0, 0, 5)
 
 
+def test_index_not_built_http_409_also_skips_every_probe():
+    """The daemon answers 409 INDEX_NOT_BUILT for context on unbuilt projects."""
+    routes = green_routes("p1")
+    routes["/projects/p1/context"] = DaemonError(
+        'HTTP 409: {"success":false,"error":{"code":"INDEX_NOT_BUILT","message":"Index has not been built yet"}}'
+    )
+    score = probe_project(FakeClient(routes), "p1", "Alpha")
+
+    assert all(r.status == "skip" for r in score.results), score.results
+    assert "not built" in score.results[0].note
+
+
 def test_project_without_a_trace_graph_skips_the_graph_probes():
     """Embeddings-only projects have no graph; that is not a tool failure."""
     routes = green_routes("p1")

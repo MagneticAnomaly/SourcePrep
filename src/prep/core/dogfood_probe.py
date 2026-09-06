@@ -27,7 +27,8 @@ if TYPE_CHECKING:
     from prep.core.audit_log import AuditLog
 
 PROBE_NAMES = ("context", "hub_files", "locate", "impact", "search")
-UNBUILT_MARKER = "setup in progress"
+UNBUILT_MARKER = "setup in progress"  # in ambient context text
+UNBUILT_CODE = "INDEX_NOT_BUILT"  # daemon error code (HTTP 409)
 MAX_CHARS = 4000
 
 
@@ -174,7 +175,15 @@ def probe_project(client: DaemonClient, project_id: str, project_name: str) -> P
 
     def _context() -> tuple[bool, str]:
         nonlocal unbuilt
-        data = client.post(f"{base}/context", {"query": "", "max_chars": MAX_CHARS, "include_atlas": True})
+        try:
+            data = client.post(
+                f"{base}/context", {"query": "", "max_chars": MAX_CHARS, "include_atlas": True}
+            )
+        except DaemonError as e:
+            if UNBUILT_CODE not in str(e):
+                raise
+            unbuilt = True
+            return False, "index not built"
         text = (data or {}).get("context") or ""
         if UNBUILT_MARKER in text:
             unbuilt = True
