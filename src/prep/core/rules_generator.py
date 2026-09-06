@@ -591,6 +591,22 @@ def _build_managed_content(
         parts.append("`prep_search` auto-detects query intent: \"where is X\" → symbol lookup,")
         parts.append("\"why X\" → concepts, \"who imports X\" → trace graph. Override with `intent` param if needed.")
         parts.append("")
+        # Dogfood feedback: a finding mentioned only in chat is lost when the
+        # session ends. Route it into the observation store with a fixed
+        # prefix so it can be aggregated across projects.
+        parts.append("### Reporting unhelpful results")
+        parts.append(
+            "If a SourcePrep result is unhelpful, incomplete, or wrong, record it "
+            "instead of only saying so in chat:"
+        )
+        parts.append("```")
+        parts.append(
+            'prep_observe(action="save", category="bug", '
+            'content="dogfood: <tool + what you asked> -> <what came back> -> <what you expected>")'
+        )
+        parts.append("```")
+        parts.append("Keep the `dogfood:` prefix — it is how these are found later.")
+        parts.append("")
         # Phase 119 Task 16: discoverability hint for the discovered-ceiling
         # mechanism. Surfaced near the search-intent section so an agent
         # diagnosing throttling symptoms is one search away from the docs.
