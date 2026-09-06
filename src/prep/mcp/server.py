@@ -4142,17 +4142,84 @@ class MCPServer:
             )
         self._mcp_call_times.append(now)
 
-    def _audit_mcp_call(self, tool_name: str, args: Dict[str, Any]) -> None:
-        """EA-B12: Record MCP tool call to audit log."""
+    # Phrases the tools emit when a call succeeded but found nothing useful.
+    _EMPTY_RESULT_MARKERS = (
+        "No results found for:",
+        "No symbols found matching:",
+        "No dependents found",
+        "No observations found",
+        "No concepts found",
+        "setup in progress",
+    )
+
+    @staticmethod
+    def _result_is_empty(result: Any, text: str) -> bool:
+        """True when a call succeeded but returned nothing an agent can use."""
+        if isinstance(result, dict):
+            if result.get("count") == 0:
+                return True
+            for key in ("results", "dependents", "observations", "findings"):
+                if key in result and not result[key]:
+                    return True
+        return any(marker in text for marker in MCPServer._EMPTY_RESULT_MARKERS)
+
+    def _audit_mcp_call(
+        self,
+        original_name: str,
+        tool_name: str,
+        args: Dict[str, Any],
+        *,
+        result: Any,
+        response: Optional[Dict[str, Any]],
+        project_id: Optional[str],
+        elapsed_ms: float,
+        error: Optional[BaseException],
+    ) -> None:
+        """Record one MCP tool call to the audit log (dogfood telemetry).
+
+        Captures enough to compute per-project, per-tool empty-result
+        rates and latency after the fact: canonical tool, legacy alias,
+        client, what the agent asked about, result size, whether the
+        result was empty, and any error.  Best-effort: never raises.
+        """
         try:
             from prep.core.audit_log import get_audit_log
 
-            audit = get_audit_log()
-            audit.record(
-                event_type="mcp_tool_call",
+            text = ""
+            if response:
+                text = "".join(
+                    str(c.get("text", ""))
+                    for c in response.get("content", [])
+                    if isinstance(c, dict)
+                )
+            query = next(
+                (str(args[k]) for k in ("query", "task", "symbol", "file_path") if args.get(k)),
+                None,
+            )
+            intent = None
+            if isinstance(result, dict) and isinstance(result.get("_intent"), dict):
+                intent = result["_intent"].get("detected")
+
+            details: Dict[str, Any] = {
+                "tool": tool_name,
+                "client": self._client_name,
+                "query": query[:200] if query else None,
+                "intent": intent,
+                "result_chars": len(text),
+                "empty": error is None and self._result_is_empty(result, text),
+                "error": type(error).__name__ if error is not None else None,
+                "elapsed_ms": round(elapsed_ms, 1),
+                "args_keys": sorted(args.keys()),
+            }
+            if original_name != tool_name:
+                details["alias"] = original_name
+
+            get_audit_log().record(
+                "mcp_tool_call",
+                f"MCP tool called: {tool_name}",
                 severity="info",
-                message=f"MCP tool called: {tool_name}",
-                metadata={"tool": tool_name, "args_keys": list(args.keys())},
+                project_id=project_id,
+                **details,
             )
         except Exception:
             pass  # Audit logging is best-effort
@@ -4165,14 +4232,20 @@ class MCPServer:
         prep_observe) are handled directly. Legacy tool names are
         transparently routed via TOOL_ALIASES with parameter transforms.
         """
+        import time
+
         from prep.mcp_tools import TOOL_ALIASES
 
         original_name = params.get("name", "")
         args = params.get("arguments", {})
 
-        # EA-B12: Rate limit + audit log
+        # EA-B12: Rate limit. The audit record is written in the
+        # ``finally`` below so it can carry the outcome of the call.
         self._check_rate_limit()
-        self._audit_mcp_call(original_name, args)
+        started = time.monotonic()
+        result: Any = None
+        response: Optional[Dict[str, Any]] = None
+        caught: Optional[BaseException] = None
 
         # Phase 50: Resolve legacy aliases to new tool names.
         # Apply parameter transforms for consolidated tools.
@@ -4212,6 +4285,7 @@ class MCPServer:
                 name = resolved
 
         project_override = args.get("project_id")
+        resolved_pid: Optional[str] = project_override
 
         try:
             # ── Primary tools (new consolidated set) ────────────────
@@ -4640,7 +4714,6 @@ class MCPServer:
             # Phase 55: Inject resolved project metadata into every response.
             # This helps LLMs detect misrouted requests (e.g. DebateHaus
             # workspace getting HomeColab data).
-            resolved_pid = project_override
             if not resolved_pid:
                 try:
                     resolved_pid = await self._resolve_project_id()
@@ -4664,16 +4737,31 @@ class MCPServer:
                     result["_project"] = resolved_pid
                 text = json.dumps(result, indent=2)
 
-            return {
+            response = {
                 "content": [{"type": "text", "text": text}],
                 "isError": False,
             }
 
         except (DaemonUnavailableError, DaemonError, InvalidParamsError) as e:
-            return {
+            caught = e
+            response = {
                 "content": [{"type": "text", "text": str(e)}],
                 "isError": True,
             }
+        finally:
+            self._audit_mcp_call(
+                original_name,
+                name,
+                args,
+                result=result,
+                response=response,
+                project_id=resolved_pid,
+                elapsed_ms=(time.monotonic() - started) * 1000,
+                error=caught or sys.exc_info()[1],
+            )
+
+        assert response is not None
+        return response
 
     async def handle_request(self, request: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         """Handle a JSON-RPC request."""
