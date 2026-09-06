@@ -54,6 +54,7 @@ class Report:
     per_tool: list[ToolStats] = field(default_factory=list)
     misses: list[dict[str, Any]] = field(default_factory=list)
     observations: list[dict[str, Any]] = field(default_factory=list)
+    probes: list[dict[str, Any]] = field(default_factory=list)
     idle_projects: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
@@ -122,6 +123,16 @@ def _dogfood_observations(obs_db: Path, since: float, until: float) -> list[tupl
         "ORDER BY created_at DESC"
     )
     return _rows(obs_db, sql, (DOGFOOD_PREFIX + "%", since, until))
+
+
+def _probe_rows(audit_db: Path, since: float, until: float) -> list[tuple[Any, ...]]:
+    """``dogfood_probe`` rows written by ``prep.core.dogfood_probe``, newest first."""
+    sql = (
+        "SELECT timestamp, project_id, details FROM audit_log "
+        "WHERE event_type = 'dogfood_probe' AND timestamp >= ? AND timestamp <= ? "
+        "ORDER BY timestamp DESC, id DESC"
+    )
+    return _rows(audit_db, sql, (since, until))
 
 
 # ── Aggregation ─────────────────────────────────────────────────────
@@ -200,6 +211,31 @@ def build_report(data_dir: Path, *, days: int = 7, now: float | None = None) -> 
             }
         )
 
+    probed: set[str] = set()
+    for ts, project_id, details_json in _probe_rows(data_dir / "audit_log.db", since, until):
+        key = project_id or ""
+        if key in probed:
+            continue  # latest scorecard per project only
+        probed.add(key)
+        try:
+            d = json.loads(details_json or "{}")
+        except json.JSONDecodeError:
+            d = {}
+        results = d.get("results") or []
+        report.probes.append(
+            {
+                "project": label(project_id),
+                "when": _iso(ts),
+                "passed": int(d.get("passed", 0)),
+                "failed": int(d.get("failed", 0)),
+                "skipped": int(d.get("skipped", 0)),
+                "failed_probes": [
+                    r.get("name") for r in results if isinstance(r, dict) and r.get("status") == "fail"
+                ],
+            }
+        )
+    report.probes.sort(key=lambda p: p["project"])
+
     report.idle_projects = sorted(
         name for pid, name in names.items() if pid not in active_ids
     )
@@ -227,6 +263,18 @@ def render_text(report: Report, *, max_misses: int = 40) -> str:
         )
     if not report.per_tool:
         lines.append("  (no calls in window)")
+
+    lines += ["", f"Probe scorecard — latest per project ({len(report.probes)})"]
+    for p in report.probes:
+        total = p["passed"] + p["failed"] + p["skipped"]
+        detail = ""
+        if p["failed_probes"]:
+            detail = "  failed: " + ", ".join(p["failed_probes"])
+        elif p["skipped"] == total:
+            detail = "  skipped (index not built)"
+        lines.append(f"  {p['project']:<26}{p['passed']}/{total} pass  {p['when']}{detail}")
+    if not report.probes:
+        lines.append("  (none — run tools/dogfood_probe.py)")
 
     lines += ["", f"Misses — empty results, newest first ({len(report.misses)} total)"]
     for m in report.misses[:max_misses]:
