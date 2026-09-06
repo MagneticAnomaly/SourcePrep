@@ -29,6 +29,23 @@ This file orchestrates work across phases by:
   recommended dispositions in `stashes-pending-review/STASH_INVENTORY.md`;
   `stash@{1}` also has `stashes-pending-review/stash-2026-05-31.md`.
 
+## Open follow-ups (added 2026-09-06)
+- [ ] **Route MCP server-mode observation/concept reads through the daemon** —
+  `src/prep/mcp/server.py:1545` (`_assemble_l2_context`, line 1533) imports
+  `observation_store` and `concept_store` and reads them **from local disk even
+  in server mode**. Server mode is otherwise a pure httpx proxy to the daemon,
+  so this is the one path that breaks the abstraction. Two consequences:
+  (1) a bridge installed away from the project cannot serve L2 "Working Area
+  Context" for embedded-mode projects, since `.sourceprep/` lives in the project
+  tree; (2) under macOS TCC — Claude Desktop spawns MCP servers via
+  `Contents/Helpers/disclaimer`, which disclaims responsibility — a project on an
+  external volume is unreadable to the bridge entirely. Currently wrapped in
+  `try/except` returning `""`, so it **degrades silently**: the block is simply
+  absent, with no warning that context was dropped. Fix: add a daemon endpoint
+  for directory-anchored observations/concepts and have server mode call it;
+  keep the local read only for direct mode. Background:
+  `.handoff/HANDOFF-MCP-DESKTOP-TCC-DISCLAIM-2026-09-05.md` §9.
+
 ## Quick links (authoritative docs)
 - `ROADMAP.md`
 - `PHASES.md`
