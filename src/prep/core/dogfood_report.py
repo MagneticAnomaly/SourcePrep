@@ -23,10 +23,11 @@ import math
 import sqlite3
 import time
 from collections import Counter, defaultdict
+from collections.abc import Iterator, Sequence
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
+from typing import Any
 
 DOGFOOD_PREFIX = "dogfood:"
 UNKNOWN_PROJECT = "(unknown)"
@@ -49,13 +50,13 @@ class Report:
     since: float
     until: float
     calls: int = 0
-    clients: Dict[str, int] = field(default_factory=dict)
-    per_tool: List[ToolStats] = field(default_factory=list)
-    misses: List[Dict[str, Any]] = field(default_factory=list)
-    observations: List[Dict[str, Any]] = field(default_factory=list)
-    idle_projects: List[str] = field(default_factory=list)
+    clients: dict[str, int] = field(default_factory=dict)
+    per_tool: list[ToolStats] = field(default_factory=list)
+    misses: list[dict[str, Any]] = field(default_factory=list)
+    observations: list[dict[str, Any]] = field(default_factory=list)
+    idle_projects: list[str] = field(default_factory=list)
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         d = asdict(self)
         d["per_tool"] = [asdict(s) for s in self.per_tool]
         return d
@@ -64,7 +65,7 @@ class Report:
 # ── Store readers ───────────────────────────────────────────────────
 
 
-def _rows(db_path: Path, sql: str, params: Sequence[Any]) -> List[Tuple[Any, ...]]:
+def _rows(db_path: Path, sql: str, params: Sequence[Any]) -> list[tuple[Any, ...]]:
     """Run one read-only query; a missing file or table is an empty result."""
     if not db_path.exists():
         return []
@@ -80,11 +81,11 @@ def _rows(db_path: Path, sql: str, params: Sequence[Any]) -> List[Tuple[Any, ...
         conn.close()
 
 
-def _project_names(registry_db: Path) -> Dict[str, str]:
-    return {pid: name for pid, name in _rows(registry_db, "SELECT id, name FROM projects", ())}
+def _project_names(registry_db: Path) -> dict[str, str]:
+    return dict(_rows(registry_db, "SELECT id, name FROM projects", ()))
 
 
-def _mcp_calls(audit_db: Path, since: float, until: float) -> Iterator[Dict[str, Any]]:
+def _mcp_calls(audit_db: Path, since: float, until: float) -> Iterator[dict[str, Any]]:
     """Yield normalised ``mcp_tool_call`` rows, newest first.
 
     Rows written before the outcome telemetry landed carry only
@@ -114,7 +115,7 @@ def _mcp_calls(audit_db: Path, since: float, until: float) -> Iterator[Dict[str,
         }
 
 
-def _dogfood_observations(obs_db: Path, since: float, until: float) -> List[Tuple[Any, ...]]:
+def _dogfood_observations(obs_db: Path, since: float, until: float) -> list[tuple[Any, ...]]:
     sql = (
         "SELECT project_id, category, content, file_path, created_at FROM observations "
         "WHERE content LIKE ? AND created_at >= ? AND created_at <= ? "
@@ -126,7 +127,7 @@ def _dogfood_observations(obs_db: Path, since: float, until: float) -> List[Tupl
 # ── Aggregation ─────────────────────────────────────────────────────
 
 
-def _percentile(values: List[float], pct: float) -> float:
+def _percentile(values: list[float], pct: float) -> float:
     if not values:
         return 0.0
     ordered = sorted(values)
@@ -135,22 +136,22 @@ def _percentile(values: List[float], pct: float) -> float:
 
 
 def _iso(ts: float) -> str:
-    return datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%d %H:%M")
+    return datetime.fromtimestamp(ts, tz=UTC).strftime("%Y-%m-%d %H:%M")
 
 
-def build_report(data_dir: Path, *, days: int = 7, now: Optional[float] = None) -> Report:
+def build_report(data_dir: Path, *, days: int = 7, now: float | None = None) -> Report:
     until = time.time() if now is None else now
     since = until - days * DAY_SECONDS
     names = _project_names(data_dir / "registry.db")
 
-    def label(project_id: Optional[str]) -> str:
+    def label(project_id: str | None) -> str:
         if not project_id:
             return UNKNOWN_PROJECT
         return names.get(project_id, project_id[:8])
 
     report = Report(since=since, until=until)
     clients: Counter[str] = Counter()
-    grouped: Dict[Tuple[str, str], List[Dict[str, Any]]] = defaultdict(list)
+    grouped: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
     active_ids: set[str] = set()
 
     for call in _mcp_calls(data_dir / "audit_log.db", since, until):
