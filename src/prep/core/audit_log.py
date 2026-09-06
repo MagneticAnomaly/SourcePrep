@@ -139,11 +139,12 @@ class AuditLog:
         self._conn.commit()
 
     def _ensure_init(self) -> None:
-        """Auto-initialize with default path if not already initialized."""
+        """Auto-initialize under data_dir() if not already initialized."""
         if self._conn is not None:
             return
-        default_path = Path.home() / ".local" / "share" / "sourceprep" / "audit_log.db"
-        self.init(default_path)
+        from prep.core.paths import data_dir
+
+        self.init(data_dir() / "audit_log.db")
 
     def record(
         self,
