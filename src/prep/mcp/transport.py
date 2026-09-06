@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Optional
 try:
     from fastapi import FastAPI, Request, Response
     from fastapi.responses import StreamingResponse
-    from fastapi.middleware.base import BaseHTTPMiddleware
+    from starlette.middleware.base import BaseHTTPMiddleware
     import uvicorn
 except ImportError:
     FastAPI = None
