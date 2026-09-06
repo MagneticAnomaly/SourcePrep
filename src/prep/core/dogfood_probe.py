@@ -135,6 +135,36 @@ def _skip(names: Iterable[str], note: str) -> list[ProbeResult]:
     return [ProbeResult(n, "skip", note=note) for n in names]
 
 
+def _trace_exists(client: DaemonClient, base: str) -> bool:
+    """False only when the daemon says so; on error let hub_files decide."""
+    try:
+        data = client.get(f"{base}/trace/status")
+    except DaemonError:
+        return True
+    return bool((data or {}).get("exists", True))
+
+
+def _locate_probe(client: DaemonClient, base: str, hub: str) -> Callable[[], tuple[bool, str]]:
+    stem = PurePosixPath(hub).stem
+
+    def _locate() -> tuple[bool, str]:
+        data = client.post(f"{base}/trace/search", {"query": stem, "limit": 5})
+        nodes = (data or {}).get("nodes", [])
+        return bool(nodes), f"{len(nodes)} symbols for '{stem}'"
+
+    return _locate
+
+
+def _impact_probe(client: DaemonClient, base: str, hub: str) -> Callable[[], tuple[bool, str]]:
+    def _impact() -> tuple[bool, str]:
+        node = quote(f"file:{hub}", safe="/:")
+        data = client.get(f"{base}/trace/impact/{node}?max_hops=1&max_nodes=30")
+        deps = (data or {}).get("dependents", [])
+        return bool(deps), f"{len(deps)} dependents of {hub}"
+
+    return _impact
+
+
 def probe_project(client: DaemonClient, project_id: str, project_name: str) -> ProjectScore:
     base = f"/projects/{project_id}"
     score = ProjectScore(project_id, project_name)
@@ -158,40 +188,31 @@ def probe_project(client: DaemonClient, project_id: str, project_name: str) -> P
         return score
     score.results.append(context)
 
-    # ── hub_files: supplies the target for locate and impact ──
+    # ── graph probes: need a trace graph, then a hub file to target ──
     hub: str | None = None
-
-    def _hub_files() -> tuple[bool, str]:
-        nonlocal hub
-        data = client.get(f"{base}/trace/hub_files?k=3")
-        hubs = [
-            h["path"]
-            for h in (data or {}).get("hub_files", [])
-            if isinstance(h, dict) and h.get("path")
-        ]
-        hub = hubs[0] if hubs else None
-        return bool(hubs), ", ".join(hubs) if hubs else "no hub files"
-
-    score.results.append(_run("hub_files", _hub_files))
-    stem = PurePosixPath(hub).stem if hub else None
-
-    if hub is None:
-        score.results += _skip(("locate", "impact"), "no hub file")
+    if not _trace_exists(client, base):
+        score.results += _skip(("hub_files", "locate", "impact"), "no trace graph")
     else:
 
-        def _locate() -> tuple[bool, str]:
-            data = client.post(f"{base}/trace/search", {"query": stem, "limit": 5})
-            nodes = (data or {}).get("nodes", [])
-            return bool(nodes), f"{len(nodes)} symbols for '{stem}'"
+        def _hub_files() -> tuple[bool, str]:
+            nonlocal hub
+            data = client.get(f"{base}/trace/hub_files?k=3")
+            hubs = [
+                h["path"]
+                for h in (data or {}).get("hub_files", [])
+                if isinstance(h, dict) and h.get("path")
+            ]
+            hub = hubs[0] if hubs else None
+            return bool(hubs), ", ".join(hubs) if hubs else "no hub files"
 
-        def _impact() -> tuple[bool, str]:
-            node = quote(f"file:{hub}", safe="/:")
-            data = client.get(f"{base}/trace/impact/{node}?max_hops=1&max_nodes=30")
-            deps = (data or {}).get("dependents", [])
-            return bool(deps), f"{len(deps)} dependents of {hub}"
+        score.results.append(_run("hub_files", _hub_files))
+        if hub is None:
+            score.results += _skip(("locate", "impact"), "no hub file")
+        else:
+            score.results.append(_run("locate", _locate_probe(client, base, hub)))
+            score.results.append(_run("impact", _impact_probe(client, base, hub)))
 
-        score.results.append(_run("locate", _locate))
-        score.results.append(_run("impact", _impact))
+    stem = PurePosixPath(hub).stem if hub else None
 
     def _search() -> tuple[bool, str]:
         query = f"what does {stem} do" if stem else "main entry point"

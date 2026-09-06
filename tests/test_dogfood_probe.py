@@ -59,6 +59,7 @@ class FakeClient:
 def green_routes(pid):
     return {
         f"/projects/{pid}/context": lambda payload: SEARCH if payload.get("query") else AMBIENT,
+        f"/projects/{pid}/trace/status": {"exists": True, "enabled": True},
         f"/projects/{pid}/trace/hub_files": HUBS,
         f"/projects/{pid}/trace/search": LOCATE,
         f"/projects/{pid}/trace/impact/": IMPACT,
@@ -94,6 +95,18 @@ def test_unbuilt_index_skips_every_probe():
     assert all(r.status == "skip" for r in score.results)
     assert "not built" in _by_name(score)["context"].note
     assert (score.passed, score.failed, score.skipped) == (0, 0, 5)
+
+
+def test_project_without_a_trace_graph_skips_the_graph_probes():
+    """Embeddings-only projects have no graph; that is not a tool failure."""
+    routes = green_routes("p1")
+    routes["/projects/p1/trace/status"] = {"exists": False, "enabled": True}
+    by = _by_name(probe_project(FakeClient(routes), "p1", "Alpha"))
+
+    assert by["context"].status == "pass"
+    assert [by[n].status for n in ("hub_files", "locate", "impact")] == ["skip"] * 3
+    assert "no trace graph" in by["hub_files"].note
+    assert by["search"].status == "pass"
 
 
 def test_no_hub_files_fails_that_probe_and_skips_the_ones_that_need_a_hub():
