@@ -18,8 +18,8 @@ export default defineConfig({
   server: {
     host: '0.0.0.0',
     cors: true,
-    port: 5174,
-    strictPort: true,
+    port: 5274,
+    strictPort: false,
     fs: {
       allow: [repoRootPath],
     },
