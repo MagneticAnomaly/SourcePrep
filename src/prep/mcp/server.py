@@ -1777,7 +1777,7 @@ class MCPServer:
         self,
         file_path: Optional[str] = None,
         symbol: Optional[str] = None,
-        max_hops: int = 2,
+        max_hops: int = 1,
         scope: Optional[str] = None,  # Phase 120: named scope (informational only for trace)
         project_override: Optional[str] = None,
     ) -> Dict[str, Any]:
@@ -1796,7 +1796,7 @@ class MCPServer:
         try:
             max_hops = min(int(max_hops), 4)
         except Exception:
-            max_hops = 2
+            max_hops = 1
 
         data = await self._api_get(
             f"/projects/{project_id}/trace/impact/{node_id}?max_hops={max_hops}&max_nodes=30"
@@ -1853,6 +1853,11 @@ class MCPServer:
                 lines.append(f"\nTransitive dependents ({len(d2)}):")
                 for dep in d2:
                     lines.append(f"  {dep.get('name', '?')} ({dep.get('path', '')})")
+            elif max_hops <= 1:
+                lines.append(
+                    "\nShowing direct dependents only (depth 1). "
+                    "Call again with max_hops=2 to include transitive dependents."
+                )
         else:
             lines.append("No dependents found — this node has no reverse dependencies.")
 
@@ -4427,7 +4432,7 @@ class MCPServer:
                     result = await self.tool_impact(
                         file_path=clean_query if "/" in clean_query else None,
                         symbol=clean_query if "/" not in clean_query else None,
-                        max_hops=2,
+                        max_hops=1,
                         scope=args.get("scope"),  # Phase 120
                         project_override=project_override,
                     )
@@ -4570,7 +4575,7 @@ class MCPServer:
                     result = await self.tool_impact(
                         file_path=args.get("file_path"),
                         symbol=args.get("symbol"),
-                        max_hops=args.get("max_hops", 2),
+                        max_hops=args.get("max_hops", 1),
                         scope=args.get("scope"),  # Phase 120
                         project_override=project_override,
                     )

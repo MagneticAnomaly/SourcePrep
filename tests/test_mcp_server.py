@@ -257,6 +257,55 @@ class TestToolBuild:
             assert result["status"] == "already_building"
 
 
+class TestToolImpact:
+    """prep_impact defaults to depth 1 (direct dependents only) — Halbert
+    review 4.4: a 2-hop default on a hub returned an overwhelming list
+    where a short actionable one was needed."""
+
+    @pytest.mark.asyncio
+    async def test_default_depth_is_one(self, server):
+        with patch.object(server, "_api_get", new_callable=AsyncMock) as mock_get:
+            mock_get.return_value = {"target": {}, "dependents": []}
+            await server.tool_impact(file_path="src/hub.py")
+            url = mock_get.call_args[0][0]
+            assert "max_hops=1" in url
+
+    @pytest.mark.asyncio
+    async def test_explicit_deeper_hops_pass_through(self, server):
+        with patch.object(server, "_api_get", new_callable=AsyncMock) as mock_get:
+            mock_get.return_value = {"target": {}, "dependents": []}
+            await server.tool_impact(file_path="src/hub.py", max_hops=2)
+            url = mock_get.call_args[0][0]
+            assert "max_hops=2" in url
+
+    @pytest.mark.asyncio
+    async def test_depth_one_result_suggests_expanding(self, server):
+        with patch.object(server, "_api_get", new_callable=AsyncMock) as mock_get:
+            mock_get.return_value = {
+                "target": {"name": "hub.py", "file_path": "src/hub.py"},
+                "dependents": [
+                    {"name": "caller", "path": "src/caller.py", "distance": 1},
+                ],
+            }
+            result = await server.tool_impact(file_path="src/hub.py")
+            assert "Direct dependents (1)" in result["_to_markdown"]
+            assert "max_hops=2" in result["_to_markdown"]  # expand hint
+
+    @pytest.mark.asyncio
+    async def test_transitive_dependents_render_without_hint(self, server):
+        with patch.object(server, "_api_get", new_callable=AsyncMock) as mock_get:
+            mock_get.return_value = {
+                "target": {"name": "hub.py", "file_path": "src/hub.py"},
+                "dependents": [
+                    {"name": "caller", "path": "src/caller.py", "distance": 1},
+                    {"name": "upstream", "path": "src/up.py", "distance": 2},
+                ],
+            }
+            result = await server.tool_impact(file_path="src/hub.py", max_hops=2)
+            assert "Transitive dependents (1)" in result["_to_markdown"]
+            assert "Call again with max_hops" not in result["_to_markdown"]
+
+
 class TestToolSearch:
     """Test prep_search tool (query-based context with trace + routing)."""
 
