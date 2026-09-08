@@ -214,7 +214,17 @@ def test_preflight_reports_the_locality_requirement(env, monkeypatch):
     assert d["locality"]["required"] is True
     assert d["locality"]["satisfied"] is False
     assert d["locality"]["detail"]
+    assert d["locality"]["tasks"] == ["archeology.protocol", "archeology.redteam",
+                                      "archeology.subsystem"]
     assert d["fits"] is False  # never offer Authorize on a blocked project
+
+
+def test_preflight_never_names_the_model_when_refusing_on_locality(env, monkeypatch):
+    """A1 holds on the refusal path too — CloudModelBlockedError names the model."""
+    client, pid = env
+    monkeypatch.setattr(arch, "_client_for_task", lambda t: Client(**VENDOR))
+    body = client.get(f"/projects/{pid}/archeology/preflight").text
+    assert "some-model" not in body
 
 
 def test_preflight_is_quiet_for_a_project_without_the_policy(tmp_path, monkeypatch):
@@ -247,3 +257,12 @@ def test_an_unrestricted_project_leaves_the_per_call_gate_off(tmp_path):
     local = Client(**LOCAL)
     _build(repo, idx, local).run()
     assert getattr(local, "require_local_models", False) is False
+
+
+def test_run_refusal_never_names_the_model(env, monkeypatch):
+    client, pid = env
+    monkeypatch.setattr(arch, "_client_for_task", lambda t: Client(**VENDOR))
+    r = client.post(f"/projects/{pid}/archeology/run", json=_run_body())
+    assert r.status_code == 409
+    assert "some-model" not in r.text
+    assert r.json()["error"]["details"]["tasks"]

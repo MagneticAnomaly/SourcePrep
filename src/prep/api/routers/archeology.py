@@ -124,22 +124,42 @@ def _locality(repo_root: Path, clients: Dict[str, Any]) -> Dict[str, Any]:
     Authorize, rather than letting the user read a cost estimate for a run
     that is going to be refused.
     """
-    from prep.core.archeology.build import assert_local_models
-    from prep.core.model_locality import CloudModelBlockedError
+    from prep.core.model_locality import is_local_model_target
     from prep.core.team_config import load_admin_policy
 
     try:
         required = bool(load_admin_policy(Path(repo_root)).model.require_local_models)
     except Exception:
         logger.debug("[Archeology] could not read the admin policy", exc_info=True)
-        return {"required": False, "satisfied": True, "detail": ""}
+        return {"required": False, "satisfied": True, "detail": "", "tasks": []}
     if not required:
-        return {"required": False, "satisfied": True, "detail": ""}
-    try:
-        assert_local_models(Path(repo_root), clients)
-    except CloudModelBlockedError as exc:
-        return {"required": True, "satisfied": False, "detail": str(exc)}
-    return {"required": True, "satisfied": True, "detail": ""}
+        return {"required": False, "satisfied": True, "detail": "", "tasks": []}
+
+    # The message is composed here rather than reused from
+    # ``CloudModelBlockedError``, whose text names the model — fine for the
+    # log, but this one is rendered in the modal, and no response from this
+    # router names a vendor model (A1). The endpoint is what the user changes.
+    offenders = [
+        task_id for task_id, client in sorted(clients.items())
+        if client is not None
+        and not is_local_model_target(
+            str(getattr(client, "provider", "") or ""),
+            str(getattr(client, "model", "") or ""),
+            endpoint_url=str(getattr(client, "endpoint_url", "") or ""),
+        )
+    ]
+    if not offenders:
+        return {"required": True, "satisfied": True, "detail": "", "tasks": []}
+    return {
+        "required": True,
+        "satisfied": False,
+        "tasks": offenders,
+        "detail": (
+            "This project requires models that run on this machine. The endpoint "
+            f"assigned to {', '.join(offenders)} cannot be proven local — it must "
+            "be a local runtime on a loopback address, with no cloud tag."
+        ),
+    }
 
 
 def _file_sizes(repo_root: Path, paths: List[str]) -> Dict[str, int]:
@@ -281,22 +301,23 @@ def archeology_run(project_id: str, req: RunRequest) -> Dict[str, Any]:
             hint="Assign the archeology worker and coordinator tasks, then retry.",
         )
 
-    from prep.core.archeology.build import assert_local_models
-    from prep.core.model_locality import CloudModelBlockedError
-    try:
-        assert_local_models(repo_root, {
-            TASK_SUBSYSTEM: worker_client,
-            TASK_PROTOCOL: coordinator_client,
-            TASK_REDTEAM: _client_for_task(TASK_REDTEAM),
-        })
-    except CloudModelBlockedError as exc:
+    # The build enforces this again before its first call; refusing here turns
+    # a background failure into an answer the caller can act on. The detail is
+    # the router's own wording, not CloudModelBlockedError's — that names the
+    # model, and no response from this router does (A1).
+    locality = _locality(repo_root, {
+        TASK_SUBSYSTEM: worker_client,
+        TASK_PROTOCOL: coordinator_client,
+        TASK_REDTEAM: _client_for_task(TASK_REDTEAM),
+    })
+    if not locality["satisfied"]:
         raise ApiException(
             status_code=409, code="ARCHEOLOGY_NONLOCAL_MODEL",
-            message="This project requires models that run on this machine.",
+            message=locality["detail"],
             hint="Assign a local endpoint to the archeology tasks, or clear "
                  "require_local_models in the project's team_config.json.",
-            details={"reason": str(exc)},
-        ) from exc
+            details={"tasks": locality["tasks"]},
+        )
 
     if req.window_tokens:
         _store_window(str(getattr(worker_client, "endpoint_id", "") or ""), req.window_tokens)

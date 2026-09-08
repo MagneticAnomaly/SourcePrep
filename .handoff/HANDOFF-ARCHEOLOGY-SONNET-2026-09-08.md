@@ -24,7 +24,7 @@ export interface PreflightData {
   // machine. `fits` is already false in that case and `reason` says so, but
   // the modal must show `detail` — otherwise Authorize is disabled with no
   // explanation the user can act on.
-  locality: { required: boolean; satisfied: boolean; detail: string };
+  locality: { required: boolean; satisfied: boolean; detail: string; tasks: string[] };
 }
 export interface ArcheologyPreflightModalProps {
   open: boolean; data: PreflightData | null; loading: boolean;
