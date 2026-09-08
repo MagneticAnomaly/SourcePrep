@@ -1498,6 +1498,20 @@ class MCPServer:
             if l2_section:
                 md_parts.append(l2_section)
 
+        # Plan 2026-09-08 (O5/A9): Archeology L0 — the executive plus one
+        # line per cluster, hard-capped so it fits inside prep()'s budget.
+        try:
+            from prep.mcp.archeology_lod import load_l0, resolve_idx_dir
+            _arch_idx = resolve_idx_dir(project_id)
+            if _arch_idx is not None:
+                _l0 = load_l0(_arch_idx)
+                if _l0:
+                    md_parts.append("\n---\n")
+                    md_parts.append(_l0)
+                    result["archeology_snapshot"] = True
+        except Exception as e:
+            logger.debug("Archeology L0 failed: %s", e)
+
         # Phase 87: Inject immune system alerts into ambient context
         try:
             from prep.core.alert_queue import alert_queue
@@ -3897,6 +3911,17 @@ class MCPServer:
             ],
         },
         {
+            "name": "prep-archeology",
+            "description": "Read one subsystem's archeology dossier — verified model, state machine, and long-form narrative",
+            "arguments": [
+                {
+                    "name": "cluster",
+                    "description": "Subsystem name or cluster id from the Archeology section of `prep`",
+                    "required": True,
+                },
+            ],
+        },
+        {
             "name": "prep-health",
             "description": "Check codebase health — audit findings, tech debt, and improvement recommendations",
             "arguments": [
@@ -4032,6 +4057,63 @@ class MCPServer:
                                 "3. Call `prep_impact` on key files to trace the dependency graph.\n"
                                 "4. Explain how the pieces connect — data flow, call chains, design patterns.\n"
                                 "5. Summarize with a clear mental model I can use going forward."
+                            ),
+                        },
+                    }
+                ],
+            }
+
+        elif name == "prep-archeology":
+            # Plan 2026-09-08 (O5): L1 + L3 for one cluster, matched by
+            # cluster id first and then by name, so the label an agent read
+            # in prep()'s Archeology section is enough to ask with.
+            wanted = str(arguments.get("cluster", "")).strip()
+            body = f"No archeology snapshot holds a subsystem called '{wanted}'."
+            try:
+                from prep.mcp.archeology_lod import (
+                    _read_dossiers, load_l1, load_l3, resolve_idx_dir,
+                )
+                pid = await self._resolve_project_id()
+                idx = resolve_idx_dir(pid)
+                cid = None
+                if idx is not None and wanted:
+                    dossiers = _read_dossiers(idx)
+                    if wanted in dossiers:
+                        cid = wanted
+                    else:
+                        cid = next(
+                            (k for k, d in dossiers.items()
+                             if str(d.get("name", "")).lower() == wanted.lower()),
+                            None,
+                        )
+                if idx is not None and cid:
+                    import json as _json
+                    l1 = load_l1(idx, cid) or {}
+                    l3 = load_l3(idx, cid)
+                    body = (
+                        f"## {l1.get('name', cid)} (`{cid}`)\n\n"
+                        "### Verified model (L1)\n\n```json\n"
+                        + _json.dumps(l1, indent=2, ensure_ascii=False)
+                        + "\n```\n\n### Narrative (L3)\n\n"
+                        + (l3 or "_No narrative was recorded for this subsystem._")
+                    )
+            except Exception as e:
+                logger.debug("prep-archeology prompt failed: %s", e)
+            return {
+                "description": "Subsystem archeology dossier",
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": {
+                            "type": "text",
+                            "text": (
+                                f"Explain the `{wanted}` subsystem to me using its archeology dossier "
+                                "below, then answer my questions about it.\n\n"
+                                "Treat every claim's verdict as its confidence: `verified` matches a real "
+                                "parser edge, `plausible` only an inferred one, `absent` matches no edge in "
+                                "the graph at all — say so rather than repeating an absent claim as fact.\n\n"
+                                "Call `prep_search` for anything the dossier leaves open.\n\n"
+                                + body
                             ),
                         },
                     }
@@ -4528,6 +4610,34 @@ class MCPServer:
                         "original_query": query_text,
                         "clean_query": clean_query,
                     }
+
+                # Plan 2026-09-08 (O5, E5/F3): attach archeology claims to the
+                # hits for the two intents that ask *why* and *what reaches
+                # what*. Applied to assembled hits, never inside index.search().
+                if (
+                    isinstance(result, dict)
+                    and detected_intent in (SearchIntent.TRACE, SearchIntent.RATIONALE)
+                ):
+                    try:
+                        from prep.mcp.archeology_lod import (
+                            attach_to_hits, render_attachments, resolve_idx_dir,
+                        )
+                        _pid = await self._resolve_project_id(override=project_override)
+                        _idx = resolve_idx_dir(_pid)
+                        if _idx is not None:
+                            _hits = []
+                            for _key in ("chunks", "sources"):
+                                _v = result.get(_key)
+                                if isinstance(_v, list):
+                                    _hits.extend(_v)
+                            if _hits and attach_to_hits(_idx, _hits):
+                                _md = render_attachments(_hits)
+                                if _md:
+                                    result["_to_markdown"] = (
+                                        result.get("_to_markdown", "") + _md
+                                    )
+                    except Exception as e:
+                        logger.debug("Archeology attachment failed: %s", e)
                 # Phase 50 Sprint 3: Nudge if prep hasn't been called yet
                 if not self._prep_called and isinstance(result, dict):
                     md = result.get("_to_markdown", "")

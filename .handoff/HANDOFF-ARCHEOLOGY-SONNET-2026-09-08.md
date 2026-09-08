@@ -18,6 +18,13 @@ export interface PreflightData {
   window_tokens: number | null; fits: boolean; reason: string;
   endpoint: { id: string; display_name: string; context_window: number | null } | null;
   gate: { allowed: boolean; tier: string };
+  // Added 2026-09-08 with the model-locality gate. `required` is true when the
+  // project set admin_policy.model.require_local_models; `satisfied` is false
+  // when an assigned archeology endpoint cannot be proven to run on this
+  // machine. `fits` is already false in that case and `reason` says so, but
+  // the modal must show `detail` — otherwise Authorize is disabled with no
+  // explanation the user can act on.
+  locality: { required: boolean; satisfied: boolean; detail: string; tasks: string[] };
 }
 export interface ArcheologyPreflightModalProps {
   open: boolean; data: PreflightData | null; loading: boolean;
@@ -25,9 +32,12 @@ export interface ArcheologyPreflightModalProps {
   onAuthorize(args: { origin: string; token_ceiling: number; resolution: number; window_tokens?: number }): void;
 }
 ```
-Behaviour: (1) lists clusters with token estimates and flags `parts_needed !== 1` rows; (2) shows the largest single prompt and the totals; (3) when `window_tokens` is null shows a numeric "context window" input and disables Authorize until filled; (4) requires a non-empty "origin of this code" text and a checked acknowledgement before Authorize enables (A10); (5) `token_ceiling` defaults to `Math.ceil(total_input_tokens * 1.5)`; (6) when `gate.allowed` is false shows the upgrade path and disables Authorize; (7) when `fits` is false shows `reason` and disables Authorize; (8) Authorize button label is "Authorize and launch archeology", never a price unless `endpoint` carries a price table (then append the computed figure).
+Behaviour: (1) lists clusters with token estimates and flags `parts_needed !== 1` rows; (2) shows the largest single prompt and the totals; (3) when `window_tokens` is null shows a numeric "context window" input and disables Authorize until filled; (4) requires a non-empty "origin of this code" text and a checked acknowledgement before Authorize enables (A10); (5) `token_ceiling` defaults to `Math.ceil(total_input_tokens * 1.5)`; (6) when `gate.allowed` is false shows the upgrade path and disables Authorize; (7) when `fits` is false shows `reason` and disables Authorize — and when
+`locality.satisfied` is false additionally shows `locality.detail`, which names
+the endpoint that cannot be proven local, since that is the one refusal the
+user can fix without changing the run's shape; (8) Authorize button label is "Authorize and launch archeology", never a price unless `endpoint` carries a price table (then append the computed figure).
 
-Tests (Vitest + Testing Library): authorize disabled until origin + acknowledgement; disabled when `fits` false; window input appears when `window_tokens` is null and enables authorize once filled; oversize rows carry `data-oversize="true"`.
+Tests (Vitest + Testing Library): authorize disabled until origin + acknowledgement; disabled when `fits` false; window input appears when `window_tokens` is null and enables authorize once filled; oversize rows carry `data-oversize="true"`; a project with `locality.required && !locality.satisfied` renders `locality.detail` and keeps Authorize disabled.
 
 - [ ] Commit: `feat(ui): archeology pre-flight modal`.
 
