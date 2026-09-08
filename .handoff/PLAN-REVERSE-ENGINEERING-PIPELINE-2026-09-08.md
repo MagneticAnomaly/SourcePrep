@@ -388,3 +388,24 @@ Tool schemas are in `src/prep/mcp_tools.py`; handlers and the prompt list are in
 
 ### B9. Feature gate entry (DECISION NEEDED)
 `src/prep/core/feature_gate.py` gates features by `Tier` (`FREE`, `MONTHLY`, `PERPETUAL`, `TEAM`, `ENTERPRISE`). Archeology needs an entry (`"archeology": Tier.?`). The tier is a product decision and is left open here. The pre-flight modal should read the gate and show the upgrade path rather than a disabled button.
+
+## Review Addendum C — 2026-09-08 (runtime wiring, third pass)
+
+### C1. Two assignment modes, not one
+`server._get_llm_client_for_task()` (`src/prep/server.py:648`) resolves task → slot → config in `structured` mode and task → assignment block → endpoint in `mapped` mode. The archeology task ids must be resolvable in both. In mapped mode the LLM Assignments UI needs an assignment row for them. The pre-flight modal calls the same resolver and shows whatever endpoint comes back, which is what keeps vendor names out of the UI (A1).
+
+### C2. Status reaches the 3-wave view as its own payload
+`GraphEnrichmentPipelineProps` (`GraphEnrichmentPipeline.tsx:49`) carries one status prop per runtime (`inferredEdges`, `deepening`, `deepKnowledge`, …) because shared props leaked progress between rows. Add `archeology?: ArcheologyStatus` with per-cluster entries (cluster id, state, tokens in/out, transitions found) and the reflexion convergence figure. It is populated from a dedicated status endpoint and never folded into an existing prop.
+
+### C3. Staleness is detected, never auto-repaired
+`trace_manifest.json` records a `content_hash` per file and `layered_index.py:296` already compares a file's hash against it. The archeology manifest (B4) stores the trace manifest hash it was built from. When any file hash has changed since the snapshot, the panel shows "stale, built from an earlier tree" and offers a manual re-run through the pre-flight modal. No watcher, no automatic re-run (A4, B6).
+
+### C4. Tests to add, matched to the existing suites
+- Keep set: extend `tests/test_reset_barrier_finalize_scope.py` and `tests/test_scoped_full_reset.py` so both reset scopes leave the four archeology files in place.
+- Provenance: a case beside `tests/test_phase145_provenance_preserves_hash_algo.py` for `compute_stage_provenance(project_id, "archeology")` reading the new manifest.
+- Disabled stages: a case in `tests/test_disabled_stages.py` that `pipeline_mode=reverse_engineer` gates `deepening`, `antibodies`, `audit`, `rules` and leaves `inferred_edges` on (B5).
+- Profile resolution: `tests/test_pipeline_profiles.py` gains the layer-3 default-profile override (A4).
+- Verifier: `tests/test_reflexion_verifier.py` covers all three verdicts (`verified`, `plausible`, `absent`) against fixture edge files.
+
+### C5. Structural clusters are the unit of work everywhere
+`build_clusters_structural()` (`cluster.py:865`) output is the unit for the cost estimate (A7), the resume checkpoint (A6), the status payload (C2), and the blueprint jsonl keys. One cluster id namespace, assigned once in Wave 1 and never renumbered.
