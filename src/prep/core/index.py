@@ -441,6 +441,13 @@ class CodeIndex:
         files_embedded = 0
         chunks_reused = 0
         chunks_embedded = 0
+        # Pre-embed secret scan. Resolved once per build from the project's
+        # own team_config.json; "off" for every project that has not opted in,
+        # in which case apply_secret_policy is a cheap no-op.
+        from prep.core.secret_scan import apply_secret_policy, resolve_index_secret_mode
+        secret_mode = resolve_index_secret_mode(repo_root)
+        secret_chunks_skipped = 0
+        secret_files_hit: set[str] = set()
 
         # Stats counters
         lines_scanned = 0
@@ -547,6 +554,14 @@ class CodeIndex:
                 # Create a synthetic chunk
                 chunk_id = stable_file_hash(rel_path + ":summary")
                 
+                scanned, secret_hits = apply_secret_policy(summary_text, secret_mode)
+                if secret_hits:
+                    secret_files_hit.add(rel_path)
+                if scanned is None:
+                    secret_chunks_skipped += 1
+                    continue
+                summary_text = scanned
+
                 # Embed the summary
                 emb = self.embedder.embed(summary_text[:8000]).vector # Limit embedding input
                 
@@ -582,33 +597,54 @@ class CodeIndex:
                 synopsis = extract_file_synopsis(raw, rel_path)
                 file_synopsis = synopsis  # Save for Tier 1 context
                 meta_chunk_id = stable_file_hash(rel_path + ":meta_synopsis")
-                meta_text = self._format_chunk_for_embedding(
-                    Chunk(
-                        chunk_id=meta_chunk_id,
-                        content=synopsis,
-                        metadata={"source_path": rel_path, "section": "META_SYNOPSIS"},
-                    ),
-                    file_hash,
-                )
-                meta_emb = self.embedder.embed(meta_text).vector
-                docs.append({
-                    "id": meta_chunk_id,
-                    "source_path": rel_path,
-                    "file_hash": file_hash,
-                    "role": role,
-                    "section": "META_SYNOPSIS",
-                    "span": None,
-                    "content": synopsis,
-                })
-                vectors.append(meta_emb)
-                chunks_embedded += 1
-                if is_doc:
-                    chunks_docs += 1
+                # The synopsis is derived from file content, so it can carry a
+                # secret even when the chunk it summarizes is dropped.
+                synopsis, secret_hits = apply_secret_policy(synopsis, secret_mode)
+                if secret_hits:
+                    secret_files_hit.add(rel_path)
+                file_synopsis = synopsis or ""
+                if synopsis is None:
+                    secret_chunks_skipped += 1
                 else:
-                    chunks_code += 1
+                    meta_text = self._format_chunk_for_embedding(
+                        Chunk(
+                            chunk_id=meta_chunk_id,
+                            content=synopsis,
+                            metadata={"source_path": rel_path, "section": "META_SYNOPSIS"},
+                        ),
+                        file_hash,
+                    )
+                    meta_emb = self.embedder.embed(meta_text).vector
+                    docs.append({
+                        "id": meta_chunk_id,
+                        "source_path": rel_path,
+                        "file_hash": file_hash,
+                        "role": role,
+                        "section": "META_SYNOPSIS",
+                        "span": None,
+                        "content": synopsis,
+                    })
+                    vectors.append(meta_emb)
+                    chunks_embedded += 1
+                    if is_doc:
+                        chunks_docs += 1
+                    else:
+                        chunks_code += 1
 
             for ch in chunks:
-                text_for_embed = self._format_chunk_for_embedding(ch, file_hash, file_synopsis=file_synopsis)
+                chunk_content, secret_hits = apply_secret_policy(ch.content, secret_mode)
+                if secret_hits:
+                    secret_files_hit.add(rel_path)
+                if chunk_content is None:
+                    # Dropped before anything derived from it is built: no
+                    # vector, no stored text, no search hit.
+                    secret_chunks_skipped += 1
+                    continue
+
+                text_for_embed = self._format_chunk_for_embedding(
+                    ch, file_hash, file_synopsis=file_synopsis,
+                    content_override=chunk_content,
+                )
                 emb = self.embedder.embed(text_for_embed).vector
 
                 doc = {
@@ -618,7 +654,7 @@ class CodeIndex:
                     "role": role,
                     "section": ch.metadata.get("section", ""),
                     "span": ch.metadata.get("span"),
-                    "content": ch.content,
+                    "content": chunk_content,
                 }
                 docs.append(doc)
                 vectors.append(emb)
@@ -640,6 +676,31 @@ class CodeIndex:
             # keeps the bar honest about how many files are actually done.
             if progress_callback:
                 progress_callback(f"Indexed {rel_path}", i + 1, total_files)
+
+        # One audit event per build, not per chunk: a scan that fires on a
+        # config tree can match in many chunks of the same file, and a silent
+        # drop is indistinguishable from a bug without a record of it.
+        if secret_files_hit:
+            logger.warning(
+                "Secret scan (mode=%s) matched in %d file(s); %d chunk(s) dropped.",
+                secret_mode, len(secret_files_hit), secret_chunks_skipped,
+            )
+            try:
+                from prep.core.audit_log import get_audit_log
+                get_audit_log().record(
+                    event_type="secret_detected",
+                    severity="warning",
+                    message=(
+                        f"Secret patterns matched in {len(secret_files_hit)} file(s) "
+                        f"during indexing (mode={secret_mode}); "
+                        f"{secret_chunks_skipped} chunk(s) dropped"
+                    ),
+                    mode=secret_mode,
+                    files=sorted(secret_files_hit),
+                    chunks_skipped=secret_chunks_skipped,
+                )
+            except Exception:
+                logger.debug("Could not record secret_detected audit event", exc_info=True)
 
         # Empty result handling. Two distinct cases:
         #   1. The scope filter produced an empty set (`total_files == 0`).
@@ -2015,8 +2076,13 @@ class CodeIndex:
         return result
 
     def _format_chunk_for_embedding(self, chunk: Chunk, file_hash: str,
-                                     file_synopsis: str = "") -> str:
-        """Format a chunk for embedding, optionally with file-level context."""
+                                     file_synopsis: str = "",
+                                     content_override: str | None = None) -> str:
+        """Format a chunk for embedding, optionally with file-level context.
+
+        ``content_override`` replaces the chunk's own text. The secret scan
+        uses it so the redacted text is what gets embedded, not the original.
+        """
         meta = chunk.metadata
         bits: List[str] = []
         if meta.get("name"):
@@ -2029,7 +2095,7 @@ class CodeIndex:
             bits.append(f"File context: {file_synopsis}")
         bits.append(f"Hash: {file_hash}")
         bits.append("")
-        bits.append(chunk.content)
+        bits.append(chunk.content if content_override is None else content_override)
         return "\n".join(bits)
 
     def _keyword_boosts(self, query: str, docs: List[Dict[str, Any]]) -> np.ndarray:
