@@ -545,3 +545,32 @@ Because claims carry `file:line` evidence, a later change invalidates only the c
 - `search()` has no source plug-in (F3), so archeology attachments happen in the MCP layer.
 - Cost shape: pass 1 is roughly source tokens times one plus boundary overlap, pass 3 is the sum of dossiers, pass 4 is bounded by the cap. The draft's ~1.15M figure is a small-repo number.
 - Deterministic wherever a template suffices: verifier, estimator, staleness, keep set. Model calls only where cross-file judgment is needed.
+
+## Addendum H — 2026-09-08 — Incremental versus full builds: what the regular pipeline actually does, and where the frontier tiers belong
+
+Verified against `src/prep/core/group_reasoning.py`, `inferred_edges.py`, `services/pipeline/changeset.py`, and `services/pipeline/scheduler.py`.
+
+### H1. Incremental runs do NOT group only new files (the hypothesis is wrong in a good way)
+`build_dependency_groups()` (`group_reasoning.py:215`) recomputes groups on every run from the *full* epistemic set and the *full* edge graph (connected components of file-level edges, greedy BFS split at `max_group_size=15`). Staleness is then decided per group: a group is stale iff any member is in the run's `Changeset.modified | deleted` (`:955`, Phase 135), and a stale group is re-analyzed with **all** of its members. Unchanged groups are reused from cache, with a Jaccard fallback for a gid that changed because a peripheral file joined (`_find_overlapping_entry`, Phase 136). So membership is the same on incremental and full builds. A new file that joins an existing group makes that group stale, and the whole group is re-read.
+
+### H2. The three real full-versus-incremental differences
+1. **Inferred edges are stale for unchanged files.** `inferred_edges` skips files the Changeset marks unchanged (Phase 135.5). Edges from an *unchanged* file *into* a new file are therefore never inferred on an incremental run; only the parser's structural edges are fresh for every file. Group attachment of new files on incremental runs rests on parser edges alone.
+2. **The swarm is gated on the number of stale groups.** `use_swarm = swarm_tier.can_coordinate and swarm_enabled and len(to_analyze) >= min_groups_threshold` (`:992`–`:997`, default threshold 3), and the scheduler must grant a swarm window. A typical incremental run has one or two stale groups and falls to the single-call `analyze_group()` path: no coordinator-assigned analysis angles, and no refresh of `trace_swarm_synthesis.json` (`_write_synthesis`, `:769`). Full builds get the multi-angle pass and a fresh cross-group synthesis; incrementals usually do not. **This is the "more value on full builds" effect, and it is a threshold artifact, not a grouping artifact.**
+3. **`MAX_SOURCE_CHARS = 4000` in `inferred_edges.py:157`.** Files above 4,000 characters are skipped for LLM edge inference on *every* build. In a codebase of normal-sized files this leaves most files without inferred edges regardless of build shape. The cap was sized for small local windows.
+
+### H3. Where the frontier tiers belong
+- **Incremental runs stay on the standard assignment.** The code would accept a frontier assignment unchanged (mapped mode, C1), but H2.2 means a small incremental would spend frontier money on the single-call path with less structure than a full build. Not worth it.
+- **Full rebuilds get a shape choice: standard or frontier.** Implement as two named assignment presets over the existing `assignment_mode: mapped` (no new mechanism): `standard` keeps today's assignments; `frontier` assigns the five `SWARM_CAPABLE_STAGES` (`group_reasoning`, `clustering`, `atlas`, `concepts`, `audit`) to the worker and coordinator tiers (G1) and, when `pipeline_mode = reverse_engineer`, adds the archeology pass. The rebuild dialog picks the preset; the pre-flight modal (A1, A6) prices it.
+- **Between full rebuilds, deep outputs are maintained by claim-level re-verification (G6)**, not by running the frontier on increments.
+- Cadence for an active upstream repo: standard incremental on each pull; frontier full rebuild on a schedule or when the changeset since the last frontier build crosses a size threshold, which the run report (H4.4) can show.
+
+### H4. Improvements to the regular pipeline that raise the value of every build (small, in order)
+1. **Neighbour-aware inferred edges on incremental.** When a file is added or modified, also re-run `inferred_edges` for its 1-hop structural neighbours, so incoming inferred edges are refreshed. Bounded by degree; fixes H2.1.
+2. **Make `MAX_SOURCE_CHARS` slot-aware.** Derive it from the assigned endpoint's window (E1, F1) with a safety margin instead of a constant. Under a frontier assignment this alone brings most files into edge inference. Fixes H2.3.
+3. **Run the synthesis step on incremental runs.** `_write_synthesis` over `reuse ∪ new` entries is one coordinator call and is cheap relative to group analysis; run it whenever any group was re-analyzed, independent of the swarm threshold. Fixes the stale synthesis half of H2.2. Consider lowering `min_groups_threshold` to 1 when the assigned coordinator is a frontier tier, so the angle assignment also runs.
+4. **Surface the run report.** The engine already logs `groups total / to analyze / reused` and the swarm decision. Show them in the pipeline UI per run so incremental coverage and the swarm-or-not path are visible without reading logs.
+
+### H5. Notes for the example repository (`/Volumes/Thunderbolt/AI/OSS/open-claude-code`)
+- Roughly 435 tracked files. Meaningful source is about 1.2 MB (`.mjs` excluding the bundle, `.ts`, `.js`), on the order of 300k tokens, so the whole non-bundle source fits one coordinator call, and clustering serves structure and cost rather than necessity.
+- Exclude before any build: `archive/open_claude_code/cli.mjs` (7.6 MB bundle), `assets/*.tgz` (12 MB), `vendor/ripgrep/**` binaries, and `*.map`. The structural stage would otherwise parse the bundle into one enormous node set.
+- Local checkout is at 2026-08-25. Pull first; the first frontier build should be a full build (H3), and later pulls use standard incremental runs.
