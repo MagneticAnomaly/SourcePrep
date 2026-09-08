@@ -1808,10 +1808,15 @@ class MCPServer:
         target = data.get("target", {})
         dependents = data.get("dependents", [])
 
-        # Phase 83 P0: Filter stdlib/external from dependents
+        # Phase 83 P0: Filter stdlib/external from dependents. The
+        # dependent dicts carry the NODE kind in `kind` (review fix —
+        # the old filter read the edge kind, which never equals
+        # "external_module", and an `id` field that was never present,
+        # so it filtered nothing).
         dependents = [d for d in dependents
                      if d.get("kind") != "external_module"
-                     and not d.get("id", "").startswith("ext:")]
+                     and not d.get("name", "").startswith("ext:")
+                     and not d.get("path", "").startswith("ext:")]
 
         # Format as human-readable summary for the LLM.
         # P122-D3: when target is missing both name and path, the file
@@ -1841,7 +1846,7 @@ class MCPServer:
                 lines.append(f"Direct dependents ({len(d1)}):")
                 for dep in d1:
                     sig = dep.get("signature", dep.get("name", "?"))
-                    kind = dep.get("kind", "")
+                    kind = dep.get("edge_kind") or dep.get("kind", "")
                     path = dep.get("path", "")
                     doc = dep.get("docstring", "")
                     entry = f"  {sig} ({path}) [{kind}]"

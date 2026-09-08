@@ -564,14 +564,16 @@ class TraceIndex:
 
                 fp = node.get("file_path", "")
                 name = node.get("name", "")
-                kind = edge.get("kind", "")
                 meta = node.get("metadata") or {}
                 next_dist = dist + 1
 
                 dep_info: Dict[str, Any] = {
                     "path": fp,
                     "name": name,
-                    "kind": kind,
+                    # The dependent NODE kind — consumers filtering
+                    # external modules (MCP tool_impact) rely on it.
+                    "kind": node.get("kind", ""),
+                    "edge_kind": edge.get("kind", ""),
                     "distance": next_dist,
                 }
 

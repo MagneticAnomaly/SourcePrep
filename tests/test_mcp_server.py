@@ -310,21 +310,29 @@ class TestToolImpact:
 
     @pytest.mark.asyncio
     async def test_discovery_dependents_survive_external_filter(self, server):
-        """CR2 (Phase 151 prototype): the Phase 83 ext:/external_module
-        filter must not hide discovery nodes from blast radius — the
-        federated convention only works if kind="configures" edges to
-        discovery: nodes render."""
+        """CR2 (Phase 151 prototype): the Phase 83 external filter must
+        drop external_module nodes and keep discovery nodes — using the
+        dependent NODE kind (review fix: the old filter read the edge
+        kind and a nonexistent `id` field, so it filtered nothing)."""
         with patch.object(server, "_api_get", new_callable=AsyncMock) as mock_get:
             mock_get.return_value = {
                 "target": {"name": "nginx.conf", "file_path": "etc/nginx/nginx.conf"},
                 "dependents": [
-                    {"name": "discovery:service:nginx", "path": "", "kind": "configures", "distance": 1},
-                    {"name": "ext:react", "path": "", "kind": "external_module", "distance": 1},
+                    {"name": "discovery:service:nginx", "path": "",
+                     "kind": "discovery", "edge_kind": "configures", "distance": 1},
+                    {"name": "react", "path": "",
+                     "kind": "external_module", "edge_kind": "imports", "distance": 1},
+                    # ext-prefixed external with a quirky kind still drops
+                    {"name": "ext:lodash", "path": "",
+                     "kind": "external_module", "edge_kind": "imports", "distance": 1},
                 ],
             }
             result = await server.tool_impact(file_path="etc/nginx/nginx.conf")
             assert "discovery:service:nginx" in result["_to_markdown"]
-            assert "ext:react" not in result["_to_markdown"]
+            assert "react" not in result["_to_markdown"]
+            assert "ext:lodash" not in result["_to_markdown"]
+            # The summary bracket shows the edge kind, not the node kind
+            assert "[configures]" in result["_to_markdown"]
 
 
 class TestToolAudit:
