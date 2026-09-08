@@ -607,6 +607,75 @@ class TestGraphStats:
         assert hubs[0][0] == "src/index.py"
         assert hubs[0][1] >= 3
 
+    def test_cycles_exclude_doc_cross_references(self, tmp_index_dir):
+        """Doc cross-links (references/links_to) must not count as code cycles
+        (Halbert review bug 6.2: main.py <-> documentation/ARCHITECTURE.md
+        was the top reported 'cycle')."""
+        _write_nodes(tmp_index_dir, [
+            {"id": "file:main.py", "file_path": "main.py"},
+            {"id": "file:ARCHITECTURE.md", "file_path": "ARCHITECTURE.md"},
+            {"id": "file:a.py", "file_path": "a.py"},
+            {"id": "file:b.py", "file_path": "b.py"},
+        ])
+        _write_edges(tmp_index_dir, [
+            # Doc cross-reference both ways — the reported false cycle.
+            {"source": "file:main.py", "target": "file:ARCHITECTURE.md", "kind": "references"},
+            {"source": "file:ARCHITECTURE.md", "target": "file:main.py", "kind": "references"},
+            # A real import cycle — must survive the filter.
+            {"source": "file:a.py", "target": "file:b.py", "kind": "imports"},
+            {"source": "file:b.py", "target": "file:a.py", "kind": "imports"},
+        ])
+        atlas = CodebaseAtlas(tmp_index_dir)
+        stats = atlas._load_graph_stats()
+        assert stats["cycle_count"] == 1
+        assert tuple(sorted(stats["cycles"][0])) == ("a.py", "b.py")
+
+    def test_cycles_exclude_doc_endpoint_edges(self, tmp_index_dir):
+        """Even a structural-kind edge with a doc endpoint stays out of cycles."""
+        _write_nodes(tmp_index_dir, [
+            {"id": "file:a.py", "file_path": "a.py"},
+            {"id": "file:NOTES.md", "file_path": "NOTES.md"},
+        ])
+        _write_edges(tmp_index_dir, [
+            {"source": "file:a.py", "target": "file:NOTES.md", "kind": "imports"},
+            {"source": "file:NOTES.md", "target": "file:a.py", "kind": "imports"},
+        ])
+        atlas = CodebaseAtlas(tmp_index_dir)
+        stats = atlas._load_graph_stats()
+        assert stats["cycle_count"] == 0
+
+    def test_hubs_exclude_external_and_symbol_targets(self, tmp_index_dir):
+        """Hub files must be real project files only — external modules
+        (ext:react) don't count and symbol-level edges resolve to their
+        file (Halbert review bug 6.3; aligns with trace API get_hub_files)."""
+        _write_nodes(tmp_index_dir, [
+            {"id": "file:app.py", "file_path": "app.py"},
+            {"id": "file:lib.py", "file_path": "lib.py"},
+            {"id": "ext:react", "file_path": "", "kind": "external_module"},
+            {"id": "sym:helper@lib.py:10", "file_path": "lib.py", "kind": "symbol"},
+        ])
+        _write_edges(tmp_index_dir, [
+            # External dep: high in-degree, but not an actionable hub.
+            {"source": "file:app.py", "target": "ext:react", "kind": "imports"},
+            # Direct file import into lib.py.
+            {"source": "file:app.py", "target": "file:lib.py", "kind": "imports"},
+            # Symbol-level call resolving to lib.py via the node map.
+            {"source": "sym:run@app.py:5", "target": "sym:helper@lib.py:10", "kind": "calls"},
+            # Link-extraction artifact target — dropped entirely.
+            {"source": "file:app.py", "target": "NEXT_PUBLIC_X=https", "kind": "references"},
+        ])
+        atlas = CodebaseAtlas(tmp_index_dir)
+        stats = atlas._load_graph_stats()
+        hubs = atlas._identify_hubs(stats)
+        hub_paths = [p for p, _ in hubs]
+        assert all(not p.startswith("ext:") for p in hub_paths)
+        assert all(not p.startswith("sym:") for p in hub_paths)
+        assert all(not p.startswith("sec:") for p in hub_paths)
+        assert "lib.py" in hub_paths
+        assert "NEXT_PUBLIC_X=https" not in hub_paths
+        # lib.py's in-degree: 1 file import + 1 resolved symbol call = 2
+        assert dict(hubs)["lib.py"] == 2
+
 
 # ── Progress Callback Tests ──────────────────────────────────────────
 
