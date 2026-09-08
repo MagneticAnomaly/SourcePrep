@@ -1737,6 +1737,13 @@ class PipelineOrchestrator:
         resumed stage's worker will skip already-processed items
         (incremental).
         """
+        # Resume does not pass through _start_group, so it needs its own
+        # gate. swap_model() pauses and resumes precisely so workers pick up
+        # a changed LLM config, which would otherwise move a restricted
+        # project onto a cloud model mid-run.
+        if group != "fast_sync" and self._locality_gate_blocks(project_id, group):
+            return False
+
         with self._lock:
             key = (project_id, group)
             run = self._runs.get(key)
@@ -2134,6 +2141,17 @@ class PipelineOrchestrator:
         Uses ``PipelineGroupStateMachine`` with ``ActiveProjectGuard``
         to enforce activity checks and formal state transitions.
         """
+        # Choke point for the locality gate. run_deep_enrichment and
+        # run_finalize check earlier so they refuse before any setup work,
+        # but every other entry reaches a model only through here --
+        # run_single_stage (a finalize stage under its own group identity)
+        # and run_deepening_only both bypass those two methods. fast_sync is
+        # exempt by design: its LLM stages are profile-gated off for
+        # system_config scopes and embedding runs locally, so a restricted
+        # project can still index and embed its tree.
+        if group != "fast_sync" and self._locality_gate_blocks(project_id, group):
+            return False
+
         with self._lock:
             # Block if this group is already running OR paused. The paused
             # case is critical: hydration on daemon restart rebuilds a

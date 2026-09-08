@@ -66,6 +66,15 @@ offending slot by name. The check is once-per-group rather than per-call
 because the LLM stages fan out across worker threads: a run that trips on call
 30 of 85 has already sent 29 payloads.
 
+Three entries reach a model without passing through those two methods, so they
+are gated as well:
+
+| Entry | Why it needs its own gate |
+|---|---|
+| `_start_group` | `run_single_stage` runs a finalize stage under its own group identity, and `run_deepening_only` calls `_start_group` directly |
+| `resume_paused` | resume does not pass through `_start_group` |
+| `swap_model` | it pauses and resumes precisely so workers pick up a changed LLM config, which would otherwise move a restricted project onto a cloud model mid-run (covered via `resume_paused`) |
+
 `fast_sync` is deliberately not gated. Its LLM stages are profile-gated off
 for `system_config` scopes and embedding runs locally, so a restricted project
 can still index and embed its tree while cloud slots stay configured for other
@@ -86,6 +95,9 @@ text to whoever serves the embedding model.
   in a staged file is embedded verbatim and returned by `prep_search`. The
   staging filter remains the credential boundary.
 - Opt-in is per project. A daemon-wide default is not implemented.
+- Only the build pipeline is gated. An MCP tool or API route that calls a
+  model directly for a restricted project is not covered; such callers should
+  pass `LLMClient(require_local_models=True)`.
 - `_LOCAL_PROVIDERS` is shared with the existing policy helpers, so adding a
   runtime there widens both.
 

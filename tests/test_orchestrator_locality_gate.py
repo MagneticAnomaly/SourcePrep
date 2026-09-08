@@ -137,3 +137,35 @@ def test_gate_reads_a_real_team_config_file(tmp_path, orchestrator):
         return_value=SimpleNamespace(path=str(tmp_path), id="host"),
     ), patch("prep.server._load_ui_config", lambda: {"llm_config": _LOCAL_CONFIG}):
         assert orchestrator._locality_gate_blocks("host", "deep_enrichment") is False
+
+
+def test_deepening_only_is_gated_at_the_choke_point(orchestrator):
+    """run_deepening_only bypasses run_deep_enrichment, so _start_group must gate."""
+    with patch.object(orchestrator, "_locality_gate_blocks", return_value=True) as gate:
+        assert orchestrator.run_deepening_only("p1") is False
+    assert gate.called
+
+
+def test_start_group_exempts_fast_sync(orchestrator):
+    """fast_sync must stay runnable for a restricted project."""
+    with patch.object(orchestrator, "_locality_gate_blocks", return_value=True) as gate:
+        # Reaches past the gate and fails later for unrelated reasons; what
+        # matters is that the gate was never consulted for this group.
+        try:
+            orchestrator._start_group("p1", "fast_sync", [])
+        except Exception:
+            pass
+    assert not gate.called
+
+
+def test_resume_is_gated(orchestrator):
+    """swap_model pauses and resumes to pick up a new model config."""
+    with patch.object(orchestrator, "_locality_gate_blocks", return_value=True) as gate:
+        assert orchestrator.resume_paused("p1", "deep_enrichment") is False
+    assert gate.called
+
+
+def test_resume_of_fast_sync_is_not_gated(orchestrator):
+    with patch.object(orchestrator, "_locality_gate_blocks", return_value=True) as gate:
+        orchestrator.resume_paused("p1", "fast_sync")
+    assert not gate.called
