@@ -275,7 +275,7 @@ Tests to add: (1) `coordinate` renames clusters and withdraws a claim marked `wi
 
 Sequence (each step file-backed so a restart loses nothing, D6):
 1. `clusters = cluster_map(cluster_for_archeology(idx_dir, resolution))`; `paths = {cid: member_paths(c.member_node_ids)}`; `names = {cid: c.primary_tag}`.
-2. Write the manifest with `started`, `trace_manifest_hash` (sha256 of `trace_manifest.json` bytes), `endpoint_id/provider/model_name` from the resolved client, `token_ceiling`, `consent`, `clusters` all `pending`, `finished=None`.
+2. Write the manifest with `started`, `trace_files_hash` (from `compute_trace_files_hash(idx_dir)` in `clustering.py`), `endpoint_id/provider/model_name` from the resolved client, `token_ceiling`, `consent`, `clusters` all `pending`, `finished=None`.
 3. `SubsystemWorker(...).run(paths, edges, names)`; update manifest `clusters[cid]` and totals after every cluster via `on_progress`.
 4. `run_reflexion(idx_dir)` (F2). Deterministic.
 5. `coordinate(...)`; write `trace_protocols.jsonl` from `protocol_objects` after running `verify_claim` on each (kind `protocol`, source/target = cluster ids, members map); write `executive` into the manifest; rewrite blueprints with renamed clusters and adjudicated claims.

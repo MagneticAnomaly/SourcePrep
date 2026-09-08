@@ -82,7 +82,7 @@ Every output line or file is a `to_dict()` of one of these. Readers use the tole
 - **`trace_subsystem_blueprints.jsonl`** — one `ClusterDossier` per line. Keys the status block reads: `cluster_id, name, state, tokens_in, tokens_out, state_machine, workarounds`. Levels: L1 = dossier minus `claims` and `narrative`; L2 = `claims`; L3 = `narrative`.
 - **`trace_protocols.jsonl`** — one `ProtocolEnvelope` per line, from the coordinator pass, `verdict` set by the verifier.
 - **`reflexion_audit.json`** — `ReflexionAudit`: `convergences, plausible, absences, divergences, unchecked, convergence_rate, per_cluster, divergent_edges`.
-- **`trace_archeology_manifest.json`** — `ArcheologyManifest`: `started, finished, trace_manifest_hash, endpoint_id, provider, model_name, coordinator_*, resolution, token_ceiling, tokens_in_total, tokens_out_total, clusters{cluster_id: ClusterRunRecord}, consent, executive (L0), version`.
+- **`trace_archeology_manifest.json`** — `ArcheologyManifest`: `started, finished, trace_files_hash, endpoint_id, provider, model_name, coordinator_*, resolution, token_ceiling, tokens_in_total, tokens_out_total, clusters{cluster_id: ClusterRunRecord}, consent, executive (L0), version`.
 - **Verdicts:** `verified` (parser edge), `plausible` (inferred edge only), `absent` (neither), `unchecked` (no edge form). Edge-form claim kinds: `calls`, `imports`, `protocol`.
 - **Task ids:** `archeology.subsystem`, `archeology.protocol`, `archeology.redteam` → slot `frontier_archeology` (structured mode) or an assignment block (mapped mode).
 

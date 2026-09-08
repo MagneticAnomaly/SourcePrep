@@ -171,7 +171,7 @@ class ConsentRecord:
 @dataclass
 class ArcheologyManifest:
     started: str
-    trace_manifest_hash: str
+    trace_files_hash: str
     endpoint_id: str
     provider: str
     model_name: str

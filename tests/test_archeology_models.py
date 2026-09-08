@@ -37,7 +37,7 @@ def test_unknown_keys_are_ignored() -> None:
 
 def test_manifest_round_trip() -> None:
     m = ArcheologyManifest(
-        started="2026-09-08T00:00:00Z", trace_manifest_hash="abc",
+        started="2026-09-08T00:00:00Z", trace_files_hash="abc",
         endpoint_id="ep", provider="p", model_name="m",
         clusters={"c1": ClusterRunRecord("h", "complete", 10, 2)},
         consent=ConsentRecord("2026-09-08T00:00:00Z", "decompiled", "local"),
