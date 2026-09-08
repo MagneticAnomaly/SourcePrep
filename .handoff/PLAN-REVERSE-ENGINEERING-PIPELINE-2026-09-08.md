@@ -409,3 +409,23 @@ Tool schemas are in `src/prep/mcp_tools.py`; handlers and the prompt list are in
 
 ### C5. Structural clusters are the unit of work everywhere
 `build_clusters_structural()` (`cluster.py:865`) output is the unit for the cost estimate (A7), the resume checkpoint (A6), the status payload (C2), and the blueprint jsonl keys. One cluster id namespace, assigned once in Wave 1 and never renumbered.
+
+## Review Addendum D — 2026-09-08 (policy, cancel, estimation, fourth pass)
+
+### D1. Admin policy is enforced per task id, so the archeology tasks need a `TASK_TO_SLOT` entry
+`_get_llm_client_for_task()` (`server.py:648`) runs the Enterprise admin policy check with `slot=TASK_TO_SLOT.get(task_id)` and returns `None` when the resolved model is disallowed. Add `archeology.subsystem` and `archeology.protocol` to `TASK_TO_SLOT` mapping to `frontier_archeology`. The pre-flight modal must handle a `None` client as "blocked by policy" and say so, rather than launching and failing mid-run.
+
+### D2. Cancel follows the existing per-phase pattern
+`pipeline/orchestrator.py` exposes `cancel_fast_sync`, `cancel_deep_enrichment`, `cancel_finalize` (`:1586`, `:1651`, `:1655`). The archeology build gets `cancel_archeology(project_id)` with the same contract, checked by the workers between requests (A6). It is exposed on the pipeline router beside the others.
+
+### D3. There is no token estimator to reuse
+No `estimate_tokens`, `count_tokens`, or tokenizer dependency exists under `src/prep`. `context_config.py:221` `compute_num_ctx()` sizes local model context from character counts with a safety margin. The pre-flight estimate should use the same chars-per-token heuristic and the same margin, labelled as an estimate, and the run records actual usage from the client response so the second run's estimate is calibrated from the first.
+
+### D4. Context window comes from `compute_num_ctx` inputs, not a hardcoded 1M
+`context_config.py` is the only place that reasons about context size, and it is oriented to local models (`num_ctx`, KV-cache GB at `:280`). For a remote frontier endpoint, the window must come from the endpoint record. If the endpoint record has no window, the modal asks for one once and stores it on the endpoint. The per-cluster fit check (A7) reads that value.
+
+### D5. `build_clusters_structural` inputs and outputs, pinned
+Signature: `(file_paths, edges, min_cluster_size=2, max_cluster_abs=MAX_CLUSTER_ABS, resolution=0.8) -> List[Cluster]` (`cluster.py:865`). It reads `trace_edges.jsonl` dicts (`source`, `target`, `kind`, `metadata`) and applies layer separation (`_classify_layer`). For archeology, pass `resolution` from the modal (advanced control, default 0.8) and raise `max_cluster_abs` only when the assigned window permits (A7), never unconditionally.
+
+### D6. Status endpoint shape
+`api/routers/pipeline.py:433` `pipeline_status()` assembles per-runtime blocks by reading output files (e.g. it counts `trace_inferred_edges.jsonl`). The `archeology` block follows the same file-derived pattern: cluster count and per-cluster state from the blueprint jsonl, manifest presence, and staleness (C3). No in-memory-only state that a restart would lose.
