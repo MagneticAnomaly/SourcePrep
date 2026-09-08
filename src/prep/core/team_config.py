@@ -186,6 +186,11 @@ class ModelPolicy:
     blocked_models: List[str] = field(default_factory=list)
     require_approved_models: bool = False
     allow_any_local_model: bool = True
+    # Host-scope projects (a machine's own config tree) must not send content
+    # to a vendor. When True, every LLM call for the project must be proven to
+    # run on this machine -- see prep.core.model_locality. Opt-in; default off
+    # leaves every existing project unaffected.
+    require_local_models: bool = False
     # GW-3: Per-slot overrides
     # e.g. {"code": {"allowed_models": ["qwen2.5-coder"], "blocked_models": [], "require_approved_models": True}}
     slot_overrides: Dict[str, Dict[str, Any]] = field(default_factory=dict)
@@ -296,6 +301,7 @@ def parse_admin_policy(raw: Dict[str, Any]) -> AdminPolicy:
         blocked_models=_str_list(mod_raw.get("blocked_models")),
         require_approved_models=bool(mod_raw.get("require_approved_models", False)),
         allow_any_local_model=bool(mod_raw.get("allow_any_local_model", True)),
+        require_local_models=bool(mod_raw.get("require_local_models", False)),
         slot_overrides=slot_overrides,
     )
 
