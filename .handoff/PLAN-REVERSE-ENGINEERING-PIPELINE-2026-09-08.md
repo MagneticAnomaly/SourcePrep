@@ -446,3 +446,17 @@ The clustering stage already carries `MODULE_SYNTHESIS_SYSTEM` / `MODULE_SYNTHES
 
 ### E5. Retrieval source for the two jsonl files
 `core/index.py:1948` maps search hits to modules by loading `trace_modules.jsonl`. Add the same style of loader for `trace_subsystem_blueprints.jsonl` and `trace_protocols.jsonl`, keyed by `cluster_id`, so `prep_search(intent="trace"|"rationale")` can attach transitions, protocols, and rationales to hits and carry the three-level verdict (B5) on each.
+
+## Review Addendum F — 2026-09-08 (final corrections this session)
+
+### F1. The provider window query only works for local Ollama (corrects E1)
+`_query_context_window()` (`llm.py:268`) reads `num_ctx` from Ollama's `/api/show` and returns `None` for LM Studio and OpenAI-compatible endpoints, which is what a frontier endpoint will be. The order for the fit check (A7) is therefore: the listed-model metadata `context_window` / `context_length` when the provider's model list carries it, else a window stored on the endpoint record, else the modal asks once and stores it. The run is refused while the window is unknown.
+
+### F2. The exact JSON keys to extend (pins E4)
+The module-synthesis contract (`cluster.py:192`) returns `name`, `summary`, `component_status`, `data_flow`, `dependencies`, `tech_debt_summary`. Archeology adds sibling keys `state_machine` (list of 5-tuples), `protocols` (list of envelopes), `workarounds` (list of `{where, what, why, evidence}`), and `claims` (the per-item verdict inputs the verifier scores). Existing keys keep their meaning so `trace_modules.jsonl` consumers are unaffected.
+
+### F3. Search API has no source plug-in point
+`core/index.py:1144` `search()` takes query, `k`, thresholds, MMR lambda, and segment boosts. There is no "additional source" parameter. The archeology attachments are added after retrieval in the MCP layer (where module mapping is already done, `:1948`), not inside `search()`. This keeps the index untouched and the archeology data optional.
+
+### Status
+Addenda A–F are review notes against the tree as of 2026-09-08. Items marked BLOCKING (A1, A2), DECISION (A3, B9), REVERSAL (B5), and the naming rule (B7) should be resolved in the plan body before implementation starts.
