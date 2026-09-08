@@ -36,6 +36,7 @@ class TraceIndex:
         self.inferred_edges_path = self.index_dir / "trace_inferred_edges.jsonl"
         self.lsp_edges_path = self.index_dir / "trace_lsp_edges.jsonl"
         self.external_edges_path = self.index_dir / "trace_external_edges.jsonl"
+        self.external_nodes_path = self.index_dir / "trace_external_nodes.jsonl"
 
         self._manifest: Optional[Dict[str, Any]] = None
         self._nodes: Dict[str, Dict[str, Any]] = {}
@@ -53,9 +54,18 @@ class TraceIndex:
         if not self.exists():
             return False
             
-        # Check for staleness
+        # Check for staleness. External nodes/edges live outside the
+        # manifest — include their mtimes so an ingest is picked up by the
+        # next load() without waiting for a full rebuild.
         try:
             current_mtime = self.manifest_path.stat().st_mtime
+            for _ext in (self.external_edges_path, self.external_nodes_path):
+                try:
+                    _m = _ext.stat().st_mtime
+                    if _m > current_mtime:
+                        current_mtime = _m
+                except OSError:
+                    pass
             if not force and self._loaded and current_mtime <= self._last_mtime:
                 return True
             self._last_mtime = current_mtime
@@ -76,32 +86,43 @@ class TraceIndex:
             self._loaded = True
             logger.debug("Loaded trace index via Rust engine: %d nodes", self._rust_handle.node_count())
 
-            # Load external edges (not handled by Rust engine)
+            # Load external nodes + edges (not handled by Rust engine).
+            # Parsed nodes are needed in the Python dict too: external edge
+            # endpoints resolve against it in get_neighbors/get_node.
             self._edges = []
             self._edges_by_source = {}
             self._edges_by_target = {}
-            if self.external_edges_path.exists():
+            self._nodes = {}
+            if self.external_edges_path.exists() or self.external_nodes_path.exists():
                 try:
-                    with open(self.external_edges_path, "r", encoding="utf-8") as f:
-                        for line in f:
-                            line = line.strip()
-                            if line:
-                                edge = json.loads(line)
-                                self._edges.append(edge)
-                                src = edge["source"]
-                                tgt = edge["target"]
-                                self._edges_by_source.setdefault(src, []).append(edge)
-                                self._edges_by_target.setdefault(tgt, []).append(edge)
-                    # Also load nodes into Python dict for external edge resolution
-                    if not self._nodes and self.nodes_path.exists():
+                    if self.nodes_path.exists():
                         with open(self.nodes_path, "r", encoding="utf-8") as f:
                             for line in f:
                                 line = line.strip()
                                 if line:
                                     node = json.loads(line)
                                     self._nodes[node["id"]] = node
+                    # External nodes merge without shadowing parsed nodes
+                    if self.external_nodes_path.exists():
+                        with open(self.external_nodes_path, encoding="utf-8") as f:
+                            for line in f:
+                                line = line.strip()
+                                if line:
+                                    node = json.loads(line)
+                                    self._nodes.setdefault(node["id"], node)
+                    if self.external_edges_path.exists():
+                        with open(self.external_edges_path, encoding="utf-8") as f:
+                            for line in f:
+                                line = line.strip()
+                                if line:
+                                    edge = json.loads(line)
+                                    self._edges.append(edge)
+                                    src = edge["source"]
+                                    tgt = edge["target"]
+                                    self._edges_by_source.setdefault(src, []).append(edge)
+                                    self._edges_by_target.setdefault(tgt, []).append(edge)
                 except Exception as e:
-                    logger.warning("Failed to load external edges (Rust engine): %s", e)
+                    logger.warning("Failed to load external nodes/edges (Rust engine): %s", e)
 
             return True
         except Exception as e:
@@ -122,6 +143,19 @@ class TraceIndex:
                     if line:
                         node = json.loads(line)
                         self._nodes[node["id"]] = node
+
+            # External nodes (discoveries, services, runtime state) merge
+            # without shadowing parsed nodes.
+            if self.external_nodes_path.exists():
+                try:
+                    with open(self.external_nodes_path, encoding="utf-8") as f:
+                        for line in f:
+                            line = line.strip()
+                            if line:
+                                node = json.loads(line)
+                                self._nodes.setdefault(node["id"], node)
+                except Exception as e:
+                    logger.warning("Failed to load external nodes: %s", e)
 
             self._edges = []
             self._edges_by_source = {}
@@ -288,7 +322,11 @@ class TraceIndex:
             self.load()
         if self._rust_handle is not None:
             n = self._rust_handle.get_node(node_id)
-            return n.to_dict() if n else None
+            if n is not None:
+                return n.to_dict()
+            # External nodes live only in the Python dict — mirrors the
+            # external-edges merge in get_neighbors.
+            return self._nodes.get(node_id)
         return self._nodes.get(node_id)
 
     def search_nodes(self, query: str, kind: Optional[str] = None, limit: int = 50) -> List[Dict[str, Any]]:

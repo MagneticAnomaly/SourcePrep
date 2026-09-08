@@ -187,3 +187,20 @@ class ExternalEdge(BaseModel):
 class ExternalEdgesRequest(BaseModel):
     edges: List[ExternalEdge]
     replace_origin: Optional[str] = None
+
+
+class ExternalNode(BaseModel):
+    id: str
+    name: str = ""
+    # Free-form node kind. "external_module" matches the built-in ext:
+    # convention (filtered out of MCP blast radius); use something like
+    # "discovery" for runtime-state nodes that SHOULD appear in impact
+    # output alongside the files that configure them.
+    kind: str = "external_module"
+    # Empty for non-file nodes — discoveries are not files.
+    file_path: str = ""
+    metadata: Dict[str, Any] | None = None
+
+
+class ExternalNodesRequest(BaseModel):
+    nodes: List[ExternalNode]
