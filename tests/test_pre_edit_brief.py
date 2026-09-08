@@ -124,6 +124,41 @@ def test_brief_reports_dependents_and_concepts(tmp_path: Path, monkeypatch) -> N
     assert data_abs["direct_dependents"] == data["direct_dependents"]
 
 
+def test_brief_ignores_doc_reference_edges(tmp_path: Path, monkeypatch) -> None:
+    """Doc cross-references must not count as dependents (bug-6.2 class):
+    a live corpus has thousands of doc->code 'references' edges that
+    would dominate the brief and the HUB threshold."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "hub.py").write_text("def core():\n    return 1\n")
+    (repo / "caller.py").write_text("from hub import core\n")
+    client = _setup_client(tmp_path, monkeypatch)
+    pid = _add_project(client, repo)
+
+    from prep.core.trace.builder import TraceBuilder
+
+    TraceBuilder(repo_root=repo, index_dir=repo / ".sourceprep").build()
+
+    # A 'references' edge into hub.py must not be counted as a dependent.
+    from prep.core.ids import stable_file_node_id
+
+    res = client.post(f"/projects/{pid}/trace/external-edges", json={
+        "edges": [
+            {"source": stable_file_node_id("caller.py"),
+             "target": stable_file_node_id("hub.py"),
+             "kind": "references", "origin": "test"},
+        ],
+    })
+    assert res.status_code == 200
+
+    data = _brief(client, pid, "hub.py")
+    # One real import dependent; the references edge counts for nothing.
+    assert data["direct_dependents"] == 1
+    assert data["hub"] is False
+    assert "caller.py" in data["brief"]
+    assert data["brief"].count("caller") == 1
+
+
 def test_brief_flags_hub(tmp_path: Path, monkeypatch) -> None:
     """At/above the in-degree threshold the brief leads with HUB."""
     repo = tmp_path / "repo"

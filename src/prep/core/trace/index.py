@@ -53,13 +53,17 @@ class TraceIndex:
     def load(self, force: bool = False) -> bool:
         if not self.exists():
             return False
-            
-        # Check for staleness. External nodes/edges live outside the
-        # manifest — include their mtimes so an ingest is picked up by the
-        # next load() without waiting for a full rebuild.
+
+        # Check for staleness. External nodes/edges and LSP edges live
+        # outside the manifest — include their mtimes so an ingest is
+        # picked up by the next load() without waiting for a full rebuild.
         try:
             current_mtime = self.manifest_path.stat().st_mtime
-            for _ext in (self.external_edges_path, self.external_nodes_path):
+            for _ext in (
+                self.external_edges_path,
+                self.external_nodes_path,
+                self.lsp_edges_path,
+            ):
                 try:
                     _m = _ext.stat().st_mtime
                     if _m > current_mtime:
@@ -68,14 +72,23 @@ class TraceIndex:
                     pass
             if not force and self._loaded and current_mtime <= self._last_mtime:
                 return True
-            self._last_mtime = current_mtime
         except OSError:
-            pass
+            current_mtime = None  # manifest vanished mid-stat — attempt the load anyway
 
+        loaded = False
         if _ENGINE == "rust" and _rust_engine is not None:
-            return self._load_rust()
+            loaded = self._load_rust()
+        else:
+            loaded = self._load_python()
 
-        return self._load_python()
+        # Commit the staleness watermark only after a successful load:
+        # a failed reload must not gate off retries for the same mtime
+        # (review fix — previously _last_mtime advanced up-front and a
+        # mid-parse failure left a poisoned partial graph served
+        # until the next mtime change).
+        if loaded and current_mtime is not None:
+            self._last_mtime = current_mtime
+        return loaded
 
     def _load_rust(self) -> bool:
         """Load trace index via Rust engine — much faster than Python JSONL parsing."""
@@ -89,40 +102,64 @@ class TraceIndex:
             # Load external nodes + edges (not handled by Rust engine).
             # Parsed nodes are needed in the Python dict too: external edge
             # endpoints resolve against it in get_neighbors/get_node.
-            self._edges = []
-            self._edges_by_source = {}
-            self._edges_by_target = {}
-            self._nodes = {}
-            if self.external_edges_path.exists() or self.external_nodes_path.exists():
+            # Each section is independent (review fix): one corrupt file
+            # must not abort the others — external edges used to be
+            # skipped entirely whenever the (large) parsed-nodes file
+            # hit a torn line first.
+            nodes: Dict[str, Dict[str, Any]] = {}
+            if self.nodes_path.exists():
                 try:
-                    if self.nodes_path.exists():
-                        with open(self.nodes_path, "r", encoding="utf-8") as f:
-                            for line in f:
-                                line = line.strip()
-                                if line:
+                    with open(self.nodes_path, "r", encoding="utf-8") as f:
+                        for line in f:
+                            line = line.strip()
+                            if line:
+                                try:
                                     node = json.loads(line)
-                                    self._nodes[node["id"]] = node
-                    # External nodes merge without shadowing parsed nodes
-                    if self.external_nodes_path.exists():
-                        with open(self.external_nodes_path, encoding="utf-8") as f:
-                            for line in f:
-                                line = line.strip()
-                                if line:
-                                    node = json.loads(line)
-                                    self._nodes.setdefault(node["id"], node)
-                    if self.external_edges_path.exists():
-                        with open(self.external_edges_path, encoding="utf-8") as f:
-                            for line in f:
-                                line = line.strip()
-                                if line:
-                                    edge = json.loads(line)
-                                    self._edges.append(edge)
-                                    src = edge["source"]
-                                    tgt = edge["target"]
-                                    self._edges_by_source.setdefault(src, []).append(edge)
-                                    self._edges_by_target.setdefault(tgt, []).append(edge)
+                                    nodes[node["id"]] = node
+                                except (json.JSONDecodeError, KeyError):
+                                    continue
                 except Exception as e:
-                    logger.warning("Failed to load external nodes/edges (Rust engine): %s", e)
+                    logger.warning("Failed to load parsed nodes for external resolution: %s", e)
+            if self.external_nodes_path.exists():
+                try:
+                    with open(self.external_nodes_path, encoding="utf-8") as f:
+                        for line in f:
+                            line = line.strip()
+                            if line:
+                                try:
+                                    node = json.loads(line)
+                                    # External nodes never shadow parsed ones
+                                    nodes.setdefault(node["id"], node)
+                                except (json.JSONDecodeError, KeyError):
+                                    continue
+                except Exception as e:
+                    logger.warning("Failed to load external nodes: %s", e)
+
+            edges: List[Dict[str, Any]] = []
+            edges_by_source: Dict[str, List[Dict[str, Any]]] = {}
+            edges_by_target: Dict[str, List[Dict[str, Any]]] = {}
+            if self.external_edges_path.exists():
+                try:
+                    with open(self.external_edges_path, encoding="utf-8") as f:
+                        for line in f:
+                            line = line.strip()
+                            if line:
+                                try:
+                                    edge = json.loads(line)
+                                    edges.append(edge)
+                                    edges_by_source.setdefault(edge["source"], []).append(edge)
+                                    edges_by_target.setdefault(edge["target"], []).append(edge)
+                                except (json.JSONDecodeError, KeyError):
+                                    continue
+                except Exception as e:
+                    logger.warning("Failed to load external edges: %s", e)
+
+            # Atomic rebind: concurrent readers keep a consistent
+            # snapshot even if a reload interleaves (review fix).
+            self._nodes = nodes
+            self._edges = edges
+            self._edges_by_source = edges_by_source
+            self._edges_by_target = edges_by_target
 
             return True
         except Exception as e:
@@ -131,18 +168,24 @@ class TraceIndex:
             return self._load_python()
 
     def _load_python(self) -> bool:
-        """Original Python JSONL loading — used as fallback."""
+        """Original Python JSONL loading — used as fallback.
+
+        Builds into locals and rebinds atomically at the end (review fix):
+        a mid-parse failure leaves the previous consistent snapshot in
+        place instead of a poisoned partial graph, and concurrent
+        readers never observe a half-rebuilt state.
+        """
         try:
             with open(self.manifest_path, "r", encoding="utf-8") as f:
                 self._manifest = json.load(f)
 
-            self._nodes = {}
+            nodes: Dict[str, Dict[str, Any]] = {}
             with open(self.nodes_path, "r", encoding="utf-8") as f:
                 for line in f:
                     line = line.strip()
                     if line:
                         node = json.loads(line)
-                        self._nodes[node["id"]] = node
+                        nodes[node["id"]] = node
 
             # External nodes (discoveries, services, runtime state) merge
             # without shadowing parsed nodes.
@@ -153,23 +196,24 @@ class TraceIndex:
                             line = line.strip()
                             if line:
                                 node = json.loads(line)
-                                self._nodes.setdefault(node["id"], node)
+                                nodes.setdefault(node["id"], node)
                 except Exception as e:
                     logger.warning("Failed to load external nodes: %s", e)
 
-            self._edges = []
-            self._edges_by_source = {}
-            self._edges_by_target = {}
+            edges: List[Dict[str, Any]] = []
+            edges_by_source: Dict[str, List[Dict[str, Any]]] = {}
+            edges_by_target: Dict[str, List[Dict[str, Any]]] = {}
+
+            def _add_edge(edge: Dict[str, Any]) -> None:
+                edges.append(edge)
+                edges_by_source.setdefault(edge["source"], []).append(edge)
+                edges_by_target.setdefault(edge["target"], []).append(edge)
+
             with open(self.edges_path, "r", encoding="utf-8") as f:
                 for line in f:
                     line = line.strip()
                     if line:
-                        edge = json.loads(line)
-                        self._edges.append(edge)
-                        src = edge["source"]
-                        tgt = edge["target"]
-                        self._edges_by_source.setdefault(src, []).append(edge)
-                        self._edges_by_target.setdefault(tgt, []).append(edge)
+                        _add_edge(json.loads(line))
 
             # Load LLM-inferred edges (produced by Stage 1.5)
             if self.inferred_edges_path.exists():
@@ -178,12 +222,7 @@ class TraceIndex:
                         for line in f:
                             line = line.strip()
                             if line:
-                                edge = json.loads(line)
-                                self._edges.append(edge)
-                                src = edge["source"]
-                                tgt = edge["target"]
-                                self._edges_by_source.setdefault(src, []).append(edge)
-                                self._edges_by_target.setdefault(tgt, []).append(edge)
+                                _add_edge(json.loads(line))
                 except Exception as e:
                     logger.warning("Failed to load inferred edges: %s", e)
 
@@ -194,12 +233,7 @@ class TraceIndex:
                         for line in f:
                             line = line.strip()
                             if line:
-                                edge = json.loads(line)
-                                self._edges.append(edge)
-                                src = edge["source"]
-                                tgt = edge["target"]
-                                self._edges_by_source.setdefault(src, []).append(edge)
-                                self._edges_by_target.setdefault(tgt, []).append(edge)
+                                _add_edge(json.loads(line))
                 except Exception as e:
                     logger.warning("Failed to load LSP edges: %s", e)
 
@@ -210,15 +244,14 @@ class TraceIndex:
                         for line in f:
                             line = line.strip()
                             if line:
-                                edge = json.loads(line)
-                                self._edges.append(edge)
-                                src = edge["source"]
-                                tgt = edge["target"]
-                                self._edges_by_source.setdefault(src, []).append(edge)
-                                self._edges_by_target.setdefault(tgt, []).append(edge)
+                                _add_edge(json.loads(line))
                 except Exception as e:
                     logger.warning("Failed to load external edges: %s", e)
 
+            self._nodes = nodes
+            self._edges = edges
+            self._edges_by_source = edges_by_source
+            self._edges_by_target = edges_by_target
             self._loaded = True
             return True
         except Exception as e:
@@ -382,7 +415,11 @@ class TraceIndex:
             in_nodes = [n.to_dict() for n in result.in_nodes]
             out_nodes = [n.to_dict() for n in result.out_nodes]
 
-            # Merge external edges (not stored in Rust engine)
+            # Merge external edges (not stored in Rust engine). Nodes are
+            # appended positionally with their edge — a missing node gets
+            # a placeholder so in_nodes stays index-aligned with in_edges
+            # (get_impact_graph zips them; desync misattributes every
+            # dependent after the gap — review fix).
             if direction in ("in", "both"):
                 for edge in self._edges_by_target.get(node_id, []):
                     if edge_kinds and edge["kind"] not in edge_kinds:
@@ -390,9 +427,10 @@ class TraceIndex:
                     if any(e.get("source") == edge["source"] and e.get("kind") == edge["kind"] for e in in_edges):
                         continue
                     in_edges.append(edge)
-                    src_node = self._nodes.get(edge["source"])
-                    if src_node:
-                        in_nodes.append(src_node)
+                    in_nodes.append(self._nodes.get(edge["source"]) or {
+                        "id": edge["source"], "name": edge["source"],
+                        "kind": "", "file_path": "",
+                    })
             if direction in ("out", "both"):
                 for edge in self._edges_by_source.get(node_id, []):
                     if edge_kinds and edge["kind"] not in edge_kinds:
@@ -400,9 +438,10 @@ class TraceIndex:
                     if any(e.get("target") == edge["target"] and e.get("kind") == edge["kind"] for e in out_edges):
                         continue
                     out_edges.append(edge)
-                    tgt_node = self._nodes.get(edge["target"])
-                    if tgt_node:
-                        out_nodes.append(tgt_node)
+                    out_nodes.append(self._nodes.get(edge["target"]) or {
+                        "id": edge["target"], "name": edge["target"],
+                        "kind": "", "file_path": "",
+                    })
 
             in_edges = in_edges[:max_nodes]
             out_edges = out_edges[:max_nodes]
@@ -434,8 +473,15 @@ class TraceIndex:
         in_edges = in_edges[:max_nodes]
         out_edges = out_edges[:max_nodes]
 
-        in_nodes = [self._nodes.get(e["source"]) for e in in_edges if self._nodes.get(e["source"])]
-        out_nodes = [self._nodes.get(e["target"]) for e in out_edges if self._nodes.get(e["target"])]
+        # Placeholder for missing nodes keeps in_nodes index-aligned
+        # with in_edges (get_impact_graph zips them — desync
+        # misattributes dependents — review fix).
+        in_nodes = [self._nodes.get(e["source"]) or {
+            "id": e["source"], "name": e["source"], "kind": "", "file_path": "",
+        } for e in in_edges]
+        out_nodes = [self._nodes.get(e["target"]) or {
+            "id": e["target"], "name": e["target"], "kind": "", "file_path": "",
+        } for e in out_edges]
 
         return {
             "in_edges": in_edges,

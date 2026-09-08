@@ -664,3 +664,44 @@ class TestCombinedWeightsAndScope:
             # This is a soft assertion — FakeEmbedder may not produce meaningful differences
             # but the weights should be applied
             assert max_core > 0, "Core results should have positive scores"
+
+
+# ── Phase 151: write-path validation (bug 6.1 defense) ─────────────
+
+def test_put_included_paths_drops_out_of_project_entries(tmp_path, monkeypatch):
+    """The write path validates focus areas against the project root —
+    any client (extension, plugin, curl) pushing cross-project paths gets
+    them dropped before storage (bug 6.1 defense at the data boundary)."""
+    import prep.server as server
+    import prep.services.project_helpers as ph
+    from fastapi.testclient import TestClient
+    from prep.server import app
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "src").mkdir()
+    (repo / "src" / "real.py").write_text("x = 1\n")
+
+    reg = ProjectRegistry(db_path=tmp_path / "registry.db")
+    server._registry = reg
+    ph._registry = reg
+    server._project_indexes.clear()
+    server._project_trace_indexes.clear()
+    client = TestClient(app)
+
+    res = client.post(
+        "/projects", json={"path": str(repo), "name": "t", "mode": "embedded"}
+    )
+    pid = res.json()["data"]["project"]["id"]
+
+    res = client.put(f"/projects/{pid}/included_paths", json={
+        "included_paths": [
+            "src/real.py",
+            "docs/Other/Project.md",  # Halbert-leak shape: absent path
+            "/etc/hosts",            # absolute, outside
+            "../escape.py",          # escapes the root
+        ]
+    })
+    assert res.status_code == 200
+    stored = res.json()["data"]["included_paths"]
+    assert stored == ["src/real.py"]

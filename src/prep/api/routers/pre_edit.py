@@ -35,6 +35,15 @@ _MAX_CONCEPT_TITLES = 3
 _MAX_DEPENDENT_NAMES = 4
 _MAX_OBS_SNIPPET = 90
 
+# Edge kinds that are documentation, not dependency (bug-6.2 class):
+# counting them as "direct dependents" would have docs dominate the
+# brief — and the HUB threshold — in a 46%-markdown corpus.
+_NON_DEPENDENCY_EDGE_KINDS = {"references", "links_to", "contains"}
+
+# Cap for the neighbor query; counts above this are reported as N+ ("50+
+# direct dependents") rather than traversed further.
+_MAX_DEPENDENT_SCAN = 200
+
 
 def _relativize(proj_path: str, requested: str) -> str:
     """Normalize an absolute-or-relative path to project-relative."""
@@ -100,16 +109,24 @@ def _direct_dependents(project_id: str, rel_path: str) -> dict[str, Any]:
     if node is None:
         return {"count": 0, "names": [], "hub": False}
 
-    neighbors = trace_idx.get_neighbors(node_id, direction="in", max_nodes=_HUB_IN_DEGREE + 1)
+    neighbors = trace_idx.get_neighbors(
+        node_id, direction="in", max_nodes=_MAX_DEPENDENT_SCAN
+    )
     sources = []
     for edge in neighbors.get("in_edges", []):
+        # Doc cross-references and intra-file containment are not
+        # dependencies (bug-6.2 class — a live corpus has thousands of
+        # doc->code 'references' edges).
+        if edge.get("kind", "") in _NON_DEPENDENCY_EDGE_KINDS:
+            continue
         src = edge.get("source", "")
         # Only file-level sources are actionable dependents.
         if src.startswith("file:"):
             sources.append(src[5:])
-    count = len(sources)
+    count = min(len(sources), _MAX_DEPENDENT_SCAN)
     return {
         "count": count,
+        "capped": len(sources) >= _MAX_DEPENDENT_SCAN,
         "names": sources[:_MAX_DEPENDENT_NAMES],
         "hub": count >= _HUB_IN_DEGREE,
     }
@@ -144,7 +161,8 @@ def pre_edit_brief(
 
     bits = []
     if deps["hub"]:
-        bits.append(f"HUB file — {deps['count']} direct dependents")
+        suffix = "+" if deps["capped"] else ""
+        bits.append(f"HUB file — {deps['count']}{suffix} direct dependents")
     elif deps["count"]:
         names = ", ".join(deps["names"])
         more = f" (+{deps['count'] - len(deps['names'])})" if deps["count"] > len(deps["names"]) else ""
