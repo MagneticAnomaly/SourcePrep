@@ -370,7 +370,15 @@ def archeology_discard(project_id: str) -> Dict[str, Any]:
     They are in every reset scope's keep set precisely so a pipeline rebuild
     cannot take them; discarding is always an explicit act.
     """
+    from prep.services.build_orchestrator import BuildType, build_orchestrator
+
     proj = _require_project(project_id)
+    if build_orchestrator.is_active(project_id, BuildType.ARCHEOLOGY):
+        raise ApiException(
+            status_code=409, code="ARCHEOLOGY_RUNNING",
+            message="An archeology build is running; it would rewrite these files.",
+            hint="Cancel the build first, then discard.",
+        )
     idx_dir = _index_dir(proj)
     removed: List[str] = []
     for name in ARCHEOLOGY_FILES:

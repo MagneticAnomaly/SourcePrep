@@ -242,3 +242,15 @@ def test_discard_leaves_the_rest_of_the_index_alone(env):
 def test_archeology_is_a_gated_feature():
     from prep.core.feature_gate import FEATURE_TIERS
     assert "archeology" in FEATURE_TIERS
+
+
+def test_discard_refuses_while_a_build_is_running(env, monkeypatch):
+    """Deleting the outputs under a live build leaves a half-written snapshot."""
+    client, pid, idx, _repo = env
+    (idx / BLUEPRINTS_FILE).write_text("{}")
+    from prep.services import build_orchestrator as bo
+    monkeypatch.setattr(bo.build_orchestrator, "is_active", lambda *a, **k: True)
+    r = client.post(f"/projects/{pid}/archeology/discard")
+    assert r.status_code == 409
+    assert r.json()["error"]["code"] == "ARCHEOLOGY_RUNNING"
+    assert (idx / BLUEPRINTS_FILE).is_file()

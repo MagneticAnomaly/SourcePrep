@@ -144,6 +144,41 @@ two calls it left to the founder. Branch: `feat/archeology-opus`.
 4. `trace_manifest.json` records hashes, not sizes, so the pre-flight's
    `file_sizes` come from `os.stat` on the working tree.
 
+**Found by the review pass, after merging main**
+
+5. **Archeology bypassed the model-locality gate.** Main's gate runs on the
+   15-stage group entry points (`PipelineOrchestrator._locality_gate_blocks`);
+   archeology starts through `BuildOrchestrator` and never passed it. A
+   host-scope project that had opted into `require_local_models` could still
+   have its whole source tree sent to a cloud endpoint — and archeology sends
+   more source than any pipeline stage, so this was the widest hole in that
+   control. `build.assert_local_models()` now enforces it on the *resolved
+   clients* (same check in structured and mapped mode), before the manifest is
+   written and before the first call. The run endpoint refuses with
+   `ARCHEOLOGY_NONLOCAL_MODEL`; the pre-flight reports `locality` so the modal
+   can say why Authorize is off. **The Sonnet packet's `PreflightData` was
+   updated to match.**
+6. **H4.3's synthesis call was an unguarded `llm.generate` site** whose
+   `except Exception` swallowed `HoldPausedError` — a pause would have been
+   downgraded to "synthesis failed" and the run would have reported success.
+   The F2 contract test caught the line shift but would *not* have caught the
+   new site: `_is_llm_generate_call` only recognised `self.<x>llm`, and the
+   coordinator arrives as a bare parameter. Detector widened, catalog
+   re-anchored.
+7. **The synthesis prompt was unbounded** — every group's full `to_dict()`,
+   including all member node ids and an unbounded `architectural_insight`.
+   Hundreds of kilobytes over a few hundred groups. Compact projection under a
+   char ceiling, and it says how many groups it left out.
+8. **`standard` discarded edits made while the preset was active** — it
+   restored a whole snapshot. It now puts back exactly the tasks the preset
+   took, at the positions it took them from.
+9. **`discard` could run under a live build**, deleting files the build would
+   immediately rewrite. Refused with `ARCHEOLOGY_RUNNING`.
+
+Also un-rotted `test_llm_task_resolver`'s task-id guard: `advisor`, `concepts`
+and `goalposts` were registered and unlisted, so it had been failing on main
+and guarding nothing.
+
 **Deliberate departures**
 
 - The red-team round records its questions as `unknowns` on the owning
