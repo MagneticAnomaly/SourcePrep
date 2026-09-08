@@ -426,5 +426,8 @@ def test_rules_regenerate_writes_claude_only(tmp_path):
     assert "Hand-written body" in claude_md
     assert "<!-- prep-managed-start -->" in claude_md
     assert "<!-- prep-managed-end -->" in claude_md
-    assert "ALWAYS call `prep`" in claude_md  # imperative line landed
-    assert "test-id-123" in claude_md         # project_id routing
+    assert "before modifying a high-dependent" in claude_md  # conditional prep-call rule
+    # project_id lives in the volatile context file since the Phase 147
+    # static/volatile split, not in the tracked CLAUDE.md.
+    ctx = (tmp_path / ".sourceprep" / "AGENT_CONTEXT.md").read_text()
+    assert "prep_project_id: test-id-123" in ctx
