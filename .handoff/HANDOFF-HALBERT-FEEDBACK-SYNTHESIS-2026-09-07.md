@@ -900,109 +900,123 @@ research request.*
 
 ---
 
-## Addendum — Halbert-side review (2026-09-08, Fable)
+## Addendum v2 — Halbert-side review (2026-09-08)
 
-Reviewed after the Phase 1/2 quick wins landed. Items below change or add to
-the plan; everything else stands.
+Second pass, after finding branch `phase151-halbert` (worktree
+`.claude/worktrees/phase151-halbert`, 19 commits ahead of main, **unmerged**,
+does not touch these two handoff docs). Read `docs/Phase151_Halbert-Feedback/
+{DESIGN,RESULTS,HOOK_EXPERIMENT,REQUEST-TO-HALBERT}.md` on that branch first;
+they supersede most of this doc's Phase 1–2 mitigation plan and part of
+addendum v1.
 
-### 1. Bug 6.1 root cause — now evidenced (supersedes the "likely cause")
+### 0. Corrections to addendum v1 (same day)
 
-Halbert's `.sourceprep/project.json` is:
+| v1 claim | Status | What is actually true |
+|---|---|---|
+| Bug 6.1 = dangling `project.json` pointer, id unregistered | **Wrong** | `aaa78a44` is registered, mode `embedded`, index lives in the repo's own `.sourceprep/` (which is why it is absent from `~/.local/share/sourceprep/projects/`). Root cause was the dashboard's Knowledge Scope `localStorage` cache, unkeyed by project — fixed on the branch (`258a4951`, hardened in `e96d27c7`); write-path validation added; data cleaned. Closed. |
+| Phase 1 discovery seeding blocked (no node API) | **Superseded** | `POST /projects/{id}/trace/external-nodes` (`7e7de78e`) upserts non-file nodes; convention `kind="discovery"`, ids `discovery:service:nginx`; cross-layer impact proven by test. Option D (discoveries as synthesized files) is now an *alternative*, not a necessity. |
+| Build a Claude Code PreToolUse hook | **Already built** | `GET /projects/{id}/pre-edit-brief` + `tools/prep_pre_edit_hook.py` (`a2cb7ea8`). Dogfood week starts only after merge + daemon restart. |
+| Verify only against `735a592e` | **Incomplete** | Halbert has **two** live projects: code `aaa78a44` (embedded, repo) and host `735a592e` (standalone, `~/.local/share/halbert/sourceprep`, globs `host/**/*` + `knowledge/**/*.md`). Both are targets. |
+| `MagicMock/` in the registry dir | Stands (May 2026 fixture leak, low priority) | |
 
-```
-{ "id": "aaa78a44-239a-40ab-b27d-1dfff69f1fe7", "mode": "embedded", "daemon": "http://127.0.0.1:8400" }
-```
+Items v1 §3 (memory ownership) and §4 (trust boundary) stand and are
+sharpened below; nothing on the branch addresses them.
 
-That id does **not** exist in `~/.local/share/sourceprep/projects/` (registry
-holds `735a592e…`, `6ec602cb…`, `8e34abfa…`, `f78656f6…`). `aaa78a44` is the
-legacy embedded project that was removed; the standalone Halbert project is
-`735a592e`. So `_resolve_project_id()` reads a dead id from `project.json`,
-falls through the 9-step chain, and lands on whatever CWD/workspace-root
-resolves to — the CoDRAG project. The leak is a **dangling pointer + silent
-fallback**, not stale `included_paths`.
+### 1. Merge order
 
-Fixes (replace mitigation 1–3 above):
-- `_resolve_project_id()` must **fail loudly** when `project.json` names an id
-  that is not registered. Never fall through past an explicit pointer.
-- `_write_volatile_context` must refuse to write when the resolved id differs
-  from the id in `project.json` (that is exactly the leak path).
-- Data fix: rewrite Halbert's `project.json` to `735a592e`, mode standalone,
-  and regenerate `AGENT_CONTEXT.md`.
-- Also: the registry contains a `MagicMock/` directory — a test wrote a mock
-  into the real project registry. Fixture isolation bug; file it.
+Nothing in Direction B can proceed against main: the external-nodes
+endpoint, the impact filter fix (`8fae24ec` — the Phase 83 filter had been
+a no-op since it shipped), the reset allowlist for ingestion artifacts, and
+the pre-edit endpoint all live on `phase151-halbert`. **Step 1 is merging
+that branch and restarting the daemon.** Until then Halbert should not wire
+against the new endpoints.
 
-### 2. Phase 1 of the ontology plan has a blocked premise
+### 2. The secrets gate has a hole the branch's gate table does not cover
 
-Research doc §5 step 1 says "seed discovery nodes as `external_module`," but
-the validation above (Q2) says there is **no API to create non-file nodes**,
-and `ingest_external_edges` requires both endpoints to already exist. Step 1
-cannot run as written.
+RESULTS §4 defines the gate as: Halbert stages a filtered tree; SourcePrep
+adds pre-embed detection later; **no query-side redaction**. Verified facts
+that change the picture:
 
-Proposed **Option D — discoveries as synthesized files**, which needs no
-SourcePrep change at all and dissolves Constraints 1 and 2:
-- Halbert materialises each discovery as a small file in the synthesized tree
-  it already owns (B4 option 3), e.g. `host/discoveries/service/nginx.json`.
-- Discoveries are then ordinary file nodes: `prep_impact`, `prep_search`,
-  concepts and observations all work with no `ext:` filter changes and no
-  `node_kind` field (CR2 becomes moot).
-- Put only **stable identity + config links** in the file. Keep volatile
-  fields (status, last-seen) in Halbert, so content hashes do not churn and
-  Constraint 4 (full trace re-parse) is not triggered by service flapping.
-- Discovery payloads (env, cmdlines) must pass the same secret scrubber as
-  config content before they are written (see §4 below).
+- **The daemon's every model slot (small, large, code, coordinator) is a
+  `:cloud`-suffixed tag on the localhost Ollama endpoint.** SourcePrep
+  recognises the tag (`llm_client.py:48`) but only for concurrency and
+  proxy handling, never as a refusal. The `system_config` profile leaves
+  `enrichment`, `group_reasoning` and `clustering` **on**; the host project
+  only defers them (`deepEnrichment: manual`). One manual "deep enrichment"
+  click sends staged host content to a cloud vendor. This is the SourcePrep
+  twin of Halbert's open SEC-15 (locality inferred from endpoint URL, not
+  tag).
+- **Pre-LLM redaction is off by default.** `redact_secrets_in_content` runs
+  only when the admin policy's `redact_patterns` is non-empty
+  (`team_config.py:198` default `[]`, gated at `llm_client.py:727`).
+  `sanitize_output` on the search path strips fences/unicode/URLs, not
+  secrets.
+- **Halbert's staging is redacted today** (`redact_host` defaults True and
+  the setup CLI never overrides it; `_stage_one_file` runs `redact_text()`).
+  But the docstring records a planned **Task 4: stage the private host
+  project unredacted** and rely on Halbert's `mcp_response()` egress
+  boundary. That boundary covers Halbert's MCP server only. It does **not**
+  cover SourcePrep's own `prep_search` (served to Claude Code/Cursor
+  directly) or SourcePrep's LLM stages. **Task 4 is incompatible with the
+  RESULTS §4 gate as written.** Decide one of: (a) keep staging redacted
+  (current default) and drop Task 4; (b) land pre-embed detection **and** a
+  host-scope local-only model rule before Task 4.
+- **An OpenRouter API key is stored in plaintext in
+  `~/.local/share/sourceprep/prep_settings.db`, mode 0644.** Rotate it,
+  chmod 600 the settings and registry DBs, and move keys to keychain/env.
 
-Keep the `external_module` prototype only as a fallback if Option D fails a
-concrete test.
+Add two rows to the gate table:
 
-### 3. Halbert already has a memory system — B3 must not create a second one
+| Rule | Behavior |
+|---|---|
+| Host-scope LLM stages are local-only | Reject any model tag ending `:cloud` and any provider outside a local allowlist for projects with the `system_config` profile; never infer locality from URL. Fail closed. |
+| Redact again on SourcePrep's MCP response for host-scope projects | Cheap, deterministic, and the only control that survives a staging bug. Halbert already has the shared `redact_result` core; SourcePrep can call the same patterns. |
 
-Halbert's operational memory is Haloysius memory_v2 (ledger, consolidator,
-decay). B3 as written makes `prep_observe`/`prep_concepts` a parallel store.
-Apply the same ownership rule used for the config tree: **Halbert owns memory;
-SourcePrep holds a file-anchored projection of it.** Observations and
-concepts are pushed from the ledger, never authored first in SourcePrep. This
-also decides CR6: concept/observation stores are *additive as an index*, not
-as a source of truth.
+### 3. Memory ownership (v1 §3, unchanged)
 
-### 4. CR5 (LLM augmentation over configs) is a trust-boundary problem first
+Halbert's operational memory is the Haloysius memory_v2 ledger. `prep_observe`
+and `prep_concepts` over the host project must be a file-anchored
+**projection** pushed from the ledger, never authored first in SourcePrep.
+This answers CR6 for those two stores: additive as an index, not a source of
+truth.
 
-`INFERRED_EDGES` and concept synthesis send file content to a model. Over
-`/etc`, dotfiles and env files that is a credential-exfiltration path. Two
-standing Halbert rulings apply and are not yet in either doc:
-- Scrub secrets **deterministically before** any model stage; an LLM-based
-  redaction gate is NO-GO (it leaks on benign prompts).
-- The model for the host-scope project must be **pinned local**; a `:cloud`
-  suffix or cloud fallback is a bypass.
-- Redact again at the MCP **response** choke point (`prep_search` results),
-  because the MCP client is itself a cloud pipeline.
-B5 should be promoted from "needs confirmation" to a gate that blocks any
-host-scope build until these three hold. Also per the CoDRAG plan-review
-ruling: config-aware inference is a **profile/prompt variant** of
-`INFERRED_EDGES`, not a new `StageId`.
+### 4. Answers Halbert can give REQUEST-TO-HALBERT now
 
-### 5. Passive safety net delivery — the answer differs per consumer
+- **CR2 / §2.3 discovery fields.** `Discovery` already carries `id`, `type`,
+  `name`, `severity`, `status`, `status_detail`, `source`, `last_scanned`,
+  `config_path`, `related_to`, `group_key`. Put identity + `config_path` +
+  `source` + `related_to` on the node; keep `data` (large, volatile) and
+  `actions` (executable) **off** the node — a search index must not carry
+  executable actions. Free-form `metadata` is sufficient; no `node_kind`.
+- **R1 / R7 shortcut.** The per-discovery config link already exists as
+  `Discovery.config_path`, but only 4 of 26 scanners set it (sharing,
+  backup, container, network). R7 is therefore not a new sidecar format: it
+  is "every scanner populates `config_path`/`related_to`", and the
+  cross-layer edges are generated from emitted discoveries
+  (`discovery:<id> depends_on file:<config_path>`), which also gives the
+  reverse-traversal direction `prep_impact` needs (RESULTS §3 finding 2).
+- **CR1.** Keep two projects. Re-index cost is not the constraint (measured
+  0.09 s); the security posture is: the code project's context reaches
+  cloud agents, the host project's content must not. Code→config edges
+  (R6) wait.
+- **Blast radius.** `findings/blast_radius.py` uses the local
+  `ConfigEdgeExtractor` only (shallow, direct dependents) although
+  `sourceprep_client.get_impact` exists. After merge: prefer the daemon's
+  impact when healthy, fall back to the local extractor. That is B7's
+  pre-edit interlock for Halbert; deliver findings through the existing
+  findings API and bell.
 
-A1's open question ("what is the delivery mechanism?") has a concrete answer
-for both consumers today, so A1 does not need a generic design first:
-- **Claude Code:** a `PreToolUse` hook on Edit/Write that calls `prep_impact`
-  with `max_hops=1` and returns the 1–2 lines. Post-edit is `PostToolUse`.
-  Cheap, no MCP notification work.
-- **Halbert:** the agent state machine already stages commands before
-  execution and has a safety gate. Pre-edit injection is a call at that gate;
-  post-edit findings go through Halbert's existing findings API and bell, not
-  a new channel. B7 is therefore wiring, not a new mechanism.
-Sequencing for request #4: do the Claude Code hook first (proves the category
-shift in a day), then Option D prototype (§2), then B2 edges. A1-generic
-(MCP notifications for other IDEs) can wait.
+### 5. Smaller items
 
-### 6. Smaller corrections
-
-- §1.1 of the research doc: a host project with ingested external edges is
-  not `edge_count == 0`. Check the `degraded` health check counts external
-  edges; if not, the host project will be permanently flagged degraded.
-- Criticism 3.3 (rename tools): Halbert is the only consumer. Rename without
-  a deprecation cycle; the founder's standing rule is no legacy shims unasked.
-- A3 (AGENTS.md consolidation): Halbert's `CLAUDE.md` already `@`-imports
-  `AGENT_CONTEXT.md`; the Claude target can drop the managed block today.
-- Verification target for every fix in this doc is project `735a592e` on the
-  standalone daemon. Calling prep tools with `aaa78a44` triggers builds.
+- `prep_impact` advertises a `direction` param the handler ignores
+  (RESULTS §3). Fix the schema or the handler; Halbert pushes
+  `depends_on` edges either way.
+- Research doc §1.1 "config-only project is `degraded`": external edges and
+  nodes now merge into the index on both engine paths, but the Rust path
+  returns the engine's own status early (`trace/index.py` ~242). Verify
+  `counts.edges` includes ingested edges there, else the host project is
+  flagged degraded forever.
+- Tool rename (3.3): Halbert is the only consumer; rename without a
+  deprecation cycle.
+- Never write model names in these docs (founder directive); refer to
+  slots and tags.

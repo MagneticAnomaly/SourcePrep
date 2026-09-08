@@ -569,30 +569,27 @@ needed on CR1-CR6 before implementation decisions.*
 
 ---
 
-## Addendum — Halbert-side review (2026-09-08)
+## Addendum v2 — Halbert-side review (2026-09-08)
 
-Full review is in `HANDOFF-HALBERT-FEEDBACK-SYNTHESIS-2026-09-07.md`
-(Addendum — Halbert-side review). Effects on this document:
+Supersedes the v1 addendum. Full text in
+`HANDOFF-HALBERT-FEEDBACK-SYNTHESIS-2026-09-07.md` (Addendum v2). Effects on
+this document, given branch `phase151-halbert` (unmerged):
 
-- **§5 Phase 1 step 1 is blocked as written.** No API creates non-file nodes
-  (this doc's own Constraint 2 / Q2), and `ingest_external_edges` requires
-  both endpoints to exist. Replace with **Option D**: Halbert writes each
-  discovery as a small file into the synthesized `host/` tree it already
-  owns. Discoveries become file nodes; no `ext:` filter change, no
-  `node_kind` field. **CR2 becomes moot** unless Option D fails a concrete
-  test. Stable identity + config links only in the file; volatile status
-  stays in Halbert so content hashes do not churn (protects against
-  Constraint 4).
-- **CR5 gains a precondition.** Deterministic secret scrub before any model
-  stage, host-scope model pinned local, redaction again at the MCP response
-  choke point. Config-aware inference is a profile/prompt variant of
-  `INFERRED_EDGES`, not a new `StageId`.
-- **CR6 partially answered.** Concept and observation stores are additive as
-  an *index* only; Halbert's Haloysius memory_v2 ledger is the source of
-  truth and pushes file-anchored projections.
-- **§1.1 correction to verify.** A host project with ingested external edges
-  is not `edge_count == 0`; check whether the `degraded` health check counts
-  external edges.
-- **CR1 input.** Halbert's project pointer currently names a dead embedded
-  id (`aaa78a44`); the live standalone project is `735a592e`. Any merge-cost
-  measurement must run against `735a592e`.
+- **§5 Phase 1 is done on the branch.** Non-file nodes via
+  `POST /projects/{id}/trace/external-nodes` (`kind="discovery"`), impact
+  filter fixed, cross-layer test green, re-index cost measured at 0.09 s.
+  **CR2 answered** (free-form `metadata` suffices, no `node_kind`);
+  **CR4 closed** (incremental trace builds not needed at this scale).
+- **CR1 answer: keep two projects** (code `aaa78a44` embedded, host
+  `735a592e` standalone). The constraint is security posture, not cost.
+- **CR5 precondition, now concrete.** Every daemon model slot is a `:cloud`
+  tag; the `system_config` profile keeps enrichment/group_reasoning/
+  clustering on (deferred to manual). Host-scope LLM stages need a
+  fail-closed local-only rule before any inference over real host content.
+  Config-aware inference stays a profile/prompt variant of `INFERRED_EDGES`.
+- **CR6 partial answer.** Concept/observation stores are an index over
+  Halbert's Haloysius memory ledger, not a source of truth.
+- **R1/R7 shortcut.** `Discovery.config_path` already exists; 4 of 26
+  scanners set it. R7 = populate it everywhere and generate
+  `discovery → config depends_on` edges from emitted discoveries.
+- **§1.1 verify** whether `degraded` counts ingested edges on the Rust path.
