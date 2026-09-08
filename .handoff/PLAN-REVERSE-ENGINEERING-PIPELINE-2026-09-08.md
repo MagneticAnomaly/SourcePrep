@@ -2,8 +2,8 @@
 
 **Date:** 2026-09-08  
 **Author:** SourcePrep Engineering Team  
-**Status:** Research-Integrated Architecture & Implementation Plan  
-**Target Context:** the endpoint assigned to the `frontier_archeology` slot (large-context reasoning models; never named in product surfaces)  
+**Status:** Research-Integrated Architecture & Implementation Plan — **trimmed scope per Addendum G (2026-09-08, same-day revision)**
+**Target Context:** the endpoint assigned to the `frontier_archeology` slot, selectable in the model picker via the new Archeology group in LLM Assignments (never vendor-named in product surfaces)  
 **Location:** `.handoff/PLAN-REVERSE-ENGINEERING-PIPELINE-2026-09-08.md`
 
 ---
@@ -12,7 +12,7 @@
 
 This implementation integrates foundational software engineering reverse-engineering principles (Chikofsky & Cross 1990, Mayrhauser & Vans 1995, Murphy et al. Reflexion Modeling) with 2025–2026 breakthroughs in AI program comprehension (**ProtocolGPT**, **ArchAgent**, **RepoProbe**, and **SK²Decompile**).
 
-SourcePrep's **Deep Codebase Archeology** mode provides a run-once, high-capacity pipeline designed for foreign, legacy, closed-source, or decompiled codebases. It transforms raw source and structural call graphs into **verified mental models, formal state machines, wire protocols, and decompiled logic rationales**, exposed directly via SourcePrep's Model Context Protocol (MCP) server and visualized in the React/Tauri dashboard.
+SourcePrep's **Deep Codebase Archeology** mode provides a run-once, high-capacity pipeline designed for foreign, legacy, closed-source, or decompiled codebases. It transforms raw source and structural call graphs into **verified mental models, formal state machines, wire protocols, and decompiled logic rationales**, exposed via SourcePrep's Model Context Protocol (MCP) server and surfaced in the dashboard through a dedicated 3-wave pipeline view, an Archeology task group in LLM Assignments, and the existing Concepts/Atlas panels (trimmed scope, Addendum G).
 
 ---
 
@@ -48,10 +48,11 @@ SourcePrep's **Deep Codebase Archeology** mode provides a run-once, high-capacit
                                        ▼
 ┌───────────────────────────────────────────────────────────────────────────────┐
 │                 PHASE 5: MULTI-TIER LOD EXPOSURE VIA MCP & UI                 │
-│   • prep(): Executive Architecture Blueprint (<8,000 chars)                   │
+│   • prep(): Executive Architecture Blueprint (<12,000 chars, addendum A9)     │
 │   • prep_search(intent="trace"|"rationale"): State machines & protocols       │
+│     with per-claim verified/plausible/absent verdicts (B5)                    │
 │   • prep_concepts(): Invariant axioms & decompiled workarounds                │
-│   • Dashboard: Interactive Mermaid diagrams & Reflexion explorer              │
+│   • Dashboard: 3-wave pipeline view with convergence badges (Addendum G)      │
 └───────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -65,7 +66,7 @@ Following **ProtocolGPT** (NDSS 2025/2026), state transitions within subsystems 
 $$\text{Transition} = \langle S_{\text{from}}, \text{Trigger Event}, \text{Guard Condition}, S_{\text{to}}, \text{Side Effect / Action} \rangle$$
 This enables:
 1. Zero-ambiguity state transition tables in `trace_subsystem_blueprints.jsonl`.
-2. Automatic compilation into interactive Mermaid diagrams (`stateDiagram-v2`) in the dashboard.
+2. State transition tables surfaced as seeded concepts and text in the pipeline view; an interactive dashboard visualizer was cut under the trimmed scope (Addendum G) and can be reintroduced later on the existing `@xyflow/react` stack (B1) if dogfooding demands it.
 3. Precise, graph-traversable paths when agents query `prep_search(intent="trace")`.
 
 ### 2.3 Murphy Reflexion Model (The Verification Engine)
@@ -153,9 +154,9 @@ Extract all formal state transitions inside this subsystem using exact JSON tupl
 
 ---
 
-## 5. Comprehensive UI / UX Direction for the SourcePrep Dashboard
+## 5. UI / UX Direction for the SourcePrep Dashboard — **trimmed scope (Addendum G)**
 
-To ensure this powerful capability feels seamless, trustworthy, and visually compelling, the UI is organized across four distinct layers:
+Under the trimmed strategy the archeology mode adds **exactly three UI surfaces** and reuses everything else. The dedicated `SubsystemBlueprintsPanel` (formerly §5.4: 4 tabs, Mermaid state diagrams, wire-protocol viewer, interactive reflexion matrix, workaround explorer) is **cut entirely** — archeology results reach the user through auto-seeded Concepts, the Atlas blueprint, and the MCP surface (§6). The header gets a plain manifest-derived badge, no popover menu.
 
 ### 5.1 Project Creation & Mode Selector ("The Fork in the Road")
 In `ProjectModal` (and Project Settings $\rightarrow$ Pipeline Defaults):
@@ -168,15 +169,17 @@ When adding or selecting a project, the user is presented with two clear operati
 │ For codebases you are actively authoring,     │ For foreign, legacy, closed, or decompiled    │
 │ editing, and maintaining.                     │ codebases you need to understand.             │
 │                                               │                                               │
-│ • Incremental builds on file save             │ • 1-Time deep comprehension pass              │
-│ • Local & fast cloud models (8K-32K context)  │ • Frontier models (128K-1M+ context)          │
+│ • Incremental builds on file save             │ • 1-time deep comprehension pass              │
+│ • Local & fast cloud models                   │ • Large-context endpoint (assigned in LLM      │
+│                                               │   Assignments → ARCHAEOLOGY, §5.6)            │
 │ • Automatic file watcher enabled              │ • File watcher frozen / disabled              │
-│ • Tech debt opportunities & antibodies        │ • ProtocolGPT state machines & wire schemas   │
+│ • Tech debt opportunities & antibodies        │ • State machines & wire schemas with per-     │
+│                                               │   claim verified badges (B5)                  │
 └───────────────────────────────────────────────┴───────────────────────────────────────────────┘
 ```
 
-### 5.2 Pre-Flight Inspection & Cost Estimator Modal (`ArcheologyPreflightModal.tsx`)
-Because frontier 1M-context models consume real API credits, the user is never blindsided. Clicking **"Run Deep Archeology"** launches an interactive pre-flight modal:
+### 5.2 Simplified Pre-Flight Modal (`ArcheologyPreflightModal.tsx`)
+Because assigned endpoints consume real API credits, the user is never blindsided. Clicking **"Run Deep Archeology"** (in the 3-wave view, §5.3 — the single entry point for the action) launches the pre-flight modal. Estimates are per-cluster (A7), use the chars-per-token heuristic + margin labelled as an estimate (D3), and are calibrated from actual usage recorded in the manifest on any prior run.
 
 ```
 ┌────────────────────────────────────────────────────────────────────────────────────────┐
@@ -192,15 +195,20 @@ Because frontier 1M-context models consume real API credits, the user is never b
 │      • state_coordinator (31 files, ~240k chars)                                       │
 │      • utility_runtime (36 files, ~180k chars)                                         │
 │                                                                                        │
-│ 2. ESTIMATED TOKEN USAGE: ~1.15M input tokens / ~65k completion tokens                  │
+│ 2. ESTIMATED TOKEN USAGE (per-cluster, chars/token heuristic — see A7/D3):             │
+│    sum: ~1.15M in / ~65k out · largest single prompt: ~320k chars (fits <window>)       │
 │                                                                                        │
-│ 3. ASSIGNED ENDPOINT (from the frontier_archeology slot in LLM Assignments):          │
+│ 3. ASSIGNED ENDPOINT (resolved from the frontier_archeology slot in LLM Assignments):  │
 │    <endpoint display name>  | context: <window> | largest prompt: <n> | est: <if priced>│
-│    (no vendor names or prices are hardcoded; see Addendum A1)                          │
+│    (read-only; change it in LLM Assignments → ARCHAEOLOGY — no vendor names hardcoded; │
+│     see Addenda A1/F1. Window from provider model metadata, else endpoint record,       │
+│     else asked once here; the run is refused while the window is unknown)              │
 │                                                                                        │
 │ 4. SAFEGUARDS:                                                                         │
 │    [x] Run Murphy Reflexion Model (Compare mental model vs AST call graph)             │
 │    [x] Freeze index on completion (Disable auto-rebuild to prevent re-runs)            │
+│    [ ] I confirm this codebase may be sent to the assigned endpoint                    │
+│        (consent + input provenance recorded in the snapshot manifest — A10)            │
 ├────────────────────────────────────────────────────────────────────────────────────────┤
 │ [Cancel]                                       [Authorize and Launch Archeology (<est>)]│
 └────────────────────────────────────────────────────────────────────────────────────────┘
@@ -213,11 +221,12 @@ When a project is in `reverse_engineer` mode, the dashboard's 15-stage pipeline 
   * Displays an instantaneous (<2s) progress bar completing `AST Extraction`, `Call Graph Building`, and `Louvain Community Detection`.
 * **Wave 2: Frontier Subsystem Archeology (Parallel Macro-Pass)**
   * Renders a responsive **Card Grid** (one card per subsystem: e.g. `networking_core`, `auth_session`):
-    * Card header: Subsystem Name & Hub file count.
+    * Card header: Subsystem name & hub file count.
     * Live status badge: `Synthesizing...` (with spinner) or `Complete`.
-    * Model badge: e.g. `gemini-2.0-pro`.
+    * Endpoint badge: the assigned endpoint's **display name** from the resolver (never a vendor string — A1).
     * Live token ticker: `182,400 in / 9,120 out`.
     * Extracted metrics: `14 State Transitions | 6 Domain Invariants | 3 Workarounds`.
+    * A per-card **Cancel** honoured by the workers between requests (A6/D2).
 * **Wave 3: Reflexion & Blueprint Synthesis**
   * Displays real-time reconciliation:
     * `Convergences: 94% (Verified Architecture)`
@@ -225,35 +234,32 @@ When a project is in `reverse_engineer` mode, the dashboard's 15-stage pipeline 
     * `Absences: 0 (No Hallucinations Detected)`
   * Generates Master Architecture Blueprint.
 
-### 5.4 Dedicated Dashboard Panel: "Subsystem Blueprints" (`SubsystemBlueprintsPanel.tsx`)
-A new primary panel added to `PANEL_REGISTRY` (id: `'subsystem-blueprints'`, category: `'architecture'`). It features 4 interactive tabs:
+### 5.4 Results Surface — **no new panel (Addendum G, decided 2026-09-08)**
 
-1. **State Machines (ProtocolGPT Visualizer):**
-   * Embeds an interactive **Mermaid Diagram** (`stateDiagram-v2`) showing states (`DISCONNECTED`, `HANDSHAKING`, `ESTABLISHED`, `DRAINING`, `ERROR`) and transition edges.
-   * Clicking an edge opens a side-drawer displaying the complete 5-tuple:
-     * *Trigger Event:* `CONNECTION_RESET`
-     * *Guard Condition:* `retry_count < 3 && !is_fatal`
-     * *Action:* `reconnect_async(); log_warning()`
-     * *Source Anchor:* [network_client.c:248](file:///path/to/network_client.c#L248)
-2. **Wire Protocols & Dataflows:**
-   * Visual diagrams of ingress/egress packet envelopes, RPC serialization layouts, and cross-subsystem event queues.
-3. **Murphy Reflexion Matrix:**
-   * A cross-module dependency matrix:
-     * 🟢 Green cell: Intended and structurally confirmed call.
-     * 🟠 Orange cell: **Divergence / Hidden Coupling** (Physical call exists in code that violates expected layer separation).
-     * 🔴 Red cell: **Absence / Hallucination** (Synthesized relationship with 0 physical AST edges).
-4. **"Why This Hack Exists" Explorer (RepoProbe Layer 3):**
-   * A searchable card list of non-obvious engineering decisions:
-     * *Workaround:* `Custom atomic bit-shift spinlock in RingBuffer.cpp:112`
-     * *Archeological Rationale:* `Compensates for an OS X 10.11 kernel race condition in pthread_mutex during high-frequency audio packet polling.`
+There is no `SubsystemBlueprintsPanel`. Archeology results are read through surfaces that already exist:
 
-### 5.5 Header Freeze Badge & Snapshot Controls
+* **Concepts panel** — `state_machine` transitions, `protocols`, and `workarounds` ("Why This Hack Exists" entries) are seeded into `prep_concepts` with categories `invariant`, `protocol`, `architecture`, `workaround` (§6, stage 13). Users browse and search them there.
+* **Architecture panel / Atlas** — the Master Reverse-Engineered Blueprint (stage 11) is Atlas content and renders in the existing Atlas surface. No new visualization.
+* **Pipeline view** — reflexion outcomes are conveyed by the Wave 3 badges (§5.3). A short divergence list (top hidden couplings, one line each) may appear under the badge; there is no interactive cross-module matrix.
+* **MCP** — agents get Tier-1/Tier-2 LOD via existing tools (§6). The `/prep-archeology` interactive prompt is **deferred** out of this plan.
+
+### 5.5 Header Badge (plain, manifest-derived)
 In the dashboard header next to the Project Picker:
-* Status badge: `🟣 Archeology Snapshot: Complete (Frozen)`
-* Clicking the badge opens a quick-action popover:
-  * `[View Subsystem Blueprints]`
-  * `[Copy MCP Agent Prompt Snippet]`
-  * `[Re-Run Archeology Snapshot...]`
+* Status badge: `🟣 Archeology Snapshot: Complete (Frozen)` or `⚠ Stale — built from an earlier tree` (staleness from addendum C3).
+* The badge is derived entirely from `trace_archeology_manifest.json` (B4) — the UI holds no separate "frozen" state.
+* No popover menu. Re-running archeology happens through the preflight modal (§5.2), which is the single entry point for the action.
+
+### 5.6 Frontier Model in the Model Picker (LLM Assignments) — **primary model-selection surface**
+The frontier model is **not** chosen inside the archeology modal. It enters through the existing model-assignment machinery:
+
+* **`LLMAssignmentsPipeline.tsx`** gains a fourth task group, **ARCHAEOLOGY**, beside FAST / DEEP / OTHER, containing two rows:
+  * `archeology.subsystem` — "Subsystem Archeology" (Worker) — high token volume
+  * `archeology.protocol` — "Cross-Subsystem Protocols" (Worker) — medium token volume
+  * Both registered in `PrepTaskId`, `TASK_LABELS`, `TASK_TAGS`, `TASK_CLOUD_PREF` (`packages/ui/src/types.ts`).
+* Each row uses the **existing assignment block UI** (`LLMAssignmentBlockCard` → endpoint + model dropdowns from the provider model list). `ModelCard.tsx` itself needs **no changes** — a frontier endpoint is selectable the same way any cloud endpoint is, and its models populate from the provider's model metadata (`context_window` / `context_length` included; F1).
+* Backend wiring (addendum B2/D1/E2): `TASK_TO_SLOT` (server.py:625) maps both task ids to `frontier_archeology`; `SLOT_MAP` (server.py:494) maps the slot to `llm_config["frontier_archeology_model"]`; `_SIDEBAR_SLOTS` (`api/routers/llm.py:922`) gains the slot so the connectivity check and sidebar show it.
+* Resolution works in **both assignment modes** (C1): structured mode resolves task → slot → config; mapped mode shows the Archeology assignment rows in this panel.
+* The preflight modal (§5.2) calls the **same resolver** and shows a read-only readout of whatever endpoint+model comes back, with a shortcut link to this panel when unassigned or blocked by admin policy (D1). This is what keeps vendor names out of archeology UI copy (A1).
 
 ---
 
@@ -261,47 +267,54 @@ In the dashboard header next to the Project Picker:
 
 To prevent overflowing agent context windows while delivering deep insights:
 
-1. **`prep()` (Tier 1 - LOD 1, <8,000 characters):**
+1. **`prep()` (Tier 1 - LOD 1, <12,000 characters — addendum A9):**
    - Executive Architecture Blueprint.
    - Subsystem roles, primary ingress points, and top state lifecycles.
    - Reflexion status (e.g. "Architecture verified: 94% convergence, 3 hidden couplings detected").
 2. **`prep_search(query, intent="trace" | "rationale")` (Tier 2 - LOD 2):**
    - Retrieves full 5-tuple state transitions, wire protocol schemas, and specific workaround rationales from `trace_subsystem_blueprints.jsonl`.
+   - Every claim carries its three-level verdict (`verified` / `plausible` / `absent`, B5) so downstream agents never read an unverified claim as fact. Loaders are keyed by `cluster_id` and attached post-retrieval in the MCP layer — `search()` itself is untouched (E5/F3).
 3. **`prep_concepts()`:**
    - Pre-populated with categories: `invariant`, `protocol`, `architecture`, and `workaround`.
-4. **Interactive MCP Prompt `/prep-archeology` (Tier 3 - LOD 3):**
-   - Allows agents to request a complete, unabridged reverse-engineering dossier for any subsystem on demand.
+4. ~~Interactive MCP Prompt `/prep-archeology` (Tier 3 - LOD 3)~~ — **deferred (Addendum G).** Tier 1/2 coverage from existing tools is sufficient for the trimmed scope; revisit only if dogfooding shows agents need the full dossier.
 
 ---
 
-## 7. Phased Implementation Plan
+## 7. Phased Implementation Plan — **trimmed scope (Addendum G, 2026-09-08)**
 
-### Sprint 1: Pipeline Profile & Structural Louvain (Days 1–4)
-- [ ] Add `"reverse_engineer"` to `PIPELINE_PROFILES` in `src/prep/core/pipeline_profiles.py`.
-- [ ] Implement `structural_louvain_clusters()` in `src/prep/core/cluster.py` to cluster files purely from Rust AST edges.
-- [ ] Enforce `auto_rebuild: false` guard when project profile is `reverse_engineer`.
-- [ ] Register `frontier_archeology` slot in `STAGE_MODEL_SLOT`.
+Four sprints, ~11 days, replacing the original 22-day plan. Backend keeps the full pipeline; UI builds exactly three surfaces (§5). No new panel, no diagram library, no MCP prompt work.
 
-### Sprint 2: Macro-Archeology Workers & Prompts (Days 5–9)
-- [ ] Create `src/prep/core/archeology/prompts.py` with RepoProbe 3-layer & ProtocolGPT 5-tuple templates.
-- [ ] Create `src/prep/core/archeology/subsystem_worker.py` (with two-pass execution & 150k-token cluster splitting).
-- [ ] Create `src/prep/core/archeology/protocol_worker.py` for cross-boundary dataflow synthesis.
+### Sprint 1: Wiring, Guards & Frontier Model in the Model Picker (Days 1–2)
+- [ ] Add project config key `pipeline_mode: "production" | "reverse_engineer"` (A4/B7); layer-3 default profile becomes `reverse_engineer` in that mode (`pipeline_profiles.py`), leaving `inferred_edges` ON and disabling `deepening`/`antibodies`/`audit`/`rules` (B5).
+- [ ] Enforce `auto_rebuild: false` for the mode in `api/routers/projects/crud.py` (create/update) and `services/scope_orchestrator.py` (B6); watcher refuses to schedule.
+- [ ] Add `ARCHEOLOGY_OUTPUTS` (`trace_subsystem_blueprints.jsonl`, `trace_protocols.jsonl`, `reflexion_audit.json`, `trace_archeology_manifest.json`) and union into `build_keep_set()` for every scope (B3).
+- [ ] **Model picker:** register `archeology.subsystem` / `archeology.protocol` in `TASK_TO_SLOT` (server.py:625) → `frontier_archeology`; add slot to `SLOT_MAP` (server.py:494) and `_SIDEBAR_SLOTS` (`api/routers/llm.py:922`).
+- [ ] **Model picker UI:** new ARCHAEOLOGY task group in `LLMAssignmentsPipeline.tsx` + `PrepTaskId`/`TASK_LABELS`/`TASK_TAGS`/`TASK_CLOUD_PREF` entries in `packages/ui/src/types.ts`. Assignment blocks use existing `LLMAssignmentBlockCard` — no `ModelCard` changes (§5.6).
+- [ ] Feature-gate entry `"archeology"` in `src/prep/core/feature_gate.py` (tier = open product decision, B9).
+- [ ] ✅ `archeology/clustering.py` (structural Louvain wrapper, unit of work) — **already landed** pre-sprint.
+- [ ] Tests: `test_pipeline_profiles.py` (layer-3 override), `test_disabled_stages.py` (mode gating matrix, B5), reset-scope keep-set tests (C4).
 
-### Sprint 3: Murphy Reflexion Engine & MCP Upgrades (Days 10–13)
-- [ ] Create `src/prep/core/archeology/reflexion_verifier.py`:
-  - Compares synthesized subsystem edges against `trace_edges.jsonl`.
-  - Emits `reflexion_audit.json` (Convergences, Divergences, Absences).
-- [ ] Update `src/prep/core/atlas/` to generate the Master Reverse-Engineered Blueprint.
-- [ ] Update `src/prep/mcp_tools.py` with multi-tier LOD.
+### Sprint 2: Backend Pipeline — Workers, Verifier, Provenance (Days 3–6)
+- [ ] `src/prep/core/archeology/prompts.py` — extend the existing `MODULE_SYNTHESIS_*` JSON contract with `state_machine`, `protocols`, `workarounds`, `claims` sibling keys (E4/F2); register through the augmenter profile mechanism (A11). No second response shape.
+- [ ] `subsystem_worker.py` — per-cluster prompts sized against the assigned endpoint's window (F1); split oversized clusters, refuse the run when a single prompt cannot fit (A7); hard token ceiling checked before every request; per-cluster checkpoint append keyed by `Cluster.cluster_id` + input hash (A6/E3).
+- [ ] `protocol_worker.py` — cross-subsystem wire-protocol synthesis.
+- [ ] `reflexion_verifier.py` — scores every claim at three levels against `trace_edges.jsonl` (`verified`) and `trace_inferred_edges.jsonl` (`plausible`), else `absent` (B5); emits `reflexion_audit.json`.
+- [ ] `trace_archeology_manifest.json` in provenance-manifest shape (provider, model display name, endpoint_id, input hashes, token totals, consent record — A10/B4); `"archeology": None` in `_STAGE_TO_REBUILD_SCOPE`.
+- [ ] `cancel_archeology(project_id)` on the pipeline orchestrator, beside `cancel_fast_sync` et al. (D2); Archeology task ids resolvable in both structured and mapped assignment modes (C1).
+- [ ] Tests: `test_reflexion_verifier.py` (all three verdicts vs fixture edges), provenance case beside `test_phase145_provenance_preserves_hash_algo.py` (C4).
 
-### Sprint 4: Dashboard UI & Visualizations (Days 14–18)
-- [ ] Implement `ArcheologyPreflightModal.tsx` in `@prep/ui` with live token/cost estimators.
-- [ ] Adapt `GraphEnrichmentPipeline.tsx` to render the 3 Archeology Waves.
-- [ ] Implement `SubsystemBlueprintsPanel.tsx` in `PANEL_REGISTRY` with Mermaid state diagrams, wire protocol viewer, and Reflexion matrix.
+### Sprint 3: Pipeline UI — Mode Fork, Preflight Modal, 3-Wave View (Days 7–9)
+- [ ] Mode fork in ProjectModal / Project Settings (§5.1); `pipeline_mode` plumbed through `useProjectManager.ts` (B7).
+- [ ] Simplified `ArcheologyPreflightModal.tsx` (§5.2): cluster list with per-cluster char/token estimates (chars-per-token heuristic + margin, D3), assigned endpoint readout from the resolver with a link to LLM Assignments (§5.6), context-window resolution order per F1/D4, consent checkbox recording provenance (A10), policy-blocked handling (D1), feature-gate upgrade path (B9).
+- [ ] 3-wave view in `GraphEnrichmentPipeline.tsx` driven by a dedicated `archeology?: ArcheologyStatus` prop (C2) from a file-derived status block in `pipeline_status()` (D6); per-cluster cards with endpoint display name, token ticker, per-card cancel; Wave 3 convergence badges + top-divergence list (§5.3).
+- [ ] Header badge: manifest-derived `Frozen` / `Stale — built from an earlier tree` (B4/C3/§5.5); stale offers manual re-run via the preflight modal. No popover menu.
 
-### Sprint 5: Dogfooding & Real-World Evaluation (Days 19–22)
-- [ ] Benchmark against real repo fixtures: `PowerMateReborn` (C++/Obj-C), `ripgrep-rust`, and `alamofire-swift`.
-- [ ] Measure Reflexion convergence rate and agent task-solving speed with the reverse-engineered MCP.
+### Sprint 4: MCP Surfacing & Dogfood (Days 10–11)
+- [ ] Post-retrieval loaders for `trace_subsystem_blueprints.jsonl` / `trace_protocols.jsonl` keyed by `cluster_id` beside the `trace_modules.jsonl` mapping in `core/index.py` (E5/F3); verdict flag on each `prep_search` result; §6 Tier-1/2 LOD (12,000-char budget, A9).
+- [ ] Concept seeding (stage 13) with `invariant`/`protocol`/`architecture`/`workaround` categories.
+- [ ] Informal dogfood on `PowerMateReborn` (C++/Obj-C) — validates the 3-level verifier on dynamic-dispatch code (B5). No formal benchmark program; record findings as `dogfood:` observations.
+
+**Cut from the original plan:** `SubsystemBlueprintsPanel` (4-tab panel, Mermaid, reflexion matrix) — superseded by §5.4; `/prep-archeology` MCP prompt — deferred (§6); Sprint 5 formal evaluation — replaced by informal dogfood.
 
 ---
 
@@ -458,5 +471,31 @@ The module-synthesis contract (`cluster.py:192`) returns `name`, `summary`, `com
 ### F3. Search API has no source plug-in point
 `core/index.py:1144` `search()` takes query, `k`, thresholds, MMR lambda, and segment boosts. There is no "additional source" parameter. The archeology attachments are added after retrieval in the MCP layer (where module mapping is already done, `:1948`), not inside `search()`. This keeps the index untouched and the archeology data optional.
 
+## Review Addendum G — 2026-09-08 (trimmed implementation strategy, owner-directed)
+
+Owner directive this session: **no big new features; a clear pipeline, a frontier model in the model picker, and clear UI for this pipeline.** Four decisions were taken (all the recommended options) and the plan body (§5, §6, §7) has been rewritten to match:
+
+### G1. Results UI: reuse existing surfaces, no new panel (DECIDED)
+No `SubsystemBlueprintsPanel`. Archeology results surface through auto-seeded Concepts, the Atlas blueprint, the Wave-3 badges in the pipeline view, and the MCP Tier-1/2 LOD. This resolves A2 as moot (nothing is registered in `PANEL_REGISTRY`). The interactive reflexion matrix, Mermaid state diagrams, wire-protocol viewer, and workaround explorer are cut (B1's xyflow guidance is likewise moot for now).
+
+### G2. Reflexion verifier: kept fully, UI is text + badges (DECIDED)
+The backend verification engine is unchanged (three-level verdicts, B5). Its UI expression is the Wave-3 convergence badges plus a short top-divergence list — no dedicated visualization.
+
+### G3. Frontier model enters via a new Archeology group in LLM Assignments (DECIDED)
+§5.6. New `ARCHAEOLOGY` task group (two rows) in `LLMAssignmentsPipeline.tsx`; `archeology.subsystem`/`archeology.protocol` in `TASK_TO_SLOT`; `frontier_archeology` in `SLOT_MAP` and `_SIDEBAR_SLOTS`. `ModelCard` unchanged. The preflight modal is read-only about model choice and links back to the panel. This is the primary "model picker" surface.
+
+### G4. Strategy updated in place (DECIDED)
+This file remains the single source of truth; §5, §6, §7 now reflect the trimmed scope. The original 4-tab panel and Sprint 5 evaluation are preserved in git history, not carried forward.
+
+### Sprint restructure (§7 reflects this)
+| Sprint | Content | Days |
+|---|---|---|
+| 1 | Wiring, guards, **frontier model in the model picker** | 2 |
+| 2 | Backend pipeline (workers, verifier, provenance) | 4 |
+| 3 | Pipeline UI (mode fork, simplified preflight, 3-wave view) | 3 |
+| 4 | MCP surfacing + informal dogfood | 2 |
+
+~11 days total, down from 22. Deferred items: `/prep-archeology` prompt, any interactive blueprint visualization, formal benchmark program. Revisit only on dogfood evidence.
+
 ### Status
-Addenda A–F are review notes against the tree as of 2026-09-08. Items marked BLOCKING (A1, A2), DECISION (A3, B9), REVERSAL (B5), and the naming rule (B7) should be resolved in the plan body before implementation starts.
+Addenda A–F are review notes against the tree as of 2026-09-08. Addendum G records the owner-approved scope trim of 2026-09-08 and supersedes the §5.4 panel, the deferred MCP prompt, and the original Sprint 4/5 where they conflict. Remaining open decision: B9 (feature-gate tier for `archeology`). All other BLOCKING/DECISION/REVERSAL items are resolved in the plan body.
