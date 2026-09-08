@@ -1411,11 +1411,13 @@ class CodeIndex:
         min_score: float = 0.15,
         segment_file_paths: Optional[set] = None,
         segment_boost: float = 0.12,
+        exclude_paths: Optional[set] = None,
     ) -> str:
         results = self.search(
             query, k=k, min_score=min_score,
             segment_file_paths=segment_file_paths,
             segment_boost=segment_boost,
+            exclude_paths=exclude_paths,
         )
         if not results:
             return ""
@@ -1482,12 +1484,14 @@ class CodeIndex:
         segment_file_paths: Optional[set] = None,
         segment_boost: float = 0.12,
         trace_index: Any = None,
+        exclude_paths: Optional[set] = None,
     ) -> Dict[str, Any]:
         policy = self.query_policy(query)
         results = self.search(
             query, k=k, min_score=min_score,
             segment_file_paths=segment_file_paths,
             segment_boost=segment_boost,
+            exclude_paths=exclude_paths,
         )
 
         # -- W1b/SR-9: Graph-augmented retrieval boost --
@@ -1676,6 +1680,7 @@ class CodeIndex:
         segment_file_paths: Optional[set] = None,
         segment_boost: float = 0.12,
         modules_path: Optional[Path] = None,
+        exclude_paths: Optional[set] = None,
     ) -> Dict[str, Any]:
         """
         Get context with optional trace-based expansion.
@@ -1702,6 +1707,7 @@ class CodeIndex:
             segment_file_paths=segment_file_paths,
             segment_boost=segment_boost,
             trace_index=trace_index,
+            exclude_paths=exclude_paths,
         )
 
         # -- W2b: Module summary injection --
