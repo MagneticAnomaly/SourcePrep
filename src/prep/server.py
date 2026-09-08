@@ -496,6 +496,11 @@ def _get_llm_client_for_slot(slot: str):
         "large": "large_model",
         "code": "code_model",
         "coordinator": "coordinator_model",
+        # Plan 2026-09-08 (O6): archeology's two frontier slots. Deliberately
+        # absent from _SLOT_FALLBACK_TO_SMALL — an unconfigured frontier slot
+        # must refuse the run, never quietly serve it from the small model.
+        "frontier_archeology": "frontier_archeology_model",
+        "frontier_archeology_coordinator": "frontier_archeology_coordinator_model",
     }
     slot_key = SLOT_MAP.get(slot, slot)
 
@@ -636,13 +641,21 @@ TASK_TO_SLOT: dict[str, str] = {
     "augmentation":    "small",
     "advisor":         "large",   # Phase 63: opportunity discovery pipeline
     "concepts":        "large",   # Phase 74: concept seeding pipeline
+    # Plan 2026-09-08 (O6): deep codebase archeology.
+    "archeology.subsystem": "frontier_archeology",
+    "archeology.protocol":  "frontier_archeology_coordinator",
+    "archeology.redteam":   "frontier_archeology_coordinator",
 }
 
 # Tasks whose structured slot falls back to "small" when the primary slot is unconfigured.
 _SLOT_FALLBACK_TO_SMALL = {"code", "large"}
 
 # Tasks whose mapped-mode blocks should use the long (600s) timeout
-_LONG_TIMEOUT_TASKS = {"enrichment", "clustering", "atlas", "deepening", "audit", "goalposts"}
+_LONG_TIMEOUT_TASKS = {
+    "enrichment", "clustering", "atlas", "deepening", "audit", "goalposts",
+    # A million-token prompt does not return inside 120s.
+    "archeology.subsystem", "archeology.protocol", "archeology.redteam",
+}
 
 
 def _get_llm_client_for_task(task_id: str):
