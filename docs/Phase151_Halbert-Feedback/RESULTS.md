@@ -149,6 +149,67 @@ needed), cross-language bridge.
 
 ## 7. Scrutiny sweep (2026-09-08) — found and fixed
 
+The branch was re-reviewed end-to-end twice: once by hand (below), then
+by a 10-angle adversarial code review with verification, whose findings
+were all triaged and fixed.
+
+**Adversarial review findings fixed** (`e96d27c7`–`2c0a7d44`):
+
+1. **Two data-loss regressions in the bug-6.1 dashboard fix itself:**
+   removing the localStorage fallback meant a failed hydration leaves
+   focus-area state empty and the next toggle's full-replace PUT would
+   erase the project's stored config; and a slow hydration response
+   could clobber an optimistic toggle and get the reverted set
+   persisted. Fixed with a hydration flag (merge with server truth
+   before persisting, skip persist when unreachable) and a revision
+   guard. The pinned-files cache had the same cross-project leak class
+   — now keyed per project.
+2. **Scoped resets wiped all ingestion artifacts** (external nodes,
+   external edges, and pre-existing LSP edges) — they are not stage
+   outputs, so no keep-set contained them; a routine "Reset
+   Enrichment" would have silently deleted Halbert's federated data.
+   All three now live in PROJECT_META_ALLOWLIST.
+3. **Atlas degree regression:** the structural filter had been applied
+   only to cycles; in_degree counted `contains` edges, and with
+   endpoint resolution crediting them to the file itself, a
+   300-symbol file would out-rank a true import hub. Degrees, dir
+   deps, cycles, and chains now share one structural gate.
+4. **The Phase 83 MCP external filter was a no-op** — it read the EDGE
+   kind and a nonexistent `id` field, so it never filtered anything
+   and the documented external_module convention didn't hold.
+   Dependents now carry the node kind; the filter works; the
+   documented convention is real.
+5. **Bug 6.1's write path was unfixed:** _persist_included_paths
+   validated nothing, so any non-dashboard client could still store
+   cross-project focus areas (they reach MCP resources, scope
+   filtering, hot scope reload — not just rules generation).
+   Validation now lives at the write path; rules_generator's is
+   defense-in-depth.
+6. **Ingestion/load robustness:** load() commits its staleness
+   watermark only on success; builds are local + atomic-rebind
+   (concurrent readers keep consistent snapshots); the Rust path
+   loads each external file independently (one torn line no longer
+   skips external edges); per-project locks + atomic temp-file writes
+   on the ingest endpoints; external-node upserts merge instead of
+   replacing (heartbeats no longer erase stored metadata); ingests
+   force a reload (the mtime gate is blind to same-tick rewrites on
+   1–2s-granularity volumes and to replace_origin deletions);
+   get_neighbors keeps edges/nodes index-aligned (the impact zip was
+   misattributing dependents after a gap).
+7. **The pre-edit brief counted doc links as dependents** (~7k
+   doc→code references in this repo's live corpus) and truncated its
+   count at max_nodes — now excludes the bug-6.2 doc kinds and caps
+   at 200 with a "+" marker.
+
+Two review claims about the branch docs ("hub noise is fixed",
+"external_module is filtered out of blast radius") were false when
+written — findings 3 and 4 above make them true.
+
+**Hand sweep findings fixed earlier** (`d855e22f`, `c70a132b`,
+`68e23bcd`): full reset missed trace_external_nodes.jsonl (F-78
+pattern); 9 pre-existing red tests (stale expectations in
+test_mcp_server, wrong patch target in test_trace_builder_globs).
+
 The branch was re-reviewed end-to-end after the main work landed:
 
 1. **Full reset missed `trace_external_nodes.jsonl`** (`d855e22f`) —
