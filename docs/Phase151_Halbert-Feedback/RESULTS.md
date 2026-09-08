@@ -126,13 +126,18 @@ via `prep_search`. This is the exposure Halbert's B5 predicted.
 detection row exists.** The prototype ran on a synthetic tree and is
 exempt by design.
 
-## 5. Hook experiment — not started in this session
+## 5. Hook experiment — components shipped, dogfood run pending
 
-Design §6 (PreToolUse pre-edit-brief hook) remains the next work item:
-a daemon endpoint + hook script + opt-in wiring, dogfooded in this repo
-for a week. This session's budget went to the quick wins, the leak root
-cause, and the prototype. The hook experiment is the natural next
-session on this branch.
+Design §6 shipped (`a2cb7ea8`): `GET /projects/{id}/pre-edit-brief`
+(`src/prep/api/routers/pre_edit.py` — one-line brief: direct dependents
+with HUB flag at ≥10 in-degree, active anchored concepts, fresh
+anchored observations; empty brief = silence = quiet mode) +
+`tools/prep_pre_edit_hook.py` (stdlib-only PreToolUse hook, always
+exit 0, `hookSpecificOutput.additionalContext`, silent on every
+failure; smoke-tested against a stub daemon for success, daemon-down,
+pointer-walk, and empty-brief paths). Wiring instructions and the
+week's-end decision gate: `HOOK_EXPERIMENT.md`. **The dogfood run
+itself starts post-merge** (needs the daemon restarted with new code).
 
 ## 6. Deferred items (unchanged from design §7)
 
@@ -142,23 +147,44 @@ active-UX work), tree-sitter config grammars (F4), `node_kind` field,
 cross-project edges, incremental trace builds (now measured: not
 needed), cross-language bridge.
 
-## 7. Pending post-merge actions
+## 7. Scrutiny sweep (2026-09-08) — found and fixed
+
+The branch was re-reviewed end-to-end after the main work landed:
+
+1. **Full reset missed `trace_external_nodes.jsonl`** (`d855e22f`) —
+   TRACE_FILES listed external edges but not the new nodes file, so a
+   nuclear reset would resurrect orphaned discovery nodes into the
+   fresh index (F-78 pattern). Fixed + pinned by test.
+2. **All 9 pre-existing red tests fixed** — they were red on main, not
+   caused by this branch, and all the same class: shipped behavior,
+   never-updated expectations.
+   - `test_mcp_server.py` (5, `c70a132b`): 6 tools not 5; search's
+     concept-fallback and tier-2 budgets; "find X" intent routing to
+     trace/search; k-validation living on the context path.
+   - `test_trace_builder_globs.py` (4, `68e23bcd`): the analyzer tests
+     patched `prep.core.ENGINE`, but `builder.py` binds its engine flag
+     at import time — the patch never reached it, the Rust engine ran,
+     no kt/cs/rb parser, zero symbols. Patch target fixed; the Python
+     analyzers themselves are healthy.
+3. Checked and cleared: branch snapshots (stage outputs only —
+   external nodes surviving them is the correct build-immune
+   contract), direct-mode MCP (no duplicated handlers to mirror),
+   `load_all_build_edges` (edges-only, nodes irrelevant to clustering).
+
+## 8. Pending post-merge actions
 
 1. **Regenerate this repo's own rules files** (CLAUDE.md/AGENTS.md
    managed blocks pick up the new conditional templates) — needs the
    daemon restarted with merged code (no hot reload).
 2. **Live-daemon validation** of the new endpoints (TestClient evidence
    is in the test suite; a live :8400 pass is protocol after merge).
-3. **Halbert request doc** — scanner→config mapping audit, registry
-   expansion, discovery-schema field requirements (Section 6 of the
-   research doc) — to hand to the Halbert session.
-4. The 5 pre-existing red tests in `test_mcp_server.py`
-   (`test_tools_list`, `test_search_*`, `test_call_search_*`,
-   `test_ambient_context_success`) and 4 in
-   `test_trace_builder_globs.py` are red on main too — separate
-   cleanup, not caused by this branch.
+3. **Dogfood the pre-edit hook for one week** — decision gate in
+   `HOOK_EXPERIMENT.md`.
+4. Halbert hand-back: `REQUEST-TO-HALBERT.md` (integration API,
+   discovery conventions, homework items, secrets gate) — ready to
+   send.
 
-## 8. Dogfood observations recorded this session
+## 9. Dogfood observations recorded this session
 
 - `prep` ambient context returned only the two focus-area modules with
   in-degree 0 and a concepts line — no module map, no hub files. The
