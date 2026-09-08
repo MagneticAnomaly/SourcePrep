@@ -1041,3 +1041,35 @@ already carried host content off-machine once. The two added rows in §2
 redaction) are prerequisites for any further deep enrichment of the host
 project, and `rebuild_sourceprep_unredacted.py` must additionally refuse to
 run unless the daemon's slots pass that rule.
+
+### 2b. Status: the locality rule is built (branch `feat/host-llm-locality`)
+
+The first of the two gate rows added in §2 is implemented, with tests, on
+branch `feat/host-llm-locality` (worktree `.claude/worktrees/host-llm-locality`,
+off main, unmerged). See `docs/MODEL_LOCALITY_GATE.md`.
+
+| Piece | Where |
+|---|---|
+| Locality rule (provider AND no `cloud` tag segment AND loopback; unknown fails closed) | `src/prep/core/model_locality.py` |
+| Opt-in switch `admin_policy.model.require_local_models` | `src/prep/core/team_config.py` |
+| Per-call refusal, first statement of `generate()`, outside the swallowing DLP block | `src/prep/core/llm_client.py` |
+| Preflight over the daemon's configured slots, embedding included | `find_nonlocal_slot_targets` |
+| Group refusal for `deep_enrichment` and `finalize` | `src/prep/services/pipeline/orchestrator.py` |
+
+Verified against the live daemon config: with the requirement on, all four
+enabled generation slots are reported and the embedding slot is not. 96 tests
+pass across the touched areas; ruff and mypy deltas versus main are zero. The
+four pre-existing failures in `tests/test_llm_client_request_gate.py` are red
+on main too and are unrelated.
+
+**Halbert enables it** by writing `.sourceprep/team_config.json` in the host
+project root (`~/.local/share/halbert/sourceprep`) with
+`admin_policy.model.require_local_models: true`. Doing so will block deep
+enrichment and finalize for that project until a local slot is configured —
+which is the intent, and is why the file is Halbert's to write rather than
+something this branch does for it.
+
+**Still open from §2:** response-side redaction for host-scope projects,
+pre-embed secret detection, the plaintext API key in the 0644 settings DB, and
+the decision on Task 4 (unredacted staging). The gate governs which model may
+be called, not what is sent to it.
