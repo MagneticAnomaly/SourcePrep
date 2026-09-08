@@ -102,3 +102,38 @@ def test_finalize_refuses_to_start_when_gated(orchestrator):
         orchestrator, "_locality_gate_blocks", return_value=True
     ):
         assert orchestrator.run_finalize("p1") is False
+
+
+def test_gate_reads_a_real_team_config_file(tmp_path, orchestrator):
+    """End to end from the file Halbert writes, with no policy mocking.
+
+    Pins the on-disk shape a host project opts in with, so a rename or a
+    parser change breaks here rather than silently disabling the gate.
+    """
+    import json
+
+    from prep.core.team_config import team_config_path
+
+    config_file = team_config_path(tmp_path)
+    config_file.parent.mkdir(parents=True, exist_ok=True)
+    config_file.write_text(
+        json.dumps(
+            {
+                "format_version": 1,
+                "admin_policy": {"model": {"require_local_models": True}},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    with patch(
+        "prep.services.project_helpers.require_project",
+        return_value=SimpleNamespace(path=str(tmp_path), id="host"),
+    ), patch("prep.server._load_ui_config", lambda: {"llm_config": _CLOUD_CONFIG}):
+        assert orchestrator._locality_gate_blocks("host", "deep_enrichment") is True
+
+    with patch(
+        "prep.services.project_helpers.require_project",
+        return_value=SimpleNamespace(path=str(tmp_path), id="host"),
+    ), patch("prep.server._load_ui_config", lambda: {"llm_config": _LOCAL_CONFIG}):
+        assert orchestrator._locality_gate_blocks("host", "deep_enrichment") is False
