@@ -59,12 +59,17 @@ def reasoner(tmp_path: Path) -> GroupReasoningEngine:
     return r
 
 
-def _entry(gid):
+def _entry(gid, *, members=2, insight=None):
     from prep.core.group_reasoning import GroupReasoningEntry
-    e = MagicMock(spec=GroupReasoningEntry)
-    e.group_id = gid
-    e.to_dict.return_value = {"group_id": gid, "summary": f"group {gid}"}
-    return e
+    return GroupReasoningEntry(
+        group_id=gid,
+        member_node_ids=[f"file:{gid}/f{i}.py" for i in range(members)],
+        pattern=f"pattern {gid}",
+        data_flow=f"flow {gid}",
+        coupling_risks=[f"risk {gid}"],
+        blast_radius=[f"file:{gid}/f0.py"],
+        architectural_insight=insight if insight is not None else f"group {gid}",
+    )
 
 
 def _coordinator(text='{"cross_group_patterns": ["shared config loader"]}'):
@@ -133,3 +138,56 @@ def test_an_unresolvable_coordinator_is_none(reasoner, monkeypatch):
 
     monkeypatch.setattr(WorkerFactory, "_get_coordinator_llm_client", staticmethod(boom))
     assert reasoner._coordinator_client() is None
+
+
+# ── the prompt stays inside a context window ─────────────────────────
+
+def test_the_projection_drops_file_lists_and_clips_free_text(reasoner):
+    view = reasoner._synthesis_view(_entry("g1", members=400, insight="x" * 5_000))
+    assert "member_node_ids" not in view and "blast_radius" not in view
+    assert view["file_count"] == 400
+    assert len(view["architectural_insight"]) <= 400
+    assert view["architectural_insight"].endswith("…")
+
+
+def test_a_huge_repository_does_not_blow_the_prompt(reasoner):
+    """The full to_dict of a few hundred groups is hundreds of kilobytes."""
+    from prep.core.group_reasoning import SYNTHESIS_ENTRIES_MAX_CHARS
+    coord = _coordinator()
+    entries = {f"g{i:03d}": _entry(f"g{i:03d}", members=300, insight="y" * 5_000)
+               for i in range(400)}
+    assert reasoner._synthesize_incremental(entries, coord) is True
+    prompt = coord.generate.call_args[0][0]
+    assert len(prompt) < SYNTHESIS_ENTRIES_MAX_CHARS + 5_000
+    assert "further group(s) not shown" in prompt
+    # The artifact still records the true total, not the number that fitted.
+    artifact = json.loads((reasoner.index_dir / SYNTHESIS_FILE).read_text())
+    assert artifact["groups_analyzed"] == 400
+
+
+def test_a_hold_pause_propagates_instead_of_being_swallowed(reasoner, monkeypatch):
+    """A pause must stop the run, not be downgraded to 'synthesis failed'."""
+    import prep.core.group_reasoning as gr
+
+    monkeypatch.setattr(gr, "hold_paused_for_llm", lambda *a, **k: True)
+
+    def boom(*a, **k):
+        raise gr.HoldPausedError("p1", "ep-coord")
+
+    monkeypatch.setattr(gr, "raise_hold_paused_for_llm", boom)
+    with pytest.raises(gr.HoldPausedError):
+        reasoner._synthesize_incremental({"g1": _entry("g1")}, _coordinator())
+
+
+def test_the_dispatch_is_skipped_entirely_while_held(reasoner, monkeypatch):
+    import prep.core.group_reasoning as gr
+    monkeypatch.setattr(gr, "hold_paused_for_llm", lambda *a, **k: True)
+
+    def boom(*a, **k):
+        raise gr.HoldPausedError("p1", "ep-coord")
+
+    monkeypatch.setattr(gr, "raise_hold_paused_for_llm", boom)
+    coord = _coordinator()
+    with pytest.raises(gr.HoldPausedError):
+        reasoner._synthesize_incremental({"g1": _entry("g1")}, coord)
+    coord.generate.assert_not_called()
