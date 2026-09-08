@@ -111,16 +111,60 @@ Run all four: `.venv/bin/pytest tests/test_archeology_models.py tests/test_refle
 
 ## 4. Task index for the packets
 
-| Id | Tier | Task | Depends on |
-|---|---|---|---|
-| O1 | OPUS | `bundle.py` + `subsystem_worker.py` (pass 1, checkpoint, ceiling, cancel) | F1–F4, concurrent `clustering.py` |
-| O2 | OPUS | `coordinator.py` (pass 3 + bounded red-team round) | O1 |
-| O3 | OPUS | `build.py` ArcheologyBuild + manifest + provenance manifest map | O1, O2 |
-| O4 | OPUS | `api/routers/archeology.py`: preflight, run (consent), discard | O3 |
-| O5 | OPUS | MCP LOD: `mcp/archeology_lod.py`, `prep()` L0 section, `prep_search` attachments, `/prep-archeology` prompt | O3 |
-| O6 | OPUS | slot + task registration; `standard` / `frontier` assignment presets | none |
-| O7 | OPUS | H4.1 neighbour-aware inferred edges on incremental | none |
-| O8 | OPUS | H4.3 synthesis on incremental; threshold 1 under a frontier coordinator | none |
+| Id | Tier | Task | Depends on | State |
+|---|---|---|---|---|
+| O1 | OPUS | `bundle.py` + `subsystem_worker.py` (pass 1, checkpoint, ceiling, cancel) | F1–F4, concurrent `clustering.py` | **done** 3e9e4948 |
+| O2 | OPUS | `coordinator.py` (pass 3 + bounded red-team round) | O1 | **done** 8e3d96e2 |
+| O3 | OPUS | `build.py` ArcheologyBuild + manifest + provenance manifest map | O1, O2 | **done** 94ffaca1 |
+| O4 | OPUS | `api/routers/archeology.py`: preflight, run (consent), discard | O3 | **done** 83e770cf |
+| O5 | OPUS | MCP LOD: `mcp/archeology_lod.py`, `prep()` L0 section, `prep_search` attachments, `/prep-archeology` prompt | O3 | **done** a56a208e |
+| O6 | OPUS | slot + task registration; `standard` / `frontier` assignment presets | none | **done** bf67a5f6 |
+| O7 | OPUS | H4.1 neighbour-aware inferred edges on incremental | none | **done** a8355ae8 |
+| O8 | OPUS | H4.3 synthesis on incremental; threshold 1 under a frontier coordinator | none | **done** |
+
+### Opus packet — corrections and open decisions (2026-09-08)
+
+Four things the packet got wrong about the code it was written against, and
+two calls it left to the founder. Branch: `feat/archeology-opus`.
+
+**Corrections**
+
+1. `LLMClient.generate` returns `(text, prompt+completion)`, not completion
+   tokens (`llm_client.py:926`, and every cloud path sums both). The packet's
+   `tokens_out += n` double-counted the input. `tokens_in` now holds the
+   deterministic pre-flight estimate and `tokens_out` the remainder, so the
+   two sum to the real spend.
+2. Cancellation is a `CancellationToken` (`services/cancellation.py:79`,
+   `is_cancelled`), not a `threading.Event`. The passes keep the tested
+   `is_set()` contract; `build._TokenAsEvent` bridges at the orchestrator
+   seam.
+3. The packet's edge filter matched member paths with `str.endswith`, so a
+   cluster owning `a.py` absorbed the edges of `data.py`. `bundle.cluster_edges`
+   compares whole reduced paths.
+4. `trace_manifest.json` records hashes, not sizes, so the pre-flight's
+   `file_sizes` come from `os.stat` on the working tree.
+
+**Deliberate departures**
+
+- The red-team round records its questions as `unknowns` on the owning
+  dossier. The packet's route — one `SubsystemWorker` call per question with a
+  one-cluster map named `q-<n>` — would write bogus `q-N` cluster lines into
+  the blueprint store, which then flow into Reflexion, L0 and the panel. An
+  answering pass needs its own prompt and its own output file; it is not built.
+- The token ceiling caps the whole snapshot, not one process: pass-1 spend is
+  read back out of the checkpoint and seeded into the worker, so authorising N
+  tokens means N across every resumed attempt.
+- Both clients are resolved before pass 1, so an unconfigured coordinator
+  refuses the run instead of surfacing after every worker call is paid for.
+
+**Open founder decisions**
+
+- **B9 tier.** `feature_gate.FEATURE_TIERS["archeology"] = Tier.MONTHLY`,
+  provisional.
+- **H4.3 frontier flag.** `swarm_models.json` entries now carry a boolean
+  `frontier`, defaulted to `tier == "coordinator"` — the registry's own
+  designation. It is what lowers the swarm threshold to 1. Which models
+  qualify is a product call; flip the flags in that one file.
 | S1 | SONNET | `ArcheologyPreflightModal.tsx` | O4 |
 | S2 | SONNET | `archeology` prop + 3-wave view in `GraphEnrichmentPipeline.tsx` | concurrent status block |
 | S3 | SONNET | `SubsystemBlueprintsPanel.tsx` + registry entry | O3 outputs |

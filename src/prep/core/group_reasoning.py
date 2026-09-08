@@ -127,7 +127,7 @@ from .swarm_orchestrator import (
     WorkItem,
     compute_swarm_wall_budget,
 )
-from .swarm_registry import get_min_groups_threshold, get_swarm_tier
+from .swarm_registry import get_min_groups_threshold, get_swarm_tier, is_frontier
 
 logger = logging.getLogger(__name__)
 
@@ -766,10 +766,75 @@ class GroupReasoningEngine(Worker):
 
         return entries
 
-    def _write_synthesis(self, result: SwarmResult) -> None:
-        """Write swarm synthesis artifact to disk."""
+    def _coordinator_client(self):
+        """The configured coordinator client, or None when unresolvable."""
+        if getattr(self, "_coordinator_llm_cache", "unset") != "unset":
+            return self._coordinator_llm_cache
+        client = None
+        try:
+            client = WorkerFactory._get_coordinator_llm_client()
+        except Exception as exc:
+            logger.debug("Could not resolve the coordinator client: %s", exc)
+        self._coordinator_llm_cache = client
+        return client
+
+    def _synthesize_incremental(
+        self, entries: dict[str, GroupReasoningEntry], coordinator_llm: Any,
+    ) -> bool:
+        """One coordinator call over every group, swarm or not (H4.3).
+
+        Best-effort: a failure leaves the previous artifact in place rather
+        than failing the stage, because the entries themselves are already
+        written and are the stage's real output.
+        """
+        if not entries:
+            return False
+        summaries = [
+            json.dumps(e.to_dict(), sort_keys=True)
+            for e in sorted(entries.values(), key=lambda x: x.group_id)
+        ]
+        prompt = (
+            f"Below are the analysis results for all {len(summaries)} code groups "
+            "in this repository.\n\n"
+            + "\n\n".join(summaries)
+            + "\n\nSynthesize cross-group patterns:\n"
+            '{"cross_group_patterns": ["..."], '
+            '"shared_risks": ["..."], '
+            '"architectural_recommendations": ["..."], '
+            '"overall_health": "good|moderate|concerning"}'
+        )
+        try:
+            text, tokens = coordinator_llm.generate(
+                prompt, num_predict=4096, json_mode=True, think=True,
+            )
+            parsed = json.loads(text)
+        except Exception as exc:
+            logger.warning("[GroupReasoning] incremental synthesis failed: %s", exc)
+            return False
+        if not isinstance(parsed, dict) or not parsed:
+            logger.warning("[GroupReasoning] incremental synthesis returned no object")
+            return False
+
+        from .swarm_orchestrator import SwarmStats
+        self._write_synthesis(
+            SwarmResult(
+                synthesis=parsed,
+                stats=SwarmStats(total_items=len(entries), synthesis_tokens=int(tokens or 0)),
+            ),
+            stage="group_reasoning_incremental",
+        )
+        return True
+
+    def _write_synthesis(
+        self, result: SwarmResult, stage: str = "group_reasoning_swarm",
+    ) -> None:
+        """Write the synthesis artifact to disk.
+
+        *stage* names which path produced it — the swarm's own synthesis or
+        the incremental coordinator pass (H4.3).
+        """
         artifact = {
-            "stage": "group_reasoning_swarm",
+            "stage": stage,
             "model": self.llm.model,
             "groups_analyzed": result.stats.total_items,
             "timestamp": datetime.now(UTC).isoformat(),
@@ -990,7 +1055,15 @@ class GroupReasoningEngine(Worker):
         # ── Swarm decision ──────────────────────────────────────────
         swarm_tier = get_swarm_tier(self.llm.provider, self.llm.model)
         swarm_enabled = self._get_swarm_enabled()
-        min_threshold = get_min_groups_threshold()
+        coordinator_llm = self._coordinator_client()
+        # H4.3: the 3-group floor exists because swarm overhead is not worth
+        # it for one or two groups. A frontier coordinator changes that
+        # arithmetic, so it synthesises from a single stale group.
+        min_threshold = (
+            1 if coordinator_llm is not None
+            and is_frontier(coordinator_llm.provider, coordinator_llm.model)
+            else get_min_groups_threshold()
+        )
         use_swarm = (
             swarm_tier.can_coordinate
             and swarm_enabled
@@ -1203,6 +1276,15 @@ class GroupReasoningEngine(Worker):
         # Write atomically
         self._write_results(results)
 
+        # H4.3: the synthesis artifact used to exist only on the swarm path,
+        # so every incremental run left trace_swarm_synthesis.json describing
+        # whichever full rebuild last wrote it. Synthesise over reuse ∪ new so
+        # the artifact describes the tree as it stands.
+        synthesised = False
+        if to_analyze and coordinator_llm is not None:
+            if get_swarm_tier(coordinator_llm.provider, coordinator_llm.model).can_coordinate:
+                synthesised = self._synthesize_incremental(results, coordinator_llm)
+
         duration_ms = (time.monotonic() - start) * 1000
 
         if progress_callback:
@@ -1215,6 +1297,8 @@ class GroupReasoningEngine(Worker):
             "failed": failed,
             "concurrency": concurrency,
             "duration_ms": round(duration_ms, 1),
+            "swarm": False,
+            "synthesised": synthesised,
         }
 
         logger.info(

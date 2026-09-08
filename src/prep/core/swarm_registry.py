@@ -12,7 +12,7 @@ import json
 import logging
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -48,30 +48,45 @@ def _cached_registry() -> Dict[str, Any]:
     return _load_registry()
 
 
-def get_swarm_tier(provider: str, model: str) -> SwarmTier:
-    """Look up swarm tier for a model. Returns UNSUITABLE if not in list.
+def get_swarm_entry(provider: str, model: str) -> Optional[Dict[str, Any]]:
+    """The registry entry for a model, or None when it is not listed.
 
     Matching: provider must be in the entry's providers list, and the
     model name must contain the entry's 'contains' string (case-insensitive).
     First match wins.
     """
-    registry = _cached_registry()
     provider_lower = provider.lower().strip()
     model_lower = model.lower().strip()
 
-    for entry in registry.get("models", []):
+    for entry in _cached_registry().get("models", []):
         providers: List[str] = entry.get("providers", [])
         contains: str = entry.get("contains", "")
-
         if provider_lower in [p.lower() for p in providers] and contains.lower() in model_lower:
-            tier_str = entry.get("tier", "unsuitable")
-            try:
-                return SwarmTier(tier_str)
-            except ValueError:
-                logger.warning("Unknown swarm tier '%s' for model %s", tier_str, entry.get("id"))
-                return SwarmTier.UNSUITABLE
+            return entry
+    return None
 
-    return SwarmTier(registry.get("default_tier", "unsuitable"))
+
+def get_swarm_tier(provider: str, model: str) -> SwarmTier:
+    """Look up swarm tier for a model. Returns UNSUITABLE if not in list."""
+    entry = get_swarm_entry(provider, model)
+    if entry is None:
+        return SwarmTier(_cached_registry().get("default_tier", "unsuitable"))
+    tier_str = entry.get("tier", "unsuitable")
+    try:
+        return SwarmTier(tier_str)
+    except ValueError:
+        logger.warning("Unknown swarm tier '%s' for model %s", tier_str, entry.get("id"))
+        return SwarmTier.UNSUITABLE
+
+
+def is_frontier(provider: str, model: str) -> bool:
+    """True when the registry marks this model as frontier tier (H4.3).
+
+    A frontier coordinator is capable enough that synthesis is worth doing
+    over a single stale group, so it lowers the swarm's group threshold to 1.
+    """
+    entry = get_swarm_entry(provider, model)
+    return bool(entry and entry.get("frontier"))
 
 
 def get_min_groups_threshold() -> int:
