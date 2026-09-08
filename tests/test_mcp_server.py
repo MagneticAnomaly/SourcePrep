@@ -129,10 +129,13 @@ class TestMCPProtocol:
         
         assert response["id"] == 2
         tools = response["result"]["tools"]
-        assert len(tools) == 5  # Phase 50: consolidated from 16 to 5
-        
+        assert len(tools) == 6  # Phase 50 consolidated to 5; prep_concepts is the 6th
+
         tool_names = {t["name"] for t in tools}
-        assert tool_names == {"prep", "prep_search", "prep_impact", "prep_audit", "prep_observe"}
+        assert tool_names == {
+            "prep", "prep_search", "prep_impact", "prep_audit",
+            "prep_observe", "prep_concepts",
+        }
 
     @pytest.mark.asyncio
     async def test_ping(self, server):
@@ -398,18 +401,28 @@ class TestToolSearch:
             assert "context" in result
             assert result["chunks_used"] == 1
             assert result["total_chars"] == 50
-            mock_post.assert_called_once_with(
+            # Concept-fallback search also consults /concepts/search after
+            # the primary context call — pin the context call, not the count.
+            # include_scores + context_tier reflect the current retrieval
+            # defaults (tier-2 adaptive budget).
+            mock_post.assert_any_call(
                 f"/projects/{server.project_id}/context",
                 {
                     "query": "test query",
                     "k": 5,
                     "max_chars": 12000,
                     "include_sources": True,
-                    "include_scores": False,
+                    "include_scores": True,
                     "structured": True,
                     "trace_expand": True,
+                    "context_tier": 2,
                 },
             )
+            context_calls = [
+                c for c in mock_post.call_args_list
+                if c.args and str(c.args[0]).endswith("/context")
+            ]
+            assert len(context_calls) == 1
 
     @pytest.mark.asyncio
     async def test_search_empty_query(self, server):
@@ -456,10 +469,11 @@ class TestToolContext:
             assert "context" in result
             assert result["ambient"] is True
             assert result["hub_files"] == 1
-            # ISSUE-6: include_atlas=True when no rules file exists
+            # ISSUE-6: include_atlas=True when no rules file exists.
+            # Ambient budget is the tier-2 adaptive chars (36000).
             mock_post.assert_called_once_with(
                 f"/projects/{server.project_id}/context",
-                {"query": "", "max_chars": 12000, "include_atlas": True},
+                {"query": "", "max_chars": 36000, "include_atlas": True, "context_tier": 2},
             )
 
     @pytest.mark.asyncio
@@ -529,21 +543,15 @@ class TestToolsCall:
             response = await server.handle_request(request)
             
             assert response["result"]["isError"] is False
-            # Phase 50: search results now return markdown via _to_markdown
+            # Phase 50: search results now return markdown via _to_markdown.
+            # Intent routing: "find <symbol>" queries delegate to the trace
+            # search endpoint rather than the embedding context endpoint.
             text = response["result"]["content"][0]["text"]
             assert isinstance(text, str)
             assert len(text) > 0
             mock_post.assert_called_once_with(
-                f"/projects/{server.project_id}/context",
-                {
-                    "query": "find main function",
-                    "k": 5,
-                    "max_chars": 12000,
-                    "include_sources": True,
-                    "include_scores": False,
-                    "structured": True,
-                    "trace_expand": True,
-                },
+                f"/projects/{server.project_id}/trace/search",
+                {"query": "main function", "limit": 20},
             )
 
     @pytest.mark.asyncio
@@ -589,13 +597,16 @@ class TestToolsCall:
 
     @pytest.mark.asyncio
     async def test_call_search_k_too_large_returns_tool_error(self, server):
+        # EXPLAIN-style query routes to the embedding context path, where k
+        # is validated. ("find <symbol>" queries route to trace search, which
+        # ignores k entirely.)
         request = {
             "jsonrpc": "2.0",
             "id": 14,
             "method": "tools/call",
             "params": {
                 "name": "prep_search",
-                "arguments": {"query": "find", "k": MAX_CONTEXT_K + 1},
+                "arguments": {"query": "how does caching work", "k": MAX_CONTEXT_K + 1},
             },
         }
 
