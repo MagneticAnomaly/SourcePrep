@@ -77,17 +77,16 @@ export function useFileSystem(selectedProjectId: string | null, deps: UseFileSys
   const [pathWeights, setPathWeights] = useState<Record<string, number>>({})
   const [fileTree, setFileTree] = useState<TreeNode[]>([])
   const [includedPaths, setIncludedPaths] = useState<Set<string>>(() => {
+    // Phase 151 (Halbert bug 6.1): the legacy localStorage cache was not
+    // keyed by project, so one project's focus areas leaked into every
+    // other project's dashboard state — and from there, via the next
+    // scope toggle, into their server configs. The server is the only
+    // source of truth now; purge the stale keys once.
     try {
-      // Migration v2: clear stale data from before folder-aware toggle fix.
-      const version = localStorage.getItem('prep_included_paths_version')
-      if (version !== '2') {
-        localStorage.removeItem('prep_included_paths')
-        localStorage.setItem('prep_included_paths_version', '2')
-        return new Set()
-      }
-      const stored = localStorage.getItem('prep_included_paths')
-      return stored ? new Set(JSON.parse(stored)) : new Set()
-    } catch { return new Set() }
+      localStorage.removeItem('prep_included_paths')
+      localStorage.removeItem('prep_included_paths_version')
+    } catch { /* private mode / storage disabled */ }
+    return new Set()
   })
   const [pinnedPaths, setPinnedPaths] = useState<Set<string>>(() => {
     try {
@@ -100,9 +99,13 @@ export function useFileSystem(selectedProjectId: string | null, deps: UseFileSys
   // ── Reset on project change ─────────────────────────────────
   // Phase 89: Clear stale file tree from previous project to prevent
   // cross-project data contamination during project switch.
+  // Phase 151 (Halbert bug 6.1): includedPaths resets too — a stale
+  // selection from the previous project persisted into the next
+  // project's config on the next scope toggle.
   useEffect(() => {
     setFileTree([])
     setPathWeights({})
+    setIncludedPaths(new Set())
   }, [selectedProjectId])
 
   // ── File tree handlers ──────────────────────────────────────
@@ -265,9 +268,9 @@ export function useFileSystem(selectedProjectId: string | null, deps: UseFileSys
         }
       }
       
-      localStorage.setItem('prep_included_paths', JSON.stringify([...next]))
-
-      // Persist full canonical set to server (fire-and-forget)
+      // Persist full canonical set to server (fire-and-forget) — the
+      // server is the only source of truth; no localStorage cache
+      // (Phase 151, Halbert bug 6.1).
       if (selectedProjectId) {
         api.updateIncludedPaths(selectedProjectId, [...next]).catch(() => {})
       }
@@ -287,7 +290,6 @@ export function useFileSystem(selectedProjectId: string | null, deps: UseFileSys
 
   const clearIncludedPaths = useCallback(() => {
     setIncludedPaths(new Set())
-    localStorage.removeItem('prep_included_paths')
     if (selectedProjectId) {
       api.updateIncludedPaths(selectedProjectId, []).catch(() => {})
     }
@@ -340,12 +342,12 @@ export function useFileSystem(selectedProjectId: string | null, deps: UseFileSys
     }).catch(() => { if (!signal?.aborted) setPathWeights({}) })
     api.getIncludedPaths(selectedProjectId).then((data) => {
       if (signal?.aborted) return
-      const serverPaths = new Set(data.included_paths ?? [])
-      if (serverPaths.size > 0) {
-        setIncludedPaths(serverPaths)
-        localStorage.setItem('prep_included_paths', JSON.stringify([...serverPaths]))
-      }
-    }).catch(() => { /* keep localStorage state as fallback */ })
+      // Sync server truth unconditionally — including the empty set.
+      // Keeping state when the server returns 0 paths is how one
+      // project's focus areas leaked into the next project's config
+      // (Phase 151, Halbert bug 6.1).
+      setIncludedPaths(new Set(data.included_paths ?? []))
+    }).catch(() => { /* keep current state; it was reset on project switch */ })
   }, [api, selectedProjectId, fetchFileTree])
 
   // ── Sync pinned paths to dashboard layout ───────────────────
