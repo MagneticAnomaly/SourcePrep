@@ -1,5 +1,7 @@
 # HANDOFF (Opus): Archeology build path, MCP surface, pipeline improvements
 
+> **Start point:** `main` at e0da28ed or later. Plumbing (profile, keep set, build type, cancel, status block, provenance, clustering wrapper) and the Fable modules (`models.py`, `reflexion_verifier.py`, `estimator.py`, `prompts.py`) are all on `main`. Begin at O1.
+
 **Read first:** `.handoff/PLAN-ARCHEOLOGY-IMPLEMENTATION-2026-09-08.md` §0 (coordination ledger) and §2 (contracts). Branch from `main` after `feat/archeology-core` is merged. Run tests with `.venv/bin/pytest`. TDD: write the test, see it fail, implement, see it pass, commit. Never name vendor models in code or UI (A1).
 
 Existing APIs you will call (verified 2026-09-08):

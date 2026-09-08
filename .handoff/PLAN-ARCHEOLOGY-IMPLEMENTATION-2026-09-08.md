@@ -14,7 +14,9 @@
 
 ## 0. Coordination ledger (read first)
 
-**Two agents are working on this at once.** As of 2026-09-08 a concurrent session has these changes **uncommitted in the main working tree** at `/Volumes/4TB-BAD/HumanAI/CoDRAG`:
+> **Status 2026-09-08 (evening): RECONCILED.** The concurrent session's plumbing is committed on `main` as 25c04714 (re-applied from its recorded diff after an accidental revert) and `feat/archeology-core` is merged as e0da28ed. Ten suites, 95 tests, pass. The manifest field is `trace_files_hash` everywhere. Start the Opus packet at O1 on top of `main`. The table below is historical.
+
+**Two agents were working on this at once.** As of 2026-09-08 a concurrent session has these changes **uncommitted in the main working tree** at `/Volumes/4TB-BAD/HumanAI/CoDRAG`:
 
 | File | What it already does |
 |---|---|
