@@ -6,10 +6,11 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterable, List, Optional
 
 from fastapi import APIRouter, Query
 
@@ -25,7 +26,7 @@ from prep.core.project_registry import project_index_dir
 from prep.core.repo_profile import DEFAULT_EXCLUDE_DIR_NAMES
 from prep.core.trace import compute_trace_coverage
 
-from .shared import TraceSearchRequest, TraceIgnoreRequest, LSPEdge, LSPEdgesRequest, ExternalEdge, ExternalEdgesRequest
+from .shared import TraceSearchRequest, TraceIgnoreRequest, LSPEdge, LSPEdgesRequest, ExternalEdge, ExternalEdgesRequest, ExternalNodesRequest
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +35,31 @@ router = APIRouter(tags=["trace"])
 # Phase 60D-3: Dedicated thread pool for status/coverage endpoints.
 # Prevents LLM workers from starving the API thread pool.
 _status_executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="trace-status")
+
+# Phase 151 review fix: sync ingest endpoints run on FastAPI's threadpool,
+# so concurrent read-modify-write POSTs for the same project need a lock
+# (last-writer-wins was silently dropping accepted nodes/edges), and the
+# rewrite must be atomic so a racing TraceIndex.load() can't read a
+# half-written file.
+_ingest_locks: Dict[str, threading.Lock] = {}
+
+
+def _ingest_lock(project_id: str) -> threading.Lock:
+    lock = _ingest_locks.get(project_id)
+    if lock is None:
+        lock = threading.Lock()
+        _ingest_locks[project_id] = lock
+    return lock
+
+
+def _atomic_write_jsonl(path: Path, rows: Iterable[Any]) -> None:
+    """Write rows as JSONL via temp-file + rename — readers never see a
+    partial line."""
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        for row in rows:
+            f.write(json.dumps(row) + "\n")
+    os.replace(tmp, path)
 
 
 @router.get("/projects/{project_id}/trace/status")
@@ -342,8 +368,9 @@ def search_trace_project(project_id: str, query: str, kind: Optional[str] = None
             hint="Run a trace build first.",
         )
 
-    if not trace_idx.is_loaded():
-        trace_idx.load()
+    # Unconditional: load() is mtime-gated (including the external
+    # nodes/edges files), so ingested data is picked up without a rebuild.
+    trace_idx.load()
 
     results = trace_idx.search_nodes(query, kind=kind, limit=min(limit, 100))
     return ok({"nodes": results})
@@ -367,8 +394,9 @@ def trace_search_project(project_id: str, req: TraceSearchRequest) -> Dict[str, 
             hint="Run a trace build first.",
         )
 
-    if not trace_idx.is_loaded():
-        trace_idx.load()
+    # Unconditional: load() is mtime-gated (including the external
+    # nodes/edges files), so ingested data is picked up without a rebuild.
+    trace_idx.load()
 
     hard_cap = 100
     limit = min(int(req.limit or 0) if req.limit is not None else 20, hard_cap)
@@ -396,8 +424,9 @@ def get_trace_node(project_id: str, node_id: str) -> Dict[str, Any]:
     if not trace_idx.exists():
         raise ApiException(status_code=409, code="TRACE_NOT_BUILT", message="Trace index has not been built yet")
     
-    if not trace_idx.is_loaded():
-        trace_idx.load()
+    # Unconditional: load() is mtime-gated (including the external
+    # nodes/edges files), so ingested data is picked up without a rebuild.
+    trace_idx.load()
     
     node = trace_idx.get_node(node_id)
     if node is None:
@@ -426,8 +455,9 @@ def get_trace_node_neighbors(
     if not trace_idx.exists():
         raise ApiException(status_code=409, code="TRACE_NOT_BUILT", message="Trace index has not been built yet")
 
-    if not trace_idx.is_loaded():
-        trace_idx.load()
+    # Unconditional: load() is mtime-gated (including the external
+    # nodes/edges files), so ingested data is picked up without a rebuild.
+    trace_idx.load()
 
     node = trace_idx.get_node(node_id)
     if node is None:
@@ -501,8 +531,9 @@ def get_trace_impact(
     if not trace_idx.exists():
         raise ApiException(status_code=409, code="TRACE_NOT_BUILT", message="Trace index has not been built yet")
 
-    if not trace_idx.is_loaded():
-        trace_idx.load()
+    # Unconditional: load() is mtime-gated (including the external
+    # nodes/edges files), so ingested data is picked up without a rebuild.
+    trace_idx.load()
 
     node = trace_idx.get_node(node_id)
     if node is None:
@@ -540,8 +571,9 @@ def ingest_lsp_edges(
             status_code=409, code="TRACE_NOT_BUILT",
             message="Trace index has not been built yet",
         )
-    if not trace_idx.is_loaded():
-        trace_idx.load()
+    # Unconditional: load() is mtime-gated (including the external
+    # nodes/edges files), so ingested data is picked up without a rebuild.
+    trace_idx.load()
 
     idx_dir = project_index_dir(proj)
     lsp_path = idx_dir / "trace_lsp_edges.jsonl"
@@ -593,6 +625,9 @@ def ingest_lsp_edges(
         with open(lsp_path, "a", encoding="utf-8") as f:
             for e in new_edges:
                 f.write(json.dumps(e) + "\n")
+        # Same-tick rewrites are invisible to the mtime gate (external
+        # volumes can have 2s granularity) — force the reload.
+        trace_idx.load(force=True)
 
     return ok({
         "accepted": accepted,
@@ -631,85 +666,200 @@ def ingest_external_edges(
             status_code=409, code="TRACE_NOT_BUILT",
             message="Trace index has not been built yet",
         )
-    if not trace_idx.is_loaded():
-        trace_idx.load()
+    # Unconditional: load() is mtime-gated (including the external
+    # nodes/edges files), so ingested data is picked up without a rebuild.
+    trace_idx.load()
 
     idx_dir = project_index_dir(proj)
     ext_path = idx_dir / "trace_external_edges.jsonl"
 
-    # Load existing external edges
-    existing_lines: List[str] = []
-    existing_keys: set = set()
-    if ext_path.exists():
-        try:
-            with open(ext_path, "r", encoding="utf-8") as f:
-                for line in f:
-                    line = line.strip()
-                    if not line:
-                        continue
-                    e = json.loads(line)
-                    key = (e.get("source", ""), e.get("target", ""), e.get("kind", ""))
-                    existing_keys.add(key)
-                    existing_lines.append(line)
-        except (OSError, json.JSONDecodeError):
-            pass
-
-    # If replace_origin is set, filter out existing edges with that origin
-    if req.replace_origin:
-        kept_lines: List[str] = []
-        for line in existing_lines:
+    lock = _ingest_lock(project_id)
+    with lock:
+        # Load existing external edges
+        existing_lines: List[str] = []
+        existing_keys: set = set()
+        if ext_path.exists():
             try:
-                e = json.loads(line)
-                if e.get("origin") == req.replace_origin:
-                    key = (e.get("source", ""), e.get("target", ""), e.get("kind", ""))
-                    existing_keys.discard(key)
-                    continue
-                kept_lines.append(line)
-            except json.JSONDecodeError:
-                kept_lines.append(line)
-        existing_lines = kept_lines
+                with open(ext_path, "r", encoding="utf-8") as f:
+                    for line in f:
+                        line = line.strip()
+                        if not line:
+                            continue
+                        e = json.loads(line)
+                        key = (e.get("source", ""), e.get("target", ""), e.get("kind", ""))
+                        existing_keys.add(key)
+                        existing_lines.append(line)
+            except (OSError, json.JSONDecodeError):
+                pass
 
-    accepted = 0
-    rejected_unknown = 0
-    rejected_dup = 0
+        # If replace_origin is set, filter out existing edges with that origin
+        if req.replace_origin:
+            kept_lines: List[str] = []
+            for line in existing_lines:
+                try:
+                    e = json.loads(line)
+                    if e.get("origin") == req.replace_origin:
+                        key = (e.get("source", ""), e.get("target", ""), e.get("kind", ""))
+                        existing_keys.discard(key)
+                        continue
+                    kept_lines.append(line)
+                except json.JSONDecodeError:
+                    kept_lines.append(line)
+            existing_lines = kept_lines
 
-    new_edges: List[Dict[str, Any]] = []
-    for edge in req.edges:
-        src_node = trace_idx.get_node(edge.source)
-        tgt_node = trace_idx.get_node(edge.target)
-        if src_node is None or tgt_node is None:
-            rejected_unknown += 1
-            continue
+        accepted = 0
+        rejected_unknown = 0
+        rejected_dup = 0
 
-        key = (edge.source, edge.target, edge.kind)
-        if key in existing_keys:
-            rejected_dup += 1
-            continue
+        new_edges: List[Dict[str, Any]] = []
+        for edge in req.edges:
+            src_node = trace_idx.get_node(edge.source)
+            tgt_node = trace_idx.get_node(edge.target)
+            if src_node is None or tgt_node is None:
+                rejected_unknown += 1
+                continue
 
-        existing_keys.add(key)
-        new_edges.append({
-            "source": edge.source,
-            "target": edge.target,
-            "kind": edge.kind,
-            "origin": edge.origin,
-            **({"metadata": edge.metadata} if edge.metadata else {}),
-        })
-        accepted += 1
+            key = (edge.source, edge.target, edge.kind)
+            if key in existing_keys:
+                rejected_dup += 1
+                continue
 
-    # Rewrite the file with kept + new edges
-    all_lines = existing_lines + [json.dumps(e) for e in new_edges]
-    if all_lines:
-        with open(ext_path, "w", encoding="utf-8") as f:
-            for line in all_lines:
-                f.write(line + "\n")
-    elif ext_path.exists():
-        ext_path.unlink()
+            existing_keys.add(key)
+            new_edges.append({
+                "source": edge.source,
+                "target": edge.target,
+                "kind": edge.kind,
+                "origin": edge.origin,
+                **({"metadata": edge.metadata} if edge.metadata else {}),
+            })
+            accepted += 1
+
+        # Rewrite the file with kept + new edges — atomically, so a
+        # racing TraceIndex.load() never sees a partial line.
+        if existing_lines or new_edges:
+            all_edges = [json.loads(line) for line in existing_lines] + new_edges
+            _atomic_write_jsonl(ext_path, all_edges)
+        elif ext_path.exists():
+            ext_path.unlink()
+
+    # Force the shared TraceIndex to see the change immediately — the
+    # mtime gate is blind to same-tick rewrites and to the replace_origin
+    # deletion path (review fix).
+    trace_idx.load(force=True)
 
     return ok({
         "accepted": accepted,
         "rejected_unknown_node": rejected_unknown,
         "rejected_duplicate": rejected_dup,
         "total_external_edges": len(existing_keys),
+    })
+
+
+@router.post("/projects/{project_id}/trace/external-nodes")
+def ingest_external_nodes(
+    project_id: str,
+    req: ExternalNodesRequest,
+) -> dict[str, Any]:
+    """Upsert non-file nodes (discoveries, services, runtime state) into the trace graph.
+
+    Companion to ``/trace/external-edges``: edge ingestion validates both
+    endpoints against known nodes, and discoveries are not files, so they
+    need a node record first. Nodes are appended to
+    ``trace_external_nodes.jsonl`` — build-immune, like external edges —
+    with upsert-by-id semantics. An id that already exists in the parsed
+    ``trace_nodes.jsonl`` is rejected rather than shadowed. Upserts MERGE
+    (new fields win, omitted fields keep their stored value) so a
+    heartbeat re-ingest of {id, name} doesn't erase previously stored
+    metadata.
+    """
+    from prep.server import _require_project, _get_project_trace_index
+
+    proj = _require_project(project_id)
+    trace_idx = _get_project_trace_index(proj)
+    if not trace_idx.exists():
+        raise ApiException(
+            status_code=409, code="TRACE_NOT_BUILT",
+            message="Trace index has not been built yet",
+        )
+
+    idx_dir = project_index_dir(proj)
+    nodes_out_path = idx_dir / "trace_external_nodes.jsonl"
+
+    # Sync endpoints run on FastAPI's threadpool: two concurrent POSTs
+    # must not lose each other's nodes via interleaved
+    # read-modify-writes (review fix).
+    lock = _ingest_lock(project_id)
+
+    with lock:
+        # Ids the parser owns — external nodes may not shadow them.
+        parsed_ids: set = set()
+        if trace_idx.nodes_path.exists():
+            try:
+                with open(trace_idx.nodes_path, encoding="utf-8") as f:
+                    for line in f:
+                        line = line.strip()
+                        if not line:
+                            continue
+                        try:
+                            parsed_ids.add(json.loads(line).get("id", ""))
+                        except json.JSONDecodeError:
+                            continue
+            except OSError:
+                pass
+
+        # Load existing external nodes (upsert-by-id)
+        existing: dict[str, dict[str, Any]] = {}
+        if nodes_out_path.exists():
+            try:
+                with open(nodes_out_path, encoding="utf-8") as f:
+                    for line in f:
+                        line = line.strip()
+                        if not line:
+                            continue
+                        try:
+                            n = json.loads(line)
+                            existing[n.get("id", "")] = n
+                        except json.JSONDecodeError:
+                            continue
+            except OSError:
+                pass
+
+        accepted = 0
+        rejected_parsed = 0
+        rejected_empty_id = 0
+        for node in req.nodes:
+            nid = (node.id or "").strip()
+            if not nid:
+                rejected_empty_id += 1
+                continue
+            if nid in parsed_ids:
+                rejected_parsed += 1
+                continue
+            record: dict[str, Any] = {
+                "id": nid,
+                "name": node.name or nid,
+                "kind": node.kind or "external_module",
+                "file_path": node.file_path or "",
+            }
+            if node.metadata:
+                record["metadata"] = node.metadata
+            # Merge with the stored record: a partial re-ingest must
+            # keep previously stored fields (metadata, name, ...).
+            existing[nid] = {**existing.get(nid, {}), **record}
+            accepted += 1
+
+        _atomic_write_jsonl(nodes_out_path, existing.values())
+
+    # Force the shared TraceIndex to see the change immediately: the
+    # mtime gate is blind to same-tick rewrites (HFS+ 1s / exFAT 2s
+    # granularity on external volumes).
+    trace_idx.load(force=True)
+
+    return ok({
+        "accepted": accepted,
+        "rejected_parsed_node": rejected_parsed,
+        "rejected_empty_id": rejected_empty_id,
+        "total_external_nodes": len(existing),
     })
 
 

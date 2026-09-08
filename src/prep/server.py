@@ -788,6 +788,7 @@ from prep.api.routers.observations import router as observations_router
 from prep.api.routers.opportunities import router as opportunities_router
 from prep.api.routers.pipeline import router as pipeline_router
 from prep.api.routers.pm_push import router as pm_push_router
+from prep.api.routers.pre_edit import router as pre_edit_router
 from prep.api.routers.projects import router as projects_router
 from prep.api.routers.queue import router as queue_router
 from prep.api.routers.roadmap import router as roadmap_router
@@ -811,6 +812,7 @@ app.include_router(scope_router)
 app.include_router(scopes_router)
 app.include_router(observations_router)
 app.include_router(concepts_router)
+app.include_router(pre_edit_router)
 app.include_router(audit_router)
 app.include_router(compute_router)
 app.include_router(goalposts_router)

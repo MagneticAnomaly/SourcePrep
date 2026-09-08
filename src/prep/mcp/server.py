@@ -1777,7 +1777,7 @@ class MCPServer:
         self,
         file_path: Optional[str] = None,
         symbol: Optional[str] = None,
-        max_hops: int = 2,
+        max_hops: int = 1,
         scope: Optional[str] = None,  # Phase 120: named scope (informational only for trace)
         project_override: Optional[str] = None,
     ) -> Dict[str, Any]:
@@ -1796,7 +1796,7 @@ class MCPServer:
         try:
             max_hops = min(int(max_hops), 4)
         except Exception:
-            max_hops = 2
+            max_hops = 1
 
         data = await self._api_get(
             f"/projects/{project_id}/trace/impact/{node_id}?max_hops={max_hops}&max_nodes=30"
@@ -1808,10 +1808,15 @@ class MCPServer:
         target = data.get("target", {})
         dependents = data.get("dependents", [])
 
-        # Phase 83 P0: Filter stdlib/external from dependents
+        # Phase 83 P0: Filter stdlib/external from dependents. The
+        # dependent dicts carry the NODE kind in `kind` (review fix —
+        # the old filter read the edge kind, which never equals
+        # "external_module", and an `id` field that was never present,
+        # so it filtered nothing).
         dependents = [d for d in dependents
                      if d.get("kind") != "external_module"
-                     and not d.get("id", "").startswith("ext:")]
+                     and not d.get("name", "").startswith("ext:")
+                     and not d.get("path", "").startswith("ext:")]
 
         # Format as human-readable summary for the LLM.
         # P122-D3: when target is missing both name and path, the file
@@ -1841,7 +1846,7 @@ class MCPServer:
                 lines.append(f"Direct dependents ({len(d1)}):")
                 for dep in d1:
                     sig = dep.get("signature", dep.get("name", "?"))
-                    kind = dep.get("kind", "")
+                    kind = dep.get("edge_kind") or dep.get("kind", "")
                     path = dep.get("path", "")
                     doc = dep.get("docstring", "")
                     entry = f"  {sig} ({path}) [{kind}]"
@@ -1853,6 +1858,11 @@ class MCPServer:
                 lines.append(f"\nTransitive dependents ({len(d2)}):")
                 for dep in d2:
                     lines.append(f"  {dep.get('name', '?')} ({dep.get('path', '')})")
+            elif max_hops <= 1:
+                lines.append(
+                    "\nShowing direct dependents only (depth 1). "
+                    "Call again with max_hops=2 to include transitive dependents."
+                )
         else:
             lines.append("No dependents found — this node has no reverse dependencies.")
 
@@ -2367,14 +2377,30 @@ class MCPServer:
             sev = f.get("severity", "info")
             severity_counts[sev] = severity_counts.get(sev, 0) + 1
 
-        # Return top findings with full detail
+        # Return top findings with full detail. Halbert review 3.7: the data
+        # model already carries priority/effort — surface them and map the
+        # P0-P3 scale onto the four triage buckets so the agent gets an
+        # action recommendation, not just a severity label. Unknown
+        # priorities (e.g. P4) fall back to "monitor".
+        _TRIAGE = {
+            "P0": "fix-now",
+            "P1": "fix-soon",
+            "P2": "monitor",
+            "P3": "accept-risk",
+        }
         top_findings = []
         for f in findings[:15]:
+            priority = f.get("priority", "")
             entry: Dict[str, Any] = {
                 "severity": f.get("severity"),
                 "title": f.get("title"),
                 "action": f.get("suggested_action"),
+                "triage": _TRIAGE.get(str(priority), "monitor"),
             }
+            if priority:
+                entry["priority"] = priority
+            if f.get("effort"):
+                entry["effort"] = f["effort"]
             if f.get("file_paths"):
                 entry["files"] = f["file_paths"][:3]
             top_findings.append(entry)
@@ -4427,7 +4453,7 @@ class MCPServer:
                     result = await self.tool_impact(
                         file_path=clean_query if "/" in clean_query else None,
                         symbol=clean_query if "/" not in clean_query else None,
-                        max_hops=2,
+                        max_hops=1,
                         scope=args.get("scope"),  # Phase 120
                         project_override=project_override,
                     )
@@ -4570,7 +4596,7 @@ class MCPServer:
                     result = await self.tool_impact(
                         file_path=args.get("file_path"),
                         symbol=args.get("symbol"),
-                        max_hops=args.get("max_hops", 2),
+                        max_hops=args.get("max_hops", 1),
                         scope=args.get("scope"),  # Phase 120
                         project_override=project_override,
                     )

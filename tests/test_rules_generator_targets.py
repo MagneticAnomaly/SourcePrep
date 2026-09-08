@@ -15,6 +15,69 @@ _BASE_ARGS = dict(
 )
 
 
+def test_routing_instruction_is_conditional():
+    """project_id routing must not demand ALWAYS inclusion (criticism 3.5 —
+    tools auto-detect; the unconditional instruction is noise)."""
+    content = _build_managed_content(**_BASE_ARGS)
+    assert "ALWAYS include" not in content
+    assert "auto-detection fails" in content
+    assert "aaaa-bbbb-cccc-dddd" in content
+
+
+def test_mandate_is_conditional_not_always():
+    """The 'ALWAYS call prep at the START of every task' mandate produced
+    reflexive calls and false engagement signals (Halbert review 3.1).
+    Templates must scope the call to code the agent doesn't understand."""
+    for target in ("claude", "universal", "cursor"):
+        content = _build_managed_content(**_BASE_ARGS, target=target)
+        assert "ALWAYS call `prep`" not in content, target
+        assert "START of every task" not in content, target
+    claude = _build_managed_content(**_BASE_ARGS, target="claude")
+    assert "before modifying a high-dependent" in claude
+    universal = _build_managed_content(**_BASE_ARGS, target="universal")
+    assert "before modifying a high-dependent" in universal
+
+
+def test_write_rules_drops_focus_areas_outside_project(tmp_path):
+    """Bug 6.1 defense: focus areas from another project (paths that don't
+    exist inside this project root) must not reach the generated context."""
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "main.py").write_text("print('hi')\n")
+
+    write_rules_file(
+        project_path=tmp_path,
+        project_name="test",
+        atlas_content="IDENTITY: Test",
+        included_paths=[
+            "src/main.py",                                   # valid
+            "docs/Phase136_Dogfood-fixes/README.md",         # Halbert leak shape: absent
+            "../../elsewhere/config.yml",                    # escapes the root
+            "/etc/hosts",                                    # absolute, outside
+        ],
+        ide="agents_md",
+        project_id="test-id",
+    )
+    ctx = (tmp_path / ".sourceprep" / "AGENT_CONTEXT.md").read_text()
+    assert "src/main.py" in ctx
+    assert "Phase136_Dogfood-fixes" not in ctx
+    assert "elsewhere" not in ctx
+    assert "/etc/hosts" not in ctx
+
+
+def test_write_rules_drops_all_focus_areas_when_none_resolve(tmp_path):
+    """Every path stale -> Focus Areas section omitted entirely."""
+    write_rules_file(
+        project_path=tmp_path,
+        project_name="test",
+        atlas_content="IDENTITY: Test",
+        included_paths=["docs/Some/Other/Project.md"],
+        ide="agents_md",
+        project_id="test-id",
+    )
+    ctx = (tmp_path / ".sourceprep" / "AGENT_CONTEXT.md").read_text()
+    assert "Focus Areas" not in ctx
+
+
 def test_universal_target_is_default():
     """Without target param, output matches current behavior (universal)."""
     content = _build_managed_content(**_BASE_ARGS)

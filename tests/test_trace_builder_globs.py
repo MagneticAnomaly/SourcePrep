@@ -54,13 +54,14 @@ def test_trace_builder_includes_all_languages():
 def test_trace_builder_swift_analysis_smoke():
     """Smoke test for Swift analyzer integration (Python engine)."""
     import prep.core as _core
-    original_engine = _core.ENGINE
+    import prep.core.trace.builder as _builder_mod
+    original_engine = _builder_mod._ENGINE
 
     try:
-        # Force Python engine since Rust engine doesn't have a Swift parser yet
-        _core.ENGINE = "python"
-        import prep.core.trace as _trace_mod
-        _trace_mod._ENGINE = "python"
+        # Force Python engine: builder.py binds ENGINE at import time
+        # (from prep.core import ENGINE as _ENGINE), so patching
+        # prep.core.ENGINE never reaches it — patch the module-local.
+        _builder_mod._ENGINE = "python"
 
         with tempfile.TemporaryDirectory() as tmpdir:
             repo_root = Path(tmpdir)
@@ -105,8 +106,7 @@ class MyManager {
             assert has_class, "Should have detected Swift class"
             assert has_func, "Should have detected Swift function"
     finally:
-        _core.ENGINE = original_engine
-        _trace_mod._ENGINE = original_engine
+        _builder_mod._ENGINE = original_engine
 
 def test_trace_builder_includes_new_languages():
     """Verify that TraceBuilder includes all newly added language extensions."""
@@ -141,11 +141,13 @@ def test_trace_builder_includes_new_languages():
 def test_generic_regex_analyzer_kotlin():
     """Test GenericRegexAnalyzer extracts Kotlin symbols and imports."""
     import prep.core as _core
-    original_engine = _core.ENGINE
+    import prep.core.trace.builder as _builder_mod
+    original_engine = _builder_mod._ENGINE
     try:
-        _core.ENGINE = "python"
-        import prep.core.trace as _trace_mod
-        _trace_mod._ENGINE = "python"
+        # Force Python engine: builder.py binds ENGINE at import time
+        # (from prep.core import ENGINE as _ENGINE), so patching
+        # prep.core.ENGINE never reaches it — patch the module-local.
+        _builder_mod._ENGINE = "python"
 
         with tempfile.TemporaryDirectory() as tmpdir:
             repo_root = Path(tmpdir)
@@ -180,18 +182,19 @@ object AppConfig {
             assert "greet" in symbol_names, "Should detect Kotlin function"
             assert "AppConfig" in symbol_names, "Should detect Kotlin object"
     finally:
-        _core.ENGINE = original_engine
-        _trace_mod._ENGINE = original_engine
+        _builder_mod._ENGINE = original_engine
 
 
 def test_generic_regex_analyzer_csharp():
     """Test GenericRegexAnalyzer extracts C# symbols and imports."""
     import prep.core as _core
-    original_engine = _core.ENGINE
+    import prep.core.trace.builder as _builder_mod
+    original_engine = _builder_mod._ENGINE
     try:
-        _core.ENGINE = "python"
-        import prep.core.trace as _trace_mod
-        _trace_mod._ENGINE = "python"
+        # Force Python engine: builder.py binds ENGINE at import time
+        # (from prep.core import ENGINE as _ENGINE), so patching
+        # prep.core.ENGINE never reaches it — patch the module-local.
+        _builder_mod._ENGINE = "python"
 
         with tempfile.TemporaryDirectory() as tmpdir:
             repo_root = Path(tmpdir)
@@ -228,18 +231,19 @@ namespace MyApp
             assert "UserService" in symbol_names, "Should detect C# class"
             assert "IRepository" in symbol_names, "Should detect C# interface"
     finally:
-        _core.ENGINE = original_engine
-        _trace_mod._ENGINE = original_engine
+        _builder_mod._ENGINE = original_engine
 
 
 def test_generic_regex_analyzer_ruby():
     """Test GenericRegexAnalyzer extracts Ruby symbols and imports."""
     import prep.core as _core
-    original_engine = _core.ENGINE
+    import prep.core.trace.builder as _builder_mod
+    original_engine = _builder_mod._ENGINE
     try:
-        _core.ENGINE = "python"
-        import prep.core.trace as _trace_mod
-        _trace_mod._ENGINE = "python"
+        # Force Python engine: builder.py binds ENGINE at import time
+        # (from prep.core import ENGINE as _ENGINE), so patching
+        # prep.core.ENGINE never reaches it — patch the module-local.
+        _builder_mod._ENGINE = "python"
 
         with tempfile.TemporaryDirectory() as tmpdir:
             repo_root = Path(tmpdir)
@@ -277,8 +281,7 @@ end
             assert "Authentication" in symbol_names, "Should detect Ruby module"
             assert "index" in symbol_names, "Should detect Ruby method"
     finally:
-        _core.ENGINE = original_engine
-        _trace_mod._ENGINE = original_engine
+        _builder_mod._ENGINE = original_engine
 
 
 def test_detect_language_new_extensions():

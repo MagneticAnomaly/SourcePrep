@@ -98,6 +98,12 @@ TRACE_FILES = [
     "deep_analysis_manifest.json",
     "trace_lsp_edges.jsonl",
     "trace_external_edges.jsonl",
+    # Phase 151: discovery/service nodes pushed via
+    # POST /trace/external-nodes. Same lifecycle class as the external
+    # edges above — surviving a full reset while its parsed nodes and
+    # edges are wiped would resurrect orphaned nodes into the fresh
+    # index (F-78 pattern).
+    "trace_external_nodes.jsonl",
 ]
 
 INDEX_FILES = [
@@ -187,3 +193,20 @@ class ExternalEdge(BaseModel):
 class ExternalEdgesRequest(BaseModel):
     edges: List[ExternalEdge]
     replace_origin: Optional[str] = None
+
+
+class ExternalNode(BaseModel):
+    id: str
+    name: str = ""
+    # Free-form node kind. "external_module" matches the built-in ext:
+    # convention (filtered out of MCP blast radius); use something like
+    # "discovery" for runtime-state nodes that SHOULD appear in impact
+    # output alongside the files that configure them.
+    kind: str = "external_module"
+    # Empty for non-file nodes — discoveries are not files.
+    file_path: str = ""
+    metadata: Dict[str, Any] | None = None
+
+
+class ExternalNodesRequest(BaseModel):
+    nodes: List[ExternalNode]
