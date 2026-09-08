@@ -18,35 +18,34 @@ in [`01_REORIENTATION_2026-09-08.md`](01_REORIENTATION_2026-09-08.md).
 - [x] 2026-09-08 — "Contradiction" claim retracted; reframed as labeling
 - [x] 2026-09-08 — Reorientation against Phase 148, archeology, the
       sidebar handoff, Phase 151, Storybook → `01_REORIENTATION`
+- [x] 2026-09-08 — Eric decided all four reorientation questions: waiting
+      on all three in-flight items; Phase 150 owns chrome/sidebar/Compact
+      (S0); merged Compact set confirmed (R3 + Pause All); Storybook is the
+      spec home for new components (S8)
 
 ---
 
-## Blocking — Eric only (see reorientation §7)
+## Nothing blocking on Eric
 
-- [ ] **Q1 — What are we waiting on?** Archeology Sonnet packet, Phase
-      148 review, branch→main, or a subset. Gates S1 merge and S9.
-- [ ] **Q2 — Ownership (S0).** Phase 150 owns chrome + sidebar + Compact;
-      148 and archeology deliver requirements, not designs. Recommended.
-- [ ] **Q3 — R3's Compact amendment**, merged with 148's "Pause All":
-      fresh · running · agent-getting-good-context · alerts, one control.
-- [ ] **Q4 — Storybook (S8).** Spec home for new chrome/sidebar
-      components, or retire. Recommended: keep as spec home, defer the
-      public deploy until the docs site links it.
+All four reorientation questions decided 2026-09-08 (README decision
+log). The gate on **code merges** is the three in-flight items in
+reorientation §6; everything below "Can proceed now" is docs.
 
 ---
 
 ## Can proceed now — docs only, no worktree, no collision
 
-- [ ] **S7 — Registry rule.** New panels land `devOnly: true` while 150
-      is open. Add to README; note it in the archeology Sonnet packet
-      for S3 (`subsystem-blueprints`).
+- [x] **S7 — Registry rule.** Decided; in the README decision log and
+      noted in the archeology Sonnet handoff for S3.
 - [ ] **S2 — Chrome layer spec** → `02_SPEC_chrome-layer.md`. One header
       + banner stack absorbing: 148 §7.1 control bar · R6 Option 2
       activity pill + drawer · handoff §4 banner stack + Settings entry ·
-      a badge-tray admission rule (archeology, sync, branch). Inputs are
-      all written; nothing to wait for except S0.
-- [ ] **S4 — Compact spec** → `04_SPEC_compact.md`. Merged question set,
-      primary action, target window dimensions. Needs Q3.
+      a badge-tray admission rule (archeology, sync, branch). Unblocked
+      (S0 decided). Components are written as Storybook stories per S8.
+- [ ] **S4 — Compact spec** → `04_SPEC_compact.md`. Question set is
+      decided (fresh · running · agent context · alerts; Pause All); the
+      spec supplies layout, window dimensions, and what each item reads.
+      Stories per S8.
 - [ ] **S5 — Reworks.**
   - [ ] R2 — where does the Queue list land? Its `graph-structure` kill
         collides with the panel Eric enlarged +73% (`00b` §3.5).

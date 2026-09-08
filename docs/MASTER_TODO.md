@@ -94,9 +94,11 @@ per-phase RESULTS.md is authoritative.
   and sidebar (S3) specs now *precede* the D1 panel-grid pass instead of
   following it. Decisions held: no free-form arrangement, no per-user
   layout persistence, Compact = small desktop-app window.
-  **Blocking Eric (4):** what work we are waiting on; ownership of chrome/
-  sidebar/Compact (150 owns, 148 + archeology deliver requirements);
-  R3's Compact amendment merged with 148's "Pause All"; Storybook's role.
+  **Decided 2026-09-08:** code merges wait on the archeology UI packet +
+  Phase 148 review + branch→main; Phase 150 owns chrome/sidebar/Compact
+  (148 + archeology deliver requirements); Compact = fresh · running ·
+  agent-context · alerts with Pause All; Storybook is the spec home for
+  the new components. Nothing blocking on Eric.
   **Can proceed now, docs only:** S2 chrome spec, S4 compact spec, S5
   reworks, S7 registry rule (`devOnly` for new panels). **Quick wins**
   (grid width fix, `devOnly` on 11 panels, dead code) design now, merge

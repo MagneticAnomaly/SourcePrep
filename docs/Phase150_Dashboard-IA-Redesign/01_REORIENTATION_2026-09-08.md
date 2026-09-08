@@ -159,9 +159,9 @@ worktree and no collision risk — it is docs. Code (S1 merge, S9) waits.
 
 ---
 
-## 6. What we are waiting on (to be confirmed by Eric)
+## 6. What we are waiting on — confirmed by Eric, 2026-09-08
 
-My read of "waiting for other work to complete first":
+All three:
 
 1. **Archeology Sonnet packet S1–S6** — it edits `useProjectManager.ts`,
    `panelRegistry.ts`, `GraphEnrichmentPipeline.tsx`, and `headerRight`.
@@ -178,7 +178,10 @@ merging code. Everything else here can.
 
 ---
 
-## 7. Questions for Eric
+## 7. Questions for Eric — answered 2026-09-08
+
+All four answered with the recommended option; recorded in the README
+decision log. Kept here for the reasoning.
 
 1. **Waiting on what, exactly?** §6's three, some subset, or something
    else? This sets what S1 can merge and when S9 can start.
