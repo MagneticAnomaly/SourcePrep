@@ -653,6 +653,7 @@ class TestGraphStats:
             {"id": "file:lib.py", "file_path": "lib.py"},
             {"id": "ext:react", "file_path": "", "kind": "external_module"},
             {"id": "sym:helper@lib.py:10", "file_path": "lib.py", "kind": "symbol"},
+            {"id": "sym:run@app.py:5", "file_path": "app.py", "kind": "symbol"},
         ])
         _write_edges(tmp_index_dir, [
             # External dep: high in-degree, but not an actionable hub.
@@ -675,6 +676,34 @@ class TestGraphStats:
         assert "NEXT_PUBLIC_X=https" not in hub_paths
         # lib.py's in-degree: 1 file import + 1 resolved symbol call = 2
         assert dict(hubs)["lib.py"] == 2
+
+    def test_hubs_ignore_intra_file_contains_edges(self, tmp_index_dir):
+        """Review fix (Phase 151): `contains` edges resolve both endpoints to
+        the same file — crediting them to in-degree made symbol-dense files
+        out-score true import hubs in the atlas hub list."""
+        _write_nodes(tmp_index_dir, [
+            {"id": "file:big.py", "file_path": "big.py"},
+            {"id": "file:hub.py", "file_path": "hub.py"},
+        ] + [
+            {"id": f"sec:s{i}@big.py:{i}", "file_path": "big.py", "kind": "section"}
+            for i in range(10)
+        ] + [
+            {"id": f"file:caller_{i}.py", "file_path": f"caller_{i}.py"} for i in range(3)
+        ])
+        _write_edges(tmp_index_dir, [
+            # 10 intra-file containment edges — must count for nothing.
+            {"source": "file:big.py", "target": f"sec:s{i}@big.py:{i}", "kind": "contains"}
+            for i in range(10)
+        ] + [
+            # 3 real imports into hub.py.
+            {"source": f"file:caller_{i}.py", "target": "file:hub.py", "kind": "imports"}
+            for i in range(3)
+        ])
+        atlas = CodebaseAtlas(tmp_index_dir)
+        stats = atlas._load_graph_stats()
+        hubs = dict(atlas._identify_hubs(stats))
+        assert hubs.get("hub.py") == 3
+        assert "big.py" not in hubs  # contains edges are not dependencies
 
 
 # ── Progress Callback Tests ──────────────────────────────────────────
