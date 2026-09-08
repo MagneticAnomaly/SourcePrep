@@ -232,3 +232,18 @@ def test_preflight_is_quiet_for_a_project_without_the_policy(tmp_path, monkeypat
     assert d["locality"]["required"] is False
     assert d["locality"]["satisfied"] is True
     assert d["fits"] is True
+
+
+def test_the_build_arms_the_per_call_gate_on_its_clients(tmp_path):
+    """Config can change under a long run; the wire is the last defence."""
+    repo, idx = _tree(tmp_path, require_local=True)
+    local = Client(**LOCAL)
+    _build(repo, idx, local).run()
+    assert local.require_local_models is True
+
+
+def test_an_unrestricted_project_leaves_the_per_call_gate_off(tmp_path):
+    repo, idx = _tree(tmp_path, require_local=False)
+    local = Client(**LOCAL)
+    _build(repo, idx, local).run()
+    assert getattr(local, "require_local_models", False) is False

@@ -135,6 +135,31 @@ def assert_local_models(repo_root: Path, clients: Dict[str, Any]) -> None:
         )
 
 
+def _arm_locality_gate(repo_root: Path, clients: Dict[str, Any]) -> None:
+    """Turn on ``LLMClient``'s own per-call refusal for this run's clients.
+
+    The entry check above is what stops a restricted project before anything
+    is sent, but it is a snapshot: the LLM configuration can change under a
+    long run (``swap_model`` exists precisely to do that). Arming each client
+    makes the last line of defence the wire itself, where
+    ``LLMClient.generate`` refuses before sanitization or transport.
+    """
+    from prep.core.team_config import load_admin_policy
+
+    try:
+        if not load_admin_policy(Path(repo_root)).model.require_local_models:
+            return
+    except Exception:
+        return
+    for client in clients.values():
+        if client is None:
+            continue
+        try:
+            client.require_local_models = True
+        except AttributeError:  # pragma: no cover — defensive
+            logger.debug("could not arm the locality gate on %r", type(client).__name__)
+
+
 class ArcheologyBuild:
     """One archeology snapshot over one project index."""
 
@@ -237,11 +262,13 @@ class ArcheologyBuild:
         # Before the manifest is written and before the first call: a project
         # that requires local inference must not have its source leave the
         # machine, and must not be left with a half-written snapshot either.
-        assert_local_models(self.repo_root, {
+        run_clients = {
             TASK_SUBSYSTEM: worker_client,
             TASK_PROTOCOL: coordinator_client.inner,
             TASK_REDTEAM: self.redteam_client_factory(),
-        })
+        }
+        assert_local_models(self.repo_root, run_clients)
+        _arm_locality_gate(self.repo_root, run_clients)
 
         w_ep, w_prov, w_model = _describe(worker_client)
         c_ep, c_prov, c_model = _describe(coordinator_client.inner)

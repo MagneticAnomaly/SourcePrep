@@ -75,6 +75,23 @@ are gated as well:
 | `resume_paused` | resume does not pass through `_start_group` |
 | `swap_model` | it pauses and resumes precisely so workers pick up a changed LLM config, which would otherwise move a restricted project onto a cloud model mid-run (covered via `resume_paused`) |
 
+**Archeology** (`BuildType.ARCHEOLOGY`) is gated separately. It is not one of
+the 15 stages — it starts through `BuildOrchestrator`, so it never reaches
+`run_deep_enrichment` or `_start_group` — and it sends more source than any
+pipeline stage: a whole cluster's files, verbatim, per call.
+`archeology.build.assert_local_models()` refuses in `ArcheologyBuild.run()`
+before the manifest is written and before the first call, and
+`_arm_locality_gate()` then sets `require_local_models` on the run's clients so
+the per-call refusal is the last line of defence if the configuration changes
+mid-run. The `run` endpoint returns `ARCHEOLOGY_NONLOCAL_MODEL`, and the
+pre-flight reports a `locality` block so the modal can say why it will not
+offer Authorize rather than quoting a cost for a run that will be refused.
+
+Archeology checks the **resolved clients** rather than scanning the slot table.
+That is the same check in structured and mapped mode — `find_nonlocal_slot_targets`
+only reads `*_model` slots, so it sees nothing in mapped mode, where the
+assignment blocks carry the endpoints.
+
 `fast_sync` is deliberately not gated. Its LLM stages are profile-gated off
 for `system_config` scopes and embedding runs locally, so a restricted project
 can still index and embed its tree while cloud slots stay configured for other
@@ -95,9 +112,12 @@ text to whoever serves the embedding model.
   in a staged file is embedded verbatim and returned by `prep_search`. The
   staging filter remains the credential boundary.
 - Opt-in is per project. A daemon-wide default is not implemented.
-- Only the build pipeline is gated. An MCP tool or API route that calls a
-  model directly for a restricted project is not covered; such callers should
-  pass `LLMClient(require_local_models=True)`.
+- The build pipeline and archeology are gated. An MCP tool or API route that
+  calls a model directly for a restricted project is not covered; such callers
+  should pass `LLMClient(require_local_models=True)`.
+- `find_nonlocal_slot_targets` scans structured slots only. A project in mapped
+  mode (assignment blocks) gets no slot-level preflight — the per-call gate and
+  archeology's resolved-client check are what cover it.
 - `_LOCAL_PROVIDERS` is shared with the existing policy helpers, so adding a
   runtime there widens both.
 
@@ -120,3 +140,4 @@ from prep.core.model_locality import (
 | `tests/test_model_locality_gate.py` | the locality rule, the raiser, policy parsing, `LLMClient` refusal |
 | `tests/test_model_locality_preflight.py` | slot scanning, embedding, disabled slots, unresolvable endpoints |
 | `tests/test_orchestrator_locality_gate.py` | group refusal, fail-closed behavior, and the real on-disk opt-in file |
+| `tests/test_archeology_locality.py` | archeology's build-entry refusal, the run/pre-flight surfaces, and arming the per-call gate |
