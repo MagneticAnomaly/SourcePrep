@@ -29,8 +29,15 @@ __all__ = [
     "CloudModelBlockedError",
     "assert_local_model_target",
     "enforce_model_locality",
+    "find_nonlocal_slot_targets",
     "is_local_model_target",
 ]
+
+# Generation slots in the daemon's llm_config, plus embedding: embedding a
+# file sends its text to whoever serves the embedding model, so it belongs in
+# the same check as the generation slots.
+_GENERATION_SLOT_SUFFIX = "_model"
+_EMBEDDING_SLOT = "embedding"
 
 # Hosts that can only be this machine. A name that merely resolves to a
 # loopback address does not qualify: resolution is not proof at review time.
@@ -120,3 +127,59 @@ def enforce_model_locality(
     assert_local_model_target(
         provider, model, endpoint_url=endpoint_url, context=context
     )
+
+
+def find_nonlocal_slot_targets(
+    llm_config: dict,
+    policy: AdminPolicy,
+) -> list[str]:
+    """Return one description per configured slot that is not provably local.
+
+    Checked once before a build starts. Per-call enforcement cannot stand
+    alone: the enrichment stages fan out across worker threads, so a run that
+    trips on a later call has already sent earlier payloads to a vendor.
+
+    An empty list means every enabled slot resolves to a model running on this
+    machine, or that ``policy`` does not require local models.
+    """
+    if not policy.model.require_local_models:
+        return []
+
+    endpoints = {
+        str(ep.get("id")): ep
+        for ep in (llm_config.get("saved_endpoints") or [])
+        if isinstance(ep, dict) and ep.get("id")
+    }
+
+    violations: list[str] = []
+    for slot_name, slot_cfg in sorted(llm_config.items()):
+        if not isinstance(slot_cfg, dict):
+            continue
+        is_generation = slot_name.endswith(_GENERATION_SLOT_SUFFIX)
+        if not is_generation and slot_name != _EMBEDDING_SLOT:
+            continue
+        # Generation slots carry an explicit switch; embedding is always on.
+        if is_generation and not slot_cfg.get("enabled", False):
+            continue
+        model = str(slot_cfg.get("model") or "")
+        if not model:
+            continue
+
+        endpoint = endpoints.get(str(slot_cfg.get("endpoint_id") or ""))
+        if endpoint is None:
+            violations.append(
+                f"{slot_name}: model {model!r} has no resolvable endpoint "
+                f"(endpoint_id={slot_cfg.get('endpoint_id')!r}), so it cannot be "
+                f"proven to run on this machine"
+            )
+            continue
+
+        provider = str(endpoint.get("provider") or "")
+        url = str(endpoint.get("url") or "")
+        if not is_local_model_target(provider, model, endpoint_url=url):
+            violations.append(
+                f"{slot_name}: model {model!r} on provider {provider or '(unset)'!r} "
+                f"at {url or '(unset)'} is not provably local"
+            )
+
+    return violations
