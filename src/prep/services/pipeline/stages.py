@@ -417,6 +417,15 @@ PROJECT_META_ALLOWLIST: OutputSpec = OutputSpec.of(
         # to compare against after a wipe.
         "pipeline_telemetry.jsonl",
         "pipeline_telemetry.jsonl.prev",
+        # Phase 151: ingestion artifacts are never stage-owned — they
+        # are pushed by external tools (IDE LSP edges, Halbert's config
+        # dependency extractor, discovery-node seeding) between builds.
+        # Without this they were absent from every scoped-reset keep
+        # set, so a routine "Reset Enrichment" silently deleted them
+        # (LSP edges were already affected pre-Phase-151).
+        "trace_lsp_edges.jsonl",
+        "trace_external_edges.jsonl",
+        "trace_external_nodes.jsonl",
     ),
     dirs=("logs", "backups"),
 )

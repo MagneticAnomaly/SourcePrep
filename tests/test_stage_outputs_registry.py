@@ -73,3 +73,17 @@ def test_full_reset_wipes_ingested_external_nodes() -> None:
 
     assert "trace_external_nodes.jsonl" in ALL_DATA_FILES
     assert "trace_external_edges.jsonl" in ALL_DATA_FILES
+
+
+def test_scoped_resets_keep_ingestion_artifacts() -> None:
+    """Ingestion artifacts are pushed by external tools between builds —
+    they must survive scoped resets (a routine 'Reset Enrichment' must
+    not silently delete LSP edges, config-dependency edges, or
+    discovery nodes)."""
+    from prep.services.pipeline.stages import build_keep_set
+
+    for scope in ("enrichment", "finalize"):
+        keep = build_keep_set(scope)
+        assert "trace_lsp_edges.jsonl" in keep, scope
+        assert "trace_external_edges.jsonl" in keep, scope
+        assert "trace_external_nodes.jsonl" in keep, scope
