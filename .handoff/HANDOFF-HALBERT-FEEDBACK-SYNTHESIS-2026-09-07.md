@@ -1020,3 +1020,24 @@ truth.
   deprecation cycle.
 - Never write model names in these docs (founder directive); refer to
   slots and tags.
+
+### 2a. Evidence: the cloud path has already been exercised on the host project
+
+Verified 2026-09-08 from the daemon's own stores (no host content was read):
+
+| Source | Fact |
+|---|---|
+| `prep_pipeline_history.db` | Host project `735a592e`: `deep_enrichment` completed 3×, `finalize` 3× (all 2026-08-25). |
+| `prep_token_telemetry.db` | Host project: **85 calls to a `:cloud`-suffixed tag** (tasks: enrichment 31, clustering 30, atlas 18, structural 6) and 21 calls to a local MLX tag, 2026-08-25. |
+| Index dir artifacts | `atlas_segments/seg_host.json`, `trace_augmented.jsonl`, `documents.json` all reference `host/etc/ssh/…` and `Library/LaunchDaemons/…`, so the `host/` scope was inside the enriched corpus, not only `knowledge/`. |
+| Staged tree today | 40 files (`etc/hosts`, `etc/ssh/*`, launchd plists). No credential values present; `redact_text()` covers key-named values, PEM blocks, JWTs and URL-embedded credentials. Exposure so far is structural (services, ssh policy, hostnames), not secrets. |
+| Stage groups | `FAST_SYNC_STAGES` = structural, inferred_edges, catalogue, validation, knowledge. For `system_config` inferred_edges is off and catalogue is disabled, so **fast sync is LLM-free**; embeddings are a local model. `DEEP_ENRICHMENT_STAGES` = enrichment, group_reasoning, clustering — **that is the cloud path.** |
+| `scripts/rebuild_sourceprep_unredacted.py` (main; hardened on `worktree-sec-1-one-door`, `b2e69190`) | Stages `host/` with `redact_host=False`, fast-sync only. Its egress checks probe Halbert's own secret tier (`being_config`) and **never inspect the daemon's model slots**. An unredacted rebuild followed by one manual deep enrichment sends raw host config to a cloud vendor with no control in the path. |
+
+Conclusion for the gate: the RESULTS §4 table protects the *embedding index*
+from credentials. It does not protect the *enrichment path*, which has
+already carried host content off-machine once. The two added rows in §2
+(host-scope local-only rule, fail closed on `:cloud` tags; response-side
+redaction) are prerequisites for any further deep enrichment of the host
+project, and `rebuild_sourceprep_unredacted.py` must additionally refuse to
+run unless the daemon's slots pass that rule.
