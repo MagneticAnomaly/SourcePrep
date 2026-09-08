@@ -224,18 +224,7 @@ class InferredEdgesAnalyzer(Worker):
             inferred_targets.setdefault(src, set()).add(tgt)
 
         # Determine which files need analysis
-        to_analyze = []
-        for node in code_files:
-            fp = node.get("file_path", "")
-            if not self.should_process(fp):
-                continue
-            # T-S1.3: per-scope profile gate — inferred_edges is disabled for
-            # prose_docs and system_config profiles. Skip gate-rejected files
-            # so they neither cost an LLM call nor inflate the work total.
-            gate = getattr(self, "profile_gate", None)
-            if gate is not None and fp and not gate.allows(fp):
-                continue
-            to_analyze.append(node)
+        to_analyze = self._files_to_analyze(code_files, existing_edges)
 
         if max_items:
             to_analyze = to_analyze[:max_items]
@@ -598,6 +587,62 @@ class InferredEdgesAnalyzer(Worker):
         return edges
 
     # ── I/O helpers ───────────────────────────────────────────────
+
+    def _neighbour_files(self, parser_edges: List[Dict[str, Any]]) -> Set[str]:
+        """Unchanged files that share a parser edge with a changed one (H4.1).
+
+        An inferred edge is a statement about a *pair* of files. When one side
+        of the pair changes, the other side's inference can go stale even
+        though its own bytes did not move, so the incremental run has to
+        revisit it. Bounded by the changed files' degree in the parser graph
+        — inferred edges are deliberately not used here, or the neighbourhood
+        would grow with each run's own output.
+        """
+        cs = self._resolve_changeset()
+        if cs is None:
+            return set()
+        touched = cs.added | cs.modified
+        if not touched:
+            return set()
+        out: Set[str] = set()
+        for e in parser_edges:
+            src = e.get("source", "").replace("file:", "", 1)
+            tgt = e.get("target", "").replace("file:", "", 1)
+            if src in touched and tgt and tgt not in touched:
+                out.add(tgt)
+            elif tgt in touched and src and src not in touched:
+                out.add(src)
+        return out
+
+    def _files_to_analyze(
+        self,
+        code_files: List[Dict[str, Any]],
+        parser_edges: List[Dict[str, Any]],
+    ) -> List[Dict[str, Any]]:
+        """Changed files plus their parser neighbours, minus gate rejections."""
+        neighbours = self._neighbour_files(parser_edges)
+        to_analyze: List[Dict[str, Any]] = []
+        reruns = 0
+        for node in code_files:
+            fp = node.get("file_path", "")
+            changed = self.should_process(fp)
+            if not changed and fp not in neighbours:
+                continue
+            # T-S1.3: per-scope profile gate — inferred_edges is disabled for
+            # prose_docs and system_config profiles. Skip gate-rejected files
+            # so they neither cost an LLM call nor inflate the work total.
+            gate = getattr(self, "profile_gate", None)
+            if gate is not None and fp and not gate.allows(fp):
+                continue
+            if not changed:
+                reruns += 1
+            to_analyze.append(node)
+        if reruns:
+            logger.info(
+                "[InferredEdges] re-running %d unchanged file(s) adjacent to the changeset",
+                reruns,
+            )
+        return to_analyze
 
     def _load_nodes(self) -> List[Dict[str, Any]]:
         """Load trace nodes from the static trace index."""
