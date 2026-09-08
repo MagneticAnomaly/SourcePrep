@@ -306,6 +306,66 @@ class TestToolImpact:
             assert "Call again with max_hops" not in result["_to_markdown"]
 
 
+class TestToolAudit:
+    """prep_audit surfaces triage fields (Halbert review 3.7): priority,
+    effort, and the fix-now/fix-soon/monitor/accept-risk vocabulary."""
+
+    @staticmethod
+    def _finding(**overrides):
+        base = {
+            "severity": "warning",
+            "title": "Hub bottleneck in core.py",
+            "suggested_action": "Split the module",
+            "priority": "P0",
+            "effort": "small",
+            "file_paths": ["src/core.py", "src/util.py"],
+        }
+        base.update(overrides)
+        return base
+
+    @pytest.mark.asyncio
+    async def test_top_findings_carry_triage(self, server):
+        async def fake_get(url):
+            if url.endswith("/audit/status"):
+                return {"running": False}
+            if url.endswith("/audit/findings"):
+                return {"findings": [self._finding()]}
+            return {"reports": []}
+
+        with patch.object(server, "_api_post", new_callable=AsyncMock), \
+             patch.object(server, "_api_get", new_callable=AsyncMock) as mock_get:
+            mock_get.side_effect = fake_get
+            result = await server.tool_audit()
+            entry = result["findings"][0]
+            assert entry["priority"] == "P0"
+            assert entry["effort"] == "small"
+            assert entry["triage"] == "fix-now"
+
+    @pytest.mark.asyncio
+    async def test_unknown_or_missing_priority_defaults_to_monitor(self, server):
+        async def fake_get(url):
+            if url.endswith("/audit/status"):
+                return {"running": False}
+            if url.endswith("/audit/findings"):
+                return {
+                    "findings": [
+                        self._finding(title="p4 item", priority="P4", effort=""),
+                        self._finding(title="no-priority item", priority="", effort=""),
+                    ]
+                }
+            return {"reports": []}
+
+        with patch.object(server, "_api_post", new_callable=AsyncMock), \
+             patch.object(server, "_api_get", new_callable=AsyncMock) as mock_get:
+            mock_get.side_effect = fake_get
+            result = await server.tool_audit()
+            p4, missing = result["findings"]
+            assert p4["triage"] == "monitor"  # unmapped P4 falls back
+            assert "effort" not in p4  # empty effort omitted
+            assert missing["triage"] == "monitor"
+            assert "priority" not in missing  # empty priority omitted
+
+
 class TestToolSearch:
     """Test prep_search tool (query-based context with trace + routing)."""
 

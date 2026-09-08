@@ -2372,14 +2372,30 @@ class MCPServer:
             sev = f.get("severity", "info")
             severity_counts[sev] = severity_counts.get(sev, 0) + 1
 
-        # Return top findings with full detail
+        # Return top findings with full detail. Halbert review 3.7: the data
+        # model already carries priority/effort — surface them and map the
+        # P0-P3 scale onto the four triage buckets so the agent gets an
+        # action recommendation, not just a severity label. Unknown
+        # priorities (e.g. P4) fall back to "monitor".
+        _TRIAGE = {
+            "P0": "fix-now",
+            "P1": "fix-soon",
+            "P2": "monitor",
+            "P3": "accept-risk",
+        }
         top_findings = []
         for f in findings[:15]:
+            priority = f.get("priority", "")
             entry: Dict[str, Any] = {
                 "severity": f.get("severity"),
                 "title": f.get("title"),
                 "action": f.get("suggested_action"),
+                "triage": _TRIAGE.get(str(priority), "monitor"),
             }
+            if priority:
+                entry["priority"] = priority
+            if f.get("effort"):
+                entry["effort"] = f["effort"]
             if f.get("file_paths"):
                 entry["files"] = f["file_paths"][:3]
             top_findings.append(entry)
