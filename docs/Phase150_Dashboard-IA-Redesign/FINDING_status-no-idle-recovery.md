@@ -117,3 +117,25 @@ hold the daemon busy with a pipeline run during project switch) so both
 hydration retries time out. Knowledge Status renders "No project loaded ·
 Stats stale · 0 Code · 0 Docs · 31.9k Graph · 0 Total"; Graph Scope renders
 real coverage. The state persists indefinitely on an idle dashboard.
+
+
+---
+
+## Reviewer note — 2026-09-08: premise retracted, mechanism demoted
+
+This finding was traced from evidence §3.2, which called the two panels
+contradictory. **That framing was wrong** (Eric, 2026-09-08; confirmed at
+`IndexStatusCard.tsx:224-246`). `Knowledge Status`'s Code/Docs count the
+manually-included scope; `Graph Scope` counts pipeline coverage. With
+nothing manually included, `0 Code · 0 Docs` is the correct value, and
+it is not in tension with `99.5% traced`.
+
+What survives of this document: the *mechanism* — `useProjectManager`
+has no idle re-poll, so a failed hydration leaves `projectStatus` null
+until a scope event or build. That may still be worth hardening, and the
+`"No project loaded"` string at `IndexStatusCard.tsx:145` is a fallback
+that should never render for a loaded project. But the severity drops
+from "confusing contradictory UI" to "optional robustness + a stray
+fallback string", and the item is **deferred** in `TODO.md`. The
+user-facing fix for what was observed is **labeling** — names and
+captions that state which denominator each panel uses — which D1 owns.

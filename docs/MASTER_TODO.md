@@ -85,18 +85,24 @@ The list below covers phases opened after the original 1-19 sequence.
 These don't all carry per-phase TODO.md files; the README.md plus the
 per-phase RESULTS.md is authoritative.
 
-- **Phase 150 (Dashboard-IA-Redesign) — research complete, design pass
-  not yet run.** Full execution tracker:
-  `docs/Phase150_Dashboard-IA-Redesign/TODO.md`.
-  Six research tracks (R1–R6) executed and reviewed; `D1` design pass
-  pending. Three decisions taken: free-form panel arrangement removed,
-  per-user layout persistence removed, Compact = a small desktop-app
-  window with a reduced information set.
-  **Blocking Eric:** confirm R3's amendment to the Compact question set.
-  **Shippable independent of the redesign:** `DashboardGrid.tsx:34`
-  measure-before-paint (one defect causes both the 1280px unreachable
-  clip and the 2560px under-use) and `devOnly` gating for the 11
-  unfinished panels currently offered to ordinary users.
+- **Phase 150 (Dashboard-IA-Redesign) — reoriented 2026-09-08; scoping,
+  no implementation.** Tracker: `docs/Phase150_Dashboard-IA-Redesign/TODO.md`;
+  scopes S0–S9 in `01_REORIENTATION_2026-09-08.md`.
+  Research (R1–R6) complete and reviewed. Since then **Phase 148's S0
+  proposal (§7 UI), the archeology Sonnet packet (S3 adds a panel), and a
+  sidebar handoff all target the same chrome + sidebar** — so chrome (S2)
+  and sidebar (S3) specs now *precede* the D1 panel-grid pass instead of
+  following it. Decisions held: no free-form arrangement, no per-user
+  layout persistence, Compact = small desktop-app window.
+  **Blocking Eric (4):** what work we are waiting on; ownership of chrome/
+  sidebar/Compact (150 owns, 148 + archeology deliver requirements);
+  R3's Compact amendment merged with 148's "Pause All"; Storybook's role.
+  **Can proceed now, docs only:** S2 chrome spec, S4 compact spec, S5
+  reworks, S7 registry rule (`devOnly` for new panels). **Quick wins**
+  (grid width fix, `devOnly` on 11 panels, dead code) design now, merge
+  when in-flight work lands. **Retracted 2026-09-08:** the "Knowledge
+  Status vs Graph Scope contradiction" — two denominators by design;
+  it is a labeling issue for D1.
   **Largest untouched area:** accessibility — nothing was audited.
 - Phase 82 (MCP-Dogfooding) — methodology baseline; reused as
   rubric template by Phase 124

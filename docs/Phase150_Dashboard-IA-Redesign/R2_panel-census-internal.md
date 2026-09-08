@@ -89,7 +89,12 @@ independently. `App.tsx` composes 20 hooks, most of which poll. Quantify:
 This is both a performance finding and an IA finding: two panels polling
 the same endpoint is strong evidence they are the same panel.
 
-### 4.3 The contradiction in evidence §3.2
+### 4.3 ~~The contradiction~~ in evidence §3.2 — premise retracted 2026-09-08
+
+*Read `00_EVIDENCE` §3.2 (revised) first. The two panels report
+different denominators by design; the observation is correct data with
+ambiguous labels. The questions below still stand as a hydration-
+robustness inquiry, but the answer is no longer a "bug" by default.*
 
 `Graph Scope` reported 99.5% traced while the adjacent `Knowledge
 Status` reported "No project loaded / 0 Total". Determine the cause:

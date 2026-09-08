@@ -1,156 +1,124 @@
 # Phase 150 — TODO
 
-Execution tracker. Scope and spec live in [`README.md`](README.md).
+Execution tracker. Scope in [`README.md`](README.md); current sequencing
+in [`01_REORIENTATION_2026-09-08.md`](01_REORIENTATION_2026-09-08.md).
 
 **Status key:** `[ ]` incomplete · `[p]` in-progress · `[x]` complete
 
 ---
 
-## Done (2026-09-04)
+## Done
 
-- [x] Live audit of the running dashboard at 1280×800 / 1600×1000 /
-      2560×1000 → [`00_EVIDENCE_baseline.md`](00_EVIDENCE_baseline.md)
-- [x] Rescue and analyse the hand-tuned layout (it existed only in
-      `localStorage` + `ui_config.json`) →
-      [`00b_EVIDENCE_hand-tuned-layout.md`](00b_EVIDENCE_hand-tuned-layout.md),
-      archived at `assets/eric-saved-layout-2026-08-01.json`
-- [x] Write seven handoff briefs (R1–R6, D1)
-- [x] Three product decisions recorded (arrangement removed, persistence
-      removed, Compact = small desktop-app window)
-- [x] R1–R6 executed in parallel
-- [x] Review all six findings docs; spot-check citations against source
-- [x] Retract two baseline errors (see README → Research review)
+- [x] 2026-09-04 — Live audit at 1280 / 1600 / 2560 → `00_EVIDENCE`
+- [x] 2026-09-04 — Rescue + analyse the hand-tuned layout → `00b`,
+      `assets/eric-saved-layout-2026-08-01.json`
+- [x] 2026-09-04 — Seven briefs (R1–R6, D1); three decisions recorded
+- [x] 2026-09-04 — R1–R6 executed, reviewed, accepted; two baseline
+      errors retracted
+- [x] 2026-09-08 — "Contradiction" claim retracted; reframed as labeling
+- [x] 2026-09-08 — Reorientation against Phase 148, archeology, the
+      sidebar handoff, Phase 151, Storybook → `01_REORIENTATION`
 
 ---
 
-## Blocking — Eric only
+## Blocking — Eric only (see reorientation §7)
 
-- [ ] **Confirm or reject R3's Compact amendment.** R3 adds *"is my agent
-      connected and getting good context?"* as a first-class monitor
-      question and reframes *"is anything broken"* from ambient to
-      incident-alert. Recommendation: **accept**. This supersedes the
-      working definition in the README decision log and is the only
-      thing gating what `D1` designs toward.
-      → `R3_FINDINGS_task-model.md` §4
-
----
-
-## Shippable now — independent of the redesign
-
-Neither waits on any design decision. Both remove live user-facing
-problems and survive whatever `D1` chooses.
-
-- [ ] **Fix the grid's initial width.**
-      `packages/ui/src/components/layout/DashboardGrid.tsx:34` —
-      `useState(1200)` → measure before paint (`useLayoutEffect` +
-      `getBoundingClientRect`, `ResizeObserver` for subsequent changes).
-      Plus line 93: `overflow-x-hidden` → `overflow-x-auto` as a
-      backstop so any future width miscalculation is scrollable rather
-      than silently eaten.
-      **Highest-leverage change in the phase** — one defect causes both
-      the 200px unreachable clip at 1280×800 and the 2560px under-use.
-      → `R4_FINDINGS_layout-options.md` §1.1 + its Content review
-- [ ] **Gate the 11 ungated panels.** Set `devOnly: true` on
-      `usage-guide`, `search`, `context-options`, `results`,
-      `context-output`, `trace`, `deep-analysis`, `index-health`,
-      `token-budget`, `activity-heatmap`, `architecture` in
-      `packages/ui/src/config/panelRegistry.ts`. Gating is reversible
-      and needs no further analysis; *deletion* waits on R2's per-panel
-      calls. → `00_EVIDENCE_baseline.md` §1.3
-- [ ] **Fix `FINDING_status-no-idle-recovery.md`** — Knowledge Status has
-      no idle re-poll, so a failed hydration leaves it showing zeros
-      next to a healthy panel. Root-caused, not fixed.
+- [ ] **Q1 — What are we waiting on?** Archeology Sonnet packet, Phase
+      148 review, branch→main, or a subset. Gates S1 merge and S9.
+- [ ] **Q2 — Ownership (S0).** Phase 150 owns chrome + sidebar + Compact;
+      148 and archeology deliver requirements, not designs. Recommended.
+- [ ] **Q3 — R3's Compact amendment**, merged with 148's "Pause All":
+      fresh · running · agent-getting-good-context · alerts, one control.
+- [ ] **Q4 — Storybook (S8).** Spec home for new chrome/sidebar
+      components, or retire. Recommended: keep as spec home, defer the
+      public deploy until the docs site links it.
 
 ---
 
-## Reworks before D1
+## Can proceed now — docs only, no worktree, no collision
 
-Both are narrow and both block `D1`'s surface map. Can run in parallel.
+- [ ] **S7 — Registry rule.** New panels land `devOnly: true` while 150
+      is open. Add to README; note it in the archeology Sonnet packet
+      for S3 (`subsystem-blueprints`).
+- [ ] **S2 — Chrome layer spec** → `02_SPEC_chrome-layer.md`. One header
+      + banner stack absorbing: 148 §7.1 control bar · R6 Option 2
+      activity pill + drawer · handoff §4 banner stack + Settings entry ·
+      a badge-tray admission rule (archeology, sync, branch). Inputs are
+      all written; nothing to wait for except S0.
+- [ ] **S4 — Compact spec** → `04_SPEC_compact.md`. Merged question set,
+      primary action, target window dimensions. Needs Q3.
+- [ ] **S5 — Reworks.**
+  - [ ] R2 — where does the Queue list land? Its `graph-structure` kill
+        collides with the panel Eric enlarged +73% (`00b` §3.5).
+  - [ ] R3 — forward-looking search verdict (dashboard search vs MCP).
+- [ ] **S3 — Sidebar spec** → `03_SPEC_sidebar.md`. After S2 decides
+      queue placement. Honors 148's Serve/Build *requirement* regardless
+      of shape; one-line refresh of R6's affordance map for the split.
 
-- [ ] **R2 — where does the Queue list land?** Its `graph-structure`
-      kill splits summary → `trace-pipeline`, detail → `file-tree`. That
-      collides with `00b`: Graph Scope is the panel Eric enlarged most
-      (+73%), because it holds an unbounded list. State where the Queue
-      list lands, at what height, and why that serves the need the
-      manual resize was compensating for. If it does not fit, the panel
-      survives.
-- [ ] **R3 — the forward-looking search verdict.** Not "was it
-      rejected" (invalid premise, retracted) but *"should the redesign
-      have dashboard search at all, or is that the MCP surface's job?"*
-      Decides whether `D1` reserves prime space for it.
+---
+
+## Quick wins — design now, merge when Q1 clears
+
+- [ ] **S1a — Grid initial width.** `DashboardGrid.tsx:34`
+      `useState(1200)` → measure before paint; `:93` `overflow-x-hidden`
+      → `overflow-x-auto`. One defect, two headline symptoms (1280 clip,
+      2560 under-use). Highest-leverage change in the phase.
+- [ ] **S1b — `devOnly: true` on the 11 ungated panels**
+      (`00_EVIDENCE` §1.3). Reversible; deletion waits on R2.
+- [ ] **S1c — Dead code.** `AppShell.tabs`; `ProjectList.beforeActions`
+      (when queue moves); persist `sidebarCollapsed` to `localStorage`;
+      fix collapsed-sidebar unmounting `ProjectList` (handoff §2.4).
 
 ---
 
 ## Then
 
-- [ ] **Run D1** — the design pass. Must return 2–3 *competing* options
-      for Standard plus one Compact design, and must beat `00b` as a
-      baseline. → [`D1_design-pass-brief.md`](D1_design-pass-brief.md)
+- [ ] **S6 — D1 design pass.** As briefed, plus: inherit S2/S3/S4 specs;
+      place `subsystem-blueprints`; resolve the three-graph-renderer
+      question with R5 (`TraceGraph`, `ArchitectureDiagramDetail`,
+      `SubsystemBlueprintsPanel`); fold the scope-vs-coverage labeling
+      fix into the rename table. Must return competing options.
+- [ ] **S9 — Build.** Header + banner stack; queue → pill + drawer;
+      sidebar per S3; `BannerStack`; delete `SyncStatusCard`; prune
+      `PanelPicker` / `ProjectTabs`; replace `react-grid-layout` with
+      fixed CSS Grid per R4 B/E; Phase 118 smoke coverage for all of it.
 
 ---
 
 ## Deferred — not blocking
 
-- [ ] **R4: discriminate B vs E** (named-area CSS Grid vs bespoke).
-      R4 calls them "the same product differing only in
-      implementation" — a build-phase choice, not an IA input.
-- [ ] **Raise/remove the `maxColWidth` cap** (`layout.ts:354`). Real but
-      **latent** — it only bites after the width fix lands, at which
-      point 2232px yields 16 columns of ~114px and 528px panels. Second
-      in line, not first.
-- [ ] **Panel deletion** (as opposed to gating) — needs R2's per-panel
-      gate-or-delete calls.
-- [ ] **Drop Tremor** — 24 imports → `primitives/` equivalents,
-      estimated 2–4h mechanical. Independent of charts.
-      → `R5_FINDINGS_dataviz-plan.md` §8.1
-- [ ] **Deduplicate the `/pipeline/status` poll** —
-      `useOpportunitiesSystem` polls it every 30s for one field, for a
-      `devOnly` panel nobody sees. → `R2_FINDINGS` §3.2
-- [ ] **Phase 118 smoke coverage** for whatever `D1` lands. A layout
-      redesign with no regression coverage will rot the way this one did.
+- [ ] **Knowledge Status idle re-poll** — *demoted 2026-09-08.* Was
+      "Q3 / fix FINDING_status-no-idle-recovery". Premise retracted; the
+      no-idle-re-poll mechanism is optional robustness. The stray
+      `"No project loaded"` fallback (`IndexStatusCard.tsx:145`) should
+      still never render for a loaded project — fold into S6's labeling.
+- [ ] R4 — discriminate B vs E (build-phase choice).
+- [ ] `maxColWidth` cap (`layout.ts:354`) — latent until S1a lands.
+- [ ] Panel deletion (vs gating) — needs R2's per-panel calls.
+- [ ] Drop Tremor (24 imports → `primitives/`, ~2–4h; R5 §8.1).
+- [ ] Dedupe the `/pipeline/status` 30s poll for a `devOnly` panel
+      (R2 §3.2).
+- [ ] Phase 151 F6 — `pipeline_profile` in the scope editor (~50 LOC,
+      additive; lands whenever S3/S6 touch the scope components).
 
 ---
 
 ## Research still open
 
-### Gaps the phase never closed
+Carried from `00_EVIDENCE` §8; none measured. Do not assume covered.
 
-Carried from [`00_EVIDENCE_baseline.md`](00_EVIDENCE_baseline.md) §8.
-None of these were measured; do not assume they are covered.
-
-- [ ] **Accessibility — nothing was audited at all.** No keyboard
-      navigation, focus order, screen-reader or contrast check. R4 notes
-      the drag handle has an `aria-label` but no keyboard sensor. This
-      is the largest untouched area in the phase.
-- [ ] **Tauri desktop shell.** Everything was measured in a browser.
-      **This now matters more than when it was filed** — Compact is
-      defined as a small *desktop-app window*, and the shell it runs in
-      was never observed.
-- [ ] **Any viewport below 1280px.**
-- [ ] **Light mode.** All observation was dark mode.
-- [ ] **Cold start / first run.** The measured session had existing
-      state. Empty-state behaviour is inferred, not observed.
-- [ ] **A second project.** All live measurement used one large project
-      (2,191 files). Small-project behaviour unverified.
-- [ ] **Render profiling.** R2 quantified the request rate
-      (~44 req/min idle) but nothing profiled render cost.
-- [ ] **Confirm the 2560px measurement on a physical wide display.** The
-      viewport was browser-emulated and scaled; the arithmetic is
-      unambiguous but the number should be confirmed before it is quoted
-      as final.
-
-### New questions the findings raised
-
-- [ ] **Design the on-demand incident surface.** R6's slide-over drawer,
-      R3's verdict that daemon logs are an incident tool, and R2's
-      `keep` on `log-console` independently converged on the same
-      missing primitive. Nobody has designed it. `D1` should treat it as
-      one element, not three.
-- [ ] **A visualization for "is my agent getting good context?"** R3
-      made this a first-class Compact question; R5's ranked
-      visualization list does not include it. Likely the
-      highest-value new chart in the set.
-- [ ] **Compact's target window dimensions.** R3 and R6 both asked;
-      unanswered. `D1` must state and justify a size.
-- [ ] **The VS Code panel probe.** Flagged interesting, not decided.
-      `D1` answers "should we?" in a page — it does not design it.
+- [ ] **Accessibility — nothing audited.** Largest untouched area; the
+      chrome/sidebar rebuild (S9) is the moment to fix keyboard, focus,
+      contrast.
+- [ ] **Tauri shell — never observed.** Now load-bearing: Compact is a
+      small desktop-app window.
+- [ ] Sub-1280 viewports · light mode · cold start · a second project ·
+      render profiling.
+- [ ] Confirm the 2560px number on a physical display (was emulated).
+- [ ] **New (from findings):** design the on-demand incident surface
+      (R2/R3/R6 converged — now part of S2's drawer); a visualization for
+      "is my agent getting good context?" (R3 question, no R5 chart);
+      Compact's window dimensions (S4); the VS Code panel probe (D1).
+- [ ] **New (from reorientation):** the three-graph-renderer question;
+      whether 148's resource toggles belong in `SidebarAIGateway` or the
+      header spine (S2/S3); Storybook's role (Q4).

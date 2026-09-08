@@ -69,7 +69,7 @@ The short version:
 | Dev gate incomplete | Only **8 of 19** non-default panels carry `devOnly`; 11 are in the ordinary user's picker |
 | ~~Panels that render nothing~~ | **RETRACTED** — regex artifact; all 29 are wired. R2 caught it. See §1.1 |
 | Truncation | Queue rows show **184px of a 727px** string — 25% |
-| Contradictory panels | "99.5% traced · 0 stale" adjacent to "No project loaded · 0 Total" |
+| ~~Contradictory panels~~ | **RETRACTED 2026-09-08** — two tools, two denominators by design (manual scope vs pipeline coverage). Real finding is *labeling*; folds into D1's naming work. See §3.2 |
 | Unused charting dep | `@tremor/react` imported 24× for **zero** chart components |
 | Unrendered backend data | `/pipeline/history`, `/pipeline/runs/{id}`, `/observations/stats` have **0** frontend consumers |
 
@@ -150,6 +150,8 @@ Decisions made so far, and by whom. Append; do not rewrite.
 | 2026-09-04 | **Free-form drag-and-drop arrangement is removed.** | Eric's call. Corroborated by [`00b_EVIDENCE_hand-tuned-layout.md`](00b_EVIDENCE_hand-tuned-layout.md) §3.4: the most motivated possible user hand-tuned the layout and the engine's defects (59% fill, the 288px hole, the 392px cap) survived unchanged. Arrangement was tested in the field and did not deliver. |
 | 2026-09-04 | **Per-user layout persistence is removed.** | Eric's call — it existed to make the shipped default usable, which is a defect the redesign fixes at the source. Deletes `useLayoutPersistence`'s localStorage/`module_layout` reconciliation and the `x`/`y`/`w`/`h` fields. The one artifact worth keeping was rescued to `assets/eric-saved-layout-2026-08-01.json`. |
 | 2026-09-04 | **The 19 non-default panels are unfinished work, not a product signal.** | Eric: *"things I didn't ask for, half built ideas and partial plans eventually rolled into other plans, none are prepared for users and are behind the dev build."* Inverts R2's posture to assume-delete. Also surfaced a defect: only 8 of the 19 are actually dev-gated — see [`00_EVIDENCE_baseline.md`](00_EVIDENCE_baseline.md) §1.3. |
+| 2026-09-08 | **Registry rule while Phase 150 is open (S7): new panels land `devOnly: true` until D1 places them.** | Prevents the registry growing during the consolidation. Applies immediately to archeology's `subsystem-blueprints` (Sonnet packet S3). Proposed; confirm with S0. |
+| 2026-09-08 | **Knowledge Status vs Graph Scope is not a contradiction.** | Eric's correction. Code/Docs count the manually-included scope; Graph and Graph Scope count the pipeline. 0 with nothing selected is correct. Reframed as a labeling problem for D1. Retracts `00_EVIDENCE` §3.2's framing and the premise of `FINDING_status-no-idle-recovery.md`. |
 | 2026-09-04 | **Compact = a small window shape for the desktop app**, carrying a reduced information set. | Eric's framing. It is a real app shape, not a browser breakpoint. The VS Code panel is an *interesting adjacent surface* — probe it in `D1`, do not commit to it. |
 
 ### Resolved 2026-09-04
@@ -231,6 +233,15 @@ installed 3.18.7, npm latest 3.18.7, last published 2025-01-13.
 
 **Outstanding reworks before `D1`:** R2's `graph-structure` / Queue-list
 answer, R3's T7 rewrite, R4's B-vs-E discrimination.
+
+### Reorientation — 2026-09-08
+
+Four days after research closed, three other phases now touch the same
+surface. See [`01_REORIENTATION_2026-09-08.md`](01_REORIENTATION_2026-09-08.md)
+for the collision map, the re-scoped work, and the questions put to Eric.
+Short version: **the contested real estate is the chrome layer and the
+sidebar, not the panel grid** — and the design of those has to precede
+D1, not follow it.
 
 ### Still open for Eric
 

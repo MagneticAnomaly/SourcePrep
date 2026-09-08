@@ -109,7 +109,7 @@ For each of the 2–3 options:
 | Name & one-line thesis | "Fixed three-route IA" / "Opinionated default with an escape hatch" / etc. |
 | Wireframes | At minimum 1600px and 1280px. Low fidelity is fine; structure is the point, not styling. |
 | Surface map | Every surviving panel → which surface/route/position it lands on. No panel unaccounted for. |
-| What it fixes | Map each evidence-pack defect to how this option resolves it — 59% fill, 392px cap, 200px clip, truncation, contradictions, naming. |
+| What it fixes | Map each evidence-pack defect to how this option resolves it — 59% fill, 392px cap, 200px clip, truncation, scope-vs-coverage labeling (evidence §3.2, revised), naming. |
 | What it costs | Engineering effort, migration risk, what users lose. |
 | What it forecloses | The option you can no longer take later. |
 | Open risk | The thing most likely to be wrong. |

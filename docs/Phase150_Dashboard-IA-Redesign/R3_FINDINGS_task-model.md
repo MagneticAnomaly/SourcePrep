@@ -517,3 +517,14 @@ Your placement of T7 in Explore may well survive — your evidence for it
 came from marketing and the dogfood record, not from panel visibility —
 but the *justification* has to be rewritten, and the forward-looking
 question answered.
+
+
+**Addendum 2026-09-08 — T2's "contradicts" rests on a retracted
+premise.** Your T2 row and §2.2 minimum-set line ("freshness is
+contradictory") cite evidence §3.2, which has been retracted: the two
+panels report different denominators by design (manual scope vs
+pipeline coverage). T2's *task* stands — "is my index fresh?" is still
+answered by cross-panel synthesis with ambiguous labels — but the word
+"contradictory" should become "ambiguously labelled". The requirement
+you derived (a single, clearly-denominated freshness indicator) is
+unchanged and, if anything, sharpened.

@@ -250,18 +250,49 @@ docs/Phase145_Pipeline-UI-Reliability/PROPOSAL_r…   ← renders identically
 Meanwhile the low-information `Created: 12d ago` column gets a
 guaranteed ≈90px of the 392px row.
 
-### 3.2 Panels contradicting each other on screen
+### 3.2 ~~Panels contradicting each other on screen~~ — RETRACTED 2026-09-08; reframed as a labeling problem
 
-Captured simultaneously, adjacent in the same viewport:
+**Retraction.** This section originally called the two panels below
+"contradictory". Eric corrected it: they are **two different tools with
+two different denominators, by design.** Confirmed against
+`IndexStatusCard.tsx:224-246`:
+
+- **Code / Docs** read `stats.build.chunks_code` / `chunks_docs` — the
+  **manually-included scope** (the Knowledge Scope file-tree selection,
+  with weights). A 2026-05 comment there says exactly this: after the
+  user empties their scope, Code must read 0, and the code deliberately
+  stopped falling back to the pipeline's count.
+- **Graph** reads `traceStatus.counts.nodes` — the **pipeline's** trace
+  graph (31.9k).
+- **Graph Scope** reads `/trace/coverage` — the **pipeline's** file
+  coverage (99.5%).
+
+So `0 Code · 0 Docs` with nothing manually included is **correct**, and
+`99.5% traced` beside it is also correct. Not a contradiction, not a
+bug.
+
+What was captured, for the record:
 
 | Graph Scope | Knowledge Status |
 |---|---|
-| `2190/2201 files traced` · **99.5%** | **No project loaded** |
-| `2190 traced & embedded` · `0 stale` | `Stats stale` |
-| | `0 Code · 0 Docs · 31.9k Graph · 0 Total` |
+| `2190/2201 files traced` · **99.5%** | `No project loaded` · `Stats stale` |
+| `2190 traced & embedded` · `0 stale` | `0 Code · 0 Docs · 31.9k Graph · 0 Total` |
 
-`Knowledge Status` is also internally inconsistent: it reports
-`31.9k Graph` and `0 Total` in the same row group.
+**What the real finding is.** The reviewer — reading the two panels
+cold — could not tell that one reports the manual scope and the other
+reports pipeline coverage. Nothing in either title or label states the
+denominator, and `No project loaded` is an `index_dir` fallback string
+(`IndexStatusCard.tsx:145`), not a state. **That is a labeling defect,
+and it lands in the naming work D1 already owns** (four `Knowledge *`
+panels; "Knowledge Status" vs "Knowledge Scope" vs "Graph Scope"). The
+fix is names and captions that state the denominator — not a data or
+polling change.
+
+Downstream: `FINDING_status-no-idle-recovery.md` root-caused a *no idle
+re-poll* mechanism on the premise that the display was wrong. The
+mechanism may still be a robustness gap, but the premise is retracted
+and the item is demoted from "defect" to "optional". The 2026-09-08
+sidebar handoff's Q3 inherits the same premise.
 
 ### 3.3 Competing units in one panel
 
