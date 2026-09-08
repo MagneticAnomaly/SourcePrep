@@ -10,6 +10,7 @@ import type {
   ConceptsStatus,
   AuditPipelineStatus,
   AntibodiesStatus,
+  ArcheologyStatus,
 } from '@prep/ui'
 
 // ── State ─────────────────────────────────────────────────────
@@ -73,6 +74,9 @@ export interface EnrichmentState {
   conceptsStatus?: ConceptsStatus
   auditPipelineStatus?: AuditPipelineStatus
   antibodiesStatus?: AntibodiesStatus
+  // Archeology snapshot status (Plan 2026-09-08) — top-level `archeology`
+  // block from /pipeline/status, NOT a stage (addendum A3/C2).
+  archeologyStatus?: ArcheologyStatus
 }
 
 export const initialEnrichmentState: EnrichmentState = {
@@ -149,6 +153,9 @@ export type EnrichmentAction =
   | { type: 'FINALIZE_RUNNING'; running: boolean; currentStage?: string }
   // Finalize stage statuses (Phase 96)
   | { type: 'FINALIZE_STATUSES'; rules?: RulesStatus; concepts?: ConceptsStatus; audit?: AuditPipelineStatus; antibodies?: AntibodiesStatus }
+  // Archeology snapshot status (Plan 2026-09-08 D6) — hydrated from the
+  // top-level `archeology` block of /pipeline/status polling.
+  | { type: 'ARCHEOLOGY_STATUS'; payload: ArcheologyStatus }
   // Merge slot_progress (with baseline) from pipeline status polling
   | { type: 'AUGMENTATION_PROGRESS'; payload: { progress_current: number; progress_total: number; progress_baseline: number } }
   | { type: 'EPISTEMIC_PROGRESS'; payload: { progress_current: number; progress_total: number; progress_baseline: number } }
@@ -296,6 +303,9 @@ export function enrichmentReducer(state: EnrichmentState, action: EnrichmentActi
         auditPipelineStatus: action.audit ?? state.auditPipelineStatus,
         antibodiesStatus: action.antibodies ?? state.antibodiesStatus,
       }
+
+    case 'ARCHEOLOGY_STATUS':
+      return { ...state, archeologyStatus: action.payload }
 
     case 'DESTROYED':
       return { ...initialEnrichmentState }

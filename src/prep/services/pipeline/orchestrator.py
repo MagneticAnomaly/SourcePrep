@@ -1716,6 +1716,20 @@ class PipelineOrchestrator:
         """Cancel the Finalize group."""
         return self._cancel_group(project_id, "finalize")
 
+    def cancel_archeology(self, project_id: str) -> bool:
+        """Cancel a running archeology build (Plan 2026-09-08, addendum D2).
+
+        Archeology is a separate build path, not one of the 15-stage pipeline
+        groups, so it does not go through ``_cancel_group``.  Instead it
+        cancels the ``ARCHEOLOGY`` build slot directly via the build
+        orchestrator.  The archeology workers check the cancel token between
+        requests (addendum A6) and flush partial results to
+        ``trace_subsystem_blueprints.jsonl`` before stopping.
+        """
+        from prep.services.build_orchestrator import BuildType
+
+        return self._orchestrator.cancel(project_id, BuildType.ARCHEOLOGY)
+
     def pause_fast_sync(self, project_id: str) -> bool:
         """Pause the Fast Sync group.  The current stage flushes partial
         results and stops.  Resume with ``resume_paused()``."""

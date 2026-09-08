@@ -421,6 +421,20 @@ PROJECT_META_ALLOWLIST: OutputSpec = OutputSpec.of(
     dirs=("logs", "backups"),
 )
 
+# Archeology snapshot outputs (Plan 2026-09-08, addendum B3).
+# These are produced by the separate ArcheologyBuild path, not by any of the
+# 15 pipeline stages. They survive both enrichment and finalize reset scopes
+# so a manual rebuild does not delete a completed archeology snapshot. Only
+# the explicit "discard archeology snapshot" action removes them.
+ARCHEOLOGY_OUTPUTS: OutputSpec = OutputSpec.of(
+    files=(
+        "trace_subsystem_blueprints.jsonl",
+        "trace_protocols.jsonl",
+        "reflexion_audit.json",
+        "trace_archeology_manifest.json",
+    ),
+)
+
 
 # scope → which stage groups should SURVIVE the reset.
 _KEEP_GROUPS_BY_SCOPE: Dict[str, tuple[StageId, ...]] = {
@@ -446,6 +460,9 @@ def build_keep_set(scope: str) -> set[str]:
     keep: set[str] = set()
     keep |= PROJECT_META_ALLOWLIST.files
     keep |= PROJECT_META_ALLOWLIST.dirs
+    # Archeology snapshot survives both reset scopes (addendum B3).
+    keep |= ARCHEOLOGY_OUTPUTS.files
+    keep |= ARCHEOLOGY_OUTPUTS.dirs
     for stage_id in _KEEP_GROUPS_BY_SCOPE[scope]:
         spec = STAGE_OUTPUTS[stage_id]
         keep |= spec.files

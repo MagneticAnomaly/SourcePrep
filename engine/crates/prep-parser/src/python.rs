@@ -380,7 +380,11 @@ fn truncate_docstring(s: &str, max_len: usize) -> String {
     if s.len() <= max_len {
         s.to_string()
     } else {
-        format!("{}...", &s[..max_len.saturating_sub(3)])
+        let mut end = max_len.saturating_sub(3);
+        while end > 0 && !s.is_char_boundary(end) {
+            end -= 1;
+        }
+        format!("{}...", &s[..end])
     }
 }
 
@@ -608,6 +612,51 @@ mod tests {
         let file = dir.path().join("test.py");
         fs::write(&file, code).unwrap();
         analyze("test.py", code, dir.path()).unwrap()
+    }
+
+    #[test]
+    fn test_truncate_docstring_multibyte_boundary() {
+        // Regression: production panic "byte index 497 is not a char boundary;
+        // it is inside '—' (bytes 496..499)". 496 ASCII bytes + em-dash at
+        // 496..499 + padding, truncated at max_len=500 → naive &s[..497] splits
+        // the em-dash and panics. The fix must back off to the char boundary.
+        let mut s = "a".repeat(496);
+        s.push('—'); // 3-byte char at bytes 496..499
+        s.push_str(&"b".repeat(200));
+        let truncated = truncate_docstring(&s, 500);
+        assert!(truncated.ends_with("..."));
+        // Em-dash must be fully included or fully excluded — never split.
+        let body = &truncated[..truncated.len() - 3];
+        assert!(body.len() <= 497);
+        assert!(!body.is_empty());
+    }
+
+    #[test]
+    fn test_docstring_with_multibyte_char_at_truncate_boundary() {
+        // Same regression through the analyzer: a docstring over 500 bytes
+        // whose em-dash straddles the truncation point must not panic.
+        let doc_body = format!("{}—{}", "x".repeat(496), "y".repeat(50));
+        let code = format!("def f():\n    \"\"\"{doc_body}\"\"\"\n    pass\n");
+        let result = parse_python(&code);
+        assert_eq!(result.nodes.len(), 1);
+        let doc = result.nodes[0]
+            .metadata
+            .docstring
+            .as_deref()
+            .expect("docstring should be present");
+        assert!(doc.ends_with("..."));
+        assert!(doc.len() <= 500);
+    }
+
+    #[test]
+    fn test_truncate_docstring_multibyte_unicode_heavy() {
+        // All-multi-byte content: every truncation attempt must stay on a
+        // character boundary regardless of max_len.
+        let s: String = std::iter::repeat('界').take(300).collect();
+        for max_len in (4..=s.len()).step_by(37) {
+            let out = truncate_docstring(&s, max_len);
+            assert!(out.len() <= max_len);
+        }
     }
 
     #[test]

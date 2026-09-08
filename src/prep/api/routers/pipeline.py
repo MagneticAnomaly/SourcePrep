@@ -951,6 +951,96 @@ async def pipeline_status(project_id: str) -> dict[str, Any]:
                     "rebuild_scope": None,
                 }
 
+        # ── Archeology snapshot status (Plan 2026-09-08, addendum D6) ──
+        # File-derived, no in-memory state. Reads the four archeology output
+        # files directly so a daemon restart loses nothing.
+        archeology_status: dict[str, Any] = {
+            "enabled": False,
+            "snapshot_complete": False,
+            "cluster_count": 0,
+            "clusters": [],
+            "protocol_count": 0,
+            "reflexion": None,
+            "manifest": None,
+            "stale": False,
+        }
+        arch_manifest_path = idx_dir / "trace_archeology_manifest.json"
+        arch_blueprints_path = idx_dir / "trace_subsystem_blueprints.jsonl"
+        arch_protocols_path = idx_dir / "trace_protocols.jsonl"
+        arch_reflexion_path = idx_dir / "reflexion_audit.json"
+
+        if arch_manifest_path.exists():
+            try:
+                arch_manifest = _json.loads(arch_manifest_path.read_text(encoding="utf-8"))
+                archeology_status["enabled"] = True
+                archeology_status["manifest"] = arch_manifest
+                archeology_status["snapshot_complete"] = bool(
+                    arch_manifest.get("finished")
+                )
+                # Staleness (addendum C3): the archeology manifest records
+                # ``trace_files_hash`` — a stable hash of the trace
+                # manifest's ``file_hashes`` dict it was built from.
+                # Recompute the same hash from the current trace manifest;
+                # any changed/added/removed file makes the snapshot stale.
+                arch_trace_hash = arch_manifest.get("trace_files_hash")
+                if arch_trace_hash:
+                    from prep.core.archeology.clustering import compute_trace_files_hash
+
+                    current_hash = compute_trace_files_hash(idx_dir)
+                    if current_hash is not None and current_hash != arch_trace_hash:
+                        archeology_status["stale"] = True
+            except Exception:
+                pass
+
+        # Per-cluster state from the blueprint jsonl
+        if arch_blueprints_path.exists():
+            try:
+                clusters: list[dict[str, Any]] = []
+                with open(arch_blueprints_path, encoding="utf-8") as f:
+                    for line in f:
+                        if not line.strip():
+                            continue
+                        entry = _json.loads(line)
+                        cluster_id = entry.get("cluster_id", "")
+                        clusters.append({
+                            "cluster_id": cluster_id,
+                            "name": entry.get("name") or entry.get("cluster_name", ""),
+                            "state": entry.get("state", "complete"),
+                            "tokens_in": entry.get("tokens_in", 0),
+                            "tokens_out": entry.get("tokens_out", 0),
+                            "transitions_found": len(entry.get("state_machine", [])),
+                            "workarounds_found": len(entry.get("workarounds", [])),
+                        })
+                archeology_status["cluster_count"] = len(clusters)
+                archeology_status["clusters"] = clusters
+            except Exception:
+                pass
+
+        # Protocol count
+        if arch_protocols_path.exists():
+            try:
+                proto_count = 0
+                with open(arch_protocols_path, encoding="utf-8") as f:
+                    for line in f:
+                        if line.strip():
+                            proto_count += 1
+                archeology_status["protocol_count"] = proto_count
+            except Exception:
+                pass
+
+        # Reflexion convergence figure
+        if arch_reflexion_path.exists():
+            try:
+                reflexion = _json.loads(arch_reflexion_path.read_text(encoding="utf-8"))
+                archeology_status["reflexion"] = {
+                    "convergences": reflexion.get("convergences", 0),
+                    "divergences": reflexion.get("divergences", 0),
+                    "absences": reflexion.get("absences", 0),
+                    "convergence_rate": reflexion.get("convergence_rate", 0.0),
+                }
+            except Exception:
+                pass
+
         return ok({
             "fast_sync": pipeline_state.get("fast_sync"),
             "deep_enrichment": pipeline_state.get("deep_enrichment"),
@@ -961,6 +1051,7 @@ async def pipeline_status(project_id: str) -> dict[str, Any]:
             "scheduler": scheduler_data,
             "agent": agent_data,
             "barrier": barrier_payload,
+            "archeology": archeology_status,
         })
 
     # F-57: stale-while-refresh cache with per-project dedup.
@@ -1082,6 +1173,8 @@ def pipeline_cancel(project_id: str, req: CancelRequest) -> dict[str, Any]:
         cancelled = pipeline_orchestrator.cancel_deep_enrichment(project_id)
     elif req.group == "finalize":
         cancelled = pipeline_orchestrator.cancel_finalize(project_id)
+    elif req.group == "archeology":
+        cancelled = pipeline_orchestrator.cancel_archeology(project_id)
     elif req.group in _solo_finalize_values:
         # Solo run — delegate to the internal group cancel using the raw stage name.
         cancelled = pipeline_orchestrator._cancel_group(project_id, req.group)

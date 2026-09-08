@@ -1073,3 +1073,35 @@ something this branch does for it.
 pre-embed secret detection, the plaintext API key in the 0644 settings DB, and
 the decision on Task 4 (unredacted staging). The gate governs which model may
 be called, not what is sent to it.
+### 2c. Status: pre-embed secret detection is built (branch `feat/pre-embed-secret-scan`)
+
+The Phase 151 RESULTS §4 gate listed "SourcePrep adds pre-embed detection" as a
+follow-up, and made it the condition for indexing a real host tree. It is now
+implemented, with tests, on branch `feat/pre-embed-secret-scan` (worktree
+`.claude/worktrees/pre-embed-secrets`, off main, unmerged, independent of the
+locality branch). See `docs/PRE_EMBED_SECRET_SCAN.md`.
+
+Content is scanned before it is embedded or stored, in all three paths that
+produce a document: the truncated large-file summary, the file synopsis meta
+chunk, and the main chunk loop. The synopsis is included because it is derived
+from file content and can carry a secret out of a chunk that was itself
+dropped. `admin_policy.data.index_secret_scan` selects `off` (default),
+`redact` or `skip`; an unrecognized value is treated as `skip` and logged.
+A build that matched records one `secret_detected` audit event naming the files
+and the chunks dropped.
+
+Verified: the 42 test files touching the index, team config or the sanitizer
+produce the same 8 failures on this branch as on main. The default-off path is
+pinned by a test that asserts the secret **is** stored, so the exposure cannot
+be closed by accident and reopened unnoticed.
+
+**Remaining from the §2 and RESULTS §4 gate rows:**
+
+| Item | State |
+|---|---|
+| Host-scope local-only model rule | Built (§2b) |
+| Pre-embed secret detection | Built (this section) |
+| `never_send_globs` extended with an OS-index profile | Open |
+| Response-side redaction for host-scope projects | Open — the two branches reduce its urgency but do not replace it, since neither covers content already in an index built before they land |
+| Plaintext API key in the 0644 settings DB | Open — rotation is the founder's to do |
+| Task 4 (unredacted staging) | Open — a founder decision, and incompatible with the gate as written unless both branches land first |
