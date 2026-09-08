@@ -135,6 +135,34 @@ async def test_a_failing_build_leaves_the_previous_entry_intact() -> None:
     assert later == {"build": "recovered"}
 
 
+async def test_a_failing_build_with_nothing_cached_surfaces_the_error() -> None:
+    """A failure with no fallback must reach the caller, not become a success.
+
+    Serving stale data through a transient failure is deliberate, but only
+    when there IS stale data. With an empty cache the endpoint used to fall
+    through to its "still building" stub, which turned a real error -- a
+    request for a project that does not exist -- into a 200 that also claimed
+    a run was in progress.
+    """
+    async def boom():
+        raise RuntimeError("no such project")
+
+    with pytest.raises(RuntimeError, match="no such project"):
+        await _cached_status("never-cached", boom, timeout=1.0, ttl=60.0)
+
+
+async def test_a_failing_build_does_not_poison_the_next_attempt() -> None:
+    async def boom():
+        raise RuntimeError("transient")
+
+    with pytest.raises(RuntimeError):
+        await _cached_status("recovers", boom, timeout=1.0, ttl=60.0)
+
+    assert await _cached_status(
+        "recovers", lambda: _immediate({"build": "ok"}), timeout=1.0, ttl=60.0
+    ) == {"build": "ok"}
+
+
 async def test_projects_do_not_share_a_cache_slot() -> None:
     await _cached_status("a", lambda: _immediate({"p": "a"}), timeout=1.0, ttl=60.0)
     await _cached_status("b", lambda: _immediate({"p": "b"}), timeout=1.0, ttl=60.0)

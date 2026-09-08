@@ -87,13 +87,25 @@ _status_tasks: dict[str, asyncio.Future] = {}
 _STATUS_STALE_TTL = 30.0  # serve stale cache for up to 30s if a refresh is in-flight
 
 
+def _consume_task_exception(task: asyncio.Future) -> None:
+    """Retrieve an orphaned task's exception so asyncio does not warn.
+
+    A build may outlive the poll that started it, so nobody may be awaiting
+    it when it fails.  Reading the exception here marks it retrieved without
+    hiding it from a caller that IS awaiting the task -- both can read it.
+    """
+    if not task.cancelled():
+        task.exception()
+
+
 async def _run_and_cache(project_id: str, builder: Any) -> Any:
     """Await one status build and publish it to the cache.
 
-    Never raises: the task may outlive the poll that started it (that is the
-    whole point), and an unretrieved exception on an orphaned task would
-    surface as an asyncio warning.  Failures return None and leave whatever
-    is already cached untouched.
+    Raises whatever the build raised, after releasing this project's slot.
+    The exception has to reach a waiting caller: swallowing it here is what
+    turned a 404 for an unknown project into a 200 carrying the endpoint's
+    "still building" stub.  An orphaned task's exception is retrieved by
+    ``_consume_task_exception`` instead.
     """
     try:
         result = await builder()
@@ -101,7 +113,7 @@ async def _run_and_cache(project_id: str, builder: Any) -> Any:
         logger.debug("pipeline status build failed for %s", project_id, exc_info=True)
         with _status_cache_lock:
             _status_tasks.pop(project_id, None)
-        return None
+        raise
     # Publish before releasing the slot so a poll arriving in between takes
     # the fresh entry instead of starting a duplicate build.
     with _status_cache_lock:
@@ -139,17 +151,30 @@ async def _cached_status(
         task = _status_tasks.get(project_id)
         if task is None or task.done():
             task = asyncio.ensure_future(_run_and_cache(project_id, builder))
+            task.add_done_callback(_consume_task_exception)
             _status_tasks[project_id] = task
 
     try:
         result = await asyncio.wait_for(asyncio.shield(task), timeout=timeout)
     except TimeoutError:  # asyncio.TimeoutError is an alias since 3.11
+        # Slow, not broken: serve stale if we have it, else let the caller
+        # emit its "still building" stub.  The build keeps going and will
+        # publish its result for the next poll.
         result = None
     except asyncio.CancelledError:
         raise
     except Exception:
-        logger.debug("pipeline status wait failed for %s", project_id, exc_info=True)
-        result = None
+        # The build failed.  Degrading to stale data keeps a dashboard alive
+        # through a transient disk error, but only when there IS stale data.
+        # With nothing cached the caller must see the real error rather than
+        # a fabricated success -- that is how a missing project turned into
+        # a 200 announcing a run that did not exist.
+        logger.debug("pipeline status build failed for %s", project_id, exc_info=True)
+        with _status_cache_lock:
+            stale = _status_cache.get(project_id)
+        if stale is not None:
+            return stale[1]
+        raise
 
     if result is not None:
         return result
