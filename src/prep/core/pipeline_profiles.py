@@ -84,6 +84,26 @@ PIPELINE_PROFILES: dict[str, dict[str, bool]] = {
         "audit": False,
         "antibodies": False,
     },
+    # Reverse-engineering / deep archeology mode (Plan 2026-09-08).
+    # Per addendum A4: disables deepening, antibodies, audit, rules.
+    # Per addendum B5 (REVERSAL): inferred_edges stays ON — decompiled and
+    # dynamic-dispatch code (Obj-C message sends, C++ virtuals, function
+    # pointers) has thin parser ``calls`` edges, and inferred_edges is the
+    # stage that recovers them. The Reflexion verifier needs those edges
+    # to avoid false-absence verdicts.
+    "reverse_engineer": {
+        "inferred_edges": True,
+        "catalogue": True,
+        "enrichment": True,
+        "group_reasoning": True,
+        "clustering": True,
+        "deepening": False,
+        "atlas": True,
+        "rules": False,
+        "concepts": True,
+        "audit": False,
+        "antibodies": False,
+    },
 }
 
 # Stages that gate per-file (the five that consult ProfileGate.allows). The
@@ -108,6 +128,14 @@ NEVER_GATED_STAGES: frozenset[str] = frozenset({"structural", "validation", "kno
 
 _DEFAULT_PROFILE = "code"
 _MARKDOWN_SUFFIXES = (".md", ".markdown")
+
+# Per addendum A4: when a project's ``pipeline_mode`` is ``reverse_engineer``,
+# the layer-3 default profile becomes ``reverse_engineer`` instead of
+# ``code``, so every unscoped file gets the archeology matrix without
+# creating a scope. Explicit scopes still win.
+_PROFILE_BY_PIPELINE_MODE: dict[str, str] = {
+    "reverse_engineer": "reverse_engineer",
+}
 
 
 def _stage_value(stage: "StageId | str") -> str:
@@ -155,6 +183,7 @@ class ProfileGate:
         # non-per-file stages carry one harmlessly per T-S1.3) pays nothing.
         self._scopes: list | None = None
         self._auto_profile_files: bool | None = None
+        self._pipeline_mode_default: str | None = None
 
     # ── scope / config loading ────────────────────────────────────
     def _load_scopes(self) -> list:
@@ -185,6 +214,34 @@ class ProfileGate:
                 )
         return self._auto_profile_files
 
+    def _resolve_default_profile(self) -> str:
+        """Layer-3 default, mode-aware (addendum A4).
+
+        When the project's ``pipeline_mode`` is ``reverse_engineer``, the
+        default profile becomes ``reverse_engineer`` instead of ``code``,
+        so every unscoped file gets the archeology matrix without creating
+        a scope. Explicit scopes still win (checked before this is called).
+        """
+        if self._pipeline_mode_default is None:
+            self._pipeline_mode_default = _DEFAULT_PROFILE
+            try:
+                from prep.services.project_helpers import require_project
+
+                proj = require_project(self.project_id)
+                cfg = proj.config if isinstance(proj.config, dict) else {}
+                mode = cfg.get("pipeline_mode")
+                if isinstance(mode, str):
+                    self._pipeline_mode_default = _PROFILE_BY_PIPELINE_MODE.get(
+                        mode, _DEFAULT_PROFILE
+                    )
+            except Exception:  # pragma: no cover - keep the gate non-fatal
+                logger.debug(
+                    "ProfileGate: pipeline_mode load failed for %s",
+                    self.project_id,
+                    exc_info=True,
+                )
+        return self._pipeline_mode_default
+
     # ── resolution ────────────────────────────────────────────────
     def profile_for_path(self, file_path: str) -> str:
         """Resolve the effective profile name for *file_path*.
@@ -202,7 +259,7 @@ class ProfileGate:
         if self._auto_profile_enabled() and _is_markdown(file_path):
             return "prose_docs"
 
-        return _DEFAULT_PROFILE
+        return self._resolve_default_profile()
 
     @staticmethod
     def _resolve_overlapping_scope(file_path: str, scopes: list):

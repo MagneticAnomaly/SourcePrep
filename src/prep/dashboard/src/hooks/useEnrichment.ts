@@ -141,6 +141,11 @@ function _hydratePipelineStatus(
     audit: ps.stages?.audit as any,
     antibodies: ps.stages?.antibodies as any,
   })
+  // Plan 2026-09-08: archeology snapshot block lives at the top level of
+  // the /pipeline/status response (not under `stages` — addendum A3/C2).
+  if (ps.archeology) {
+    dispatch({ type: 'ARCHEOLOGY_STATUS', payload: ps.archeology })
+  }
   const fastIsPaused = ps.fast_sync?.phase === 'paused' || ps.fast_sync?.phase === 'pausing'
     || (ps.fast_sync?.phase === 'failed' && (ps.fast_sync?.error || '').includes('Paused by user'))
   const deepIsPaused = ps.deep_enrichment?.phase === 'paused' || ps.deep_enrichment?.phase === 'pausing'

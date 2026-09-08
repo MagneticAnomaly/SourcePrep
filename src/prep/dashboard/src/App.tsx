@@ -14,6 +14,8 @@ import {
   SyncStatusCard,
   // Dashboard
   ModularDashboard,
+  // Archeology (Plan 2026-09-08)
+  ArcheologyFreezeBadge,
   // Project
   AddProjectModal,
   // Patterns
@@ -413,6 +415,9 @@ function App() {
     conceptsStatus,
     auditPipelineStatus,
     antibodiesStatus,
+    // Plan 2026-09-08: archeology snapshot status (top-level block of
+    // /pipeline/status, not a pipeline stage — addendum A3/C2).
+    archeologyStatus,
     finalizeRunning,
     finalizeCurrentStage,
     // Phase 145 I3: anchors for the rebuild freeze-green helper.
@@ -1302,6 +1307,25 @@ function App() {
               hidePanelPicker
               headerRight={
                 <div className="flex items-center gap-2">
+                  <ArcheologyFreezeBadge
+                    status={archeologyStatus}
+                    onViewBlueprints={
+                      allPanelDefs.some((p) => p.id === 'subsystem-blueprints')
+                        ? () => layoutApiRef.current?.openDetails('subsystem-blueprints')
+                        : undefined
+                    }
+                    onCopyMcpSnippet={selectedProjectId ? () => {
+                      navigator.clipboard.writeText(
+                        `# Archeology snapshot for this project is exposed via the SourcePrep MCP server.\n` +
+                        `# Query subsystem blueprints:\n` +
+                        `prep_search("<topic>", intent="trace")   # state machines & protocols\n` +
+                        `prep_search("<topic>", intent="rationale")   # workaround rationales\n` +
+                        `/prep-archeology <subsystem>   # full reverse-engineering dossier\n`,
+                      ).then(() => showToast('MCP prompt snippet copied', 'success'))
+                        .catch(() => showToast('Copy failed', 'error'))
+                    } : undefined}
+                    onRerun={undefined /* T4.1 pre-flight modal opens this — not yet built */}
+                  />
                   {selectedProjectId && pipelineEvents?.[selectedProjectId]?.branch && (
                     <div className="flex items-center gap-1.5 px-2 py-1 text-xs font-medium rounded-md bg-stone-100 dark:bg-stone-800/80 text-stone-600 dark:text-stone-300 border border-stone-200 dark:border-stone-700">
                       <GitBranch className="w-3.5 h-3.5" />

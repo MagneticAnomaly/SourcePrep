@@ -73,6 +73,7 @@ class BuildType(str, enum.Enum):
     CONCEPTS = "concepts"
     AUDIT = "audit"
     ANTIBODIES = "antibodies"
+    ARCHEOLOGY = "archeology"
 
 
 # ── Build Phases (State Machine) ─────────────────────────────────

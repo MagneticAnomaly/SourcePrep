@@ -1133,10 +1133,45 @@ export interface AgentStatus {
   gate?: AgentGateStatus;
 }
 
+/**
+ * Archeology snapshot status (Plan 2026-09-08, addendum D6/C2/C3).
+ * File-derived from trace_archeology_manifest.json + the three data files.
+ * Never folded into pipeline stage props — this is a separate build path,
+ * not one of the 15 StageIds (addendum A3).
+ */
+export interface ArcheologyClusterStatus {
+  cluster_id: string;
+  name: string;
+  state: string;
+  tokens_in: number;
+  tokens_out: number;
+  transitions_found: number;
+  workarounds_found: number;
+}
+
+export interface ArcheologyStatus {
+  enabled: boolean;
+  /** Manifest exists and records a finished run — the badge's "Frozen" state (B4). */
+  snapshot_complete: boolean;
+  cluster_count: number;
+  clusters: ArcheologyClusterStatus[];
+  protocol_count: number;
+  reflexion: {
+    convergences: number;
+    divergences: number;
+    absences: number;
+    convergence_rate: number;
+  } | null;
+  manifest: Record<string, unknown> | null;
+  /** Built against an earlier file tree (file_hashes changed since snapshot; C3). */
+  stale: boolean;
+}
+
 export interface PipelineStatus {
   fast_sync: PipelineGroupRun | null;
   deep_enrichment: PipelineGroupRun | null;
   finalize: PipelineGroupRun | null;
+  archeology?: ArcheologyStatus;
   stages: {
     structural: any;
     inferred_edges: any;
