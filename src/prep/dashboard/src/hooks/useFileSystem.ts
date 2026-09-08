@@ -1,9 +1,13 @@
-import { useState, useCallback, useEffect } from 'react'
+import { useState, useCallback, useEffect, useRef } from 'react'
 import { useApiClient, type TreeNode, type PinnedTextFile, type DashboardLayoutApi } from '@prep/ui'
 
 // ── Constants ─────────────────────────────────────────────────
 
 const PINNED_PREFIX = 'pinned:'
+
+/** Pinned files are cached per project — an unkeyed cache was the same
+ * cross-project contamination class as the bug-6.1 focus-area leak. */
+const pinnedStorageKey = (projectId: string) => `prep_pinned_files:${projectId}`
 
 // ── Helpers ───────────────────────────────────────────────────
 
@@ -88,12 +92,24 @@ export function useFileSystem(selectedProjectId: string | null, deps: UseFileSys
     } catch { /* private mode / storage disabled */ }
     return new Set()
   })
-  const [pinnedPaths, setPinnedPaths] = useState<Set<string>>(() => {
-    try {
-      const stored = localStorage.getItem('prep_pinned_files')
-      return stored ? new Set(JSON.parse(stored)) : new Set()
-    } catch { return new Set() }
-  })
+  // Mirror of includedPaths so toggle/persist logic can read the current
+  // set synchronously (outside React state updaters).
+  const includedPathsRef = useRef<Set<string>>(new Set())
+  const setIncludedPathsSync = useCallback((next: Set<string>) => {
+    includedPathsRef.current = next
+    setIncludedPaths(next)
+  }, [])
+  // Review fix (Phase 151 scrutiny): revision guard + hydration flag.
+  // - includedRevisionRef bumps on every user mutation, so a slow
+  //   hydration response cannot clobber an optimistic toggle.
+  // - hydrationFailedRef is true until hydration succeeds for the
+  //   current project; while true, a toggle must merge with fresh
+  //   server truth before its full-replace PUT — otherwise a failed
+  //   hydration (daemon briefly down) would persist a set derived from
+  //   the empty reset state and erase the project's stored focus areas.
+  const includedRevisionRef = useRef(0)
+  const hydrationFailedRef = useRef(true)
+  const [pinnedPaths, setPinnedPaths] = useState<Set<string>>(new Set())
   const [pinnedFiles, setPinnedFiles] = useState<PinnedTextFile[]>([])
 
   // ── Reset on project change ─────────────────────────────────
@@ -105,8 +121,12 @@ export function useFileSystem(selectedProjectId: string | null, deps: UseFileSys
   useEffect(() => {
     setFileTree([])
     setPathWeights({})
-    setIncludedPaths(new Set())
-  }, [selectedProjectId])
+    setIncludedPathsSync(new Set())
+    // Invalidate in-flight hydration for the previous project and force
+    // the next toggle to re-sync with server truth before persisting.
+    includedRevisionRef.current++
+    hydrationFailedRef.current = true
+  }, [selectedProjectId, setIncludedPathsSync])
 
   // ── File tree handlers ──────────────────────────────────────
 
@@ -214,14 +234,14 @@ export function useFileSystem(selectedProjectId: string | null, deps: UseFileSys
   // ── Index inclusion handlers (knowledge scope) ──────────────
 
   const handleToggleInclude = useCallback((paths: string[], action: 'add' | 'remove') => {
-    setIncludedPaths((prev) => {
-      const next = new Set(prev)
-      
+    // Any user mutation outranks an in-flight hydration response.
+    includedRevisionRef.current++
+
+    const mutate = (base: Set<string>): Set<string> => {
+      const next = new Set(base)
       for (const path of paths) {
         if (action === 'add') {
-          // Add the path
           next.add(path)
-          
           // Remove any existing descendants (cleanup - parent covers them)
           const prefix = path + '/'
           for (const existing of next) {
@@ -230,13 +250,7 @@ export function useFileSystem(selectedProjectId: string | null, deps: UseFileSys
             }
           }
         } else {
-          // Action is remove
-          
           // 1. Check for Ancestor (to explode if needed)
-          // We always check this because even if the path itself is explicit,
-          // it might be shadowed by an ancestor (though cleanup usually prevents this,
-          // it's safer to check).
-          // Primarily this handles the case where we are removing a child of a selected parent.
           let ancestorFound: string | null = null
           const parts = path.split('/')
           for (let i = parts.length - 1; i >= 1; i--) {
@@ -246,19 +260,14 @@ export function useFileSystem(selectedProjectId: string | null, deps: UseFileSys
               break
             }
           }
-          
           if (ancestorFound) {
             next.delete(ancestorFound)
             const pathsToKeep = getExplodedPaths(fileTree, ancestorFound, path)
             pathsToKeep.forEach(p => next.add(p))
           }
-          
           // 2. Remove the path itself (always try)
           next.delete(path)
-          
           // 3. Remove any descendants (always try)
-          // This ensures that if we uncheck a folder that had explicit children
-          // (partially selected), those children are removed.
           const prefix = path + '/'
           for (const existing of next) {
             if (existing.startsWith(prefix)) {
@@ -267,16 +276,38 @@ export function useFileSystem(selectedProjectId: string | null, deps: UseFileSys
           }
         }
       }
-      
-      // Persist full canonical set to server (fire-and-forget) — the
-      // server is the only source of truth; no localStorage cache
-      // (Phase 151, Halbert bug 6.1).
-      if (selectedProjectId) {
+      return next
+    }
+
+    const applyAndPersist = (base: Set<string>, persist: boolean) => {
+      const next = mutate(base)
+      setIncludedPathsSync(next)
+      if (persist && selectedProjectId) {
+        // Full canonical set replace — the server is the only source of
+        // truth; no localStorage cache (Phase 151, Halbert bug 6.1).
         api.updateIncludedPaths(selectedProjectId, [...next]).catch(() => {})
       }
+    }
 
-      return next
-    })
+    if (hydrationFailedRef.current && selectedProjectId) {
+      // Hydration never succeeded for this project (daemon was down at
+      // switch, or a toggle won the race). The base set may be empty or
+      // partial — merging fresh server truth before the full-replace
+      // PUT is what keeps a failed hydration from erasing the
+      // project's stored focus areas.
+      api.getIncludedPaths(selectedProjectId).then((data) => {
+        hydrationFailedRef.current = false
+        const merged = new Set<string>([...(data.included_paths ?? []), ...includedPathsRef.current])
+        applyAndPersist(merged, true)
+      }).catch(() => {
+        // Server unreachable: update the UI only. Persisting a set
+        // derived from possibly-unhydrated state would erase focus
+        // areas we never saw; the PUT would fail anyway.
+        applyAndPersist(includedPathsRef.current, false)
+      })
+    } else {
+      applyAndPersist(includedPathsRef.current, true)
+    }
 
     // Phase 24: Notify scope orchestrator about knowledge scope changes
     if (selectedProjectId && paths.length > 0) {
@@ -286,14 +317,16 @@ export function useFileSystem(selectedProjectId: string | null, deps: UseFileSys
         api.removeScopeFiles(selectedProjectId, paths).catch(() => {})
       }
     }
-  }, [api, selectedProjectId, fileTree])
+  }, [api, selectedProjectId, fileTree, setIncludedPathsSync])
 
   const clearIncludedPaths = useCallback(() => {
-    setIncludedPaths(new Set())
+    includedRevisionRef.current++
+    setIncludedPathsSync(new Set())
+    // Explicit user intent — persist even if hydration failed.
     if (selectedProjectId) {
       api.updateIncludedPaths(selectedProjectId, []).catch(() => {})
     }
-  }, [api, selectedProjectId])
+  }, [api, selectedProjectId, setIncludedPathsSync])
 
   // ── Pinned file handlers ────────────────────────────────────
 
@@ -301,13 +334,17 @@ export function useFileSystem(selectedProjectId: string | null, deps: UseFileSys
     setPinnedPaths((prev) => {
       const next = new Set(prev)
       next.add(path)
-      localStorage.setItem('prep_pinned_files', JSON.stringify([...next]))
+      // Per-project cache (review fix): the legacy unkeyed
+      // 'prep_pinned_files' leaked pins across projects.
+      if (selectedProjectId) {
+        localStorage.setItem(pinnedStorageKey(selectedProjectId), JSON.stringify([...next]))
+      }
       return next
     })
     // Add as a dashboard panel
     const panelId = `${PINNED_PREFIX}${path}`
     deps.layoutApiRef.current?.addPanel(panelId, { height: 8, w: 6 })
-  }, [deps.layoutApiRef])
+  }, [deps.layoutApiRef, selectedProjectId])
 
   const handleUnpinFile = useCallback((pathOrPanelId: string) => {
     const path = pathOrPanelId.startsWith(PINNED_PREFIX)
@@ -317,12 +354,14 @@ export function useFileSystem(selectedProjectId: string | null, deps: UseFileSys
     setPinnedPaths((prev) => {
       const next = new Set(prev)
       next.delete(path)
-      localStorage.setItem('prep_pinned_files', JSON.stringify([...next]))
+      if (selectedProjectId) {
+        localStorage.setItem(pinnedStorageKey(selectedProjectId), JSON.stringify([...next]))
+      }
       return next
     })
     setPinnedFiles((prev) => prev.filter((f) => f.id !== path))
     deps.layoutApiRef.current?.removePanel(panelId)
-  }, [deps.layoutApiRef])
+  }, [deps.layoutApiRef, selectedProjectId])
 
   const handleLoadFileContent = useCallback(async (path: string): Promise<string> => {
     if (!selectedProjectId) throw new Error('No project selected')
@@ -332,6 +371,19 @@ export function useFileSystem(selectedProjectId: string | null, deps: UseFileSys
 
   // ── Hydration: fetch tree + path weights + included paths on project change ──
 
+  // Pinned files load per project (review fix: no cross-project pins).
+  useEffect(() => {
+    setPinnedPaths(() => {
+      try {
+        const key = selectedProjectId ? pinnedStorageKey(selectedProjectId) : null
+        const stored = key ? localStorage.getItem(key) : null
+        return stored ? new Set(JSON.parse(stored)) : new Set()
+      } catch { return new Set() }
+    })
+    // Purge the legacy unkeyed cache once per session.
+    try { localStorage.removeItem('prep_pinned_files') } catch { /* storage disabled */ }
+  }, [selectedProjectId])
+
   useEffect(() => {
     if (!selectedProjectId) return
     const signal = deps.signal
@@ -340,14 +392,27 @@ export function useFileSystem(selectedProjectId: string | null, deps: UseFileSys
       if (signal?.aborted) return
       setPathWeights(data.path_weights ?? {})
     }).catch(() => { if (!signal?.aborted) setPathWeights({}) })
+    const revisionAtRequest = includedRevisionRef.current
     api.getIncludedPaths(selectedProjectId).then((data) => {
       if (signal?.aborted) return
       // Sync server truth unconditionally — including the empty set.
       // Keeping state when the server returns 0 paths is how one
       // project's focus areas leaked into the next project's config
       // (Phase 151, Halbert bug 6.1).
-      setIncludedPaths(new Set(data.included_paths ?? []))
-    }).catch(() => { /* keep current state; it was reset on project switch */ })
+      //
+      // Revision guard: if the user toggled while this response was in
+      // flight, the toggle's optimistic set is authoritative — a stale
+      // pre-toggle snapshot must not revert it (and then get persisted
+      // by the next toggle).
+      if (includedRevisionRef.current !== revisionAtRequest) return
+      hydrationFailedRef.current = false
+      setIncludedPathsSync(new Set(data.included_paths ?? []))
+    }).catch(() => {
+      // Hydration failed: keep the (reset) state, and force the next
+      // toggle to merge with server truth before persisting.
+      if (signal?.aborted) return
+      hydrationFailedRef.current = true
+    })
   }, [api, selectedProjectId, fetchFileTree])
 
   // ── Sync pinned paths to dashboard layout ───────────────────
