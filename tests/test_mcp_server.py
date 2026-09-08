@@ -305,6 +305,24 @@ class TestToolImpact:
             assert "Transitive dependents (1)" in result["_to_markdown"]
             assert "Call again with max_hops" not in result["_to_markdown"]
 
+    @pytest.mark.asyncio
+    async def test_discovery_dependents_survive_external_filter(self, server):
+        """CR2 (Phase 151 prototype): the Phase 83 ext:/external_module
+        filter must not hide discovery nodes from blast radius — the
+        federated convention only works if kind="configures" edges to
+        discovery: nodes render."""
+        with patch.object(server, "_api_get", new_callable=AsyncMock) as mock_get:
+            mock_get.return_value = {
+                "target": {"name": "nginx.conf", "file_path": "etc/nginx/nginx.conf"},
+                "dependents": [
+                    {"name": "discovery:service:nginx", "path": "", "kind": "configures", "distance": 1},
+                    {"name": "ext:react", "path": "", "kind": "external_module", "distance": 1},
+                ],
+            }
+            result = await server.tool_impact(file_path="etc/nginx/nginx.conf")
+            assert "discovery:service:nginx" in result["_to_markdown"]
+            assert "ext:react" not in result["_to_markdown"]
+
 
 class TestToolAudit:
     """prep_audit surfaces triage fields (Halbert review 3.7): priority,
