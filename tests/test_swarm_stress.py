@@ -103,17 +103,26 @@ def _slow_worker(delay_s: float):
     return worker
 
 
+# A worker only has to outlast the orchestrator's patience, and every test
+# below asserts it gives up inside 8-10s. An unbounded wait on a freshly
+# created Event — which nothing can ever set — parked these pool threads for
+# the life of the process instead: ThreadPoolExecutor workers are not daemons,
+# so concurrent.futures' atexit hook joined them forever and `pytest tests/`
+# never exited, leaking a ~400MB process per run.
+STUCK_WORKER_MAX_WAIT_S = 60.0
+
+
 def _stuck_worker(item: WorkItem, assignment: WorkerAssignment) -> Optional[str]:
-    """Worker that blocks forever (simulates a hung cloud request)."""
-    threading.Event().wait()  # blocks indefinitely
-    return None  # unreachable
+    """Worker that blocks past any cap under test (simulates a hung request)."""
+    threading.Event().wait(timeout=STUCK_WORKER_MAX_WAIT_S)
+    return None
 
 
 def _mixed_worker(stuck_ids: set):
     """Factory: some items complete fast, some block forever."""
     def worker(item: WorkItem, assignment: WorkerAssignment) -> Optional[str]:
         if item.id in stuck_ids:
-            threading.Event().wait()
+            threading.Event().wait(timeout=STUCK_WORKER_MAX_WAIT_S)
             return None
         return json.dumps({
             "item_id": item.id,
