@@ -223,3 +223,43 @@ def test_provenance_reads_the_archeology_manifest(tree):
     """The manifest map must point at the file the build actually writes."""
     from prep.services.pipeline_provenance import _STAGE_MANIFEST_FILE
     assert _STAGE_MANIFEST_FILE["archeology"] == MANIFEST_FILE
+
+
+# ── the BuildOrchestrator contract (plan O3) ─────────────────────────
+
+def test_make_archeology_worker_matches_the_orchestrator_contract(tree):
+    """start() hands the worker (slot, progress_cb) and signals via cancel_token."""
+    from prep.core.archeology.build import make_archeology_worker
+    from prep.services.build_orchestrator import BuildOrchestrator, BuildType
+
+    repo, idx = tree
+    w, c = FakeClient(worker_payload()), FakeClient(coordinator_payload())
+    worker = make_archeology_worker(
+        idx_dir=idx, repo_root=repo,
+        worker_client_factory=lambda: w,
+        coordinator_client_factory=lambda: c,
+        token_ceiling=10**7,
+        consent=ConsentRecord("2026-09-08T00:00:00Z", "probe", "local"),
+    )
+
+    orch = BuildOrchestrator()
+    assert orch.start("p1", BuildType.ARCHEOLOGY, worker) is True
+    slot = orch.status("p1", BuildType.ARCHEOLOGY)
+    slot.thread.join(timeout=30)
+    assert slot.error is None, slot.error
+    assert slot.result["clusters"] == 2
+    assert slot.result["finished"]
+    assert (idx / MANIFEST_FILE).is_file()
+
+
+def test_cancel_token_reaches_the_worker(tree):
+    """orchestrator.cancel() must actually stop the passes, via _TokenAsEvent."""
+    from prep.core.archeology.build import _TokenAsEvent
+    from prep.services.cancellation import CancellationToken
+
+    token = CancellationToken()
+    event = _TokenAsEvent(token)
+    assert event.is_set() is False
+    token.cancel()
+    assert event.is_set() is True
+    assert _TokenAsEvent(None).is_set() is False

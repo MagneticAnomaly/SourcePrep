@@ -121,18 +121,21 @@ def load_l0(idx_dir: Path, max_chars: int = L0_MAX_CHARS) -> str:
             suffix += f" [{state}]"
         cluster_lines.append(f"- **{d.get('name') or cid}** (`{cid}`){suffix}")
 
-    fixed = "\n".join(lines + [""] + cluster_lines)
-    room = max_chars - len(fixed) - len("\n\n") - len(
-        "\n\nUse `prep_archeology` or the `prep-archeology` prompt for one cluster's detail."
-    )
+    tail = "Use the `prep-archeology` prompt for one cluster's detail."
+    # Everything but the executive is fixed cost, and the executive takes what
+    # is left: the cluster lines are what an agent navigates by, so a long
+    # executive must never be what crowds them out.
+    fixed = "\n".join([*lines, "", *cluster_lines, "", tail])
+    room = max_chars - len(fixed) - 2  # the blank line the executive adds
+
     body = [*lines]
     if executive and room > 120:
         body.append("")
-        body.append(executive if len(executive) <= room else executive[:room - 1].rstrip() + "…")
-    body.append("")
-    body.extend(cluster_lines)
-    body.append("")
-    body.append("Use the `prep-archeology` prompt for one cluster's detail.")
+        body.append(
+            executive if len(executive) <= room
+            else executive[:room - 1].rstrip() + "…"
+        )
+    body.extend(["", *cluster_lines, "", tail])
     text = "\n".join(body)
     return text if len(text) <= max_chars else text[:max_chars - 1].rstrip() + "…"
 

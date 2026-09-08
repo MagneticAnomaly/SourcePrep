@@ -296,6 +296,12 @@ class TestMappingConsistency:
         expected = {
             "catalogue", "inferred_edges", "enrichment", "group_reasoning", "clustering",
             "atlas", "deepening", "search_intent", "audit", "augmentation",
+            # 2026-09-08: this guard had rotted — advisor (Phase 63), concepts
+            # (Phase 74) and goalposts were already registered and unlisted, so
+            # it failed on main for three releases and stopped guarding
+            # anything.  Re-anchored, with the archeology tasks (plan O6).
+            "advisor", "concepts", "goalposts",
+            "archeology.subsystem", "archeology.protocol", "archeology.redteam",
         }
         assert set(TASK_TO_SLOT.keys()) == expected
 

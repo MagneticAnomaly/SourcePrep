@@ -55,8 +55,11 @@ def _is_llm_generate_call(call: ast.Call) -> bool:
     # The receiver is either a bare Name (``llm``) or an Attribute
     # whose final segment is an ``llm``-flavored field.
     receiver = func.value
-    if isinstance(receiver, ast.Name) and receiver.id in {"llm", "self"}:
-        return receiver.id == "llm"
+    # A bare local holding a resolved client counts too — H4.3's
+    # _synthesize_incremental takes the coordinator as a parameter, and a
+    # dispatch site must not escape this contract by not being on ``self``.
+    if isinstance(receiver, ast.Name):
+        return receiver.id in {"llm", "worker_llm", "coordinator_llm"}
     if isinstance(receiver, ast.Attribute) and receiver.attr in {
         "llm", "worker_llm", "coordinator_llm",
     }:
@@ -178,11 +181,18 @@ F2_SITES: list[tuple[object, int]] = [
     (atlas_generator_mod, 736),
     (atlas_generator_mod, 884),
     (atlas_generator_mod, 1045),
-    # group_reasoning.py — GroupReasoningEngine.  Two direct dispatch sites.
-    # Re-anchored 2026-08-24: T-S2.5's load_all_build_edges delegation in
-    # group_reasoning.load_edges shifted these by -1 from the prior anchors.
-    (group_reasoning_mod, 500),
-    (group_reasoning_mod, 831),
+    # group_reasoning.py — GroupReasoningEngine.  Three direct dispatch sites.
+    # Re-anchored 2026-09-08 (plan O8 / H4.3): _synthesize_incremental and
+    # _coordinator_client were inserted before analyze_group_with_angle, and
+    # SYNTHESIS_ENTRIES_MAX_CHARS above the class, shifting the two prior
+    # anchors by +5 and +114.  The middle entry is H4.3's own dispatch — the
+    # coordinator arrives as a parameter, so _is_llm_generate_call had to
+    # learn about bare locals for this contract to cover it at all.
+    # Earlier anchor 2026-08-24: T-S2.5's load_all_build_edges delegation in
+    # group_reasoning.load_edges shifted these by -1.
+    (group_reasoning_mod, 505),
+    (group_reasoning_mod, 854),
+    (group_reasoning_mod, 945),
     # concept_seeder.py — module-level workers + a free helper.
     # Re-anchored on phase-136-part09 branch: Step 1's diagnostic helper
     # (_synthesis_diagnostic_fields) added ~70 LoC, and Step 2 Tasks 9-10

@@ -131,6 +131,11 @@ from .swarm_registry import get_min_groups_threshold, get_swarm_tier, is_frontie
 
 logger = logging.getLogger(__name__)
 
+# H4.3: ceiling on the incremental synthesis prompt's entry block. The
+# coordinator's window is unknown here, so this is a conservative bound that
+# keeps a few hundred groups inside a 128k-token context.
+SYNTHESIS_ENTRIES_MAX_CHARS = 120_000
+
 # ── Data Model ───────────────────────────────────────────────────
 
 @dataclass
@@ -778,6 +783,29 @@ class GroupReasoningEngine(Worker):
         self._coordinator_llm_cache = client
         return client
 
+    @staticmethod
+    def _synthesis_view(entry: GroupReasoningEntry) -> dict[str, Any]:
+        """Compact projection of one group for the synthesis prompt.
+
+        The full ``to_dict()`` carries every member node id, the blast radius,
+        and an unbounded ``architectural_insight``. Over a few hundred groups
+        that is hundreds of kilobytes — past any context window. Synthesis is
+        about cross-group patterns, so the file lists are dropped and the free
+        text is clipped.
+        """
+        def clip(text: str, limit: int) -> str:
+            text = (text or "").strip()
+            return text if len(text) <= limit else text[:limit - 1].rstrip() + "\u2026"
+
+        return {
+            "group_id": entry.group_id,
+            "file_count": len(entry.member_node_ids),
+            "pattern": entry.pattern,
+            "data_flow": clip(entry.data_flow, 300),
+            "coupling_risks": (entry.coupling_risks or [])[:5],
+            "architectural_insight": clip(entry.architectural_insight, 400),
+        }
+
     def _synthesize_incremental(
         self, entries: dict[str, GroupReasoningEntry], coordinator_llm: Any,
     ) -> bool:
@@ -785,18 +813,35 @@ class GroupReasoningEngine(Worker):
 
         Best-effort: a failure leaves the previous artifact in place rather
         than failing the stage, because the entries themselves are already
-        written and are the stage's real output.
+        written and are the stage's real output. A hold pause is the one
+        exception — it propagates, so the pipeline can stop cleanly instead
+        of recording a synthesis that never happened.
         """
         if not entries:
             return False
-        summaries = [
-            json.dumps(e.to_dict(), sort_keys=True)
-            for e in sorted(entries.values(), key=lambda x: x.group_id)
-        ]
+
+        summaries: list[str] = []
+        used = 0
+        ordered = sorted(entries.values(), key=lambda x: x.group_id)
+        for entry in ordered:
+            blob = json.dumps(self._synthesis_view(entry), sort_keys=True)
+            if used + len(blob) > SYNTHESIS_ENTRIES_MAX_CHARS and summaries:
+                break
+            summaries.append(blob)
+            used += len(blob)
+        omitted = len(ordered) - len(summaries)
+        if omitted:
+            logger.warning(
+                "[GroupReasoning] synthesis prompt capped at %d groups of %d "
+                "(%d chars) — the rest are summarised as a count",
+                len(summaries), len(ordered), used,
+            )
+
         prompt = (
-            f"Below are the analysis results for all {len(summaries)} code groups "
-            "in this repository.\n\n"
+            f"Below are the analysis results for {len(summaries)} of the "
+            f"{len(ordered)} code groups in this repository.\n\n"
             + "\n\n".join(summaries)
+            + (f"\n\n(and {omitted} further group(s) not shown)" if omitted else "")
             + "\n\nSynthesize cross-group patterns:\n"
             '{"cross_group_patterns": ["..."], '
             '"shared_risks": ["..."], '
@@ -804,10 +849,14 @@ class GroupReasoningEngine(Worker):
             '"overall_health": "good|moderate|concerning"}'
         )
         try:
+            if hold_paused_for_llm(coordinator_llm, self.project_id, logger):
+                raise_hold_paused_for_llm(coordinator_llm, self.project_id)
             text, tokens = coordinator_llm.generate(
                 prompt, num_predict=4096, json_mode=True, think=True,
             )
             parsed = json.loads(text)
+        except HoldPausedError:
+            raise
         except Exception as exc:
             logger.warning("[GroupReasoning] incremental synthesis failed: %s", exc)
             return False

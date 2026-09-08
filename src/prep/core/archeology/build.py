@@ -35,6 +35,7 @@ from prep.core.archeology import (
     MANIFEST_FILE,
     PROTOCOLS_FILE,
     TASK_PROTOCOL,
+    TASK_REDTEAM,
     TASK_SUBSYSTEM,
 )
 from prep.core.archeology.bundle import member_paths
@@ -99,6 +100,39 @@ class _CountingClient:
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self.inner, name)
+
+
+def assert_local_models(repo_root: Path, clients: Dict[str, Any]) -> None:
+    """Refuse a run whose models cannot be proven to run on this machine.
+
+    Archeology sends a project's *entire source* to the assigned endpoint —
+    more than any of the 15 pipeline stages. Those stages are gated at their
+    group entry points by ``PipelineOrchestrator._locality_gate_blocks``;
+    archeology starts through ``BuildOrchestrator`` instead and never passes
+    that check, so it enforces the same policy here.
+
+    Checking the resolved clients rather than scanning the slot table is
+    deliberate: it is the same check in structured and mapped mode, and it
+    covers exactly the endpoints this run will call.
+
+    A no-op for projects that have not set ``require_local_models``.
+    """
+    from prep.core.model_locality import enforce_model_locality
+    from prep.core.team_config import load_admin_policy
+
+    policy = load_admin_policy(Path(repo_root))
+    if not policy.model.require_local_models:
+        return
+    for task_id, client in sorted(clients.items()):
+        if client is None:
+            continue
+        enforce_model_locality(
+            policy,
+            provider=str(getattr(client, "provider", "") or ""),
+            model=str(getattr(client, "model", "") or ""),
+            endpoint_url=str(getattr(client, "endpoint_url", "") or ""),
+            context=task_id,
+        )
 
 
 class ArcheologyBuild:
@@ -199,6 +233,15 @@ class ArcheologyBuild:
         coordinator_client = _CountingClient(self.coordinator_client_factory())
         if coordinator_client.inner is None:
             raise RuntimeError(f"no client for {TASK_PROTOCOL} (unconfigured or blocked by policy)")
+
+        # Before the manifest is written and before the first call: a project
+        # that requires local inference must not have its source leave the
+        # machine, and must not be left with a half-written snapshot either.
+        assert_local_models(self.repo_root, {
+            TASK_SUBSYSTEM: worker_client,
+            TASK_PROTOCOL: coordinator_client.inner,
+            TASK_REDTEAM: self.redteam_client_factory(),
+        })
 
         w_ep, w_prov, w_model = _describe(worker_client)
         c_ep, c_prov, c_model = _describe(coordinator_client.inner)

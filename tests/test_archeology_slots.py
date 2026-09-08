@@ -159,3 +159,44 @@ def test_preset_resolves_a_real_client_for_the_archeology_worker(cfg_client, mon
     assert worker is not None and worker.endpoint_id == "ep-worker"
     assert coordinator is not None and coordinator.endpoint_id == "ep-coord"
     assert worker.timeout == 600.0  # a million-token call needs the long timeout
+
+
+def test_standard_preserves_edits_made_while_the_preset_was_active(cfg_client):
+    """`standard` is a precise undo, not a snapshot restore.
+
+    Restoring a whole snapshot would silently discard anything the user
+    changed in their own blocks while the preset was on.
+    """
+    client, state = cfg_client
+    _apply(client, FRONTIER)
+    # The user edits their own block while frontier is active.
+    user1 = next(b for b in state["llm_config"]["assignment_blocks"] if b["id"] == "user-1")
+    user1["tasks"].append("search_intent")
+    state["llm_config"]["assignment_blocks"].append(
+        {"id": "user-3", "endpoint_id": "ep-local", "model": "m-c", "tasks": ["deepening"]})
+
+    d = _apply(client, {"preset": "standard"})
+    by_id = {b["id"]: b for b in d["assignment_blocks"]}
+    assert "search_intent" in by_id["user-1"]["tasks"]      # the edit survived
+    assert "group_reasoning" in by_id["user-1"]["tasks"]    # the preset gave it back
+    assert "user-3" in by_id                                # the new block survived
+    assert not any(b["id"].startswith("preset-") for b in d["assignment_blocks"])
+
+
+def test_restored_task_returns_to_its_original_position(cfg_client):
+    client, state = cfg_client
+    state["llm_config"]["assignment_blocks"][0]["tasks"] = ["group_reasoning", "catalogue"]
+    _apply(client, FRONTIER)
+    d = _apply(client, {"preset": "standard"})
+    user1 = next(b for b in d["assignment_blocks"] if b["id"] == "user-1")
+    assert user1["tasks"] == ["group_reasoning", "catalogue"]
+
+
+def test_standard_tolerates_a_block_deleted_while_the_preset_was_active(cfg_client):
+    client, state = cfg_client
+    _apply(client, FRONTIER)
+    state["llm_config"]["assignment_blocks"] = [
+        b for b in state["llm_config"]["assignment_blocks"] if b["id"] != "user-1"
+    ]
+    d = _apply(client, {"preset": "standard"})
+    assert [b["id"] for b in d["assignment_blocks"]] == ["user-2"]

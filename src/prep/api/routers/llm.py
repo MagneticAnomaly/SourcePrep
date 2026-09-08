@@ -1829,8 +1829,6 @@ def apply_assignment_preset(req: AssignmentPresetRequest) -> Dict[str, Any]:
     Model identity always comes from the request. No model name is ever
     written here from a literal (A1).
     """
-    import copy
-
     from prep.server import _load_ui_config, _save_ui_config
 
     if req.preset not in ("standard", "frontier"):
@@ -1844,12 +1842,24 @@ def apply_assignment_preset(req: AssignmentPresetRequest) -> Dict[str, Any]:
     blocks: List[Dict[str, Any]] = list(llm_cfg.get("assignment_blocks") or [])
 
     if req.preset == "standard":
+        # Put back exactly the task assignments the preset took, at the
+        # positions it took them from, and drop the preset's own blocks.
+        # Restoring a whole snapshot instead would silently discard any edit
+        # the user made to their blocks while the preset was active.
         backup = llm_cfg.get("_preset_backup")
-        if isinstance(backup, list):
-            blocks = copy.deepcopy(backup)
-            llm_cfg.pop("_preset_backup", None)
-        else:
-            blocks = [b for b in blocks if b.get("id") not in _PRESET_BLOCK_IDS]
+        blocks = [b for b in blocks if b.get("id") not in _PRESET_BLOCK_IDS]
+        if isinstance(backup, dict):
+            by_id = {b.get("id"): b for b in blocks if b.get("id")}
+            for block_id, removals in backup.items():
+                target = by_id.get(block_id)
+                if target is None:
+                    continue  # the user deleted that block; nothing to put back
+                tasks = list(target.get("tasks") or [])
+                for index, task in sorted(removals, key=lambda r: r[0]):
+                    if task not in tasks:
+                        tasks.insert(min(int(index), len(tasks)), task)
+                target["tasks"] = tasks
+        llm_cfg.pop("_preset_backup", None)
         llm_cfg["active_preset"] = "standard"
     else:
         missing = [
@@ -1867,23 +1877,32 @@ def apply_assignment_preset(req: AssignmentPresetRequest) -> Dict[str, Any]:
                 hint="Pick the worker and coordinator endpoints before applying the preset.",
             )
 
-        if llm_cfg.get("active_preset") != "frontier":
-            llm_cfg["_preset_backup"] = copy.deepcopy(blocks)
-
         managed = set(
             _FRONTIER_COORDINATOR_TASKS
             + _FRONTIER_WORKER_TASKS
             + _FRONTIER_ARCHEOLOGY_COORDINATOR_TASKS
         )
         # The first block owning a task wins (server._resolve_mapped_task), so
-        # a managed task must not remain in any other block.
+        # a managed task must not remain in any other block. Record what was
+        # taken, and from where, so `standard` is a precise undo.
+        removals: Dict[str, List[List[Any]]] = {}
         rebuilt: List[Dict[str, Any]] = []
         for b in blocks:
             if b.get("id") in _PRESET_BLOCK_IDS:
                 continue
             b = dict(b)
-            b["tasks"] = [t for t in (b.get("tasks") or []) if t not in managed]
+            kept, taken = [], []
+            for index, task in enumerate(b.get("tasks") or []):
+                if task in managed:
+                    taken.append([index, task])
+                else:
+                    kept.append(task)
+            b["tasks"] = kept
+            if taken and b.get("id"):
+                removals[str(b["id"])] = taken
             rebuilt.append(b)
+        if llm_cfg.get("active_preset") != "frontier":
+            llm_cfg["_preset_backup"] = removals
         rebuilt.append({
             "id": _PRESET_WORKER_BLOCK_ID,
             "endpoint_id": req.worker_endpoint_id,

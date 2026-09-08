@@ -117,6 +117,31 @@ def _window_tokens(endpoint: Optional[Dict[str, Any]], model: str) -> Optional[i
     return None
 
 
+def _locality(repo_root: Path, clients: Dict[str, Any]) -> Dict[str, Any]:
+    """Whether this project requires local inference, and whether it has it.
+
+    Surfaced in the pre-flight so the modal can say why it will not offer
+    Authorize, rather than letting the user read a cost estimate for a run
+    that is going to be refused.
+    """
+    from prep.core.archeology.build import assert_local_models
+    from prep.core.model_locality import CloudModelBlockedError
+    from prep.core.team_config import load_admin_policy
+
+    try:
+        required = bool(load_admin_policy(Path(repo_root)).model.require_local_models)
+    except Exception:
+        logger.debug("[Archeology] could not read the admin policy", exc_info=True)
+        return {"required": False, "satisfied": True, "detail": ""}
+    if not required:
+        return {"required": False, "satisfied": True, "detail": ""}
+    try:
+        assert_local_models(Path(repo_root), clients)
+    except CloudModelBlockedError as exc:
+        return {"required": True, "satisfied": False, "detail": str(exc)}
+    return {"required": True, "satisfied": True, "detail": ""}
+
+
 def _file_sizes(repo_root: Path, paths: List[str]) -> Dict[str, int]:
     """``trace_manifest.json`` records hashes, not sizes, so stat the tree."""
     out: Dict[str, int] = {}
@@ -168,6 +193,16 @@ def archeology_preflight(
     window = window_tokens or _window_tokens(record, str(getattr(client, "model", "") or ""))
 
     est = estimate_run(paths, sizes, window, neighbours)
+    locality = _locality(repo_root, {
+        TASK_SUBSYSTEM: client,
+        TASK_PROTOCOL: _client_for_task(TASK_PROTOCOL),
+        TASK_REDTEAM: _client_for_task(TASK_REDTEAM),
+    })
+    fits = est.fits and locality["satisfied"]
+    reason = (
+        "this project requires models that run on this machine"
+        if not locality["satisfied"] else est.reason
+    )
     return ok({
         "clusters": [
             {"cluster_id": c.cluster_id, "name": names.get(c.cluster_id, c.cluster_id),
@@ -179,8 +214,9 @@ def archeology_preflight(
         "total_input_tokens": est.total_input_tokens,
         "total_output_tokens": est.total_output_tokens,
         "window_tokens": window,
-        "fits": est.fits,
-        "reason": est.reason,
+        "fits": fits,
+        "reason": reason,
+        "locality": locality,
         "resolution": resolution,
         "endpoint": None if client is None else {
             "id": endpoint_id,
@@ -244,6 +280,23 @@ def archeology_run(project_id: str, req: RunRequest) -> Dict[str, Any]:
             message="No model is assigned to the archeology tasks, or admin policy blocks it.",
             hint="Assign the archeology worker and coordinator tasks, then retry.",
         )
+
+    from prep.core.archeology.build import assert_local_models
+    from prep.core.model_locality import CloudModelBlockedError
+    try:
+        assert_local_models(repo_root, {
+            TASK_SUBSYSTEM: worker_client,
+            TASK_PROTOCOL: coordinator_client,
+            TASK_REDTEAM: _client_for_task(TASK_REDTEAM),
+        })
+    except CloudModelBlockedError as exc:
+        raise ApiException(
+            status_code=409, code="ARCHEOLOGY_NONLOCAL_MODEL",
+            message="This project requires models that run on this machine.",
+            hint="Assign a local endpoint to the archeology tasks, or clear "
+                 "require_local_models in the project's team_config.json.",
+            details={"reason": str(exc)},
+        ) from exc
 
     if req.window_tokens:
         _store_window(str(getattr(worker_client, "endpoint_id", "") or ""), req.window_tokens)
