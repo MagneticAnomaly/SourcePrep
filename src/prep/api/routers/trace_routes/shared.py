@@ -98,6 +98,12 @@ TRACE_FILES = [
     "deep_analysis_manifest.json",
     "trace_lsp_edges.jsonl",
     "trace_external_edges.jsonl",
+    # Phase 151: discovery/service nodes pushed via
+    # POST /trace/external-nodes. Same lifecycle class as the external
+    # edges above — surviving a full reset while its parsed nodes and
+    # edges are wiped would resurrect orphaned nodes into the fresh
+    # index (F-78 pattern).
+    "trace_external_nodes.jsonl",
 ]
 
 INDEX_FILES = [

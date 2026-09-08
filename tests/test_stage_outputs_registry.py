@@ -62,3 +62,14 @@ def test_project_meta_allowlist_includes_essentials() -> None:
     assert "repo_policy.json" in PROJECT_META_ALLOWLIST.files
     assert "logs" in PROJECT_META_ALLOWLIST.dirs
     assert "backups" in PROJECT_META_ALLOWLIST.dirs
+
+
+def test_full_reset_wipes_ingested_external_nodes() -> None:
+    """Phase 151 / F-78 pattern: files written by an ingestion endpoint
+    must be on the nuclear-reset list. Wiping the parsed nodes and
+    external edges while leaving trace_external_nodes.jsonl behind
+    resurrects orphaned discovery nodes into the fresh index."""
+    from prep.api.routers.trace_routes.shared import ALL_DATA_FILES
+
+    assert "trace_external_nodes.jsonl" in ALL_DATA_FILES
+    assert "trace_external_edges.jsonl" in ALL_DATA_FILES
