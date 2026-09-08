@@ -74,6 +74,8 @@ export type {
   PipelineProvenance,
   PipelineStatus,
   PipelineGroupRun,
+  ArcheologyStatus,
+  ArcheologyClusterStatus,
   CrashedPipelineRun,
   RulesStatus,
   ConceptsStatus,
@@ -304,6 +306,10 @@ export type { ArchitectureDiagramPanelProps, ArchitectureDiagramDetailProps } fr
 // Components - Concepts (Phase 74)
 export { ConceptsPanel, ConceptsDetail } from './components/concepts';
 export type { ConceptsPanelProps, ConceptsDetailProps, ConceptItem, ConceptQuestionItem, ConceptStats } from './components/concepts';
+
+// Components - Archeology (Plan 2026-09-08)
+export { ArcheologyFreezeBadge } from './components/archeology';
+export type { ArcheologyFreezeBadgeProps } from './components/archeology';
 
 // Components - Enterprise (Phase 06)
 export { EnterpriseAdminPanel } from './components/enterprise';

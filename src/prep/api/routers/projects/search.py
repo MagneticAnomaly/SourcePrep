@@ -319,6 +319,12 @@ def _apply_lod_compression(
     Each chunk's content is replaced by its file's LOD-extracted skeleton.
     The LOD level is assigned per chunk based on its search score.
     Files are deduplicated — each file appears once at its highest-fidelity LOD.
+
+    Doc-role files (markdown, prose) skip LOD extraction — the chunk's own
+    text is kept verbatim. LOD extraction is designed for code (signatures,
+    docstrings, class skeletons) and reads the entire file at LOD 0, which
+    for a 500KB markdown doc fills the entire max_chars budget with one
+    file's head and discards every other chunk.
     """
     from prep.core.lod_extractor import LODExtractor, assign_lod
     from prep.core.context_tier import ContextTier, tier_from_budget
@@ -338,6 +344,29 @@ def _apply_lod_compression(
         augmented = extractor.load_augmented_data()
     except Exception:
         pass
+
+    # Build source_path → role lookup from the project's index to identify
+    # doc-role files that should skip LOD extraction.
+    file_roles: Dict[str, str] = {}
+    try:
+        from prep.server import _get_project_srv
+        _idx = _get_project_srv()._get_project_layered_index(proj)
+        for d in (getattr(_idx, "_documents", None) or []):
+            sp = d.get("source_path")
+            if sp:
+                file_roles[str(sp)] = str(d.get("role", ""))
+    except Exception:
+        pass
+
+    def _is_doc_file(sp: str) -> bool:
+        """True if this file is a doc-role file that should skip LOD."""
+        role = file_roles.get(sp, "")
+        if role == "docs":
+            return True
+        # Fallback: .md files without a known role
+        if not role and sp.endswith(".md"):
+            return True
+        return False
 
     # Deduplicate: each file gets the LOD of its highest-scoring chunk
     file_lod: Dict[str, int] = {}  # source_path -> LOD
@@ -366,12 +395,25 @@ def _apply_lod_compression(
         seen_paths.add(sp)
 
         lod = file_lod.get(sp, 0)
-        result = extractor.extract(sp, lod, trace_nodes, repo_root, augmented_data=augmented)
-        content = result.content
+
+        # Doc-role files: keep the chunk's own text, skip LOD extraction.
+        # The chunk text is the semantically-relevant passage that search
+        # matched — replacing it with the file's full content (LOD 0) or
+        # a code skeleton (LOD 2+) destroys the retrieval signal.
+        chunk_text = ch.get("text") or ch.get("content") or ""
+        if _is_doc_file(sp) and chunk_text:
+            content = chunk_text
+            effective_lod = 0
+            compression_ratio = 1.0
+        else:
+            result = extractor.extract(sp, lod, trace_nodes, repo_root, augmented_data=augmented)
+            content = result.content
+            effective_lod = result.lod
+            compression_ratio = round(result.compression_ratio, 2)
         if not content:
             continue
 
-        lod_key = str(result.lod)
+        lod_key = str(effective_lod)
         lod_distribution[lod_key] = lod_distribution.get(lod_key, 0) + 1
 
         section = ch.get("section") or ""
@@ -379,8 +421,8 @@ def _apply_lod_compression(
         if section:
             header_bits.append(section)
         header_bits.append(f"@{sp}")
-        if result.lod > 0:
-            header_bits.append(f"lod={result.lod}")
+        if effective_lod > 0:
+            header_bits.append(f"lod={effective_lod}")
         header = " | ".join(header_bits)
 
         sep = "\n\n---\n\n" if parts else ""
@@ -401,9 +443,10 @@ def _apply_lod_compression(
             "source_path": sp,
             "section": section,
             "score": file_score.get(sp, 0.0),
-            "lod": result.lod,
-            "compression_ratio": round(result.compression_ratio, 2),
+            "lod": effective_lod,
+            "compression_ratio": compression_ratio,
             "truncated": block.endswith("..."),
+            "text": content,
         })
 
     context_str = "".join(parts)
@@ -415,7 +458,7 @@ def _apply_lod_compression(
         "compression": {
             "enabled": True,
             "mode": "lod",
-            "input_chars": sum(len(ch.get("text", "") or "") for ch in chunks),
+            "input_chars": sum(len(ch.get("text", "") or ch.get("content", "") or "") for ch in chunks),
             "output_chars": len(context_str),
             "lod_distribution": lod_distribution,
         },
@@ -1258,6 +1301,7 @@ def context_project(project_id: str, req: ContextRequest) -> Dict[str, Any]:
     _ctx_resolution = resolve_mask(project_id, scope=req.scope, role=req.role)
     _agent_mask = _ctx_resolution.mask
     _agent_scope_applied = False
+    _hard_exclude_paths: Optional[Set[str]] = None
     if _agent_mask is not None:
         # Use path_matches_any_scope (prefix-aware) to expand into indexed docs
         _indexed_paths_for_scope: Set[str] = set()
@@ -1278,14 +1322,30 @@ def context_project(project_id: str, req: ContextRequest) -> Dict[str, Any]:
                 _segment_file_paths = _expanded_mask
             _agent_scope_applied = True
             _sr6_segment_boost = max(_sr6_segment_boost, 0.25)
+            # Hard mode: exclude all out-of-scope files from search results.
+            # CodeIndex.search sets sims[i] = -inf for exclude_paths before
+            # any boosting or ranking — a true pre-filter, no over-fetch waste.
+            if req.scope_mode == "hard":
+                _hard_exclude_paths = _indexed_paths_for_scope - _expanded_mask
             logger.debug(
-                "Scope applied: scope=%s role=%s files=%d",
+                "Scope applied: scope=%s role=%s files=%d mode=%s",
                 _ctx_resolution.applied_scope, req.role, len(_segment_file_paths),
+                req.scope_mode,
             )
             if _routing_meta is None:
                 _routing_meta = {}
             _routing_meta["applied_scope"] = _ctx_resolution.applied_scope
             _routing_meta["agent_scope_files"] = len(_expanded_mask)
+            _routing_meta["scope_mode"] = req.scope_mode
+        elif req.scope_mode == "hard":
+            # Empty scope in hard mode: no files match, return empty results
+            # with a scope_warning instead of silently falling back to global.
+            _ctx_resolution = type(_ctx_resolution)(
+                mask=_agent_mask,
+                applied_scope=_ctx_resolution.applied_scope,
+                warning=f"scope '{req.scope}' matched 0 indexed files in hard mode",
+            )
+            _hard_exclude_paths = _indexed_paths_for_scope  # exclude everything
 
     # Update boosted_files to total pool size after both routing tiers
     if _routing_meta is not None and _segment_file_paths:
@@ -1301,6 +1361,7 @@ def context_project(project_id: str, req: ContextRequest) -> Dict[str, Any]:
             min_score=req.min_score,
             segment_file_paths=_segment_file_paths,
             segment_boost=_sr6_segment_boost,
+            exclude_paths=_hard_exclude_paths,
         )
 
         resp: Dict[str, Any] = {"context": ctx}
@@ -1377,6 +1438,7 @@ def context_project(project_id: str, req: ContextRequest) -> Dict[str, Any]:
             segment_file_paths=_segment_file_paths,
             segment_boost=_sr6_segment_boost,
             modules_path=_modules_path,
+            exclude_paths=_hard_exclude_paths,
         )
         # SR-2: Append knowledge fallback chunks to trace-expanded results
         if _knowledge_fallback_chunks:
@@ -1426,10 +1488,13 @@ def context_project(project_id: str, req: ContextRequest) -> Dict[str, Any]:
             resp_data["scope_warning"] = _ctx_resolution.warning
         return ok(resp_data)
 
+    _merged_exclude = set(req.exclude_paths) if req.exclude_paths else None
+    if _hard_exclude_paths:
+        _merged_exclude = (_merged_exclude or set()) | _hard_exclude_paths
     results = idx.search(
         req.query, k=req.k, min_score=req.min_score,
         score_drop_ratio=req.score_drop_ratio, mmr_lambda=req.mmr_lambda,
-        exclude_paths=req.exclude_paths or None,
+        exclude_paths=_merged_exclude or None,
         segment_file_paths=_segment_file_paths,
         segment_boost=_sr6_segment_boost,
     )

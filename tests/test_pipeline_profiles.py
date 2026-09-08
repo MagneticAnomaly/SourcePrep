@@ -28,7 +28,6 @@ from prep.core.pipeline_profiles import (
 from prep.core.scope_store import scope_store
 from prep.services.pipeline.stages import StageId
 
-
 # ── matrix truth table ────────────────────────────────────────────────
 
 
@@ -194,6 +193,65 @@ def test_auto_profile_files_opt_in_marks_markdown_prose(
     scope_store.create(pid, display_name="docs", paths=["docs/"], pipeline_profile="code")
     gate2 = ProfileGate(pid, StageId.ENRICHMENT)
     assert gate2.profile_for_path("docs/guide.md") == "code"
+
+
+# ── reverse_engineer profile (Plan 2026-09-08, addendum A4/B5) ───────
+
+
+def test_reverse_engineer_matrix():
+    """The reverse_engineer matrix gates deepening/antibodies/audit/rules
+    (addendum A4) and keeps inferred_edges ON (addendum B5 reversal)."""
+    assert "reverse_engineer" in PIPELINE_PROFILES
+    assert profile_allows_stage("reverse_engineer", StageId.INFERRED_EDGES) is True
+    assert profile_allows_stage("reverse_engineer", StageId.DEEPENING) is False
+    assert profile_allows_stage("reverse_engineer", StageId.ANTIBODIES) is False
+    assert profile_allows_stage("reverse_engineer", StageId.AUDIT) is False
+    assert profile_allows_stage("reverse_engineer", StageId.RULES) is False
+    # Stages archeology still needs
+    assert profile_allows_stage("reverse_engineer", StageId.CLUSTERING) is True
+    assert profile_allows_stage("reverse_engineer", StageId.ATLAS) is True
+    assert profile_allows_stage("reverse_engineer", StageId.CONCEPTS) is True
+
+
+def test_pipeline_mode_reverse_engineer_overrides_layer3_default(
+    tmp_settings, dummy_project_in_registry
+):
+    """Addendum A4: pipeline_mode=reverse_engineer makes the layer-3 default
+    profile reverse_engineer instead of code for unscoped files."""
+    pid = dummy_project_in_registry.id
+    dummy_project_in_registry.config["pipeline_mode"] = "reverse_engineer"
+
+    gate = ProfileGate(pid, StageId.DEEPENING)
+    assert gate.profile_for_path("src/app.py") == "reverse_engineer"
+    assert gate.allows("src/app.py") is False  # deepening disabled in RE mode
+
+    # Never-gated stages still run regardless
+    structural = ProfileGate(pid, StageId.STRUCTURAL)
+    assert structural.allows("src/app.py") is True
+
+
+def test_pipeline_mode_reverse_engineer_scope_still_wins(
+    tmp_settings, dummy_project_in_registry
+):
+    """Addendum A4: explicit scope membership beats the pipeline_mode default."""
+    pid = dummy_project_in_registry.id
+    dummy_project_in_registry.config["pipeline_mode"] = "reverse_engineer"
+    scope_store.create(pid, display_name="core", paths=["src/"], pipeline_profile="code")
+
+    gate = ProfileGate(pid, StageId.DEEPENING)
+    assert gate.profile_for_path("src/app.py") == "code"
+    assert gate.allows("src/app.py") is True
+    # Unscoped file still gets the RE matrix
+    assert gate.profile_for_path("vendor/lib.c") == "reverse_engineer"
+    assert gate.allows("vendor/lib.c") is False
+
+
+def test_no_pipeline_mode_defaults_to_code(tmp_settings, dummy_project_in_registry):
+    """Back-compat: without pipeline_mode the layer-3 default stays code."""
+    pid = dummy_project_in_registry.id
+    gate = ProfileGate(pid, StageId.DEEPENING)
+    assert gate.profile_for_path("src/app.py") == "code"
+    assert gate.allows("src/app.py") is True
 
 
 # ── per-file gate consult points (T-S1.3) ────────────────────────────

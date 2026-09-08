@@ -726,7 +726,6 @@ def mcp(
       http: Server-Sent Events (SSE) over HTTP (for remote/containerized IDEs).
     """
     from prep.mcp_server import main as mcp_server_main, configure_logging
-    from prep.mcp_direct import DirectMCPServer, run_stdio
     import asyncio
     
     if mode == "direct":
@@ -734,6 +733,10 @@ def mcp(
             print("[prep] Error: Direct mode currently only supports stdio transport.", file=sys.stderr)
             raise typer.Exit(1)
             
+        # Imported here, not at command scope: this pulls prep.core and the
+        # whole in-process engine, which server mode must not require.
+        from prep.mcp_direct import DirectMCPServer, run_stdio
+
         root = Path(repo_root).resolve() if repo_root else Path.cwd()
         configure_logging(debug=bool(debug), log_file=log_file)
         print(f"[prep] Starting MCP (Direct Mode) at {root}...", file=sys.stderr)

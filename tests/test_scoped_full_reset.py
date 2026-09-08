@@ -91,6 +91,13 @@ def _seed_full_project(idx_dir: Path) -> None:
     (idx_dir / "audit_manifest.json").write_text("{}")
     (idx_dir / "antibodies_manifest.json").write_text("{}")
 
+    # Archeology snapshot (Plan 2026-09-08, addendum B3/C4) — NOT part of
+    # any stage group; must survive BOTH scoped resets.
+    (idx_dir / "trace_subsystem_blueprints.jsonl").write_text('{"cluster_id":"c1"}\n')
+    (idx_dir / "trace_protocols.jsonl").write_text('{"id":"p1"}\n')
+    (idx_dir / "reflexion_audit.json").write_text("{}")
+    (idx_dir / "trace_archeology_manifest.json").write_text("{}")
+
     (idx_dir / "atlas_roles").mkdir()
     (idx_dir / "atlas_roles" / "role.json").write_text("{}")
     (idx_dir / "audit").mkdir()
@@ -133,6 +140,12 @@ def test_finalize_full_reset_wipes_finalize_only(client, tmp_path):
     assert not (idx_dir / "atlas_roles").exists()
     assert not (idx_dir / "audit").exists()
 
+    # Archeology snapshot survives (addendum B3/C4)
+    assert (idx_dir / "trace_subsystem_blueprints.jsonl").is_file()
+    assert (idx_dir / "trace_protocols.jsonl").is_file()
+    assert (idx_dir / "reflexion_audit.json").is_file()
+    assert (idx_dir / "trace_archeology_manifest.json").is_file()
+
     # Reset barrier written
     assert (idx_dir / ".reset_barrier").is_file()
 
@@ -168,6 +181,12 @@ def test_enrichment_full_reset_wipes_deep_and_finalize(client, tmp_path):
     assert not (idx_dir / "antibodies_manifest.json").exists()
     assert not (idx_dir / "atlas_roles").exists()
     assert not (idx_dir / "audit").exists()
+
+    # Archeology snapshot survives (addendum B3/C4)
+    assert (idx_dir / "trace_subsystem_blueprints.jsonl").is_file()
+    assert (idx_dir / "trace_protocols.jsonl").is_file()
+    assert (idx_dir / "reflexion_audit.json").is_file()
+    assert (idx_dir / "trace_archeology_manifest.json").is_file()
 
     # Reset barrier written
     assert (idx_dir / ".reset_barrier").is_file()

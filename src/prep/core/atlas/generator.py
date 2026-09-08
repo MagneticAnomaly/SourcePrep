@@ -1854,6 +1854,11 @@ class CodebaseAtlas(Worker):
         lang_counter: Counter = Counter()
         seen_files: Set[str] = set()
         node_count = 0
+        # id -> file_path. Resolves edge endpoints (file:/sym:/sec:) to the
+        # real file they live in; external_module nodes map to "" so they
+        # drop out of every graph-shape stat. Matches the live trace API's
+        # hub logic (src/prep/core/trace/index.py get_hub_files).
+        node_file: dict[str, str] = {}
         nodes_path = self.index_dir / "trace_nodes.jsonl"
         if nodes_path.exists():
             try:
@@ -1866,6 +1871,9 @@ class CodebaseAtlas(Worker):
                             d = json.loads(line)
                             node_count += 1
                             fp = d.get("file_path", "")
+                            node_id = str(d.get("id") or d.get("node_id") or "")
+                            if node_id:
+                                node_file[node_id] = fp or ""
                             if fp and fp not in seen_files:
                                 seen_files.add(fp)
                                 ext = Path(fp).suffix.lower()
@@ -1891,6 +1899,29 @@ class CodebaseAtlas(Worker):
         # OPP-E4: Track file-level edges for cycle detection
         file_edges: Dict[str, set] = defaultdict(set)
 
+        # Edge kinds that describe a document, not code structure. Doc files
+        # emit references/links_to for cross-references; treating those as
+        # dependency edges made ~86% of reported "cycles" doc link pairs
+        # (Halbert review bug 6.2). `contains` is file->section containment
+        # inside one file, never a cross-file edge.
+        _NON_STRUCTURAL_EDGE_KINDS = {"references", "links_to", "contains"}
+        # Endpoints with these suffixes never belong in a code cycle/chain
+        # or in a degree count.
+        _DOC_SUFFIXES = {".md", ".markdown", ".rst", ".txt", ".adoc"}
+
+        def _is_doc_path(path: str) -> bool:
+            return Path(path).suffix.lower() in _DOC_SUFFIXES
+
+        def _resolve_endpoint(node_file: dict[str, str], node_id: str) -> str:
+            # Resolve an edge endpoint to a real project file path, or "" if
+            # it isn't one (external modules, markdown link-extraction
+            # artifacts, ids missing from the nodes file).
+            if node_file:
+                return node_file.get(node_id, "")
+            # No nodes file — fall back to prefix stripping, skipping exts.
+            path = node_id[5:] if node_id.startswith("file:") else node_id
+            return "" if path.startswith("ext:") else path
+
         for edge_file in ("trace_edges.jsonl", "trace_inferred_edges.jsonl"):
             edge_path = self.index_dir / edge_file
             if not edge_path.exists():
@@ -1909,22 +1940,32 @@ class CodebaseAtlas(Worker):
                             kind = d.get("kind", d.get("edge_kind", "unknown"))
                             edge_kind_counter[kind] += 1
 
-                            src_path = source.replace("file:", "", 1) if source.startswith("file:") else source
-                            tgt_path = target.replace("file:", "", 1) if target.startswith("file:") else target
+                            src_path = _resolve_endpoint(node_file, source)
+                            tgt_path = _resolve_endpoint(node_file, target)
 
-                            if tgt_path:
+                            # Degrees, directory deps, cycles and call chains
+                            # all describe CROSS-FILE STRUCTURAL relationships.
+                            # The same gate covers them all: without it,
+                            # `contains` edges credit every symbol back to its
+                            # own file, and a 300-symbol types.ts out-scores a
+                            # true 50-importer hub in the hub list.
+                            is_structural = bool(src_path) and bool(tgt_path) \
+                                and src_path != tgt_path \
+                                and kind not in _NON_STRUCTURAL_EDGE_KINDS \
+                                and not _is_doc_path(src_path) \
+                                and not _is_doc_path(tgt_path)
+
+                            if is_structural:
                                 in_degree[tgt_path] += 1
-                            if src_path:
                                 out_degree[src_path] += 1
 
-                            # Dir-level dependency tracking (OPP-S1)
-                            src_dir = src_path.split("/")[0] if "/" in src_path else ""
-                            tgt_dir = tgt_path.split("/")[0] if "/" in tgt_path else ""
-                            if src_dir and tgt_dir and src_dir != tgt_dir:
-                                dir_edge_pairs.add((src_dir, tgt_dir))
+                                # Dir-level dependency tracking (OPP-S1)
+                                src_dir = src_path.split("/")[0] if "/" in src_path else ""
+                                tgt_dir = tgt_path.split("/")[0] if "/" in tgt_path else ""
+                                if src_dir and tgt_dir and src_dir != tgt_dir:
+                                    dir_edge_pairs.add((src_dir, tgt_dir))
 
-                            # File-level edges for cycle detection (OPP-E4)
-                            if src_path and tgt_path:
+                                # File-level edges for cycle detection (OPP-E4)
                                 file_edges[src_path].add(tgt_path)
                         except json.JSONDecodeError:
                             continue

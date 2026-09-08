@@ -408,6 +408,7 @@ class LLMClient:
         always_on: bool = False,
         debug_mode: bool = False,
         endpoint_id: Optional[str] = None,
+        require_local_models: bool = False,
     ):
         self.endpoint_url = endpoint_url.rstrip("/")
         self.model = model
@@ -416,6 +417,10 @@ class LLMClient:
         self.timeout = timeout
         self.always_on = always_on
         self.debug_mode = debug_mode
+        # Locality gate for host-scope projects: when True, generate() refuses
+        # any target whose on-machine execution cannot be proven, before the
+        # prompt is built or sent.  See prep.core.model_locality.
+        self.require_local_models = require_local_models
         # Phase 119+ correctness fix: endpoint_id ties this client to its
         # specific scheduler slot (cloud:{endpoint_id} or local:{endpoint_id})
         # so AIMD gating, telemetry, and capacity discovery all converge on
@@ -684,6 +689,17 @@ class LLMClient:
                        :data:`TASK_MAX_CHARS` for per-task defaults.
         """
         import requests
+
+        # ── Locality gate: refuse cloud inference for restricted projects ──
+        # Runs before sanitization, audit and transport so a blocked call
+        # never reaches the wire.  Raises CloudModelBlockedError; no
+        # try/except, because swallowing this would defeat the gate.
+        if self.require_local_models:
+            from prep.core.model_locality import assert_local_model_target
+
+            assert_local_model_target(
+                self.provider, self.model, endpoint_url=self.endpoint_url
+            )
 
         # ── CORE security: sanitize input before ANY LLM call ──────
         # These are always-on, zero-quality-impact protections that run

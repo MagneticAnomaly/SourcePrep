@@ -129,10 +129,13 @@ class TestMCPProtocol:
         
         assert response["id"] == 2
         tools = response["result"]["tools"]
-        assert len(tools) == 5  # Phase 50: consolidated from 16 to 5
-        
+        assert len(tools) == 6  # Phase 50 consolidated to 5; prep_concepts is the 6th
+
         tool_names = {t["name"] for t in tools}
-        assert tool_names == {"prep", "prep_search", "prep_impact", "prep_audit", "prep_observe"}
+        assert tool_names == {
+            "prep", "prep_search", "prep_impact", "prep_audit",
+            "prep_observe", "prep_concepts",
+        }
 
     @pytest.mark.asyncio
     async def test_ping(self, server):
@@ -257,6 +260,141 @@ class TestToolBuild:
             assert result["status"] == "already_building"
 
 
+class TestToolImpact:
+    """prep_impact defaults to depth 1 (direct dependents only) — Halbert
+    review 4.4: a 2-hop default on a hub returned an overwhelming list
+    where a short actionable one was needed."""
+
+    @pytest.mark.asyncio
+    async def test_default_depth_is_one(self, server):
+        with patch.object(server, "_api_get", new_callable=AsyncMock) as mock_get:
+            mock_get.return_value = {"target": {}, "dependents": []}
+            await server.tool_impact(file_path="src/hub.py")
+            url = mock_get.call_args[0][0]
+            assert "max_hops=1" in url
+
+    @pytest.mark.asyncio
+    async def test_explicit_deeper_hops_pass_through(self, server):
+        with patch.object(server, "_api_get", new_callable=AsyncMock) as mock_get:
+            mock_get.return_value = {"target": {}, "dependents": []}
+            await server.tool_impact(file_path="src/hub.py", max_hops=2)
+            url = mock_get.call_args[0][0]
+            assert "max_hops=2" in url
+
+    @pytest.mark.asyncio
+    async def test_depth_one_result_suggests_expanding(self, server):
+        with patch.object(server, "_api_get", new_callable=AsyncMock) as mock_get:
+            mock_get.return_value = {
+                "target": {"name": "hub.py", "file_path": "src/hub.py"},
+                "dependents": [
+                    {"name": "caller", "path": "src/caller.py", "distance": 1},
+                ],
+            }
+            result = await server.tool_impact(file_path="src/hub.py")
+            assert "Direct dependents (1)" in result["_to_markdown"]
+            assert "max_hops=2" in result["_to_markdown"]  # expand hint
+
+    @pytest.mark.asyncio
+    async def test_transitive_dependents_render_without_hint(self, server):
+        with patch.object(server, "_api_get", new_callable=AsyncMock) as mock_get:
+            mock_get.return_value = {
+                "target": {"name": "hub.py", "file_path": "src/hub.py"},
+                "dependents": [
+                    {"name": "caller", "path": "src/caller.py", "distance": 1},
+                    {"name": "upstream", "path": "src/up.py", "distance": 2},
+                ],
+            }
+            result = await server.tool_impact(file_path="src/hub.py", max_hops=2)
+            assert "Transitive dependents (1)" in result["_to_markdown"]
+            assert "Call again with max_hops" not in result["_to_markdown"]
+
+    @pytest.mark.asyncio
+    async def test_discovery_dependents_survive_external_filter(self, server):
+        """CR2 (Phase 151 prototype): the Phase 83 external filter must
+        drop external_module nodes and keep discovery nodes — using the
+        dependent NODE kind (review fix: the old filter read the edge
+        kind and a nonexistent `id` field, so it filtered nothing)."""
+        with patch.object(server, "_api_get", new_callable=AsyncMock) as mock_get:
+            mock_get.return_value = {
+                "target": {"name": "nginx.conf", "file_path": "etc/nginx/nginx.conf"},
+                "dependents": [
+                    {"name": "discovery:service:nginx", "path": "",
+                     "kind": "discovery", "edge_kind": "configures", "distance": 1},
+                    {"name": "react", "path": "",
+                     "kind": "external_module", "edge_kind": "imports", "distance": 1},
+                    # ext-prefixed external with a quirky kind still drops
+                    {"name": "ext:lodash", "path": "",
+                     "kind": "external_module", "edge_kind": "imports", "distance": 1},
+                ],
+            }
+            result = await server.tool_impact(file_path="etc/nginx/nginx.conf")
+            assert "discovery:service:nginx" in result["_to_markdown"]
+            assert "react" not in result["_to_markdown"]
+            assert "ext:lodash" not in result["_to_markdown"]
+            # The summary bracket shows the edge kind, not the node kind
+            assert "[configures]" in result["_to_markdown"]
+
+
+class TestToolAudit:
+    """prep_audit surfaces triage fields (Halbert review 3.7): priority,
+    effort, and the fix-now/fix-soon/monitor/accept-risk vocabulary."""
+
+    @staticmethod
+    def _finding(**overrides):
+        base = {
+            "severity": "warning",
+            "title": "Hub bottleneck in core.py",
+            "suggested_action": "Split the module",
+            "priority": "P0",
+            "effort": "small",
+            "file_paths": ["src/core.py", "src/util.py"],
+        }
+        base.update(overrides)
+        return base
+
+    @pytest.mark.asyncio
+    async def test_top_findings_carry_triage(self, server):
+        async def fake_get(url):
+            if url.endswith("/audit/status"):
+                return {"running": False}
+            if url.endswith("/audit/findings"):
+                return {"findings": [self._finding()]}
+            return {"reports": []}
+
+        with patch.object(server, "_api_post", new_callable=AsyncMock), \
+             patch.object(server, "_api_get", new_callable=AsyncMock) as mock_get:
+            mock_get.side_effect = fake_get
+            result = await server.tool_audit()
+            entry = result["findings"][0]
+            assert entry["priority"] == "P0"
+            assert entry["effort"] == "small"
+            assert entry["triage"] == "fix-now"
+
+    @pytest.mark.asyncio
+    async def test_unknown_or_missing_priority_defaults_to_monitor(self, server):
+        async def fake_get(url):
+            if url.endswith("/audit/status"):
+                return {"running": False}
+            if url.endswith("/audit/findings"):
+                return {
+                    "findings": [
+                        self._finding(title="p4 item", priority="P4", effort=""),
+                        self._finding(title="no-priority item", priority="", effort=""),
+                    ]
+                }
+            return {"reports": []}
+
+        with patch.object(server, "_api_post", new_callable=AsyncMock), \
+             patch.object(server, "_api_get", new_callable=AsyncMock) as mock_get:
+            mock_get.side_effect = fake_get
+            result = await server.tool_audit()
+            p4, missing = result["findings"]
+            assert p4["triage"] == "monitor"  # unmapped P4 falls back
+            assert "effort" not in p4  # empty effort omitted
+            assert missing["triage"] == "monitor"
+            assert "priority" not in missing  # empty priority omitted
+
+
 class TestToolSearch:
     """Test prep_search tool (query-based context with trace + routing)."""
 
@@ -271,18 +409,28 @@ class TestToolSearch:
             assert "context" in result
             assert result["chunks_used"] == 1
             assert result["total_chars"] == 50
-            mock_post.assert_called_once_with(
+            # Concept-fallback search also consults /concepts/search after
+            # the primary context call — pin the context call, not the count.
+            # include_scores + context_tier reflect the current retrieval
+            # defaults (tier-2 adaptive budget).
+            mock_post.assert_any_call(
                 f"/projects/{server.project_id}/context",
                 {
                     "query": "test query",
                     "k": 5,
                     "max_chars": 12000,
                     "include_sources": True,
-                    "include_scores": False,
+                    "include_scores": True,
                     "structured": True,
                     "trace_expand": True,
+                    "context_tier": 2,
                 },
             )
+            context_calls = [
+                c for c in mock_post.call_args_list
+                if c.args and str(c.args[0]).endswith("/context")
+            ]
+            assert len(context_calls) == 1
 
     @pytest.mark.asyncio
     async def test_search_empty_query(self, server):
@@ -329,10 +477,11 @@ class TestToolContext:
             assert "context" in result
             assert result["ambient"] is True
             assert result["hub_files"] == 1
-            # ISSUE-6: include_atlas=True when no rules file exists
+            # ISSUE-6: include_atlas=True when no rules file exists.
+            # Ambient budget is the tier-2 adaptive chars (36000).
             mock_post.assert_called_once_with(
                 f"/projects/{server.project_id}/context",
-                {"query": "", "max_chars": 12000, "include_atlas": True},
+                {"query": "", "max_chars": 36000, "include_atlas": True, "context_tier": 2},
             )
 
     @pytest.mark.asyncio
@@ -402,21 +551,15 @@ class TestToolsCall:
             response = await server.handle_request(request)
             
             assert response["result"]["isError"] is False
-            # Phase 50: search results now return markdown via _to_markdown
+            # Phase 50: search results now return markdown via _to_markdown.
+            # Intent routing: "find <symbol>" queries delegate to the trace
+            # search endpoint rather than the embedding context endpoint.
             text = response["result"]["content"][0]["text"]
             assert isinstance(text, str)
             assert len(text) > 0
             mock_post.assert_called_once_with(
-                f"/projects/{server.project_id}/context",
-                {
-                    "query": "find main function",
-                    "k": 5,
-                    "max_chars": 12000,
-                    "include_sources": True,
-                    "include_scores": False,
-                    "structured": True,
-                    "trace_expand": True,
-                },
+                f"/projects/{server.project_id}/trace/search",
+                {"query": "main function", "limit": 20},
             )
 
     @pytest.mark.asyncio
@@ -462,13 +605,16 @@ class TestToolsCall:
 
     @pytest.mark.asyncio
     async def test_call_search_k_too_large_returns_tool_error(self, server):
+        # EXPLAIN-style query routes to the embedding context path, where k
+        # is validated. ("find <symbol>" queries route to trace search, which
+        # ignores k entirely.)
         request = {
             "jsonrpc": "2.0",
             "id": 14,
             "method": "tools/call",
             "params": {
                 "name": "prep_search",
-                "arguments": {"query": "find", "k": MAX_CONTEXT_K + 1},
+                "arguments": {"query": "how does caching work", "k": MAX_CONTEXT_K + 1},
             },
         }
 

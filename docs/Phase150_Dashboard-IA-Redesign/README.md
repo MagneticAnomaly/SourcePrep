@@ -1,0 +1,259 @@
+# Phase 150 — Dashboard Information Architecture & Layout Redesign
+
+> **The bet:** The dashboard is a *panel container* that has been
+> mistaken for a *product*. Every question a user might ask got its own
+> panel (29 registered), nothing was ever removed (4 are documented as
+> "Sunset" in their own source comments, 4 more render nothing at all),
+> and `react-grid-layout` treats all of them as equal peers on an
+> infinite free-form canvas. The bet: the dashboard's problem is not
+> visual design or any individual panel — it is that **free-form panel
+> arrangement is currently doing the job of information architecture,
+> and it cannot do that job.** Replace the canvas with a task-derived
+> hierarchy and the density/readability problems largely dissolve as a
+> side effect.
+
+**Status:** Open — research phase. **No solution chosen.** This phase
+records the audit, defines seven research paths, and will collect their
+findings. The design pass (`D1`) is explicitly required to return
+*competing* options, not a single recommendation.
+
+**Owner:** Eric (created 2026-09-04).
+
+**Deliverable of this phase:** two layout variants, decided together —
+**Standard** (the explore surface) and **Compact** (a *monitor* surface
+with a deliberately reduced information set, not a squeezed Standard).
+
+**Primary code (candidate touch sites):**
+`packages/ui/src/config/panelRegistry.ts` (the 29-panel registry),
+`packages/ui/src/types/layout.ts` (`DEFAULT_LAYOUT`, `toGridLayout`,
+`computeGridCols`, `adjustLayoutForColChange`),
+`packages/ui/src/components/layout/` (`DashboardGrid`,
+`ModularDashboard`, `PanelChrome`, `PanelPicker`, `AutoHeightPanel`,
+`useLayoutPersistence`),
+`packages/ui/src/components/navigation/` (`AppShell`, `Sidebar`,
+`ProjectList`, `SidebarPipelineQueue`, `SidebarAIGateway`),
+`packages/ui/src/components/viz/` (the three unused viz components),
+`src/prep/dashboard/src/App.tsx` (1,352 lines),
+`src/prep/dashboard/src/hooks/useDashboardPanels.tsx` (1,607 lines).
+
+**Predecessors:** Phase 98 (`Dashboard-Optimization`, `UI-UPDATE` — the
+last time layout was addressed), Phase 65 (panel sunsets that were
+never removed from the registry), Phase 118 (`UISmoke` — the smoke
+harness that should gain regression coverage for whatever we land),
+Phase 145 (`Pipeline-UI-Reliability` — established that UI/API desync
+is a first-class failure mode; several findings here are its
+descendants).
+
+**Related phases:** Phase 71 (architecture diagram — xyflow/elk stack
+currently not in the default layout), Phase 74 (concepts panel), Phase
+63 (opportunities panel — the merge target that was never finished),
+Phase 104 (SubAtlas), Phase 117 (rebuild granularity — owns the
+pipeline controls the Compact view must expose).
+
+---
+
+## Why this phase exists
+
+A live audit of the running dashboard on 2026-09-04 (daemon up, real
+SourcePrep project, measured at 1280×800 / 1600×1000 / 2560×1000)
+produced findings that are not fixable panel-by-panel. Full numbers and
+reproduction method in [`00_EVIDENCE_baseline.md`](00_EVIDENCE_baseline.md).
+The short version:
+
+| Finding | Measurement |
+|---|---|
+| Canvas is mostly empty | **59% fill** at 1600×1000; 288px and 156px holes between column groups |
+| Panels never widen | **368px** in a 2232px container at 2560×1000 (fresh load); ~750px unused. Same `useState(1200)` cause as the clip below — *not* the `maxColWidth` cap, which is latent |
+| Right column clipped | **200px overflow, no scrollbar**, persists 40s+ at 1280×800 |
+| Registry bloat | **29 panels**; 10 visible by default, 3 of those collapsed to 64px stubs |
+| Dev gate incomplete | Only **8 of 19** non-default panels carry `devOnly`; 11 are in the ordinary user's picker |
+| ~~Panels that render nothing~~ | **RETRACTED** — regex artifact; all 29 are wired. R2 caught it. See §1.1 |
+| Truncation | Queue rows show **184px of a 727px** string — 25% |
+| ~~Contradictory panels~~ | **RETRACTED 2026-09-08** — two tools, two denominators by design (manual scope vs pipeline coverage). Real finding is *labeling*; folds into D1's naming work. See §3.2 |
+| Unused charting dep | `@tremor/react` imported 24× for **zero** chart components |
+| Unrendered backend data | `/pipeline/history`, `/pipeline/runs/{id}`, `/observations/stats` have **0** frontend consumers |
+
+The through-line: these are all downstream of one decision — that the
+dashboard is an arrangement of independent panels rather than an
+answer to a set of questions.
+
+---
+
+## Scope
+
+**In scope**
+- Information architecture: what surfaces exist, what belongs on each
+- Two layout variants (Standard + Compact) and how they share a component tree
+- Panel consolidation: which of the 29 survive, merge, or die
+- The left sidebar and the pipeline queue as a first-class surface
+- Data visualization: what to render, and what to do with the half-built viz
+- The layout engine itself (`react-grid-layout` vs alternatives)
+- Density system (tokens, type ramp, spacing scale)
+
+**Out of scope for this phase**
+- Visual aesthetics: color palette, brand, iconography, illustration
+- The settings overlay's internal design (its *contents* are in scope
+  only where they duplicate a panel)
+- Marketing/docs sites (`websites/apps/*`)
+- The VS Code extension webview (noted as a future consumer of Compact;
+  not designed here)
+- Backend/API changes, except where a brief identifies a needed endpoint
+
+---
+
+## The seven briefs
+
+Six research briefs run **in parallel** — none depends on another. `D1`
+consumes all six plus the evidence pack.
+
+| # | Brief | Needs | Output |
+|---|---|---|---|
+| — | [`00_EVIDENCE_baseline.md`](00_EVIDENCE_baseline.md) | — | Shared facts. **Every agent reads this first.** |
+| — | [`00b_EVIDENCE_hand-tuned-layout.md`](00b_EVIDENCE_hand-tuned-layout.md) | — | Eric's hand-optimized layout, analysed. Primary design evidence. |
+| R1 | [Competitive teardowns](R1_competitive-teardowns.md) | Web | `R1_FINDINGS_competitive-patterns.md` |
+| R2 | [Panel census & internal audit](R2_panel-census-internal.md) | Repo | `R2_FINDINGS_panel-disposition.md` |
+| R3 | [Task model / JTBD](R3_task-model-jtbd.md) | Repo + product judgment | `R3_FINDINGS_task-model.md` |
+| R4 | [Layout engine & density tech](R4_layout-engine-density.md) | Repo + web | `R4_FINDINGS_layout-options.md` |
+| R5 | [Data visualization opportunities](R5_dataviz-opportunities.md) | Repo + web | `R5_FINDINGS_dataviz-plan.md` |
+| R6 | [Sidebar & pipeline queue](R6_sidebar-and-queue.md) | Repo | `R6_FINDINGS_sidebar-queue.md` |
+| D1 | [Design pass](D1_design-pass-brief.md) | All of the above | `D1_DESIGN_standard-and-compact.md` |
+
+### Running the handoff
+
+Each brief is self-contained: research question, why it matters, what is
+already known, method, explicit deliverable, output filename, and what
+is out of scope. An agent should be able to execute one without reading
+the others.
+
+Two rules that apply to every brief:
+
+1. **Start from `00_EVIDENCE_baseline.md`.** Do not re-derive the
+   baseline measurements. If you believe a baseline fact is wrong, say
+   so explicitly in your findings with your own measurement — do not
+   silently substitute it.
+2. **Separate observation from recommendation.** Findings docs must
+   keep "what is true" and "what I think we should do" in distinct
+   sections. `D1` needs to be able to disagree with a recommendation
+   without discarding the evidence under it.
+
+---
+
+## Decision log
+
+Decisions made so far, and by whom. Append; do not rewrite.
+
+| Date | Decision | Rationale |
+|---|---|---|
+| 2026-09-04 | Compact = **reduced information set**, not a density toggle | Compact answers "is it fresh, is it running, is anything broken" — a *monitor* view. Standard is the *explore* view. Density is a separate, orthogonal axis (see R4). |
+| 2026-09-04 | Seven briefs + shared evidence pack | Six parallel research paths avoid re-deriving the same baseline; `D1` synthesises. |
+| 2026-09-04 | `D1` must return 2–3 **competing** layout options | The cohesive plan is chosen *after* research, by Eric. A single recommendation dressed as options forecloses that. |
+| 2026-09-04 | **Free-form drag-and-drop arrangement is removed.** | Eric's call. Corroborated by [`00b_EVIDENCE_hand-tuned-layout.md`](00b_EVIDENCE_hand-tuned-layout.md) §3.4: the most motivated possible user hand-tuned the layout and the engine's defects (59% fill, the 288px hole, the 392px cap) survived unchanged. Arrangement was tested in the field and did not deliver. |
+| 2026-09-04 | **Per-user layout persistence is removed.** | Eric's call — it existed to make the shipped default usable, which is a defect the redesign fixes at the source. Deletes `useLayoutPersistence`'s localStorage/`module_layout` reconciliation and the `x`/`y`/`w`/`h` fields. The one artifact worth keeping was rescued to `assets/eric-saved-layout-2026-08-01.json`. |
+| 2026-09-04 | **The 19 non-default panels are unfinished work, not a product signal.** | Eric: *"things I didn't ask for, half built ideas and partial plans eventually rolled into other plans, none are prepared for users and are behind the dev build."* Inverts R2's posture to assume-delete. Also surfaced a defect: only 8 of the 19 are actually dev-gated — see [`00_EVIDENCE_baseline.md`](00_EVIDENCE_baseline.md) §1.3. |
+| 2026-09-08 | **Phase 150 owns the chrome layer, sidebar, and Compact (S0).** Phase 148 and archeology deliver *requirements*, not designs. | Eric's call. One header, one sidebar, one Compact. Phase 148 §7 (control bar, Serve/Build per project, Pause All) becomes input to S2/S3/S4; it does not build its own UI. Archeology's panel enters via S7. |
+| 2026-09-08 | **Compact = fresh · running · agent-connected-and-getting-good-context · active alerts, with Pause All as the one control.** | Eric confirmed R3's amendment merged with Phase 148 §7.3. Supersedes the 09-04 working definition ("fresh / running / broken"). R3's argument: the steady-state user supervises an agent, not a build. |
+| 2026-09-08 | **Storybook is the spec home for the new chrome/sidebar components (S8).** Public deploy deferred until the docs site links it. | Eric's call. `BannerStack`, `GlobalControlBar`, the rail, the drawer are written as stories first. `netlify.toml` stays; no deploy work in this phase. |
+| 2026-09-08 | **Code merges wait on all three:** the archeology Sonnet UI packet, Phase 148's external review, and `feat/archeology-opus` → `main`. | Eric confirmed reorientation §6. Design and decision work proceeds now, docs only, no worktree. |
+| 2026-09-08 | **Registry rule while Phase 150 is open (S7): new panels land `devOnly: true` until D1 places them.** | Prevents the registry growing during the consolidation. Applies immediately to archeology's `subsystem-blueprints` (Sonnet packet S3). Confirmed with S0. |
+| 2026-09-08 | **Knowledge Status vs Graph Scope is not a contradiction.** | Eric's correction. Code/Docs count the manually-included scope; Graph and Graph Scope count the pipeline. 0 with nothing selected is correct. Reframed as a labeling problem for D1. Retracts `00_EVIDENCE` §3.2's framing and the premise of `FINDING_status-no-idle-recovery.md`. |
+| 2026-09-04 | **Compact = a small window shape for the desktop app**, carrying a reduced information set. | Eric's framing. It is a real app shape, not a browser breakpoint. The VS Code panel is an *interesting adjacent surface* — probe it in `D1`, do not commit to it. |
+
+### Resolved 2026-09-04
+
+Three questions that were open at phase start are now decided; see the
+decision log above. **Briefs must not re-open them.**
+
+- Free-form arrangement → **removed**
+- Per-user layout persistence → **removed**
+- Compact → **a small window shape for the desktop app**
+
+Consequence for `R4`: it no longer needs to cost out both worlds. The
+arrangeable canvas is gone; the question is what replaces it.
+
+### Run log
+
+**2026-09-04, ~03:04–03:11 — R1–R6 executed in parallel.** The six
+findings documents in this directory are their output. Two caveats
+recorded for `D1`:
+
+- The agents ran **while the briefs were being revised**, so some read
+  the pre-decision versions. R4 in particular treats the
+  arrangeable-canvas question as still open; it is not.
+- **None of them saw the unfinished-panels correction.** It landed
+  after their run.
+
+Rather than re-run them, each findings document has a
+**`## Reviewer feedback — 2026-09-04, appended post-run`** section at the
+end stating what changed and what to rework. Nothing above those
+sections was edited. `D1` must read the feedback section of each
+document, not just its body.
+
+`R1_FINDINGS_competitive-patterns.md` was accidentally swept into commit
+`a07e2215`, whose message does not mention it. Content unaltered;
+attribution only.
+
+### Research review — 2026-09-04
+
+All six findings documents were read, spot-checked against source, and
+reviewed. Each carries a **`### Content review`** subsection at the end.
+**Verdict: all six accepted.** Every document separated observation from
+recommendation as instructed, and cited files and lines that verified.
+
+**Two agents corrected the baseline and both were right:**
+
+- **R2** disputed "4 panels have no content wired". It was a regex
+  artifact of mine — four entries are ternaries. All 29 are wired;
+  `activity-heatmap` has a real endpoint and a proper empty state.
+  Retracted in §1.1, and the derived "user-toggleable empty panel"
+  defect **does not exist**.
+- **R4**'s §1.2 arithmetic did not fit the baseline's 2560px number,
+  which prompted a re-measurement. The 2560px under-use is **not** the
+  `maxColWidth` cap — it is the same `useState(1200)` staleness as the
+  1280px clip. `00_EVIDENCE` §2.2 corrected. **One defect now explains
+  two of the three headline symptoms**, which makes the one-line
+  measure-before-paint fix the highest-leverage change in the phase.
+
+**Findings that change the phase:**
+
+- **R3 amended the Compact definition** and the amendment looks right.
+  It adds *"is my agent connected and getting good context?"* as a
+  first-class monitor question, and reframes *"is anything broken"* from
+  ambient to incident-alert. Its argument: the steady-state user is
+  **supervising an agent**, not watching a build, so the README's
+  original three questions were a pipeline operator's. **Eric to
+  confirm** — this supersedes the working definition in the decision log.
+- **Three tracks independently converged on a missing primitive:** an
+  **on-demand incident surface**. R6's slide-over drawer, R3's verdict
+  that daemon logs are an incident tool, and R2's `keep` on
+  `log-console` are one design element, not three. `D1` should treat it
+  as such.
+- **R2 quantified the idle cost:** ~44 req/min across 6 endpoints, with
+  hooks composed at the App root so closing a panel does not stop its
+  fetches. That is an IA finding as much as a performance one — the
+  panel is not the unit of data ownership.
+
+**Verified external claim:** R5's Tremor maintenance case checks out —
+installed 3.18.7, npm latest 3.18.7, last published 2025-01-13.
+
+**Outstanding reworks before `D1`:** R2's `graph-structure` / Queue-list
+answer, R3's T7 rewrite, R4's B-vs-E discrimination.
+
+### Reorientation — 2026-09-08
+
+Four days after research closed, three other phases now touch the same
+surface. See [`01_REORIENTATION_2026-09-08.md`](01_REORIENTATION_2026-09-08.md)
+for the collision map, the re-scoped work, and the questions put to Eric.
+Short version: **the contested real estate is the chrome layer and the
+sidebar, not the panel grid** — and the design of those has to precede
+D1, not follow it.
+
+### Still open for Eric
+
+- **Does the VS Code panel become a real third surface?** Eric flagged
+  it as interesting, not decided. `D1` should probe whether Compact's
+  information design survives a ~320px webview, and report what it would
+  take — without designing it.
+- **Is the never-enabled search flow unwanted, or merely undiscovered?**
+  The hand-tuned layout never turned on `search` / `results` /
+  `context-options` / `context-output`. `R3` is asked to determine which.
+  See [`00b_EVIDENCE_hand-tuned-layout.md`](00b_EVIDENCE_hand-tuned-layout.md) §3.3.

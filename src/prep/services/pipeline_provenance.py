@@ -32,6 +32,8 @@ _STAGE_MANIFEST_FILE = {
     "concepts": "concepts_manifest.json",
     "audit": "audit_manifest.json",
     "antibodies": "antibodies_manifest.json",
+    # Archeology (Plan 2026-09-08, addendum B4) — separate build path.
+    "archeology": "trace_archeology_manifest.json",
 }
 
 _STAGE_TO_REBUILD_SCOPE = {
@@ -53,6 +55,9 @@ _STAGE_TO_REBUILD_SCOPE = {
     "concepts": None,
     "audit": None,
     "antibodies": None,
+    # Archeology (Plan 2026-09-08, addendum B4) — separate build path, not
+    # part of the 15-stage matrix. Per-stage recover like the finalize stages.
+    "archeology": None,
 }
 
 

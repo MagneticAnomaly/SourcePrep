@@ -205,8 +205,8 @@ _CORE_TOOLS = [
                 },
                 "max_hops": {
                     "type": "integer",
-                    "description": "Traversal depth. 1 = direct only, 2 = include transitive. Default: 2.",
-                    "default": 2,
+                    "description": "Traversal depth. 1 = direct dependents only (default — a short, actionable list). 2+ = include transitive; expand when the direct list isn't enough.",
+                    "default": 1,
                 },
                 "scope": {
                     "type": "string",
@@ -861,8 +861,8 @@ LEGACY_TOOLS = [
                 },
                 "max_hops": {
                     "type": "integer",
-                    "description": "Maximum traversal depth. 1 = direct dependents only, 2 = include transitive dependents. Default: 2.",
-                    "default": 2,
+                    "description": "Maximum traversal depth. 1 = direct dependents only (default — a short, actionable list). 2+ = include transitive; expand when needed.",
+                    "default": 1,
                 },
                 "project_id": {
                     "type": "string",

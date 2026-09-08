@@ -1051,6 +1051,62 @@ class PipelineOrchestrator:
 
         return self._start_group(project_id, "fast_sync", FAST_SYNC_STAGES, resume_from=resume)
 
+    def _locality_gate_blocks(self, project_id: str, group: str) -> bool:
+        """True when this project must run local models and a slot is not one.
+
+        Host-scope projects index a machine's own configuration tree, so their
+        content must not reach a vendor. Those projects set
+        ``admin_policy.model.require_local_models`` in team_config.json.
+
+        The check runs once per group rather than per call: the LLM stages fan
+        out across worker threads, so a run that trips partway through has
+        already sent earlier payloads. Once a project has opted in, anything
+        unverifiable blocks the run — a project that cannot be resolved has not
+        opted in and is left alone.
+        """
+        try:
+            from prep.core.team_config import load_admin_policy
+            from prep.services.project_helpers import require_project
+
+            project_root = Path(require_project(project_id).path)
+            policy = load_admin_policy(project_root)
+        except Exception:
+            logger.debug(
+                "[%s] locality gate: project not resolvable, not gating", project_id,
+                exc_info=True,
+            )
+            return False
+
+        if not policy.model.require_local_models:
+            return False
+
+        # Past this point the project HAS opted in, so failure blocks.
+        try:
+            from prep.core.model_locality import find_nonlocal_slot_targets
+            from prep.server import _load_ui_config
+
+            llm_config = _load_ui_config().get("llm_config") or {}
+        except Exception as e:
+            logger.error(
+                "[%s] Refusing %s: this project requires models that run on this "
+                "machine and the LLM configuration could not be read to verify "
+                "that (%s).", project_id, group, e,
+            )
+            return True
+
+        violations = find_nonlocal_slot_targets(llm_config, policy)
+        if not violations:
+            return False
+
+        logger.error(
+            "[%s] Refusing %s: this project requires models that run on this "
+            "machine. %d configured slot(s) cannot be proven local:",
+            project_id, group, len(violations),
+        )
+        for line in violations:
+            logger.error("[%s]   %s", project_id, line)
+        return True
+
     def run_deep_enrichment(self, project_id: str, force_from_start: bool = False) -> bool:
         """Start the Deep Enrichment group (stages 6-11).
 
@@ -1064,6 +1120,8 @@ class PipelineOrchestrator:
         happen automatically.
         """
         if not self._check_project_active(project_id):
+            return False
+        if self._locality_gate_blocks(project_id, "deep_enrichment"):
             return False
         # Phase 93: Don't start deep enrichment while fast_sync is active.
         # _start_group already has a cross-group guard (line ~1229), but that
@@ -1177,6 +1235,8 @@ class PipelineOrchestrator:
         Auto-detects resume point from disk state.
         """
         if not self._check_project_active(project_id):
+            return False
+        if self._locality_gate_blocks(project_id, "finalize"):
             return False
         from .stages import FINALIZE_STAGES
         # Don't start finalize while enrich is active or paused (F-64)
@@ -1656,6 +1716,20 @@ class PipelineOrchestrator:
         """Cancel the Finalize group."""
         return self._cancel_group(project_id, "finalize")
 
+    def cancel_archeology(self, project_id: str) -> bool:
+        """Cancel a running archeology build (Plan 2026-09-08, addendum D2).
+
+        Archeology is a separate build path, not one of the 15-stage pipeline
+        groups, so it does not go through ``_cancel_group``.  Instead it
+        cancels the ``ARCHEOLOGY`` build slot directly via the build
+        orchestrator.  The archeology workers check the cancel token between
+        requests (addendum A6) and flush partial results to
+        ``trace_subsystem_blueprints.jsonl`` before stopping.
+        """
+        from prep.services.build_orchestrator import BuildType
+
+        return self._orchestrator.cancel(project_id, BuildType.ARCHEOLOGY)
+
     def pause_fast_sync(self, project_id: str) -> bool:
         """Pause the Fast Sync group.  The current stage flushes partial
         results and stops.  Resume with ``resume_paused()``."""
@@ -1677,6 +1751,13 @@ class PipelineOrchestrator:
         resumed stage's worker will skip already-processed items
         (incremental).
         """
+        # Resume does not pass through _start_group, so it needs its own
+        # gate. swap_model() pauses and resumes precisely so workers pick up
+        # a changed LLM config, which would otherwise move a restricted
+        # project onto a cloud model mid-run.
+        if group != "fast_sync" and self._locality_gate_blocks(project_id, group):
+            return False
+
         with self._lock:
             key = (project_id, group)
             run = self._runs.get(key)
@@ -2074,6 +2155,17 @@ class PipelineOrchestrator:
         Uses ``PipelineGroupStateMachine`` with ``ActiveProjectGuard``
         to enforce activity checks and formal state transitions.
         """
+        # Choke point for the locality gate. run_deep_enrichment and
+        # run_finalize check earlier so they refuse before any setup work,
+        # but every other entry reaches a model only through here --
+        # run_single_stage (a finalize stage under its own group identity)
+        # and run_deepening_only both bypass those two methods. fast_sync is
+        # exempt by design: its LLM stages are profile-gated off for
+        # system_config scopes and embedding runs locally, so a restricted
+        # project can still index and embed its tree.
+        if group != "fast_sync" and self._locality_gate_blocks(project_id, group):
+            return False
+
         with self._lock:
             # Block if this group is already running OR paused. The paused
             # case is critical: hydration on daemon restart rebuilds a

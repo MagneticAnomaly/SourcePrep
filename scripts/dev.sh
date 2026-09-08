@@ -42,7 +42,7 @@ trap cleanup_all EXIT INT TERM HUP
 
 # Port definitions
 DAEMON_PORT=8400
-DASHBOARD_PORT=5174
+DASHBOARD_PORT=5274
 STORYBOOK_PORT=6006
 STORYBOOK_PUBLIC_PORT=6007
 MARKETING_PORT=3000
@@ -149,54 +149,18 @@ main() {
     fi
     echo ""
 
-    # Start Dashboard Frontend
+    # Start Dashboard Frontend (auto-opens in browser; --no-open default overridden)
     log_info "Starting Dashboard frontend on port $DASHBOARD_PORT..."
-    (source ~/.nvm/nvm.sh && nvm use 20 >/dev/null && cd "$PROJECT_ROOT/src/prep/dashboard" && npm run dev -- --port $DASHBOARD_PORT --host) &
+    (source ~/.nvm/nvm.sh && nvm use 20 >/dev/null && cd "$PROJECT_ROOT/src/prep/dashboard" && npm run dev -- --port $DASHBOARD_PORT --host --open) &
     DASHBOARD_PID=$!
     echo ""
 
-    # Storybook's Vite builder pre-bundles deps. The cache lives in
-    # ~/.cache/prep-sb-vite/ (configured in .storybook/main.ts) rather
-    # than node_modules/.cache/ because the repo is on slow external
-    # storage (/Volumes/...) and Vite's dep optimizer hits FS-flush race
-    # conditions on USB drives — chunk files are signalled ready before
-    # the OS finishes flushing, producing "chunk-XXX.js does not exist"
-    # 404s mid-session. Local-SSD cache eliminates the race.
-    #
-    # Wipe both locations: the new on-SSD cache AND the legacy
-    # node_modules/.cache/ in case any leftover bundles are still being
-    # served by mistake.
-    log_info "Clearing Storybook Vite cache (on-SSD + legacy)..."
-    rm -rf "$HOME/.cache/prep-sb-vite" 2>/dev/null || true
-    rm -rf "$PROJECT_ROOT/packages/ui/node_modules/.cache" 2>/dev/null || true
-    log_success "Vite cache cleared"
-    echo ""
-
-    # Start Storybook (private — full set, autodocs on)
-    log_info "Starting Storybook (private) on port $STORYBOOK_PORT..."
-    (source ~/.nvm/nvm.sh && nvm use 20 >/dev/null && cd "$PROJECT_ROOT/packages/ui" && npm run storybook -- -p $STORYBOOK_PORT) &
-    STORYBOOK_PID=$!
-    echo ""
-
-    # Start public-mode Storybook (mirrors what ships at storybook.sourceprep.io)
-    log_info "Starting Storybook (public preview) on port $STORYBOOK_PUBLIC_PORT..."
-    (source ~/.nvm/nvm.sh && nvm use 20 >/dev/null && cd "$PROJECT_ROOT/packages/ui" && STORYBOOK_PUBLIC=true npx storybook dev -p $STORYBOOK_PUBLIC_PORT --no-open --quiet) &
-    STORYBOOK_PUBLIC_PID=$!
-    echo ""
-
-    # Build the public Storybook bundle (one-shot, in background) so the
-    # storybook.sourceprep.io artifact is fresh under packages/ui/storybook-static/
-    # for inspection. Logs to /tmp/storybook-public-build.log so dev.sh output
-    # stays clean. See docs/Phase131_StorybookCuration/.
-    log_info "Building public Storybook bundle in background → /tmp/storybook-public-build.log"
-    (
-        source ~/.nvm/nvm.sh && nvm use 20 >/dev/null \
-          && cd "$PROJECT_ROOT/packages/ui" \
-          && npm run build-storybook:public >/tmp/storybook-public-build.log 2>&1 \
-          && log_success "Public Storybook bundle ready → packages/ui/storybook-static/" \
-          || log_warn "Public Storybook build failed — see /tmp/storybook-public-build.log"
-    ) &
-    PUBLIC_SB_PID=$!
+    # NOTE: Storybook (private + public preview + public bundle build) is no
+    # longer started by dev.sh. Run it manually when needed:
+    #   cd packages/ui && npm run storybook   # private, :6006
+    #   STORYBOOK_PUBLIC=true npx storybook dev -p 6007   # public preview
+    # The kill_port cleanup for the storybook ports is retained below so
+    # --kill still tears down any you started by hand.
     echo ""
 
     # Start Websites (turbo dev runs all apps)
@@ -220,8 +184,6 @@ main() {
     echo "╠══════════════════════════════════════════════════════════════╣"
     echo "║  Prep Daemon     │  http://localhost:$DAEMON_PORT              ║"
     echo "║  Dashboard UI      │  http://localhost:$DASHBOARD_PORT              ║"
-    echo "║  Storybook         │  http://localhost:$STORYBOOK_PORT               ║"
-    echo "║  Storybook public  │  http://localhost:$STORYBOOK_PUBLIC_PORT               ║"
     echo "║  Marketing Site    │  http://localhost:$MARKETING_PORT               ║"
     echo "║  Docs Site         │  http://localhost:$DOCS_PORT               ║"
     echo "║  Support Site      │  http://localhost:$SUPPORT_PORT               ║"

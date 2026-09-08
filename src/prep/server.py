@@ -496,6 +496,11 @@ def _get_llm_client_for_slot(slot: str):
         "large": "large_model",
         "code": "code_model",
         "coordinator": "coordinator_model",
+        # Plan 2026-09-08 (O6): archeology's two frontier slots. Deliberately
+        # absent from _SLOT_FALLBACK_TO_SMALL — an unconfigured frontier slot
+        # must refuse the run, never quietly serve it from the small model.
+        "frontier_archeology": "frontier_archeology_model",
+        "frontier_archeology_coordinator": "frontier_archeology_coordinator_model",
     }
     slot_key = SLOT_MAP.get(slot, slot)
 
@@ -636,13 +641,21 @@ TASK_TO_SLOT: dict[str, str] = {
     "augmentation":    "small",
     "advisor":         "large",   # Phase 63: opportunity discovery pipeline
     "concepts":        "large",   # Phase 74: concept seeding pipeline
+    # Plan 2026-09-08 (O6): deep codebase archeology.
+    "archeology.subsystem": "frontier_archeology",
+    "archeology.protocol":  "frontier_archeology_coordinator",
+    "archeology.redteam":   "frontier_archeology_coordinator",
 }
 
 # Tasks whose structured slot falls back to "small" when the primary slot is unconfigured.
 _SLOT_FALLBACK_TO_SMALL = {"code", "large"}
 
 # Tasks whose mapped-mode blocks should use the long (600s) timeout
-_LONG_TIMEOUT_TASKS = {"enrichment", "clustering", "atlas", "deepening", "audit", "goalposts"}
+_LONG_TIMEOUT_TASKS = {
+    "enrichment", "clustering", "atlas", "deepening", "audit", "goalposts",
+    # A million-token prompt does not return inside 120s.
+    "archeology.subsystem", "archeology.protocol", "archeology.redteam",
+}
 
 
 def _get_llm_client_for_task(task_id: str):
@@ -774,6 +787,7 @@ def _get_model_identity_for_task(task_id: str) -> tuple | None:
 # circular imports — each router does `from prep.server import <helper>`.
 
 from prep.api.routers.agents import router as agents_router
+from prep.api.routers.archeology import router as archeology_router
 from prep.api.routers.architecture import router as architecture_router
 from prep.api.routers.audit import router as audit_router
 from prep.api.routers.collaboration import router as collaboration_router
@@ -788,6 +802,7 @@ from prep.api.routers.observations import router as observations_router
 from prep.api.routers.opportunities import router as opportunities_router
 from prep.api.routers.pipeline import router as pipeline_router
 from prep.api.routers.pm_push import router as pm_push_router
+from prep.api.routers.pre_edit import router as pre_edit_router
 from prep.api.routers.projects import router as projects_router
 from prep.api.routers.queue import router as queue_router
 from prep.api.routers.roadmap import router as roadmap_router
@@ -806,11 +821,13 @@ app.include_router(knowledge_router)
 app.include_router(llm_router)
 app.include_router(projects_router)
 app.include_router(pipeline_router)
+app.include_router(archeology_router)
 app.include_router(settings_router)
 app.include_router(scope_router)
 app.include_router(scopes_router)
 app.include_router(observations_router)
 app.include_router(concepts_router)
+app.include_router(pre_edit_router)
 app.include_router(audit_router)
 app.include_router(compute_router)
 app.include_router(goalposts_router)

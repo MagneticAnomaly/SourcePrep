@@ -484,8 +484,9 @@ function CommLink() {
 
 function SystemIndex() {
   // Derived from the single source of truth (`panels`). Only status==='live'
-  // panels appear in the footer -- the placeholder 5th slot is excluded, so there
-  // is no dead "Visit Website" link and no placeholder name in the footer.
+  // panels appear in the footer. All 5 apps are live (Applivation, SourcePrep,
+  // HomeColab, DinnerVision, DebateHaus), so the footer lists 5. If a panel is
+  // ever marked 'placeholder', it is excluded here (no dead "Visit Website" link).
   const apps = panels
     .filter((p) => p.status === 'live')
     .map((p) => ({ name: p.name, icon: p.icon, url: p.url, tagline: p.tagline }));

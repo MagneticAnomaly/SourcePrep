@@ -1498,6 +1498,20 @@ class MCPServer:
             if l2_section:
                 md_parts.append(l2_section)
 
+        # Plan 2026-09-08 (O5/A9): Archeology L0 — the executive plus one
+        # line per cluster, hard-capped so it fits inside prep()'s budget.
+        try:
+            from prep.mcp.archeology_lod import load_l0, resolve_idx_dir
+            _arch_idx = resolve_idx_dir(project_id)
+            if _arch_idx is not None:
+                _l0 = load_l0(_arch_idx)
+                if _l0:
+                    md_parts.append("\n---\n")
+                    md_parts.append(_l0)
+                    result["archeology_snapshot"] = True
+        except Exception as e:
+            logger.debug("Archeology L0 failed: %s", e)
+
         # Phase 87: Inject immune system alerts into ambient context
         try:
             from prep.core.alert_queue import alert_queue
@@ -1777,7 +1791,7 @@ class MCPServer:
         self,
         file_path: Optional[str] = None,
         symbol: Optional[str] = None,
-        max_hops: int = 2,
+        max_hops: int = 1,
         scope: Optional[str] = None,  # Phase 120: named scope (informational only for trace)
         project_override: Optional[str] = None,
     ) -> Dict[str, Any]:
@@ -1796,7 +1810,7 @@ class MCPServer:
         try:
             max_hops = min(int(max_hops), 4)
         except Exception:
-            max_hops = 2
+            max_hops = 1
 
         data = await self._api_get(
             f"/projects/{project_id}/trace/impact/{node_id}?max_hops={max_hops}&max_nodes=30"
@@ -1808,10 +1822,15 @@ class MCPServer:
         target = data.get("target", {})
         dependents = data.get("dependents", [])
 
-        # Phase 83 P0: Filter stdlib/external from dependents
+        # Phase 83 P0: Filter stdlib/external from dependents. The
+        # dependent dicts carry the NODE kind in `kind` (review fix —
+        # the old filter read the edge kind, which never equals
+        # "external_module", and an `id` field that was never present,
+        # so it filtered nothing).
         dependents = [d for d in dependents
                      if d.get("kind") != "external_module"
-                     and not d.get("id", "").startswith("ext:")]
+                     and not d.get("name", "").startswith("ext:")
+                     and not d.get("path", "").startswith("ext:")]
 
         # Format as human-readable summary for the LLM.
         # P122-D3: when target is missing both name and path, the file
@@ -1841,7 +1860,7 @@ class MCPServer:
                 lines.append(f"Direct dependents ({len(d1)}):")
                 for dep in d1:
                     sig = dep.get("signature", dep.get("name", "?"))
-                    kind = dep.get("kind", "")
+                    kind = dep.get("edge_kind") or dep.get("kind", "")
                     path = dep.get("path", "")
                     doc = dep.get("docstring", "")
                     entry = f"  {sig} ({path}) [{kind}]"
@@ -1853,6 +1872,11 @@ class MCPServer:
                 lines.append(f"\nTransitive dependents ({len(d2)}):")
                 for dep in d2:
                     lines.append(f"  {dep.get('name', '?')} ({dep.get('path', '')})")
+            elif max_hops <= 1:
+                lines.append(
+                    "\nShowing direct dependents only (depth 1). "
+                    "Call again with max_hops=2 to include transitive dependents."
+                )
         else:
             lines.append("No dependents found — this node has no reverse dependencies.")
 
@@ -2367,14 +2391,30 @@ class MCPServer:
             sev = f.get("severity", "info")
             severity_counts[sev] = severity_counts.get(sev, 0) + 1
 
-        # Return top findings with full detail
+        # Return top findings with full detail. Halbert review 3.7: the data
+        # model already carries priority/effort — surface them and map the
+        # P0-P3 scale onto the four triage buckets so the agent gets an
+        # action recommendation, not just a severity label. Unknown
+        # priorities (e.g. P4) fall back to "monitor".
+        _TRIAGE = {
+            "P0": "fix-now",
+            "P1": "fix-soon",
+            "P2": "monitor",
+            "P3": "accept-risk",
+        }
         top_findings = []
         for f in findings[:15]:
+            priority = f.get("priority", "")
             entry: Dict[str, Any] = {
                 "severity": f.get("severity"),
                 "title": f.get("title"),
                 "action": f.get("suggested_action"),
+                "triage": _TRIAGE.get(str(priority), "monitor"),
             }
+            if priority:
+                entry["priority"] = priority
+            if f.get("effort"):
+                entry["effort"] = f["effort"]
             if f.get("file_paths"):
                 entry["files"] = f["file_paths"][:3]
             top_findings.append(entry)
@@ -3871,6 +3911,17 @@ class MCPServer:
             ],
         },
         {
+            "name": "prep-archeology",
+            "description": "Read one subsystem's archeology dossier — verified model, state machine, and long-form narrative",
+            "arguments": [
+                {
+                    "name": "cluster",
+                    "description": "Subsystem name or cluster id from the Archeology section of `prep`",
+                    "required": True,
+                },
+            ],
+        },
+        {
             "name": "prep-health",
             "description": "Check codebase health — audit findings, tech debt, and improvement recommendations",
             "arguments": [
@@ -4012,6 +4063,63 @@ class MCPServer:
                 ],
             }
 
+        elif name == "prep-archeology":
+            # Plan 2026-09-08 (O5): L1 + L3 for one cluster, matched by
+            # cluster id first and then by name, so the label an agent read
+            # in prep()'s Archeology section is enough to ask with.
+            wanted = str(arguments.get("cluster", "")).strip()
+            body = f"No archeology snapshot holds a subsystem called '{wanted}'."
+            try:
+                from prep.mcp.archeology_lod import (
+                    _read_dossiers, load_l1, load_l3, resolve_idx_dir,
+                )
+                pid = await self._resolve_project_id()
+                idx = resolve_idx_dir(pid)
+                cid = None
+                if idx is not None and wanted:
+                    dossiers = _read_dossiers(idx)
+                    if wanted in dossiers:
+                        cid = wanted
+                    else:
+                        cid = next(
+                            (k for k, d in dossiers.items()
+                             if str(d.get("name", "")).lower() == wanted.lower()),
+                            None,
+                        )
+                if idx is not None and cid:
+                    import json as _json
+                    l1 = load_l1(idx, cid) or {}
+                    l3 = load_l3(idx, cid)
+                    body = (
+                        f"## {l1.get('name', cid)} (`{cid}`)\n\n"
+                        "### Verified model (L1)\n\n```json\n"
+                        + _json.dumps(l1, indent=2, ensure_ascii=False)
+                        + "\n```\n\n### Narrative (L3)\n\n"
+                        + (l3 or "_No narrative was recorded for this subsystem._")
+                    )
+            except Exception as e:
+                logger.debug("prep-archeology prompt failed: %s", e)
+            return {
+                "description": "Subsystem archeology dossier",
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": {
+                            "type": "text",
+                            "text": (
+                                f"Explain the `{wanted}` subsystem to me using its archeology dossier "
+                                "below, then answer my questions about it.\n\n"
+                                "Treat every claim's verdict as its confidence: `verified` matches a real "
+                                "parser edge, `plausible` only an inferred one, `absent` matches no edge in "
+                                "the graph at all — say so rather than repeating an absent claim as fact.\n\n"
+                                "Call `prep_search` for anything the dossier leaves open.\n\n"
+                                + body
+                            ),
+                        },
+                    }
+                ],
+            }
+
         elif name == "prep-health":
             focus = arguments.get("focus", "")
             focus_text = f" Focus on: {focus}." if focus else ""
@@ -4142,17 +4250,84 @@ class MCPServer:
             )
         self._mcp_call_times.append(now)
 
-    def _audit_mcp_call(self, tool_name: str, args: Dict[str, Any]) -> None:
-        """EA-B12: Record MCP tool call to audit log."""
+    # Phrases the tools emit when a call succeeded but found nothing useful.
+    _EMPTY_RESULT_MARKERS = (
+        "No results found for:",
+        "No symbols found matching:",
+        "No dependents found",
+        "No observations found",
+        "No concepts found",
+        "setup in progress",
+    )
+
+    @staticmethod
+    def _result_is_empty(result: Any, text: str) -> bool:
+        """True when a call succeeded but returned nothing an agent can use."""
+        if isinstance(result, dict):
+            if result.get("count") == 0:
+                return True
+            for key in ("results", "dependents", "observations", "findings"):
+                if key in result and not result[key]:
+                    return True
+        return any(marker in text for marker in MCPServer._EMPTY_RESULT_MARKERS)
+
+    def _audit_mcp_call(
+        self,
+        original_name: str,
+        tool_name: str,
+        args: Dict[str, Any],
+        *,
+        result: Any,
+        response: Optional[Dict[str, Any]],
+        project_id: Optional[str],
+        elapsed_ms: float,
+        error: Optional[BaseException],
+    ) -> None:
+        """Record one MCP tool call to the audit log (dogfood telemetry).
+
+        Captures enough to compute per-project, per-tool empty-result
+        rates and latency after the fact: canonical tool, legacy alias,
+        client, what the agent asked about, result size, whether the
+        result was empty, and any error.  Best-effort: never raises.
+        """
         try:
             from prep.core.audit_log import get_audit_log
 
-            audit = get_audit_log()
-            audit.record(
-                event_type="mcp_tool_call",
+            text = ""
+            if response:
+                text = "".join(
+                    str(c.get("text", ""))
+                    for c in response.get("content", [])
+                    if isinstance(c, dict)
+                )
+            query = next(
+                (str(args[k]) for k in ("query", "task", "symbol", "file_path") if args.get(k)),
+                None,
+            )
+            intent = None
+            if isinstance(result, dict) and isinstance(result.get("_intent"), dict):
+                intent = result["_intent"].get("detected")
+
+            details: Dict[str, Any] = {
+                "tool": tool_name,
+                "client": self._client_name,
+                "query": query[:200] if query else None,
+                "intent": intent,
+                "result_chars": len(text),
+                "empty": error is None and self._result_is_empty(result, text),
+                "error": type(error).__name__ if error is not None else None,
+                "elapsed_ms": round(elapsed_ms, 1),
+                "args_keys": sorted(args.keys()),
+            }
+            if original_name != tool_name:
+                details["alias"] = original_name
+
+            get_audit_log().record(
+                "mcp_tool_call",
+                f"MCP tool called: {tool_name}",
                 severity="info",
-                message=f"MCP tool called: {tool_name}",
-                metadata={"tool": tool_name, "args_keys": list(args.keys())},
+                project_id=project_id,
+                **details,
             )
         except Exception:
             pass  # Audit logging is best-effort
@@ -4165,14 +4340,20 @@ class MCPServer:
         prep_observe) are handled directly. Legacy tool names are
         transparently routed via TOOL_ALIASES with parameter transforms.
         """
+        import time
+
         from prep.mcp_tools import TOOL_ALIASES
 
         original_name = params.get("name", "")
         args = params.get("arguments", {})
 
-        # EA-B12: Rate limit + audit log
+        # EA-B12: Rate limit. The audit record is written in the
+        # ``finally`` below so it can carry the outcome of the call.
         self._check_rate_limit()
-        self._audit_mcp_call(original_name, args)
+        started = time.monotonic()
+        result: Any = None
+        response: Optional[Dict[str, Any]] = None
+        caught: Optional[BaseException] = None
 
         # Phase 50: Resolve legacy aliases to new tool names.
         # Apply parameter transforms for consolidated tools.
@@ -4212,6 +4393,7 @@ class MCPServer:
                 name = resolved
 
         project_override = args.get("project_id")
+        resolved_pid: Optional[str] = project_override
 
         try:
             # ── Primary tools (new consolidated set) ────────────────
@@ -4353,7 +4535,7 @@ class MCPServer:
                     result = await self.tool_impact(
                         file_path=clean_query if "/" in clean_query else None,
                         symbol=clean_query if "/" not in clean_query else None,
-                        max_hops=2,
+                        max_hops=1,
                         scope=args.get("scope"),  # Phase 120
                         project_override=project_override,
                     )
@@ -4428,6 +4610,34 @@ class MCPServer:
                         "original_query": query_text,
                         "clean_query": clean_query,
                     }
+
+                # Plan 2026-09-08 (O5, E5/F3): attach archeology claims to the
+                # hits for the two intents that ask *why* and *what reaches
+                # what*. Applied to assembled hits, never inside index.search().
+                if (
+                    isinstance(result, dict)
+                    and detected_intent in (SearchIntent.TRACE, SearchIntent.RATIONALE)
+                ):
+                    try:
+                        from prep.mcp.archeology_lod import (
+                            attach_to_hits, render_attachments, resolve_idx_dir,
+                        )
+                        _pid = await self._resolve_project_id(override=project_override)
+                        _idx = resolve_idx_dir(_pid)
+                        if _idx is not None:
+                            _hits = []
+                            for _key in ("chunks", "sources"):
+                                _v = result.get(_key)
+                                if isinstance(_v, list):
+                                    _hits.extend(_v)
+                            if _hits and attach_to_hits(_idx, _hits):
+                                _md = render_attachments(_hits)
+                                if _md:
+                                    result["_to_markdown"] = (
+                                        result.get("_to_markdown", "") + _md
+                                    )
+                    except Exception as e:
+                        logger.debug("Archeology attachment failed: %s", e)
                 # Phase 50 Sprint 3: Nudge if prep hasn't been called yet
                 if not self._prep_called and isinstance(result, dict):
                     md = result.get("_to_markdown", "")
@@ -4496,7 +4706,7 @@ class MCPServer:
                     result = await self.tool_impact(
                         file_path=args.get("file_path"),
                         symbol=args.get("symbol"),
-                        max_hops=args.get("max_hops", 2),
+                        max_hops=args.get("max_hops", 1),
                         scope=args.get("scope"),  # Phase 120
                         project_override=project_override,
                     )
@@ -4640,7 +4850,6 @@ class MCPServer:
             # Phase 55: Inject resolved project metadata into every response.
             # This helps LLMs detect misrouted requests (e.g. DebateHaus
             # workspace getting HomeColab data).
-            resolved_pid = project_override
             if not resolved_pid:
                 try:
                     resolved_pid = await self._resolve_project_id()
@@ -4664,16 +4873,31 @@ class MCPServer:
                     result["_project"] = resolved_pid
                 text = json.dumps(result, indent=2)
 
-            return {
+            response = {
                 "content": [{"type": "text", "text": text}],
                 "isError": False,
             }
 
         except (DaemonUnavailableError, DaemonError, InvalidParamsError) as e:
-            return {
+            caught = e
+            response = {
                 "content": [{"type": "text", "text": str(e)}],
                 "isError": True,
             }
+        finally:
+            self._audit_mcp_call(
+                original_name,
+                name,
+                args,
+                result=result,
+                response=response,
+                project_id=resolved_pid,
+                elapsed_ms=(time.monotonic() - started) * 1000,
+                error=caught or sys.exc_info()[1],
+            )
+
+        assert response is not None
+        return response
 
     async def handle_request(self, request: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         """Handle a JSON-RPC request."""

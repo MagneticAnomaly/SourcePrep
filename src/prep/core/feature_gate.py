@@ -62,6 +62,9 @@ FEATURE_TIERS = {
     "auto_fast_sync": Tier.FREE,        # Auto Fast Sync on file changes
     "auto_deep_enrichment": Tier.FREE,  # Auto/scheduled Deep Enrichment
     "auto_scope_rebuild": Tier.FREE,    # Auto Knowledge Scope rebuild on selection change
+    # Plan 2026-09-08 (B9): Deep Codebase Archeology. Provisionally Pro —
+    # the tier is a product decision that has not been ruled on yet.
+    "archeology": Tier.MONTHLY,         # One-time frontier reverse-engineering snapshot
 }
 
 

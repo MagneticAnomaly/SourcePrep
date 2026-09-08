@@ -1,0 +1,37 @@
+"""Tests for the MCP HTTP transport dependency guard.
+
+The guard in prep.mcp.transport must reflect reality: if FastAPI and uvicorn
+are importable, the HTTP transport must consider itself available. A guard that
+reports "not installed" when the packages ARE installed sends debugging in
+entirely the wrong direction.
+"""
+import pytest
+
+
+def test_http_transport_available_when_fastapi_and_uvicorn_installed():
+    """FastAPI/uvicorn present => the transport guard must not null them out."""
+    pytest.importorskip("fastapi")
+    pytest.importorskip("uvicorn")
+
+    from prep.mcp import transport
+
+    assert transport.FastAPI is not None, (
+        "transport.FastAPI is None even though fastapi imports fine — "
+        "the guard is catching an unrelated ImportError and disabling "
+        "the whole HTTP transport."
+    )
+    assert transport.uvicorn is not None, (
+        "transport.uvicorn is None even though uvicorn imports fine."
+    )
+
+
+def test_base_http_middleware_is_a_real_class_not_the_object_fallback():
+    """BaseHTTPMiddleware must be the real Starlette class, not the `object` stub."""
+    pytest.importorskip("starlette")
+
+    from prep.mcp import transport
+
+    assert transport.BaseHTTPMiddleware is not object, (
+        "BaseHTTPMiddleware fell back to `object`, so any middleware "
+        "subclassing it silently loses its ASGI behaviour."
+    )

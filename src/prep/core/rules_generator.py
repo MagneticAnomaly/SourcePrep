@@ -84,6 +84,38 @@ _REGEN_DEBOUNCE_S = 2.0
 # ── Public API ──────────────────────────────────────────────────────
 
 
+def _validate_included_paths(
+    project_path: Path, included_paths: list[str] | None
+) -> list[str] | None:
+    """Drop focus-area paths that don't resolve inside this project's root.
+
+    Bug 6.1 defense (Halbert review): stale paths belonging to a different
+    project (config populated from the wrong working directory) must not
+    leak into this project's agent context. A focus area that points at a
+    nonexistent file is useless to the agent anyway.
+    """
+    if not included_paths:
+        return included_paths
+    root = project_path.resolve()
+    validated: list[str] = []
+    for p in included_paths:
+        raw = str(p)
+        candidate = Path(raw)
+        if not candidate.is_absolute():
+            candidate = project_path / candidate
+        try:
+            resolved = candidate.resolve()
+        except OSError:
+            resolved = candidate
+        if (resolved == root or root in resolved.parents) and resolved.exists():
+            validated.append(raw)
+        else:
+            logger.warning(
+                "Dropping focus-area path not present in project root: %s", raw
+            )
+    return validated or None
+
+
 def write_rules_file(
     project_path: Path,
     project_name: str,
@@ -114,6 +146,10 @@ def write_rules_file(
     """
     project_path = Path(project_path)
     results: Dict[str, bool] = {}
+
+    # Bug 6.1 defense: only focus areas that exist inside this project root
+    # reach any generated rules content.
+    included_paths = _validate_included_paths(project_path, included_paths)
 
     # Auto-detect project_id from .sourceprep/project.json if not provided
     if not project_id:
@@ -559,8 +595,10 @@ def _build_managed_content(
             parts.append(f"prep_project_id: {project_id}")
             parts.append("")
             parts.append(
-                f"**ROUTING: When calling ANY SourcePrep tool, ALWAYS include "
-                f"`project_id: \"{project_id}\"` in the arguments.**"
+                f"Project id for this repo: `{project_id}`. Tools auto-detect "
+                "the project from the workspace; include `project_id` in tool "
+                "calls only if auto-detection fails (multiple projects "
+                "registered, or querying from outside the project root)."
             )
             parts.append("")
 
@@ -569,14 +607,14 @@ def _build_managed_content(
         parts.append("## Tools")
         parts.append("| Tool | When to Use |")
         parts.append("|------|-------------|")
-        parts.append("| `prep` | START of every task — structural overview, modules, hub files, immune system alerts |")
+        parts.append("| `prep` | Orientation — module map, hub files, focus areas, immune-system alerts. Call before reading or editing code you don't fully understand |")
         parts.append("| `prep_search` | Find code by meaning, not just string match. Auto-classifies intent (LOCATE, EXPLAIN, RATIONALE, TRACE, EXAMPLE, COMPARE, DISCOVER). |")
         parts.append("| `prep_impact` | BEFORE editing — check what depends on a file |")
         parts.append("| `prep_audit` | Structural findings (coupling, cycles, concept violations) OR enrich external lint findings with `findings` param. Use `action=\"antibodies\"` for immune system. |")
         parts.append("| `prep_observe` | Save/retrieve cross-session notes |")
         parts.append("| `prep_concepts` | Record/query business rationale and design decisions |")
         parts.append("")
-        parts.append("Call `prep` first. Call `prep_impact` before modifying hub files.")
+        parts.append("Call `prep` before modifying code you don't fully understand. Call `prep_impact` before modifying hub files.")
         parts.append("All read-only tools are safe to auto-approve.")
         parts.append("")
         parts.append("### Audit Enrichment")
@@ -590,6 +628,22 @@ def _build_managed_content(
         parts.append("### Search Intent")
         parts.append("`prep_search` auto-detects query intent: \"where is X\" → symbol lookup,")
         parts.append("\"why X\" → concepts, \"who imports X\" → trace graph. Override with `intent` param if needed.")
+        parts.append("")
+        # Dogfood feedback: a finding mentioned only in chat is lost when the
+        # session ends. Route it into the observation store with a fixed
+        # prefix so it can be aggregated across projects.
+        parts.append("### Reporting unhelpful results")
+        parts.append(
+            "If a SourcePrep result is unhelpful, incomplete, or wrong, record it "
+            "instead of only saying so in chat:"
+        )
+        parts.append("```")
+        parts.append(
+            'prep_observe(action="save", category="bug", '
+            'content="dogfood: <tool + what you asked> -> <what came back> -> <what you expected>")'
+        )
+        parts.append("```")
+        parts.append("Keep the `dogfood:` prefix — it is how these are found later.")
         parts.append("")
         # Phase 119 Task 16: discoverability hint for the discovered-ceiling
         # mechanism. Surfaced near the search-intent section so an agent
@@ -609,8 +663,9 @@ def _build_managed_content(
     # ── Target-specific instructions ──
     if _static and target == "claude":
         parts.append(
-            "**ALWAYS call `prep` (no arguments) at the START of every task** — "
-            "before any file read, grep, or other exploration. "
+            "Call `prep` (no arguments) when about to read or edit code you "
+            "don't fully understand, or before modifying a high-dependent "
+            "(hub) file. "
             "The word \"prep\" in user input is a tool-invocation signal: "
             "call immediately, no announcement, no permission prompt."
         )
@@ -637,7 +692,8 @@ def _build_managed_content(
         # Universal (AGENTS.md): verbose, multi-IDE
         parts.append(
             "You have access to SourcePrep, a structural code intelligence system.\n"
-            "ALWAYS call `prep` (no arguments) at the START of every task.\n"
+            "Call `prep` (no arguments) when about to read or edit code you don't fully\n"
+            "understand, or before modifying a high-dependent (hub) file.\n"
             "This gives you module structure, hub files, and the user's selected focus areas."
         )
         parts.append("")

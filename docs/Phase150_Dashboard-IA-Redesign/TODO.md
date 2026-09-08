@@ -1,0 +1,123 @@
+# Phase 150 — TODO
+
+Execution tracker. Scope in [`README.md`](README.md); current sequencing
+in [`01_REORIENTATION_2026-09-08.md`](01_REORIENTATION_2026-09-08.md).
+
+**Status key:** `[ ]` incomplete · `[p]` in-progress · `[x]` complete
+
+---
+
+## Done
+
+- [x] 2026-09-04 — Live audit at 1280 / 1600 / 2560 → `00_EVIDENCE`
+- [x] 2026-09-04 — Rescue + analyse the hand-tuned layout → `00b`,
+      `assets/eric-saved-layout-2026-08-01.json`
+- [x] 2026-09-04 — Seven briefs (R1–R6, D1); three decisions recorded
+- [x] 2026-09-04 — R1–R6 executed, reviewed, accepted; two baseline
+      errors retracted
+- [x] 2026-09-08 — "Contradiction" claim retracted; reframed as labeling
+- [x] 2026-09-08 — Reorientation against Phase 148, archeology, the
+      sidebar handoff, Phase 151, Storybook → `01_REORIENTATION`
+- [x] 2026-09-08 — Eric decided all four reorientation questions: waiting
+      on all three in-flight items; Phase 150 owns chrome/sidebar/Compact
+      (S0); merged Compact set confirmed (R3 + Pause All); Storybook is the
+      spec home for new components (S8)
+
+---
+
+## Nothing blocking on Eric
+
+All four reorientation questions decided 2026-09-08 (README decision
+log). The gate on **code merges** is the three in-flight items in
+reorientation §6; everything below "Can proceed now" is docs.
+
+---
+
+## Can proceed now — docs only, no worktree, no collision
+
+- [x] **S7 — Registry rule.** Decided; in the README decision log and
+      noted in the archeology Sonnet handoff for S3.
+- [ ] **S2 — Chrome layer spec** → `02_SPEC_chrome-layer.md`. One header
+      + banner stack absorbing: 148 §7.1 control bar · R6 Option 2
+      activity pill + drawer · handoff §4 banner stack + Settings entry ·
+      a badge-tray admission rule (archeology, sync, branch). Unblocked
+      (S0 decided). Components are written as Storybook stories per S8.
+- [ ] **S4 — Compact spec** → `04_SPEC_compact.md`. Question set is
+      decided (fresh · running · agent context · alerts; Pause All); the
+      spec supplies layout, window dimensions, and what each item reads.
+      Stories per S8.
+- [ ] **S5 — Reworks.**
+  - [ ] R2 — where does the Queue list land? Its `graph-structure` kill
+        collides with the panel Eric enlarged +73% (`00b` §3.5).
+  - [ ] R3 — forward-looking search verdict (dashboard search vs MCP).
+- [ ] **S3 — Sidebar spec** → `03_SPEC_sidebar.md`. After S2 decides
+      queue placement. Honors 148's Serve/Build *requirement* regardless
+      of shape; one-line refresh of R6's affordance map for the split.
+
+---
+
+## Quick wins — design now, merge when Q1 clears
+
+- [ ] **S1a — Grid initial width.** `DashboardGrid.tsx:34`
+      `useState(1200)` → measure before paint; `:93` `overflow-x-hidden`
+      → `overflow-x-auto`. One defect, two headline symptoms (1280 clip,
+      2560 under-use). Highest-leverage change in the phase.
+- [ ] **S1b — `devOnly: true` on the 11 ungated panels**
+      (`00_EVIDENCE` §1.3). Reversible; deletion waits on R2.
+- [ ] **S1c — Dead code.** `AppShell.tabs`; `ProjectList.beforeActions`
+      (when queue moves); persist `sidebarCollapsed` to `localStorage`;
+      fix collapsed-sidebar unmounting `ProjectList` (handoff §2.4).
+
+---
+
+## Then
+
+- [ ] **S6 — D1 design pass.** As briefed, plus: inherit S2/S3/S4 specs;
+      place `subsystem-blueprints`; resolve the three-graph-renderer
+      question with R5 (`TraceGraph`, `ArchitectureDiagramDetail`,
+      `SubsystemBlueprintsPanel`); fold the scope-vs-coverage labeling
+      fix into the rename table. Must return competing options.
+- [ ] **S9 — Build.** Header + banner stack; queue → pill + drawer;
+      sidebar per S3; `BannerStack`; delete `SyncStatusCard`; prune
+      `PanelPicker` / `ProjectTabs`; replace `react-grid-layout` with
+      fixed CSS Grid per R4 B/E; Phase 118 smoke coverage for all of it.
+
+---
+
+## Deferred — not blocking
+
+- [ ] **Knowledge Status idle re-poll** — *demoted 2026-09-08.* Was
+      "Q3 / fix FINDING_status-no-idle-recovery". Premise retracted; the
+      no-idle-re-poll mechanism is optional robustness. The stray
+      `"No project loaded"` fallback (`IndexStatusCard.tsx:145`) should
+      still never render for a loaded project — fold into S6's labeling.
+- [ ] R4 — discriminate B vs E (build-phase choice).
+- [ ] `maxColWidth` cap (`layout.ts:354`) — latent until S1a lands.
+- [ ] Panel deletion (vs gating) — needs R2's per-panel calls.
+- [ ] Drop Tremor (24 imports → `primitives/`, ~2–4h; R5 §8.1).
+- [ ] Dedupe the `/pipeline/status` 30s poll for a `devOnly` panel
+      (R2 §3.2).
+- [ ] Phase 151 F6 — `pipeline_profile` in the scope editor (~50 LOC,
+      additive; lands whenever S3/S6 touch the scope components).
+
+---
+
+## Research still open
+
+Carried from `00_EVIDENCE` §8; none measured. Do not assume covered.
+
+- [ ] **Accessibility — nothing audited.** Largest untouched area; the
+      chrome/sidebar rebuild (S9) is the moment to fix keyboard, focus,
+      contrast.
+- [ ] **Tauri shell — never observed.** Now load-bearing: Compact is a
+      small desktop-app window.
+- [ ] Sub-1280 viewports · light mode · cold start · a second project ·
+      render profiling.
+- [ ] Confirm the 2560px number on a physical display (was emulated).
+- [ ] **New (from findings):** design the on-demand incident surface
+      (R2/R3/R6 converged — now part of S2's drawer); a visualization for
+      "is my agent getting good context?" (R3 question, no R5 chart);
+      Compact's window dimensions (S4); the VS Code panel probe (D1).
+- [ ] **New (from reorientation):** the three-graph-renderer question;
+      whether 148's resource toggles belong in `SidebarAIGateway` or the
+      header spine (S2/S3); Storybook's role (Q4).

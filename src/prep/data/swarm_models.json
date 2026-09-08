@@ -1,49 +1,71 @@
 {
-  "version": "0.1.0",
+  "version": "0.2.0",
   "last_reviewed": "2026-04-07",
   "min_groups_threshold": 3,
   "models": [
     {
       "id": "kimi-k2.5",
-      "providers": ["ollama"],
+      "providers": [
+        "ollama"
+      ],
       "contains": "kimi",
       "tier": "both",
-      "notes": "Primary supported model. Designed for agent swarm."
+      "notes": "Primary supported model. Designed for agent swarm.",
+      "frontier": false
     },
     {
       "id": "claude-sonnet-4",
-      "providers": ["anthropic", "openai-compatible"],
+      "providers": [
+        "anthropic",
+        "openai-compatible"
+      ],
       "contains": "sonnet",
       "tier": "both",
-      "notes": "Best cost/quality ratio."
+      "notes": "Best cost/quality ratio.",
+      "frontier": false
     },
     {
       "id": "claude-opus-4",
-      "providers": ["anthropic", "openai-compatible"],
+      "providers": [
+        "anthropic",
+        "openai-compatible"
+      ],
       "contains": "opus",
       "tier": "coordinator",
-      "notes": "Best synthesis quality."
+      "notes": "Best synthesis quality.",
+      "frontier": true
     },
     {
       "id": "gpt-5.4",
-      "providers": ["openai", "openai-compatible"],
+      "providers": [
+        "openai",
+        "openai-compatible"
+      ],
       "contains": "gpt-5",
       "tier": "both",
-      "notes": "Structured outputs. Outstanding agentic evals."
+      "notes": "Structured outputs. Outstanding agentic evals.",
+      "frontier": false
     },
     {
       "id": "gemini-pro",
-      "providers": ["openai-compatible", "ollama"],
+      "providers": [
+        "openai-compatible",
+        "ollama"
+      ],
       "contains": "gemini",
       "tier": "coordinator",
-      "notes": "Best long-context coordination."
+      "notes": "Best long-context coordination.",
+      "frontier": true
     },
     {
       "id": "grok-4",
-      "providers": ["openai-compatible"],
+      "providers": [
+        "openai-compatible"
+      ],
       "contains": "grok",
       "tier": "both",
-      "notes": "Strong contextual awareness."
+      "notes": "Strong contextual awareness.",
+      "frontier": false
     }
   ],
   "default_tier": "unsuitable"

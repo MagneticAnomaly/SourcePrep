@@ -65,6 +65,22 @@ def _isolate_concurrency_store(tmp_path_factory, monkeypatch):
     yield
     # monkeypatch auto-restores singleton and data_dir after each test.
 
+
+@pytest.fixture(autouse=True)
+def _isolate_audit_log(monkeypatch):
+    """Give every test a fresh AuditLog singleton.
+
+    The singleton lazily opens ``data_dir()/audit_log.db``; once opened
+    it keeps that connection, so without a reset the first test to touch
+    it would pin every later test to the same file. Combined with the
+    ``data_dir()`` patch above, this keeps ``mcp_tool_call`` telemetry
+    from the suite out of the developer's real audit database.
+    """
+    from prep.core import audit_log as _audit_mod
+
+    monkeypatch.setattr(_audit_mod, "audit_log", _audit_mod.AuditLog())
+    yield
+
 @pytest.fixture
 def tmp_settings(tmp_path):
     """Swap the settings_store singleton's SQLite file to a tmp_path-backed copy.

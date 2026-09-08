@@ -29,6 +29,23 @@ This file orchestrates work across phases by:
   recommended dispositions in `stashes-pending-review/STASH_INVENTORY.md`;
   `stash@{1}` also has `stashes-pending-review/stash-2026-05-31.md`.
 
+## Open follow-ups (added 2026-09-06)
+- [ ] **Route MCP server-mode observation/concept reads through the daemon** —
+  `src/prep/mcp/server.py:1545` (`_assemble_l2_context`, line 1533) imports
+  `observation_store` and `concept_store` and reads them **from local disk even
+  in server mode**. Server mode is otherwise a pure httpx proxy to the daemon,
+  so this is the one path that breaks the abstraction. Two consequences:
+  (1) a bridge installed away from the project cannot serve L2 "Working Area
+  Context" for embedded-mode projects, since `.sourceprep/` lives in the project
+  tree; (2) under macOS TCC — Claude Desktop spawns MCP servers via
+  `Contents/Helpers/disclaimer`, which disclaims responsibility — a project on an
+  external volume is unreadable to the bridge entirely. Currently wrapped in
+  `try/except` returning `""`, so it **degrades silently**: the block is simply
+  absent, with no warning that context was dropped. Fix: add a daemon endpoint
+  for directory-anchored observations/concepts and have server mode call it;
+  keep the local read only for direct mode. Background:
+  `.handoff/HANDOFF-MCP-DESKTOP-TCC-DISCLAIM-2026-09-05.md` §9.
+
 ## Quick links (authoritative docs)
 - `ROADMAP.md`
 - `PHASES.md`
@@ -68,6 +85,27 @@ The list below covers phases opened after the original 1-19 sequence.
 These don't all carry per-phase TODO.md files; the README.md plus the
 per-phase RESULTS.md is authoritative.
 
+- **Phase 150 (Dashboard-IA-Redesign) — reoriented 2026-09-08; scoping,
+  no implementation.** Tracker: `docs/Phase150_Dashboard-IA-Redesign/TODO.md`;
+  scopes S0–S9 in `01_REORIENTATION_2026-09-08.md`.
+  Research (R1–R6) complete and reviewed. Since then **Phase 148's S0
+  proposal (§7 UI), the archeology Sonnet packet (S3 adds a panel), and a
+  sidebar handoff all target the same chrome + sidebar** — so chrome (S2)
+  and sidebar (S3) specs now *precede* the D1 panel-grid pass instead of
+  following it. Decisions held: no free-form arrangement, no per-user
+  layout persistence, Compact = small desktop-app window.
+  **Decided 2026-09-08:** code merges wait on the archeology UI packet +
+  Phase 148 review + branch→main; Phase 150 owns chrome/sidebar/Compact
+  (148 + archeology deliver requirements); Compact = fresh · running ·
+  agent-context · alerts with Pause All; Storybook is the spec home for
+  the new components. Nothing blocking on Eric.
+  **Can proceed now, docs only:** S2 chrome spec, S4 compact spec, S5
+  reworks, S7 registry rule (`devOnly` for new panels). **Quick wins**
+  (grid width fix, `devOnly` on 11 panels, dead code) design now, merge
+  when in-flight work lands. **Retracted 2026-09-08:** the "Knowledge
+  Status vs Graph Scope contradiction" — two denominators by design;
+  it is a labeling issue for D1.
+  **Largest untouched area:** accessibility — nothing was audited.
 - Phase 82 (MCP-Dogfooding) — methodology baseline; reused as
   rubric template by Phase 124
 - Phase 104 (SubAtlas) — role lens panel + per-role overrides

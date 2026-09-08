@@ -375,3 +375,133 @@ def test_lsp_edges_deduplicates(client: TestClient, tmp_path: Path) -> None:
     assert data2["accepted"] == 0
     assert data2["rejected_duplicate"] == 1
 
+
+# ═════════════════════════════════════════════════════════════════
+# Phase 151: Federated prototype — discovery nodes + config edges
+# ═════════════════════════════════════════════════════════════════
+
+
+def _make_synthetic_host(repo_root: Path) -> None:
+    """A synthetic OS-config tree — fake files, zero real secrets."""
+    (repo_root / "etc/systemd/system").mkdir(parents=True, exist_ok=True)
+    (repo_root / "etc/nginx").mkdir(parents=True, exist_ok=True)
+    (repo_root / "etc/systemd/system/nginx.service").write_text(
+        "[Unit]\nDescription=nginx web server\n"
+        "[Service]\nExecStart=/usr/sbin/nginx\n\n[Install]\nWantedBy=multi-user.target\n"
+    )
+    (repo_root / "etc/nginx/nginx.conf").write_text(
+        "server {\n    listen 80;\n    server_name localhost;\n}\n"
+    )
+    (repo_root / "etc/fstab").write_text(
+        "/dev/sda1 / ext4 defaults 0 1\n"
+    )
+
+
+def test_external_nodes_upsert(client: TestClient, tmp_path: Path) -> None:
+    """Upsert-by-id; parsed node ids are rejected, not shadowed."""
+    repo_root = tmp_path / "host"
+    repo_root.mkdir(parents=True, exist_ok=True)
+    (repo_root / "a.py").write_text("import b\n")
+    (repo_root / "b.py").write_text("X = 1\n")
+    project_id = _add_embedded_project(client, repo_root)
+    _build_trace_index(project_id, repo_root)
+
+    payload = {
+        "nodes": [
+            {"id": "discovery:service:nginx", "name": "nginx", "kind": "discovery"},
+            {"id": "", "kind": "discovery"},  # empty id rejected
+        ]
+    }
+    res = client.post(f"/projects/{project_id}/trace/external-nodes", json=payload)
+    assert res.status_code == 200
+    data = res.json()["data"]
+    assert data["accepted"] == 1
+    assert data["rejected_empty_id"] == 1
+    assert data["total_external_nodes"] == 1
+
+    # Upsert: same id replaces, doesn't duplicate
+    res2 = client.post(
+        f"/projects/{project_id}/trace/external-nodes",
+        json={"nodes": [{"id": "discovery:service:nginx", "name": "nginx", "kind": "discovery",
+                          "metadata": {"status": "running"}}]},
+    )
+    data2 = res2.json()["data"]
+    assert data2["accepted"] == 1
+    assert data2["total_external_nodes"] == 1
+
+    # Parsed node id is rejected rather than shadowed
+    res3 = client.post(
+        f"/projects/{project_id}/trace/external-nodes",
+        json={"nodes": [{"id": stable_file_node_id("a.py"), "kind": "discovery"}]},
+    )
+    data3 = res3.json()["data"]
+    assert data3["rejected_parsed_node"] == 1
+
+
+def test_cross_layer_impact_config_to_discovery(client: TestClient, tmp_path: Path) -> None:
+    """Phase 151 success criterion: editing a config file shows the
+    affected discovery (running service) in blast radius — the federated
+    three-layer graph with no schema changes."""
+    repo_root = tmp_path / "host"
+    repo_root.mkdir(parents=True, exist_ok=True)
+    _make_synthetic_host(repo_root)
+    project_id = _add_embedded_project(client, repo_root)
+
+    # Config tree: catch-all globs so extensionless and .conf files are
+    # indexed (code-oriented defaults skip them).
+    res = client.get(f"/projects/{project_id}")
+    cfg = dict(res.json()["data"]["project"]["config"] or {})
+    cfg["include_globs"] = ["**/*"]
+    cfg["trace"] = {"enabled": True}
+    res2 = client.put(f"/projects/{project_id}", json={"config": cfg})
+    assert res2.json()["success"] is True
+
+    _build_trace_index(project_id, repo_root)
+
+    # Seed runtime-state nodes (discoveries are not files)
+    res = client.post(f"/projects/{project_id}/trace/external-nodes", json={
+        "nodes": [
+            {"id": "discovery:service:nginx", "name": "nginx", "kind": "discovery",
+             "metadata": {"status": "running", "port": 80}},
+            {"id": "discovery:mount:root", "name": "root mount", "kind": "discovery"},
+        ],
+    })
+    assert res.status_code == 200
+    assert res.json()["data"]["accepted"] == 2
+
+    # Push config -> configures -> discovery edges (Halbert's shape)
+    nginx_conf_node = stable_file_node_id("etc/nginx/nginx.conf")
+    fstab_node = stable_file_node_id("etc/fstab")
+    res = client.post(f"/projects/{project_id}/trace/external-edges", json={
+        "edges": [
+            {"source": nginx_conf_node, "target": "discovery:service:nginx",
+             "kind": "configures", "origin": "halbert"},
+            {"source": fstab_node, "target": "discovery:mount:root",
+             "kind": "configures", "origin": "halbert"},
+        ],
+    })
+    assert res.status_code == 200
+    assert res.json()["data"]["accepted"] == 2
+
+    # Cross-layer blast radius: what depends on the running nginx service?
+    # Reverse traversal from the discovery crosses back to the config.
+    svc_node = quote("discovery:service:nginx", safe="")
+    res = client.get(
+        f"/projects/{project_id}/trace/impact/{svc_node}?max_hops=2&max_nodes=30"
+    )
+    assert res.status_code == 200
+    dependents = res.json()["data"]["dependents"]
+    dep_paths = [d.get("path") for d in dependents]
+    assert "etc/nginx/nginx.conf" in dep_paths
+
+    # And forward from the config file the neighbor query reaches the discovery
+    # (edge_kinds matters: the endpoint defaults to imports-only)
+    conf_node = quote(nginx_conf_node, safe="")
+    res = client.get(
+        f"/projects/{project_id}/trace/neighbors/{conf_node}"
+        f"?direction=out&edge_kinds=configures"
+    )
+    assert res.status_code == 200
+    out_ids = [n.get("id") for n in res.json()["data"]["nodes"]]
+    assert "discovery:service:nginx" in out_ids
+

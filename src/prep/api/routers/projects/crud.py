@@ -601,11 +601,21 @@ def _persist_included_paths(proj, paths: List[str]):
     (e.g. POST /trace/ignore racing on an exclude-click that also triggers
     a mutual-exclusion un-include) cannot clobber each other's fields.
 
+    Bug 6.1 defense at the write path (review fix): paths that don't
+    resolve to real files inside this project's root are dropped before
+    storage — any client (VS Code extension, plugin, curl) can push
+    focus areas, and cross-project paths stored here reach every
+    consumer (MCP resources, scope filtering, hot scope reload), not
+    just rules generation.
+
     If a pipeline is running, triggers a hot scope reload so the new
     include/exclude scope takes effect immediately.
     """
+    from prep.core.rules_generator import _validate_included_paths
+
+    validated = _validate_included_paths(Path(proj.path), list(paths or [])) or []
     # Deduplicate and sort for deterministic storage
-    normalized = sorted(set(str(p) for p in paths if p))
+    normalized = sorted(set(str(p) for p in validated if p))
 
     reg = _srv()._get_registry()
     updated = reg.mutate_config(

@@ -919,7 +919,10 @@ def _build_llm_slots_sync() -> Dict[str, Any]:
         # future role tag stays visible without a UI change.
         try:
             from prep.services.token_telemetry import telemetry as _tel2
-            _SIDEBAR_SLOTS = {"embedding", "small", "large", "code", "coordinator"}
+            _SIDEBAR_SLOTS = {
+                "embedding", "small", "large", "code", "coordinator",
+                "frontier_archeology", "frontier_archeology_coordinator",
+            }
             expanded: List[Dict[str, Any]] = []
             for rt in running_tasks:
                 if not rt.get("is_swarm"):
@@ -1789,3 +1792,134 @@ def proxy_test_model(req: LLMModelTestRequest) -> Dict[str, Any]:
         result["recommendations"] = recommendations
 
     return ok(result)
+
+
+# ═════════════════════════════════════════════════════════════════
+# Assignment presets (plan 2026-09-08, O6)
+# ═════════════════════════════════════════════════════════════════
+
+# Reasoning tasks the frontier preset moves onto the coordinator endpoint.
+_FRONTIER_COORDINATOR_TASKS = ["group_reasoning", "clustering", "atlas", "concepts", "audit"]
+_FRONTIER_WORKER_TASKS = ["archeology.subsystem"]
+_FRONTIER_ARCHEOLOGY_COORDINATOR_TASKS = ["archeology.protocol", "archeology.redteam"]
+
+_PRESET_WORKER_BLOCK_ID = "preset-frontier-worker"
+_PRESET_COORDINATOR_BLOCK_ID = "preset-frontier-coordinator"
+_PRESET_BLOCK_IDS = (_PRESET_WORKER_BLOCK_ID, _PRESET_COORDINATOR_BLOCK_ID)
+
+
+class AssignmentPresetRequest(BaseModel):
+    preset: str  # "standard" | "frontier"
+    worker_endpoint_id: Optional[str] = None
+    worker_model: Optional[str] = None
+    coordinator_endpoint_id: Optional[str] = None
+    coordinator_model: Optional[str] = None
+
+
+@router.post("/llm/assignment-presets/apply")
+def apply_assignment_preset(req: AssignmentPresetRequest) -> Dict[str, Any]:
+    """Switch the mapped-mode assignment blocks between two shapes.
+
+    ``frontier`` routes the reasoning stages and the archeology coordinator
+    tasks at one endpoint and the archeology worker at another. ``standard``
+    puts back exactly what was there before the preset was applied — the
+    blocks are snapshotted on the way in, so this is a real undo rather than
+    a guess at what the user had.
+
+    Model identity always comes from the request. No model name is ever
+    written here from a literal (A1).
+    """
+    from prep.server import _load_ui_config, _save_ui_config
+
+    if req.preset not in ("standard", "frontier"):
+        raise ApiException(
+            status_code=400, code="INVALID_PRESET",
+            message=f"Invalid preset: {req.preset}. Must be 'standard' or 'frontier'.",
+        )
+
+    ui_cfg = _load_ui_config()
+    llm_cfg = ui_cfg.get("llm_config") or {}
+    blocks: List[Dict[str, Any]] = list(llm_cfg.get("assignment_blocks") or [])
+
+    if req.preset == "standard":
+        # Put back exactly the task assignments the preset took, at the
+        # positions it took them from, and drop the preset's own blocks.
+        # Restoring a whole snapshot instead would silently discard any edit
+        # the user made to their blocks while the preset was active.
+        backup = llm_cfg.get("_preset_backup")
+        blocks = [b for b in blocks if b.get("id") not in _PRESET_BLOCK_IDS]
+        if isinstance(backup, dict):
+            by_id = {b.get("id"): b for b in blocks if b.get("id")}
+            for block_id, removals in backup.items():
+                target = by_id.get(block_id)
+                if target is None:
+                    continue  # the user deleted that block; nothing to put back
+                tasks = list(target.get("tasks") or [])
+                for index, task in sorted(removals, key=lambda r: r[0]):
+                    if task not in tasks:
+                        tasks.insert(min(int(index), len(tasks)), task)
+                target["tasks"] = tasks
+        llm_cfg.pop("_preset_backup", None)
+        llm_cfg["active_preset"] = "standard"
+    else:
+        missing = [
+            name for name, val in (
+                ("worker_endpoint_id", req.worker_endpoint_id),
+                ("worker_model", req.worker_model),
+                ("coordinator_endpoint_id", req.coordinator_endpoint_id),
+                ("coordinator_model", req.coordinator_model),
+            ) if not val
+        ]
+        if missing:
+            raise ApiException(
+                status_code=400, code="PRESET_ENDPOINT_REQUIRED",
+                message=f"The frontier preset needs {', '.join(missing)}.",
+                hint="Pick the worker and coordinator endpoints before applying the preset.",
+            )
+
+        managed = set(
+            _FRONTIER_COORDINATOR_TASKS
+            + _FRONTIER_WORKER_TASKS
+            + _FRONTIER_ARCHEOLOGY_COORDINATOR_TASKS
+        )
+        # The first block owning a task wins (server._resolve_mapped_task), so
+        # a managed task must not remain in any other block. Record what was
+        # taken, and from where, so `standard` is a precise undo.
+        removals: Dict[str, List[List[Any]]] = {}
+        rebuilt: List[Dict[str, Any]] = []
+        for b in blocks:
+            if b.get("id") in _PRESET_BLOCK_IDS:
+                continue
+            b = dict(b)
+            kept, taken = [], []
+            for index, task in enumerate(b.get("tasks") or []):
+                if task in managed:
+                    taken.append([index, task])
+                else:
+                    kept.append(task)
+            b["tasks"] = kept
+            if taken and b.get("id"):
+                removals[str(b["id"])] = taken
+            rebuilt.append(b)
+        if llm_cfg.get("active_preset") != "frontier":
+            llm_cfg["_preset_backup"] = removals
+        rebuilt.append({
+            "id": _PRESET_WORKER_BLOCK_ID,
+            "endpoint_id": req.worker_endpoint_id,
+            "model": req.worker_model,
+            "tasks": list(_FRONTIER_WORKER_TASKS),
+        })
+        rebuilt.append({
+            "id": _PRESET_COORDINATOR_BLOCK_ID,
+            "endpoint_id": req.coordinator_endpoint_id,
+            "model": req.coordinator_model,
+            "tasks": _FRONTIER_COORDINATOR_TASKS + _FRONTIER_ARCHEOLOGY_COORDINATOR_TASKS,
+        })
+        blocks = rebuilt
+        llm_cfg["active_preset"] = "frontier"
+
+    llm_cfg["assignment_blocks"] = blocks
+    ui_cfg["llm_config"] = llm_cfg
+    _save_ui_config(ui_cfg)
+    logger.info("Assignment preset applied: %s (%d block(s))", req.preset, len(blocks))
+    return ok({"active_preset": llm_cfg["active_preset"], "assignment_blocks": blocks})
