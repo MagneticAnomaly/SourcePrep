@@ -39,3 +39,4 @@ DEFAULT_RESOLUTION = 0.8
 # These map to the ``frontier_archeology`` slot via ``TASK_TO_SLOT``.
 TASK_SUBSYSTEM = "archeology.subsystem"
 TASK_PROTOCOL = "archeology.protocol"
+TASK_REDTEAM = "archeology.redteam"
