@@ -499,3 +499,49 @@ This file remains the single source of truth; §5, §6, §7 now reflect the trim
 
 ### Status
 Addenda A–F are review notes against the tree as of 2026-09-08. Addendum G records the owner-approved scope trim of 2026-09-08 and supersedes the §5.4 panel, the deferred MCP prompt, and the original Sprint 4/5 where they conflict. Remaining open decision: B9 (feature-gate tier for `archeology`). All other BLOCKING/DECISION/REVERSAL items are resolved in the plan body.
+
+## Addendum G — 2026-09-08 — How far a frontier two-tier swarm can push this, under the same structures
+
+### G1. The two tiers are the swarm roles that already exist
+`src/prep/core/swarm_registry.py` defines `SwarmTier` with `COORDINATOR`, `WORKER`, `BOTH`, `UNSUITABLE`, backed by the curated data file `src/prep/data/swarm_models.json`, and consumed by `group_reasoning.py`, `cluster.py`, `atlas/generator.py`, and `pipeline/scheduler.py`. Archeology is the swarm with frontier models in both roles and the unit of work raised from *group* to *cluster*.
+- Tier 1 (the strongest model) takes the coordinator tasks: cross-cluster synthesis, protocol inference, adjudicating the verifier's absences, naming, and the final reconciliation.
+- Tier 2 (the volume model) takes the worker tasks: one per-cluster dossier with the cluster's full source in context.
+- Both resolve through mapped assignments (C1). Requirement: the worker tier's window is at least 1M tokens because it reads raw source. The coordinator's input is dossiers plus boundary surfaces, sized to its window. Model identity stays in `swarm_models.json` (data, never code or UI), with a `frontier` entry flag carrying role and minimum window (A1).
+
+### G2. The leverage is cross-file reasoning in one call, not verbosity
+The standard pipeline is summaries of summaries (file → module → atlas), lossy at every level because windows were small. With 1M the worker reads the entire cluster's source plus the *interface surface* of neighbouring clusters (exported signatures and types, the edges crossing the boundary) in one call. That yields things the incremental pipeline structurally cannot produce:
+- Subsystem invariants: locking discipline, ownership, lifecycle ordering, error-handling conventions. These need every call site visible at once.
+- End-to-end scenario walks from each entry point, as `file:line` steps.
+- Contradictions: documentation versus code, comment versus behaviour, two modules with inconsistent assumptions.
+- A behaviour spec per subsystem derived from its tests.
+- A glossary: the names the codebase uses and what they actually mean.
+- An unknowns list: the questions the source cannot answer, which is what a human reverse engineer keeps.
+
+New outputs, all in `ARCHEOLOGY_OUTPUTS` (B3): `trace_invariants.jsonl`, `trace_scenarios.jsonl`, `trace_contradictions.jsonl`, `trace_glossary.json`, `trace_unknowns.json`.
+
+### G3. Verbose in, layered out
+The 12,000-char `prep()` budget and a search result are the ceiling of what an agent sees at once, so the model writes verbosely into a *dossier store* with four levels, and the MCP layer serves slices:
+- L0 executive, fits `prep()`.
+- L1 per-cluster dossier, fits one search result.
+- L2 claims, each `{cluster_id, kind, statement, evidence: [file:line], verdict}`, queryable.
+- L3 full narrative, on demand through the `/prep-archeology` prompt.
+Unverified prose exists only at L3 and is labelled. This is the guardrail against the frontier failure mode: confident narrative with no anchor.
+
+### G4. Feed the existing finalize stages rather than bypass them
+Atlas, concepts, rules, audit, and antibodies run *after* archeology with the dossiers as input through the augmenter prompt profile (A11): concepts take invariants, glossary, and workarounds; rules take conventions; audit and antibodies take contradictions as findings. This is where "same structures" pays: the deep pass upgrades the standard outputs instead of creating a parallel product.
+
+### G5. Three passes, one bounded loop
+1. Worker, per cluster, source in context → dossier and claims.
+2. Deterministic Reflexion (B5) → `verified` / `plausible` / `absent` per claim. No model.
+3. Coordinator, with all L1 dossiers, boundary surfaces, and the verifier's absences → protocols, reconciliation, naming, adjudication.
+4. Optional, one round only: the coordinator writes the questions the dossiers cannot answer; each routes back to a single worker call with the relevant source; spend-capped (A6). Never a second round.
+
+### G6. Claim-level staleness turns the one-shot into a baseline
+Because claims carry `file:line` evidence, a later change invalidates only the claims that cite the changed file (refines C3). The standard incremental pipeline runs afterwards as usual; the deepening stage reads its cluster's L1 dossier as context; invalidated claims are re-verified by one worker call on the affected cluster, as a manual priced action, never a watcher.
+
+### G7. The honest ceiling under the same structures
+- The unit of work is the cluster, never the repo. A five-thousand-file tree is tens of millions of tokens; the fit check (A7, F1) and a per-run cap decide what runs.
+- The concurrency ceiling discovery in `batch_profiles.get_batch_concurrency` applies to frontier providers too. Rate limits bound wall-clock, not cost.
+- `search()` has no source plug-in (F3), so archeology attachments happen in the MCP layer.
+- Cost shape: pass 1 is roughly source tokens times one plus boundary overlap, pass 3 is the sum of dossiers, pass 4 is bounded by the cap. The draft's ~1.15M figure is a small-repo number.
+- Deterministic wherever a template suffices: verifier, estimator, staleness, keep set. Model calls only where cross-file judgment is needed.
