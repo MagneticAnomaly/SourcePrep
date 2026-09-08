@@ -198,6 +198,10 @@ class DataPolicy:
     redact_patterns: List[str] = field(default_factory=list)
     block_unapproved_cloud: bool = False
     allowed_destinations: List[str] = field(default_factory=list)
+    # Pre-embed secret scanning: "off" (default), "redact" or "skip".
+    # Content that reaches the embedding index is otherwise stored and
+    # searchable verbatim -- see prep.core.secret_scan.
+    index_secret_scan: str = "off"
 
 
 @dataclass(frozen=True)
@@ -306,6 +310,7 @@ def parse_admin_policy(raw: Dict[str, Any]) -> AdminPolicy:
         redact_patterns=_str_list(data_raw.get("redact_patterns")),
         block_unapproved_cloud=bool(data_raw.get("block_unapproved_cloud", False)),
         allowed_destinations=_str_list(data_raw.get("allowed_destinations")),
+        index_secret_scan=str(data_raw.get("index_secret_scan", "off") or "off"),
     )
 
     # Sync policy
