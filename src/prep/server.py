@@ -774,6 +774,7 @@ def _get_model_identity_for_task(task_id: str) -> tuple | None:
 # circular imports — each router does `from prep.server import <helper>`.
 
 from prep.api.routers.agents import router as agents_router
+from prep.api.routers.archeology import router as archeology_router
 from prep.api.routers.architecture import router as architecture_router
 from prep.api.routers.audit import router as audit_router
 from prep.api.routers.collaboration import router as collaboration_router
@@ -806,6 +807,7 @@ app.include_router(knowledge_router)
 app.include_router(llm_router)
 app.include_router(projects_router)
 app.include_router(pipeline_router)
+app.include_router(archeology_router)
 app.include_router(settings_router)
 app.include_router(scope_router)
 app.include_router(scopes_router)
