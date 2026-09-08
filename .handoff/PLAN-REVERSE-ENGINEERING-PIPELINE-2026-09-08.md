@@ -194,16 +194,15 @@ Because frontier 1M-context models consume real API credits, the user is never b
 │                                                                                        │
 │ 2. ESTIMATED TOKEN USAGE: ~1.15M input tokens / ~65k completion tokens                  │
 │                                                                                        │
-│ 3. SELECT FRONTIER MODEL:                                                             │
-│    (o) 🌟 Gemini 2.0 / 3.0 Pro    | ~2M context | Est: $2.80 | Time: ~4 mins (Optimal) │
-│    ( ) 🧠 Claude 3.7 Sonnet       | ~200k + CoT | Est: $16.50| Time: ~7 mins (Decompile)│
-│    ( ) ⚡ Kimi K3 / Custom URL    | ~1M context | Est: $2.10 | Time: ~5 mins          │
+│ 3. ASSIGNED ENDPOINT (from the frontier_archeology slot in LLM Assignments):          │
+│    <endpoint display name>  | context: <window> | largest prompt: <n> | est: <if priced>│
+│    (no vendor names or prices are hardcoded; see Addendum A1)                          │
 │                                                                                        │
 │ 4. SAFEGUARDS:                                                                         │
 │    [x] Run Murphy Reflexion Model (Compare mental model vs AST call graph)             │
 │    [x] Freeze index on completion (Disable auto-rebuild to prevent re-runs)            │
 ├────────────────────────────────────────────────────────────────────────────────────────┤
-│ [Cancel]                                       [Authorize and Launch Archeology ($2.80)]│
+│ [Cancel]                                       [Authorize and Launch Archeology (<est>)]│
 └────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -353,3 +352,39 @@ This mode ships closed-source or decompiled code to a cloud endpoint. The author
 
 ### A11. Prompt selection goes through the augmenter
 Profile-based prompt selection already exists and is tested in `tests/test_augmenter_profiles.py`. `archeology/prompts.py` should register its prompts through that mechanism rather than a parallel loader, so profile and prompt stay in one place.
+
+## Review Addendum B — 2026-09-08 (integration points, second pass)
+
+### B1. Render state machines with the diagram stack that already exists (CHANGE)
+Mermaid is not a dependency of `packages/ui` or the dashboard. The Architecture panel (`packages/ui/src/components/architecture/`) already renders interactive graphs with `@xyflow/react` 12 and `elkjs` layout, with custom node and edge components (`EntryPointNode`, `DependencyEdge`, `DiagramSidebar`) and a click-to-inspect sidebar.
+- `SubsystemBlueprintsPanel` adds `StateNode` and `TransitionEdge` components on that stack. The 5-tuple drawer reuses `DiagramSidebar`. No new diagram library, no Mermaid string generation, and theme tokens apply automatically.
+
+### B2. The `frontier_archeology` slot: four touch points, no stage
+Slots are a closed set (`small`, `large`, `code`, `embedding`, `coordinator`). Because archeology is not a `StageId` (Addendum A3), `STAGE_MODEL_SLOT` does not apply. Register the slot at:
+1. `src/prep/server.py:494` `SLOT_MAP` in `_get_llm_client_for_slot()` — add `"frontier_archeology": "frontier_archeology_model"`.
+2. `src/prep/api/routers/llm.py:922` `_SIDEBAR_SLOTS` — add it so the connectivity check and the LLM Assignments sidebar show it.
+3. `llm_config["frontier_archeology_model"]` — the config key the resolution chain reads.
+4. `_get_llm_client_for_task(task_id)` is the preferred entry. Register archeology task ids (`archeology.subsystem`, `archeology.protocol`) in the task registry and route them to this slot, so telemetry carries `model_slot` for the in-run spend counters (A6).
+
+### B3. Outputs survive both reset scopes
+`build_keep_set()` unions `PROJECT_META_ALLOWLIST` plus the stage outputs of `_KEEP_GROUPS_BY_SCOPE[scope]` (`stages.py:426`). Add an `ARCHEOLOGY_OUTPUTS: OutputSpec` with the three data files plus `trace_archeology_manifest.json`, and union it in `build_keep_set()` for every scope. It is not part of any stage group, so it is never wiped by an enrichment or finalize reset. Only the explicit "discard archeology snapshot" action removes it.
+
+### B4. Provenance and the "Frozen" badge come from a manifest, not a UI flag
+`src/prep/services/pipeline_provenance.py` classifies a stage by reading its manifest and comparing the recorded model to the currently assigned one (`compute_stage_provenance`). Write `trace_archeology_manifest.json` in the same shape (provider, model_name, endpoint_id, started/finished, input hashes per cluster, token totals, consent record from A10). Add `"archeology": None` to `_STAGE_TO_REBUILD_SCOPE` (per-stage recover, like the finalize stages). The header badge and the provenance chip then derive from the manifest; the UI holds no separate "frozen" state.
+
+### B5. Keep `inferred_edges` ON in the `reverse_engineer` matrix (REVERSAL)
+The draft disables `inferred_edges` as a "per-file micro-stage". For decompiled and dynamic-dispatch code (Objective-C message sends, C++ virtual calls, function pointers) the parser's `calls` edges are thin, and the Reflexion verifier would report false absences against them. `inferred_edges` is the stage that recovers exactly those edges.
+- Keep it enabled. The verifier scores each synthesized claim at three levels: `verified` (matches a parser edge in `trace_edges.jsonl`), `plausible` (matches only an inferred edge in `trace_inferred_edges.jsonl`), `absent` (matches neither). This replaces the two-valued flag in A8.
+- Edge kinds available for matching are `calls`, `imports`, `implements`, `configures`, `references`, `inherits` (see `src/prep/core/index.py:62`).
+
+### B6. `auto_rebuild` guard, exact placement
+`api/routers/projects/crud.py:104` defaults `auto_rebuild.enabled` to `tier >= MONTHLY`. When the create or update request carries `pipeline_mode == "reverse_engineer"`, force `enabled: false` regardless of tier and reject a later update that sets it true. `ScopeOrchestrator.auto_rebuild` (`services/scope_orchestrator.py:105`) is the runtime setter; the watcher path checks the project mode before scheduling.
+
+### B7. Do not overload `mode`
+Project creation already has `req.mode` (`crud.py:119`, values such as `embedded`) meaning index location. The new key is `pipeline_mode` everywhere, including `useProjectManager.ts`, so the two never collide.
+
+### B8. MCP: tool schemas and handlers live in different files
+Tool schemas are in `src/prep/mcp_tools.py`; handlers and the prompt list are in `src/prep/mcp/server.py` (`_PROMPTS` at ~3831, `prep-onboard` handler at ~3904). The `/prep-archeology` prompt registers in `_PROMPTS` and is handled beside `prep-onboard`. The `Intent` enum already exists in `src/prep/core/intent.py` (`RATIONALE`, `TRACE`, …), so `prep_search(intent=...)` needs no new intent values, only a new retrieval source for the two jsonl files.
+
+### B9. Feature gate entry (DECISION NEEDED)
+`src/prep/core/feature_gate.py` gates features by `Tier` (`FREE`, `MONTHLY`, `PERPETUAL`, `TEAM`, `ENTERPRISE`). Archeology needs an entry (`"archeology": Tier.?`). The tier is a product decision and is left open here. The pre-flight modal should read the gate and show the upgrade path rather than a disabled button.
