@@ -429,3 +429,20 @@ Signature: `(file_paths, edges, min_cluster_size=2, max_cluster_abs=MAX_CLUSTER_
 
 ### D6. Status endpoint shape
 `api/routers/pipeline.py:433` `pipeline_status()` assembles per-runtime blocks by reading output files (e.g. it counts `trace_inferred_edges.jsonl`). The `archeology` block follows the same file-derived pattern: cluster count and per-cluster state from the blueprint jsonl, manifest presence, and staleness (C3). No in-memory-only state that a restart would lose.
+
+## Review Addendum E — 2026-09-08 (corrections from the fifth pass)
+
+### E1. The context window is already queried from the provider (corrects D4)
+`api/routers/llm.py:268` `_query_context_window()` asks the provider for a model's window, and the model metadata path (`:1194`–`:1294`) exposes `context_window` / `context_length` on each listed model. The per-cluster fit check (A7) reads that value through the same helper. Only when the provider returns 0 does the modal ask for a window and store it on the endpoint.
+
+### E2. `TASK_TO_SLOT` is at `server.py:625`
+Add `"archeology.subsystem": "frontier_archeology"` and `"archeology.protocol": "frontier_archeology"` beside the existing entries. Nothing else in the structured path needs to change.
+
+### E3. Cluster identity is `Cluster.cluster_id`
+`cluster.py:178` `Cluster(cluster_id, primary_tag, member_node_ids, all_tags)`, with members as `file:<path>` node ids. The blueprint jsonl, the checkpoint key, the status payload, and the panel all use `cluster_id` verbatim (C5). Never derive a second id from the name.
+
+### E4. Extend the existing module-synthesis JSON contract
+The clustering stage already carries `MODULE_SYNTHESIS_SYSTEM` / `MODULE_SYNTHESIS_PROMPT` (`cluster.py:188`) with a strict JSON-only response contract and downstream lint (`lint_module_summary`, `:286`). `archeology/prompts.py` should extend that contract with the state-machine 5-tuples, protocol envelopes, and workaround entries as additional keys, so the existing parsing, linting, and name-dedup (`_deduplicate_module_names`, `:1037`) apply unchanged. Do not invent a second response shape.
+
+### E5. Retrieval source for the two jsonl files
+`core/index.py:1948` maps search hits to modules by loading `trace_modules.jsonl`. Add the same style of loader for `trace_subsystem_blueprints.jsonl` and `trace_protocols.jsonl`, keyed by `cluster_id`, so `prep_search(intent="trace"|"rationale")` can attach transitions, protocols, and rationales to hits and carry the three-level verdict (B5) on each.
