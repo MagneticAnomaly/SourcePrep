@@ -195,6 +195,30 @@ def _reset_status_cache_for_tests() -> None:
             t.cancel()
 
 
+
+def _raise_if_locality_blocked(project_id: str) -> None:
+    """Surface a locality-gate refusal as itself.
+
+    The orchestrator's run_* methods return False for several unrelated
+    reasons -- already running, another group busy, nothing to do -- and the
+    routes diagnose which after the fact. A policy refusal must be checked
+    first: reported as "up to date, try Force Reset" it sends the operator to
+    reset a pipeline that was deliberately stopped.
+    """
+    from prep.services.pipeline_orchestrator import pipeline_orchestrator
+
+    consume = getattr(pipeline_orchestrator, "consume_gate_refusal", None)
+    reason = consume(project_id) if consume else None
+    # A real reason is a non-empty string. Anything else -- including the
+    # auto-created attributes of a bare test double -- is not a refusal.
+    if isinstance(reason, str) and reason:
+        raise ApiException(
+            status_code=403,
+            code="MODEL_LOCALITY_BLOCKED",
+            message=reason,
+        )
+
+
 # ── Request models ───────────────────────────────────────────────
 
 class FastRequest(BaseModel):
@@ -354,6 +378,7 @@ def pipeline_run_deep(
     started = pipeline_orchestrator.run_deep_enrichment(project_id, force_from_start=force)
 
     if not started:
+        _raise_if_locality_blocked(project_id)
         if force:
             try:
                 from prep.services.pipeline.recovery import clear_reset_barrier
@@ -412,6 +437,7 @@ def pipeline_run_finalize(project_id: str, force: bool = False) -> dict[str, Any
     started = pipeline_orchestrator.run_finalize(project_id, force_from_start=force)
 
     if not started:
+        _raise_if_locality_blocked(project_id)
         raise ApiException(
             status_code=409,
             code="PIPELINE_UP_TO_DATE",
@@ -471,6 +497,7 @@ def pipeline_run_single_stage(
         project_id, sid, force=force,
     )
     if not started:
+        _raise_if_locality_blocked(project_id)
         raise ApiException(
             status_code=409,
             code="PIPELINE_GROUP_ACTIVE",
@@ -1398,6 +1425,7 @@ def pipeline_resume_group(project_id: str, req: ResumeGroupRequest) -> dict[str,
 
     resumed = pipeline_orchestrator.resume_paused(project_id, req.group)
     if not resumed:
+        _raise_if_locality_blocked(project_id)
         raise ApiException(
             status_code=409,
             code="NOT_PAUSED",

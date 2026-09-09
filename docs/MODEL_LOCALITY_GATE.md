@@ -105,6 +105,42 @@ exception, which would defeat a gate placed inside it.
 **Embedding is included** in the preflight. Embedding a config file sends its
 text to whoever serves the embedding model.
 
+## What a refusal looks like
+
+The orchestrator returns `False` from `run_deep_enrichment`, `run_finalize`,
+`run_single_stage` and `resume_paused` for several unrelated reasons, and the
+routes diagnose which after the fact. A policy refusal is checked first and
+answered as itself:
+
+```
+HTTP 403
+{"error": {"code": "MODEL_LOCALITY_BLOCKED",
+           "message": "Refusing deep_enrichment: this project requires models that run on this machine. 4 configured slot(s) cannot be proven local:\n  code_model: ...\n  ..."}}
+```
+
+Before this, the same refusal came back as `409 PIPELINE_UP_TO_DATE` with the
+advice to "try Force Reset", which would have sent an operator to reset a
+pipeline that was deliberately stopped. The orchestrator records the reason
+under the project id and the route consumes it once, so a stale reason cannot
+be replayed against a later, unrelated refusal. The full slot list is also in
+the daemon log at ERROR level.
+
+## Live verification (2026-09-09)
+
+Checked against the running daemon, not only the test suite:
+
+| Check | Result |
+|---|---|
+| Daemon restarted through its watchdog so the merged code is loaded | New process; startup log clean |
+| Unknown project on `/pipeline/status` | 404 (the cache fix is live) |
+| Throwaway project with `require_local_models: true`, `POST /pipeline/deep` | Refused; daemon log names all four cloud-tagged slots |
+| Host project, in-process against the real registry and settings | `deep_enrichment` and `finalize` blocked; the code project, which has no policy file, is not |
+| Host project policy file | Written: `require_local_models: true`, `index_secret_scan: skip` |
+
+One thing the live check taught: a daemon under uvicorn's graceful shutdown
+waits indefinitely for open SSE connections from dashboard tabs. A second
+signal forces the exit and the watchdog respawns it within seconds.
+
 ## Scope and limits
 
 - The gate governs **which model** may be called, not **what is sent**.

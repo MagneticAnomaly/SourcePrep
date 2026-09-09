@@ -215,6 +215,10 @@ class PipelineOrchestrator:
         self._crashed_runs: list[Any] = []
         # Phase 49: per-run metadata objects
         self._run_metadata: dict[tuple[str, str], Any] = {}  # (project_id, group) → PipelineRunMetadata
+        # Why the locality gate last refused a project, keyed by project id.
+        # The routes consume this so a refusal reaches the API caller as
+        # itself instead of being mistaken for "nothing to do".
+        self._gate_refusals: dict[str, str] = {}
         # Phase 53: track which projects are in incremental mode
         self._incremental_runs: set[str] = set()
         # Phase 53+: changed file paths for incremental structural rebuilds
@@ -1087,25 +1091,36 @@ class PipelineOrchestrator:
 
             llm_config = _load_ui_config().get("llm_config") or {}
         except Exception as e:
-            logger.error(
-                "[%s] Refusing %s: this project requires models that run on this "
-                "machine and the LLM configuration could not be read to verify "
-                "that (%s).", project_id, group, e,
+            reason = (
+                f"Refusing {group}: this project requires models that run on this "
+                f"machine and the LLM configuration could not be read to verify "
+                f"that ({e})."
             )
+            logger.error("[%s] %s", project_id, reason)
+            self._gate_refusals[project_id] = reason
             return True
 
         violations = find_nonlocal_slot_targets(llm_config, policy)
         if not violations:
             return False
 
-        logger.error(
-            "[%s] Refusing %s: this project requires models that run on this "
-            "machine. %d configured slot(s) cannot be proven local:",
-            project_id, group, len(violations),
+        header = (
+            f"Refusing {group}: this project requires models that run on this "
+            f"machine. {len(violations)} configured slot(s) cannot be proven local:"
         )
+        logger.error("[%s] %s", project_id, header)
         for line in violations:
             logger.error("[%s]   %s", project_id, line)
+        self._gate_refusals[project_id] = header + "\n" + "\n".join(f"  {v}" for v in violations)
         return True
+
+    def consume_gate_refusal(self, project_id: str) -> str | None:
+        """Return and clear why the locality gate last refused this project.
+
+        Consumed, not read: a stale reason must not be replayed against a
+        later, unrelated refusal.
+        """
+        return self._gate_refusals.pop(project_id, None)
 
     def run_deep_enrichment(self, project_id: str, force_from_start: bool = False) -> bool:
         """Start the Deep Enrichment group (stages 6-11).

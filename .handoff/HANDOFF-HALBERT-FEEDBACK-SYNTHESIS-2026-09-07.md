@@ -1105,3 +1105,28 @@ be closed by accident and reopened unnoticed.
 | Response-side redaction for host-scope projects | Open — the two branches reduce its urgency but do not replace it, since neither covers content already in an index built before they land |
 | Plaintext API key in the 0644 settings DB | Open — rotation is the founder's to do |
 | Task 4 (unredacted staging) | Open — a founder decision, and incompatible with the gate as written unless both branches land first |
+
+### 2d. Status 2026-09-09: verified live, gaps found in review closed
+
+Everything in §2b and §2c is merged to main and now running in the daemon.
+A "working as designed and wired up" review against the live system found
+and closed three things the test suite could not see:
+
+| Finding | Fix |
+|---|---|
+| The daemon predated the merge, so nothing merged was live | Restarted through `scripts/daemon_watchdog.sh` (needs a second signal: uvicorn waits forever on dashboard SSE connections) |
+| The knowledge index is a second embedding path and was not scanned | `KnowledgeIndex.build` now runs the same scan over its derived summaries; the build manager hands it the project root |
+| A gate refusal reached the API as `409 PIPELINE_UP_TO_DATE` ("try Force Reset") | Orchestrator records the reason; deep, finalize, single-stage and resume routes answer `403 MODEL_LOCALITY_BLOCKED` with it |
+
+Live proof: an unknown project answers 404; a throwaway project with
+`require_local_models: true` is refused with all four cloud-tagged slots
+named in the daemon log; in-process against the real registry the host
+project is blocked on both gated groups and the code project is not. The
+host project's policy file is written (`require_local_models: true`,
+`index_secret_scan: skip`). The six "structural" cloud calls in the Aug-25
+telemetry are explained: the telemetry stamps the *active stage* on every
+model call, and the structural worker itself makes none.
+
+Still open: rotate the plaintext API key in the 0644 settings DB; rebuild
+the host index so the scan applies to what is already stored; `never_send_globs`
+OS profile; response-side redaction.

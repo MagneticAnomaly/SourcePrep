@@ -169,3 +169,26 @@ def test_resume_of_fast_sync_is_not_gated(orchestrator):
     with patch.object(orchestrator, "_locality_gate_blocks", return_value=True) as gate:
         orchestrator.resume_paused("p1", "fast_sync")
     assert not gate.called
+
+
+# ── the refusal must be visible to the API, not only the log ─────────
+
+
+def test_a_blocked_gate_records_a_reason_the_route_can_surface(orchestrator):
+    lookup, policy, cfg = _with_policy(True, _CLOUD_CONFIG)
+    with lookup, policy, cfg:
+        assert orchestrator._locality_gate_blocks("p1", "deep_enrichment") is True
+
+    reason = orchestrator.consume_gate_refusal("p1")
+    assert reason is not None
+    assert "cannot be proven local" in reason
+    assert "large_model" in reason
+    # Consumed once: a later, unrelated refusal must not replay this reason.
+    assert orchestrator.consume_gate_refusal("p1") is None
+
+
+def test_an_allowed_project_records_no_reason(orchestrator):
+    lookup, policy, cfg = _with_policy(True, _LOCAL_CONFIG)
+    with lookup, policy, cfg:
+        assert orchestrator._locality_gate_blocks("p1", "deep_enrichment") is False
+    assert orchestrator.consume_gate_refusal("p1") is None
