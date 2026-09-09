@@ -41,10 +41,20 @@ class KnowledgeIndex(Worker):
     - knowledge_manifest.json: Metadata
     """
     
-    def __init__(self, index_dir: Path, embedder: Embedder, project_id: str = ""):
+    def __init__(
+        self,
+        index_dir: Path,
+        embedder: Embedder,
+        project_id: str = "",
+        project_root: Path | str | None = None,
+    ):
         self.index_dir = Path(index_dir)
         self.embedder = embedder
         self.project_id = project_id
+        # Where the project's team_config.json lives. The pre-embed secret
+        # scan resolves its mode from here; with no root the scan stays off,
+        # exactly like a project that has not opted in.
+        self.project_root: Path | None = Path(project_root) if project_root else None
         
         self.docs_path = self.index_dir / "knowledge_documents.json"
         self.emb_path = self.index_dir / "knowledge_embeddings.npy"
@@ -460,6 +470,56 @@ class KnowledgeIndex(Worker):
                 has_aug, has_ep, has_mod,
             )
             return {"count": 0, "status": "empty"}
+
+        # ── Pre-embed secret scan (same policy as CodeIndex.build) ───
+        # These docs are derived text: model-written summaries that can
+        # quote the values they summarize. On a host-scope project the
+        # existing artifacts were written by a cloud model before the
+        # locality gate existed, so re-embedding them unscanned would
+        # reopen what the code-index scan closed.
+        if self.project_root is not None:
+            from prep.core.secret_scan import apply_secret_policy, resolve_index_secret_mode
+
+            secret_mode = resolve_index_secret_mode(self.project_root)
+            if secret_mode != "off":
+                kept: list[dict[str, Any]] = []
+                dropped = 0
+                hit_ids: list[str] = []
+                for doc in docs:
+                    scanned, hits = apply_secret_policy(doc.get("content", ""), secret_mode)
+                    if hits:
+                        hit_ids.append(str(doc.get("id", "")))
+                    if scanned is None:
+                        dropped += 1
+                        continue
+                    doc["content"] = scanned
+                    kept.append(doc)
+                docs = kept
+                if hit_ids:
+                    logger.warning(
+                        "Knowledge index secret scan (mode=%s) matched in %d doc(s); "
+                        "%d dropped.", secret_mode, len(hit_ids), dropped,
+                    )
+                    try:
+                        from prep.core.audit_log import get_audit_log
+                        get_audit_log().record(
+                            event_type="secret_detected",
+                            severity="warning",
+                            message=(
+                                f"Secret patterns matched in {len(hit_ids)} knowledge "
+                                f"doc(s) (mode={secret_mode}); {dropped} dropped"
+                            ),
+                            project_id=self.project_id or None,
+                            mode=secret_mode,
+                            source="knowledge_index",
+                            doc_ids=hit_ids[:50],
+                            docs_dropped=dropped,
+                        )
+                    except Exception:
+                        logger.debug("Could not record secret_detected audit event", exc_info=True)
+                if not docs:
+                    logger.info("Knowledge embedding skipped — every document was dropped by the secret scan.")
+                    return {"count": 0, "status": "empty"}
 
         # ── Incremental reuse: load previous embeddings ─────────────
         reuse_map = self._load_previous_for_reuse()

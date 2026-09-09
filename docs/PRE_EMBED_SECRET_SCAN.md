@@ -62,6 +62,7 @@ scanned:
 | Truncated large-file summary | The whole summary is one chunk |
 | File synopsis meta chunk | Scanned because it is *derived* from file content, so it can carry a secret out of a chunk that was itself dropped |
 | Main chunk loop | The common case |
+| Knowledge index documents | Derived summaries; scanned as one pass before the embed loop, so all three sources (augmented, epistemic, modules) are covered |
 
 `_format_chunk_for_embedding` takes a content override so the redacted text is
 what gets embedded, not the original. Without it, `redact` mode would store
@@ -87,8 +88,12 @@ record of it.
 - **False positives cost index coverage.** In `skip` mode a matching chunk is
   gone from search entirely. Test fixtures holding sample keys are the common
   case, which is why the default is `off` and why `redact` exists.
-- **Only the code index path is covered.** Concepts, observations and atlas
-  artifacts are written by other stages and are not scanned here.
+- **Both embedding indexes are covered.** The code index scans raw file text
+  in `CodeIndex.build`; the knowledge index scans the derived summaries it
+  embeds (`trace_augmented.jsonl`, epistemic notes, module descriptions) in
+  `KnowledgeIndex.build`, resolving the mode from the project root the build
+  manager hands it. Concepts, observations and atlas artifacts are written by
+  other stages and are not scanned.
 - **Existing indexes are not rescanned.** The scan applies at build time, so a
   project that already indexed a secret must be rebuilt to clear it.
 
