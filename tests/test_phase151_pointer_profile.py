@@ -345,3 +345,40 @@ def test_mcp_hash_from_a_real_generated_file(tmp_path):
 
     write_rules_file(project_path=tmp_path, ide="agents_md", **_ARGS)
     assert MCPServer._get_context_file_atlas_hash(tmp_path) is not None
+
+
+# ── A pointer is not resolved, so the atlas must not be withheld ────
+
+
+def test_prep_always_requests_the_atlas_even_when_a_hash_is_on_disk(monkeypatch):
+    """Phase 147 skipped the atlas when a generated file carried its hash.
+
+    That was sound while CLAUDE.md and GEMINI.md @-imported the context
+    file: the atlas really was resident in the agent's context. Phase 151
+    replaced the import with a read-instruction, which nothing resolves —
+    so a hash on disk no longer implies the agent has seen the atlas, and
+    suppressing on that basis silently withholds structural orientation.
+    """
+    import asyncio
+    from unittest.mock import AsyncMock, patch
+
+    from prep.mcp.server import MCPServer
+
+    server = MCPServer()
+    server.project_id = "pid-1234"
+
+    with patch.object(server, "_api_post", new_callable=AsyncMock) as mock_post, \
+         patch.object(server, "_resolve_project_id", new_callable=AsyncMock) as mock_resolve, \
+         patch.object(server, "_check_atlas_signal", new_callable=AsyncMock), \
+         patch.object(server, "_project_has_rules_file", return_value=True), \
+         patch.object(server, "_get_rules_atlas_hash", return_value="abc123def456"):
+        mock_resolve.return_value = "pid-1234"
+        mock_post.return_value = {"context": "x", "chunks": [], "ambient": True}
+
+        asyncio.run(server.tool_context())
+
+    payload = mock_post.call_args[0][1]
+    assert payload["include_atlas"] is True, (
+        "a hash in the generated file must not suppress the atlas — "
+        "nothing auto-loads that file any more"
+    )

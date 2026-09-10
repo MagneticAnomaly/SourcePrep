@@ -1213,31 +1213,21 @@ class MCPServer:
         # the host that cached resources are stale.
         await self._check_atlas_signal(project_id)
 
-        # ISSUE-6 + Phase 73.4: Adaptive atlas inclusion with hash freshness.
-        # If a Prep rules file exists, the atlas is already in the AI's
-        # system prompt (via alwaysApply/always_on). Skipping the atlas
-        # prepend saves ~500-2500 chars of budget that goes to actual code
-        # content instead. Without rules files, include the atlas so the AI
-        # gets structural orientation from the tool response.
+        # ISSUE-6 / Phase 73.4 / Phase 147 (W1) suppressed the atlas here on
+        # the premise that a rules file had already put it in the AI's system
+        # prompt — via alwaysApply/always_on, or Claude Code and Gemini
+        # resolving the @-import of the volatile context file.
         #
-        # Phase 73.4 enhancement: If the rules file has an atlas hash, we
-        # compare it against the current atlas. Match = skip (atlas is fresh).
-        # Mismatch = include (atlas is stale in the rules file).
-        has_rules = self._project_has_rules_file(project_id)
-        include_atlas = not has_rules
+        # Phase 151 ended that premise. Tracked rules files now carry a
+        # read-instruction pointing at SOURCEPREP.md, and a read-instruction
+        # is not resolved by anything: no client loads the atlas passively.
+        # Finding a hash on disk says the file exists, not that the agent
+        # read it, so suppressing on that basis silently withholds the
+        # orientation the tool exists to provide. When in doubt, include —
+        # a duplicated atlas costs tokens, a missing one costs correctness.
+        include_atlas = True
         atlas_fresh = False
-        if has_rules:
-            rules_hash = self._get_rules_atlas_hash(project_id)
-            if rules_hash:
-                # We have a hash — will compare after we get the current atlas.
-                # For now, tentatively skip atlas; we'll override if stale.
-                include_atlas = False
-            else:
-                # Phase 147 (W1): rules files are static pointers now — a
-                # missing hash means the volatile context file is absent
-                # (fresh clone / worktree / never indexed), so nothing on
-                # disk carries the atlas. Include it here.
-                include_atlas = True
+        rules_hash = self._get_rules_atlas_hash(project_id)
 
         payload: Dict[str, Any] = {
             "query": "",
@@ -1279,36 +1269,21 @@ class MCPServer:
         result = self._format_context_response(project_id, data)
 
         # Phase 73.4: Hash-based atlas freshness check.
-        # If we skipped the atlas because rules file exists, verify via hash
-        # that the rules file's atlas is still current. If stale, re-fetch
-        # with atlas included so the agent gets fresh structural context.
-        if has_rules and isinstance(data, dict):
-            rules_hash = self._get_rules_atlas_hash(project_id)
-            if rules_hash:
-                import hashlib
-                current_atlas = (data.get("atlas", {}) or {}).get("text", "")
-                if current_atlas:
-                    current_hash = hashlib.sha256(current_atlas.strip().encode()).hexdigest()[:12]
-                    if current_hash == rules_hash:
-                        atlas_fresh = True
-                    else:
-                        # Atlas is stale in rules file — re-fetch with atlas included
-                        logger.debug(
-                            "Atlas hash mismatch for %s: rules=%s current=%s — including fresh atlas",
-                            project_id, rules_hash, current_hash,
-                        )
-                        payload["include_atlas"] = True
-                        try:
-                            data = await self._api_post(f"/projects/{project_id}/context", payload)
-                            result = self._format_context_response(project_id, data)
-                        except Exception:
-                            pass  # Fall through with original response
-                else:
-                    # No atlas text in response — can't compare, assume fresh
-                    atlas_fresh = True
-            else:
-                # No hash in rules file — fall back to old behavior (rules exist = skip)
-                atlas_fresh = True
+        # The atlas is always included now, so there is nothing to re-fetch.
+        # The hash comparison survives as a staleness signal only: it reports
+        # whether the generated SOURCEPREP.md still matches the live atlas.
+        atlas_fresh = True
+        if isinstance(data, dict) and rules_hash:
+            import hashlib
+            current_atlas = (data.get("atlas", {}) or {}).get("text", "")
+            if current_atlas:
+                current_hash = hashlib.sha256(current_atlas.strip().encode()).hexdigest()[:12]
+                atlas_fresh = current_hash == rules_hash
+                if not atlas_fresh:
+                    logger.debug(
+                        "Atlas hash mismatch for %s: generated file=%s current=%s",
+                        project_id, rules_hash, current_hash,
+                    )
 
         result["atlas_fresh"] = atlas_fresh
 
@@ -1950,16 +1925,14 @@ class MCPServer:
         # Use a small budget (4000 chars) so the save response stays fast.
         context_snippet = ""
         try:
-            has_rules = self._project_has_rules_file(project_id)
-            # Phase 147 (W1): same rule as tool_context — only skip the
-            # atlas when the volatile context file actually carries it.
-            _skip_atlas = has_rules and bool(self._get_rules_atlas_hash(project_id))
+            # Phase 151: same rule as tool_context — no client loads the
+            # atlas passively any more, so never suppress it here either.
             ctx_data = await self._api_post(
                 f"/projects/{project_id}/context",
                 {
                     "query": "",
                     "max_chars": 4000,
-                    "include_atlas": not _skip_atlas,
+                    "include_atlas": True,
                 },
             )
             if isinstance(ctx_data, dict):
