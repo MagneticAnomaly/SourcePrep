@@ -426,8 +426,9 @@ def test_rules_regenerate_writes_claude_only(tmp_path):
     assert "Hand-written body" in claude_md
     assert "<!-- prep-managed-start -->" in claude_md
     assert "<!-- prep-managed-end -->" in claude_md
-    assert "before modifying a high-dependent" in claude_md  # conditional prep-call rule
-    # project_id lives in the volatile context file since the Phase 147
-    # static/volatile split, not in the tracked CLAUDE.md.
-    ctx = (tmp_path / ".sourceprep" / "AGENT_CONTEXT.md").read_text()
-    assert "prep_project_id: test-id-123" in ctx
+    # Phase 151: the tracked block is a pointer; the instructions it names
+    # and the project_id both live in the generated SOURCEPREP.md.
+    assert "SOURCEPREP.md" in claude_md
+    ref = (tmp_path / "SOURCEPREP.md").read_text()
+    assert "before modifying a high-dependent" in ref  # conditional prep-call rule
+    assert "prep_project_id: test-id-123" in ref

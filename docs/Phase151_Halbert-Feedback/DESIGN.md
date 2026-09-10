@@ -3,7 +3,7 @@
 **Date:** 2026-09-07
 **Status:** Design approved by founder; implementation plan to follow
 **Inputs:**
-- `.handoff/HANDOFF-HALBERT-FEEDBACK-SYNTHESIS-2026-09-07.md` — Halbert's 7-session SourcePrep review, synthesized into Directions A/B, with the CoDRAG-side validation section (every claim verdicted against code with file:line evidence)
+- `.handoff/HANDOFF-HALBERT-FEEDBACK-SYNTHESIS-2026-09-07.md` — Halbert's 7-session SourcePrep review, synthesized into Directions A/B, with the SourcePrep-side validation section (every claim verdicted against code with file:line evidence)
 - `.handoff/RESEARCH-UNIFIED-SYSTEM-ONTOLOGY-CODRAG-2026-09-07.md` — the unified-ontology research request (CR1–CR6), the four architecture constraints, and the federated-vs-unified path analysis
 - `.handoff/HANDOFF-HALBERT-TEMPLATE-FOLLOWUPS-2026-08-24.md` — F1–F7 scoped follow-ups; F7 (knowledge index audit) is a safety item
 
@@ -159,7 +159,7 @@ observations, not a built feature.
 | Item | Why deferred |
 |------|--------------|
 | Tool renaming, `prep_` prefix drop (3.3) | Breaking change; low priority per validation |
-| AGENTS.md consolidation across IDEs (3.4) | Multi-IDE duplication is by design |
+| ~~AGENTS.md consolidation across IDEs (3.4)~~ | **No longer deferred.** Halbert's 2026-09-10 feedback measured the managed block at 4-6x the project's own rules; shipped as the pointer profile — see `POINTER_PROFILE.md`. |
 | Tool description tightening (3.2) | Low ROI this cycle |
 | `digest` action for `prep_concepts` (4.7), `format="anchors"` for `prep_search` (4.5) | Next cycle's active-UX work; medium effort, keeps this cycle bounded |
 | Tree-sitter config grammars (F4) | Halbert's edge extractor covers today's need |

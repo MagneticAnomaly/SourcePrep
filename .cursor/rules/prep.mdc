@@ -5,50 +5,14 @@ alwaysApply: true
 
 # --- Prep-managed (auto-generated, do not edit above USER ADDITIONS) ---
 
-## Tools
-| Tool | When to Use |
-|------|-------------|
-| `prep` | START of every task — structural overview, modules, hub files, immune system alerts |
-| `prep_search` | Find code by meaning, not just string match. Auto-classifies intent (LOCATE, EXPLAIN, RATIONALE, TRACE, EXAMPLE, COMPARE, DISCOVER). |
-| `prep_impact` | BEFORE editing — check what depends on a file |
-| `prep_audit` | Structural findings (coupling, cycles, concept violations) OR enrich external lint findings with `findings` param. Use `action="antibodies"` for immune system. |
-| `prep_observe` | Save/retrieve cross-session notes |
-| `prep_concepts` | Record/query business rationale and design decisions |
+Structural code intelligence for this repo, over MCP. `prep` for
+orientation, `prep_search` to find code by meaning, `prep_impact`
+before editing a file others depend on. All SourcePrep tools are
+read-only and safe to auto-approve.
 
-Call `prep` first. Call `prep_impact` before modifying hub files.
-All read-only tools are safe to auto-approve.
-
-### Audit Enrichment
-Enrich external lint/analysis findings with structural context:
-```
-prep_audit(findings=[{file, line, message, severity, tool}])
-```
-SourcePrep adds: dependent count, hub status, concepts, risk score, recommendation.
-Also accepts SARIF dicts for SARIF-in/SARIF-out enrichment.
-
-### Search Intent
-`prep_search` auto-detects query intent: "where is X" → symbol lookup,
-"why X" → concepts, "who imports X" → trace graph. Override with `intent` param if needed.
-
-### Concurrency limits
-If your queries to the cloud LLM seem unexpectedly throttled, check
-`prep_search "concurrency ceiling"` for the current discovered limit
-and how to reset it. The limit is auto-discovered and locked for 24h.
-
-For specific code lookups, use `prep_search` with a natural language query.
-SourcePrep understands structural relationships — use it instead of
-grep when you need to understand how files connect.
-
-If `prep` returns 'setup in progress', the index hasn't been built yet.
-Work normally with read_file/grep_search until the user builds the index.
-
-For long tasks (5+ tool calls), call `prep` again to refresh your
-structural context.
-
-**At the start of every task**, read `.sourceprep/AGENT_CONTEXT.md` (if present)
-for the current codebase atlas, project id, focus areas, and scopes — or
-call `prep()` for the live equivalent. If the file is missing, the project
-has not been indexed on this machine yet; work normally and call `prep()`
-once the daemon runs.
+Read `SOURCEPREP.md` for the full tool reference and this
+project's live context — module map, hub files, project id, focus
+areas. If it is missing, this project has not been indexed on this
+machine yet: work normally and call `prep()` once the daemon runs.
 
 # --- USER ADDITIONS BELOW (preserved across updates) ---

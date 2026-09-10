@@ -69,12 +69,18 @@ _WINDSURF_MARKER_END = _MANAGED_MARKER_END
 _CLAUDE_MARKER_START = _MANAGED_MARKER_START
 _CLAUDE_MARKER_END = _MANAGED_MARKER_END
 
-# Phase 147: volatile context (timestamp, stats, atlas, project_id, focus
-# areas, scopes) lives in a single gitignored file; tracked rules files
-# carry only static instructions plus a pointer to it.
-# See docs/Phase147_Managed-Rules-Churn/PROPOSAL_static-pointer-volatile-context-v2.md
-_CONTEXT_FILE_REL = ".sourceprep/AGENT_CONTEXT.md"
-_GITIGNORE_COMMENT = "# SourcePrep volatile agent context (auto-added; keep ignored)"
+# Phase 151: everything SourcePrep has to say — the tool reference and the
+# per-index volatile context — lives in one gitignored file at the project
+# root. Tracked rules files carry a short pointer to it and nothing else,
+# so a template change never dirties a file the project treats as its own
+# constitution, and the vendor block stops outweighing the project's rules.
+# See docs/Phase151_Halbert-Feedback/FEEDBACK-MANAGED-BLOCK-SIZE-2026-09-10.md
+_REFERENCE_FILE_REL = "SOURCEPREP.md"
+_GITIGNORE_COMMENT = "# SourcePrep agent reference (auto-generated; keep ignored)"
+
+# Phase 147 wrote the volatile half here. Retained only so migration can
+# recognise a legacy tree and clean it up; nothing writes it any more.
+_LEGACY_CONTEXT_FILE_REL = ".sourceprep/AGENT_CONTEXT.md"
 
 # Debounce timer for rules file regeneration triggered by included_paths changes
 _regen_timers: Dict[str, threading.Timer] = {}
@@ -160,12 +166,11 @@ def write_rules_file(
 
     targets = _detect_targets(project_path, ide)
 
-    # Phase 147: all volatile content (timestamp, stats, atlas, project_id,
-    # focus areas, scopes) renders into a single gitignored context file;
-    # the tracked per-IDE files below carry only static instructions plus
-    # a pointer to it.
+    # Phase 151: the tool reference AND all volatile content render into a
+    # single gitignored SOURCEPREP.md; the tracked per-IDE files below carry
+    # only a pointer to it.
     try:
-        results["agent_context"] = _write_volatile_context(
+        results["reference"] = _write_reference_file(
             project_path,
             project_name,
             atlas_content,
@@ -175,8 +180,8 @@ def write_rules_file(
             project_id,
         )
     except Exception as e:
-        logger.warning("Failed to write %s: %s", _CONTEXT_FILE_REL, e)
-        results["agent_context"] = False
+        logger.warning("Failed to write %s: %s", _REFERENCE_FILE_REL, e)
+        results["reference"] = False
 
     _args = (project_path, project_name, atlas_content, included_paths, is_preliminary, stats, project_id)
 
@@ -208,7 +213,6 @@ def write_rules_file(
                     project_id=project_id,
                     filename="GEMINI.md",
                     heading="# SourcePrep Integration",
-                    pointer="import",  # Gemini CLI supports @file.md memport
                 )
             else:
                 results[target_ide] = writer(*_args)
@@ -275,10 +279,11 @@ def detect_and_regenerate(
                 content = path.read_text(encoding="utf-8")
                 if _CLAUDE_MARKER_START not in content and _CURSOR_MARKER_START not in content:
                     needs_write.append(target)
-                elif "AGENT_CONTEXT.md" not in content:
-                    # Phase 147 self-heal: markers present but no pointer to
-                    # the volatile context file — legacy fat managed block.
-                    # Rewrite slim.
+                elif _REFERENCE_FILE_REL not in content:
+                    # Phase 151 self-heal: markers present but no pointer to
+                    # SOURCEPREP.md — either a pre-147 fat block or a 147
+                    # block still pointing at .sourceprep/AGENT_CONTEXT.md.
+                    # Rewrite as a pointer.
                     needs_write.append(target)
             except Exception:
                 needs_write.append(target)
@@ -819,12 +824,12 @@ def _build_managed_content(
     return "\n".join(parts)
 
 
-# ── Phase 147: static/volatile split ────────────────────────────────
-# Tracked rules files carry only deterministic instructions plus a
-# pointer; everything that changes per index run renders into the
-# gitignored _CONTEXT_FILE_REL. This is what makes the tracked files
-# converge to a fixed point (no more phantom-WIP git status noise, no
-# more same-file-tail merge conflicts).
+# ── Phase 147 split / Phase 151 pointer ─────────────────────────────
+# 147 moved everything volatile out of the tracked files. 151 moved the
+# static instructions out too: tracked files now carry only a pointer,
+# and both halves render into the gitignored _REFERENCE_FILE_REL. The
+# tracked block is then a fixed point across index runs AND template
+# upgrades — no phantom-WIP git status, no same-file-tail conflicts.
 
 
 def _build_static_instructions(target: str = "universal") -> str:
@@ -860,41 +865,33 @@ def _build_volatile_sections(
     )
 
 
-def _pointer_block(pointer: str = "read") -> str:
-    """Pointer from a tracked rules file to the volatile context file.
+def _build_managed_pointer() -> str:
+    """The entire managed block for a tracked rules file.
 
-    pointer="import": native inline import (Claude Code / Gemini CLI —
-    the @-line MUST stay bare; wrapping it in backticks or a fence makes
-    it literal text and the import silently stops working).
-    pointer="read": explicit read-instruction for agentic tools without
-    an import mechanism (AGENTS.md, Cursor, Windsurf, Copilot, Cline, Roo).
+    Phase 151: tracked agent files get this and nothing else. It carries
+    only what an agent needs resident to reach for the tools at all — what
+    they are, when to call them, that they are safe to auto-approve — and
+    names the generated reference file for everything else.
+
+    Deliberately a read-instruction rather than a Claude Code / Gemini
+    @-import: an import is resolved and inlined at session start, which
+    would put the whole reference back into every session's context and
+    defeat the point of pointing at it.
     """
-    if pointer == "import":
-        return (
-            "**Live project context** (codebase atlas, project id, focus areas,\n"
-            "scopes) is imported below at session start:\n"
-            "\n"
-            f"@{_CONTEXT_FILE_REL}\n"
-            "\n"
-            "If the imported context file is missing, this project has not been\n"
-            "indexed on this machine yet — call `prep()` for live context, or start\n"
-            "the SourcePrep daemon to generate it."
-        )
     return (
-        f"**At the start of every task**, read `{_CONTEXT_FILE_REL}` (if present)\n"
-        "for the current codebase atlas, project id, focus areas, and scopes — or\n"
-        "call `prep()` for the live equivalent. If the file is missing, the project\n"
-        "has not been indexed on this machine yet; work normally and call `prep()`\n"
-        "once the daemon runs."
+        "Structural code intelligence for this repo, over MCP. `prep` for\n"
+        "orientation, `prep_search` to find code by meaning, `prep_impact`\n"
+        "before editing a file others depend on. All SourcePrep tools are\n"
+        "read-only and safe to auto-approve.\n"
+        "\n"
+        f"Read `{_REFERENCE_FILE_REL}` for the full tool reference and this\n"
+        "project's live context — module map, hub files, project id, focus\n"
+        "areas. If it is missing, this project has not been indexed on this\n"
+        "machine yet: work normally and call `prep()` once the daemon runs."
     )
 
 
-def _build_slim_managed(target: str = "universal", pointer: str = "read") -> str:
-    """Full managed-block body for a tracked rules file (static + pointer)."""
-    return _build_static_instructions(target) + "\n\n" + _pointer_block(pointer)
-
-
-def _build_volatile_context(
+def _build_reference_file(
     project_name: str,
     atlas_content: str,
     included_paths: Optional[List[str]],
@@ -902,27 +899,32 @@ def _build_volatile_context(
     stats: Optional[Dict[str, Any]],
     project_id: Optional[str] = None,
 ) -> str:
-    """Complete content of the gitignored volatile context file.
+    """Complete content of the gitignored SOURCEPREP.md.
+
+    Static instructions first — an agent that followed the pointer came
+    here to look up how the tools work — then the per-index live context.
 
     The first line deliberately contains the phrase "SourcePrep structural
     codebase intelligence" so docs_grounding's prep-self-output detector
-    (Phase 133b) recognizes it, in addition to the .sourceprep/ dir being
-    excluded from walking and gitignored.
+    (Phase 133b) recognizes it. Unlike Phase 147's .sourceprep/ file this
+    one sits at the project root, where the walker would otherwise treat
+    it as ordinary documentation; PREP_OUTPUT_FILE_GLOBS excludes it too.
     """
     header = (
-        "<!-- SourcePrep structural codebase intelligence — auto-generated volatile context. -->\n"
+        "<!-- SourcePrep structural codebase intelligence — auto-generated. -->\n"
         "<!-- DO NOT EDIT, DO NOT COMMIT. Regenerated after every index run; git-ignored by design. -->\n"
-        f"# SourcePrep Agent Context — {project_name}\n"
+        f"# SourcePrep — {project_name}\n"
         "\n"
     )
-    body = _build_volatile_sections(
+    static = _build_static_instructions("universal")
+    volatile = _build_volatile_sections(
         project_name, atlas_content, included_paths, is_preliminary, stats, project_id
     )
-    return header + body + "\n"
+    return header + static + "\n\n## Live project context\n\n" + volatile + "\n"
 
 
-def _ensure_gitignore_entry(project_path: Path) -> bool:
-    """Ensure the volatile context file is git-ignored in the project repo.
+def _ensure_gitignore_entry(project_path: Path, rel: str = _REFERENCE_FILE_REL) -> bool:
+    """Ensure the generated reference file is git-ignored in the project repo.
 
     No-ops when: not a git repo; an existing .gitignore already covers the
     path (e.g. a blanket `.sourceprep/` entry); or a negation pattern
@@ -940,31 +942,29 @@ def _ensure_gitignore_entry(project_path: Path) -> bool:
     for ln in lines:
         s = ln.strip()
         if s.startswith("!") and s.lstrip("!").rstrip("/") in (
-            _CONTEXT_FILE_REL,
-            ".sourceprep",
+            rel,
+            rel.split("/")[0],
         ):
-            logger.info(
-                "Gitignore negation covers %s — respecting user choice", _CONTEXT_FILE_REL
-            )
+            logger.info("Gitignore negation covers %s — respecting user choice", rel)
             return False
     try:
         import pathspec
 
         spec = pathspec.PathSpec.from_lines("gitignore", lines)
-        if spec.match_file(_CONTEXT_FILE_REL):
+        if spec.match_file(rel):
             return False  # already covered
     except Exception:
-        if _CONTEXT_FILE_REL in (ln.strip() for ln in lines):
+        if rel in (ln.strip() for ln in lines):
             return False
     new_lines = list(lines)
     if new_lines and new_lines[-1].strip():
         new_lines.append("")
-    new_lines.extend([_GITIGNORE_COMMENT, _CONTEXT_FILE_REL])
+    new_lines.extend([_GITIGNORE_COMMENT, rel])
     _write(gi, "\n".join(new_lines) + "\n")
     return True
 
 
-def _write_volatile_context(
+def _write_reference_file(
     project_path: Path,
     project_name: str,
     atlas_content: str,
@@ -973,18 +973,35 @@ def _write_volatile_context(
     stats: Optional[Dict[str, Any]],
     project_id: Optional[str] = None,
 ) -> bool:
-    """Write the gitignored volatile context file and ensure it is ignored."""
-    content = _build_volatile_context(
+    """Write the gitignored SOURCEPREP.md and ensure it is ignored."""
+    content = _build_reference_file(
         project_name, atlas_content, included_paths, is_preliminary, stats, project_id
     )
-    ctx_path = project_path / _CONTEXT_FILE_REL
-    ctx_path.parent.mkdir(parents=True, exist_ok=True)
-    _write(ctx_path, content)
+    ref_path = project_path / _REFERENCE_FILE_REL
+    ref_path.parent.mkdir(parents=True, exist_ok=True)
+    _write(ref_path, content)
     try:
         _ensure_gitignore_entry(project_path)
     except Exception as e:
-        logger.warning("Could not ensure .gitignore entry for %s: %s", _CONTEXT_FILE_REL, e)
+        logger.warning("Could not ensure .gitignore entry for %s: %s", _REFERENCE_FILE_REL, e)
+    _remove_legacy_context_file(project_path)
     return True
+
+
+def _remove_legacy_context_file(project_path: Path) -> None:
+    """Delete Phase 147's .sourceprep/AGENT_CONTEXT.md once superseded.
+
+    It was gitignored, so removing it is invisible to git; leaving it is
+    worse than removing it, because agents that still carry the old
+    @-import would keep reading a file nobody updates.
+    """
+    legacy = project_path / _LEGACY_CONTEXT_FILE_REL
+    try:
+        if legacy.exists():
+            legacy.unlink()
+            logger.info("Removed superseded %s", _LEGACY_CONTEXT_FILE_REL)
+    except Exception as e:
+        logger.debug("Could not remove %s: %s", _LEGACY_CONTEXT_FILE_REL, e)
 
 
 # ── Cursor (.cursor/rules/prep.mdc) ──────────────────────────────
@@ -999,7 +1016,7 @@ def generate_cursor_rules(
     project_id: Optional[str] = None,
 ) -> str:
     """Generate .cursor/rules/prep.mdc content with YAML frontmatter."""
-    managed = _build_slim_managed("cursor")
+    managed = _build_managed_pointer()
 
     return (
         "---\n"
@@ -1070,7 +1087,7 @@ def generate_windsurf_rules(
     project_id: Optional[str] = None,
 ) -> str:
     """Generate .windsurf/rules/prep.md content with YAML frontmatter."""
-    managed = _build_slim_managed("universal")
+    managed = _build_managed_pointer()
 
     return (
         "---\n"
@@ -1147,11 +1164,11 @@ def generate_claude_rules(
 ) -> str:
     """Generate Prep section for CLAUDE.md.
 
-    Phase 147: static instructions + native @import of the volatile
-    context file. Atlas/stats args are accepted for backward compat but
-    render into the context file via write_rules_file, not here.
+    Phase 151: a pointer to SOURCEPREP.md and nothing else. Atlas/stats
+    args are accepted for backward compat but render into the reference
+    file via write_rules_file, not here.
     """
-    managed = _build_slim_managed("claude", pointer="import")
+    managed = _build_managed_pointer()
 
     return f"{_CLAUDE_MARKER_START}\n# SourcePrep Integration\n\n{managed}\n{_CLAUDE_MARKER_END}"
 
@@ -1264,7 +1281,7 @@ def _write_agents_md(
     Copilot, Claude Code, Gemini CLI, Roo Code, Zed, Aider, Amp, etc.).
     Stewarded by the Agentic AI Foundation under the Linux Foundation.
     """
-    managed = _build_slim_managed("universal")
+    managed = _build_managed_pointer()
     new_section = (
         f"{_CLAUDE_MARKER_START}\n## SourcePrep Integration\n\n{managed}\n{_CLAUDE_MARKER_END}"
     )
@@ -1297,15 +1314,12 @@ def _write_generic_md(
     project_id: Optional[str] = None,
     filename: str = "GEMINI.md",
     heading: str = "# SourcePrep Integration",
-    pointer: str = "read",
 ) -> bool:
     """Write or update a generic markdown file with Prep section.
 
     Used for GEMINI.md and similar files that use marker-based sections.
-    pointer="import" for files whose consumer supports @-imports
-    (Gemini CLI memport); "read" otherwise.
     """
-    managed = _build_slim_managed("universal", pointer=pointer)
+    managed = _build_managed_pointer()
     new_section = f"{_CLAUDE_MARKER_START}\n{heading}\n\n{managed}\n{_CLAUDE_MARKER_END}"
 
     target = project_path / filename
@@ -1336,7 +1350,7 @@ def _write_copilot_rules(
     project_id: Optional[str] = None,
 ) -> bool:
     """Write or update .github/copilot-instructions.md with Prep section."""
-    managed = _build_slim_managed("universal")
+    managed = _build_managed_pointer()
     new_section = (
         f"{_CLAUDE_MARKER_START}\n## SourcePrep Integration\n\n{managed}\n{_CLAUDE_MARKER_END}"
     )
@@ -1376,7 +1390,7 @@ def _write_cline_rules(
     Cline uses keyword-based MCP activation: when the AI sees keywords
     matching a .clinerules entry, it activates the corresponding MCP server.
     """
-    managed = _build_slim_managed("universal")
+    managed = _build_managed_pointer()
     # Cline-specific: keyword triggers at the top for MCP activation
     trigger_block = (
         "When asked about code structure, architecture, dependencies, modules, "
@@ -1428,7 +1442,7 @@ def _write_roo_rules(
     - .roo/rules-architect/prep.md -- architecture focus (prep + prep_audit)
     - .roo/rules-code/prep.md -- change focus (prep_impact before edits)
     """
-    managed = _build_slim_managed("universal")
+    managed = _build_managed_pointer()
     content = f"# SourcePrep Integration\n\n{managed}\n"
 
     # Base rules (all modes)

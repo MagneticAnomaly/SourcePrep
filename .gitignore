@@ -146,3 +146,6 @@ archive/
 .stryker-tmp/
 reports/mutation/
 packages/ui/reports/
+
+# SourcePrep agent reference (auto-generated; keep ignored)
+SOURCEPREP.md

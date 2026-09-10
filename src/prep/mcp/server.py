@@ -341,20 +341,29 @@ class MCPServer:
 
     @staticmethod
     def _get_context_file_atlas_hash(project_path: str | Path) -> str | None:
-        """Phase 147 (W1): read the atlas hash from the volatile context file.
+        """Phase 147 (W1) / 151: read the atlas hash from the generated file.
 
-        Rules files no longer embed the atlas; the hash lives in
-        .sourceprep/AGENT_CONTEXT.md. Returns None when the file is absent
-        (fresh clone / sibling worktree / never indexed) — callers must
-        then INCLUDE the atlas in tool responses, because nothing else
-        carries it.
+        Rules files no longer embed the atlas; the hash lives in the
+        gitignored SOURCEPREP.md (Phase 151), or in .sourceprep/
+        AGENT_CONTEXT.md on a tree not regenerated since Phase 147.
+        Returns None when neither is present (fresh clone / sibling
+        worktree / never indexed) — callers must then INCLUDE the atlas in
+        tool responses, because nothing else carries it.
         """
-        try:
-            ctx = Path(project_path) / ".sourceprep" / "AGENT_CONTEXT.md"
-            if ctx.exists():
-                return MCPServer._extract_atlas_hash(ctx.read_text(encoding="utf-8"))
-        except Exception:
-            pass
+        root = Path(project_path)
+        for candidate in (
+            root / "SOURCEPREP.md",
+            root / ".sourceprep" / "AGENT_CONTEXT.md",
+        ):
+            try:
+                if candidate.exists():
+                    found = MCPServer._extract_atlas_hash(
+                        candidate.read_text(encoding="utf-8")
+                    )
+                    if found:
+                        return found
+            except Exception:
+                continue
         return None
 
     def _get_project_path_sync(self, project_id: str) -> Optional[str]:

@@ -18,6 +18,7 @@ PREP_OUTPUT_DIRS: Set[str] = {
 PREP_OUTPUT_FILE_GLOBS: Sequence[str] = (
     # Prep-generated
     "**/AGENTS.md",
+    "**/SOURCEPREP.md",
     # Claude Code
     "**/CLAUDE.md",
     # Cursor
@@ -135,6 +136,7 @@ DEFAULT_EXCLUDE_DIR_NAMES: Set[str] = PREP_OUTPUT_DIRS | {
 # tokens on meta-content that doesn't describe the codebase architecture.
 DEFAULT_EXCLUDE_FILE_NAMES: Set[str] = {
     "AGENTS.md",
+    "SOURCEPREP.md",
     "CLAUDE.md",
     "GEMINI.md",
     ".cursorrules",

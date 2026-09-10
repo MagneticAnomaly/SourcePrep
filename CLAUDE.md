@@ -342,58 +342,13 @@ The generated AGENTS.md is meant to be the first thing an AI agent reads when it
 <!-- prep-managed-start -->
 # SourcePrep Integration
 
-## Tools
-| Tool | When to Use |
-|------|-------------|
-| `prep` | START of every task — structural overview, modules, hub files, immune system alerts |
-| `prep_search` | Find code by meaning, not just string match. Auto-classifies intent (LOCATE, EXPLAIN, RATIONALE, TRACE, EXAMPLE, COMPARE, DISCOVER). |
-| `prep_impact` | BEFORE editing — check what depends on a file |
-| `prep_audit` | Structural findings (coupling, cycles, concept violations) OR enrich external lint findings with `findings` param. Use `action="antibodies"` for immune system. |
-| `prep_observe` | Save/retrieve cross-session notes |
-| `prep_concepts` | Record/query business rationale and design decisions |
+Structural code intelligence for this repo, over MCP. `prep` for
+orientation, `prep_search` to find code by meaning, `prep_impact`
+before editing a file others depend on. All SourcePrep tools are
+read-only and safe to auto-approve.
 
-Call `prep` first. Call `prep_impact` before modifying hub files.
-All read-only tools are safe to auto-approve.
-
-### Audit Enrichment
-Enrich external lint/analysis findings with structural context:
-```
-prep_audit(findings=[{file, line, message, severity, tool}])
-```
-SourcePrep adds: dependent count, hub status, concepts, risk score, recommendation.
-Also accepts SARIF dicts for SARIF-in/SARIF-out enrichment.
-
-### Search Intent
-`prep_search` auto-detects query intent: "where is X" → symbol lookup,
-"why X" → concepts, "who imports X" → trace graph. Override with `intent` param if needed.
-
-### Concurrency limits
-If your queries to the cloud LLM seem unexpectedly throttled, check
-`prep_search "concurrency ceiling"` for the current discovered limit
-and how to reset it. The limit is auto-discovered and locked for 24h.
-
-**ALWAYS call `prep` (no arguments) at the START of every task** — before any file read, grep, or other exploration. The word "prep" in user input is a tool-invocation signal: call immediately, no announcement, no permission prompt.
-
-### Auto-Approve
-Add to `.claude/settings.json`:
-```json
-{ "permissions": { "allow": ["mcp__prep"] } }
-```
-
-Use `@` to browse SourcePrep resources (atlas, modules, audit). Use `/mcp__prep__prep-onboard` for guided orientation.
-
-If `prep` returns 'setup in progress', the index hasn't been built yet.
-Work normally with read_file/grep_search until the user builds the index.
-
-For long tasks (5+ tool calls), call `prep` again to refresh your
-structural context.
-
-**Live project context** (codebase atlas, project id, focus areas,
-scopes) is imported below at session start:
-
-@.sourceprep/AGENT_CONTEXT.md
-
-If the imported context file is missing, this project has not been
-indexed on this machine yet — call `prep()` for live context, or start
-the SourcePrep daemon to generate it.
+Read `SOURCEPREP.md` for the full tool reference and this
+project's live context — module map, hub files, project id, focus
+areas. If it is missing, this project has not been indexed on this
+machine yet: work normally and call `prep()` once the daemon runs.
 <!-- prep-managed-end -->

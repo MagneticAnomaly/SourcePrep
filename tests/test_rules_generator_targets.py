@@ -57,7 +57,7 @@ def test_write_rules_drops_focus_areas_outside_project(tmp_path):
         ide="agents_md",
         project_id="test-id",
     )
-    ctx = (tmp_path / ".sourceprep" / "AGENT_CONTEXT.md").read_text()
+    ctx = (tmp_path / "SOURCEPREP.md").read_text()
     assert "src/main.py" in ctx
     assert "Phase136_Dogfood-fixes" not in ctx
     assert "elsewhere" not in ctx
@@ -74,7 +74,7 @@ def test_write_rules_drops_all_focus_areas_when_none_resolve(tmp_path):
         ide="agents_md",
         project_id="test-id",
     )
-    ctx = (tmp_path / ".sourceprep" / "AGENT_CONTEXT.md").read_text()
+    ctx = (tmp_path / "SOURCEPREP.md").read_text()
     assert "Focus Areas" not in ctx
 
 
@@ -182,8 +182,8 @@ def test_write_rules_passes_claude_target(tmp_path):
     assert "prep" in claude_md.lower()
 
 
-def test_write_rules_passes_universal_target_for_agents_md(tmp_path):
-    """AGENTS.md should always use the universal target."""
+def test_agents_md_gets_a_pointer_and_the_reference_gets_the_verbose_profile(tmp_path):
+    """Phase 151: AGENTS.md points; SOURCEPREP.md carries the universal text."""
     write_rules_file(
         project_path=tmp_path,
         project_name="test",
@@ -192,5 +192,6 @@ def test_write_rules_passes_universal_target_for_agents_md(tmp_path):
         project_id="test-id",
     )
     agents_md = (tmp_path / "AGENTS.md").read_text()
-    # Universal includes the verbose sections
-    assert "Tool Calling Rules" in agents_md
+    assert "SOURCEPREP.md" in agents_md
+    assert "Tool Calling Rules" not in agents_md
+    assert "Tool Calling Rules" in (tmp_path / "SOURCEPREP.md").read_text()

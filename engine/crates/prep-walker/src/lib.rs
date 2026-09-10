@@ -93,6 +93,7 @@ impl Default for WalkConfig {
             exclude_globs: vec![
                 // Prep outputs (self-ingestion guard)
                 "**/.sourceprep/**".into(),
+                "**/SOURCEPREP.md".into(),
                 "**/prep_data/**".into(),  // CWD-relative daemon dir (default fallback)
                 // VCS
                 "**/.git/**".into(),
