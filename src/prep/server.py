@@ -798,6 +798,7 @@ from prep.api.routers.knowledge import router as knowledge_router
 from prep.api.routers.license import router as license_router
 from prep.api.routers.llm import router as llm_router
 from prep.api.routers.mcp_setup import router as mcp_setup_router
+from prep.api.routers.mcp_sse import router as mcp_sse_router
 from prep.api.routers.observations import router as observations_router
 from prep.api.routers.opportunities import router as opportunities_router
 from prep.api.routers.pipeline import router as pipeline_router
@@ -837,6 +838,7 @@ app.include_router(pm_push_router)
 app.include_router(agents_router)
 app.include_router(architecture_router)
 app.include_router(mcp_setup_router)
+app.include_router(mcp_sse_router)
 app.include_router(collaboration_router)
 app.include_router(queue_router)
 
