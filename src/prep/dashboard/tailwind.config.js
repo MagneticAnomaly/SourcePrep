@@ -92,6 +92,10 @@ export default {
           hover: 'hsl(var(--primary-hover))',
           muted: 'hsl(var(--primary-muted))',
         },
+        destructive: {
+          DEFAULT: 'hsl(var(--destructive))',
+          foreground: 'hsl(var(--destructive-foreground))',
+        },
         text: {
           DEFAULT: 'hsl(var(--text))',
           muted: 'hsl(var(--text-muted))',

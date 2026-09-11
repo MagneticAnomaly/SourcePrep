@@ -15,6 +15,7 @@ export type {
   ProjectConfig,
   ActivityStatus,
   PriorityLevel,
+  PipelineMode,
   ProjectAdvancedConfig,
   AdvancedConfig,
   ProjectMode,
@@ -76,6 +77,8 @@ export type {
   PipelineGroupRun,
   ArcheologyStatus,
   ArcheologyClusterStatus,
+  ArcheologyPreflight,
+  ArcheologyAuthorizeArgs,
   CrashedPipelineRun,
   RulesStatus,
   ConceptsStatus,
@@ -128,8 +131,8 @@ export {
 export type { LogConsoleProps, AnimatedCLIProps, TerminalFrameProps, AnimatedIDEProps, CliEvent, CliScript, TerminalTheme } from './components/console';
 
 // Components - Navigation
-export { Sidebar, ProjectList, ProjectTabs, AppShell, SidebarAIGateway, SidebarPipelineQueue } from './components/navigation';
-export type { SidebarProps, ProjectListProps, ProjectTabsProps, ProjectTab, AppShellProps, SidebarAIGatewayProps, SidebarPipelineQueueProps, QueueItem } from './components/navigation';
+export { Sidebar, ProjectList, ProjectTabs, AppShell, SidebarAIGateway, SidebarPipelineQueue, ProjectRowIndicators, ProjectOperationsPanel, PROJECT_OPERATIONS_PANEL_ID, ProjectOperationsSections } from './components/navigation';
+export type { SidebarProps, ProjectListProps, ProjectTabsProps, ProjectTab, AppShellProps, SidebarAIGatewayProps, SidebarPipelineQueueProps, QueueItem, ProjectRowIndicatorsProps, ProjectOperationsPanelProps, ProjectOperationsSectionsProps } from './components/navigation';
 
 // Components - Search
 export { SearchInput, SearchResultRow, ChunkViewer, SearchPanel, ContextOptionsPanel, SearchResultsList, ChunkPreview, ContextOutput } from './components/search';

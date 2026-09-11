@@ -103,6 +103,28 @@ export class MockApiClient implements ApiClient {
     return { started: true, building: true, build_id: 'build_mock_001' };
   }
 
+  // ── Archeology (Plan 2026-09-08) ───────────────────────────
+
+  async getArcheologyPreflight(): Promise<any> {
+    return {
+      clusters: [],
+      largest_prompt_tokens: 0,
+      total_input_tokens: 0,
+      total_output_tokens: 0,
+      window_tokens: null,
+      fits: false,
+      reason: 'Mock client: no tree measured.',
+      resolution: 1,
+      locality: { required: false, satisfied: true, detail: '', tasks: [] },
+      endpoint: null,
+      gate: { allowed: false, tier: 'pro', current_tier: 'free' },
+    };
+  }
+
+  async runArcheology(): Promise<any> {
+    return { started: false, clusters: 0, token_ceiling: 0, estimated_input_tokens: 0 };
+  }
+
   async search(): Promise<any> {
     return {
       results: [

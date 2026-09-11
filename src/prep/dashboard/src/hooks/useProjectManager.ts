@@ -8,6 +8,7 @@ import {
   type StatusState,
   type ProjectMode,
   type PriorityLevel,
+  type PipelineMode,
   type VendorScanResult,
 } from '@prep/ui'
 
@@ -26,7 +27,11 @@ function deriveStatus(ps: ProjectStatus | null, building: boolean): StatusState 
   return 'pending'
 }
 
-function toProjectSummary(p: ProjectListItem, ps: ProjectStatus | null, building: boolean): ProjectSummary {
+/**
+ * Exported for the mapping tests under __tests__/ — the row indicator strip
+ * reads ProjectSummary, so this mapper is the contract the whole strip rests on.
+ */
+export function toProjectSummary(p: ProjectListItem, ps: ProjectStatus | null, building: boolean): ProjectSummary {
   return {
     id: p.id,
     name: p.name,
@@ -39,6 +44,17 @@ function toProjectSummary(p: ProjectListItem, ps: ProjectStatus | null, building
     is_starred: p.config?.is_starred,
     priority_level: (p.config?.priority_level as PriorityLevel | undefined)
       ?? (p.config?.is_starred ? 'boost' : 'none'),
+    // Persisted intent, not live watcher state — see the JSDoc on
+    // ProjectSummary.auto_rebuild_enabled.
+    auto_rebuild_enabled: p.config?.auto_rebuild?.enabled ?? false,
+    // Mirrors deriveStatus's own guard above: `building` wins, then `!ps`
+    // falls back to 'pending'. projectStatuses is never cleared, so a
+    // previously-visited project still has real status to show.
+    status_known: ps !== null || building,
+    // Amendment A1: the backend refuses auto-build for reverse_engineer
+    // projects (crud.py:377-383), so the panel toggle must be disabled for
+    // those. Defaults to 'production' when absent.
+    pipeline_mode: (p.config?.pipeline_mode as PipelineMode | undefined) ?? 'production',
   }
 }
 
@@ -108,6 +124,20 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
 
   const [projects, setProjects] = useState<ProjectListItem[]>([])
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null)
+
+  // Contract §12 — `selectedProject` is declared here, immediately after
+  // `selectedProjectId`, and NOT under the `// ── Derived ──` banner where it
+  // used to sit. A useCallback dependency array is an array literal evaluated
+  // eagerly during render at the line it is written on, so any handler above
+  // that banner naming `selectedProject` in its deps reads the binding inside
+  // its temporal dead zone: TS2448 at compile time, and `ReferenceError:
+  // Cannot access 'selectedProject' before initialization` on the hook's first
+  // render — a blank dashboard. `projects` (:109) and `selectedProjectId`
+  // (:110) are both above this line, so the memo itself is safe here.
+  const selectedProject = useMemo(
+    () => projects.find((p) => p.id === selectedProjectId) ?? null,
+    [projects, selectedProjectId],
+  )
   const [projectStatuses, setProjectStatuses] = useState<Record<string, ProjectStatus>>({})
   const [buildingProjects, setBuildingProjects] = useState<Set<string>>(new Set())
   const [transientCompleteProjects, setTransientCompleteProjects] = useState<Set<string>>(new Set())
@@ -239,11 +269,17 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
     }).catch(() => {})
   }, [api, selectedProjectId, refreshStatus])
 
-  // Auto-select first project
+  // Auto-select the first SELECTABLE project. Locked projects (archived, or
+  // over the Free-tier slot limit) are excluded: ProjectList.tsx:75-85 refuses
+  // to select them, and handleArchiveProject (:342) nulls the selection while
+  // leaving the archived project in the list with activity_status 'locked'
+  // (services/project_helpers.py:249-250 reports archived before the tier
+  // branch, on every tier). Without the filter, archiving projects[0] from the
+  // operations panel immediately re-selects the project just archived.
   useEffect(() => {
-    if (!selectedProjectId && projects.length > 0) {
-      setSelectedProjectId(projects[0].id)
-    }
+    if (selectedProjectId) return
+    const selectable = projects.find((p) => p.activity_status !== 'locked')
+    if (selectable) setSelectedProjectId(selectable.id)
   }, [projects, selectedProjectId])
 
   // ── Auto-poll while building (catches scope-triggered & other auto-builds) ──
@@ -502,10 +538,18 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
         },
       })
       setConfigDirty(false)
+      // The row indicators read projects[].config, and the Settings "Live
+      // updates" toggle writes auto_rebuild.enabled through this very path
+      // (settings/v2/pages/TraceIndexing.tsx:53-63). Without this the row kept
+      // the pre-save value until a reload. Refetch rather than merge locally:
+      // the server can rewrite what it was sent (api/routers/projects/crud.py
+      // forces auto_rebuild.enabled = False for a reverse_engineer project),
+      // so only its response is authoritative.
+      await refreshProjects()
     } catch (e) {
       onErrorRef.current(e instanceof Error ? e.message : 'Couldn\u2019t save settings. Please try again.', 'warning')
     }
-  }, [api, projectConfig, selectedProjectId])
+  }, [api, projectConfig, selectedProjectId, refreshProjects])
 
   const handleProjectConfigChange = useCallback((cfg: ProjectConfig) => {
     setProjectConfig(cfg)
@@ -655,12 +699,76 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
     }
   }, [api, projects, refreshProjects]);
 
-  // ── Derived ──────────────────────────────────────────────────
+  /**
+   * Set a named priority level directly — what the panel's radios call.
+   *
+   * `handleCyclePriority` (`:637`) cycles none -> boost -> exclusive -> none.
+   * A radio group names a level, and a cycler cannot express "leave it where
+   * it is", so wiring the radios to it would be a bug rather than a reuse.
+   *
+   * The body below is `handleCyclePriority`'s, unchanged, including the
+   * success-path `refreshProjects()` at `:690`. That call is not optional: the
+   * optimistic pass above it clears whichever OTHER project the local cache
+   * says held exclusive, and the registry is the authority —
+   * `pipeline_scheduler.set_priority` is invoked only for the project named in
+   * the request (`src/prep/api/routers/projects/crud.py:468-480`), and never
+   * rewrites the other project's persisted config. Without the refetch the
+   * list keeps the guess until something unrelated refreshes it.
+   *
+   * `selectedProject` is legal in the dependency array only because step 5a
+   * moved its memo above every handler (contract §12).
+   */
+  const handleSetPriority = useCallback(async (projectId: string, next: PriorityLevel) => {
+    setProjects(prev => prev.map(p => {
+      if (p.id === projectId) {
+        return {
+          ...p,
+          config: {
+            ...p.config,
+            is_starred: next !== 'none',
+            priority_level: next,
+          } as ProjectConfig
+        };
+      }
+      // Exclusive is singular: taking it clears whoever held it.
+      if (next === 'exclusive' && (p.config?.priority_level as PriorityLevel) === 'exclusive') {
+        return {
+          ...p,
+          config: {
+            ...p.config,
+            is_starred: false,
+            priority_level: 'none' as PriorityLevel,
+          } as ProjectConfig
+        };
+      }
+      return p;
+    }));
 
-  const selectedProject = useMemo(
-    () => projects.find((p) => p.id === selectedProjectId) ?? null,
-    [projects, selectedProjectId],
-  )
+    if (projectId === selectedProject?.id) {
+      setProjectConfig(prev => ({ ...prev, is_starred: next !== 'none', priority_level: next }));
+    } else if (next === 'exclusive' && selectedProject?.config?.priority_level === 'exclusive') {
+      // We just took the exclusive lock from the currently selected project.
+      setProjectConfig(prev => ({ ...prev, is_starred: false, priority_level: 'none' }));
+    }
+
+    try {
+      const { project } = await api.getProject(projectId);
+      await api.updateProject(projectId, {
+        config: {
+          ...(project.config || {}),
+          is_starred: next !== 'none',
+          priority_level: next,
+        },
+        touch: false,
+      });
+      refreshProjects();
+    } catch (e) {
+      refreshProjects();
+      onErrorRef.current(e instanceof Error ? e.message : 'Couldn\u2019t update priority. Please try again.', 'warning');
+    }
+  }, [api, selectedProject, refreshProjects]);
+
+  // ── Derived ──────────────────────────────────────────────────
 
   const projectStatus = selectedProjectId ? projectStatuses[selectedProjectId] ?? null : null
   const projectStatusUnreachable = selectedProjectId ? projectStatusStale.has(selectedProjectId) : false
@@ -704,6 +812,7 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
     handleToggleActive,
     handleToggleStar,
     handleCyclePriority,
+    handleSetPriority,
     // Gate 1 handlers (three actions per spec)
     handleGate1FixFirst,
     handleGate1ForceExclude,

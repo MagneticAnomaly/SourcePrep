@@ -90,6 +90,19 @@ export interface ApiClient {
   /** Force an immediate team-index sync (Team tier). Returns the refreshed SyncStatus. */
   syncNow(projectId: string): Promise<SyncStatus>;
 
+  // Archeology (Plan 2026-09-08)
+  /** Pre-flight estimate for an archeology run. Never cached — the estimate is
+   *  the consent surface's evidence, and a stale one misstates the cost. */
+  getArcheologyPreflight(
+    projectId: string,
+    opts?: { resolution?: number; windowTokens?: number },
+  ): Promise<ArcheologyPreflight>;
+  /** Authorize and launch. The server refuses without the consent block. */
+  runArcheology(
+    projectId: string,
+    args: ArcheologyAuthorizeArgs,
+  ): Promise<{ started: boolean; clusters: number; token_ceiling: number; estimated_input_tokens: number }>;
+
   // Search & context
   search(projectId: string, request: SearchRequest): Promise<SearchResponse>;
   assembleContext(projectId: string, request: AssembleContextRequest): Promise<AssembleContextResponse>;

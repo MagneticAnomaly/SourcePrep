@@ -8,6 +8,8 @@ import {
   AppShell,
   Sidebar,
   ProjectList,
+  ProjectOperationsPanel,
+  ProjectOperationsSections,
   SidebarAIGateway,
   SidebarPipelineQueue,
   TeamSyncIndicator,
@@ -16,6 +18,7 @@ import {
   ModularDashboard,
   // Archeology (Plan 2026-09-08)
   ArcheologyFreezeBadge,
+  ArcheologyPreflightModal,
   // Project
   AddProjectModal,
   // Patterns
@@ -40,6 +43,7 @@ import { useLicenseSystem } from './hooks/useLicenseSystem'
 import { useLLMConfig } from './hooks/useLLMConfig'
 import { useDeepAnalysis } from './hooks/useDeepAnalysis'
 import { useWatchSystem } from './hooks/useWatchSystem'
+import { useArcheologyPreflight } from './hooks/useArcheologyPreflight'
 import { useTraceSystem } from './hooks/useTraceSystem'
 import { useEnrichment } from './hooks/useEnrichment'
 import { useSearchContext } from './hooks/useSearchContext'
@@ -126,7 +130,16 @@ function App() {
     setToast(makeToast(text, variant, duration))
   }, [])
   const [addModalOpen, setAddModalOpen] = useState(false)
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    try { return localStorage.getItem('prep_sidebar_collapsed') === '1' } catch { return false }
+  })
+  useEffect(() => {
+    try { localStorage.setItem('prep_sidebar_collapsed', sidebarCollapsed ? '1' : '0') } catch { /* private mode */ }
+  }, [sidebarCollapsed])
+  // The operations panel binds to its own project, never to the selection
+  // (contract §8): locked rows are not selectable, so a selection-bound panel
+  // would strand archived projects with no lifecycle controls at all.
+  const [opsProjectId, setOpsProjectId] = useState<string | null>(null)
 
   // ── UI preferences ─────────────────────────────────────────
   const [uiMode, setUiMode] = useState<'light' | 'dark'>(() =>
@@ -240,7 +253,7 @@ function App() {
     setSelectedProjectId, refreshProjects, refreshStatus,
     handleAddProject, handleArchiveProject, handleUnarchiveProject, handleDeleteProject, handleBuild,
     handleSaveConfig, handleProjectConfigChange, handleDetectStack,
-    handleToggleActive, handleToggleStar, handleCyclePriority,
+    handleToggleActive, handleSetPriority,
     gateState, vendorScan,
     handleGate1FixFirst, handleGate1ForceExclude, handleGate1Continue,
     setProjectConfig, setConfigDirty,
@@ -264,6 +277,29 @@ function App() {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [selectedProjectId])
+
+  // Close the panel only when its project leaves the list — deleted, most
+  // often. Not on every selection change: the panel follows opsProjectId, so
+  // switching projects must not shut it, and a locked project (unselectable,
+  // ProjectList.tsx:75-85) keeps reachable lifecycle controls.
+  useEffect(() => {
+    if (opsProjectId && !projectSummaries.some((p) => p.id === opsProjectId)) {
+      setOpsProjectId(null)
+    }
+  }, [projectSummaries, opsProjectId])
+
+  // ── Archeology pre-flight (hook) ─────────────────────────────
+  // Bound to `opsProjectId`, never `selectedProjectId` (contract §8). The
+  // launcher lives in the operations panel, and that panel follows its own
+  // project, so a locked row — which can never be selected — can still start
+  // a run. `showToast` and `opsProjectId` are both declared above this line;
+  // contract §12 is about exactly that ordering.
+  const {
+    preflightOpen, preflight, preflightLoading,
+    openPreflight, closePreflight, authorizePreflight,
+  } = useArcheologyPreflight(opsProjectId, {
+    onError: (msg, variant) => showToast(msg, variant),
+  })
 
   // ── Hydration controller (Phase 70) ────────────────────────
   // Coordinates project-switch: debounces ID, manages AbortController,
@@ -1223,9 +1259,9 @@ function App() {
               />
             ) : undefined}
           >
-            {!sidebarCollapsed && (
               <ProjectList
-                beforeActions={
+                collapsed={sidebarCollapsed}
+                beforeActions={sidebarCollapsed ? undefined : (
                   <>
                     <SidebarPipelineQueue
                       baseUrl={import.meta.env.DEV ? `http://${window.location.hostname}:8400` : api.baseUrl}
@@ -1236,23 +1272,20 @@ function App() {
                       onOpenDetails={() => layoutApiRef.current?.openDetails('llm-status')}
                     />
                   </>
-                }
+                )}
                 projects={projectSummaries}
                 selectedProjectId={selectedProjectId ?? undefined}
                 onProjectSelect={setSelectedProjectId}
                 onAddProject={() => setAddModalOpen(true)}
-                onDeleteProject={handleDeleteProject}
-                onArchiveProject={handleArchiveProject}
                 onUnarchiveProject={handleUnarchiveProject}
-                onToggleActive={(projectId: string, active: boolean, touch?: boolean) => {
-                  handleToggleActive(projectId, active, touch)
-                }}
-                onToggleStar={handleToggleStar}
-                onCyclePriority={handleCyclePriority}
                 exclusiveProjectId={exclusiveProjectId}
                 isPro={isPro}
+                operationsProjectId={opsProjectId}
+                onToggleOperations={(projectId: string) =>
+                  setOpsProjectId((prev) => (prev === projectId ? null : projectId))
+                }
                 extraActions={
-                  dashboardLayout && layoutApiRef.current ? (
+                  !sidebarCollapsed && dashboardLayout && layoutApiRef.current ? (
                     <PanelPicker
                       layout={dashboardLayout}
                       panelDefinitions={allPanelDefs}
@@ -1265,9 +1298,49 @@ function App() {
                   ) : undefined
                 }
               />
-            )}
           </Sidebar>
         }
+        overlay={(() => {
+          // The panel follows `opsProjectId`, never `selectedProjectId`
+          // (contract §8). When that project is gone the whole subtree is
+          // absent, which is why `open` below is unconditionally true: the
+          // shell's own `if (!open) return null` does the same thing one
+          // level down.
+          const summary = opsProjectId
+            ? projectSummaries.find((p) => p.id === opsProjectId)
+            : undefined
+          if (!summary) return undefined
+          // Bound once, so nothing below can disagree about which project
+          // these five callbacks act on.
+          const projectId = summary.id
+          // touch = !isPro mirrors what the row's own projects.map forwards
+          // (`onToggleActive(project.id, active, !isPro)`) — the Free tier
+          // needs updated_at bumped to steal an active slot. purge is NOT
+          // decided here: ProjectOperationsSections derives it from the tier,
+          // exactly as the row's confirm branch does with `onDelete?.(!isPro)`,
+          // because on Pro purge=false is what leaves the built index on disk.
+          // handleArchiveProject and handleUnarchiveProject rethrow after
+          // toasting, so their rejections are swallowed here; the other three
+          // catch their own errors and never reject.
+          return (
+            <ProjectOperationsPanel
+              open
+              project={summary}
+              onClose={() => setOpsProjectId(null)}
+            >
+              <ProjectOperationsSections
+                project={summary}
+                isPro={isPro}
+                onSetActive={(active) => handleToggleActive(projectId, active, !isPro)}
+                onSetPriority={(level) => handleSetPriority(projectId, level)}
+                onArchive={() => { handleArchiveProject(projectId).catch(() => {}) }}
+                onUnarchive={() => { handleUnarchiveProject(projectId).catch(() => {}) }}
+                onDelete={(purge) => handleDeleteProject(projectId, purge)}
+                onLaunchArcheologyPreflight={openPreflight}
+              />
+            </ProjectOperationsPanel>
+          )
+        })()}
       >
         {selectedProject ? (
           <div className="w-full space-y-6">
@@ -1324,7 +1397,12 @@ function App() {
                       ).then(() => showToast('MCP prompt snippet copied', 'success'))
                         .catch(() => showToast('Copy failed', 'error'))
                     } : undefined}
-                    onRerun={undefined /* T4.1 pre-flight modal opens this — not yet built */}
+                    /* The pre-flight modal is built and wired (Task 11) — but from the
+                       operations panel, which binds to opsProjectId. This badge reports
+                       archeologyStatus for the SELECTED project, so handing it that
+                       opener would launch a run on a different project than the badge
+                       describes. Re-run needs its own selected-project-bound opener. */
+                    onRerun={undefined}
                   />
                   {selectedProjectId && pipelineEvents?.[selectedProjectId]?.branch && (
                     <div className="flex items-center gap-1.5 px-2 py-1 text-xs font-medium rounded-md bg-stone-100 dark:bg-stone-800/80 text-stone-600 dark:text-stone-300 border border-stone-200 dark:border-stone-700">
@@ -1368,6 +1446,14 @@ function App() {
         currentTierLabel={effectiveTier === 'free' ? 'Free' : effectiveTier === 'starter' ? 'Starter' : undefined}
         currentLimit={projectLimit === Infinity ? undefined : projectLimit}
         onUpgrade={() => { setAddModalOpen(false); openSettingsAt('license') }}
+      />
+
+      <ArcheologyPreflightModal
+        open={preflightOpen}
+        data={preflight}
+        loading={preflightLoading}
+        onClose={closePreflight}
+        onAuthorize={authorizePreflight}
       />
     </>
   )

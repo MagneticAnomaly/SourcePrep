@@ -19,8 +19,8 @@ import { GraphEnrichmentPipeline } from '../../components/trace/GraphEnrichmentP
 import type { TraceCoverageFile, TraceCoverageSummary } from '../../types';
 import { ModularDashboard, type DashboardLayoutApi } from '../../components/layout/ModularDashboard';
 import type { PanelDefinition } from '../../types/layout';
-import { AppShell, Sidebar, ProjectList, SidebarAIGateway, SidebarPipelineQueue } from '../../components/navigation/index';
-import type { ProjectSummary, LLMSlotsStatus } from '../../types';
+import { AppShell, Sidebar, ProjectList, SidebarAIGateway, SidebarPipelineQueue, ProjectOperationsPanel, ProjectOperationsSections } from '../../components/navigation/index';
+import type { ProjectSummary, PriorityLevel, LLMSlotsStatus } from '../../types';
 import { CodeViewer } from '../../components/project/CodeViewer';
 import { UsageGuidePanel } from '../../components/dashboard/UsageGuidePanel';
 import { DeepAnalysisSettings, type DeepAnalysisSchedule } from '../../components/llm/DeepAnalysisSettings';
@@ -562,6 +562,8 @@ const initialMockProject: ProjectSummary = {
   last_build_at: new Date(Date.now() - 7_200_000).toISOString(),
   activity_status: 'active',
   priority_level: 'none',
+  auto_rebuild_enabled: true,
+  status_known: true,
 };
 
 const mockScopes: ScopeSummary[] = [
@@ -1019,24 +1021,29 @@ export const FullDashboard: StoryObj = {
     const [building, setBuilding] = useState(false);
     const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
 
-    // Single demo project, lifted to state so the active/inactive toggle
-    // and the star priority cycle actually work in the demo.
+    // Single demo project. The row carries no controls any more — every write
+    // below is dispatched from the operations panel, which is the point of the
+    // inversion this composition is here to show.
     const [projects, setProjects] = useState<ProjectSummary[]>([initialMockProject]);
-    const handleToggleActive = useCallback((projectId: string, active: boolean) => {
+
+    // The panel binds to its own id, never to the selected project: a locked row
+    // can never become the selected row, and it is the row that most needs
+    // lifecycle controls.
+    const [opsProjectId, setOpsProjectId] = useState<string | null>(null);
+    const handleSetActive = useCallback((active: boolean) => {
       setProjects((prev) => prev.map((p) =>
-        p.id === projectId ? { ...p, activity_status: active ? 'active' : 'inactive' } : p
+        p.id === opsProjectId ? { ...p, activity_status: active ? 'active' : 'inactive' } : p
       ));
-    }, []);
-    const handleCyclePriority = useCallback((projectId: string) => {
-      setProjects((prev) => prev.map((p) => {
-        if (p.id !== projectId) return p;
-        const next: ProjectSummary['priority_level'] =
-          p.priority_level === 'none' ? 'boost' :
-          p.priority_level === 'boost' ? 'exclusive' :
-          'none';
-        return { ...p, priority_level: next };
-      }));
-    }, []);
+    }, [opsProjectId]);
+    const handleSetPriority = useCallback((level: PriorityLevel) => {
+      setProjects((prev) => prev.map((p) =>
+        p.id === opsProjectId ? { ...p, priority_level: level } : p
+      ));
+    }, [opsProjectId]);
+    const handleDelete = useCallback(() => {
+      setProjects((prev) => prev.filter((p) => p.id !== opsProjectId));
+      setOpsProjectId(null);
+    }, [opsProjectId]);
 
     const [query, setQuery] = useState('');
     const [searchK, setSearchK] = useState(8);
@@ -1413,6 +1420,8 @@ export const FullDashboard: StoryObj = {
       ),
     }), [includedPaths, pinnedPathsSet, handleToggleInclude, handlePinFile, handleUnpinFile, pathWeights, handleWeightChange]);
 
+    const opsProject = projects.find((p) => p.id === opsProjectId) ?? null;
+
     return (
       <AppShell
         sidebar={
@@ -1423,27 +1432,47 @@ export const FullDashboard: StoryObj = {
               <SidebarAIGateway slotsStatus={mockLLMSlots} collapsed onOpenDetails={noop} />
             ) : undefined}
           >
-            {!sidebarCollapsed && (
-              <ProjectList
-                projects={projects}
-                selectedProjectId="demo-project"
-                onProjectSelect={noop}
-                onAddProject={noop}
-                onDeleteProject={noop}
-                onArchiveProject={noop}
-                onUnarchiveProject={noop}
-                onToggleActive={handleToggleActive}
-                onCyclePriority={handleCyclePriority}
-                isPro={true}
-                beforeActions={
-                  <>
-                    <SidebarPipelineQueue baseUrl={DEMO_DAEMON_URL} />
-                    <SidebarAIGateway slotsStatus={mockLLMSlots} onOpenDetails={noop} />
-                  </>
-                }
-              />
-            )}
+            {/* The list is no longer unmounted when the sidebar collapses — a
+                collapsed sidebar still has to be able to switch projects. It
+                renders its 64px rail instead, and the sidebar chrome it hosts is
+                gated on the same flag at both ends. */}
+            <ProjectList
+              projects={projects}
+              selectedProjectId="demo-project"
+              onProjectSelect={noop}
+              onAddProject={noop}
+              onUnarchiveProject={noop}
+              isPro={true}
+              collapsed={sidebarCollapsed}
+              onToggleOperations={(id) => setOpsProjectId((cur) => (cur === id ? null : id))}
+              operationsProjectId={opsProjectId}
+              beforeActions={sidebarCollapsed ? undefined : (
+                <>
+                  <SidebarPipelineQueue baseUrl={DEMO_DAEMON_URL} />
+                  <SidebarAIGateway slotsStatus={mockLLMSlots} onOpenDetails={noop} />
+                </>
+              )}
+            />
           </Sidebar>
+        }
+        overlay={
+          opsProject ? (
+            <ProjectOperationsPanel
+              open
+              project={opsProject}
+              onClose={() => setOpsProjectId(null)}
+            >
+              <ProjectOperationsSections
+                project={opsProject}
+                isPro
+                onSetActive={handleSetActive}
+                onSetPriority={handleSetPriority}
+                onArchive={noop}
+                onUnarchive={noop}
+                onDelete={handleDelete}
+              />
+            </ProjectOperationsPanel>
+          ) : null
         }
       >
         <div className="h-full bg-background p-6 overflow-auto">

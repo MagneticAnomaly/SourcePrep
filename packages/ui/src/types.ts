@@ -60,6 +60,12 @@ export type ActivityStatus = 'active' | 'inactive' | 'locked';
 
 export type PriorityLevel = 'none' | 'boost' | 'exclusive';
 
+/**
+ * The project's pipeline mode — determines whether auto-build is allowed.
+ * `reverse_engineer` projects do not rebuild themselves (crud.py:377-383).
+ */
+export type PipelineMode = 'production' | 'reverse_engineer';
+
 export interface ProjectSummary {
   id: string;
   name: string;
@@ -72,6 +78,46 @@ export interface ProjectSummary {
   /** @deprecated Use priority_level instead */
   is_starred?: boolean;
   priority_level?: PriorityLevel;
+  /**
+   * Whether auto-build is *configured* on for this project — sourced from
+   * `config.auto_rebuild.enabled`, which the list endpoint ships for every
+   * project (`project_to_dict`, `services/project_helpers.py:79`).
+   *
+   * PERSISTED INTENT, NOT LIVE WATCHER STATE. The dashboard starts watchers
+   * from the global localStorage flag `prep_index_auto_rebuild`
+   * (`useTraceSystem.ts:136`, arriving here as `deps.indexAutoRebuild` ->
+   * `indexAutoRebuildRef`, `useProjectManager.ts:100-101`, read at `:381`)
+   * reconciled with `config.auto_config.fastSync`. Nothing on either side of
+   * the wire reads this key to launch a watcher, so a surface built on it says
+   * "Auto-build configured" — never "on", "armed", or "watcher running".
+   *
+   * Amendment A1 makes this a live control in the operations panel (Task 7),
+   * but the label still distinguishes *configured* from *running*.
+   */
+  auto_rebuild_enabled?: boolean;
+  /**
+   * Whether `status` reflects a real observation or the mapper's fallback.
+   *
+   * `projectStatuses` in useProjectManager is a never-cleared accumulator
+   * keyed by project id, so `status` is truthful for any project whose status
+   * has ever been fetched, and for any project currently building — but
+   * `deriveStatus` also returns 'pending' when no status exists at all, which
+   * is indistinguishable from a genuinely queued build. Render build-status
+   * affordances only when this is true.
+   */
+  status_known?: boolean;
+  /**
+   * The project's pipeline mode — `production` or `reverse_engineer`.
+   *
+   * Amendment A1: the backend refuses to enable auto-build for a
+   * `reverse_engineer` project (`crud.py:377-383`, HTTP 400
+   * `AUTO_REBUILD_NOT_ALLOWED`), so the panel's auto-build toggle must be
+   * disabled with an explanatory label for those. Sourced from
+   * `config.pipeline_mode`, which the list endpoint already ships
+   * (`project_to_dict`, `project_helpers.py:79`). Defaults to `production`
+   * when absent.
+   */
+  pipeline_mode?: PipelineMode;
 }
 
 // ============================================================
@@ -951,6 +997,8 @@ export interface ProjectConfig {
   /** @deprecated Use priority_level instead */
   is_starred?: boolean;
   priority_level?: PriorityLevel;
+  /** The project's pipeline mode — `production` or `reverse_engineer`. */
+  pipeline_mode?: PipelineMode;
   hard_limit_bytes?: number;
   use_gitignore: boolean;
   trace: { enabled: boolean; paused?: boolean; ignore_patterns?: string[] };

@@ -512,7 +512,13 @@ waiting to happen; each is a decision with a reason.
 - **The queue and the AI gateway.** `SidebarPipelineQueue` and `SidebarAIGateway`
   are clumsy and acknowledged as such, and the founder took them off the table in
   the 2026-09-10 narrowing. They reach `ProjectList` as `beforeActions` and render
-  in a pinned block below the list. Nothing in this plan touches that seam.
+  in a pinned block below the list. This plan does not change what
+  `SidebarPipelineQueue` or `SidebarAIGateway` render — neither file is modified.
+  Task 10 does change *when* they mount: the `{!sidebarCollapsed && …}` wrapper
+  that unmounted the whole list is replaced by `beforeActions` / `extraActions`
+  props gated on the same flag, so both stay unmounted while the sidebar is
+  collapsed exactly as they are today, and the collapsed gateway in the
+  `Sidebar` footer remains the only one on screen.
   **Correction for the tracker:** TODO S1c lists `ProjectList.beforeActions` as
   dead code "when queue moves" — the queue is not moving, so `beforeActions` is
   load-bearing and must not be removed.
