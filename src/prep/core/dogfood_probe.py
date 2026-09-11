@@ -26,7 +26,7 @@ from urllib.parse import quote
 if TYPE_CHECKING:
     from prep.core.audit_log import AuditLog
 
-PROBE_NAMES = ("context", "hub_files", "locate", "impact", "search")
+PROBE_NAMES = ("context", "atlas", "hub_files", "locate", "impact", "search")
 UNBUILT_MARKER = "setup in progress"  # in ambient context text
 UNBUILT_CODE = "INDEX_NOT_BUILT"  # daemon error code (HTTP 409)
 MAX_CHARS = 4000
@@ -173,8 +173,10 @@ def probe_project(client: DaemonClient, project_id: str, project_name: str) -> P
     # ── context: also the gate; an unbuilt index skips everything ──
     unbuilt = False
 
+    ambient: dict = {}
+
     def _context() -> tuple[bool, str]:
-        nonlocal unbuilt
+        nonlocal unbuilt, ambient
         try:
             data = client.post(
                 f"{base}/context", {"query": "", "max_chars": MAX_CHARS, "include_atlas": True}
@@ -184,7 +186,8 @@ def probe_project(client: DaemonClient, project_id: str, project_name: str) -> P
                 raise
             unbuilt = True
             return False, "index not built"
-        text = (data or {}).get("context") or ""
+        ambient = data or {}
+        text = ambient.get("context") or ""
         if UNBUILT_MARKER in text:
             unbuilt = True
             return False, "index not built"
@@ -196,6 +199,21 @@ def probe_project(client: DaemonClient, project_id: str, project_name: str) -> P
         score.results = [context, *_skip(PROBE_NAMES[1:], "index not built")]
         return score
     score.results.append(context)
+
+    # ── atlas: the context probe above ASKED for it (include_atlas=True) ──
+    # It used to stop at "some text came back", which is how the atlas could
+    # go missing from every ambient response for three dogfood cycles while
+    # this harness reported a pass. Ask for a thing, then check the thing.
+    def _atlas() -> tuple[bool, str]:
+        meta = (ambient.get("atlas") or {}) if isinstance(ambient, dict) else {}
+        text = (ambient.get("context") or "") if isinstance(ambient, dict) else ""
+        if meta.get("included"):
+            return True, f"{meta.get('chars', 0)} chars"
+        if "[ATLAS" in text or "## Codebase Atlas" in text:
+            return True, "present (no metadata)"
+        return False, "requested include_atlas but no atlas came back"
+
+    score.results.append(_run("atlas", _atlas))
 
     # ── graph probes: need a trace graph, then a hub file to target ──
     hub: str | None = None

@@ -23,7 +23,12 @@ from prep.core.dogfood_probe import (
 from prep.core.dogfood_report import build_report, render_text
 from prep.core.project_registry import ProjectRegistry
 
-AMBIENT = {"context": "## Modules in scope\n- **Core** (3 files)", "ambient": True, "hub_files": 2}
+AMBIENT = {
+    "context": "[ATLAS | Codebase Map]\nIDENTITY: A project.\n\n---\n\n## Modules in scope\n- **Core** (3 files)",
+    "ambient": True,
+    "hub_files": 2,
+    "atlas": {"included": True, "chars": 34},
+}
 UNBUILT = {"context": "## Prep (setup in progress)\n\nIndex not built yet.", "ambient": True}
 HUBS = {"hub_files": [{"path": "src/app/core.py", "in_degree": 12}, {"path": "src/app/util.py", "in_degree": 3}]}
 LOCATE = {"nodes": [{"id": "sym:core@src/app/core.py:1", "name": "core"}]}
@@ -75,7 +80,7 @@ def test_all_probes_pass_on_a_healthy_project():
 
     assert [r.name for r in score.results] == list(PROBE_NAMES)
     assert all(r.status == "pass" for r in score.results), score.results
-    assert (score.passed, score.failed, score.skipped) == (5, 0, 0)
+    assert (score.passed, score.failed, score.skipped) == (6, 0, 0)
     assert all(r.ms >= 0 for r in score.results)
 
 
@@ -94,7 +99,7 @@ def test_unbuilt_index_skips_every_probe():
 
     assert all(r.status == "skip" for r in score.results)
     assert "not built" in _by_name(score)["context"].note
-    assert (score.passed, score.failed, score.skipped) == (0, 0, 5)
+    assert (score.passed, score.failed, score.skipped) == (0, 0, 6)
 
 
 def test_index_not_built_http_409_also_skips_every_probe():
@@ -185,7 +190,7 @@ def test_recorded_scores_show_up_in_the_report(tmp_path):
         {
             "project": "Alpha",
             "when": ANY,
-            "passed": 4,
+            "passed": 5,
             "failed": 1,
             "skipped": 0,
             "failed_probes": ["impact"],
@@ -211,3 +216,35 @@ def test_only_the_latest_probe_per_project_is_reported(tmp_path):
     probes = build_report(tmp_path, days=7).probes
     assert len(probes) == 1
     assert probes[0]["failed"] == 0
+
+
+# ── The atlas probe ─────────────────────────────────────────────────
+# The harness asked for the atlas (include_atlas=True) and then only
+# checked that *some* text came back, so it scored a pass for three
+# dogfood cycles while the atlas reached no agent at all. A probe that
+# requests something and never checks it arrived is not a probe.
+
+
+def _routes_with_ambient(pid, ambient):
+    routes = green_routes(pid)
+    routes[f"/projects/{pid}/context"] = lambda payload: SEARCH if payload.get("query") else ambient
+    return routes
+
+
+def test_atlas_probe_fails_when_the_atlas_is_missing():
+    ambient = {"context": "## Modules in scope\n- **Core** (3 files)", "ambient": True}
+    score = probe_project(FakeClient(_routes_with_ambient("p1", ambient)), "p1", "Proj")
+    atlas = _by_name(score)["atlas"]
+    assert atlas.status == "fail", f"atlas probe passed with no atlas: {atlas.note}"
+
+
+def test_atlas_probe_passes_when_the_atlas_is_present():
+    score = probe_project(FakeClient(green_routes("p1")), "p1", "Proj")
+    assert _by_name(score)["atlas"].status == "pass"
+
+
+def test_atlas_probe_accepts_text_without_metadata():
+    """Older daemons prepend the atlas without returning meta."""
+    ambient = {"context": "[ATLAS | Codebase Map]\nIDENTITY: A project.", "ambient": True}
+    score = probe_project(FakeClient(_routes_with_ambient("p1", ambient)), "p1", "Proj")
+    assert _by_name(score)["atlas"].status == "pass"
