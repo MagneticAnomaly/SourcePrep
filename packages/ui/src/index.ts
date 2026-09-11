@@ -310,6 +310,8 @@ export type { ConceptsPanelProps, ConceptsDetailProps, ConceptItem, ConceptQuest
 // Components - Archeology (Plan 2026-09-08)
 export { ArcheologyFreezeBadge } from './components/archeology';
 export type { ArcheologyFreezeBadgeProps } from './components/archeology';
+export { ArcheologyPreflightModal } from './components/archeology';
+export type { ArcheologyPreflightModalProps } from './components/archeology';
 
 // Components - Enterprise (Phase 06)
 export { EnterpriseAdminPanel } from './components/enterprise';

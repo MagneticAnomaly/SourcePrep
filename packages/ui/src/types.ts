@@ -1167,6 +1167,49 @@ export interface ArcheologyStatus {
   stale: boolean;
 }
 
+/**
+ * Pre-flight estimate for an archeology run — GET
+ * /projects/{id}/archeology/preflight (plan O4).
+ *
+ * This is the consent surface's data. It never carries a vendor model name or
+ * a price (A1): the endpoint's own display name and window, and a computed
+ * estimate. `fits` is already false when locality is unsatisfied, so a caller
+ * that only reads `fits` still refuses correctly.
+ */
+export interface ArcheologyPreflightCluster {
+  cluster_id: string;
+  name: string;
+  file_count: number;
+  prompt_tokens: number;
+  output_tokens: number;
+  /** 1 = fits in one call. 0 or >1 means the cluster must be split first. */
+  parts_needed: number;
+}
+
+export interface ArcheologyPreflight {
+  clusters: ArcheologyPreflightCluster[];
+  largest_prompt_tokens: number;
+  total_input_tokens: number;
+  total_output_tokens: number;
+  /** null = the endpoint's context window is unknown; the modal must ask. */
+  window_tokens: number | null;
+  fits: boolean;
+  reason: string;
+  resolution: number;
+  /** Model-locality gate. `required` follows the project's admin policy. */
+  locality: { required: boolean; satisfied: boolean; detail: string; tasks: string[] };
+  endpoint: { id: string; display_name: string; context_window: number | null } | null;
+  gate: { allowed: boolean; tier: string; current_tier: string };
+}
+
+/** Body of POST /projects/{id}/archeology/run, minus the acknowledgement flag. */
+export interface ArcheologyAuthorizeArgs {
+  origin: string;
+  token_ceiling: number;
+  resolution: number;
+  window_tokens?: number;
+}
+
 export interface PipelineStatus {
   fast_sync: PipelineGroupRun | null;
   deep_enrichment: PipelineGroupRun | null;
