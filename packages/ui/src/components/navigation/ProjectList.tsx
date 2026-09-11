@@ -74,7 +74,13 @@ function ProjectListItem({ project, selected, isPro, onClick, onDelete, onArchiv
         'w-full text-left px-4 py-3 border-b border-border group relative overflow-hidden',
         'hover:bg-surface-raised transition-colors cursor-pointer',
         selected ? 'bg-surface-raised border-l-4 border-l-primary' : 'border-l-4 border-l-transparent',
-        isLocked && 'bg-surface-base', // Mute background
+        // --background is the one ground token that differs from the list's
+        // --surface in BOTH themes; --muted is byte-identical to --surface in
+        // dark (tokens/index.css:248 vs :235) and to --surface-raised in light
+        // (:187 vs :175), so it would paint nothing. hover: is pinned too, or
+        // hovering a locked row restores the ground it was recessed from. The
+        // rail carries the cue in light, where the fill delta is only 2pt L.
+        isLocked && 'bg-background hover:bg-background border-l-border',
         isInactive && 'opacity-90', // Slightly reduce opacity for paused/read-only
       )}
       onClick={handleClick}
@@ -134,7 +140,12 @@ function ProjectListItem({ project, selected, isPro, onClick, onDelete, onArchiv
       ) : (
         <>
           {isLocked && (
-            <div className="absolute inset-0 z-0 bg-surface-base/50 flex items-center justify-center pointer-events-none">
+            /* Positioning host for the padlock only - no fill. It sits at
+               z-0 beneath the row content (`relative z-10`), so it cannot dim
+               anything; the content's own `opacity-40` does that. A second
+               wash in the row's own ground token would composite to zero. The
+               recess lives on the row element's isLocked branch. */
+            <div className="absolute inset-0 z-0 flex items-center justify-center pointer-events-none">
               <div className="bg-surface p-1.5 rounded-full shadow-sm border border-border text-text-muted">
                 <Lock className="w-4 h-4" />
               </div>
@@ -154,9 +165,9 @@ function ProjectListItem({ project, selected, isPro, onClick, onDelete, onArchiv
                 const starClass = cn(
                   'w-4 h-4 transition-all duration-200',
                   isDeprioritized && isNone
-                    ? 'text-destructive opacity-60'  // Red outline — deprioritized
+                    ? 'text-error opacity-60'  // Red outline — deprioritized
                     : isExclusive
-                      ? 'fill-primary text-primary drop-shadow-[0_0_4px_var(--color-primary)]'  // Gold with glow
+                      ? 'fill-primary text-primary drop-shadow-[0_0_4px_hsl(var(--primary))]'  // Gold with glow
                       : isBoost
                         ? 'fill-primary text-primary'  // Filled gold
                         : 'text-text-muted group-hover/star:text-primary opacity-20 group-hover/star:opacity-100'  // Muted outline
@@ -211,7 +222,7 @@ function ProjectListItem({ project, selected, isPro, onClick, onDelete, onArchiv
                 <button
                   onClick={(e) => { e.stopPropagation(); setConfirmingDelete(true); }}
                   className={cn(
-                    "p-1 hover:bg-surface-elevated rounded text-text-muted hover:text-destructive transition-all relative z-20 pointer-events-auto",
+                    "p-1 hover:bg-surface-raised rounded text-text-muted hover:text-error transition-all relative z-20 pointer-events-auto",
                     !isLocked && "opacity-0 group-hover:opacity-100"
                   )}
                   title="Remove project"
@@ -251,7 +262,7 @@ export function ProjectList({
   className,
 }: ProjectListProps) {
   return (
-    <div className={cn('flex flex-col h-full bg-surface-sunken overflow-hidden relative', className)}>
+    <div className={cn('flex flex-col h-full bg-surface overflow-hidden relative', className)}>
       {/* Scrollable Project List */}
       <div className="flex-1 overflow-y-auto">
         {projects.length === 0 ? (
