@@ -23,6 +23,10 @@ import {
   PROJECT_OPERATIONS_PANEL_ID,
 } from '../ProjectOperationsPanel';
 import type { ProjectSummary } from '../../../types';
+import {
+  ProjectOperationsSections,
+  type ProjectOperationsSectionsProps,
+} from '../ProjectOperationsPanel.sections';
 
 afterEach(cleanup);
 
@@ -74,6 +78,45 @@ function Harness({ unmountTrigger = false }: { unmountTrigger?: boolean }) {
     </>
   );
 }
+
+/**
+ * Every control in this panel is tier-sensitive, so the tier is explicit in
+ * every render. `isPro: true` is the default only because it is the
+ * unrestricted case; the Free-tier guards get their own cases.
+ *
+ * The helper is typed by the real props interface so a wrong prop name is a
+ * compile error — vitest transpiles with esbuild and never typechecks, so an
+ * untyped fixture factory would let one ship.
+ */
+function sectionProps(
+  over: Partial<ProjectOperationsSectionsProps> = {},
+): ProjectOperationsSectionsProps {
+  return {
+    project,
+    isPro: true,
+    onSetActive: vi.fn(),
+    onSetPriority: vi.fn(),
+    onArchive: vi.fn(),
+    onUnarchive: vi.fn(),
+    onDelete: vi.fn(),
+    ...over,
+  };
+}
+
+function renderSections(over: Partial<ProjectOperationsSectionsProps> = {}) {
+  render(<ProjectOperationsSections {...sectionProps(over)} />);
+}
+
+const activeBox = () => screen.getByRole('checkbox', { name: 'Active' }) as HTMLButtonElement;
+
+/**
+ * Resolve what a control actually *describes*, rather than what happens to sit
+ * next to it. `Checkbox` takes an explicit `aria-label`, and an aria-label wins
+ * the name computation outright — so adjacent prose is unreachable unless it is
+ * wired with `aria-describedby`. A `getByText` assertion would pass over that.
+ */
+const describedText = (el: Element) =>
+  document.getElementById(el.getAttribute('aria-describedby') ?? '')?.textContent ?? '';
 
 describe('ProjectOperationsPanel shell', () => {
   it('renders nothing when closed', () => {
@@ -241,5 +284,188 @@ describe('ProjectOperationsPanel focus', () => {
     expect(screen.queryByTestId('trigger')).toBeNull();
     expect(() => fireEvent.keyDown(document, { key: 'Escape' })).not.toThrow();
     expect(document.activeElement).toBe(document.body);
+  });
+});
+
+describe('ProjectOperationsSections — background tasks', () => {
+  it('toggles Active on Pro', () => {
+    const onSetActive = vi.fn();
+    renderSections({ isPro: true, onSetActive });
+    fireEvent.click(activeBox());
+    expect(onSetActive).toHaveBeenCalledWith(false);
+  });
+
+  it('will not let Free tier deactivate its only active project', () => {
+    const onSetActive = vi.fn();
+    renderSections({ isPro: false, onSetActive });
+    expect(activeBox().disabled).toBe(true);
+    fireEvent.click(activeBox());
+    expect(onSetActive).not.toHaveBeenCalled();
+    expect(describedText(activeBox())).toMatch(/cannot deactivate active project on free tier/i);
+  });
+
+  it('will not let an archived project be activated', () => {
+    const onSetActive = vi.fn();
+    renderSections({
+      isPro: false,
+      onSetActive,
+      project: { ...project, activity_status: 'locked' },
+    });
+    expect(activeBox().disabled).toBe(true);
+    fireEvent.click(activeBox());
+    expect(onSetActive).not.toHaveBeenCalled();
+    expect(describedText(activeBox())).toMatch(/unarchive it first/i);
+  });
+
+  it('treats a stale locked status as inactive on Pro, exactly as the row does', () => {
+    const onSetActive = vi.fn();
+    renderSections({
+      isPro: true,
+      onSetActive,
+      project: { ...project, activity_status: 'locked' },
+    });
+    expect(activeBox().disabled).toBe(false);
+    expect(activeBox().getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(activeBox());
+    expect(onSetActive).toHaveBeenCalledWith(true);
+  });
+
+  it('describes the Active control programmatically, not merely beside it', () => {
+    renderSections();
+    expect(describedText(activeBox())).toMatch(/run builds and keep this project's index in sync/i);
+  });
+
+  it('reports auto-build read-only and names the switch that owns it', () => {
+    renderSections({ project: { ...project, auto_rebuild_enabled: true } });
+    expect(screen.queryByRole('checkbox', { name: /auto-build/i })).toBeNull();
+    expect(screen.getByText(/auto-build is configured for this project/i)).toBeTruthy();
+    expect(screen.getByText(/live updates/i)).toBeTruthy();
+  });
+});
+
+describe('ProjectOperationsSections — scheduler priority', () => {
+  it('offers the three levels by name, not one overloaded star', () => {
+    renderSections();
+    expect(screen.getByRole('radio', { name: 'Standard' })).toBeTruthy();
+    expect(screen.getByRole('radio', { name: 'Boost' })).toBeTruthy();
+    expect(screen.getByRole('radio', { name: 'Exclusive' })).toBeTruthy();
+    expect(screen.getByRole('radiogroup', { name: 'Scheduler priority' })).toBeTruthy();
+  });
+
+  it("marks the project's current level", () => {
+    renderSections({ project: { ...project, priority_level: 'boost' } });
+    expect((screen.getByRole('radio', { name: 'Boost' }) as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByRole('radio', { name: 'Standard' }) as HTMLInputElement).checked).toBe(
+      false,
+    );
+  });
+
+  it('calls onSetPriority with the level chosen', () => {
+    const onSetPriority = vi.fn();
+    renderSections({ onSetPriority, project: { ...project, priority_level: 'boost' } });
+    fireEvent.click(screen.getByRole('radio', { name: 'Exclusive' }));
+    expect(onSetPriority).toHaveBeenCalledWith('exclusive');
+  });
+
+  it('associates the exclusive warning with the control, not just the page', () => {
+    renderSections();
+    expect(describedText(screen.getByRole('radio', { name: 'Exclusive' }))).toMatch(
+      /other projects/i,
+    );
+  });
+});
+
+describe('ProjectOperationsSections — lifecycle', () => {
+  it('purges on Free, behind a typed confirmation', () => {
+    const onDelete = vi.fn();
+    renderSections({ isPro: false, onDelete });
+    fireEvent.click(screen.getByRole('button', { name: /^Delete & purge index/ }));
+    expect(screen.getByRole('alertdialog')).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Delete' }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    expect(onDelete).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText(/type the project name/i), { target: { value: 'Demo' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    expect(onDelete).toHaveBeenCalledWith(true);
+  });
+
+  it('does not purge on Pro, and does not claim to', () => {
+    const onDelete = vi.fn();
+    renderSections({ isPro: true, onDelete });
+    fireEvent.click(screen.getByRole('button', { name: /^Delete project/ }));
+    const dialog = screen.getByRole('alertdialog');
+    expect(dialog.textContent).toMatch(/index files stay on disk/i);
+    expect(dialog.textContent).not.toMatch(/purge/i);
+    fireEvent.change(screen.getByLabelText(/type the project name/i), { target: { value: 'Demo' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    expect(onDelete).toHaveBeenCalledWith(false);
+  });
+
+  it('moves focus into the typed-confirm input', () => {
+    renderSections({ isPro: true });
+    fireEvent.click(screen.getByRole('button', { name: /^Delete project/ }));
+    expect(document.activeElement).toBe(screen.getByLabelText(/type the project name/i));
+  });
+
+  it('confirms archive before calling onArchive, and explains the trade-off', () => {
+    const onArchive = vi.fn();
+    renderSections({
+      isPro: false,
+      onArchive,
+      project: { ...project, activity_status: 'inactive' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Archive project' }));
+    expect(onArchive).not.toHaveBeenCalled();
+    expect(screen.getByRole('alertdialog').textContent).toMatch(/index stays on disk/i);
+    fireEvent.click(screen.getByRole('button', { name: 'Archive' }));
+    expect(onArchive).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not offer Archive on Pro, where nothing brings the project back', () => {
+    renderSections({ isPro: true, project: { ...project, activity_status: 'inactive' } });
+    expect(screen.queryByRole('button', { name: 'Archive project' })).toBeNull();
+  });
+
+  it('offers Unarchive for an archived project on either tier', () => {
+    const onUnarchive = vi.fn();
+    renderSections({ isPro: true, onUnarchive, project: { ...project, activity_status: 'locked' } });
+    expect(screen.queryByRole('button', { name: 'Archive project' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Unarchive project' }));
+    expect(onUnarchive).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('ProjectOperationsSections — inside the panel', () => {
+  it('Escape at the confirm step closes the dialog, not the whole panel', () => {
+    const { onClose } = setup({
+      children: <ProjectOperationsSections {...sectionProps({ isPro: true })} />,
+    });
+    fireEvent.click(screen.getByRole('button', { name: /^Delete project/ }));
+    expect(screen.getByRole('alertdialog')).toBeTruthy();
+
+    // The panel's listener is registered first and yields, because a dialog is
+    // on screen; ConfirmDialog's own listener cancels itself.
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+
+    // With the dialog gone the panel is topmost again and takes the next press.
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('scopes its control ids so two instances cannot cross-wire', () => {
+    render(
+      <>
+        <ProjectOperationsSections {...sectionProps()} />
+        <ProjectOperationsSections {...sectionProps()} />
+      </>,
+    );
+    const ids = screen.getAllByRole('checkbox', { name: 'Active' }).map((el) => el.id);
+    expect(ids).toHaveLength(2);
+    expect(new Set(ids).size).toBe(2);
+    expect(ids.every(Boolean)).toBe(true);
   });
 });
