@@ -19,7 +19,7 @@ import type {
   SearchResponse,
   WatchActionResponse,
 } from './types';
-import type { LLMStatus, LicenseStatus, Project, ProjectSummary, ProjectStatus, TraceCoverage, TraceCoverageSummary, TraceStatus, WatchStatus, GlobalConfig, ModelStatusResult, ModelReadinessStatus, AugmentationStatus, DeepAnalysisRunStatus, LLMSlotsStatus, EpistemicStatus, ModuleStatus, DeepeningStatus, KnowledgeEmbeddingStatus, GraphEngineStatus, PipelineStatus, CrashedPipelineRun, AssignmentMode, LLMAssignmentBlock, ScopeRecord, ScopesListResponse, SyncStatus } from '../types';
+import type { LLMStatus, LicenseStatus, Project, ProjectSummary, ProjectStatus, TraceCoverage, TraceCoverageSummary, TraceStatus, WatchStatus, GlobalConfig, ModelStatusResult, ModelReadinessStatus, AugmentationStatus, DeepAnalysisRunStatus, LLMSlotsStatus, EpistemicStatus, ModuleStatus, DeepeningStatus, KnowledgeEmbeddingStatus, GraphEngineStatus, PipelineStatus, CrashedPipelineRun, AssignmentMode, LLMAssignmentBlock, ScopeRecord, ScopesListResponse, SyncStatus, ArcheologyPreflight, ArcheologyAuthorizeArgs, ArcheologySnapshot } from '../types';
 
 export interface FileTreeNode {
   name: string;
@@ -508,6 +508,61 @@ export class PrepApiClient implements ApiClient {
       method: 'POST',
       query: { full },
       body: includedPaths?.length ? { included_paths: includedPaths } : undefined,
+    });
+  }
+
+  // ── Archeology (Plan 2026-09-08) ───────────────────────────
+
+  /** Pre-flight estimate. Read before the modal opens; never cached — the
+   *  estimate is the consent surface's evidence and a stale one misleads. */
+  async getArcheologyPreflight(
+    projectId: string,
+    opts: { resolution?: number; windowTokens?: number } = {},
+  ): Promise<ArcheologyPreflight> {
+    return this.requestEnvelope<ArcheologyPreflight>(
+      `/projects/${encodeURIComponent(projectId)}/archeology/preflight`,
+      {
+        query: {
+          ...(opts.resolution != null ? { resolution: opts.resolution } : {}),
+          ...(opts.windowTokens != null ? { window_tokens: opts.windowTokens } : {}),
+        },
+      },
+    );
+  }
+
+  /** Authorize and launch. `acknowledged` is sent explicitly rather than
+   *  inferred: the server refuses without it, and that is the point. */
+  async runArcheology(
+    projectId: string,
+    args: ArcheologyAuthorizeArgs,
+  ): Promise<{ started: boolean; clusters: number; token_ceiling: number; estimated_input_tokens: number }> {
+    return this.requestEnvelope(`/projects/${encodeURIComponent(projectId)}/archeology/run`, {
+      method: 'POST',
+      body: {
+        consent: { origin: args.origin, acknowledged: true },
+        token_ceiling: args.token_ceiling,
+        resolution: args.resolution,
+        ...(args.window_tokens != null ? { window_tokens: args.window_tokens } : {}),
+      },
+    });
+  }
+
+  /** The blueprint store, for the Subsystem Blueprints panel. */
+  async getArcheologySnapshot(
+    projectId: string,
+    includeNarrative = false,
+  ): Promise<ArcheologySnapshot> {
+    return this.requestEnvelope<ArcheologySnapshot>(
+      `/projects/${encodeURIComponent(projectId)}/archeology/snapshot`,
+      { query: includeNarrative ? { include_narrative: true } : {} },
+    );
+  }
+
+  /** The only path that removes the four output files — they survive every
+   *  pipeline reset scope precisely so nothing else can take them (B3). */
+  async discardArcheology(projectId: string): Promise<{ removed: string[] }> {
+    return this.requestEnvelope(`/projects/${encodeURIComponent(projectId)}/archeology/discard`, {
+      method: 'POST',
     });
   }
 
