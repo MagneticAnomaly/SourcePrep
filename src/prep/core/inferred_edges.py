@@ -142,6 +142,42 @@ class InferredEdgesResult:
 
 # ── Analyzer ─────────────────────────────────────────────────────────
 
+def _source_budget(window_tokens: Optional[int]) -> int:
+    """Per-file source budget in characters, never below the old constant."""
+    floor = InferredEdgesAnalyzer.MAX_SOURCE_CHARS
+    try:
+        window = int(window_tokens or 0)
+    except (TypeError, ValueError):
+        return floor
+    if window <= 0:
+        return floor
+    return max(floor, int(window * 4 * InferredEdgesAnalyzer.SOURCE_WINDOW_SHARE))
+
+
+def _resolve_window_tokens(
+    llm_client: Any,
+    ui_config: Optional[Callable[[], Dict[str, Any]]] = None,
+) -> Optional[int]:
+    """The model's context window, from the persisted cache. No network.
+
+    ``model_context_cache`` is populated whenever models are listed, so this
+    costs a config read. Probing the endpoint here would put a network call in
+    a constructor, and a stage that cannot read its config should still run at
+    the floor rather than fail.
+    """
+    try:
+        if ui_config is None:
+            from prep.server import _load_ui_config
+            ui_config = _load_ui_config
+        cache = ((ui_config() or {}).get("llm_config") or {}).get("model_context_cache") or {}
+        model = str(getattr(llm_client, "model", "") or "")
+        value = cache.get(model)
+        return int(value) if value else None
+    except Exception:
+        logger.debug("Could not resolve the context window for the source budget", exc_info=True)
+        return None
+
+
 class InferredEdgesAnalyzer(Worker):
     """Analyzes source files to discover edges that static parsing misses.
 
@@ -154,8 +190,15 @@ class InferredEdgesAnalyzer(Worker):
       (`self.should_process`). No per-file hash manifest.
     """
 
-    # Files larger than this are skipped (too much context for the LLM)
+    # Floor for the per-file source budget. Before H4.2 this was the whole
+    # budget: every file was truncated to its first 4,000 characters no matter
+    # how much room the assigned model had, so on a large-window endpoint the
+    # edges that could only be seen past character 4,000 were never inferred.
+    # `self.max_source_chars` is the real budget; this stays the floor.
     MAX_SOURCE_CHARS = 4000
+    # Share of the window given to one file's source, at ~4 chars per token.
+    # The rest is the prompt template, the known-files list, and the response.
+    SOURCE_WINDOW_SHARE = 0.6
     # Maximum known_files context to include in prompt
     MAX_KNOWN_FILES = 100
 
@@ -165,6 +208,8 @@ class InferredEdgesAnalyzer(Worker):
         repo_root: str | Path,
         llm_client: Any,  # LLMClient from augmenter.py
         batch_profile: Optional[Any] = None,
+        window_tokens: Optional[int] = None,
+        _ui_config: Optional[Callable[[], Dict[str, Any]]] = None,
     ):
         self.index_dir = Path(index_dir).resolve()
         self.repo_root = Path(repo_root).resolve()
@@ -172,6 +217,11 @@ class InferredEdgesAnalyzer(Worker):
         self._batch_profile = batch_profile
 
         self.inferred_path = self.index_dir / "trace_inferred_edges.jsonl"
+
+        # H4.2: size the per-file source budget to the assigned model's window.
+        if window_tokens is None:
+            window_tokens = _resolve_window_tokens(llm_client, _ui_config)
+        self.max_source_chars = _source_budget(window_tokens)
 
     # ── Public API ────────────────────────────────────────────────
 
@@ -285,7 +335,7 @@ class InferredEdgesAnalyzer(Worker):
                     items.append({
                         "file_path": fp,
                         "language": node.get("language", "unknown"),
-                        "source_code": source[:self.MAX_SOURCE_CHARS],
+                        "source_code": source[:self.max_source_chars],
                         "existing_edges": existing_text,
                         "_node": node,
                     })
@@ -526,7 +576,7 @@ class InferredEdgesAnalyzer(Worker):
             language=language,
             known_files=known_text,
             existing_edges=existing_text,
-            source_code=source[:self.MAX_SOURCE_CHARS],
+            source_code=source[:self.max_source_chars],
         )
 
         prompt_tokens = len(prompt) // 4

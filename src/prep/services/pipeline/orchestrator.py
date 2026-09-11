@@ -5050,6 +5050,17 @@ class PipelineOrchestrator:
                     manifest.elapsed_seconds = timing.get("elapsed")
                     manifest.finished_at = datetime.now(UTC).isoformat()
 
+                # H4.4: carry the group-reasoning run report onto the manifest
+                # so the stage can say what it did, not just that it finished.
+                if stage == StageId.GROUP_REASONING:
+                    manifest.group_reasoning = {
+                        "total": worker_result.get("total_groups", 0),
+                        "analyzed": worker_result.get("analyzed", 0),
+                        "reused": worker_result.get("reused", 0),
+                        "swarm": bool(worker_result.get("swarm", False)),
+                        "synthesised": bool(worker_result.get("synthesised", False)),
+                    }
+
                 # Model info from worker
                 model_info = worker_result.get("_model_info")
                 if model_info:

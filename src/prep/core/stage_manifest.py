@@ -65,6 +65,14 @@ class StageManifest:
     finished_at: Optional[str] = None
     elapsed_seconds: Optional[float] = None
     
+    # H4.4: the group-reasoning run report. The engine has always logged
+    # "N groups total, N to analyze, N reused" and whether it took the swarm
+    # path, and the numbers were thrown away at the end of the run — so a user
+    # asking "did that stage actually do anything?" had only the log.
+    group_reasoning: Optional[Dict[str, Any]] = None
+    # {"total": 166, "analyzed": 12, "reused": 154, "swarm": false,
+    #  "synthesised": true}
+
     # Quality Metrics
     quality: Optional[Dict[str, Any]] = None
     # {
@@ -136,6 +144,10 @@ class StageManifest:
             d["model"] = self.model
         if self.embedding_model:
             d["embedding_model"] = self.embedding_model
+
+        # H4.4: the group-reasoning run report
+        if self.group_reasoning:
+            d["group_reasoning"] = self.group_reasoning
         
         # Timing
         if self.started_at:
