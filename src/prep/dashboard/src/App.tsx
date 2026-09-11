@@ -128,7 +128,12 @@ function App() {
     setToast(makeToast(text, variant, duration))
   }, [])
   const [addModalOpen, setAddModalOpen] = useState(false)
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    try { return localStorage.getItem('prep_sidebar_collapsed') === '1' } catch { return false }
+  })
+  useEffect(() => {
+    try { localStorage.setItem('prep_sidebar_collapsed', sidebarCollapsed ? '1' : '0') } catch { /* private mode */ }
+  }, [sidebarCollapsed])
   // The operations panel binds to its own project, never to the selection
   // (contract §8): locked rows are not selectable, so a selection-bound panel
   // would strand archived projects with no lifecycle controls at all.
@@ -1239,9 +1244,9 @@ function App() {
               />
             ) : undefined}
           >
-            {!sidebarCollapsed && (
               <ProjectList
-                beforeActions={
+                collapsed={sidebarCollapsed}
+                beforeActions={sidebarCollapsed ? undefined : (
                   <>
                     <SidebarPipelineQueue
                       baseUrl={import.meta.env.DEV ? `http://${window.location.hostname}:8400` : api.baseUrl}
@@ -1252,7 +1257,7 @@ function App() {
                       onOpenDetails={() => layoutApiRef.current?.openDetails('llm-status')}
                     />
                   </>
-                }
+                )}
                 projects={projectSummaries}
                 selectedProjectId={selectedProjectId ?? undefined}
                 onProjectSelect={setSelectedProjectId}
@@ -1265,7 +1270,7 @@ function App() {
                   setOpsProjectId((prev) => (prev === projectId ? null : projectId))
                 }
                 extraActions={
-                  dashboardLayout && layoutApiRef.current ? (
+                  !sidebarCollapsed && dashboardLayout && layoutApiRef.current ? (
                     <PanelPicker
                       layout={dashboardLayout}
                       panelDefinitions={allPanelDefs}
@@ -1278,7 +1283,6 @@ function App() {
                   ) : undefined
                 }
               />
-            )}
           </Sidebar>
         }
         overlay={(() => {
