@@ -8,6 +8,7 @@ import {
   type StatusState,
   type ProjectMode,
   type PriorityLevel,
+  type PipelineMode,
   type VendorScanResult,
 } from '@prep/ui'
 
@@ -26,7 +27,11 @@ function deriveStatus(ps: ProjectStatus | null, building: boolean): StatusState 
   return 'pending'
 }
 
-function toProjectSummary(p: ProjectListItem, ps: ProjectStatus | null, building: boolean): ProjectSummary {
+/**
+ * Exported for the mapping tests under __tests__/ — the row indicator strip
+ * reads ProjectSummary, so this mapper is the contract the whole strip rests on.
+ */
+export function toProjectSummary(p: ProjectListItem, ps: ProjectStatus | null, building: boolean): ProjectSummary {
   return {
     id: p.id,
     name: p.name,
@@ -39,6 +44,17 @@ function toProjectSummary(p: ProjectListItem, ps: ProjectStatus | null, building
     is_starred: p.config?.is_starred,
     priority_level: (p.config?.priority_level as PriorityLevel | undefined)
       ?? (p.config?.is_starred ? 'boost' : 'none'),
+    // Persisted intent, not live watcher state — see the JSDoc on
+    // ProjectSummary.auto_rebuild_enabled.
+    auto_rebuild_enabled: p.config?.auto_rebuild?.enabled ?? false,
+    // Mirrors deriveStatus's own guard above: `building` wins, then `!ps`
+    // falls back to 'pending'. projectStatuses is never cleared, so a
+    // previously-visited project still has real status to show.
+    status_known: ps !== null || building,
+    // Amendment A1: the backend refuses auto-build for reverse_engineer
+    // projects (crud.py:377-383), so the panel toggle must be disabled for
+    // those. Defaults to 'production' when absent.
+    pipeline_mode: (p.config?.pipeline_mode as PipelineMode | undefined) ?? 'production',
   }
 }
 
@@ -502,10 +518,18 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
         },
       })
       setConfigDirty(false)
+      // The row indicators read projects[].config, and the Settings "Live
+      // updates" toggle writes auto_rebuild.enabled through this very path
+      // (settings/v2/pages/TraceIndexing.tsx:53-63). Without this the row kept
+      // the pre-save value until a reload. Refetch rather than merge locally:
+      // the server can rewrite what it was sent (api/routers/projects/crud.py
+      // forces auto_rebuild.enabled = False for a reverse_engineer project),
+      // so only its response is authoritative.
+      await refreshProjects()
     } catch (e) {
       onErrorRef.current(e instanceof Error ? e.message : 'Couldn\u2019t save settings. Please try again.', 'warning')
     }
-  }, [api, projectConfig, selectedProjectId])
+  }, [api, projectConfig, selectedProjectId, refreshProjects])
 
   const handleProjectConfigChange = useCallback((cfg: ProjectConfig) => {
     setProjectConfig(cfg)

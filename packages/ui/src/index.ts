@@ -15,6 +15,7 @@ export type {
   ProjectConfig,
   ActivityStatus,
   PriorityLevel,
+  PipelineMode,
   ProjectAdvancedConfig,
   AdvancedConfig,
   ProjectMode,
