@@ -149,3 +149,6 @@ packages/ui/reports/
 
 # SourcePrep agent reference (auto-generated; keep ignored)
 SOURCEPREP.md
+
+# Session handoff notes (local scratch, not for repo)
+.handoff/
