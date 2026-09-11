@@ -121,3 +121,16 @@ Carried from `00_EVIDENCE` §8; none measured. Do not assume covered.
 - [ ] **New (from reorientation):** the three-graph-renderer question;
       whether 148's resource toggles belong in `SidebarAIGateway` or the
       header spine (S2/S3); Storybook's role (Q4).
+
+## D1a — two-left-panel addendum (2026-09-10)
+
+- [ ] **Draft UI proposals for the two-panel left edge.** Brief:
+  [`D1a_ADDENDUM_two-left-panels.md`](D1a_ADDENDUM_two-left-panels.md).
+  Return `D1a_PROPOSALS_two-left-panels.md` + assets. 2-3 competing readings,
+  no single recommendation.
+  Founder directive dated 2026-09-10; **it contradicts R6's four disposition
+  verdicts** (R6 says empty the sidebar into the header). The addendum's §1
+  says how to hold both.
+- [ ] Decide where archeology's launch / progress / resting states sit. The
+  backend shipped 2026-09-08; `ArcheologyFreezeBadge` only renders once a
+  snapshot exists, so nothing can start the first run.
