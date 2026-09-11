@@ -80,6 +80,16 @@ def start_project_watch(
 
     from prep.services.project_helpers import require_project_writable
     proj = require_project_writable(project_id)
+
+    # S4/B6: a reverse-engineering project must not rebuild itself. Refused
+    # here as well as in crud, because the watcher can be started directly.
+    if (proj.config or {}).get("pipeline_mode") == "reverse_engineer":
+        raise ApiException(
+            status_code=409, code="AUTO_REBUILD_NOT_ALLOWED",
+            message="A reverse-engineering project does not rebuild itself.",
+            hint="Switch pipeline_mode to 'production' to watch this project.",
+        )
+
     idx = _srv()._get_project_index(proj)
     
     # Stop existing watcher if any

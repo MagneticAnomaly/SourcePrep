@@ -110,6 +110,9 @@ def add_project(req: AddProjectRequest, background: BackgroundTasks) -> Dict[str
         "max_file_bytes": int(_srv()._default_ui_config().get("max_file_bytes") or 500_000),
         "hard_limit_bytes": int(_srv()._default_ui_config().get("hard_limit_bytes") or 100_000_000),
         "trace": {"enabled": True},  # Cross-reference on by default for all tiers
+        # S4/B7: the shape of the pipeline, not the location of the index.
+        # `mode` above already means standalone/embedded/custom.
+        "pipeline_mode": "production",
         "auto_rebuild": {
             "enabled": auto_rebuild_default,
             "debounce_ms": 5000,
@@ -353,6 +356,42 @@ def update_project(project_id: str, req: UpdateProjectRequest) -> Dict[str, Any]
     # Any other trace fields (enabled, paused) are deep-merged.
     incoming_config = req.config
     incoming_name = req.name
+
+    # ── S4/B6: reverse-engineering projects do not rebuild themselves ──
+    #
+    # Archeology is expensive and its consent is recorded per run. A watcher
+    # firing a frontier build off a `git pull` is exactly the surprise the
+    # consent gate exists to prevent. The check reads the *incoming* mode as
+    # well as the stored one, so enabling both in a single request is refused
+    # rather than racing the merge.
+    if incoming_config:
+        requested_mode = incoming_config.get("pipeline_mode")
+        if requested_mode is not None and requested_mode not in ("production", "reverse_engineer"):
+            raise ApiException(
+                status_code=400, code="VALIDATION_ERROR",
+                message=f"Invalid pipeline_mode: {requested_mode}",
+                hint="Use 'production' or 'reverse_engineer'.",
+            )
+        effective_mode = requested_mode or (old_proj.config or {}).get("pipeline_mode", "production")
+        turning_on = bool((incoming_config.get("auto_rebuild") or {}).get("enabled"))
+        if effective_mode == "reverse_engineer" and turning_on:
+            raise ApiException(
+                status_code=400, code="AUTO_REBUILD_NOT_ALLOWED",
+                message="A reverse-engineering project does not rebuild itself.",
+                hint="Switch pipeline_mode back to 'production' first, or re-run "
+                     "archeology explicitly from the pre-flight.",
+            )
+        if effective_mode == "reverse_engineer":
+            # Switching into the mode turns the watcher off rather than
+            # leaving a live watcher on a project that must not auto-build.
+            incoming_config = {
+                **incoming_config,
+                "auto_rebuild": {
+                    **((old_proj.config or {}).get("auto_rebuild") or {}),
+                    **(incoming_config.get("auto_rebuild") or {}),
+                    "enabled": False,
+                },
+            }
 
     def _merge(old_cfg: Dict[str, Any]) -> Dict[str, Any]:
         if incoming_config is None:
