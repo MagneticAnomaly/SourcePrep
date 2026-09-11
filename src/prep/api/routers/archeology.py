@@ -16,6 +16,7 @@ computed, never quoted from a price list.
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
 from pathlib import Path
@@ -244,6 +245,81 @@ def archeology_preflight(
             "context_window": window,
         },
         "gate": _gate(),
+    })
+
+
+# ── GET snapshot (the panel's data) ──────────────────────────────────
+
+@router.get("/projects/{project_id}/archeology/snapshot")
+def archeology_snapshot(
+    project_id: str,
+    include_narrative: bool = False,
+) -> Dict[str, Any]:
+    """The blueprint store, the protocols and the audit, for the panel.
+
+    No endpoint served the index directory — ``getProjectFileContent`` reads
+    the *repo*, not the index — so the panel reads through here rather than
+    reaching into files it has no path to.
+
+    Narratives (L3) are excluded by default: they run to thousands of words
+    per subsystem and the panel only needs them when a reader opens one.
+
+    The manifest's model identity is deliberately not returned. The snapshot
+    records which model produced it for provenance, but nothing that reaches a
+    rendering surface needs it (A1), and not sending it is simpler than
+    trusting every consumer not to print it.
+    """
+    from prep.mcp.archeology_lod import _read_dossiers, is_stale
+
+    proj = _require_project(project_id)
+    idx_dir = _index_dir(proj)
+
+    by_id = _read_dossiers(idx_dir)
+    dossiers = []
+    for cid in sorted(by_id):
+        d = dict(by_id[cid])
+        if not include_narrative:
+            d.pop("narrative", None)
+        dossiers.append(d)
+
+    protocols: List[Dict[str, Any]] = []
+    proto_path = idx_dir / PROTOCOLS_FILE
+    if proto_path.is_file():
+        for line in proto_path.read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                try:
+                    protocols.append(json.loads(line))
+                except json.JSONDecodeError:
+                    logger.warning("[Archeology] unreadable protocol line")
+
+    audit: Optional[Dict[str, Any]] = None
+    audit_path = idx_dir / REFLEXION_FILE
+    if audit_path.is_file():
+        try:
+            audit = json.loads(audit_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            logger.warning("[Archeology] unreadable audit file")
+
+    manifest: Dict[str, Any] = {}
+    m_path = idx_dir / MANIFEST_FILE
+    if m_path.is_file():
+        try:
+            raw = json.loads(m_path.read_text(encoding="utf-8"))
+            manifest = {
+                k: raw.get(k)
+                for k in ("started", "finished", "resolution", "token_ceiling",
+                          "tokens_in_total", "tokens_out_total", "executive",
+                          "consent", "version")
+            }
+        except json.JSONDecodeError:
+            logger.warning("[Archeology] unreadable manifest")
+
+    return ok({
+        "dossiers": dossiers,
+        "protocols": protocols,
+        "audit": audit,
+        "manifest": manifest,
+        "stale": is_stale(idx_dir) if manifest else False,
     })
 
 

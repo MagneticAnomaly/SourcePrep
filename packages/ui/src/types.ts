@@ -1210,6 +1210,88 @@ export interface ArcheologyAuthorizeArgs {
   window_tokens?: number;
 }
 
+/**
+ * The archeology blueprint store — GET /projects/{id}/archeology/snapshot.
+ * Narratives are omitted unless `include_narrative` is asked for, and the
+ * manifest's model identity is never sent (A1).
+ */
+export type ArcheologyVerdict = 'verified' | 'plausible' | 'absent' | 'unchecked';
+
+export interface ArcheologyEvidence {
+  file: string;
+  line?: number | null;
+}
+
+export interface ArcheologyClaim {
+  claim_id: string;
+  cluster_id: string;
+  kind: string;
+  statement: string;
+  source?: string | null;
+  target?: string | null;
+  evidence?: ArcheologyEvidence[];
+  verdict: ArcheologyVerdict | string;
+}
+
+export interface ArcheologyTransition {
+  state: string;
+  event: string;
+  guard: string;
+  action: string;
+  next_state: string;
+  evidence?: ArcheologyEvidence[];
+}
+
+export interface ArcheologyWorkaround {
+  where: string;
+  what: string;
+  why: string;
+  evidence?: ArcheologyEvidence[];
+}
+
+export interface ArcheologyProtocol {
+  protocol_id: string;
+  name: string;
+  kind: string;
+  ingress_cluster: string;
+  egress_cluster: string;
+  message_schema?: Record<string, unknown>;
+  evidence?: ArcheologyEvidence[];
+  verdict: ArcheologyVerdict | string;
+}
+
+export interface ArcheologyDossier {
+  cluster_id: string;
+  name: string;
+  state: string;
+  member_files: string[];
+  summary?: string;
+  state_machine: ArcheologyTransition[];
+  workarounds: ArcheologyWorkaround[];
+  claims: ArcheologyClaim[];
+  /** Present only when the snapshot was fetched with include_narrative. */
+  narrative?: string;
+}
+
+export interface ArcheologyAudit {
+  convergences: number;
+  plausible: number;
+  absences: number;
+  divergences: number;
+  unchecked: number;
+  convergence_rate: number;
+  per_cluster: Record<string, Record<string, number>>;
+  divergent_edges: Array<{ cluster_id: string; source: string; target: string; kind: string }>;
+}
+
+export interface ArcheologySnapshot {
+  dossiers: ArcheologyDossier[];
+  protocols: ArcheologyProtocol[];
+  audit: ArcheologyAudit | null;
+  manifest: Record<string, unknown>;
+  stale: boolean;
+}
+
 export interface PipelineStatus {
   fast_sync: PipelineGroupRun | null;
   deep_enrichment: PipelineGroupRun | null;

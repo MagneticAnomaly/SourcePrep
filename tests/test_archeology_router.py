@@ -254,3 +254,58 @@ def test_discard_refuses_while_a_build_is_running(env, monkeypatch):
     assert r.status_code == 409
     assert r.json()["error"]["code"] == "ARCHEOLOGY_RUNNING"
     assert (idx / BLUEPRINTS_FILE).is_file()
+
+
+# ── snapshot (the panel's data) ──────────────────────────────────────
+
+def _seed_snapshot(idx):
+    (idx / BLUEPRINTS_FILE).write_text(
+        json.dumps({"cluster_id": "c1", "name": "Networking", "state": "complete",
+                    "member_files": ["net/a.py"], "narrative": "a very long story",
+                    "state_machine": [], "workarounds": [], "claims": []}) + "\n"
+        + json.dumps({"cluster_id": "c2", "name": "Storage", "state": "complete",
+                      "member_files": ["store/x.py"], "narrative": "another story",
+                      "state_machine": [], "workarounds": [], "claims": []}) + "\n")
+    (idx / PROTOCOLS_FILE).write_text(
+        json.dumps({"protocol_id": "x-1", "name": "tick", "kind": "event",
+                    "ingress_cluster": "c1", "egress_cluster": "c2", "verdict": "verified"}) + "\n")
+    (idx / REFLEXION_FILE).write_text(json.dumps({"convergence_rate": 0.5, "per_cluster": {}}))
+    (idx / MANIFEST_FILE).write_text(json.dumps({
+        "started": "s", "finished": "f", "executive": "two halves",
+        "model_name": "some-vendor-model", "coordinator_model_name": "another-one",
+        "provider": "vendor", "endpoint_id": "ep-1",
+    }))
+
+
+def test_snapshot_returns_the_store_for_the_panel(env):
+    client, pid, idx, _repo = env
+    _seed_snapshot(idx)
+    d = _data(client.get(f"/projects/{pid}/archeology/snapshot"))
+    assert [x["cluster_id"] for x in d["dossiers"]] == ["c1", "c2"]
+    assert d["protocols"][0]["verdict"] == "verified"
+    assert d["audit"]["convergence_rate"] == 0.5
+    assert d["manifest"]["executive"] == "two halves"
+
+
+def test_snapshot_omits_narratives_unless_asked(env):
+    client, pid, idx, _repo = env
+    _seed_snapshot(idx)
+    d = _data(client.get(f"/projects/{pid}/archeology/snapshot"))
+    assert all("narrative" not in x for x in d["dossiers"])
+    full = _data(client.get(f"/projects/{pid}/archeology/snapshot?include_narrative=true"))
+    assert full["dossiers"][0]["narrative"] == "a very long story"
+
+
+def test_snapshot_never_returns_model_identity(env):
+    """A1: provenance lives in the manifest; nothing rendering-bound needs it."""
+    client, pid, idx, _repo = env
+    _seed_snapshot(idx)
+    body = client.get(f"/projects/{pid}/archeology/snapshot").text
+    assert "some-vendor-model" not in body
+    assert "another-one" not in body
+
+
+def test_snapshot_is_empty_but_valid_without_a_run(env):
+    client, pid, _idx, _repo = env
+    d = _data(client.get(f"/projects/{pid}/archeology/snapshot"))
+    assert d == {"dossiers": [], "protocols": [], "audit": None, "manifest": {}, "stale": False}

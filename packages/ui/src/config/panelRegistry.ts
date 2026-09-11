@@ -378,6 +378,21 @@ export const PANEL_REGISTRY: PanelDefinition[] = [
     fullWidth: true,
   },
   {
+    // Plan 2026-09-08 (S3). Category must be 'context' — PanelCategory has no
+    // 'architecture'. Reads the archeology snapshot; every claim it shows
+    // carries the deterministic verifier's verdict.
+    id: 'subsystem-blueprints',
+    title: 'Subsystem Blueprints',
+    description: 'State machines, wire protocols, Reflexion divergence matrix, and workaround rationales from the archeology snapshot.',
+    icon: Network,
+    minHeight: 6,
+    defaultHeight: 8,
+    category: 'context',
+    closeable: true,
+    resizable: true,
+    fullWidth: true,
+  },
+  {
     id: 'concepts',
     title: 'Concepts',
     description: 'High-level codebase understanding: business rationale, design decisions, domain knowledge, and architectural intent. AI-seeded, user-curated.',
