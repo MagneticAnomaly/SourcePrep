@@ -29,16 +29,6 @@ const ACTIVITY_LABEL: Record<ActivityStatus, string> = {
 // Contract §5a: every mark clears 3:1 against both --surface grounds, computed,
 // never estimated. Re-derive with
 // `node packages/ui/scripts/check-indicator-contrast.mjs`.
-//
-//   bg-primary        5.17 light / 4.07 dark
-//   border-text-muted 4.70 light / 5.78 dark
-//
-// The active tone is also pinned from the other side: StatusBadge's `dot`
-// variant sits immediately beside this dot and its test asserts that no
-// build-status tone resolves to it. --text-subtle was the draft's inactive
-// tone and measures 2.71 on the light ground, which is the app's default
-// theme, so it is out; --text-muted is the same grey one step darker and is
-// mapped in both tailwind configs.
 const ACTIVITY_TONE: Record<Exclude<ActivityStatus, 'locked'>, string> = {
   active: 'bg-primary border-primary',
   inactive: 'bg-transparent border-text-muted',
@@ -49,26 +39,46 @@ const PRIORITY_LABEL: Record<Exclude<PriorityLevel, 'none'>, string> = {
   exclusive: 'Exclusive priority',
 };
 
-// Contract §6. `config.auto_rebuild.enabled` is persisted intent; the live
-// watcher starts from the separate `prep_index_auto_rebuild` flag
-// (useTraceSystem.ts -> useProjectManager.ts). This glyph may report that
-// auto-build is configured and nothing more.
 const AUTO_BUILD_LABEL = 'Auto-build configured';
-
-// Must not contain the word "priority": the tests assert the absence of a
-// /priority/i indicator on rows whose own level is none, and the row's old
-// tooltip ('Queued — another project has exclusive priority') would collide.
+const AUTO_BUILD_EMPTY = 'Auto-build not configured';
 const QUEUED_LABEL = 'Queued behind an exclusive project';
+const QUEUED_EMPTY = 'Not queued behind an exclusive project';
+
+interface SlotProps {
+  /** Accessibility label for the empty slot. */
+  emptyLabel: string;
+  children: React.ReactNode;
+  /** Whether the child is present. When false, only the empty slot is rendered. */
+  present: boolean;
+}
+
+/**
+ * A fixed cell that keeps its place whether the mark is present or not. Empty
+ * slots are still focusable to a screen reader, announcing what is absent. The
+ * grid gives every mark a permanent address so priority changes never push
+ * another dot.
+ */
+function Slot({ children, emptyLabel, present }: SlotProps) {
+  if (!present) {
+    return (
+      <span
+        className="inline-flex items-center justify-center w-3.5 h-3.5"
+        aria-label={emptyLabel}
+        title={emptyLabel}
+      />
+    );
+  }
+  return (
+    <span className="inline-flex items-center justify-center w-3.5 h-3.5">
+      {children}
+    </span>
+  );
+}
 
 /**
  * The passive half of the project row: what is true about a project, with no
- * way to change any of it. It takes no callbacks and renders no focusable
- * element. Every control the row used to carry now lives in the operations
- * panel.
- *
- * The strip reads left to right as *how this project is configured* — activity,
- * auto-build, priority, whether something else is holding it back — then a
- * hairline, then *what it is doing right now*.
+ * way to change any of it. Every mark has a fixed cell, so a priority star
+ * appearing or disappearing never pushes the build dot or the activity dot.
  */
 export function ProjectRowIndicators({
   project,
@@ -77,105 +87,114 @@ export function ProjectRowIndicators({
   collapsed = false,
   className,
 }: ProjectRowIndicatorsProps) {
-  // The same coercion the row applies, not a second rule: a project archived on
-  // Free keeps activity_status 'locked' after an upgrade, and the row already
-  // draws it un-scrimmed and selectable. The strip must agree with the row it
-  // sits in. Anchor in ProjectList.tsx:
-  //   const status = isPro && rawStatus === 'locked' ? 'inactive' : rawStatus;
   const rawActivity = project.activity_status ?? 'active';
   const activity: ActivityStatus =
     isPro && rawActivity === 'locked' ? 'inactive' : rawActivity;
+  const isLocked = activity === 'locked';
 
-  // Mirrors the row's own fallback exactly, so removing the star button in
-  // Task 9 loses no row that only carries the legacy flag. Anchor:
-  //   project.priority_level ?? (project.is_starred ? 'boost' : 'none')
   const priority: PriorityLevel =
     project.priority_level ?? (project.is_starred ? 'boost' : 'none');
 
   const autoBuild = project.auto_rebuild_enabled ?? false;
-
-  // Contract §5: knowledge, not selection. projectStatuses is a never-cleared
-  // per-id accumulator and buildingProjects is a live per-id set, so a status
-  // that is known is truthful for any row, selected or not.
   const statusKnown = project.status_known ?? false;
-
-  // Today's exact gate, preserved so the inversion is behaviour-neutral. The
-  // scheduler actually holds every other project with an active stage, not only
-  // the 'none' ones; widening this is a recorded decision, not a refactor.
   const queued = deprioritized && priority === 'none';
+
+  const priorityLabel =
+    priority === 'exclusive' ? PRIORITY_LABEL.exclusive : PRIORITY_LABEL.boost;
+  const buildStatusLabel = statusKnown
+    ? `Build status: ${project.status}`
+    : 'Build status: not measured';
 
   return (
     <div
       className={cn(
-        'flex items-center shrink-0',
-        // The collapsed rail is w-16 (Sidebar.tsx); five 12px glyphs in a row
-        // do not fit, so they wrap two-up instead of overflowing.
-        collapsed ? 'flex-wrap justify-center gap-1' : 'gap-1.5',
+        'grid shrink-0',
+        // Expanded: six fixed columns — the four config marks, the hairline,
+        // and the build mark. Collapsed: three columns, so the five marks wrap
+        // 3 + 2 and the hairline is dropped.
+        collapsed ? 'grid-cols-3 gap-1.5' : 'grid-cols-6 gap-1',
         className,
       )}
     >
-      {activity === 'locked' ? (
-        <Lock
-          role="img"
-          aria-label={ACTIVITY_LABEL.locked}
-          // text-muted, not text-subtle: 4.70 vs 2.71 on the light ground.
-          className="w-3 h-3 text-text-muted shrink-0"
-        />
-      ) : (
+      <Slot
+        present={!isLocked}
+        emptyLabel={ACTIVITY_LABEL.locked}
+      >
         <span
           role="img"
-          aria-label={ACTIVITY_LABEL[activity]}
-          className={cn(STATUS_DOT_BASE, ACTIVITY_TONE[activity])}
+          aria-label={ACTIVITY_LABEL[activity as Exclude<ActivityStatus, 'locked'>]}
+          title={ACTIVITY_LABEL[activity as Exclude<ActivityStatus, 'locked'>]}
+          className={cn(STATUS_DOT_BASE, ACTIVITY_TONE[activity as Exclude<ActivityStatus, 'locked'>])}
+        />
+      </Slot>
+      <Slot
+        present={isLocked}
+        emptyLabel={ACTIVITY_LABEL.locked}
+      >
+        <span title={ACTIVITY_LABEL.locked}>
+          <Lock
+            role="img"
+            aria-label={ACTIVITY_LABEL.locked}
+            className="w-3 h-3 text-text-muted"
+          />
+        </span>
+      </Slot>
+
+      <Slot present={autoBuild} emptyLabel={AUTO_BUILD_EMPTY}>
+        <span title={autoBuild ? AUTO_BUILD_LABEL : AUTO_BUILD_EMPTY}>
+          <RefreshCw
+            role="img"
+            aria-label={AUTO_BUILD_LABEL}
+            className="w-3 h-3 text-text-muted"
+          />
+        </span>
+      </Slot>
+
+      <Slot
+        present={priority !== 'none'}
+        emptyLabel="Priority: none"
+      >
+        <span title={priorityLabel}>
+          <Star
+            role="img"
+            aria-label={priorityLabel}
+            className={cn(
+              'w-3 h-3 fill-primary text-primary',
+              // Contract §4's corrected glow: --color-primary does not exist.
+              priority === 'exclusive' && 'drop-shadow-[0_0_4px_hsl(var(--primary))]',
+            )}
+          />
+        </span>
+      </Slot>
+
+      <Slot present={queued} emptyLabel={QUEUED_EMPTY}>
+        <span title={queued ? QUEUED_LABEL : QUEUED_EMPTY}>
+          <CircleSlash
+            role="img"
+            aria-label={QUEUED_LABEL}
+            className="w-3 h-3 text-error"
+          />
+        </span>
+      </Slot>
+
+      {/* The hairline belongs to the build-status half: it separates what this
+          project is configured with from what it is doing right now. It is
+          visual only, never announced. */}
+      {!collapsed && (
+        <span
+          aria-hidden="true"
+          className="inline-block w-px h-3 bg-text-muted self-center justify-self-center"
         />
       )}
 
-      {autoBuild && (
-        <RefreshCw
-          role="img"
-          aria-label={AUTO_BUILD_LABEL}
-          className="w-3 h-3 text-text-muted shrink-0"
-        />
-      )}
-
-      {priority !== 'none' && (
-        <Star
-          role="img"
-          aria-label={PRIORITY_LABEL[priority]}
-          className={cn(
-            'w-3 h-3 fill-primary text-primary shrink-0',
-            // Contract §4's corrected form. --color-primary does not exist;
-            // --primary holds a bare HSL triplet and must be wrapped at use.
-            priority === 'exclusive' && 'drop-shadow-[0_0_4px_hsl(var(--primary))]',
-          )}
-        />
-      )}
-
-      {queued && (
-        // Contract §5a names this mark: no opacity-60. The old row painted it
-        // at .6 inside a button also at .6 — 1.63 light / 1.51 dark, the
-        // faintest thing on the row by a wide margin — and this is the one
-        // signal being preserved from the deleted star. Full strength measures
-        // 3.78 / 3.88 on --surface and never drops below 3.25 on any ground.
-        <CircleSlash
-          role="img"
-          aria-label={QUEUED_LABEL}
-          className="w-3 h-3 text-error shrink-0"
-        />
-      )}
-
-      {statusKnown && (
-        <>
-          {/* Two 10px circles that mean different things must not read as one
-              control. bg-border is 1.33:1 on white — a rule nobody can see
-              separates nothing — so the hairline is bg-text-muted at 4.70. In
-              the wrapped rail a horizontal rule points the wrong way, so it is
-              dropped rather than rotated. */}
-          {!collapsed && (
-            <span aria-hidden="true" className="inline-block w-px h-3 bg-text-muted shrink-0" />
-          )}
+      <Slot
+        present={statusKnown}
+        emptyLabel="Build status: not measured"
+      >
+        <span title={buildStatusLabel}>
           <StatusBadge status={project.status} variant="dot" />
-        </>
-      )}
+        </span>
+      </Slot>
     </div>
   );
 }

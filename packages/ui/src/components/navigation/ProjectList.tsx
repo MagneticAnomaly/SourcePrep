@@ -106,7 +106,7 @@ function ProjectListItem({ project, selected, isPro, onClick, onUnarchive, depri
         className={cn(
           'w-full px-1 py-2 border-b border-border group relative overflow-hidden',
           'hover:bg-surface-raised transition-colors cursor-pointer',
-          selected ? 'bg-surface-raised border-l-2 border-l-primary' : 'border-l-2 border-l-transparent',
+          selected ? 'bg-surface-raised' : undefined,
           // Contract §4, carried forward from Task 1 verbatim: --background is
           // the one ground token that differs from the list's --surface in BOTH
           // themes, and the rail carries the cue where the fill delta is thin.
@@ -183,7 +183,7 @@ function ProjectListItem({ project, selected, isPro, onClick, onUnarchive, depri
       className={cn(
         'w-full text-left px-4 py-3 border-b border-border group relative overflow-hidden',
         'hover:bg-surface-raised transition-colors cursor-pointer',
-        selected ? 'bg-surface-raised border-l-4 border-l-primary' : 'border-l-4 border-l-transparent',
+        selected ? 'bg-surface-raised' : undefined,
         // --background is the one ground token that differs from the list's
         // --surface in BOTH themes; --muted is byte-identical to --surface in
         // dark (tokens/index.css:248 vs :235) and to --surface-raised in light

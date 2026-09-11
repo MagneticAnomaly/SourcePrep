@@ -253,7 +253,7 @@ describe('ProjectRowIndicators — build status', () => {
 });
 
 describe('ProjectRowIndicators — collapsed rail', () => {
-  it('wraps and drops the separating rule when collapsed', () => {
+  it('wraps to three columns and drops the separating rule when collapsed', () => {
     const { container } = render(
       <ProjectRowIndicators
         project={project({ status: 'fresh', status_known: true })}
@@ -262,7 +262,7 @@ describe('ProjectRowIndicators — collapsed rail', () => {
       />,
     );
     const strip = container.firstElementChild as HTMLElement;
-    expect(strip.className.split(/\s+/)).toContain('flex-wrap');
+    expect(strip.className.split(/\s+/)).toContain('grid-cols-3');
     expect(container.querySelector('[aria-hidden="true"]')).toBeNull();
   });
 
@@ -271,7 +271,7 @@ describe('ProjectRowIndicators — collapsed rail', () => {
       <ProjectRowIndicators project={project()} isPro={false} />,
     );
     const strip = container.firstElementChild as HTMLElement;
-    expect(strip.className.split(/\s+/)).not.toContain('flex-wrap');
+    expect(strip.className.split(/\s+/)).toContain('grid-cols-6');
   });
 
   it('announces every indicator it announces when expanded', () => {
