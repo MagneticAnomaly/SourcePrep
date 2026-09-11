@@ -1019,24 +1019,9 @@ export const FullDashboard: StoryObj = {
     const [building, setBuilding] = useState(false);
     const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
 
-    // Single demo project, lifted to state so the active/inactive toggle
-    // and the star priority cycle actually work in the demo.
-    const [projects, setProjects] = useState<ProjectSummary[]>([initialMockProject]);
-    const handleToggleActive = useCallback((projectId: string, active: boolean) => {
-      setProjects((prev) => prev.map((p) =>
-        p.id === projectId ? { ...p, activity_status: active ? 'active' : 'inactive' } : p
-      ));
-    }, []);
-    const handleCyclePriority = useCallback((projectId: string) => {
-      setProjects((prev) => prev.map((p) => {
-        if (p.id !== projectId) return p;
-        const next: ProjectSummary['priority_level'] =
-          p.priority_level === 'none' ? 'boost' :
-          p.priority_level === 'boost' ? 'exclusive' :
-          'none';
-        return { ...p, priority_level: next };
-      }));
-    }, []);
+    // Single demo project. The row carries no controls any more, so nothing
+    // here mutates it — the operations panel owns every write.
+    const [projects] = useState<ProjectSummary[]>([initialMockProject]);
 
     const [query, setQuery] = useState('');
     const [searchK, setSearchK] = useState(8);
@@ -1429,11 +1414,7 @@ export const FullDashboard: StoryObj = {
                 selectedProjectId="demo-project"
                 onProjectSelect={noop}
                 onAddProject={noop}
-                onDeleteProject={noop}
-                onArchiveProject={noop}
                 onUnarchiveProject={noop}
-                onToggleActive={handleToggleActive}
-                onCyclePriority={handleCyclePriority}
                 isPro={true}
                 beforeActions={
                   <>

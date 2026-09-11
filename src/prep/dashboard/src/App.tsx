@@ -246,7 +246,7 @@ function App() {
     setSelectedProjectId, refreshProjects, refreshStatus,
     handleAddProject, handleArchiveProject, handleUnarchiveProject, handleDeleteProject, handleBuild,
     handleSaveConfig, handleProjectConfigChange, handleDetectStack,
-    handleToggleActive, handleToggleStar, handleCyclePriority, handleSetPriority,
+    handleToggleActive, handleSetPriority,
     gateState, vendorScan,
     handleGate1FixFirst, handleGate1ForceExclude, handleGate1Continue,
     setProjectConfig, setConfigDirty,
@@ -1257,14 +1257,7 @@ function App() {
                 selectedProjectId={selectedProjectId ?? undefined}
                 onProjectSelect={setSelectedProjectId}
                 onAddProject={() => setAddModalOpen(true)}
-                onDeleteProject={handleDeleteProject}
-                onArchiveProject={handleArchiveProject}
                 onUnarchiveProject={handleUnarchiveProject}
-                onToggleActive={(projectId: string, active: boolean, touch?: boolean) => {
-                  handleToggleActive(projectId, active, touch)
-                }}
-                onToggleStar={handleToggleStar}
-                onCyclePriority={handleCyclePriority}
                 exclusiveProjectId={exclusiveProjectId}
                 isPro={isPro}
                 operationsProjectId={opsProjectId}
