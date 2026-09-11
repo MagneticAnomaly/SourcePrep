@@ -989,7 +989,7 @@ def _assemble_ambient_context(
 
     context_str = "\n\n---\n\n".join(parts) if parts else "(No context available — select files in the dashboard or build the trace index.)"
 
-    atlas_meta: Optional[Dict[str, Any]] = None
+    atlas_meta: dict[str, Any] | None = None
     if include_atlas:
         context_str, atlas_meta, _ = _prepend_atlas(
             context_str, project_id, _resolve_file_count(idx)
@@ -997,7 +997,7 @@ def _assemble_ambient_context(
 
     total_chars = len(context_str)
 
-    payload: Dict[str, Any] = {
+    payload: dict[str, Any] = {
         "context": context_str,
         "chunks": chunks,
         "total_chars": total_chars,

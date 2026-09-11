@@ -11,7 +11,6 @@ See docs/Phase151_Halbert-Feedback/ATLAS_DELIVERY.md
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
 import pytest
 
@@ -71,10 +70,10 @@ def _patch_project_lookup(monkeypatch, idx_dir):
 
 def _assemble(idx_dir, **kw):
     proj = _StubProj(idx_dir.parent)
-    defaults = dict(
-        proj=proj, project_id="pid", idx=_StubIndex(), trace_idx=_StubTrace(),
-        included_paths=["src"], max_chars=24000,
-    )
+    defaults = {
+        "proj": proj, "project_id": "pid", "idx": _StubIndex(), "trace_idx": _StubTrace(),
+        "included_paths": ["src"], "max_chars": 24000,
+    }
     defaults.update(kw)
     return _assemble_ambient_context(**defaults)["data"]
 

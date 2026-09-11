@@ -13,8 +13,9 @@ them off, inside a 2-4k budget the atlas then has to fight for. GET
 """
 from __future__ import annotations
 
-import pytest
 from unittest.mock import AsyncMock, patch
+
+import pytest
 
 from prep.mcp_server import MCPServer
 
