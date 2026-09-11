@@ -56,7 +56,24 @@ class ContextRequest(BaseModel):
     trace_expand: bool = True  # Follow trace edges to include structurally related code (Phase 34: on by default)
     trace_max_chars: int = 4000  # Phase 34c B2: increased from 2000 — trace neighbors are LOD-compressed
     context_tier: Optional[int] = None  # Phase 73.3b: 1=Tier1, 2=Tier2, 3=Tier2.5. None=auto from max_chars.
-    include_atlas: bool = False  # Explicit opt-in: prepend atlas text to context. Routing (Phase 29B) handles segment selection automatically; atlas text is primarily accessed via the prep_atlas tool.
+    # Explicit opt-in: prepend atlas text to the assembled context.
+    #
+    # This used to read "Routing (Phase 29B) handles segment selection
+    # automatically; atlas text is primarily accessed via the prep_atlas
+    # tool." Both halves were wrong, and the comment is why it went
+    # unquestioned for three dogfood cycles:
+    #   - Phase 29B routing is a retrieval-side ranking boost. Its own
+    #     README is explicit that it never reaches the agent ("the Atlas
+    #     tells prep *where* to search — not the AI *what* was found";
+    #     "AI sees results, not atlas text"). It was never a substitute
+    #     for orientation.
+    #   - There is no prep_atlas tool. `git log --all -S` finds no *_atlas
+    #     tool has ever been registered.
+    #
+    # The split that does hold: atlas text on the ambient path (the
+    # orientation call), routing metadata on the query path (the retrieval
+    # call). The ambient assembler honours this flag as of Phase 151.
+    include_atlas: bool = False
     role: Optional[str] = None  # Phase 67: agent role for scoped search filtering
     scope: Optional[str] = None  # Phase 120: named scope filter
     scope_mode: str = "boost"  # "boost" (default) or "hard" (exclude non-matching files)

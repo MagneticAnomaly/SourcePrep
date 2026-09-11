@@ -489,6 +489,23 @@ def _migrate_legacy_module_name(m: Dict[str, Any]) -> None:
         m["name"] = new_name
 
 
+def _resolve_file_count(idx: Any) -> int:
+    """Indexed file count, for sizing the atlas budget.
+
+    Prefers the index manifest; falls back to the loaded document count.
+    Both ambient and query paths need this, and they must agree — a
+    different count means a different atlas budget for the same project.
+    """
+    try:
+        manifest = getattr(idx, "_manifest", None) or {}
+        count = (manifest.get("stats") or {}).get("files_indexed", 0)
+        if not count:
+            count = len(getattr(idx, "_documents", None) or [])
+        return int(count)
+    except Exception:
+        return 0
+
+
 def _load_scope_modules(
     idx_dir: Path,
     included_paths: List[str],
@@ -704,6 +721,7 @@ def _assemble_ambient_context(
     context_tier: Optional[int] = None,
     role: Optional[str] = None,
     verbose: bool = False,
+    include_atlas: bool = False,
 ) -> Dict[str, Any]:
     """Assemble context from project state without a query (Phase 34 C1/C2/C3).
 
@@ -776,8 +794,18 @@ def _assemble_ambient_context(
             except Exception:
                 pass
 
+    # Reserve the atlas slice before dividing what is left between hubs and
+    # neighbours. Order matters: `tier` above was derived from the ORIGINAL
+    # max_chars, because tier_from_budget(24000) is 2 while
+    # tier_from_budget(20284) is 3 — reserving first would silently demote
+    # hub counts and module formatting for every mid-size client.
+    atlas_reserve = 0
+    if include_atlas:
+        from prep.core.atlas import compute_atlas_budget
+        atlas_reserve = compute_atlas_budget(_resolve_file_count(idx))
+
     # Assemble hub file content (LOD 0 — full source, budget-aware)
-    chars_budget = max_chars - total_chars
+    chars_budget = max_chars - total_chars - atlas_reserve
     hub_budget = int(chars_budget * tier.hub_budget_pct)
     neighbor_budget = int(chars_budget * tier.neighbor_budget_pct)
 
@@ -944,8 +972,10 @@ def _assemble_ambient_context(
         neighbor_chars += len(block)
         total_chars += len(block)
 
-    # Phase 73: Fallback to Atlas if no structural hubs/neighbors were found
-    if not parts:
+    # Phase 73: Fallback to Atlas if no structural hubs/neighbors were found.
+    # Skipped when include_atlas is on — _prepend_atlas below already puts it
+    # in, and running both would emit the atlas twice.
+    if not parts and not include_atlas:
         try:
             import json
             atlas_path = Path(idx_dir) / "atlas.json"
@@ -958,9 +988,16 @@ def _assemble_ambient_context(
             pass
 
     context_str = "\n\n---\n\n".join(parts) if parts else "(No context available — select files in the dashboard or build the trace index.)"
+
+    atlas_meta: dict[str, Any] | None = None
+    if include_atlas:
+        context_str, atlas_meta, _ = _prepend_atlas(
+            context_str, project_id, _resolve_file_count(idx)
+        )
+
     total_chars = len(context_str)
 
-    return ok({
+    payload: dict[str, Any] = {
         "context": context_str,
         "chunks": chunks,
         "total_chars": total_chars,
@@ -969,7 +1006,10 @@ def _assemble_ambient_context(
         "hub_files": len(hub_files),
         "modules_in_scope": len(scope_modules),
         "neighbor_files": len(neighbor_files),
-    })
+    }
+    if atlas_meta:
+        payload["atlas"] = atlas_meta
+    return ok(payload)
 
 
 @router.post("/projects/{project_id}/context")
@@ -1145,6 +1185,7 @@ def context_project(project_id: str, req: ContextRequest) -> Dict[str, Any]:
         return _assemble_ambient_context(
             proj, project_id, idx, trace_idx, _included, max_chars=req.max_chars,
             context_tier=req.context_tier, role=req.role, verbose=req.verbose,
+            include_atlas=req.include_atlas,
         )
 
     # ── Phase 34e F: Query preprocessing ─────────────────────────
