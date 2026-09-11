@@ -1,5 +1,18 @@
 # HANDOFF (Sonnet): Archeology UI, project settings, small pipeline fixes, tests
 
+> **Status 2026-09-10: S1, S2, S3 and S5 are built; S4's backend is built.**
+> See the "Sonnet packet" section of
+> `PLAN-ARCHEOLOGY-IMPLEMENTATION-2026-09-08.md` for what each needed that did
+> not exist, and the one deliberate deviation (the three waves render *above*
+> the stage list, not instead of it).
+>
+> **Still open, and deliberately so:** the rebuild-shape picker and where the
+> launch affordance and freeze badge sit. That is now the two-left-panel
+> question — see
+> `docs/Phase150_Dashboard-IA-Redesign/D1a_ADDENDUM_two-left-panels.md`.
+> Every component here is callback-driven, and the API plumbing is on
+> `ApiClient`, so placing them is wiring rather than rework.
+
 **Read first:** `.handoff/PLAN-ARCHEOLOGY-IMPLEMENTATION-2026-09-08.md` §0 and §2. Depends on the Opus packet's O4 (endpoints) and O6 (presets) for S1 and S4; S2, S3, S5, S6 can start now. UI tests: `cd packages/ui && npm run test -- archeology`. Python tests: `.venv/bin/pytest`. Never render vendor model names or prices (A1): show the endpoint's display name, window, and a computed estimate only.
 
 Copy the patterns in `packages/ui/src/components/architecture/` (`ArchitectureDiagramDetail.tsx`, `DiagramSidebar.tsx`, `DependencyEdge.tsx`, `EntryPointNode.tsx`) for anything graph-shaped. `@xyflow/react` 12 and `elkjs` are already dependencies; do not add Mermaid.
@@ -95,3 +108,33 @@ Data: fetch the blueprint lines and audit through the existing project file endp
 - Example repo `/Volumes/Thunderbolt/AI/OSS/open-claude-code`: document in the project's config `exclude_globs`: `archive/open_claude_code/cli.mjs`, `assets/**`, `**/vendor/**`, `**/*.map` (H5).
 
 - [ ] Commit each test file separately.
+
+---
+
+## Note from Phase 150 — 2026-09-08: S3's registry entry must land `devOnly: true`
+
+Phase 150 (dashboard IA redesign) is consolidating the 29-panel registry
+and has a rule in force while it is open, confirmed by Eric 2026-09-08:
+**new panels land with `devOnly: true` until the D1 design pass places
+them.** This applies to S3's `'subsystem-blueprints'` entry in
+`packages/ui/src/config/panelRegistry.ts`.
+
+Concretely: add the entry exactly as planned, plus `devOnly: true`. Do
+not add it to `DEFAULT_LAYOUT` in `packages/ui/src/types/layout.ts`.
+The panel stays fully functional behind the developer toggle; Phase
+150's D1 decides where it sits in the redesigned grid — and, with R5,
+whether three `@xyflow/react` renderers (`TraceGraph`,
+`ArchitectureDiagramDetail`, and this) are the right number.
+
+Two more things Phase 150 will want from this packet when it lands:
+- **S2's 3-wave view in `GraphEnrichmentPipeline.tsx`** — that panel is
+  the one Eric enlarged most in his hand-tuned layout and is a `keep`;
+  additive changes are fine, but please keep its natural height
+  computable (15 stage rows in 3 groups) rather than growing it.
+- **S5's run-report row in `headerRight`** — `headerRight` already holds
+  the branch badge, the sync pill, and `ArcheologyFreezeBadge`, with no
+  admission rule. Phase 150's S2 chrome spec is defining one. Land the
+  row, but expect it to move into a badge tray.
+
+Reference: `docs/Phase150_Dashboard-IA-Redesign/01_REORIENTATION_2026-09-08.md`
+§2.3 and §4 (S7), and the README decision log.

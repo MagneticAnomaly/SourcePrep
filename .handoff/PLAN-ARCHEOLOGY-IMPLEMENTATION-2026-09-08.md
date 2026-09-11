@@ -200,12 +200,58 @@ and guarding nothing.
   `frontier`, defaulted to `tier == "coordinator"` — the registry's own
   designation. It is what lowers the swarm threshold to 1. Which models
   qualify is a product call; flip the flags in that one file.
-| S1 | SONNET | `ArcheologyPreflightModal.tsx` | O4 |
-| S2 | SONNET | `archeology` prop + 3-wave view in `GraphEnrichmentPipeline.tsx` | concurrent status block |
-| S3 | SONNET | `SubsystemBlueprintsPanel.tsx` + registry entry | O3 outputs |
-| S4 | SONNET | `useProjectManager.ts` `pipeline_mode`, rebuild shape picker, auto_rebuild guard (crud + watcher) | O6 |
-| S5 | SONNET | H4.2 slot-aware `MAX_SOURCE_CHARS`; H4.4 run report row | none |
-| S6 | SONNET | tests: keep set both scopes, provenance `archeology`, disabled stages, profile layer-3; example-repo exclusions | concurrent changes |
+| S1 | SONNET | `ArcheologyPreflightModal.tsx` | O4 | **done** 5a5756c5 |
+| S2 | SONNET | `archeology` prop + 3-wave view in `GraphEnrichmentPipeline.tsx` | concurrent status block | **done** 2a12a97c |
+| S3 | SONNET | `SubsystemBlueprintsPanel.tsx` + registry entry | O3 outputs | **done** 8a2e36be |
+| S4 | SONNET | `pipeline_mode`, rebuild shape picker, auto_rebuild guard (crud + watcher) | O6 | **backend done** 9607e504; pickers deferred to D1a |
+| S5 | SONNET | H4.2 slot-aware `MAX_SOURCE_CHARS`; H4.4 run report | none | **done** abad5969 |
+| S6 | SONNET | tests: keep set both scopes, provenance `archeology`, disabled stages, profile layer-3; example-repo exclusions | concurrent changes | partly pre-existing |
+
+### Sonnet packet — what was built 2026-09-10, and what it needed that did not exist
+
+Components live in `packages/ui/src/components/archeology/`, all
+callback-driven and placement-independent, because **where they sit is an open
+question** — see `docs/Phase150_Dashboard-IA-Redesign/D1a_ADDENDUM_two-left-panels.md`.
+API plumbing is on `ApiClient` (`getArcheologyPreflight`, `runArcheology`,
+`getArcheologySnapshot`, `discardArcheology`), so the redesign wires callbacks
+rather than inventing fetch calls.
+
+**Four things the S-packet assumed but did not exist:**
+
+1. **No endpoint served the index directory.** S3 said to read the blueprints
+   "through the existing project file endpoints used by the Architecture
+   panel" — but `getProjectFileContent` reads the *repo*, not the index. Added
+   `GET /projects/{id}/archeology/snapshot`: dossiers, protocols, audit and
+   manifest, narratives excluded unless asked for (thousands of words per
+   subsystem), and model identity never sent at all (A1).
+2. **No `ResizeObserver`.** React Flow measures its container on mount; happy-dom
+   implements neither `ResizeObserver` nor `DOMMatrix` and reports 0×0 for
+   everything, so any React Flow component threw under test. Polyfilled in
+   `packages/ui/vitest.setup.ts`. These are the package's first React Flow
+   tests — the architecture diagram components still have none and will need
+   the same three.
+3. **`packages/ui` sets `globals: false`**, so RTL cannot auto-register
+   cleanup. The house pattern is an explicit `afterEach(cleanup)`.
+4. **`lucide-react` here has no `Telescope`.** `Microscope` does exist.
+
+**Deviation, deliberate:** S2 says the three waves render *instead of* the
+stage list. They render *above* it. A `reverse_engineer` project still runs
+stages — S6 gates `deepening/antibodies/audit/rules` and leaves
+`inferred_edges` on, and archeology reads the clusters the trace stage
+produces. Hiding the stage list would hide live work the snapshot depends on.
+
+**Not built, and why:**
+
+- The **rebuild-shape picker** (standard/frontier before a full rebuild) and
+  the **header badge placement**. `ArcheologyFreezeBadge` exists and is
+  exported but wired to nothing; where it and the launch affordance sit is
+  exactly the D1a question. The panel's empty state carries an
+  `onRunArcheology` hook so there is at least one door once it is wired.
+- **The dogfood run.** Nothing has ever run against a real model — every test
+  uses a fake client. Plan §5's run against
+  `/Volumes/Thunderbolt/AI/OSS/open-claude-code` has not happened, and that
+  repo is not currently mounted. Whether a real frontier model returns JSON
+  satisfying `REQUIRED_WORKER_KEYS`, and at what convergence rate, is unknown.
 
 ---
 
