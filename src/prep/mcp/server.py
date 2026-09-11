@@ -3618,27 +3618,28 @@ class MCPServer:
         return "\n".join(parts)
 
     async def _resource_atlas(self, project_id: str) -> str:
-        """Codebase atlas text. Tier-adaptive budget."""
+        """Codebase atlas text. Tier-adaptive budget.
+
+        Reads the atlas endpoint directly. It used to POST to /context with
+        an empty query and include_atlas=True, which is the ambient path —
+        where the flag was unreachable, so the `included` gate below never
+        passed and this resource reported "not yet generated" for projects
+        with a perfectly good atlas on disk. Even with that path fixed,
+        going through it would make the daemon assemble hub files and
+        modules only to slice them off, inside a budget the atlas has to
+        compete for.
+        """
         try:
             # Tier-adaptive: T1 gets 4K, T2 gets 3K, T2.5 gets 2K
             budget = min(4000, self._get_context_budget() // 10)
             budget = max(budget, 2000)  # floor at 2K
-            ctx_data = await self._api_post(
-                f"/projects/{project_id}/context",
-                {
-                    "query": "",
-                    "max_chars": budget,
-                    "include_atlas": True,
-                },
-            )
-            if not isinstance(ctx_data, dict):
+            data = await self._api_get(f"/projects/{project_id}/atlas")
+            if not isinstance(data, dict):
                 return "(Atlas not available)"
 
-            atlas_meta = ctx_data.get("atlas", {}) or {}
-            context = ctx_data.get("context", "") or ""
-
-            if atlas_meta.get("included") and context:
-                return context[:budget]
+            content = (data.get("content") or "").strip()
+            if data.get("exists") and content:
+                return content[:budget]
 
             return "(Atlas not yet generated -- the pipeline will create it at Stage 9)"
         except IndexNotReadyError:
