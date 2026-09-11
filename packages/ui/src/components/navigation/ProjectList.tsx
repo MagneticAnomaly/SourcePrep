@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import type { ProjectSummary, PriorityLevel } from '../../types';
 import { cn } from '../../lib/utils';
-import { FolderPlus, X, Lock, Star } from 'lucide-react';
+import { FolderPlus, X, Lock, Star, SlidersHorizontal } from 'lucide-react';
 import { Button } from '../primitives/Button';
 import { Toggle } from '../primitives/Toggle';
 
@@ -20,6 +20,18 @@ export interface ProjectListProps {
   /** ID of the project that currently holds exclusive priority (for red star state). */
   exclusiveProjectId?: string | null;
   isPro?: boolean;
+  /** Open or close the operations panel for a project. Receives the project id. */
+  onToggleOperations?: (projectId: string) => void;
+  /**
+   * Id of the project whose operations panel is open, or null.
+   *
+   * The panel binds to its own project, not to `selectedProjectId` (contract
+   * §8): a locked row can never become the selected row on the Free tier
+   * (`handleClick`, `:75-85`, returns before `onClick()`), so a
+   * selection-gated panel would leave an archived project with no lifecycle
+   * controls at all once the row's own delete and archive are removed.
+   */
+  operationsProjectId?: string | null;
   extraActions?: ReactNode;
   beforeActions?: ReactNode;
   className?: string;
@@ -38,12 +50,16 @@ export interface ProjectListItemProps {
   onCyclePriority?: () => void;
   /** Whether another project holds exclusive priority (shows red deprioritized star). */
   isDeprioritized?: boolean;
+  /** Opens or closes this row's operations panel. Absent = no trigger. */
+  onToggleOperations?: () => void;
+  /** Whether this row's operations panel is the one currently open. */
+  operationsOpen?: boolean;
 }
 
 /**
  * ProjectListItem - Single project row in the sidebar
  */
-function ProjectListItem({ project, selected, isPro, onClick, onDelete, onArchive, onUnarchive, onToggleActive, onToggleStar, onCyclePriority, isDeprioritized }: ProjectListItemProps) {
+function ProjectListItem({ project, selected, isPro, onClick, onDelete, onArchive, onUnarchive, onToggleActive, onToggleStar, onCyclePriority, isDeprioritized, onToggleOperations, operationsOpen }: ProjectListItemProps) {
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const rawStatus = project.activity_status ?? 'active';
   // In Pro tier, there are no locked projects — only active/inactive.
@@ -83,10 +99,17 @@ function ProjectListItem({ project, selected, isPro, onClick, onDelete, onArchiv
         isLocked && 'bg-background hover:bg-background border-l-border',
         isInactive && 'opacity-90', // Slightly reduce opacity for paused/read-only
       )}
+      // No role="button", no tabIndex, no onKeyDown here (contract §9). This
+      // row holds real buttons — the name below, the star, the toggle, the
+      // delete and the operations trigger — and interactive content inside
+      // role="button" is invalid ARIA. It was also concretely wrong: a keypress
+      // on a nested control bubbled to the row's own handler (stopPropagation
+      // on a click handler does not intercept a keydown) AND fired the
+      // control's default activation, two handlers per keystroke; and the
+      // handler never called preventDefault, so Space scrolled the sidebar.
+      // The click below stays as a mouse convenience for the row background.
+      // The keyboard path is the name button.
       onClick={handleClick}
-      role="button"
-      tabIndex={0}
-      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') handleClick(); }}
     >
       {confirmingDelete ? (
         <div className="flex flex-col gap-2 relative z-10" onClick={(e) => e.stopPropagation()}>
@@ -202,12 +225,45 @@ function ProjectListItem({ project, selected, isPro, onClick, onDelete, onArchiv
                   </button>
                 );
               })()}
-              <div className="font-medium text-sm truncate max-w-[200px]" title={project.path}>
+              {/* Contract §9: selection is a real <button>, so the operations
+                  trigger is a sibling rather than a control nested inside a
+                  role="button" div. The row's accessible name still comes from
+                  its text content — never from an aria-label, which would
+                  override every indicator Task 9 puts inside it. */}
+              <button
+                type="button"
+                onClick={(e) => { e.stopPropagation(); handleClick(); }}
+                title={project.path}
+                className="font-medium text-sm truncate max-w-[200px] text-left bg-transparent border-0 p-0 rounded-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
+              >
                 {project.name}
-              </div>
+              </button>
             </div>
             
             <div className="flex items-center gap-1">
+              {onToggleOperations && (
+                <button
+                  type="button"
+                  onClick={(e) => { e.stopPropagation(); onToggleOperations(); }}
+                  aria-label={`Project operations for ${project.name}`}
+                  aria-expanded={!!operationsOpen}
+                  title="Project operations"
+                  className={cn(
+                    // relative z-20 / pointer-events-auto: a locked row's
+                    // padlock host is an absolutely positioned sibling, so the
+                    // controls have to sit above it — the same treatment the
+                    // row's own delete button already uses.
+                    'p-1 rounded hover:bg-surface-raised text-text-muted hover:text-text transition-all relative z-20 pointer-events-auto',
+                    // Calm by default; permanent on the selected row, on the row
+                    // whose panel is open, and on locked rows — which cannot be
+                    // selected and would otherwise have no reachable controls at
+                    // all (contract §8).
+                    !(selected || operationsOpen || isLocked) && 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100',
+                  )}
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                </button>
+              )}
               {!isLocked && onToggleActive && (
                 <div onClick={(e) => e.stopPropagation()} className="px-1" title={isToggleDisabled ? 'Cannot deactivate active project on Free tier' : 'Toggle active status'}>
                   <Toggle
@@ -257,6 +313,8 @@ export function ProjectList({
   onCyclePriority,
   exclusiveProjectId,
   isPro = false,
+  onToggleOperations,
+  operationsProjectId = null,
   extraActions,
   beforeActions,
   className,
@@ -284,6 +342,8 @@ export function ProjectList({
               onToggleStar={onToggleStar ? (isStarred) => onToggleStar(project.id, isStarred) : undefined}
               onCyclePriority={onCyclePriority ? () => onCyclePriority(project.id) : undefined}
               isDeprioritized={!!exclusiveProjectId && exclusiveProjectId !== project.id}
+              onToggleOperations={onToggleOperations ? () => onToggleOperations(project.id) : undefined}
+              operationsOpen={operationsProjectId === project.id}
             />
           ))
         )}
