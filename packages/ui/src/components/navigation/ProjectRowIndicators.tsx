@@ -39,8 +39,8 @@ const PRIORITY_LABEL: Record<Exclude<PriorityLevel, 'none'>, string> = {
   exclusive: 'Exclusive priority',
 };
 
-const AUTO_BUILD_LABEL = 'Auto-build configured';
-const AUTO_BUILD_EMPTY = 'Auto-build not configured';
+const AUTO_BUILD_LABEL = 'Auto-run on';
+const AUTO_BUILD_EMPTY = 'Auto-run off';
 const QUEUED_LABEL = 'Queued behind an exclusive project';
 const QUEUED_EMPTY = 'Not queued behind an exclusive project';
 

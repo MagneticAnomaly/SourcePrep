@@ -11,6 +11,7 @@ export interface ProjectOperationsSectionsProps {
   /** The account tier. Free and paid tiers offer different lifecycle controls. */
   isPro: boolean;
   onSetActive(active: boolean): void;
+  onSetAutoBuild(enabled: boolean): void;
   onSetPriority(level: PriorityLevel): void;
   /** Rendered only on the Free tier; on paid tiers archiving is a one-way trip. */
   onArchive(): void;
@@ -126,9 +127,8 @@ function ControlRow({
  * and a stale archived status on a paid tier is read as merely inactive, the
  * same normalisation the row performs.
  *
- * Auto-build is reported, never edited. The saved preference is shown with the
- * name of the switch that owns it, because nothing here starts or stops a
- * watcher.
+ * Auto-build is a live control (Amendment A1): independent of the MCP-exposure
+ * toggle, disabled only for reverse-engineer projects and locked projects.
  *
  * Control ids are derived from `useId()` so that several instances in one
  * document — a Storybook docs page, or a future split view — cannot cross-wire
@@ -138,6 +138,7 @@ export function ProjectOperationsSections({
   project,
   isPro,
   onSetActive,
+  onSetAutoBuild,
   onSetPriority,
   onArchive,
   onUnarchive,
@@ -176,6 +177,7 @@ export function ProjectOperationsSections({
 
   const priority = project.priority_level ?? 'none';
   const autoBuild = project.auto_rebuild_enabled ?? false;
+  const pipelineMode = project.pipeline_mode ?? 'production';
   const priorityHeadingId = `${uid}-priority`;
 
   const closeConfirm = () => {
@@ -189,8 +191,8 @@ export function ProjectOperationsSections({
         <div className="flex flex-col gap-3">
           <ControlRow
             id={`${uid}-active`}
-            label="Active"
-            description="Run builds and keep this project's index in sync."
+            label="Serve over MCP"
+            description="Expose this project's index to connected tools."
             checked={status === 'active'}
             disabled={activeDisabled}
             disabledReason={activeReason}
@@ -198,32 +200,27 @@ export function ProjectOperationsSections({
           />
 
           {/*
-            Read-only on purpose. config.auto_rebuild.enabled is persisted
-            intent: nothing in src/prep starts a watcher from it, and the
-            dashboard arms watchers from the global prep_index_auto_rebuild flag
-            instead (useTraceSystem.ts:136 -> useProjectManager.ts:381). A
-            per-project checkbox writing this key would change nothing the user
-            can see, and on a reverse-engineering project the PUT is rejected
-            outright (crud.py:376-382, AUTO_REBUILD_NOT_ALLOWED).
+            Amendment A1: auto-build is a live control, independent of the
+            MCP-exposure toggle above. The backend refuses to enable it for a
+            reverse_engineer project (crud.py:377-383, AUTO_REBUILD_NOT_ALLOWED),
+            so the toggle is disabled with an explanation for those rather than
+            firing a 400 the panel cannot explain. Locked projects cannot
+            auto-build either. No tier guard — auto-run is not the Free-tier
+            active slot.
           */}
-          <div className="flex items-start gap-2.5">
-            <span
-              aria-hidden="true"
-              className={cn(
-                'mt-1.5 w-2 h-2 rounded-full shrink-0',
-                autoBuild ? 'bg-success' : 'bg-text-subtle',
-              )}
-            />
-            <div className="min-w-0">
-              <span className="block text-sm text-text">Auto-build on file change</span>
-              <span className="block text-xs text-text-muted">
-                {autoBuild
-                  ? 'Auto-build is configured for this project.'
-                  : 'Auto-build is not configured for this project.'}{' '}
-                Change it in Settings &rarr; Trace & Indexing &rarr; Live Updates.
-              </span>
-            </div>
-          </div>
+          <ControlRow
+            id={`${uid}-autobuild`}
+            label="Auto-run incremental builds"
+            description="Rebuild this project's index when files change."
+            checked={autoBuild}
+            disabled={archived || pipelineMode === 'reverse_engineer'}
+            disabledReason={
+              archived
+                ? 'This project is archived — unarchive it first.'
+                : 'Auto-run is not available for reverse-engineering projects.'
+            }
+            onCheckedChange={onSetAutoBuild}
+          />
         </div>
       </Section>
 

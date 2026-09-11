@@ -95,6 +95,7 @@ function sectionProps(
     project,
     isPro: true,
     onSetActive: vi.fn(),
+    onSetAutoBuild: vi.fn(),
     onSetPriority: vi.fn(),
     onArchive: vi.fn(),
     onUnarchive: vi.fn(),
@@ -107,7 +108,8 @@ function renderSections(over: Partial<ProjectOperationsSectionsProps> = {}) {
   render(<ProjectOperationsSections {...sectionProps(over)} />);
 }
 
-const activeBox = () => screen.getByRole('checkbox', { name: 'Active' }) as HTMLButtonElement;
+const activeBox = () => screen.getByRole('checkbox', { name: 'Serve over MCP' }) as HTMLButtonElement;
+const autoBuildBox = () => screen.getByRole('checkbox', { name: 'Auto-run incremental builds' }) as HTMLButtonElement;
 
 /**
  * Resolve what a control actually *describes*, rather than what happens to sit
@@ -330,16 +332,44 @@ describe('ProjectOperationsSections — background tasks', () => {
     expect(onSetActive).toHaveBeenCalledWith(true);
   });
 
-  it('describes the Active control programmatically, not merely beside it', () => {
+  it('describes the Serve over MCP control programmatically, not merely beside it', () => {
     renderSections();
-    expect(describedText(activeBox())).toMatch(/run builds and keep this project's index in sync/i);
+    expect(describedText(activeBox())).toMatch(/expose this project's index to connected tools/i);
   });
 
-  it('reports auto-build read-only and names the switch that owns it', () => {
+  it('toggles auto-build on and off, independently of the MCP toggle', () => {
+    const onSetAutoBuild = vi.fn();
+    renderSections({ onSetAutoBuild, project: { ...project, auto_rebuild_enabled: false } });
+    expect(autoBuildBox().getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(autoBuildBox());
+    expect(onSetAutoBuild).toHaveBeenCalledWith(true);
+  });
+
+  it('shows auto-build as checked when the project has it configured', () => {
     renderSections({ project: { ...project, auto_rebuild_enabled: true } });
-    expect(screen.queryByRole('checkbox', { name: /auto-build/i })).toBeNull();
-    expect(screen.getByText(/auto-build is configured for this project/i)).toBeTruthy();
-    expect(screen.getByText(/live updates/i)).toBeTruthy();
+    expect(autoBuildBox().getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('disables auto-build for reverse-engineer projects with an explanation', () => {
+    const onSetAutoBuild = vi.fn();
+    renderSections({
+      onSetAutoBuild,
+      project: { ...project, pipeline_mode: 'reverse_engineer' },
+    });
+    expect(autoBuildBox().disabled).toBe(true);
+    fireEvent.click(autoBuildBox());
+    expect(onSetAutoBuild).not.toHaveBeenCalled();
+    expect(describedText(autoBuildBox())).toMatch(/not available for reverse-engineering/i);
+  });
+
+  it('disables auto-build for archived projects', () => {
+    const onSetAutoBuild = vi.fn();
+    renderSections({
+      onSetAutoBuild,
+      project: { ...project, activity_status: 'locked' },
+    });
+    expect(autoBuildBox().disabled).toBe(true);
+    expect(describedText(autoBuildBox())).toMatch(/unarchive it first/i);
   });
 });
 
@@ -463,7 +493,7 @@ describe('ProjectOperationsSections — inside the panel', () => {
         <ProjectOperationsSections {...sectionProps()} />
       </>,
     );
-    const ids = screen.getAllByRole('checkbox', { name: 'Active' }).map((el) => el.id);
+    const ids = screen.getAllByRole('checkbox', { name: 'Serve over MCP' }).map((el) => el.id);
     expect(ids).toHaveLength(2);
     expect(new Set(ids).size).toBe(2);
     expect(ids.every(Boolean)).toBe(true);

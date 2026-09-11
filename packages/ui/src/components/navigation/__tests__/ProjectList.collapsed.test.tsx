@@ -4,7 +4,7 @@
  * `Sidebar` is `w-16` — 64px — when collapsed (Sidebar.tsx:86). Two projects,
  * because the point of the rail is that the user can still tell them apart; the
  * selected one carries the worst-case indicator load (exclusive priority,
- * auto-build configured, status known) so the strip is exercised at its widest,
+ * auto-run on, status known) so the strip is exercised at its widest,
  * and the other carries none of it.
  *
  * happy-dom performs no layout, so nothing here can prove the strip *fits*. Fit
@@ -101,7 +101,7 @@ describe('ProjectList collapsed — the report survives', () => {
     renderList(true);
     expect(screen.getByRole('img', { name: 'Active' })).toBeTruthy();
     expect(screen.getByRole('img', { name: 'Inactive' })).toBeTruthy();
-    expect(screen.getByRole('img', { name: 'Auto-build configured' })).toBeTruthy();
+    expect(screen.getByRole('img', { name: 'Auto-run on' })).toBeTruthy();
     expect(screen.getByRole('img', { name: 'Exclusive priority' })).toBeTruthy();
   });
 
@@ -147,7 +147,7 @@ describe('ProjectList collapsed — structural accessibility', () => {
     // neither rule, so the assertion has to be structural.
     expect(container.querySelector('[role="button"]')).toBeNull();
     expect(container.querySelector('[role="button"][aria-label]')).toBeNull();
-    for (const name of ['Active', 'Auto-build configured', 'Exclusive priority', 'Fresh']) {
+    for (const name of ['Active', 'Auto-run on', 'Exclusive priority', 'Fresh']) {
       expect(screen.getByRole('img', { name }).closest('button')).toBeNull();
     }
   });

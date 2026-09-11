@@ -893,7 +893,14 @@ export function useTraceSystem(selectedProjectId: string | null, deps: UseTraceS
   //   1. indexAutoRebuild (legacy localStorage toggle from IndexStatusCard)
   //   2. enrichmentAutoConfig.fastSync (pipeline config toggle)
   // Either one being true should ensure the watcher is running.
-  const shouldAutoWatch = indexAutoRebuild || enrichmentAutoConfig.fastSync
+  //
+  // Amendment A1: the per-project config.auto_rebuild.enabled is the
+  // authority. The global flags above are necessary but no longer
+  // sufficient — a project with auto-build disabled must not start a
+  // watcher even when the global flag is on. This is the "no single UI
+  // to stop incremental builds" complaint, fixed at source.
+  const projectAutoRebuild = deps.projectConfig?.auto_rebuild?.enabled ?? false
+  const shouldAutoWatch = (indexAutoRebuild || enrichmentAutoConfig.fastSync) && projectAutoRebuild
   useEffect(() => {
     if (!selectedProjectId || !shouldAutoWatch) return
     let cancelled = false

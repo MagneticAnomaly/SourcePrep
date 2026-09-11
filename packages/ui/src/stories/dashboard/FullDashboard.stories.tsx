@@ -1466,6 +1466,7 @@ export const FullDashboard: StoryObj = {
                 project={opsProject}
                 isPro
                 onSetActive={handleSetActive}
+                onSetAutoBuild={noop}
                 onSetPriority={handleSetPriority}
                 onArchive={noop}
                 onUnarchive={noop}

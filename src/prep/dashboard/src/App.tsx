@@ -253,7 +253,7 @@ function App() {
     setSelectedProjectId, refreshProjects, refreshStatus,
     handleAddProject, handleArchiveProject, handleUnarchiveProject, handleDeleteProject, handleBuild,
     handleSaveConfig, handleProjectConfigChange, handleDetectStack,
-    handleToggleActive, handleSetPriority,
+    handleToggleActive, handleSetAutoBuild, handleSetPriority,
     gateState, vendorScan,
     handleGate1FixFirst, handleGate1ForceExclude, handleGate1Continue,
     setProjectConfig, setConfigDirty,
@@ -1332,6 +1332,7 @@ function App() {
                 project={summary}
                 isPro={isPro}
                 onSetActive={(active) => handleToggleActive(projectId, active, !isPro)}
+                onSetAutoBuild={(enabled) => handleSetAutoBuild(projectId, enabled)}
                 onSetPriority={(level) => handleSetPriority(projectId, level)}
                 onArchive={() => { handleArchiveProject(projectId).catch(() => {}) }}
                 onUnarchive={() => { handleUnarchiveProject(projectId).catch(() => {}) }}

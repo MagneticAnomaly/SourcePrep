@@ -115,6 +115,12 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
   includedPathsRef.current = deps.includedPaths
   const indexAutoRebuildRef = useRef(deps.indexAutoRebuild)
   indexAutoRebuildRef.current = deps.indexAutoRebuild
+  // Amendment A1: the per-project auto_rebuild.enabled is the authority for
+  // whether a watcher should start after a build completes. Kept as a ref so
+  // fireBuild's useCallback does not close over a stale projectConfig.
+  // The assignment is deferred to after projectConfig is declared (line ~157)
+  // to avoid the TDZ trap that contract §12 documents for selectedProject.
+  const autoRebuildEnabledRef = useRef(false)
   const signalRef = useRef(deps.signal)
   signalRef.current = deps.signal
   const isHydratingRef = useRef(deps.isHydrating)
@@ -150,6 +156,7 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
   const pollFailureCountsRef = useRef<Record<string, number>>({})
   const STALE_AFTER_FAILURES = 3
   const [projectConfig, setProjectConfig] = useState<ProjectConfig>(DEFAULT_CONFIG)
+  autoRebuildEnabledRef.current = projectConfig?.auto_rebuild?.enabled ?? false
   const [configDirty, setConfigDirty] = useState(false)
 
   // ── Vendor-scan gate state ───────────────────────────────────
@@ -414,7 +421,7 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
             }, 5000)
             void refreshStatus(selectedProjectId)
             void fetchFileTreeRef.current?.(selectedProjectId)
-            if (indexAutoRebuildRef.current) {
+            if (indexAutoRebuildRef.current && autoRebuildEnabledRef.current) {
               startWatchRef.current?.().then(() => refreshWatchRef.current?.(selectedProjectId)).catch(() => {})
             }
           }
@@ -604,6 +611,49 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
       // Revert on error
       refreshProjects();
       onErrorRef.current(e instanceof Error ? e.message : 'Couldn\u2019t update project status. Please try again.', 'warning');
+    }
+  }, [api, refreshProjects]);
+
+  /**
+   * Amendment A1: dedicated write path for auto-build, independent of
+   * handleSaveConfig (which closes over a stale projectConfig) and of
+   * handleToggleActive (which owns the `active` / MCP-exposure flag).
+   * Optimistic local update + api.updateProject, then refreshProjects
+   * because the server can reject or rewrite the value.
+   */
+  const handleSetAutoBuild = useCallback(async (projectId: string, enabled: boolean) => {
+    setProjects(prev => prev.map(p => {
+      if (p.id === projectId) {
+        return {
+          ...p,
+          config: {
+            ...(p.config || {}),
+            auto_rebuild: { ...(p.config?.auto_rebuild ?? {}), enabled },
+          } as ProjectConfig,
+        };
+      }
+      return p;
+    }));
+
+    if (projectId === selectedProject?.id) {
+      setProjectConfig(prev => ({
+        ...prev,
+        auto_rebuild: { ...prev.auto_rebuild, enabled },
+      }));
+    }
+
+    try {
+      const { project } = await api.getProject(projectId);
+      await api.updateProject(projectId, {
+        config: {
+          ...(project.config || {}),
+          auto_rebuild: { ...(project.config?.auto_rebuild ?? {}), enabled },
+        },
+      });
+      refreshProjects();
+    } catch (e) {
+      refreshProjects();
+      onErrorRef.current(e instanceof Error ? e.message : 'Couldn\u2019t update auto-build setting. Please try again.', 'warning');
     }
   }, [api, refreshProjects]);
 
@@ -810,6 +860,7 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
     handleProjectConfigChange,
     handleDetectStack,
     handleToggleActive,
+    handleSetAutoBuild,
     handleToggleStar,
     handleCyclePriority,
     handleSetPriority,

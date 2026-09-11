@@ -111,7 +111,7 @@ export const LockedNormalisedOnPro: Story = {
 export const AutoBuildConfigured: Story = {
   render: () => (
     <Case
-      caption="Auto-build is configured for this project. This reports a saved preference, not a running watcher — nothing here claims a file watcher is armed."
+      caption="Auto-run is on for this project. This reports the per-project flag, not a running watcher — nothing here claims a file watcher is armed."
       project={project({ auto_rebuild_enabled: true })}
     />
   ),
@@ -246,7 +246,7 @@ export const Vocabulary: Story = {
       <Case caption="Active" project={project()} />
       <Case caption="Inactive" project={project({ activity_status: 'inactive' })} />
       <Case caption="Locked (Free)" project={project({ activity_status: 'locked' })} />
-      <Case caption="Auto-build configured" project={project({ auto_rebuild_enabled: true })} />
+      <Case caption="Auto-run on" project={project({ auto_rebuild_enabled: true })} />
       <Case caption="Boost" project={project({ priority_level: 'boost' })} />
       <Case caption="Exclusive" project={project({ priority_level: 'exclusive' })} />
       <Case caption="Queued behind the exclusive holder" project={project()} deprioritized />

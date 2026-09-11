@@ -71,6 +71,7 @@ function Sections({
       project={project}
       isPro={isPro}
       onSetActive={noop}
+      onSetAutoBuild={noop}
       onSetPriority={noop}
       onArchive={noop}
       onUnarchive={noop}

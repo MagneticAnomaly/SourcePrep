@@ -112,18 +112,19 @@ describe('ProjectRowIndicators — activity, under the row\'s own rule', () => {
 });
 
 describe('ProjectRowIndicators — configuration', () => {
-  it('hides the auto-build glyph when auto-build is not configured', () => {
+  it('hides the auto-run glyph when auto-run is off', () => {
     render(<ProjectRowIndicators project={project()} isPro={false} />);
-    expect(screen.queryByRole('img', { name: /auto-build/i })).toBeNull();
+    expect(screen.queryByRole('img', { name: /auto-run/i })).toBeNull();
   });
 
-  it('announces auto-build as configured, never as armed or running', () => {
+  it('announces auto-run as on, never as armed or running', () => {
     render(
       <ProjectRowIndicators project={project({ auto_rebuild_enabled: true })} isPro={false} />,
     );
-    // Contract §6: config.auto_rebuild.enabled is persisted intent. The watcher
-    // starts from a different flag entirely, so this label may not claim it.
-    const glyph = screen.getByRole('img', { name: 'Auto-build configured' });
+    // Amendment A1: the per-project flag is a live control now, but the row
+    // indicator still distinguishes configured from running — the watcher
+    // starts from a separate flag, so this label may not claim it.
+    const glyph = screen.getByRole('img', { name: 'Auto-run on' });
     expect(glyph).toBeInTheDocument();
     expect(screen.queryByRole('img', { name: /armed|running|watching/i })).toBeNull();
     expect(classOf(glyph)).toContain('text-text-muted'); // 4.70 / 5.78
@@ -287,7 +288,7 @@ describe('ProjectRowIndicators — collapsed rail', () => {
         collapsed
       />,
     );
-    for (const name of ['Active', 'Auto-build configured', 'Boosted priority', 'Fresh']) {
+    for (const name of ['Active', 'Auto-run on', 'Boosted priority', 'Fresh']) {
       expect(screen.getByRole('img', { name })).toBeInTheDocument();
     }
   });

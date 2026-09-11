@@ -155,10 +155,10 @@ describe('ProjectList row — what it reports instead', () => {
     expect(row('p2').querySelector('[aria-label="Inactive"]')).not.toBeNull();
   });
 
-  it('reports auto-build on the configured project only, and never claims it is running', () => {
+  it('reports auto-run on the configured project only, and never claims it is running', () => {
     const { row } = setup();
-    expect(screen.getAllByRole('img', { name: 'Auto-build configured' })).toHaveLength(1);
-    expect(row('p1').querySelector('[aria-label="Auto-build configured"]')).not.toBeNull();
+    expect(screen.getAllByRole('img', { name: 'Auto-run on' })).toHaveLength(1);
+    expect(row('p1').querySelector('[aria-label="Auto-run on"]')).not.toBeNull();
   });
 
   it('reports priority as a glyph rather than a control', () => {
@@ -213,7 +213,7 @@ describe('ProjectList row — locked rows', () => {
 describe('ProjectList row — structural accessibility', () => {
   it('puts no indicator inside a button, so none becomes a presentational child', () => {
     setup();
-    for (const name of ['Active', 'Auto-build configured', 'Boosted priority', 'Fresh']) {
+    for (const name of ['Active', 'Auto-run on', 'Boosted priority', 'Fresh']) {
       const glyph = screen.getByRole('img', { name });
       expect(glyph.closest('button')).toBeNull();
       expect(glyph.closest('[role="button"]')).toBeNull();
