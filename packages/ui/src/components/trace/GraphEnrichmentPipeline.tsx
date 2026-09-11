@@ -17,7 +17,8 @@ import { ProvenanceChip } from './ProvenanceChip';
 import { i3SafeStageState, shouldApplyFreezeGreen } from './freezeGreen';
 import { rebuildSnapshotDecision } from './rebuildSnapshot';
 import { HealthBadge } from '../pipeline/HealthBadge';
-import type { AugmentationStatus, DeepAnalysisRunStatus, EpistemicStatus, ModuleStatus, DeepeningStatus, KnowledgeEmbeddingStatus, InferredEdgesStatus, AtlasStatus, StageProvenance, RulesStatus, ConceptsStatus, AuditPipelineStatus, AntibodiesStatus, BarrierStatus, PipelineHealth, RebuildScope, StageRebuildProvenance } from '../../types';
+import type { AugmentationStatus, DeepAnalysisRunStatus, EpistemicStatus, ModuleStatus, DeepeningStatus, KnowledgeEmbeddingStatus, InferredEdgesStatus, AtlasStatus, StageProvenance, RulesStatus, ConceptsStatus, AuditPipelineStatus, AntibodiesStatus, BarrierStatus, PipelineHealth, RebuildScope, StageRebuildProvenance, ArcheologyStatus } from '../../types';
+import { ArcheologyWaves } from '../archeology/ArcheologyWaves';
 import type { ApiClient } from '../../api/client';
 
 // ── Types ────────────────────────────────────────────────────
@@ -182,6 +183,15 @@ export interface GraphEnrichmentPipelineProps {
   onStopRebuild: () => void;
   /** Phase 117: per-stage rebuild provenance keyed by stage_id (from /pipeline/status). */
   rebuildProvenance?: Record<string, StageRebuildProvenance>;
+  /** Plan 2026-09-08 (S2/C2): archeology snapshot status, its own block on
+   *  /pipeline/status. Never folded into a stage prop — archeology is a
+   *  separate build path, not one of the 15 StageIds (addendum A3). When
+   *  `enabled`, the three waves replace the stage list: a reverse-engineering
+   *  project's pipeline *is* the three waves. */
+  archeology?: ArcheologyStatus;
+  onCancelArcheology?: () => void;
+  onDiscardArcheology?: () => void;
+  onRerunArcheology?: () => void;
   className?: string;
 }
 
@@ -1030,6 +1040,10 @@ const DEEP_MODE_OPTIONS: { label: string; value: DeepEnrichmentMode }[] = [
 // ── Main Component ───────────────────────────────────────────
 
 export function GraphEnrichmentPipeline({
+  archeology,
+  onCancelArcheology,
+  onDiscardArcheology,
+  onRerunArcheology,
   trace,
   inferredEdges,
   augmentation,
@@ -1995,6 +2009,14 @@ export function GraphEnrichmentPipeline({
       data-finalize-running={finalizeRunning || undefined}
       className={cn("flex flex-col gap-3", fadeIn && "animate-in fade-in duration-500", className)}
     >
+      {archeology?.enabled && (
+        <ArcheologyWaves
+          status={archeology}
+          onCancel={onCancelArcheology}
+          onDiscard={onDiscardArcheology}
+          onRerun={onRerunArcheology}
+        />
+      )}
 
       {isRebuilding && (
         <div className="px-4 pt-3 pb-1" data-testid="overall-rebuild-bar">

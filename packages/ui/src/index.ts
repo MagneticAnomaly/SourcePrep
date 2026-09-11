@@ -312,6 +312,8 @@ export { ArcheologyFreezeBadge } from './components/archeology';
 export type { ArcheologyFreezeBadgeProps } from './components/archeology';
 export { ArcheologyPreflightModal } from './components/archeology';
 export type { ArcheologyPreflightModalProps } from './components/archeology';
+export { ArcheologyWaves } from './components/archeology';
+export type { ArcheologyWavesProps } from './components/archeology';
 
 // Components - Enterprise (Phase 06)
 export { EnterpriseAdminPanel } from './components/enterprise';
