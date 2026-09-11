@@ -255,8 +255,6 @@ class MCPServer:
         AGENTS.md with Prep markers, CLAUDE.md with Prep markers.
         Cached per project_id for the session lifetime (~0 cost after first check).
 
-        Also extracts the atlas content hash if present, cached in
-        ``_rules_atlas_hash_cache`` for use by ``tool_context()``.
         """
         cache = getattr(self, "_rules_file_cache", None)
         if cache is None:
@@ -264,10 +262,6 @@ class MCPServer:
             cache = self._rules_file_cache
         if project_id in cache:
             return cache[project_id]
-
-        # Ensure hash cache exists
-        if not hasattr(self, "_rules_atlas_hash_cache"):
-            self._rules_atlas_hash_cache: Dict[str, Optional[str]] = {}
 
         found = False
         try:
@@ -277,12 +271,6 @@ class MCPServer:
             project_path = self._get_project_path_sync(project_id)
             if project_path:
                 p = Path(project_path)
-                # Phase 147 (W1): the atlas hash lives in the volatile
-                # context file. Legacy fat rules files (pre-migration)
-                # remain a fallback below.
-                ctx_hash = self._get_context_file_atlas_hash(p)
-                if ctx_hash:
-                    self._rules_atlas_hash_cache[project_id] = ctx_hash
                 # Check the most common rules files
                 if (p / ".cursor" / "rules" / "prep.mdc").exists():
                     found = True
@@ -295,26 +283,11 @@ class MCPServer:
                             found = True
                     except Exception:
                         pass
-                # CLAUDE.md — also extract atlas hash for precise freshness
                 if not found and (p / "CLAUDE.md").exists():
                     try:
                         content = (p / "CLAUDE.md").read_text(encoding="utf-8")
                         if "prep-managed" in content[:500] or "Prep" in content[:500]:
                             found = True
-                        # Extract atlas hash (legacy fat rules file only —
-                        # the context file above takes precedence)
-                        atlas_hash = self._extract_atlas_hash(content)
-                        if atlas_hash and ctx_hash is None:
-                            self._rules_atlas_hash_cache[project_id] = atlas_hash
-                    except Exception:
-                        pass
-                elif found and (p / "CLAUDE.md").exists():
-                    # Rules found via another file, but also check CLAUDE.md for hash
-                    try:
-                        content = (p / "CLAUDE.md").read_text(encoding="utf-8")
-                        atlas_hash = self._extract_atlas_hash(content)
-                        if atlas_hash and ctx_hash is None:
-                            self._rules_atlas_hash_cache[project_id] = atlas_hash
                     except Exception:
                         pass
         except Exception:
@@ -322,12 +295,6 @@ class MCPServer:
 
         cache[project_id] = found
         return found
-
-    def _get_rules_atlas_hash(self, project_id: str) -> Optional[str]:
-        """Return the cached atlas hash from the project's rules file, or None."""
-        if not hasattr(self, "_rules_atlas_hash_cache"):
-            return None
-        return self._rules_atlas_hash_cache.get(project_id)
 
     @staticmethod
     def _extract_atlas_hash(content: str) -> str | None:
@@ -338,33 +305,6 @@ class MCPServer:
         """
         match = re.search(r"prep-atlas-hash:([a-f0-9]{12})", content)
         return match.group(1) if match else None
-
-    @staticmethod
-    def _get_context_file_atlas_hash(project_path: str | Path) -> str | None:
-        """Phase 147 (W1) / 151: read the atlas hash from the generated file.
-
-        Rules files no longer embed the atlas; the hash lives in the
-        gitignored SOURCEPREP.md (Phase 151), or in .sourceprep/
-        AGENT_CONTEXT.md on a tree not regenerated since Phase 147.
-        Returns None when neither is present (fresh clone / sibling
-        worktree / never indexed) — callers must then INCLUDE the atlas in
-        tool responses, because nothing else carries it.
-        """
-        root = Path(project_path)
-        for candidate in (
-            root / "SOURCEPREP.md",
-            root / ".sourceprep" / "AGENT_CONTEXT.md",
-        ):
-            try:
-                if candidate.exists():
-                    found = MCPServer._extract_atlas_hash(
-                        candidate.read_text(encoding="utf-8")
-                    )
-                    if found:
-                        return found
-            except Exception:
-                continue
-        return None
 
     def _get_project_path_sync(self, project_id: str) -> Optional[str]:
         """Get the filesystem path for a project without an async call.
@@ -427,11 +367,6 @@ class MCPServer:
                 # Invalidate rules file cache (rules were regenerated with new atlas)
                 if hasattr(self, "_rules_file_cache"):
                     self._rules_file_cache.pop(project_id, None)
-                # Phase 147 (W1): also drop the cached atlas hash so the
-                # next _project_has_rules_file re-reads the context file
-                # (a stale hash here would suppress a fresh-atlas resend).
-                if hasattr(self, "_rules_atlas_hash_cache"):
-                    self._rules_atlas_hash_cache.pop(project_id, None)
                 # Notify host that cached resources are stale.
                 # Atlas rebuild affects: atlas, structure, modules (all derived from index).
                 for resource_type in ("atlas", "structure", "modules", "health"):
@@ -1226,8 +1161,6 @@ class MCPServer:
         # orientation the tool exists to provide. When in doubt, include —
         # a duplicated atlas costs tokens, a missing one costs correctness.
         include_atlas = True
-        atlas_fresh = False
-        rules_hash = self._get_rules_atlas_hash(project_id)
 
         payload: Dict[str, Any] = {
             "query": "",
@@ -1269,24 +1202,6 @@ class MCPServer:
         result = self._format_context_response(project_id, data)
 
         # Phase 73.4: Hash-based atlas freshness check.
-        # The atlas is always included now, so there is nothing to re-fetch.
-        # The hash comparison survives as a staleness signal only: it reports
-        # whether the generated SOURCEPREP.md still matches the live atlas.
-        atlas_fresh = True
-        if isinstance(data, dict) and rules_hash:
-            import hashlib
-            current_atlas = (data.get("atlas", {}) or {}).get("text", "")
-            if current_atlas:
-                current_hash = hashlib.sha256(current_atlas.strip().encode()).hexdigest()[:12]
-                atlas_fresh = current_hash == rules_hash
-                if not atlas_fresh:
-                    logger.debug(
-                        "Atlas hash mismatch for %s: generated file=%s current=%s",
-                        project_id, rules_hash, current_hash,
-                    )
-
-        result["atlas_fresh"] = atlas_fresh
-
         # Phase 120: Scope envelope — propagate from daemon response and
         # apply client-side filtering of modules / hub_files when scope is active.
         if isinstance(data, dict):

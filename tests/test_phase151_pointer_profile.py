@@ -316,37 +316,6 @@ def test_regeneration_is_idempotent_after_migration(tmp_path):
     assert (tmp_path / "CLAUDE.md").read_text() == first
 
 
-# ── W1: the MCP atlas-dedup consumer follows the file ───────────────
-
-
-def test_mcp_hash_read_from_reference_file(tmp_path):
-    from prep.mcp.server import MCPServer
-
-    assert MCPServer._get_context_file_atlas_hash(tmp_path) is None
-    (tmp_path / _REFERENCE_FILE_REL).write_text(
-        "<!-- prep-atlas-hash:abc123def456 -->\n## Codebase Atlas\nX\n"
-    )
-    assert MCPServer._get_context_file_atlas_hash(tmp_path) == "abc123def456"
-
-
-def test_mcp_hash_falls_back_to_unmigrated_tree(tmp_path):
-    """A tree not regenerated since Phase 147 still has a usable hash."""
-    from prep.mcp.server import MCPServer
-
-    legacy = tmp_path / _LEGACY_CONTEXT_FILE_REL
-    legacy.parent.mkdir(parents=True, exist_ok=True)
-    legacy.write_text("<!-- prep-atlas-hash:0123456789ab -->\n## Codebase Atlas\nX\n")
-    assert MCPServer._get_context_file_atlas_hash(tmp_path) == "0123456789ab"
-
-
-def test_mcp_hash_from_a_real_generated_file(tmp_path):
-    """Not a hand-rolled fixture: the real writer's output must parse."""
-    from prep.mcp.server import MCPServer
-
-    write_rules_file(project_path=tmp_path, ide="agents_md", **_ARGS)
-    assert MCPServer._get_context_file_atlas_hash(tmp_path) is not None
-
-
 # ── A pointer is not resolved, so the atlas must not be withheld ────
 
 
@@ -370,8 +339,7 @@ def test_prep_always_requests_the_atlas_even_when_a_hash_is_on_disk(monkeypatch)
     with patch.object(server, "_api_post", new_callable=AsyncMock) as mock_post, \
          patch.object(server, "_resolve_project_id", new_callable=AsyncMock) as mock_resolve, \
          patch.object(server, "_check_atlas_signal", new_callable=AsyncMock), \
-         patch.object(server, "_project_has_rules_file", return_value=True), \
-         patch.object(server, "_get_rules_atlas_hash", return_value="abc123def456"):
+         patch.object(server, "_project_has_rules_file", return_value=True):
         mock_resolve.return_value = "pid-1234"
         mock_post.return_value = {"context": "x", "chunks": [], "ambient": True}
 
@@ -379,6 +347,6 @@ def test_prep_always_requests_the_atlas_even_when_a_hash_is_on_disk(monkeypatch)
 
     payload = mock_post.call_args[0][1]
     assert payload["include_atlas"] is True, (
-        "a hash in the generated file must not suppress the atlas — "
-        "nothing auto-loads that file any more"
+        "the presence of generated rules files must not suppress the atlas — "
+        "nothing auto-loads them any more"
     )
