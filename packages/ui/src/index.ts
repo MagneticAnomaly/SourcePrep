@@ -77,6 +77,8 @@ export type {
   PipelineGroupRun,
   ArcheologyStatus,
   ArcheologyClusterStatus,
+  ArcheologyPreflight,
+  ArcheologyAuthorizeArgs,
   CrashedPipelineRun,
   RulesStatus,
   ConceptsStatus,

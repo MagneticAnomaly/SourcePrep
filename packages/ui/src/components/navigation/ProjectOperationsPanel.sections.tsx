@@ -142,6 +142,7 @@ export function ProjectOperationsSections({
   onArchive,
   onUnarchive,
   onDelete,
+  onLaunchArcheologyPreflight,
 }: ProjectOperationsSectionsProps) {
   const uid = useId();
   const [confirming, setConfirming] = useState<'archive' | 'delete' | null>(null);
@@ -252,6 +253,41 @@ export function ProjectOperationsSections({
           })}
         </div>
       </Section>
+
+      {/*
+        Rendered only when a launcher is supplied, so `packages/ui` consumers
+        that have no API client — Storybook, the docs site — get no dead button.
+        The copy names no model, no tier and no estimate (A1): the endpoint's
+        display name, its context window and the computed cost all come from
+        ArcheologyPreflight and belong to the modal, which already renders them
+        and can refuse three separate ways. A second copy in a side panel would
+        go stale and misreport all three.
+
+        The <p> is the button's DESCRIPTION, not decoration placed next to it.
+        Its id is derived from `uid` — the same useId() scoping the priority
+        radios use for `${uid}-priority-${level}-desc` — so two panels in one
+        document (a Storybook docs page, a future split view) cannot point their
+        aria-describedby at each other's prose.
+      */}
+      {onLaunchArcheologyPreflight && (
+        <Section title="Reverse-engineering">
+          <p id={`${uid}-archeology-desc`} className="text-xs text-text-muted mb-3">
+            Decomposes the codebase into architectural clusters and synthesises state
+            machines and protocol boundaries. The whole source tree is sent to the
+            assigned endpoint, so the run needs your consent first — the pre-flight
+            shows what will be sent, where it goes, and what it is estimated to cost.
+          </p>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={onLaunchArcheologyPreflight}
+            aria-describedby={`${uid}-archeology-desc`}
+            className="justify-start"
+          >
+            Reverse-engineering pre-flight…
+          </Button>
+        </Section>
+      )}
 
       <Section title="Lifecycle">
         <div className="flex flex-col gap-2">

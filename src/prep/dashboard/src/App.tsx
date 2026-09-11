@@ -18,6 +18,7 @@ import {
   ModularDashboard,
   // Archeology (Plan 2026-09-08)
   ArcheologyFreezeBadge,
+  ArcheologyPreflightModal,
   // Project
   AddProjectModal,
   // Patterns
@@ -42,6 +43,7 @@ import { useLicenseSystem } from './hooks/useLicenseSystem'
 import { useLLMConfig } from './hooks/useLLMConfig'
 import { useDeepAnalysis } from './hooks/useDeepAnalysis'
 import { useWatchSystem } from './hooks/useWatchSystem'
+import { useArcheologyPreflight } from './hooks/useArcheologyPreflight'
 import { useTraceSystem } from './hooks/useTraceSystem'
 import { useEnrichment } from './hooks/useEnrichment'
 import { useSearchContext } from './hooks/useSearchContext'
@@ -285,6 +287,19 @@ function App() {
       setOpsProjectId(null)
     }
   }, [projectSummaries, opsProjectId])
+
+  // ── Archeology pre-flight (hook) ─────────────────────────────
+  // Bound to `opsProjectId`, never `selectedProjectId` (contract §8). The
+  // launcher lives in the operations panel, and that panel follows its own
+  // project, so a locked row — which can never be selected — can still start
+  // a run. `showToast` and `opsProjectId` are both declared above this line;
+  // contract §12 is about exactly that ordering.
+  const {
+    preflightOpen, preflight, preflightLoading,
+    openPreflight, closePreflight, authorizePreflight,
+  } = useArcheologyPreflight(opsProjectId, {
+    onError: (msg, variant) => showToast(msg, variant),
+  })
 
   // ── Hydration controller (Phase 70) ────────────────────────
   // Coordinates project-switch: debounces ID, manages AbortController,
@@ -1321,6 +1336,7 @@ function App() {
                 onArchive={() => { handleArchiveProject(projectId).catch(() => {}) }}
                 onUnarchive={() => { handleUnarchiveProject(projectId).catch(() => {}) }}
                 onDelete={(purge) => handleDeleteProject(projectId, purge)}
+                onLaunchArcheologyPreflight={openPreflight}
               />
             </ProjectOperationsPanel>
           )
@@ -1381,7 +1397,12 @@ function App() {
                       ).then(() => showToast('MCP prompt snippet copied', 'success'))
                         .catch(() => showToast('Copy failed', 'error'))
                     } : undefined}
-                    onRerun={undefined /* T4.1 pre-flight modal opens this — not yet built */}
+                    /* The pre-flight modal is built and wired (Task 11) — but from the
+                       operations panel, which binds to opsProjectId. This badge reports
+                       archeologyStatus for the SELECTED project, so handing it that
+                       opener would launch a run on a different project than the badge
+                       describes. Re-run needs its own selected-project-bound opener. */
+                    onRerun={undefined}
                   />
                   {selectedProjectId && pipelineEvents?.[selectedProjectId]?.branch && (
                     <div className="flex items-center gap-1.5 px-2 py-1 text-xs font-medium rounded-md bg-stone-100 dark:bg-stone-800/80 text-stone-600 dark:text-stone-300 border border-stone-200 dark:border-stone-700">
@@ -1425,6 +1446,14 @@ function App() {
         currentTierLabel={effectiveTier === 'free' ? 'Free' : effectiveTier === 'starter' ? 'Starter' : undefined}
         currentLimit={projectLimit === Infinity ? undefined : projectLimit}
         onUpgrade={() => { setAddModalOpen(false); openSettingsAt('license') }}
+      />
+
+      <ArcheologyPreflightModal
+        open={preflightOpen}
+        data={preflight}
+        loading={preflightLoading}
+        onClose={closePreflight}
+        onAuthorize={authorizePreflight}
       />
     </>
   )

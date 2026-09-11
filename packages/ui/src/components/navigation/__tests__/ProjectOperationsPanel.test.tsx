@@ -469,3 +469,57 @@ describe('ProjectOperationsSections — inside the panel', () => {
     expect(ids.every(Boolean)).toBe(true);
   });
 });
+
+describe('ProjectOperationsSections — archeology launch affordance', () => {
+  it('is absent when no handler is supplied', () => {
+    renderSections();
+    expect(screen.queryByRole('button', { name: /reverse-engineering/i })).toBeNull();
+  });
+
+  it('opens the pre-flight when invoked', () => {
+    const onLaunchArcheologyPreflight = vi.fn();
+    renderSections({ onLaunchArcheologyPreflight });
+    fireEvent.click(screen.getByRole('button', { name: /reverse-engineering/i }));
+    expect(onLaunchArcheologyPreflight).toHaveBeenCalledTimes(1);
+  });
+
+  it('says consent is required and names no model', () => {
+    renderSections({ onLaunchArcheologyPreflight: vi.fn() });
+    // Anchored on the heading's ROLE, not on its text. A bare
+    // getByText(/reverse-engineering/i) matches BOTH the Section's <h3> and the
+    // Button's own text node — Button renders `children` as a direct text node
+    // (primitives/Button.tsx:69-76) — and getBy* throws on two matches. The four
+    // Section titles this panel renders are "Background tasks", "Scheduler
+    // priority", "Reverse-engineering" and "Lifecycle", so the anchored regex
+    // resolves to exactly one heading.
+    const section = screen
+      .getByRole('heading', { name: /^reverse-engineering$/i })
+      .closest('section')!;
+    // A1: the panel says a run needs consent and never names a model or a tier.
+    // The estimate itself belongs to the modal, which can refuse three separate
+    // ways (`fits`, `locality.satisfied`, `gate.allowed`); a copy of it here
+    // would go stale and misreport all three.
+    expect(section.textContent).toMatch(/consent/i);
+    expect(section.textContent).not.toMatch(/claude|gpt|gemini|opus|sonnet|llama/i);
+  });
+
+  it('exposes the explanation as the button’s description, not as text that merely sits nearby', () => {
+    renderSections({ onLaunchArcheologyPreflight: vi.fn() });
+    const launch = screen.getByRole('button', { name: /reverse-engineering/i });
+    // Contract §9: "Every control description in the panel is associated
+    // programmatically (aria-describedby), not merely adjacent text." What this
+    // button consents to — the WHOLE SOURCE TREE leaving the machine — is
+    // exactly the sentence a reader must not have to go hunting for. Reached by
+    // Tab, or from a screen reader's element list, an unassociated paragraph is
+    // simply not there.
+    //
+    // describedText (Task 7's helper) resolves aria-describedby -> the
+    // referenced element's text, and returns '' when the attribute is absent or
+    // its IDREF dangles. Both failure modes therefore fail these assertions —
+    // which is why the description is COMPUTED here rather than asserted as a
+    // bare attribute, and why this needs no jest-dom matcher import.
+    expect(launch.getAttribute('aria-describedby')).toBeTruthy();
+    expect(describedText(launch)).toMatch(/consent/i);
+    expect(describedText(launch)).toMatch(/whole source tree/i);
+  });
+});
