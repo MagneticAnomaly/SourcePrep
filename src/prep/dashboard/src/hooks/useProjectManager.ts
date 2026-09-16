@@ -85,7 +85,6 @@ export interface UseProjectManagerDeps {
   /** Currently included paths in file tree (for selective build) */
   includedPaths?: Set<string>
   /** Whether auto-rebuild is enabled */
-  indexAutoRebuild?: boolean
   /** AbortSignal from hydration controller — aborted on project switch */
   signal?: AbortSignal
   /** True while hydration is in progress — suppress polls */
@@ -113,8 +112,6 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
   fetchFileTreeRef.current = deps.fetchFileTree
   const includedPathsRef = useRef(deps.includedPaths)
   includedPathsRef.current = deps.includedPaths
-  const indexAutoRebuildRef = useRef(deps.indexAutoRebuild)
-  indexAutoRebuildRef.current = deps.indexAutoRebuild
   // Amendment A1: the per-project auto_rebuild.enabled is the authority for
   // whether a watcher should start after a build completes. Kept as a ref so
   // fireBuild's useCallback does not close over a stale projectConfig.
@@ -267,7 +264,7 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
           // Hydrate `active` so it tracks the persisted value across
           // project switches. Without this, `prev.active` leaks the
           // previously-viewed project's value, and any full-config write
-          // (handleRunFastSync, handleEnrichmentAutoConfigChange, …) sends
+          // (handleRunFastSync, handleSetAutoBuild, …) sends
           // a stale flag that re-promotes deactivated projects to active.
           active: cfg.active,
         }))
@@ -421,7 +418,7 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
             }, 5000)
             void refreshStatus(selectedProjectId)
             void fetchFileTreeRef.current?.(selectedProjectId)
-            if (indexAutoRebuildRef.current && autoRebuildEnabledRef.current) {
+            if (autoRebuildEnabledRef.current) {
               startWatchRef.current?.().then(() => refreshWatchRef.current?.(selectedProjectId)).catch(() => {})
             }
           }

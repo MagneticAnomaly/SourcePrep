@@ -32,7 +32,7 @@ export interface PageHostProps {
 
   // ── Project-scope: Deep Analysis page (Task 16) ───────────────────
   // Autosave — onDeepAnalysisScheduleChange persists immediately via
-  // handleSyncedDeepAnalysisScheduleChange in App.tsx, so no Save/Discard
+  // setDeepAnalysisSchedule in App.tsx, so no Save/Discard
   // wiring is needed for this page.
   deepAnalysisSchedule: DeepAnalysisSchedule;
   onDeepAnalysisScheduleChange: (next: DeepAnalysisSchedule) => void;

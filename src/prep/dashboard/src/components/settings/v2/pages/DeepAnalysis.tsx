@@ -19,7 +19,7 @@ export interface DeepAnalysisPageProps {
  * sub-sections (Trigger Mode, Budget Per Session, Priority). This page just
  * provides the SettingsPage chrome (title, scope chip, description).
  *
- * Autosave: `handleSyncedDeepAnalysisScheduleChange` in App.tsx persists every
+ * Autosave: `setDeepAnalysisSchedule` in App.tsx persists every
  * change immediately — no dirty-staging, so Save/Discard would be inert. We
  * intentionally omit those buttons here (matching the plan's "one or two
  * Sections" flexibility).

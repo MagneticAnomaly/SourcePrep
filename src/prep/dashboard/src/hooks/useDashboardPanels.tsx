@@ -53,7 +53,6 @@ import {
   type ModuleStatus,
   type DeepeningStatus,
   type KnowledgeEmbeddingStatus,
-  type EnrichmentAutoConfig,
   type LLMConfig,
   type LLMSlotsStatus,
   type SavedEndpoint,
@@ -155,10 +154,8 @@ export interface PanelTraceProps {
   traceStatus: TraceStatus
   traceCoverage: TraceCoverage
   projectLoading: boolean
-  indexAutoRebuild: boolean
-  handleIndexAutoRebuildChange: (auto: boolean) => void
-  enrichmentAutoConfig: EnrichmentAutoConfig
-  handleEnrichmentAutoConfigChange: (config: EnrichmentAutoConfig) => void
+  handleRunAll: () => void
+  handleSetAutoBuild: (projectId: string, enabled: boolean) => void
   handleSearchTrace: (query: string, kinds?: string[], limit?: number) => Promise<any>
   handleGetTraceNode: (nodeId: string) => Promise<any>
   handleGetTraceNeighbors: (nodeId: string, direction?: string) => Promise<any>
@@ -196,8 +193,6 @@ export interface PanelEnrichmentProps {
   fastKnowledgeBuilding: boolean
   deepKnowledgeBuilding: boolean
   handleRunKnowledgeBuild: () => void
-  handleRunDeepEnrichment: () => void
-  handleRunFinalize: () => void
   handlePausePipeline: (group: 'fast_sync' | 'deep_enrichment' | 'finalize') => void
   handleResumePipeline: (group: 'fast_sync' | 'deep_enrichment' | 'finalize') => void
   fastPaused: boolean
@@ -316,7 +311,6 @@ export interface DashboardPanelsProps {
   handleGate1ForceExclude: () => void | Promise<void>
   handleGate1Continue: () => void
   /** Open settings drawer to the Deep Enrichment section */
-  onOpenDeepSettings?: () => void
   /** Open settings drawer (generic — used for upgrade CTAs) */
   onOpenSettings?: () => void
   /** Open detail overlay for a specific panel */
@@ -807,8 +801,6 @@ export function useDashboardPanels(props: DashboardPanelsProps) {
           trace_status: p.traceStatus ?? null,
           trace_coverage: p.traceCoverage ?? null,
           scope_status: p.scopeStatus ?? null,
-          index_auto_rebuild: p.indexAutoRebuild,
-          enrichment_auto_config: p.enrichmentAutoConfig ?? null,
           enrichment: {
             inferred_edges: p.inferredEdgesStatus,
             inferred_edges_running: p.inferredEdgesRunning,
@@ -888,8 +880,8 @@ export function useDashboardPanels(props: DashboardPanelsProps) {
           lastError={p.projectStatus?.index.last_error?.message}
           onBuild={p.selectedProjectId ? p.handleBuild : undefined}
           traceChunks={p.traceStatus.counts?.nodes ?? 0}
-          autoRebuild={p.indexAutoRebuild}
-          onAutoRebuildChange={p.handleIndexAutoRebuildChange}
+          autoRebuild={p.projectConfig?.auto_rebuild?.enabled ?? false}
+          onAutoRebuildChange={(auto) => { if (p.selectedProjectId) p.handleSetAutoBuild(p.selectedProjectId, auto) }}
           isPro={p.isPro}
           limitReached={p.limitReached}
           inactive={p.inactive}
@@ -1117,9 +1109,6 @@ export function useDashboardPanels(props: DashboardPanelsProps) {
           onRunDeepening={p.handleRunDeepening}
           onRunKnowledgeBuild={p.handleRunKnowledgeBuild}
           onRunFastSync={p.handleRunFastSync}
-          onRunDeepEnrichment={p.handleRunDeepEnrichment}
-          onRunFinalize={p.handleRunFinalize}
-          onOpenDeepSettings={p.onOpenDeepSettings}
           augmenting={p.augmenting}
           validating={p.validating}
           inferredEdgesRunning={p.inferredEdgesRunning}
@@ -1149,11 +1138,10 @@ export function useDashboardPanels(props: DashboardPanelsProps) {
           conceptsStatus={p.conceptsStatus}
           auditPipelineStatus={p.auditPipelineStatus}
           antibodiesStatus={p.antibodiesStatus}
-          autoConfig={p.enrichmentAutoConfig}
-          onAutoConfigChange={p.handleEnrichmentAutoConfigChange}
+          autoRunEnabled={p.projectConfig?.auto_rebuild?.enabled ?? false}
+          onRunAll={p.handleRunAll}
           isPro={p.isPro}
           limitReached={p.limitReached}
-          inactive={p.inactive}
           staleCounts={{
             total: p.traceCoverage.summary?.traced ?? 0,
             stale: p.traceCoverage.summary?.stale ?? 0
@@ -1379,7 +1367,7 @@ export function useDashboardPanels(props: DashboardPanelsProps) {
           remaining: p.deepAnalysisSchedule.budget_max_tokens,
           window_resets_in: 0,
         }) : null}
-        deepMode={p.enrichmentAutoConfig?.deepEnrichment ?? 'manual'}
+        deepMode={p.deepAnalysisSchedule.mode}
       />
     ),
     opportunities: (

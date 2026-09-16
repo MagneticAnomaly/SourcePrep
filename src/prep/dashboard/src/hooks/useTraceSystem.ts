@@ -2,7 +2,6 @@ import { useState, useCallback, useEffect, useRef } from 'react'
 import {
   useApiClient,
   type ProjectConfig,
-  type EnrichmentAutoConfig,
   type PipelineStatus,
   type CrashedPipelineRun,
 } from '@prep/ui'
@@ -70,7 +69,6 @@ export interface UseTraceSystemDeps {
    *  schedule panel (Settings drawer) reads its mode from this slice —
    *  without the sync, reset-to-manual leaves the drawer showing the
    *  pre-reset mode (auto / scheduled). */
-  syncDeepAnalysisScheduleMode?: (mode: 'manual' | 'auto' | 'scheduled') => void
   /** Pause a running pipeline group (Phase 81: used when Auto→Manual toggle) */
   pausePipeline?: (group: 'fast_sync' | 'deep_enrichment') => Promise<void>
   /** AbortSignal from hydration controller — aborted on project switch */
@@ -116,13 +114,6 @@ export function useTraceSystem(selectedProjectId: string | null, deps: UseTraceS
   rehydrateEnrichmentRef.current = deps.rehydrateEnrichment
   const fetchProvenanceRef = useRef(deps.fetchProvenance)
   fetchProvenanceRef.current = deps.fetchProvenance
-  const syncDeepAnalysisScheduleModeRef = useRef(deps.syncDeepAnalysisScheduleMode)
-  syncDeepAnalysisScheduleModeRef.current = deps.syncDeepAnalysisScheduleMode
-  // Populated below once handleEnrichmentAutoConfigChange exists.
-  // Reset handlers call this to force every Manual/Auto switch back to
-  // Manual after a wipe ('scheduled' is preserved — the user wants
-  // those runs to keep firing on their cadence regardless of resets).
-  const flipTogglesToManualRef = useRef<() => void>(() => { /* populated below */ })
   const pausePipelineRef = useRef(deps.pausePipeline)
   pausePipelineRef.current = deps.pausePipeline
 
@@ -131,85 +122,10 @@ export function useTraceSystem(selectedProjectId: string | null, deps: UseTraceS
    *  Used by the pipeline panel to show a loading state instead of the "Initialize" hero. */
   const [projectLoading, setProjectLoading] = useState(false)
 
-  const [indexAutoRebuild, setIndexAutoRebuild] = useState<boolean>(() => {
-    try {
-      const stored = localStorage.getItem('prep_index_auto_rebuild')
-      return stored === 'true'
-    } catch { return false }
-  })
-  const [enrichmentAutoConfig, setEnrichmentAutoConfig] = useState<EnrichmentAutoConfig>(
-    // F-56: include the required `finalize` field. Pre-existing TS errors
-    // here were because Phase 96E added the field to the interface but the
-    // 4 setEnrichmentAutoConfig call sites in this hook never set it.
-    { fastSync: true, deepEnrichment: 'manual', finalize: 'manual' }
-  )
 
   // Phase 25: Crash Protection
   const [crashedRuns, setCrashedRuns] = useState<CrashedPipelineRun[]>([])
 
-  // F-56 / F-65: Per-project enrichment auto config.
-  //
-  // Each project stores its own Manual/Auto/Sched state in
-  // project.config.auto_config. The global pipeline_config is ONLY used
-  // as a default for projects that have never been toggled (migration).
-  //
-  // F-65: The previous implementation fell through to the global config
-  // on every project switch because deps.projectConfig is briefly
-  // undefined during hydration. The async global fetch would resolve
-  // and overwrite the per-project config that arrived moments later.
-  // Fix: only fall back to global on the FIRST mount (no selectedProjectId
-  // change), and skip the global fallback entirely when switching projects.
-  const prevProjectIdRef = useRef<string | null>(null)
-  useEffect(() => {
-    // Honest defaults: when a key is unset (per-project auto_config is
-    // null OR the per-project key is missing), the toggle MUST display
-    // Manual — not Auto. The previous `?? true` defaults made the
-    // toggle paint "Auto" for any project that had never been clicked,
-    // while the watcher gate (PipelineOrchestrator._is_fast_sync_auto)
-    // correctly returned False. Result: a green "Auto" pill on a
-    // muzzled watcher with no UI signal that anything was wrong.
-    const projAuto = (deps.projectConfig as any)?.auto_config
-    if (projAuto && typeof projAuto === 'object') {
-      setEnrichmentAutoConfig({
-        fastSync: projAuto.fastSync ?? projAuto.fast_sync ?? false,
-        deepEnrichment:
-          projAuto.deepEnrichment ?? projAuto.deep_enrichment ?? 'manual',
-        finalize: projAuto.finalize ?? 'manual',
-      })
-      prevProjectIdRef.current = selectedProjectId
-      return
-    }
-    // No per-project auto_config yet. Only fall back to global on first
-    // mount OR if this is the same project (config just hasn't loaded yet).
-    // When SWITCHING projects, wait for the per-project config to arrive
-    // instead of loading the global (which is the LAST project's state).
-    if (selectedProjectId && selectedProjectId !== prevProjectIdRef.current) {
-      // Project switched — reset to honest defaults while we wait for
-      // the per-project config to arrive via deps.projectConfig.
-      prevProjectIdRef.current = selectedProjectId
-      setEnrichmentAutoConfig({ fastSync: false, deepEnrichment: 'manual', finalize: 'manual' })
-      return
-    }
-    prevProjectIdRef.current = selectedProjectId
-    // Same project or first mount — try global as migration fallback.
-    // Note: the backend gates (PipelineOrchestrator._is_*_auto) no
-    // longer consult the global; this fallback is purely a UI
-    // convenience for projects whose per-project auto_config has not
-    // been written yet. Defaulting to false matches the gates' default.
-    let cancelled = false
-    api.getSetting('pipeline_config').then((result: { key: string; value: any }) => {
-      if (cancelled) return
-      const pc = result?.value
-      if (pc) {
-        setEnrichmentAutoConfig({
-          fastSync: pc.fast_sync?.auto ?? false,
-          deepEnrichment: pc.deep_enrichment?.mode ?? 'manual',
-          finalize: pc.finalize?.mode ?? 'manual',
-        })
-      }
-    }).catch(() => { /* ignore */ })
-    return () => { cancelled = true }
-  }, [api, selectedProjectId, deps.projectConfig])
   const [traceStatus, setTraceStatus] = useState<TraceStatus>({
     enabled: false, exists: false, building: false, counts: { nodes: 0, edges: 0 },
   })
@@ -430,14 +346,16 @@ export function useTraceSystem(selectedProjectId: string | null, deps: UseTraceS
     }
   }, [api, selectedProjectId, deps.projectConfig, deps.setProjectConfig, deps.setConfigDirty])
 
-  const handleRunAutoPilot = useCallback(async () => {
+  // Run stages 1–15 (fast sync → deep enrichment → finalize). The manual
+  // path when auto-run is off; the daemon chains the groups itself.
+  const handleRunAll = useCallback(async () => {
     if (!selectedProjectId) return
     try {
       setTraceStatus(prev => ({ ...prev, building: true }))
       await api.runPipelineAll(selectedProjectId)
     } catch (e) {
       setTraceStatus(prev => ({ ...prev, building: false }))
-      onErrorRef.current(e instanceof Error ? e.message : 'Auto-pilot encountered an issue. Check AI Gateway for model availability.', 'warning')
+      onErrorRef.current(e instanceof Error ? e.message : 'Run encountered an issue. Check AI Gateway for model availability.', 'warning')
     }
   }, [api, selectedProjectId])
 
@@ -456,131 +374,6 @@ export function useTraceSystem(selectedProjectId: string | null, deps: UseTraceS
     // via check_coverage_gap() and runs them through all stages incrementally.
     handleRunFastSync()
   }, [handleRunFastSync])
-
-  // ── Config persistence handlers ─────────────────────────────
-
-  const handleEnrichmentAutoConfigChange = useCallback(async (config: EnrichmentAutoConfig) => {
-    const prevFastSync = enrichmentAutoConfig.fastSync
-    const prevDeep = enrichmentAutoConfig.deepEnrichment
-    setEnrichmentAutoConfig(config)
-    // F-56: persist to the SELECTED PROJECT'S config so each project has
-    // its own Manual/Auto state. Was previously persisted only to the
-    // global pipeline_config setting which all projects shared.
-    if (selectedProjectId && deps.projectConfig) {
-      const auto_config = {
-        fastSync: config.fastSync,
-        deepEnrichment: config.deepEnrichment,
-        finalize: config.finalize,
-      }
-      const newProjectConfig = { ...deps.projectConfig, auto_config }
-      deps.setProjectConfig(newProjectConfig)
-      deps.setConfigDirty(true)
-      // Diff-only update — see handleEnableTrace.
-      api.updateProject(selectedProjectId, { config: { auto_config } }).catch(() => { /* silent */ })
-    }
-    // Also keep the global pipeline_config in sync as a default for new
-    // projects (and so the auto-trigger paths in settings.py:308/332 still
-    // see a sane default for any project that lacks its own auto_config).
-    api.updatePipelineConfig({
-      fast_sync_auto: config.fastSync,
-      deep_enrichment_mode: config.deepEnrichment,
-    }).catch(() => { /* silent */ })
-    // Keep localStorage as a final fallback
-    localStorage.setItem('prep_enrichment_auto_config', JSON.stringify(config))
-    // Sync the legacy indexAutoRebuild flag so the watcher hydration
-    // effect (which checks both flags) works correctly on page reload.
-    if (config.fastSync !== indexAutoRebuild) {
-      setIndexAutoRebuild(config.fastSync)
-      localStorage.setItem('prep_index_auto_rebuild', String(config.fastSync))
-    }
-
-    if (!selectedProjectId) return
-
-    // Phase 81: When switching to Manual, pause any running pipeline for that group.
-    // This ensures the toggle is the single source of truth for "is this running."
-    if (!config.fastSync && prevFastSync && traceStatus.building) {
-      pausePipelineRef.current?.('fast_sync').catch(() => { /* silent — may not be running */ })
-    }
-    if (config.deepEnrichment === 'manual' && prevDeep !== 'manual') {
-      pausePipelineRef.current?.('deep_enrichment').catch(() => { /* silent — may not be running */ })
-    }
-
-    // Phase 118 U5: Auto/Manual is a USER PREFERENCE controlling whether
-    // the pipeline auto-triggers on file changes — it MUST NOT trigger a
-    // fresh run by itself. The previous behavior called runPipelineFast /
-    // runPipelineDeep here, which (a) lost the resume cursor when the
-    // user toggled while paused mid-run, restarting from an earlier
-    // stage; and (b) made the Auto toggle behave like a hidden Run
-    // button with no opt-out. The user has explicit Run buttons for
-    // each group; the toggle now only:
-    //   - persists the preference
-    //   - starts the file watcher (if switching TO auto)
-    //   - pauses the running pipeline (if switching TO manual; handled above)
-    // No API trigger. If the user wants a run, they click Run.
-    if (config.fastSync && !prevFastSync) {
-      // Side-effect kept: ensure the file watcher is running so future
-      // file changes can auto-trigger the pipeline (the actual purpose
-      // of Auto mode). Also ensure trace.enabled so the watcher has a
-      // build target. NEITHER of these triggers a run.
-      try {
-        await startWatchRef.current?.()
-        await refreshWatchStatusRef.current?.(selectedProjectId)
-      } catch { /* watcher start may be feature-gated */ }
-      if (!deps.projectConfig?.trace?.enabled) {
-        const newCfg = { ...deps.projectConfig, trace: { ...deps.projectConfig?.trace, enabled: true } }
-        deps.setProjectConfig(newCfg)
-        deps.setConfigDirty(true)
-        // Diff-only update — see handleEnableTrace.
-        api.updateProject(selectedProjectId, { config: { trace: { ...deps.projectConfig?.trace, enabled: true } } }).catch(() => { })
-      }
-    }
-    // Note: deepEnrichment toggle to 'auto' is now also a pure preference
-    // change — no run trigger. The deep group will start automatically
-    // when fast_sync next chains into it (auto mode), or when the user
-    // clicks Run on Deep Enrichment.
-  }, [api, selectedProjectId, enrichmentAutoConfig.fastSync, enrichmentAutoConfig.deepEnrichment, traceStatus.building, deps.projectConfig, deps.setProjectConfig, deps.setConfigDirty])
-
-  // Populate the reset-time toggle flipper now that
-  // handleEnrichmentAutoConfigChange exists. Reads the live config so it
-  // sees the user's current 'scheduled' choice (if any) rather than a
-  // stale closure capture.
-  flipTogglesToManualRef.current = () => {
-    const currentDeep = enrichmentAutoConfig.deepEnrichment
-    const nextDeep = currentDeep === 'scheduled' ? 'scheduled' : 'manual'
-    handleEnrichmentAutoConfigChange({
-      fastSync: false,
-      deepEnrichment: nextDeep,
-      finalize: 'manual',
-    })
-    // Keep the Settings drawer's schedule-mode slice in sync with the
-    // toggle. Raw handleEnrichmentAutoConfigChange doesn't touch it.
-    syncDeepAnalysisScheduleModeRef.current?.(nextDeep)
-  }
-
-  const handleIndexAutoRebuildChange = useCallback(async (auto: boolean) => {
-    setIndexAutoRebuild(auto)
-    localStorage.setItem('prep_index_auto_rebuild', String(auto))
-
-    if (!selectedProjectId) return
-
-    if (auto) {
-      // Switching to Auto: start watcher for continuous updates
-      try {
-        await startWatchRef.current?.()
-        await refreshWatchStatusRef.current?.(selectedProjectId)
-      } catch {
-        // Watcher start may fail if feature-gated; fall through silently
-      }
-    } else {
-      // Switching to Manual: stop watcher
-      try {
-        await stopWatchRef.current?.()
-        await refreshWatchStatusRef.current?.(selectedProjectId)
-      } catch {
-        // silent
-      }
-    }
-  }, [selectedProjectId])
 
   // ── Phase 25: Crash Recovery handlers ───────────────────────
 
@@ -615,7 +408,6 @@ export function useTraceSystem(selectedProjectId: string | null, deps: UseTraceS
     if (!selectedProjectId) return
     try {
       await api.destroyIndex(selectedProjectId, opts)
-      flipTogglesToManualRef.current()
       setTraceStatus({ enabled: false, exists: false, building: false, counts: { nodes: 0, edges: 0 } })
       setTraceCoverage({ summary: null, untraced: [], stale: [], traced: [], excluded: [], building: false, loading: false })
       resetEnrichmentRef.current?.()
@@ -667,7 +459,6 @@ export function useTraceSystem(selectedProjectId: string | null, deps: UseTraceS
     if (!selectedProjectId) return
     try {
       await api.destroyEnrichmentFull(selectedProjectId)
-      flipTogglesToManualRef.current()
       resetEnrichmentRef.current?.()
       resetAtlasRef.current?.()
       resetDeepAnalysisRef.current()
@@ -688,7 +479,6 @@ export function useTraceSystem(selectedProjectId: string | null, deps: UseTraceS
     if (!selectedProjectId) return
     try {
       await api.destroyFinalizeFull(selectedProjectId)
-      flipTogglesToManualRef.current()
       resetAtlasRef.current?.()
       void refreshStatusRef.current(selectedProjectId)
       rehydrateEnrichmentRef.current?.(selectedProjectId)
@@ -889,18 +679,9 @@ export function useTraceSystem(selectedProjectId: string | null, deps: UseTraceS
   // license sync (dev-tier override must reach the backend before the
   // require_feature("auto_rebuild") gate passes).
   //
-  // Two separate toggles can enable auto mode:
-  //   1. indexAutoRebuild (legacy localStorage toggle from IndexStatusCard)
-  //   2. enrichmentAutoConfig.fastSync (pipeline config toggle)
-  // Either one being true should ensure the watcher is running.
-  //
-  // Amendment A1: the per-project config.auto_rebuild.enabled is the
-  // authority. The global flags above are necessary but no longer
-  // sufficient — a project with auto-build disabled must not start a
-  // watcher even when the global flag is on. This is the "no single UI
-  // to stop incremental builds" complaint, fixed at source.
-  const projectAutoRebuild = deps.projectConfig?.auto_rebuild?.enabled ?? false
-  const shouldAutoWatch = (indexAutoRebuild || enrichmentAutoConfig.fastSync) && projectAutoRebuild
+  // Auto-run (config.auto_rebuild.enabled) is the single authority
+  // (spec 2026-09-15): the watcher runs when it is on, and only then.
+  const shouldAutoWatch = deps.projectConfig?.auto_rebuild?.enabled ?? false
   useEffect(() => {
     if (!selectedProjectId || !shouldAutoWatch) return
     let cancelled = false
@@ -955,8 +736,6 @@ export function useTraceSystem(selectedProjectId: string | null, deps: UseTraceS
     projectLoading,
     traceStatus,
     traceCoverage,
-    indexAutoRebuild,
-    enrichmentAutoConfig,
     // Phase 25: Crash Protection
     crashedRuns,
     handleResumeCrashedRun,
@@ -969,9 +748,7 @@ export function useTraceSystem(selectedProjectId: string | null, deps: UseTraceS
     handleTraceAll, handleRetraceStale,
     handleAddExcludePattern, handleRemoveExcludePattern,
     // Pipeline
-    handleRunFastSync, handleRunAutoPilot,
-    // Config
-    handleEnrichmentAutoConfigChange, handleIndexAutoRebuildChange,
+    handleRunFastSync, handleRunAll,
     // Destroy
     handleDestroyIndex, handleRebuildPipeline,
     handleDestroyEnrichmentFull, handleDestroyFinalizeFull,

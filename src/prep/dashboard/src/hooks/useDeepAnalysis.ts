@@ -48,7 +48,7 @@ export function useDeepAnalysis(selectedProjectId: string | null, { onError, pro
   // ── Load saved settings (per-project, fall back to global) ───
   //
   // F-56: deep_analysis_schedule is now scoped per-project, same pattern
-  // as enrichmentAutoConfig in useTraceSystem.ts. The previous load only
+  // as the project config in useTraceSystem.ts. The previous load only
   // ran on mount and read from the GLOBAL pipeline_config, so switching
   // projects carried over the previous project's schedule. The auto-save
   // effect below also wrote only to the global setting, so changing

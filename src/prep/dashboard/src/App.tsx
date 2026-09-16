@@ -465,8 +465,6 @@ function App() {
     finalizePhase,
     handleRunAugmentation, handleRunEpistemic, handleRunModuleSynthesis,
     handleRunDeepening, handleRunKnowledgeBuild,
-    handleRunDeepEnrichment,
-    handleRunFinalize,
     handlePausePipeline, handleResumePipeline, handleSwapModel,
     fastPaused, deepPaused, finalizePaused,
     fastPausedStage, deepPausedStage, finalizePausedStage,
@@ -521,14 +519,12 @@ function App() {
     projectLoading,
     traceStatus,
     traceCoverage,
-    indexAutoRebuild, enrichmentAutoConfig,
     fetchTraceCoverage,
     handleBuildTrace, handleEnableTrace,
     handleSearchTrace, handleGetTraceNode, handleGetTraceNeighbors,
     handleTraceAll, handleRetraceStale,
     handleAddExcludePattern, handleRemoveExcludePattern,
-    handleRunFastSync,
-    handleEnrichmentAutoConfigChange, handleIndexAutoRebuildChange,
+    handleRunFastSync, handleRunAll,
     handleDestroyIndex, handleRebuildPipeline,
     handleDestroyEnrichmentFull, handleDestroyFinalizeFull,
     handleDestroyCodeIndex,
@@ -551,8 +547,6 @@ function App() {
     resetAtlas: () => setAtlasStatus(null),
     rehydrateEnrichment,
     fetchProvenance,
-    syncDeepAnalysisScheduleMode: (mode) =>
-      setDeepAnalysisSchedule((prev) => ({ ...prev, mode: mode as any })),
     pausePipeline: handlePausePipeline,
     signal: hydration.signal,
     isHydrating: hydration.isHydrating,
@@ -567,21 +561,6 @@ function App() {
     } catch { /* Atlas not available yet */ }
   }, [api, selectedProjectId])
 
-
-  // ── Mode sync: keep panel switch ↔ settings dropdown in sync ──
-  const handleSyncedEnrichmentAutoConfigChange = useCallback((newConfig: typeof enrichmentAutoConfig) => {
-    handleEnrichmentAutoConfigChange(newConfig)
-    if (newConfig.deepEnrichment !== deepAnalysisSchedule.mode) {
-      setDeepAnalysisSchedule((prev) => ({ ...prev, mode: newConfig.deepEnrichment as any }))
-    }
-  }, [handleEnrichmentAutoConfigChange, deepAnalysisSchedule.mode, setDeepAnalysisSchedule])
-
-  const handleSyncedDeepAnalysisScheduleChange = useCallback((newSchedule: typeof deepAnalysisSchedule) => {
-    setDeepAnalysisSchedule(newSchedule)
-    if (newSchedule.mode !== enrichmentAutoConfig.deepEnrichment) {
-      handleEnrichmentAutoConfigChange({ ...enrichmentAutoConfig, deepEnrichment: newSchedule.mode })
-    }
-  }, [setDeepAnalysisSchedule, enrichmentAutoConfig, handleEnrichmentAutoConfigChange])
 
   // ── Settings v2: Project autosave wiring ────────────────────
   // Project pages autosave on change (debounced). No explicit Save/Discard.
@@ -976,13 +955,13 @@ function App() {
   const { panelContent, panelDetails, allPanelDefs, PINNED_PREFIX: pinnedPrefix } = useDashboardPanels({
     // Cross-cutting
     projectStatus, projectStatusUnreachable, selectedProject, selectedProjectId, projectConfig, isPro, limitReached: isOverProjectLimit,
-    inactive: selectedProject?.config?.active === false || selectedProject?.activity_status === 'inactive' || selectedProject?.activity_status === 'locked',
+    // Serve over MCP is exposure only; only an archived (locked) project has its builds disabled.
+    inactive: selectedProject?.activity_status === 'locked',
     scopeStatus: selectedProjectId ? scopeEvents[selectedProjectId] : undefined,
     logs, clearLogs, findActiveTask, handleBuild,
     transientComplete: selectedProjectId ? transientCompleteProjects.has(selectedProjectId) : false,
     gateState, vendorScan,
     handleGate1FixFirst, handleGate1ForceExclude, handleGate1Continue,
-    onOpenDeepSettings: () => { openSettingsAt('deep-analysis') },
     onOpenSettings: () => { openSettingsAt(selectedProjectId ? 'sources' : 'appearance') },
     onOpenDetails: (panelId: string) => layoutApiRef.current?.openDetails(panelId),
     showDevPanels: globalConfig.developer_show_dev_panels ?? false,
@@ -1004,8 +983,8 @@ function App() {
       pinnedPaths, pinnedFiles, handlePinFile, handleUnpinFile, handleLoadFileContent,
     },
     trace: {
-      traceStatus, traceCoverage, projectLoading, indexAutoRebuild, handleIndexAutoRebuildChange,
-      enrichmentAutoConfig, handleEnrichmentAutoConfigChange: handleSyncedEnrichmentAutoConfigChange,
+      traceStatus, traceCoverage, projectLoading,
+      handleRunAll, handleSetAutoBuild,
       handleSearchTrace, handleGetTraceNode, handleGetTraceNeighbors,
       handleBuildTrace, handleEnableTrace,
       handleTraceAll, handleRetraceStale, handleAddExcludePattern, handleRemoveExcludePattern,
@@ -1021,8 +1000,6 @@ function App() {
       atlasRunning,
       deepeningStatus, deepeningRunning, handleRunDeepening,
       knowledgeStatus, deepKnowledgeStatus, fastKnowledgeBuilding, deepKnowledgeBuilding, handleRunKnowledgeBuild,
-      handleRunDeepEnrichment,
-      handleRunFinalize,
       handlePausePipeline, handleResumePipeline,
       fastPaused,
       deepPaused,
@@ -1174,7 +1151,7 @@ function App() {
           onProjectChange: handleProjectConfigChange,
           onDetectStack: selectedProjectId ? handleDetectStack : undefined,
           deepAnalysisSchedule,
-          onDeepAnalysisScheduleChange: handleSyncedDeepAnalysisScheduleChange,
+          onDeepAnalysisScheduleChange: setDeepAnalysisSchedule,
           largeModelConfigured: !!(llmConfig.large_model?.endpoint_id && llmConfig.large_model?.model),
           fastModelConfigured: !!(llmConfig.small_model?.endpoint_id && llmConfig.small_model?.model),
           pipelineRunning: settingsPipelineRunning,
