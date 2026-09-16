@@ -1,6 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
 import { cn } from '../../lib/utils';
-import { SlidingSwitch2, SlidingSwitch3 } from '../primitives/SlidingSwitch';
 import { Button } from '../primitives/Button';
 import { StatusBadge } from '../status/StatusBadge';
 import {
@@ -36,18 +35,6 @@ export type EnrichmentStageId =
   | 'enrichment' | 'group_reasoning' | 'clustering' | 'deepening' | 'deep_knowledge'
   | 'atlas' | 'rules' | 'concepts' | 'audit' | 'antibodies';
 
-export type DeepEnrichmentMode = 'manual' | 'auto' | 'scheduled' | 'threshold';
-
-/** Three-group auto/manual config */
-export interface EnrichmentAutoConfig {
-  /** Auto-run for fast stages (Structural, Catalogue, Validation, Knowledge Embedding) */
-  fastSync: boolean;
-  /** Mode for deep stages (Epistemic, Clustering, Deepening, Deep Knowledge Embedding) */
-  deepEnrichment: DeepEnrichmentMode;
-  /** Mode for finalize stages (Atlas, Rules, Concepts, Audit, Antibodies) */
-  finalize: 'manual' | 'auto';
-}
-
 export interface GraphEnrichmentPipelineProps {
   trace: TraceStageInfo;
   inferredEdges?: InferredEdgesStatus;
@@ -76,12 +63,8 @@ export interface GraphEnrichmentPipelineProps {
   onRunKnowledgeBuild?: () => void;
   /** Run the entire Fast Sync set (manual trigger) */
   onRunFastSync?: () => void;
-  /** Run the entire Deep Enrichment set (manual trigger) */
-  onRunDeepEnrichment?: () => void;
   /** Group reasoning status (Stage 6b) */
   groupReasoning?: { enabled: boolean; group_count: number; analyzed: number; running?: boolean; slot_phase?: string; progress_current?: number; progress_total?: number; progress_baseline?: number };
-  /** Open the settings drawer to the Deep Enrichment configuration */
-  onOpenDeepSettings?: () => void;
   /** Pause the currently running pipeline group (flush partial results + stop) */
   onPausePipeline?: (group: 'fast_sync' | 'deep_enrichment' | 'finalize') => void;
   /** Resume a paused pipeline group */
@@ -105,16 +88,15 @@ export interface GraphEnrichmentPipelineProps {
   groupReasoningRunning?: boolean;
   fastKnowledgeBuilding?: boolean;
   deepKnowledgeBuilding?: boolean;
-  /** Two-group auto config */
-  autoConfig?: EnrichmentAutoConfig;
-  /** Called when auto config changes */
-  onAutoConfigChange?: (config: EnrichmentAutoConfig) => void;
+  /** Auto-run incremental builds (config.auto_rebuild.enabled). When on, the
+   *  pipeline runs itself and the Run button is hidden. */
+  autoRunEnabled?: boolean;
+  /** Runs stages 1–15 (fast sync → deep enrichment → finalize). Shown only when auto-run is off. */
+  onRunAll?: () => void;
   /** Whether the user has a pro/paid plan (used by ProjectList for slot management; automation is unlocked for all tiers) */
   isPro?: boolean;
   /** Whether the user is over their project limit */
   limitReached?: boolean;
-  /** When true, the project is explicitly marked inactive */
-  inactive?: boolean;
   /** Stale file counts for rerun visualization */
   staleCounts?: { total: number; stale: number };
   /** Phase 49: per-stage provenance data keyed by output filename or stage_id */
@@ -128,8 +110,6 @@ export interface GraphEnrichmentPipelineProps {
   auditPipelineStatus?: AuditPipelineStatus;
   /** Status of antibody derivation stage */
   antibodiesStatus?: AntibodiesStatus;
-  /** Run the Finalize group (manual trigger) */
-  onRunFinalize?: () => void;
   /** True if the finalize group is paused */
   finalizePaused?: boolean;
   /** Explicit stage ID where finalize was paused */
@@ -709,12 +689,6 @@ function computeDeepKnowledgeState(
 
 // ── Stage Groups ─────────────────────────────────────────────
 
-const DEFAULT_AUTO_CONFIG: EnrichmentAutoConfig = {
-  fastSync: true,
-  deepEnrichment: 'manual',
-  finalize: 'manual',
-};
-
 // ── Components ───────────────────────────────────────────────
 
 const STATE_STYLES: Record<StageState, { bg: string; border: string; text: string; icon: string }> = {
@@ -1030,13 +1004,6 @@ function StageRow({
   );
 }
 
-// Deep enrichment mode options for SlidingSwitch3
-const DEEP_MODE_OPTIONS: { label: string; value: DeepEnrichmentMode }[] = [
-  { label: 'Manual', value: 'manual' },
-  { label: 'Auto', value: 'auto' },
-  { label: 'Sched', value: 'scheduled' },
-];
-
 // ── Main Component ───────────────────────────────────────────
 
 export function GraphEnrichmentPipeline({
@@ -1063,17 +1030,14 @@ export function GraphEnrichmentPipeline({
   groupReasoningRunning = false,
   fastKnowledgeBuilding = false,
   deepKnowledgeBuilding = false,
-  autoConfig,
-  onAutoConfigChange,
+  autoRunEnabled = false,
+  onRunAll,
   isPro: _isPro = false,
   limitReached = false,
-  inactive = false,
   // Per-stage handlers kept in props interface but not used directly;
   // group-level handlers trigger the full set.
   onRunFastSync,
-  onRunDeepEnrichment,
   groupReasoning,
-  onOpenDeepSettings,
   onPausePipeline,
   onResumePipeline,
   fastPaused: fastPausedProp,
@@ -1084,7 +1048,6 @@ export function GraphEnrichmentPipeline({
   conceptsStatus,
   auditPipelineStatus,
   antibodiesStatus,
-  onRunFinalize,
   finalizePaused: finalizePausedProp,
   finalizePausedStage,
   finalizeGroupRunning = false,
@@ -1246,11 +1209,8 @@ export function GraphEnrichmentPipeline({
     prevExistsRef.current = trace.exists;
   }, [trace.exists]);
 
-  // ── Resolve auto config ───────────────────────────────────
-  const cfg = autoConfig ?? DEFAULT_AUTO_CONFIG;
-  // All tiers have automation — isPro only affects project slot management
-  const fastAuto = cfg.fastSync;
-  const deepMode = cfg.deepEnrichment;
+  // ── Auto-run is the single authority ─────────────────────
+  const fastAuto = autoRunEnabled;
 
   // ── Compute stage states ──────────────────────────────────
 
@@ -1845,16 +1805,6 @@ export function GraphEnrichmentPipeline({
   const deepRunning = deepStages.some(s => s.state === 'running' || s.state === 'rebuilding');
   const finalizeRunning = finalizeStages.some(s => s.state === 'running' || s.state === 'rebuilding');
 
-  // ── Toggle helpers ─────────────────────────────────────────
-
-  const setFastSync = (v: boolean) => {
-    onAutoConfigChange?.({ ...cfg, fastSync: v });
-  };
-
-  const setDeepMode = (v: DeepEnrichmentMode) => {
-    onAutoConfigChange?.({ ...cfg, deepEnrichment: v });
-  };
-
   // ── Progress ───────────────────────────────────────────────
 
   const allStates = [...fastStages, ...deepStages, ...finalizeStages].map(s => s.state);
@@ -1948,18 +1898,17 @@ export function GraphEnrichmentPipeline({
             Build a structural graph of your codebase to enable enrichment, search, and AI-powered analysis.
           </p>
         </div>
-        {onRunFastSync ? (
+        {(onRunAll || onRunFastSync) ? (
           <button
             data-testid="pipeline-build-trace-hero"
-            onClick={inactive ? undefined : onRunFastSync}
-            disabled={inactive || limitReached}
+            onClick={onRunAll ?? onRunFastSync}
+            disabled={limitReached}
             className={cn(
               "inline-flex items-center gap-2 rounded-full border px-5 py-2 text-sm font-semibold transition-colors",
-              (inactive || limitReached)
+              limitReached
                 ? "border-border bg-surface text-text-subtle cursor-not-allowed"
                 : "border-primary/40 bg-primary/10 text-primary hover:bg-primary/20"
             )}
-            title={inactive ? "Activate this project to run pipelines" : undefined}
           >
             <Play className="w-4 h-4" />
             Build Trace Graph
@@ -2070,31 +2019,26 @@ export function GraphEnrichmentPipeline({
               Resume
             </Button>
           )}
-          {!fastAuto && onRunFastSync && !effectiveFastPaused && (() => {
-            const fastDisabled = fastRunning || limitReached || inactive;
+          {!autoRunEnabled && onRunAll && !effectiveFastPaused && (() => {
+            const runDisabled = anyPipelineActive || isRebuilding || limitReached;
             return (
               <Button
                 variant="pill"
-                tone={fastDisabled ? 'default' : 'success'}
-                data-testid="pipeline-run-fast_sync"
-                onClick={inactive ? undefined : onRunFastSync}
-                disabled={fastDisabled}
+                tone={runDisabled ? 'default' : 'success'}
+                data-testid="pipeline-run-all"
+                onClick={onRunAll}
+                disabled={runDisabled}
                 title={
-                  inactive ? "Activate this project to run pipelines." :
-                    limitReached ? "Project limit reached. Upgrade to resume syncing." : undefined
+                  runDisabled
+                    ? (limitReached ? 'Project limit reached.' : 'A pipeline is already running.')
+                    : 'Run all stages (1–15): fast sync, deep enrichment, finalize'
                 }
               >
                 <Play className="w-3.5 h-3.5" />
-                {fastRunning ? 'Running…' : 'Run'}
+                {anyPipelineActive ? 'Running…' : 'Run'}
               </Button>
             );
           })()}
-          <SlidingSwitch2
-            value={fastAuto}
-            onChange={onAutoConfigChange ? setFastSync : undefined}
-            disabled={inactive}
-            disabledReason={inactive ? "Project is inactive" : undefined}
-          />
         </div>
       </div>
       {fastCollapsed ? (
@@ -2167,41 +2111,6 @@ export function GraphEnrichmentPipeline({
               Resume
             </Button>
           )}
-          {deepMode === 'manual' && onRunDeepEnrichment && !(effectiveDeepPaused && !deepRunning) && (() => {
-            const deepDisabled = deepRunning || limitReached || inactive;
-            return (
-              <Button
-                variant="pill"
-                tone={deepDisabled ? 'default' : 'success'}
-                data-testid="pipeline-run-deep_enrichment"
-                onClick={inactive ? undefined : onRunDeepEnrichment}
-                disabled={deepDisabled}
-                title={
-                  inactive ? "Activate this project to run pipelines." :
-                    limitReached ? "Project limit reached. Upgrade to resume syncing." : undefined
-                }
-              >
-                <Play className="w-3.5 h-3.5" />
-                {deepRunning ? 'Running…' : effectiveDeepPaused ? 'Paused' : 'Run'}
-              </Button>
-            );
-          })()}
-          {onOpenDeepSettings && deepMode === 'scheduled' && (
-            <button
-              onClick={onOpenDeepSettings}
-              className="p-1 rounded hover:bg-surface-raised transition-colors text-text-subtle hover:text-text"
-              title="Deep Enrichment settings"
-            >
-              <Clock className="w-3.5 h-3.5" />
-            </button>
-          )}
-          <SlidingSwitch3
-            value={deepMode}
-            options={DEEP_MODE_OPTIONS}
-            onChange={onAutoConfigChange ? setDeepMode : undefined}
-            disabled={inactive}
-            disabledReason={inactive ? "Project is inactive" : undefined}
-          />
         </div>
       </div>
       {deepCollapsed ? (
@@ -2271,30 +2180,6 @@ export function GraphEnrichmentPipeline({
               Resume
             </Button>
           )}
-          {/* Phase 105b: hide Run button when finalize mode is Auto, matching
-              the deep-enrichment pattern. In Auto mode, finalize chains
-              automatically after deep completes — manual Run is misleading. */}
-          {cfg.finalize === 'manual' && onRunFinalize && !effectiveFinalizePaused && (() => {
-            const finDisabled = finalizeRunning || limitReached || inactive;
-            return (
-              <Button
-                variant="pill"
-                tone={finDisabled ? 'default' : 'success'}
-                data-testid="pipeline-run-finalize"
-                onClick={inactive ? undefined : onRunFinalize}
-                disabled={finDisabled}
-              >
-                <Play className="w-3.5 h-3.5" />
-                {finalizeRunning ? 'Running\u2026' : 'Run'}
-              </Button>
-            );
-          })()}
-          <SlidingSwitch2
-            value={cfg.finalize === 'auto'}
-            onChange={onAutoConfigChange ? (v: boolean) => onAutoConfigChange({ ...cfg, finalize: v ? 'auto' : 'manual' }) : undefined}
-            disabled={inactive}
-            disabledReason={inactive ? "Project is inactive" : undefined}
-          />
         </div>
       </div>
       {finalizeCollapsed ? (

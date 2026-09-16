@@ -740,11 +740,6 @@ function PipelinePanelDemo() {
   const [fastCollapsed, setFastCollapsed] = useState(false);
   const [deepCollapsed, setDeepCollapsed] = useState(false);
   const [finalizeCollapsed, setFinalizeCollapsed] = useState(false);
-  const [autoConfig, setAutoConfig] = useState<{
-    fastSync: boolean;
-    deepEnrichment: 'manual' | 'auto' | 'scheduled' | 'threshold';
-    finalize: 'manual' | 'auto';
-  }>({ fastSync: true, deepEnrichment: 'auto', finalize: 'manual' });
 
   const TOTAL = 1245;
   const built = new Date(Date.now() - 7_200_000).toISOString(); // 2h ago
@@ -803,8 +798,8 @@ function PipelinePanelDemo() {
           deep_chunks_embedded: 3200,
           last_run_at: built,
         }}
-        autoConfig={autoConfig}
-        onAutoConfigChange={setAutoConfig}
+        autoRunEnabled={false}
+        onRunAll={() => console.log('[Story] onRunAll')}
         fastCollapsed={fastCollapsed}
         deepCollapsed={deepCollapsed}
         finalizeCollapsed={finalizeCollapsed}
@@ -815,8 +810,6 @@ function PipelinePanelDemo() {
         onRebuild={(scope) => console.log('[Story] onRebuild', scope)}
         onStopRebuild={() => console.log('[Story] onStopRebuild')}
         onRunFastSync={() => console.log('[Story] onRunFastSync')}
-        onRunDeepEnrichment={() => console.log('[Story] onRunDeepEnrichment')}
-        onRunFinalize={() => console.log('[Story] onRunFinalize')}
       />
     </div>
   );

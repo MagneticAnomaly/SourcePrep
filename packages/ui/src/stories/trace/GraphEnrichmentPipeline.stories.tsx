@@ -1,7 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react';
 import { GraphEnrichmentPipeline } from '../../components/trace/GraphEnrichmentPipeline';
 import type { AugmentationStatus, DeepAnalysisRunStatus, InferredEdgesStatus, EpistemicStatus, ModuleStatus, DeepeningStatus, KnowledgeEmbeddingStatus, AtlasStatus, BarrierStatus, StageRebuildProvenance } from '../../types';
-import type { EnrichmentAutoConfig } from '../../components/trace/GraphEnrichmentPipeline';
 
 const meta: Meta<typeof GraphEnrichmentPipeline> = {
   title: 'Dashboard/Pipeline/GraphEnrichmentPipeline',
@@ -175,48 +174,28 @@ export const FullPipelineRunning: Story = {
 
 // ── Group-level controls stories ────────────────────────────
 
-const manualConfig: EnrichmentAutoConfig = { fastSync: false, deepEnrichment: 'manual', finalize: 'manual' };
-const autoConfig: EnrichmentAutoConfig = { fastSync: true, deepEnrichment: 'auto', finalize: 'manual' };
-const scheduledConfig: EnrichmentAutoConfig = { fastSync: true, deepEnrichment: 'scheduled', finalize: 'manual' };
 
 export const ManualWithRunButtons: Story = {
-  name: 'Manual — Run Buttons Visible',
+  name: 'Auto-run off — Run button visible',
   args: {
     trace: traceReady,
     augmentation: augFull,
     deepAnalysis: deepRan,
-    autoConfig: manualConfig,
-    onAutoConfigChange: (cfg) => console.log('Config changed:', cfg),
+    autoRunEnabled: false,
+    onRunAll: () => alert('Running stages 1–15…'),
     onRunFastSync: () => alert('Running Fast Sync set...'),
-    onRunDeepEnrichment: () => alert('Running Deep Enrichment set...'),
     isPro: true,
   },
 };
 
 export const AutoMode: Story = {
-  name: 'Auto — No Run Buttons',
+  name: 'Auto-run on — no Run button',
   args: {
     trace: traceReady,
     augmentation: augFull,
     deepAnalysis: deepRan,
-    autoConfig: autoConfig,
-    onAutoConfigChange: (cfg) => console.log('Config changed:', cfg),
+    autoRunEnabled: true,
     onRunFastSync: () => alert('Running Fast Sync set...'),
-    onRunDeepEnrichment: () => alert('Running Deep Enrichment set...'),
-    isPro: true,
-  },
-};
-
-export const ScheduledDeep: Story = {
-  name: 'Scheduled Deep Enrichment',
-  args: {
-    trace: traceReady,
-    augmentation: augFull,
-    deepAnalysis: deepRan,
-    autoConfig: scheduledConfig,
-    onAutoConfigChange: (cfg) => console.log('Config changed:', cfg),
-    onRunFastSync: () => alert('Running Fast Sync set...'),
-    onRunDeepEnrichment: () => alert('Running Deep Enrichment set...'),
     isPro: true,
   },
 };
@@ -227,10 +206,7 @@ export const FreeUser: Story = {
     trace: traceReady,
     augmentation: augFull,
     deepAnalysis: deepRan,
-    autoConfig: manualConfig,
-    onAutoConfigChange: (cfg) => console.log('Config changed:', cfg),
     onRunFastSync: () => alert('Running Fast Sync set...'),
-    onRunDeepEnrichment: () => alert('Running Deep Enrichment set...'),
     isPro: false,
   },
 };
@@ -241,10 +217,7 @@ export const FastSyncRunning: Story = {
     trace: { ...traceReady, building: true },
     augmentation: augFull,
     deepAnalysis: deepRan,
-    autoConfig: manualConfig,
-    onAutoConfigChange: (cfg) => console.log('Config changed:', cfg),
     onRunFastSync: () => alert('Running Fast Sync set...'),
-    onRunDeepEnrichment: () => alert('Running Deep Enrichment set...'),
     isPro: true,
   },
 };
@@ -269,10 +242,7 @@ export const FullPipeline10Stages: Story = {
     atlas: atlasComplete,
     deepening: deepComplete,
     knowledge: knowComplete,
-    autoConfig: manualConfig,
-    onAutoConfigChange: (cfg) => console.log('Config changed:', cfg),
     onRunFastSync: () => alert('Running Fast Sync...'),
-    onRunDeepEnrichment: () => alert('Running Deep Enrichment...'),
     isPro: true,
   },
 };

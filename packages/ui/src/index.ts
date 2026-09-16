@@ -209,7 +209,7 @@ export type { WatchStatusIndicatorProps, WatchControlPanelProps } from './compon
 
 // Components - Trace (Phase 04)
 export { TraceStatusCard, TraceExplorer, TraceCoveragePanel, GraphEnrichmentPipeline, GraphStructurePanel, AtlasLensPanel, StatusStrip, SubAtlasTree, RoleLens, BudgetBar, BudgetSlider, PinnedConceptsList, RecoverStagePanel, formatBackupLabel, BarrierIndicator, isBarrierStale, barrierGuidance, TraceGraph, TraceGraphMini, NodeDetailPanel, SymbolSearchInput } from './components/trace';
-export type { TraceStatusCardProps, TraceExplorerProps, TraceCoveragePanelProps, GraphEnrichmentPipelineProps, TraceStageInfo, EnrichmentStageId, EnrichmentAutoConfig, DeepEnrichmentMode, GraphStructurePanelProps, AtlasLensPanelProps, StatusStripProps, SubAtlasTreeProps, RoleLensProps, BudgetBarProps, BudgetSliderProps, PinnedConceptsListProps, RecoverStagePanelProps, BarrierIndicatorProps, TraceGraphProps, NodeDetailPanelProps, SymbolSearchInputProps } from './components/trace';
+export type { TraceStatusCardProps, TraceExplorerProps, TraceCoveragePanelProps, GraphEnrichmentPipelineProps, TraceStageInfo, EnrichmentStageId, GraphStructurePanelProps, AtlasLensPanelProps, StatusStripProps, SubAtlasTreeProps, RoleLensProps, BudgetBarProps, BudgetSliderProps, PinnedConceptsListProps, RecoverStagePanelProps, BarrierIndicatorProps, TraceGraphProps, NodeDetailPanelProps, SymbolSearchInputProps } from './components/trace';
 // TraceGraph component uses a lighter node shape (id, name, kind, inDegree, outDegree)
 // than the canonical API TraceNode (file_path, span, metadata, language). Re-export
 // the graph-render shape under TraceGraphNode/TraceGraphEdge to avoid name clashes;
