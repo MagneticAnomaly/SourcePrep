@@ -1119,28 +1119,16 @@ def configure(
                 global_fast_auto, global_deep_mode,
             )
 
+            from prep.services.auto_run import select_startup_auto_run_projects
             from prep.services.pipeline_orchestrator import pipeline_orchestrator as _po
-            from prep.services.project_helpers import (
-                get_project_activity_status,
-                get_registry,
-            )
+            from prep.services.project_helpers import get_registry
+
             all_projects = get_registry().list_projects()
-            projects = []
-            for p in all_projects:
-                pcfg = p.config if isinstance(p.config, dict) else {}
-                trace_cfg = pcfg.get("trace") if isinstance(pcfg.get("trace"), dict) else {}
-                if not trace_cfg.get("enabled"):
-                    logger.debug("Startup auto-run: skipping %s (trace not enabled)", p.name)
-                    continue
-                # Skip inactive (Pro toggle) and frozen/locked (Free tier)
-                status = get_project_activity_status(p.id)
-                if status not in ("active",):
-                    logger.info("Startup auto-run: skipping %s (status=%s, not active)", p.name, status)
-                    continue
-                projects.append(p)
+            # Serve over MCP is exposure only; auto-run is the only switch.
+            projects = select_startup_auto_run_projects(all_projects)
 
             logger.info(
-                "Startup auto-run: %d active trace-enabled project(s) out of %d total",
+                "Startup auto-run: %d auto-run trace-enabled project(s) out of %d total",
                 len(projects), len(all_projects),
             )
 
@@ -1154,10 +1142,10 @@ def configure(
                 # daemon restart whenever the global default was still auto.
                 # Default to manual (False / "manual") when the project has
                 # never explicitly set its own auto_config.
-                pcfg = proj.config if isinstance(proj.config, dict) else {}
-                proj_auto = pcfg.get("auto_config") or {}
-                fast_auto = bool(proj_auto.get("fastSync", proj_auto.get("fast_sync", False)))
-                deep_mode = proj_auto.get("deepEnrichment", proj_auto.get("deep_enrichment", "manual"))
+                # Every project in this list has auto-run on: fast sync
+                # catches up, and deep/finalize chain via the gates.
+                fast_auto = True
+                deep_mode = "auto"
 
                 # Phase 45 Fix: Check if project is actually stale or incomplete before running
                 from prep.services.build_manager import build_manager as _bm
@@ -1260,6 +1248,17 @@ def configure(
             logger.info("Startup auto-run: all projects triggered")
         except Exception:
             logger.warning("Startup auto-run failed", exc_info=True)
+
+    # One-time upgrade: legacy auto_config.fastSync → auto_rebuild.enabled.
+    try:
+        from prep.services.auto_run import migrate_auto_rebuild_from_auto_config
+        from prep.services.project_helpers import get_registry as _get_registry
+
+        _n = migrate_auto_rebuild_from_auto_config(_get_registry())
+        if _n:
+            logger.info("auto-run migration: %d project(s) switched on from legacy auto_config", _n)
+    except Exception:
+        logger.warning("auto-run migration failed (non-fatal)", exc_info=True)
 
     threading.Thread(target=_startup_auto_run, daemon=True).start()
 

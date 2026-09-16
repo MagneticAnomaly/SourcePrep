@@ -47,3 +47,51 @@ def test_is_auto_run_enabled_unknown_project_is_off(monkeypatch):
 
     monkeypatch.setattr(ph, "require_project", _missing)
     assert is_auto_run_enabled("nope") is False
+
+
+def _proj(pid: str, config: dict) -> SimpleNamespace:
+    return SimpleNamespace(id=pid, name=pid, path=f"/repos/{pid}", config=config)
+
+
+def test_startup_selection_ignores_serve_and_follows_auto_run():
+    from prep.services.auto_run import select_startup_auto_run_projects
+
+    off_but_served = _proj("served-off", {"trace": {"enabled": True}, "active": True,
+                                         "auto_rebuild": {"enabled": False}})
+    on_but_unserved = _proj("unserved-on", {"trace": {"enabled": True}, "active": False,
+                                           "auto_rebuild": {"enabled": True}})
+    no_trace = _proj("no-trace", {"trace": {"enabled": False}, "auto_rebuild": {"enabled": True}})
+
+    picked = select_startup_auto_run_projects([off_but_served, on_but_unserved, no_trace])
+    assert [p.id for p in picked] == ["unserved-on"]
+
+
+class _Registry:
+    def __init__(self, projects):
+        self.projects = {p.id: p for p in projects}
+
+    def list_projects(self):
+        return list(self.projects.values())
+
+    def mutate_config(self, project_id, mutator, *, touch=True):
+        p = self.projects[project_id]
+        p.config = mutator(p.config or {}) or {}
+        return p
+
+
+def test_migration_enables_auto_run_from_legacy_fast_sync_once():
+    from prep.services.auto_run import migrate_auto_rebuild_from_auto_config
+
+    legacy_on = _proj("legacy-on", {"auto_config": {"fastSync": True}})
+    legacy_off = _proj("legacy-off", {"auto_config": {"fastSync": False}})
+    explicit_off = _proj("explicit-off", {"auto_rebuild": {"enabled": False}, "auto_config": {"fastSync": True}})
+    untouched = _proj("untouched", {})
+    reg = _Registry([legacy_on, legacy_off, explicit_off, untouched])
+
+    assert migrate_auto_rebuild_from_auto_config(reg) == 1
+    assert legacy_on.config["auto_rebuild"]["enabled"] is True
+    assert "auto_rebuild" not in legacy_off.config
+    assert explicit_off.config["auto_rebuild"]["enabled"] is False
+    assert "auto_rebuild" not in untouched.config
+    # Second run is a no-op.
+    assert migrate_auto_rebuild_from_auto_config(reg) == 0
