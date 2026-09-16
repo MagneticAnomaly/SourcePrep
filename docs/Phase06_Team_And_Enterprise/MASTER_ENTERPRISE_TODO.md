@@ -114,6 +114,18 @@
 - [ ] **DEPLOY-4** Version pinning (IT can block auto-update until approved) — P2
 - [ ] **DEPLOY-5** AWS Bedrock provider (SigV4 auth via boto3) — P2
 
+## SPRINT 9: Agent Context Layer (Team/Enterprise)
+*Competitive gaps surfaced by the Sourcebot deep dive (`../Phase10_Business_And_Competitive_Research/DEEP_DIVE_SOURCEBOT.md`). Sourcebot gates its MCP server at $20/user/mo, so both items sit on the paid-tier side of the line.*
+
+- [ ] **FED-1** Cross-project (federated) context — P2
+  - The registry already holds many projects and MCP already routes per call via `project_id` (`prep_projects` + the Serve-over-MCP gate), but no tool answers a question that spans projects. An agent asking about an API contract in a sibling service gets nothing.
+  - **Scoped here (step 1):** fan out a query across locally registered, MCP-served projects; merge, rank and cite results per project.
+  - **Not scoped yet (step 2):** federate to a remote index node for repos never indexed on this machine — the "2,000 repos across GitHub and GitLab" case. Depends on hosted Teams infra.
+- [ ] **AUTH-5** OAuth 2.0 + Dynamic Client Registration (RFC 7591) for remote MCP — P3
+  - Zero-config remote MCP auth: Cursor / Claude Code / Windsurf self-register, trigger a browser grant, and receive short-lived access tokens plus refresh tokens. Queries run under the authenticated user's permission scope.
+  - Today the only remote story is handing every developer a static bearer token (Team Sync auth is raw S3 credentials — see `TEAMS_SYNC_REVIVE_PLAN.md` P2-6).
+  - Gated on a hosted/remote MCP endpoint existing. **Promote to P2 if the hosted Teams proxy (P2-6) is scheduled.**
+
 ## ALREADY BUILT (This Session — March 9, 2026)
 
 ### Backend
@@ -152,7 +164,7 @@
 
 ---
 
-## Quick Stats (Updated March 10, 2026)
+## Quick Stats (Updated September 16, 2026)
 
 | Category | Total | Done | Remaining |
 |----------|-------|------|-----------|
@@ -165,7 +177,8 @@
 | Auth & Identity | 4 | 0 | 4 |
 | Compliance & Documentation | 6 | 2 | 4 |
 | Deployment & Distribution | 4 | 0 | 4 |
-| **TOTAL** | **67** | **50** | **17** |
+| Agent Context Layer (NEW) | 2 | 0 | 2 |
+| **TOTAL** | **75** | **55** | **20** |
 
 ### Priority Breakdown of Remaining
 
@@ -173,5 +186,5 @@
 |----------|-------|-------------|
 | **P0** | 3 | Ship blockers (Eric: LS products, Ed25519, webhook) |
 | **P1** | 1 | SEC-TEST (verify 16 checks pass on clean install) |
-| **P2** | 7 | 3-6 month roadmap (AUTH-3, COMP-1, DEPLOY-1/2/4/5, FULL-3) |
-| **P3** | 7 | 6-12 month roadmap (AUTH-1/2/4, COMP-2/3/6, MED-2) |
+| **P2** | 8 | 3-6 month roadmap (AUTH-3, COMP-1, DEPLOY-1/2/4/5, FULL-3, FED-1) |
+| **P3** | 8 | 6-12 month roadmap (AUTH-1/2/4/5, COMP-2/3/6, MED-2) |

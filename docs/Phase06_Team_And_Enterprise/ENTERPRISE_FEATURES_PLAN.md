@@ -198,6 +198,15 @@ This says: "Devs can use Google Gemini (IT-provided key) or any local model via 
 | **ADV-6** | Token budget alerts | ⚠️ Partial | budget_enforcement.py exists. No UI alerts yet. |
 | **ADV-7** | Multi-tenant isolation | ❌ Not built | Different teams on same machine share nothing. Currently single-tenant. |
 
+### 3E. Agent Context Layer (Team/Enterprise)
+
+Both items come from the Sourcebot deep dive (`../Phase10_Business_And_Competitive_Research/DEEP_DIVE_SOURCEBOT.md`). Sourcebot paywalls its MCP server at $20/user/mo, which is external validation that agent-facing context belongs on the paid-tier side of the line.
+
+| ID | Feature | Status | Notes |
+|----|---------|--------|-------|
+| **FED-1** | Cross-project (federated) context | ❌ Not built | Prep's context boundary is one workspace. The registry already holds many projects and MCP routes per call via `project_id`, but no tool spans projects — an agent asking about an API contract in a sibling service gets nothing. **Step 1:** fan out across locally registered, MCP-served projects; merge, rank, cite per project. **Step 2 (unscoped):** remote index node for repos never indexed on this machine. |
+| **AUTH-5** | OAuth 2.0 + Dynamic Client Registration (RFC 7591) for remote MCP | ❌ Not built | Zero-config remote MCP auth — Cursor/Claude Code/Windsurf self-register, browser grant, short-lived tokens + refresh, queries scoped to the authenticated user. Today the only remote story is a static bearer token per developer (Team Sync auth is raw S3 creds, `TEAMS_SYNC_REVIVE_PLAN.md` P2-6). Gated on a hosted/remote MCP endpoint existing. |
+
 ---
 
 ## SECTION 4: Priority Matrix
@@ -225,13 +234,15 @@ This says: "Devs can use Google Gemini (IT-provided key) or any local model via 
 16. **DEPLOY-2**: Pre-configured installer
 17. **ADV-4**: Failover chains
 18. **ADV-3**: API key rotation
+19. **FED-1**: Cross-project (federated) context — clearest Teams-tier differentiator vs Sourcebot
+20. **AUTH-5**: OAuth 2.0 + DCR for remote MCP — move up alongside the hosted Teams proxy
 
 ### Tier 4 — Enterprise Excellence (12+ Month)
-19. **GW-5**: Approval workflow
-20. **AUTH-4**: Multi-org support
-21. **ADV-7**: Multi-tenant isolation
-22. **COMP-2**: GDPR data export
-23. **COMP-6**: Pen test readiness
+21. **GW-5**: Approval workflow
+22. **AUTH-4**: Multi-org support
+23. **ADV-7**: Multi-tenant isolation
+24. **COMP-2**: GDPR data export
+25. **COMP-6**: Pen test readiness
 
 ---
 
@@ -282,5 +293,7 @@ Phase 3 (Enterprise):
   ├── SEAT-3-6: Full seat lifecycle
   ├── AUTH-3: Expanded RBAC
   ├── GW-7: Policy audit trail
-  └── COMP-1: SOC 2 docs
+  ├── COMP-1: SOC 2 docs
+  ├── FED-1: Cross-project (federated) context — step 1, locally registered projects
+  └── AUTH-5: OAuth 2.0 + DCR for remote MCP (with the hosted Teams proxy)
 ```

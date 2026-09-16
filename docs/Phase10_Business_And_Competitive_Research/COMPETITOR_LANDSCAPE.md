@@ -26,6 +26,7 @@ Use this document to inform:
 
 ### Code search / code intelligence platforms
 - Sourcegraph
+- Sourcebot (YC-backed self-hosted code search + agent context layer)
 
 ### Local-first knowledge / memory companions (adjacent)
 - Pieces for Developers
@@ -53,6 +54,7 @@ Pricing changes frequently; treat this as a **snapshot**.
 | Docker Desktop | Pro $9 | Team $15 | Business $24 | https://www.docker.com/pricing/ |
 | Obsidian | App is free; Sync $5/user/mo (monthly) | N/A | N/A | https://obsidian.md/pricing |
 | Sourcegraph (Code Search) | N/A | N/A | $49/user/monthy (as shown) | https://sourcegraph.com/pricing |
+| Sourcebot | Basic: Free | Pro: $20/user/mo | Enterprise: Custom | https://sourcebot.dev/pricing (MCP server & code nav paywalled at $20/mo) |
 | Continue | Plans listed without public prices | N/A | “Company” tier | https://www.continue.dev/pricing |
 
 ## Competitor notes (what to copy vs what to avoid)
@@ -173,6 +175,20 @@ Why it matters here:
 
 Source:
 - https://www.gitkraken.com/git-client/on-premise-pricing
+
+### Sourcebot (`sourcebot-dev/sourcebot`)
+What they sell:
+- Self-hosted multi-repo code search (Zoekt + Universal Ctags) + AI code context layer for agents (MCP) + web UI chatbot ("Ask Sourcebot").
+
+Pricing/packaging signals:
+- **Free tier (Basic):** Limited strictly to raw Zoekt search, code viewer, git blame.
+- **Pro tier ($20/user/mo):** Specifically gates **Agent code context layer (MCP server)**, **Code navigation (Ctags definitions/references)**, **Ask Sourcebot**, and SSO/permission syncing.
+- **Enterprise tier (Custom):** Offline license key (`SOURCEBOT_EE_LICENSE_KEY`), custom MSA, dedicated support SLAs.
+- *Key Takeaway:* Sourcebot explicitly treats the **MCP server / Agent context layer** as an enterprise paid feature ($20/seat), validating market willingness to pay for agent-facing context infrastructure.
+- *See dedicated deep dive:* `DEEP_DIVE_SOURCEBOT.md`.
+
+Source:
+- https://sourcebot.dev/pricing + https://github.com/sourcebot-dev/sourcebot
 
 ## Key patterns that impact Prep
 - Most AI dev tools are priced per-user, per-month with a clear enterprise ladder.
