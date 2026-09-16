@@ -184,14 +184,11 @@ class PostFlightActions:
     @staticmethod
     def trigger_code_index_build(project_id: str, pfl: Any = None) -> None:
         """Trigger a CodeIndex build after deep enrichment completes."""
-        try:
-            from prep.services.project_helpers import get_project_activity_status
+        from prep.services.auto_run import is_project_locked
 
-            if get_project_activity_status(project_id) != "active":
-                logger.info("Skipping CodeIndex build for %s — project not active", project_id)
-                return
-        except Exception:
-            pass
+        if is_project_locked(project_id):
+            logger.info("Skipping CodeIndex build for %s — project is locked (archived)", project_id)
+            return
 
         try:
             from prep.services.build_manager import build_manager

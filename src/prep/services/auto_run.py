@@ -80,3 +80,19 @@ def migrate_auto_rebuild_from_auto_config(registry: Any) -> int:
         migrated += 1
         logger.info("auto-run migration: %s enabled from legacy auto_config.fastSync", proj.id)
     return migrated
+
+
+def is_project_locked(project_id: str) -> bool:
+    """Archived (locked) projects have their builds disabled. Serve over MCP never does."""
+    try:
+        from prep.services.project_helpers import get_project_activity_status
+
+        return get_project_activity_status(project_id) == "locked"
+    except Exception:
+        return False
+
+
+def automation_allowed(project_id: str) -> bool:
+    """Whether background automation (startup sweeps, schedules, auto-recovery)
+    may touch the project: auto-run on and not archived."""
+    return is_auto_run_enabled(project_id) and not is_project_locked(project_id)

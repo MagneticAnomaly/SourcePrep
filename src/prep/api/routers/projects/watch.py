@@ -98,10 +98,9 @@ def start_project_watch(
         existing.stop()
     
     def trigger_build(paths: List[str]) -> bool:
-        from prep.services.project_helpers import get_project_activity_status
-        status = get_project_activity_status(proj.id)
-        if status in ("locked", "inactive"):
-            logger.debug("Auto-rebuild skipped for %s — project is %s", proj.id, status)
+        from prep.services.auto_run import is_project_locked
+        if is_project_locked(proj.id):
+            logger.debug("Auto-rebuild skipped for %s — project is locked (archived)", proj.id)
             return False
 
         include_globs, exclude_globs = _get_project_globs(proj, use_defaults=False)

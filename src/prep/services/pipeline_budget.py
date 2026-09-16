@@ -238,13 +238,9 @@ class ScheduleEvaluator:
         for project in projects:
             pid = project.id
 
-            # Skip inactive / frozen / locked projects
-            try:
-                from prep.services.project_helpers import get_project_activity_status
-                status = get_project_activity_status(pid)
-                if status != "active":
-                    continue
-            except Exception:
+            # Scheduled runs are automation: auto-run on and not archived.
+            from prep.services.auto_run import automation_allowed
+            if not automation_allowed(pid):
                 continue
 
             should_run = False

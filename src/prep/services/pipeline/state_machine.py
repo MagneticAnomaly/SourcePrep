@@ -232,18 +232,19 @@ class TransitionGuard:
 
 
 class ActiveProjectGuard(TransitionGuard):
-    """Blocks START if the project is not active."""
+    """Blocks START only if the project is archived (locked).
+
+    Serve over MCP is exposure only (spec 2026-09-15); an unserved
+    project may still start a pipeline.
+    """
 
     def check(self, sm, event, **kwargs):
         if event != Event.START:
             return None
-        try:
-            from prep.services.project_helpers import get_project_activity_status
-            status = get_project_activity_status(sm.project_id)
-            if status != "active":
-                return f"Project is {status} — cannot start pipeline"
-        except Exception:
-            pass  # Don't block if helper fails
+        from prep.services.auto_run import is_project_locked
+
+        if is_project_locked(sm.project_id):
+            return "Project is locked (archived) — cannot start pipeline"
         return None
 
 

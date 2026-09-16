@@ -1080,14 +1080,10 @@ class RecoveryManager:
         for project in projects:
             pid = project.id
 
-            # Skip inactive/frozen/locked projects
-            try:
-                from prep.services.project_helpers import get_project_activity_status
-                activity = get_project_activity_status(pid)
-                if activity != "active":
-                    continue
-            except Exception:
-                pass  # Can't determine status — proceed
+            # Self-heal is automation: auto-run on and not archived.
+            from prep.services.auto_run import automation_allowed
+            if not automation_allowed(pid):
+                continue
 
             pfl = get_file_logger_fn(pid) if get_file_logger_fn else None
 
@@ -1337,17 +1333,13 @@ class RecoveryManager:
         for project in projects:
             pid = project.id
 
-            # F-65/F-69: Skip inactive/frozen/locked projects.
-            # Without this, deactivated projects get PAUSED state machines
-            # hydrated on every restart, and the auto-recovery path may
-            # start them — blocking the scheduler for active projects.
-            try:
-                from prep.services.project_helpers import get_project_activity_status
-                activity = get_project_activity_status(pid)
-                if activity != "active":
-                    continue
-            except Exception:
-                pass
+            # F-65/F-69, restated for auto-run (spec 2026-09-15): only
+            # auto-run projects get PAUSED state machines hydrated on
+            # restart, so the auto-recovery path cannot start projects the
+            # user runs by hand.
+            from prep.services.auto_run import automation_allowed
+            if not automation_allowed(pid):
+                continue
 
             # Skip if any group is already active
             if is_run_active_fn(pid):
@@ -1535,21 +1527,13 @@ class RecoveryManager:
                 continue
 
             # Phase 72B: Skip inactive/frozen/locked projects.
-            # Auto-recovery should only trigger for active projects.
-            # Without this filter, ALL projects get recovery-triggered on
-            # every daemon restart, overwhelming the scheduler and starving
-            # newly-enabled projects that actually need processing.
-            try:
-                from prep.services.project_helpers import get_project_activity_status
-                activity = get_project_activity_status(pid)
-                if activity != "active":
-                    logger.debug(
-                        "skipping auto-recovery for %s (status=%s)",
-                        pid, activity,
-                    )
-                    continue
-            except Exception:
-                pass  # Can't determine status — proceed with recovery
+            # Auto-recovery is automation: only auto-run, non-archived
+            # projects. Without this filter every project would get
+            # recovery-triggered on each restart and starve the scheduler.
+            from prep.services.auto_run import automation_allowed
+            if not automation_allowed(pid):
+                logger.debug("skipping auto-recovery for %s (auto-run off or locked)", pid)
+                continue
 
             pfl = get_file_logger_fn(pid)
 

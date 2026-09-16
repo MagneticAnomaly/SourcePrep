@@ -158,3 +158,59 @@ def test_included_paths_no_diff_is_silent():
 
     ensure.assert_not_called()
     fake_orch.on_files_added.assert_not_called()
+
+
+# ── Only archived (locked) projects block pipelines; sweeps follow auto-run ──
+
+
+def _activity(monkeypatch, status: str) -> None:
+    from prep.services import project_helpers as ph
+    monkeypatch.setattr(ph, "get_project_activity_status", lambda pid: status)
+
+
+def test_orchestrator_gate_blocks_only_locked(monkeypatch):
+    from prep.services.pipeline_orchestrator import pipeline_orchestrator
+
+    _activity(monkeypatch, "inactive")
+    assert pipeline_orchestrator._check_project_active("p1") is True
+    _activity(monkeypatch, "locked")
+    assert pipeline_orchestrator._check_project_active("p1") is False
+
+
+def test_start_guard_blocks_only_locked(monkeypatch):
+    from prep.services.pipeline.state_machine import ActiveProjectGuard, Event
+
+    sm = SimpleNamespace(project_id="p1")
+    _activity(monkeypatch, "inactive")
+    assert ActiveProjectGuard().check(sm, Event.START) is None
+    _activity(monkeypatch, "locked")
+    assert "locked" in (ActiveProjectGuard().check(sm, Event.START) or "")
+
+
+def test_automation_allowed_requires_auto_run_and_not_locked(dummy_project, monkeypatch):
+    from prep.services.auto_run import automation_allowed
+
+    _set_config(dummy_project, {"auto_rebuild": {"enabled": True}})
+    _activity(monkeypatch, "inactive")
+    assert automation_allowed("proj-test") is True
+    _activity(monkeypatch, "locked")
+    assert automation_allowed("proj-test") is False
+    _activity(monkeypatch, "active")
+    _set_config(dummy_project, {"auto_rebuild": {"enabled": False}})
+    assert automation_allowed("proj-test") is False
+
+
+def test_after_deep_code_index_build_runs_for_unserved_project(monkeypatch):
+    from prep.services import project_helpers as ph
+    from prep.services.pipeline.post_flight import PostFlightActions
+
+    fake_bm = MagicMock(); fake_bm.start_project_build.return_value = True
+    monkeypatch.setattr("prep.services.build_manager.build_manager", fake_bm)
+    monkeypatch.setattr(ph, "require_project", lambda pid: SimpleNamespace(config={}))
+    monkeypatch.setattr(ph, "compute_index_membership", lambda pid: set())
+    _activity(monkeypatch, "inactive")
+    PostFlightActions.trigger_code_index_build("p1")
+    assert fake_bm.start_project_build.call_count == 1
+    _activity(monkeypatch, "locked")
+    PostFlightActions.trigger_code_index_build("p1")
+    assert fake_bm.start_project_build.call_count == 1

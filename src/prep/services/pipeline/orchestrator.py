@@ -590,24 +590,19 @@ class PipelineOrchestrator:
         return (run.finished_at - run.started_at) < 0.01
 
     def _check_project_active(self, project_id: str) -> bool:
-        """F-69: Check if project is active before starting any pipeline.
+        """Block pipelines only for archived (locked) projects.
 
-        Returns False (and logs) if inactive. This is defense-in-depth
-        on top of the ActiveProjectGuard — the guard only fires on the
-        START transition, but some callers (auto-run, watcher, Phase 61B
-        direct-call) bypass _start_group's guard timing.
+        Serve over MCP is exposure only (spec 2026-09-15): an unserved
+        project still builds. Defense-in-depth on top of the
+        ActiveProjectGuard — the guard only fires on the START transition,
+        but some callers (auto-run, watcher, Phase 61B direct-call) bypass
+        _start_group's guard timing.
         """
-        try:
-            from prep.services.project_helpers import get_project_activity_status
-            status = get_project_activity_status(project_id)
-            if status != "active":
-                logger.info(
-                    "Pipeline blocked for %s: project is %s",
-                    project_id[:8], status,
-                )
-                return False
-        except Exception:
-            pass
+        from prep.services.auto_run import is_project_locked
+
+        if is_project_locked(project_id):
+            logger.info("Pipeline blocked for %s: project is locked (archived)", project_id[:8])
+            return False
         return True
 
     def run_fast_sync(self, project_id: str, force_from_start: bool = False) -> bool:
