@@ -556,6 +556,30 @@ def get_included_paths(project_id: str) -> Dict[str, Any]:
     return ok({"included_paths": paths})
 
 
+def _notify_scope_orchestrator(project_id: str, before: set, after: set) -> None:
+    """Any change to the RAG scope schedules its own debounced scoped build,
+    whichever client made it (dashboard PUT, VS Code extension, MCP).
+
+    The dashboard also calls /scope/add and /scope/remove for the same
+    toggle; the orchestrator coalesces the duplicate notification.
+    """
+    added = sorted(after - before)
+    removed = sorted(before - after)
+    if not added and not removed:
+        return
+    try:
+        from prep.api.routers.scope import _ensure_build_fn_registered
+        from prep.services.scope_orchestrator import scope_orchestrator
+
+        _ensure_build_fn_registered(project_id)
+        if added:
+            scope_orchestrator.on_files_added(project_id, added)
+        if removed:
+            scope_orchestrator.on_files_removed(project_id, removed)
+    except Exception:
+        logger.debug("scope orchestrator notification failed (non-fatal)", exc_info=True)
+
+
 def _persist_included_paths(proj, paths: List[str]):
     """Persist included_paths to project config in SQLite.
 
@@ -579,11 +603,13 @@ def _persist_included_paths(proj, paths: List[str]):
     # Deduplicate and sort for deterministic storage
     normalized = sorted(set(str(p) for p in validated if p))
 
+    before = set((proj.config or {}).get("included_paths") or [])
     reg = _srv()._get_registry()
     updated = reg.mutate_config(
         proj.id,
         lambda cfg: {**cfg, "included_paths": normalized},
     )
+    _notify_scope_orchestrator(proj.id, before, set(normalized))
 
     # P48-F34: Hot scope reload if pipeline is running
     try:

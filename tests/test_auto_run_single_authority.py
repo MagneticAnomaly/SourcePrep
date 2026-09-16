@@ -133,3 +133,28 @@ def test_turning_serve_on_starts_nothing():
 
     start_watch.assert_not_called()
     fake_po.run_fast_sync.assert_not_called()
+
+
+def test_included_paths_diff_notifies_scope_orchestrator():
+    from prep.api.routers.projects import crud
+
+    fake_orch = MagicMock()
+    with patch("prep.api.routers.scope._ensure_build_fn_registered") as ensure, \
+         patch("prep.services.scope_orchestrator.scope_orchestrator", fake_orch):
+        crud._notify_scope_orchestrator("p1", {"a.py", "b.py"}, {"b.py", "c.py"})
+
+    ensure.assert_called_once_with("p1")
+    fake_orch.on_files_added.assert_called_once_with("p1", ["c.py"])
+    fake_orch.on_files_removed.assert_called_once_with("p1", ["a.py"])
+
+
+def test_included_paths_no_diff_is_silent():
+    from prep.api.routers.projects import crud
+
+    fake_orch = MagicMock()
+    with patch("prep.api.routers.scope._ensure_build_fn_registered") as ensure, \
+         patch("prep.services.scope_orchestrator.scope_orchestrator", fake_orch):
+        crud._notify_scope_orchestrator("p1", {"a.py"}, {"a.py"})
+
+    ensure.assert_not_called()
+    fake_orch.on_files_added.assert_not_called()

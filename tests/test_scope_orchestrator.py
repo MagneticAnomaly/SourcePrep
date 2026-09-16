@@ -276,3 +276,36 @@ def test_auto_rebuild_toggle():
     assert orch.auto_rebuild is True
     orch.auto_rebuild = False
     assert orch.auto_rebuild is False
+
+
+# ── Auto-run single authority (spec 2026-09-15) ──────────────────
+
+
+def test_default_debounce_is_two_seconds():
+    assert ScopeOrchestrator().debounce_ms == 2000
+
+
+def test_rebuild_runs_even_when_project_is_not_served(monkeypatch):
+    """Serve over MCP is exposure only: an off project still re-embeds its scope."""
+    from prep.services import project_helpers as ph
+
+    monkeypatch.setattr(ph, "get_project_activity_status", lambda pid: "inactive")
+    orch = ScopeOrchestrator(debounce_ms=200, auto_rebuild=True)
+    results = []
+    orch.register_build_fn("proj-1", _make_build_fn(results))
+    orch.on_files_added("proj-1", ["/src/a.py"])
+    time.sleep(0.8)
+    assert len(results) == 1
+    assert orch.status("proj-1")["state"] == ScopeState.IDLE
+
+
+def test_two_changes_inside_the_window_build_once():
+    orch = ScopeOrchestrator(debounce_ms=300, auto_rebuild=True)
+    results = []
+    orch.register_build_fn("proj-1", _make_build_fn(results))
+    orch.on_files_added("proj-1", ["/src/a.py"])
+    time.sleep(0.1)
+    orch.on_files_added("proj-1", ["/src/b.py"])
+    time.sleep(0.9)
+    assert len(results) == 1
+    assert results[0]["added"] == {"/src/a.py", "/src/b.py"}

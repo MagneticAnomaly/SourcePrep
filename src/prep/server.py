@@ -1252,9 +1252,9 @@ def configure(
     # One-time upgrade: legacy auto_config.fastSync → auto_rebuild.enabled.
     try:
         from prep.services.auto_run import migrate_auto_rebuild_from_auto_config
-        from prep.services.project_helpers import get_registry as _get_registry
+        from prep.services.project_helpers import get_registry as _registry_for_migration
 
-        _n = migrate_auto_rebuild_from_auto_config(_get_registry())
+        _n = migrate_auto_rebuild_from_auto_config(_registry_for_migration())
         if _n:
             logger.info("auto-run migration: %d project(s) switched on from legacy auto_config", _n)
     except Exception:
