@@ -166,6 +166,24 @@ it keeps running; turn Auto-run off, touch a file, confirm nothing starts;
 press Run and confirm 1–15 chain; change the scope and confirm a scoped build
 starts and `prep_search` reflects the new selection.
 
+## Amendment during implementation (2026-09-16)
+
+The first live check on an unserved project showed the pipeline still
+refusing to start: `_check_project_active` in the orchestrator, the
+`ActiveProjectGuard` START guard, the after-deep CodeIndex trigger, the
+watcher's `trigger_build`, the scheduled-deep evaluator and the three
+recovery sweeps (startup self-heal, paused-run hydration, auto-recovery)
+all gated on `activity_status == "active"`. They now gate as the model
+says: only an archived (locked) project has its builds disabled, and the
+background sweeps additionally require auto-run (`automation_allowed`).
+Serve over MCP reaches none of them.
+
+Also decided at rollout: Auto-run was on by creation default on 12
+projects that had never been served, and the old sweep never acted on
+that flag for them. Before the first restart on the new code those 12
+were switched off through the API so nothing auto-runs that did not
+before; the sidebar toggle now re-enables any of them for real.
+
 ## Follow-ups (not in this change)
 
 - Remove the residual Free-tier code (`Tier.FREE`, `get_free_tier_slots`,
