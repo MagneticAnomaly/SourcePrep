@@ -339,9 +339,7 @@ export interface FolderTreePanelProps {
 export function FolderTreePanel({
   data,
   includedPaths,
-  // scopeStatus is accepted for backward compat (dashboard still passes it)
-  // but no longer rendered — the legacy header that used it was deleted
-  // 2026-05-15. Safe to drop from callers in a follow-up.
+  scopeStatus,
   onToggleInclude,
   pathWeights,
   onWeightChange,
@@ -376,6 +374,17 @@ export function FolderTreePanel({
 
   return (
     <Container className={cn(!bare && 'border border-border bg-surface shadow-sm', 'h-full min-h-0 flex flex-col', className)}>
+      {/* A scope change re-embeds the selection on its own (spec 2026-09-15); this is its status. */}
+      {scopeStatus && (scopeStatus.state === 'debouncing' || scopeStatus.state === 'building' || scopeStatus.state === 'failed') && (
+        <div
+          data-testid="scope-embed-status"
+          className={cn('mb-2 shrink-0 text-[11px]', scopeStatus.state === 'failed' ? 'text-error' : 'text-text-subtle')}
+        >
+          {scopeStatus.state === 'failed'
+            ? `Embedding failed: ${scopeStatus.error ?? 'unknown error'}`
+            : 'Re-embedding selected files…'}
+        </div>
+      )}
       {/* ── Phase 120: scope-aware header — renders in both bare and non-bare modes ── */}
       {scopesEnabled && (
         <div className="mb-3 shrink-0">
