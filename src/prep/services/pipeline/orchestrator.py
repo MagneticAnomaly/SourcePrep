@@ -2062,52 +2062,22 @@ class PipelineOrchestrator:
             return True
     @staticmethod
     def _is_fast_sync_auto(project_id: str) -> bool:
-        """Check if fast sync should auto-trigger on file changes.
+        """Whether file changes auto-trigger fast sync.
 
-        Per-project ``auto_config.fastSync`` is the only authority;
-        default is manual. The legacy global gate
-        (``pipeline_config.fast_sync.auto``) is no longer consulted —
-        same regression class as deep_enrichment / finalize: a stale
-        global ``true`` would silently override a per-project Manual
-        choice. Read by ``AutoRebuildWatcher._on_coverage_check`` and
-        the watcher's debounce-fire trigger callback.
+        Auto-run (config.auto_rebuild.enabled) is the single authority;
+        see prep.services.auto_run. Read by the watcher's debounce-fire
+        trigger and coverage-check backstop.
         """
-        try:
-            from prep.services.project_helpers import require_project
-            proj = require_project(project_id)
-            pcfg = proj.config if isinstance(proj.config, dict) else {}
-            auto_cfg = pcfg.get("auto_config") or {}
-            if not isinstance(auto_cfg, dict):
-                return False
-            fast = auto_cfg.get("fastSync", auto_cfg.get("fast_sync", False))
-            return bool(fast)
-        except Exception:
-            return False
+        from prep.services.auto_run import is_auto_run_enabled
+
+        return is_auto_run_enabled(project_id)
 
     @staticmethod
     def _is_deep_enrichment_auto(project_id: str) -> bool:
-        """Check if deep enrichment should auto-chain after fast sync.
+        """Whether deep enrichment auto-chains after fast sync (auto-run)."""
+        from prep.services.auto_run import is_auto_run_enabled
 
-        Per-project ``auto_config`` is the only authority; default is
-        manual. The legacy global fallback was the regression that
-        caused projects with their UI on Manual to auto-chain whenever
-        a stale global ``pipeline_config.deep_enrichment.mode`` was
-        still set to ``auto``.
-
-        Note: 'scheduled' is NOT auto-chain — scheduled runs fire on
-        their own cadence, not immediately after fast sync.
-        """
-        try:
-            from prep.services.project_helpers import require_project
-            proj = require_project(project_id)
-            pcfg = proj.config if isinstance(proj.config, dict) else {}
-            auto_cfg = pcfg.get("auto_config") or {}
-            if not isinstance(auto_cfg, dict):
-                return False
-            deep = auto_cfg.get("deepEnrichment", auto_cfg.get("deep_enrichment", "manual"))
-            return deep == "auto"
-        except Exception:
-            return False
+        return is_auto_run_enabled(project_id)
 
     @staticmethod
     def _finalize_has_incremental_work(project_id: str) -> bool:
@@ -2138,24 +2108,10 @@ class PipelineOrchestrator:
 
     @staticmethod
     def _is_finalize_auto(project_id: str) -> bool:
-        """Check if finalize should auto-chain after deep enrichment.
+        """Whether finalize auto-chains after deep enrichment (auto-run)."""
+        from prep.services.auto_run import is_auto_run_enabled
 
-        Per-project ``auto_config`` is the only authority; default is
-        manual. Same regression as ``_is_deep_enrichment_auto`` —
-        falling back to the global flag let stale Auto defaults
-        override the user's per-project Manual choice.
-        """
-        try:
-            from prep.services.project_helpers import require_project
-            proj = require_project(project_id)
-            pcfg = proj.config if isinstance(proj.config, dict) else {}
-            auto_cfg = pcfg.get("auto_config") or {}
-            if not isinstance(auto_cfg, dict):
-                return False
-            fin = auto_cfg.get("finalize", "manual")
-            return fin == "auto"
-        except Exception:
-            return False
+        return is_auto_run_enabled(project_id)
 
     def _start_group(
         self, project_id: str, group: str, stages: list[StageId],

@@ -541,149 +541,49 @@ class TestAutoChainDeepEnrichment:
             assert deep is None
 
 
-class TestAutoModeIndependence:
-    """The three group toggles (fastSync / deepEnrichment / finalize) must
-    be independent. Auto-chaining each group must check only its own mode,
-    not infer auto from a neighbour's mode. Regression guard for the bug
-    where fastSync=auto forced deepEnrichment to auto-chain even when the
-    user had explicitly set deepEnrichment=manual."""
+class TestAutoRunSingleAuthority:
+    """Auto-run (config.auto_rebuild.enabled) is the single automation
+    authority: the three chain gates follow it and ignore the legacy
+    per-group ``auto_config`` modes.
 
-    def test_deep_auto_false_when_only_fast_is_auto(self):
-        """fastSync=auto, deepEnrichment=manual → deep should NOT auto-chain."""
+    Spec: docs/superpowers/specs/2026-09-15-auto-run-single-authority-design.md
+    Replaces TestAutoModeIndependence, which pinned the per-group modes."""
+
+    @staticmethod
+    def _gates(config):
         from prep.services.pipeline.orchestrator import PipelineOrchestrator
         fake_proj = MagicMock()
-        fake_proj.config = {
-            "auto_config": {"fastSync": True, "deepEnrichment": "manual", "finalize": "manual"},
+        fake_proj.config = config
+        with patch(
+            "prep.services.project_helpers.require_project",
+            return_value=fake_proj,
+        ):
+            return (
+                PipelineOrchestrator._is_fast_sync_auto("proj-1"),
+                PipelineOrchestrator._is_deep_enrichment_auto("proj-1"),
+                PipelineOrchestrator._is_finalize_auto("proj-1"),
+            )
+
+    def test_all_gates_on_when_auto_run_on(self):
+        assert self._gates({"auto_rebuild": {"enabled": True}}) == (True, True, True)
+
+    def test_all_gates_off_when_auto_run_off(self):
+        assert self._gates({"auto_rebuild": {"enabled": False}}) == (False, False, False)
+
+    def test_legacy_auto_config_is_ignored(self):
+        legacy_all_auto = {
+            "auto_config": {"fastSync": True, "deepEnrichment": "auto", "finalize": "auto"},
         }
-        with patch(
-            "prep.services.project_helpers.require_project",
-            return_value=fake_proj,
-        ):
-            assert PipelineOrchestrator._is_deep_enrichment_auto("proj-1") is False
-
-    def test_deep_auto_true_when_deep_explicitly_auto(self):
-        from prep.services.pipeline.orchestrator import PipelineOrchestrator
-        fake_proj = MagicMock()
-        fake_proj.config = {
-            "auto_config": {"fastSync": False, "deepEnrichment": "auto", "finalize": "manual"},
+        assert self._gates(legacy_all_auto) == (False, False, False)
+        legacy_all_manual = {
+            "auto_rebuild": {"enabled": True},
+            "auto_config": {"fastSync": False, "deepEnrichment": "manual", "finalize": "manual"},
         }
-        with patch(
-            "prep.services.project_helpers.require_project",
-            return_value=fake_proj,
-        ):
-            assert PipelineOrchestrator._is_deep_enrichment_auto("proj-1") is True
+        assert self._gates(legacy_all_manual) == (True, True, True)
 
-    def test_deep_auto_false_for_scheduled_mode(self):
-        """'scheduled' is not auto-chain — scheduled runs fire on their own cadence."""
-        from prep.services.pipeline.orchestrator import PipelineOrchestrator
-        fake_proj = MagicMock()
-        fake_proj.config = {
-            "auto_config": {"deepEnrichment": "scheduled"},
-        }
-        with patch(
-            "prep.services.project_helpers.require_project",
-            return_value=fake_proj,
-        ):
-            assert PipelineOrchestrator._is_deep_enrichment_auto("proj-1") is False
-
-    def test_finalize_auto_false_when_only_deep_is_auto(self):
-        """deepEnrichment=auto, finalize=manual → finalize should NOT auto-chain."""
-        from prep.services.pipeline.orchestrator import PipelineOrchestrator
-        fake_proj = MagicMock()
-        fake_proj.config = {
-            "auto_config": {"deepEnrichment": "auto", "finalize": "manual"},
-        }
-        with patch(
-            "prep.services.project_helpers.require_project",
-            return_value=fake_proj,
-        ):
-            assert PipelineOrchestrator._is_finalize_auto("proj-1") is False
-
-    def test_finalize_auto_true_when_finalize_explicitly_auto(self):
-        from prep.services.pipeline.orchestrator import PipelineOrchestrator
-        fake_proj = MagicMock()
-        fake_proj.config = {
-            "auto_config": {"deepEnrichment": "manual", "finalize": "auto"},
-        }
-        with patch(
-            "prep.services.project_helpers.require_project",
-            return_value=fake_proj,
-        ):
-            assert PipelineOrchestrator._is_finalize_auto("proj-1") is True
-
-    def test_fast_sync_auto_true_when_per_project_set(self):
-        """fastSync=true in per-project auto_config → watcher gate passes."""
-        from prep.services.pipeline.orchestrator import PipelineOrchestrator
-        fake_proj = MagicMock()
-        fake_proj.config = {
-            "auto_config": {"fastSync": True, "deepEnrichment": "manual"},
-        }
-        with patch(
-            "prep.services.project_helpers.require_project",
-            return_value=fake_proj,
-        ):
-            assert PipelineOrchestrator._is_fast_sync_auto("proj-1") is True
-
-    def test_fast_sync_auto_false_when_per_project_manual(self):
-        from prep.services.pipeline.orchestrator import PipelineOrchestrator
-        fake_proj = MagicMock()
-        fake_proj.config = {
-            "auto_config": {"fastSync": False},
-        }
-        with patch(
-            "prep.services.project_helpers.require_project",
-            return_value=fake_proj,
-        ):
-            assert PipelineOrchestrator._is_fast_sync_auto("proj-1") is False
-
-    def test_fast_sync_auto_false_when_no_per_project_auto_config(self):
-        """Regression guard for the bug we shipped this fix for: a project
-        that has never had its toggle clicked (auto_config=None) must NOT
-        be treated as Auto, even though the UI used to paint it that way."""
-        from prep.services.pipeline.orchestrator import PipelineOrchestrator
-        fake_proj = MagicMock()
-        fake_proj.config = {}  # no auto_config at all
-        with patch(
-            "prep.services.project_helpers.require_project",
-            return_value=fake_proj,
-        ):
-            assert PipelineOrchestrator._is_fast_sync_auto("proj-1") is False
-
-    def test_fast_sync_auto_does_not_fall_back_to_global(self):
-        """Same regression class as deep_enrichment / finalize: a stale
-        global ``pipeline_config.fast_sync.auto = true`` must NOT override
-        a per-project Manual choice (or absence of auto_config)."""
-        from prep.services.pipeline.orchestrator import PipelineOrchestrator
-        fake_proj = MagicMock()
-        fake_proj.config = {"auto_config": {"fastSync": False}}
-        # Even with the global set to true, per-project Manual wins.
-        mock_settings = MagicMock()
-        mock_settings.get.return_value = {"fast_sync": {"auto": True}}
-        with patch(
-            "prep.services.project_helpers.require_project",
-            return_value=fake_proj,
-        ), patch(
-            "prep.services.pipeline.orchestrator.settings",
-            mock_settings,
-            create=True,
-        ):
-            assert PipelineOrchestrator._is_fast_sync_auto("proj-1") is False
-
-    def test_fast_sync_auto_accepts_snake_case_key(self):
-        """The toggle handler writes ``fastSync`` (camelCase) but legacy
-        configs may have ``fast_sync``. Both should be honored."""
-        from prep.services.pipeline.orchestrator import PipelineOrchestrator
-        fake_proj = MagicMock()
-        fake_proj.config = {"auto_config": {"fast_sync": True}}
-        with patch(
-            "prep.services.project_helpers.require_project",
-            return_value=fake_proj,
-        ):
-            assert PipelineOrchestrator._is_fast_sync_auto("proj-1") is True
-
-
-# ── Failure handling ─────────────────────────────────────────────
-
+    def test_missing_config_means_off(self):
+        assert self._gates({}) == (False, False, False)
+        assert self._gates(None) == (False, False, False)
 
 class TestFailureHandling:
     """Test pipeline behavior when a stage fails."""
