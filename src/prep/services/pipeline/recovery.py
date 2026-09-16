@@ -1080,9 +1080,11 @@ class RecoveryManager:
         for project in projects:
             pid = project.id
 
-            # Self-heal is automation: auto-run on and not archived.
-            from prep.services.auto_run import automation_allowed
-            if not automation_allowed(pid):
+            # Startup self-heal is state repair, not automation: only an
+            # archived (locked) project is skipped. Serve over MCP is
+            # exposure only (spec 2026-09-15).
+            from prep.services.auto_run import is_project_locked
+            if is_project_locked(pid):
                 continue
 
             pfl = get_file_logger_fn(pid) if get_file_logger_fn else None
@@ -1333,12 +1335,13 @@ class RecoveryManager:
         for project in projects:
             pid = project.id
 
-            # F-65/F-69, restated for auto-run (spec 2026-09-15): only
-            # auto-run projects get PAUSED state machines hydrated on
-            # restart, so the auto-recovery path cannot start projects the
-            # user runs by hand.
-            from prep.services.auto_run import automation_allowed
-            if not automation_allowed(pid):
+            # F-65/F-69, restated (spec 2026-09-15): hydrating a PAUSED
+            # state machine is state repair — a manual user's paused run
+            # must survive a restart — so only an archived (locked)
+            # project is skipped. Starting it again is auto_recover_stale_
+            # pipelines' decision, which does require auto-run.
+            from prep.services.auto_run import is_project_locked
+            if is_project_locked(pid):
                 continue
 
             # Skip if any group is already active
