@@ -476,6 +476,21 @@ class DirectMCPServer:
                     anchors=args.get("anchors"),
                     status=args.get("status"),
                 )
+            elif name == "prep_projects":
+                # Direct mode has no daemon and no "Serve over MCP" toggle:
+                # the one in-process project is always served.
+                result = {
+                    "projects": [
+                        {
+                            "project_id": self.project_id,
+                            "name": self.repo_root.name,
+                            "path": str(self.repo_root),
+                            "status": "served",
+                            "mode": "direct",
+                        }
+                    ],
+                    "served": 1,
+                }
             else:
                 raise MethodNotFoundError(f"Unknown tool: {name}")
 

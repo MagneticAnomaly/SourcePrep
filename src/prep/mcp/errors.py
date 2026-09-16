@@ -49,3 +49,14 @@ class ProjectNotFoundError(DaemonError):
 class ProjectSelectionAmbiguousError(DaemonError):
     def __init__(self, message: str = "Multiple projects available — specify project_id"):
         super().__init__(message, code=-32005)
+
+
+class ProjectNotServedError(DaemonError):
+    """The resolved project exists but is not served over MCP.
+
+    Raised instead of falling back to another project: an agent in a repo
+    whose "Serve over MCP" toggle is off must be told so, never handed a
+    different project's context.
+    """
+    def __init__(self, message: str = "Project is not served over MCP"):
+        super().__init__(message, code=-32006)

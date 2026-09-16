@@ -46,6 +46,21 @@ def _daemon_url() -> str:
     return os.environ.get("PREP_DAEMON_URL", _DEFAULT_DAEMON_URL).rstrip("/")
 
 
+def _new_session_server() -> Any:
+    """One MCPServer per SSE session.
+
+    ``use_process_cwd=False``: this server runs inside the daemon, whose cwd
+    is wherever ``prep serve`` was launched — usually one particular repo.
+    That is not a signal about the remote client's workspace; treating it as
+    one answered every remote client with the daemon's own project.
+    """
+    from prep.mcp.server import MCPServer  # runtime import: avoids circular import
+
+    return MCPServer(
+        daemon_url=_daemon_url(), project_id=None, auto_detect=True, use_process_cwd=False
+    )
+
+
 def _origin_allowed(origin: Optional[str]) -> bool:
     """Reject cross-origin SSE to blunt DNS-rebinding against a local daemon.
 
@@ -63,12 +78,10 @@ async def mcp_sse(request: Request) -> Response:
     if not _origin_allowed(request.headers.get("origin")):
         return Response(status_code=403, content="Origin not allowed")
 
-    from prep.mcp.server import MCPServer  # runtime import: avoids circular import
-
     session_id = uuid.uuid4().hex
     queue: asyncio.Queue = asyncio.Queue()
 
-    server = MCPServer(daemon_url=_daemon_url(), project_id=None, auto_detect=True)
+    server = _new_session_server()
 
     async def _notify(notification: dict, q: asyncio.Queue = queue) -> None:
         await q.put(notification)

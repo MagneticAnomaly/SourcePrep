@@ -17,11 +17,13 @@ _BASE_ARGS = dict(
 
 def test_routing_instruction_is_conditional():
     """project_id routing must not demand ALWAYS inclusion (criticism 3.5 —
-    tools auto-detect; the unconditional instruction is noise)."""
+    tools auto-detect; the unconditional instruction is noise).  The
+    condition is observable: retry with the id only when the response's
+    `[project: …]` header names a different project."""
     content = _build_managed_content(**_BASE_ARGS)
     assert "ALWAYS include" not in content
-    assert "auto-detection fails" in content
-    assert "aaaa-bbbb-cccc-dddd" in content
+    assert "[project:" in content
+    assert 'project_id="aaaa-bbbb-cccc-dddd"' in content
 
 
 def test_mandate_is_conditional_not_always():

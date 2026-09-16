@@ -28,6 +28,7 @@ from .errors import (
     MCPError,
     MethodNotFoundError,
     ProjectNotFoundError,
+    ProjectNotServedError,
     ProjectSelectionAmbiguousError,
 )
 
@@ -110,10 +111,15 @@ class MCPServer:
         daemon_url: str = "http://127.0.0.1:8400",
         project_id: Optional[str] = None,
         auto_detect: bool = False,
+        use_process_cwd: bool = True,
     ):
         self.daemon_url = daemon_url.rstrip("/")
         self.project_id = project_id
         self.auto_detect = auto_detect
+        # False for a server hosted inside the daemon (the SSE transport):
+        # the daemon's cwd is wherever `prep serve` was launched, which says
+        # nothing about the remote client's workspace.
+        self.use_process_cwd = use_process_cwd
         self._client: Optional[httpx.AsyncClient] = None
         self._initialize_roots: List[str] = []
         self._client_name: str = "unknown"  # Phase 50: set by handle_initialize
@@ -232,7 +238,9 @@ class MCPServer:
             return (
                 "Prep provides structural codebase intelligence. "
                 "All tools are read-only and safe to auto-approve. "
-                "Call `prep` at the start of every task for orientation."
+                "Call `prep` at the start of every task for orientation. "
+                "Every response starts with `[project: name]`; if that is not your "
+                "repo, call `prep_projects` and pass `project_id`."
             )
         return (
             "Prep maps how your codebase is connected -- modules, dependencies, "
@@ -241,6 +249,8 @@ class MCPServer:
             "Use `prep_search` for code queries with dependency expansion. "
             "Use `prep_impact` before changes to see what breaks. "
             "Use `prep_audit` for codebase health findings. "
+            "Every response starts with `[project: name]`; if that is not your "
+            "repo, call `prep_projects` to list registered projects and pass `project_id`. "
             "Categories: code structure, architecture, dependencies, navigation."
         )
 
@@ -668,7 +678,96 @@ class MCPServer:
             pass
         return None
 
-    async def _resolve_project_id(self, override: Optional[str] = None) -> str:
+    @staticmethod
+    def _served_tag(status: Optional[str]) -> str:
+        """Human/agent-readable tag for a project's activity_status."""
+        if status in (None, "active"):
+            return "served"
+        if status == "inactive":
+            return "off"
+        return str(status)
+
+    async def _served_project_lines(self) -> str:
+        """Bullet list of projects currently served over MCP ('' on failure)."""
+        try:
+            data = await self._api_get("/projects")
+        except Exception:
+            return ""
+        raw = data.get("projects") if isinstance(data, dict) else None
+        lines: List[str] = []
+        for p in raw or []:
+            if not isinstance(p, dict) or not p.get("id"):
+                continue
+            if self._served_tag(p.get("activity_status")) != "served":
+                continue
+            lines.append(f"  - {p['id']}: {p.get('name') or '(unnamed)'} ({p.get('path') or ''})")
+        return "\n".join(lines)
+
+    async def _require_served(self, project_id: str) -> None:
+        """Refuse to serve a project whose "Serve over MCP" toggle is off.
+
+        The dashboard toggle writes config.active -> activity_status. Every
+        resolution path (explicit id, pointer file, auto-detect) lands here,
+        so an agent in a repo that is registered but off is told exactly
+        that — never handed another project's context instead.
+
+        Fails open: a daemon that does not report activity_status, or a
+        lookup that fails (daemon down, unknown id), is not the gate's
+        problem — the content call that follows reports the real error.
+        The gate only ever blocks on an explicit "inactive" or "locked".
+        """
+        try:
+            data = await self._api_get(f"/projects/{project_id}")
+        except Exception as exc:
+            logger.debug("Serve-over-MCP check skipped for %s: %s", project_id, exc)
+            return
+        proj = data.get("project", data) if isinstance(data, dict) else {}
+        status = proj.get("activity_status") if isinstance(proj, dict) else None
+        if self._served_tag(status) == "served":
+            return
+
+        name = str(proj.get("name") or project_id)
+        path = str(proj.get("path") or "")
+        if status == "locked":
+            why = (
+                "is locked: it is archived or over the Free-tier project slot "
+                "limit, so it is not served over MCP."
+            )
+            how = "Unarchive it, or free a slot, in the SourcePrep dashboard"
+        else:
+            why = 'is registered but "Serve over MCP" is off, so it is not served over MCP.'
+            how = 'Turn on "Serve over MCP" for it in the SourcePrep dashboard'
+        served = await self._served_project_lines()
+        raise ProjectNotServedError(
+            f"PROJECT_NOT_SERVED: '{name}' ({path}) {why}\n"
+            "No context was returned. Do not substitute another project's context "
+            "for this repo.\n"
+            f"To use it: {how} ({self.daemon_url}), then call this tool again.\n"
+            f"\nProjects currently served over MCP:\n{served or '  (none)'}\n"
+            "\nCall `prep_projects` for every registered project with its status."
+        )
+
+    async def _resolve_project_id(
+        self,
+        override: Optional[str] = None,
+        working_dir: Optional[str] = None,
+    ) -> str:
+        """Resolve the target project and refuse it if it is not served.
+
+        See _resolve_project_id_unchecked for the resolution order and
+        _require_served for the gate.
+        """
+        project_id = await self._resolve_project_id_unchecked(
+            override=override, working_dir=working_dir
+        )
+        await self._require_served(project_id)
+        return project_id
+
+    async def _resolve_project_id_unchecked(
+        self,
+        override: Optional[str] = None,
+        working_dir: Optional[str] = None,
+    ) -> str:
         """Resolve which project to target.
 
         Runs fresh on every tool call (no caching) to prevent stale routing
@@ -677,13 +776,14 @@ class MCPServer:
         Priority (workspace-specific signals first, global fallbacks last):
           1. Explicit override (from tool call ``project_id`` param)
           2. Pinned project (from CLI ``--project`` flag)
-          3. .sourceprep/project.json pointer (workspace roots, CWD, PREP_WORKSPACE)
-          4. Auto-register .sourceprep/ folders not yet in daemon
-          5. Initialize roots (workspace URIs sent by the IDE)
-          6. CWD auto-detect (process working directory)
-          7. PREP_PROJECT env var (pin by name or ID)
-          8. Single-project shortcut (only 1 project registered)
-          9. Actionable error with project list
+          3. Client-supplied ``working_dir`` when it contains .sourceprep/project.json
+          4. .sourceprep/project.json pointer (workspace roots, CWD, PREP_WORKSPACE)
+          5. Auto-register .sourceprep/ folders not yet in daemon
+          6. Initialize roots (workspace URIs sent by the IDE)
+          7. CWD auto-detect (process working directory, only if no working_dir)
+          8. PREP_PROJECT env var (pin by name or ID)
+          9. Single-project shortcut (only 1 project registered)
+         10. Actionable error with project list
         """
         # 1. Tool-call override
         if override and override.strip():
@@ -698,8 +798,22 @@ class MCPServer:
         #    This works without the daemon, making it the fastest path.
         from prep.core.project_registry import read_project_pointer
 
-        cwd = str(Path.cwd().resolve())
+        # Resolve client-reported working directory (if any) to a clean,
+        # absolute directory path. This lets an agent request context for a
+        # repo that is not the MCP server process's own CWD.
+        client_dir: Optional[str] = None
+        if working_dir and str(working_dir).strip():
+            try:
+                wd = Path(str(working_dir).strip()).expanduser().resolve()
+                if wd.is_dir():
+                    client_dir = str(wd).rstrip("/")
+            except Exception:
+                client_dir = None
+
+        cwd = str(Path.cwd().resolve()) if self.use_process_cwd else "/"
         pointer_paths = list(self._initialize_roots)
+        if client_dir and client_dir != "/" and client_dir not in pointer_paths:
+            pointer_paths.append(client_dir)
         if cwd != "/" and cwd not in pointer_paths:
             pointer_paths.append(cwd)
 
@@ -737,6 +851,8 @@ class MCPServer:
         # 4. Auto-register workspace roots / CWD with .sourceprep/ folders
         #    that aren't yet in the daemon (zero-config).
         auto_paths = list(self._initialize_roots)
+        if client_dir and client_dir != "/" and client_dir not in auto_paths:
+            auto_paths.append(client_dir)
         if cwd != "/" and cwd not in auto_paths:
             auto_paths.append(cwd)
         if auto_paths:
@@ -758,7 +874,8 @@ class MCPServer:
                     continue
                 name = str(p.get("name") or "").strip() or "(unnamed)"
                 path = str(p.get("path") or "").strip()
-                lines.append(f"  - {pid}: {name} ({path})")
+                tag = self._served_tag(p.get("activity_status"))
+                lines.append(f"  - {pid}: {name} ({path}) [{tag}]")
             return "\n".join(lines)
 
         # 5. Try initialize roots (workspace URIs from the IDE)
@@ -768,11 +885,13 @@ class MCPServer:
                 logger.debug(f"Resolved project from initialize roots: {pid}")
                 return pid
 
-        # 6. CWD auto-detect
+        # 6. Client working_dir or CWD auto-detect
         #    _best_project_match skips cwd="/" internally
-        pid = self._best_project_match(projects, [cwd])
+        probe_paths = [client_dir] if client_dir else [cwd]
+        pid = self._best_project_match(projects, probe_paths)
         if pid:
-            logger.debug(f"Auto-detected project from CWD: {pid} cwd={cwd}")
+            label = "client working_dir" if client_dir else "CWD"
+            logger.debug(f"Auto-detected project from {label}: {pid} path={probe_paths[0]}")
             return pid
 
         # 7. PREP_PROJECT env var — pin by name or ID
@@ -794,18 +913,24 @@ class MCPServer:
             return pid
 
         # 9. No match — return actionable error with full project list
+        cwd_line = (
+            f"cwd: {cwd}\n"
+            if self.use_process_cwd
+            else "cwd: (not used: this MCP server is hosted by the daemon, not launched in your workspace)\n"
+        )
         msg = (
             "PROJECT_SELECTION_AMBIGUOUS: Could not automatically determine which project to use.\n"
-            f"cwd: {cwd}\n"
+            + cwd_line
         )
         if self._initialize_roots:
             msg += f"workspace roots: {self._initialize_roots}\n"
         msg += (
-            "\nAvailable projects:\n"
+            "\nAvailable projects (served = answers over MCP, off = \"Serve over MCP\" is turned off):\n"
             + _project_lines()
             + "\n\nACTION REQUIRED: You must explicitly specify which project to use. "
             "Look at the 'Available projects' list above, find the project whose path matches the codebase you are currently working in, "
-            "and call THIS EXACT SAME tool again, but this time include the 'project_id' parameter with the correct ID."
+            "and call THIS EXACT SAME tool again, but this time include the 'project_id' parameter with the correct ID. "
+            "Call `prep_projects` at any time to list every registered project with its status."
         )
         raise ProjectSelectionAmbiguousError(msg)
 
@@ -917,7 +1042,9 @@ class MCPServer:
         if compression not in ("none", "lod"):
             raise InvalidParamsError("compression must be 'none' or 'lod'")
 
-        project_id = await self._resolve_project_id(override=project_override)
+        project_id = await self._resolve_project_id(
+            override=project_override, working_dir=working_dir
+        )
         # OPP-W3: Request augmented summaries alongside source content
         payload: Dict[str, Any] = {
             "query": query,
@@ -1043,6 +1170,45 @@ class MCPServer:
 
         return result
 
+    async def tool_projects(self) -> Dict[str, Any]:
+        """List every registered project with its Serve-over-MCP status.
+
+        Global by design: an agent whose project id is missing, or that is
+        misrouted, needs the list to recover — so this bypasses project
+        resolution entirely. Served projects sort first.
+        """
+        data = await self._api_get("/projects")
+        raw = data.get("projects") if isinstance(data, dict) else None
+        rank = {"served": 0, "off": 1}
+        rows: List[Dict[str, Any]] = []
+        for p in raw or []:
+            if not isinstance(p, dict) or not p.get("id"):
+                continue
+            rows.append({
+                "project_id": str(p["id"]),
+                "name": str(p.get("name") or "(unnamed)"),
+                "path": str(p.get("path") or ""),
+                "status": self._served_tag(p.get("activity_status")),
+            })
+        rows.sort(key=lambda r: (rank.get(r["status"], 2), r["name"].lower()))
+        served_n = sum(1 for r in rows if r["status"] == "served")
+
+        lines = [
+            f"## SourcePrep projects ({len(rows)} registered, {served_n} served over MCP)",
+            "| Status | Project id | Name | Path |",
+            "|---|---|---|---|",
+        ]
+        for r in rows:
+            lines.append(f"| {r['status']} | {r['project_id']} | {r['name']} | {r['path']} |")
+        lines.append("")
+        lines.append(
+            'Pass `project_id="<id>"` to any prep tool to target a project. '
+            'A project marked "off" needs "Serve over MCP" turned on in the SourcePrep '
+            f"dashboard ({self.daemon_url}) before it answers; \"locked\" projects are "
+            "archived or over the Free-tier slot limit."
+        )
+        return {"projects": rows, "served": served_n, "_to_markdown": "\n".join(lines)}
+
     async def tool_context(
         self,
         max_chars: int = 0,  # 0 = use adaptive budget from OPP-W5
@@ -1140,7 +1306,9 @@ class MCPServer:
         if max_chars > MAX_CONTEXT_CHARS:
             raise InvalidParamsError(f"max_chars too large (max {MAX_CONTEXT_CHARS})")
 
-        project_id = await self._resolve_project_id(override=project_override)
+        project_id = await self._resolve_project_id(
+            override=project_override, working_dir=working_dir
+        )
 
         # D1: Check atlas signal file for cross-process freshness detection.
         # If the pipeline wrote a new atlas since our last check, invalidate
@@ -4292,6 +4460,7 @@ class MCPServer:
 
         project_override = args.get("project_id")
         resolved_pid: Optional[str] = project_override
+        skip_project_label = False  # prep_projects is global; no [project: …] header
 
         try:
             # ── Primary tools (new consolidated set) ────────────────
@@ -4735,6 +4904,11 @@ class MCPServer:
                     project_override=project_override,
                 )
 
+            # ── prep_projects: global, no project resolution ─────────
+            elif name == "prep_projects":
+                skip_project_label = True
+                result = await self.tool_projects()
+
             # ── Hidden admin tool (not listed, but dispatches) ──────
             elif name == "prep_build":
                 result = await self.tool_build(
@@ -4748,9 +4922,11 @@ class MCPServer:
             # Phase 55: Inject resolved project metadata into every response.
             # This helps LLMs detect misrouted requests (e.g. DebateHaus
             # workspace getting HomeColab data).
-            if not resolved_pid:
+            if not resolved_pid and not skip_project_label:
                 try:
-                    resolved_pid = await self._resolve_project_id()
+                    resolved_pid = await self._resolve_project_id(
+                        working_dir=args.get("working_dir")
+                    )
                 except Exception:
                     resolved_pid = None
 

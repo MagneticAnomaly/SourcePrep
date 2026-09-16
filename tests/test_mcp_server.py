@@ -129,12 +129,12 @@ class TestMCPProtocol:
         
         assert response["id"] == 2
         tools = response["result"]["tools"]
-        assert len(tools) == 6  # Phase 50 consolidated to 5; prep_concepts is the 6th
+        assert len(tools) == 7  # Phase 50 consolidated to 5; prep_concepts 6th; prep_projects 7th
 
         tool_names = {t["name"] for t in tools}
         assert tool_names == {
             "prep", "prep_search", "prep_impact", "prep_audit",
-            "prep_observe", "prep_concepts",
+            "prep_observe", "prep_concepts", "prep_projects",
         }
 
     @pytest.mark.asyncio
@@ -202,7 +202,9 @@ class TestToolStatus:
             assert result["index_loaded"] is True
             assert result["total_documents"] == 150
             assert result["building"] is False
-            mock_get.assert_called_once_with(f"/projects/{server.project_id}/status")
+            # The Serve-over-MCP gate looks the project up first; the status
+            # endpoint must still be the call that produced the result.
+            mock_get.assert_any_call(f"/projects/{server.project_id}/status")
 
     @pytest.mark.asyncio
     async def test_status_daemon_unavailable(self, server):
@@ -713,8 +715,14 @@ class TestToolSchemas:
             assert tool["inputSchema"]["type"] == "object"
 
     def test_all_tools_have_project_id(self):
-        """Test all tools expose optional project_id parameter."""
+        """Test all project-scoped tools expose optional project_id parameter.
+
+        prep_projects is the one global tool: it lists projects, so it has
+        nothing to route by.
+        """
         for tool in TOOLS:
+            if tool["name"] == "prep_projects":
+                continue
             props = tool["inputSchema"].get("properties", {})
             assert "project_id" in props, f"Tool '{tool['name']}' missing project_id"
             assert props["project_id"]["type"] == "string"

@@ -600,10 +600,12 @@ def _build_managed_content(
             parts.append(f"prep_project_id: {project_id}")
             parts.append("")
             parts.append(
-                f"Project id for this repo: `{project_id}`. Tools auto-detect "
-                "the project from the workspace; include `project_id` in tool "
-                "calls only if auto-detection fails (multiple projects "
-                "registered, or querying from outside the project root)."
+                f"Project id for this repo: `{project_id}`. Every prep response "
+                "starts with a `[project: …]` header. If it names a different "
+                f'project, retry with `project_id="{project_id}"`. If it says the '
+                'project is not served, ask the user to turn on "Serve over MCP" '
+                "for it in the SourcePrep dashboard. `prep_projects` lists every "
+                "registered project with its status."
             )
             parts.append("")
 
@@ -618,6 +620,7 @@ def _build_managed_content(
         parts.append("| `prep_audit` | Structural findings (coupling, cycles, concept violations) OR enrich external lint findings with `findings` param. Use `action=\"antibodies\"` for immune system. |")
         parts.append("| `prep_observe` | Save/retrieve cross-session notes |")
         parts.append("| `prep_concepts` | Record/query business rationale and design decisions |")
+        parts.append("| `prep_projects` | List every registered project with its Serve-over-MCP status — find this repo's id, or another repo's |")
         parts.append("")
         parts.append("Call `prep` before modifying code you don't fully understand. Call `prep_impact` before modifying hub files.")
         parts.append("All read-only tools are safe to auto-approve.")

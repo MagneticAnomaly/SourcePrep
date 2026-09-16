@@ -225,8 +225,11 @@ This project ships its own MCP server. See AGENTS.md for tool-calling details an
 | `prep_audit` | **Dual-mode tool.** (1) Call with no args for structural findings — coupling hotspots, import cycles, concept violations. (2) Pass `findings=[...]` to enrich external lint results (ruff, eslint, semgrep) with structural context. Accepts SARIF dicts for SARIF-in/SARIF-out enrichment. Use `action="antibodies"` to see immune system defenses. |
 | `prep_observe` | Save/retrieve cross-session notes and observations. **Use for project-shared facts** that should travel with the codebase (see split below). Observations about decisions or patterns may be promoted to concepts. |
 | `prep_concepts` | Record/query business rationale and design decisions. Concepts have testable assertions, anchors to files, and linked documentation. Constraint concepts auto-generate immune system antibodies. |
+| `prep_projects` | List every registered project with its Serve-over-MCP status. Use it when a response's `[project: …]` header names a different repo, or to find a project id. |
 
 All SourcePrep tools are read-only and safe to auto-approve.
+
+Every response starts with a `[project: …]` header. If it names a different project than this repo, call `prep_projects` and retry with `project_id`. A project whose "Serve over MCP" toggle is off returns `PROJECT_NOT_SERVED` instead of another project's context.
 
 ### Playwright MCP (live UI driving)
 

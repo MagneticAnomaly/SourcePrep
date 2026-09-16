@@ -62,9 +62,10 @@ _CORE_TOOLS = [
                 "working_dir": {
                     "type": "string",
                     "description": (
-                        "Directory you are currently working in (e.g. 'src/prep/services'). "
-                        "When set, Prep includes L2 scoped context: observations and concepts "
-                        "anchored to files in this directory. Improves relevance without a search query."
+                        "Directory you are currently working in (e.g. 'src/prep/services' or "
+                        "an absolute path to a different repo). When set, Prep uses it for project "
+                        "auto-detection in multi-project environments and includes L2 scoped "
+                        "context: observations and concepts anchored to files in this directory."
                     ),
                 },
                 "scope": {
@@ -164,9 +165,10 @@ _CORE_TOOLS = [
                 "working_dir": {
                     "type": "string",
                     "description": (
-                        "Directory you are currently working in (e.g. 'src/prep/services'). "
-                        "When set, Prep includes L2 scoped context: observations and concepts "
-                        "anchored to files in this directory."
+                        "Directory you are currently working in (e.g. 'src/prep/services' or "
+                        "an absolute path to a different repo). When set, Prep uses it for project "
+                        "auto-detection in multi-project environments and includes L2 scoped "
+                        "context: observations and concepts anchored to files in this directory."
                     ),
                 },
                 "project_id": _PROJECT_ID_PROP,
@@ -494,6 +496,24 @@ _CORE_TOOLS = [
             "required": [],
         },
         "annotations": {"title": "Prep: Concepts", "readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": True},
+    },
+    # ── 7. prep_projects (global: which projects are served) ───────
+    {
+        "name": "prep_projects",
+        "description": (
+            "List every project registered with SourcePrep and whether it is served over MCP. "
+            "Use it when a response's `[project: …]` header names a different repo than the one "
+            "you are working in, when you need your repo's project_id, or to look up another "
+            "repo. Served projects come first. A project marked \"off\" has \"Serve over MCP\" "
+            "turned off in the dashboard and will not answer until it is turned on. "
+            "No arguments."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {},
+            "required": [],
+        },
+        "annotations": {"title": "Prep: Projects", "readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
     },
 ]
 

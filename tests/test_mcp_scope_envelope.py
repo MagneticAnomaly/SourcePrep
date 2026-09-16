@@ -31,7 +31,7 @@ def _make_server(project_id: str, monkeypatch) -> MCPServer:
         return project_id
 
     # Pin project resolution (takes override kwarg)
-    async def _resolve_project_id(override: str | None = None) -> str:
+    async def _resolve_project_id(override: str | None = None, working_dir: str | None = None) -> str:
         return override or project_id
 
     monkeypatch.setattr(server, "_resolve_project_id", _resolve_project_id)
