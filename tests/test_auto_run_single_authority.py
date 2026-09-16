@@ -95,3 +95,41 @@ def test_migration_enables_auto_run_from_legacy_fast_sync_once():
     assert "auto_rebuild" not in untouched.config
     # Second run is a no-op.
     assert migrate_auto_rebuild_from_auto_config(reg) == 0
+
+
+from unittest.mock import MagicMock, patch  # noqa: E402
+
+
+def test_writable_guard_accepts_inactive_project(dummy_project_in_registry, monkeypatch):
+    from prep.services import project_helpers as ph
+
+    monkeypatch.setattr(ph, "get_project_activity_status", lambda pid: "inactive")
+    assert ph.require_project_writable("proj-test").id == "proj-test"
+
+
+def test_turning_serve_off_cancels_nothing_and_stops_no_watcher():
+    from prep.api.routers.projects import crud
+
+    fake_srv = MagicMock()
+    fake_srv._project_watchers = {"p1": MagicMock()}
+    fake_po = MagicMock()
+    with patch.object(crud, "_srv", return_value=fake_srv), \
+         patch("prep.services.pipeline_orchestrator.pipeline_orchestrator", fake_po):
+        crud._deactivate_project("p1")
+
+    fake_po.cancel_fast_sync.assert_not_called()
+    fake_po.cancel_deep_enrichment.assert_not_called()
+    fake_srv._project_watchers["p1"].stop.assert_not_called()
+
+
+def test_turning_serve_on_starts_nothing():
+    from prep.api.routers.projects import crud
+
+    proj = SimpleNamespace(id="p1", config={"trace": {"enabled": True}, "fast_sync_auto": True})
+    fake_po = MagicMock()
+    with patch("prep.api.routers.projects.crud.start_project_watch", create=True) as start_watch, \
+         patch("prep.services.pipeline_orchestrator.pipeline_orchestrator", fake_po):
+        crud._activate_project(proj)
+
+    start_watch.assert_not_called()
+    fake_po.run_fast_sync.assert_not_called()

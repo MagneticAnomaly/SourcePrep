@@ -448,19 +448,13 @@ def update_project(project_id: str, req: UpdateProjectRequest) -> Dict[str, Any]
         except Exception:
             pass
 
-    # ── React to activity toggle ──────────────────────────────────
-    if old_active and not new_active:
-        # DEACTIVATED: stop watcher + cancel pipelines
-        _deactivate_project(project_id)
-    elif not old_active and new_active:
-        # ACTIVATED: start watcher if auto mode is configured
-        _activate_project(updated)
-
-        # Write the active project signal so MCP instances re-route here
+    # ── Serve over MCP is exposure only ───────────────────────────
+    # The toggle no longer starts or stops the watcher, pipelines or
+    # scheduler priority; automation is owned by auto_rebuild.enabled.
+    if not old_active and new_active:
         try:
             from prep.core.project_registry import write_active_project_signal
             write_active_project_signal(project_id)
-            logger.info(f"Wrote active project signal for {project_id}")
         except Exception as e:
             logger.warning(f"Failed to write active project signal: {e}")
 
@@ -500,90 +494,19 @@ def get_path_weights(project_id: str) -> Dict[str, Any]:
 
 
 def _deactivate_project(project_id: str) -> None:
-    """Stop watcher and cancel all pipelines for a project being deactivated."""
-    # Stop file watcher
-    watcher = _srv()._project_watchers.pop(project_id, None)
-    if watcher is not None:
-        watcher.stop()
-        logger.info("Stopped watcher for deactivated project %s", project_id)
+    """Serve over MCP is exposure only.
 
-    # Cancel both pipeline groups
-    try:
-        from prep.services.pipeline_orchestrator import pipeline_orchestrator
-        cancelled_fast = pipeline_orchestrator.cancel_fast_sync(project_id)
-        cancelled_deep = pipeline_orchestrator.cancel_deep_enrichment(project_id)
-        if cancelled_fast or cancelled_deep:
-            logger.info(
-                "Cancelled pipelines for deactivated project %s (fast=%s, deep=%s)",
-                project_id, cancelled_fast, cancelled_deep,
-            )
-    except Exception as exc:
-        logger.warning("Failed to cancel pipelines for %s: %s", project_id, exc)
-
-    # Phase 96 follow-up: Clear runtime scheduler priority for the project
-    # being deactivated. The persisted priority_level in the project config
-    # is preserved — it will reapply when the project is reactivated. But
-    # the runtime _priority_projects entry must be removed so the project's
-    # exclusive/boost flag doesn't continue affecting other projects'
-    # acquisition behavior while it's inactive.
-    try:
-        from prep.services.pipeline.scheduler import pipeline_scheduler
-        if project_id in pipeline_scheduler.priority_projects:
-            pipeline_scheduler.set_priority(project_id, "none")
-            logger.info(
-                "Cleared runtime priority for deactivated project %s "
-                "(persisted priority_level remains in project config)",
-                project_id,
-            )
-    except Exception as exc:
-        logger.warning(
-            "Failed to clear scheduler priority for %s: %s", project_id, exc,
-        )
+    Turning a project off no longer stops its watcher, cancels its
+    pipelines or clears its scheduler priority — automation is owned by
+    ``config.auto_rebuild.enabled`` (prep.services.auto_run). Kept as the
+    archive endpoint's hook.
+    """
+    logger.info("Project %s: Serve over MCP off (automation unchanged)", project_id)
 
 
 def _activate_project(proj: Project) -> None:
-    """Start watcher and trigger auto-sync for a project being activated."""
-    cfg = proj.config or {}
-    trace_cfg = cfg.get("trace") if isinstance(cfg, dict) else None
-    trace_enabled = bool((trace_cfg or {}).get("enabled", False))
-    fast_sync_auto = bool(cfg.get("fast_sync_auto", False))
-
-    # Phase 96 follow-up: Re-apply persisted priority level when the
-    # project is activated. _deactivate_project clears the runtime
-    # priority but preserves priority_level in the project config so
-    # this restore is symmetric.
-    try:
-        from prep.services.pipeline.scheduler import pipeline_scheduler
-        priority_level = cfg.get("priority_level")
-        if not priority_level and cfg.get("is_starred"):
-            priority_level = "boost"
-        if priority_level and priority_level != "none":
-            pipeline_scheduler.set_priority(proj.id, priority_level)
-            logger.info(
-                "Restored runtime priority %s for activated project %s",
-                priority_level, proj.id,
-            )
-    except Exception as exc:
-        logger.warning(
-            "Failed to restore scheduler priority for %s: %s", proj.id, exc,
-        )
-
-    # Start watcher if fast_sync is set to auto
-    if fast_sync_auto:
-        try:
-            start_project_watch(proj.id)
-            logger.info("Started watcher for activated project %s", proj.id)
-        except Exception as exc:
-            logger.warning("Failed to start watcher for %s: %s", proj.id, exc)
-
-    # Trigger fast sync if trace is enabled and auto mode
-    if trace_enabled and fast_sync_auto:
-        try:
-            from prep.services.pipeline_orchestrator import pipeline_orchestrator
-            pipeline_orchestrator.run_fast_sync(proj.id)
-            logger.info("Triggered fast sync for activated project %s", proj.id)
-        except Exception as exc:
-            logger.warning("Failed to trigger fast sync for %s: %s", proj.id, exc)
+    """Counterpart of ``_deactivate_project``; starts nothing."""
+    logger.info("Project %s: Serve over MCP on (automation unchanged)", proj.id)
 
 
 def _persist_path_weights(proj: Project, raw_weights: Dict[str, float]) -> Project:

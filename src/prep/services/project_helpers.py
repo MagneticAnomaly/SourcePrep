@@ -262,8 +262,8 @@ def get_project_activity_status(project_id: str) -> str:
 def require_project_writable(project_id: str) -> Project:
     """Like require_project(), but also checks that the project is writable.
 
-    Raises 403 for locked projects on Free tier, or inactive projects
-    when the operation requires active status.
+    Raises 403 for locked (archived) projects. Serve over MCP does not
+    gate writes — it is exposure only.
 
     Returns the Project if writable.
     """
@@ -276,13 +276,6 @@ def require_project_writable(project_id: str) -> Project:
             code="PROJECT_LOCKED",
             message=f"Project '{proj.name}' is locked or archived.",
             hint="Upgrade to Pro to unlock this project, or delete another active project to free up a slot.",
-        )
-    if status == "inactive":
-        raise ApiException(
-            status_code=403,
-            code="PROJECT_INACTIVE",
-            message=f"Project '{proj.name}' is marked as inactive.",
-            hint="Activate this project to resume builds and syncing.",
         )
 
     return proj
