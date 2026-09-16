@@ -1,7 +1,7 @@
 # Auto-run as the single automation authority
 
 **Date:** 2026-09-15
-**Status:** design, awaiting founder review
+**Status:** implemented and verified 2026-09-16 (local commits on main)
 **Follows:** Phase 150 Amendment A1 (`50e4a85c`), the Serve-over-MCP gate (`6c070c68`)
 
 ## Problem
@@ -183,6 +183,37 @@ projects that had never been served, and the old sweep never acted on
 that flag for them. Before the first restart on the new code those 12
 were switched off through the API so nothing auto-runs that did not
 before; the sidebar toggle now re-enables any of them for real.
+
+## Verification (2026-09-16, live against the restarted daemon)
+
+All checks ran through the daemon API on the `smoke-test` project (unserved,
+29 nodes) after a restart onto commit `808a3908`.
+
+| Check | Result |
+|---|---|
+| Serve toggled on and off while a forced fast sync ran | Run kept going and completed in 36 s; no cancellation logged; deep and finalize did not chain because Auto-run was off. |
+| Auto-run off, watcher running, in-scope file changed | Watcher fired and was refused; nothing started in 30 s. |
+| Run (stages 1–15) with Auto-run off on the unserved project | Fast sync, deep enrichment and finalize all completed in 115 s. |
+| Auto-run on, new traced source file added | Watcher started a fast sync after 8 s; deep and finalize chained; whole chain done in 21 s. |
+| Scope change on the unserved project | Orchestrator went debouncing → building → idle; `prep_search` then returned `src/main.rs`. |
+
+Startup after the restart: "0 auto-run trace-enabled project(s) out of 23"
+(the 12 default-on projects had been switched off first); no migration
+was needed because every project already had an explicit `auto_rebuild` key.
+
+Observed while verifying, outside this change:
+
+- **Modified files are not seen as stale after a completed run.** With
+  Auto-run on, appending to a traced Rust file made the watcher fire, but
+  `run_fast_sync` answered "no stale/untraced files": `compute_trace_coverage`
+  takes its stale set from the last run's changeset, which only refreshes on
+  the next structural pass. New files (untraced) are detected live and do
+  trigger. This is the existing change-detection design, not the switch;
+  it is the same "changeset detection" class already tracked for the
+  pipeline.
+- **A running watcher with Auto-run off warns on every refused retry** with
+  exponential backoff. The dashboard no longer starts a watcher in that
+  state, so it is only reachable through the API.
 
 ## Follow-ups (not in this change)
 
