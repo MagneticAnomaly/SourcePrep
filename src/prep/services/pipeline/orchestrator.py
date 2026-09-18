@@ -4428,11 +4428,17 @@ class PipelineOrchestrator:
             run.current_stage_index += 1
             self._advance_pipeline(run)
         return should_skip
-    def _compute_allowed_shrink_ratio(self, idx_dir: Path) -> float:
+    def _compute_allowed_shrink_ratio(
+        self,
+        idx_dir: Path,
+        *,
+        stage_id: str | None = None,
+        pre_state_dir: Path | None = None,
+    ) -> float:
         """Return the fraction of shrinkage the integrity guard should
         tolerate.
 
-        Composition:
+        Composition — the largest of:
           - baseline:  _BASELINE_SHRINK_TOLERANCE — covers consolidation
                        stages (clustering, dedup) that legitimately
                        produce slightly fewer records than they read.
@@ -4440,12 +4446,105 @@ class PipelineOrchestrator:
                        source files, downstream graph records should
                        shrink proportionally; amplifier accounts for
                        cascading edge removal in the graph.
+          - scope:     the share of the *previous* records that belong to
+                       files this run no longer walks (2026-09-18).
 
-        Either signal alone is enough — the result is the deletion-driven
-        allowance (which already includes the baseline as its floor) OR
-        the bare baseline when there's no changeset. Capped at 0.95 by
-        the guard itself; 50%+ destructive shrinks still block.
+        The scope term needs ``stage_id`` and ``pre_state_dir`` (the stage
+        checkpoint, which holds the only surviving copy of the pre-stage
+        data file once the stage has written its output).  Called without
+        them — as every pre-existing caller does — the result is exactly
+        the historical deletion-driven allowance.
+
+        Capped at 0.95 by the guard itself; 50%+ *unexplained* shrinks
+        still block.
         """
+        deletion_allowance = self._deletion_shrink_ratio(idx_dir)
+        scope_allowance = self._scope_shrink_ratio(idx_dir, stage_id, pre_state_dir)
+        return max(deletion_allowance, scope_allowance)
+
+    def _scope_shrink_ratio(
+        self,
+        idx_dir: Path,
+        stage_id: str | None,
+        pre_state_dir: Path | None,
+    ) -> float:
+        """Shrinkage already explained by files leaving the indexed scope.
+
+        Adding an ignore pattern or exclude glob legitimately removes
+        every record belonging to the newly-excluded files.  The guard
+        compares raw record counts against a baseline captured under the
+        *old* scope, so without this term that shrinkage reads as data
+        loss and the stage can never commit — it re-runs, gets blocked,
+        restores, and reports success forever (the Halbert wedge).
+
+        The in-scope file set is the stage manifest's ``file_hashes``:
+        the files the run actually walked.  Records are attributed from
+        the checkpoint's pre-stage copy of each JSONL output.
+
+        Where a stage has several JSONL outputs the largest per-file
+        ratio is used, because ``should_block_stage_completion`` takes a
+        single allowance for the whole stage.  That is deliberate: the
+        same scope change drives all of a stage's outputs together (drop
+        a test tree and both its nodes *and* its edges go), so the
+        node-derived ratio is the right budget for the edge file too.
+
+        Returns 0.0 whenever the answer is unknowable — a missing signal
+        must never widen the guard's budget.
+        """
+        if not stage_id or pre_state_dir is None:
+            return 0.0
+        try:
+            from prep.services.pipeline.stages import stage_manifest_name
+            from prep.services.pipeline_integrity import (
+                STAGE_DATA_FILES,
+                scope_explained_shrink_ratio,
+            )
+
+            manifest_path = idx_dir / stage_manifest_name(stage_id)
+            if not manifest_path.exists():
+                return 0.0
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            in_scope = set(manifest.get("file_hashes") or {})
+            if not in_scope:
+                return 0.0
+
+            return max(
+                (
+                    scope_explained_shrink_ratio(pre_state_dir / fname, in_scope)
+                    for fname in STAGE_DATA_FILES.get(stage_id, [])
+                    if fname.endswith(".jsonl")
+                ),
+                default=0.0,
+            )
+        except Exception:
+            logger.debug(
+                "Scope shrink ratio failed (non-fatal) for stage %s", stage_id,
+                exc_info=True,
+            )
+            return 0.0
+
+    def _stage_checkpoint_dir(self, run: PipelineGroupStateMachine) -> Path | None:
+        """Directory holding this run's pre-stage copies of the data files.
+
+        By the time the Write Guard runs, the stage has already written
+        its output (temp + rename), so the checkpoint taken before the
+        stage started is the only surviving copy of the previous state —
+        and therefore the only place shrinkage can be attributed from.
+        """
+        try:
+            from prep.services.pipeline_journal import journal
+
+            if not getattr(run, "journal_run_id", None):
+                return None
+            entry = journal.get_run(run.journal_run_id)
+            if entry and entry.checkpoint_path:
+                return Path(entry.checkpoint_path)
+        except Exception:
+            logger.debug("Checkpoint lookup failed (non-fatal)", exc_info=True)
+        return None
+
+    def _deletion_shrink_ratio(self, idx_dir: Path) -> float:
+        """Shrinkage explained by source files the user actually deleted."""
         try:
             from prep.services.pipeline.changeset import read_changeset
             cs = read_changeset(idx_dir)
@@ -4544,7 +4643,20 @@ class PipelineOrchestrator:
             # MAJOR_SHRINK incident.  Read the Changeset emitted by
             # stage 1 to derive the deletion ratio; fall through with
             # 0.0 if no changeset (e.g. very first build).
-            allowed_shrink = self._compute_allowed_shrink_ratio(idx_dir)
+            #
+            # 2026-09-18: deletions are not the only legitimate reason a
+            # stage shrinks.  Narrowing the indexed scope (a new ignore
+            # pattern or exclude glob) removes every record belonging to
+            # the newly-excluded files, while the pre-flight baseline was
+            # captured under the *old* scope.  Pass the stage and its
+            # checkpoint so that shrinkage can be attributed to files
+            # that simply left the walk — without this the stage can
+            # never commit, and silently re-blocks on every run.
+            allowed_shrink = self._compute_allowed_shrink_ratio(
+                idx_dir,
+                stage_id=stage.value,
+                pre_state_dir=self._stage_checkpoint_dir(run),
+            )
 
             blocked, reason = integrity_guard.should_block_stage_completion(
                 run.project_id, stage.value, post_files,
@@ -4676,7 +4788,11 @@ class PipelineOrchestrator:
                         }
                         # Use the same deletion-aware allowance as the
                         # original block so the recheck is consistent.
-                        allowed_shrink = self._compute_allowed_shrink_ratio(idx_dir)
+                        allowed_shrink = self._compute_allowed_shrink_ratio(
+                            idx_dir,
+                            stage_id=stage.value,
+                            pre_state_dir=self._stage_checkpoint_dir(run),
+                        )
                         still_blocked, post_restore_reason = (
                             integrity_guard.should_block_stage_completion(
                                 run.project_id, stage.value, post_restore_files,

@@ -533,6 +533,65 @@ def _count_jsonl_records(fpath: Path) -> int:
     return count
 
 
+def scope_explained_shrink_ratio(
+    pre_data_file: Path,
+    in_scope: set[str],
+    *,
+    field: str = "file_path",
+) -> float:
+    """Fraction of a stage's *previous* records that the current run no
+    longer indexes.
+
+    The Write Guard's core invariant — "the graph should only grow" —
+    holds only while the indexed scope is constant.  When the user adds
+    an ignore pattern or exclude glob, every record belonging to a
+    newly-excluded file legitimately disappears, and a record-count
+    comparison against the old baseline reads that as data loss.
+
+    This attributes the pre-state records to their source files and
+    returns the share belonging to files outside ``in_scope`` — the
+    portion of any shrinkage that the scope change already explains.
+
+    ``in_scope`` is the set of files the run actually walked (the keys
+    of the stage manifest's ``file_hashes``).  ``pre_data_file`` is the
+    pre-stage copy of the data file, i.e. the one held in the stage
+    checkpoint — the live file has already been overwritten by the time
+    the guard runs.
+
+    Returns 0.0 — never an allowance — when the answer is unknowable:
+    the file is absent or unreadable, ``in_scope`` is empty, or the
+    records carry no ``field``.  A missing signal must not widen the
+    guard's budget.
+    """
+    if not in_scope or not pre_data_file.exists():
+        return 0.0
+
+    total = 0
+    out_of_scope = 0
+    try:
+        with open(pre_data_file, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                total += 1
+                try:
+                    record = json.loads(line)
+                except (ValueError, TypeError):
+                    continue
+                if not isinstance(record, dict):
+                    continue
+                source = record.get(field)
+                if source and source not in in_scope:
+                    out_of_scope += 1
+    except OSError:
+        return 0.0
+
+    if total == 0:
+        return 0.0
+    return out_of_scope / total
+
+
 def _count_json_items(fpath: Path) -> int:
     """Count top-level array items in a JSON file (like knowledge_documents.json).
 
