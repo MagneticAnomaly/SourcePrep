@@ -4689,6 +4689,20 @@ class PipelineOrchestrator:
                 if not recovered:
                     raise _WriteGuardBlocked(reason)
 
+                # 2026-09-18: recovery restored the previous state, which
+                # means this stage did NOT commit its output — the index
+                # still holds the older data.  Logging "OK" here told the
+                # user a rolled-back stage was clean: Halbert's structural
+                # rejection was followed by "Write guard: OK" and then
+                # "fast_sync completed in 10.6s", with nothing ingested.
+                if pfl:
+                    pfl.log(
+                        stage.value,
+                        f"Write guard: REJECTED — output rolled back, index "
+                        f"still holds the previous data ({reason})",
+                    )
+                return
+
             if pfl:
                 pfl.log(stage.value, "Write guard: OK")
         except _WriteGuardBlocked:
@@ -4831,6 +4845,21 @@ class PipelineOrchestrator:
                         # sees the orphan manifest, re-triggers the stage, hits the
                         # same guard rejection, restores the same checkpoint — looping
                         # forever and burning LLM cycles.
+                        # 2026-09-18: the data files just reverted, but the
+                        # manifest this run wrote is not in the checkpoint
+                        # set (F-67 renames it before the checkpoint is
+                        # taken).  Left alone it describes a graph that no
+                        # longer exists, and downstream stages diff against
+                        # it and no-op — which is what made the Halbert
+                        # rejection invisible.
+                        try:
+                            from prep.services.pipeline.recovery import (
+                                reconcile_stage_manifest_after_rollback,
+                            )
+                            reconcile_stage_manifest_after_rollback(idx_dir, stage.value)
+                        except Exception:
+                            logger.debug("manifest reconcile failed (non-fatal)", exc_info=True)
+
                         try:
                             from prep.services.pipeline.recovery import record_guard_rejection
                             record_guard_rejection(idx_dir, stage.value, reason)

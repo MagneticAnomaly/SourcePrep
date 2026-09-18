@@ -296,3 +296,159 @@ def test_write_guard_check_passes_scope_context(tmp_path, monkeypatch):
         "without it no shrinkage can be attributed to a scope change"
     )
     assert Path(seen["pre_state_dir"]) == ckpt
+
+
+# ── a rejected stage must not look like a clean one ──────────────────
+
+
+class _Recorder:
+    """Stand-in for the pipeline file logger."""
+
+    def __init__(self) -> None:
+        self.entries: list[tuple[str, str]] = []
+
+    def log(self, stage: str, message: str) -> None:
+        self.entries.append((stage, message))
+
+    @property
+    def messages(self) -> list[str]:
+        return [m for _stage, m in self.entries]
+
+
+def _blocking_orch(tmp_path, monkeypatch):
+    """An orchestrator whose next guard check is guaranteed to block."""
+    from prep.core import project_registry
+    from prep.services import project_helpers
+    from prep.services.pipeline_integrity import (
+        FileSnapshot,
+        StageSnapshot,
+        integrity_guard,
+    )
+
+    idx_dir = tmp_path / "idx"
+    idx_dir.mkdir()
+    _write_nodes(idx_dir / "trace_nodes.jsonl", {"src/a.py": 3})
+
+    pre = StageSnapshot(project_id="proj", stage_id="structural")
+    pre.files["trace_nodes.jsonl"] = FileSnapshot(
+        path=str(idx_dir / "trace_nodes.jsonl"),
+        exists=True, size_bytes=999_999, record_count=100,
+    )
+    integrity_guard._snapshots[("proj", "structural")] = pre
+
+    monkeypatch.setattr(project_helpers, "require_project", lambda pid: object())
+    monkeypatch.setattr(project_registry, "project_index_dir", lambda proj: idx_dir)
+
+    orch = _orch()
+    orch._force_from_start_runs = set()
+    monkeypatch.setattr(orch, "_compute_allowed_shrink_ratio", lambda idx, **kw: 0.0)
+    return orch, idx_dir
+
+
+def test_recovered_rejection_is_not_logged_as_ok(tmp_path, monkeypatch):
+    """A restore is not a success — the log must not say "Write guard: OK".
+
+    This is the line the user reads.  Halbert's structural stage was
+    rejected and rolled back, and the very next log line was
+    ``Write guard: OK``, followed by ``fast_sync completed in 10.6s``.
+    """
+    from prep.services.pipeline.stages import StageId
+
+    orch, _ = _blocking_orch(tmp_path, monkeypatch)
+    monkeypatch.setattr(orch, "_attempt_write_guard_recovery",
+                        lambda *a, **k: True)
+
+    pfl = _Recorder()
+    orch._write_guard_check(
+        type("R", (), {"project_id": "proj", "journal_run_id": None})(),
+        StageId.STRUCTURAL, pfl,
+    )
+
+    assert "Write guard: OK" not in pfl.messages, (
+        f"a rolled-back stage reported clean: {pfl.messages}"
+    )
+    assert any("REJECTED" in m.upper() for m in pfl.messages), pfl.messages
+
+
+def test_clean_stage_still_logs_ok(tmp_path, monkeypatch):
+    """Discriminator: a stage that really did commit still logs OK."""
+    from prep.services.pipeline.stages import StageId
+    from prep.services.pipeline_integrity import (
+        FileSnapshot,
+        StageSnapshot,
+        integrity_guard,
+    )
+
+    orch, idx_dir = _blocking_orch(tmp_path, monkeypatch)
+    # Re-seed a pre-flight the current file does NOT shrink against.
+    pre = StageSnapshot(project_id="proj", stage_id="structural")
+    pre.files["trace_nodes.jsonl"] = FileSnapshot(
+        path=str(idx_dir / "trace_nodes.jsonl"),
+        exists=True, size_bytes=1, record_count=3,
+    )
+    integrity_guard._snapshots[("proj", "structural")] = pre
+
+    pfl = _Recorder()
+    orch._write_guard_check(
+        type("R", (), {"project_id": "proj", "journal_run_id": None})(),
+        StageId.STRUCTURAL, pfl,
+    )
+
+    assert "Write guard: OK" in pfl.messages
+
+
+# ── a rollback must not leave the manifest describing a lost graph ───
+
+
+def test_rollback_restores_the_previous_manifest(tmp_path):
+    """The manifest must travel with the data it describes.
+
+    F-67 renames the stale manifest to ``.f67_pending`` *before* the
+    checkpoint is taken, so the manifest is not in the checkpoint set
+    (Halbert: "Checkpoint: created ... (12 files)", then "RESTORED 12
+    files").  The rollback put the old nodes back but left the *new*
+    manifest in place — 1,623 freshly-hashed files describing a graph
+    that no longer existed.  Downstream stages diffed against it, saw
+    nothing to do, and no-opped in milliseconds.
+    """
+    from prep.services.pipeline.recovery import (
+        reconcile_stage_manifest_after_rollback,
+    )
+
+    (tmp_path / "trace_manifest.json").write_text(
+        json.dumps({"file_hashes": {"src/a.py": "new"}}))
+    (tmp_path / "trace_manifest.json.f67_pending").write_text(
+        json.dumps({"file_hashes": {"src/a.py": "old", "tests/t.py": "old"}}))
+
+    reconcile_stage_manifest_after_rollback(tmp_path, "structural")
+
+    restored = json.loads((tmp_path / "trace_manifest.json").read_text())
+    assert restored["file_hashes"] == {"src/a.py": "old", "tests/t.py": "old"}
+    assert not (tmp_path / "trace_manifest.json.f67_pending").exists()
+
+
+def test_rollback_without_backup_removes_the_new_manifest(tmp_path):
+    """No previous manifest → the stage must read as incomplete.
+
+    Leaving the new manifest would claim a completed stage over data
+    that was just rolled back.
+    """
+    from prep.services.pipeline.recovery import (
+        reconcile_stage_manifest_after_rollback,
+    )
+
+    (tmp_path / "trace_manifest.json").write_text(
+        json.dumps({"file_hashes": {"src/a.py": "new"}}))
+
+    reconcile_stage_manifest_after_rollback(tmp_path, "structural")
+
+    assert not (tmp_path / "trace_manifest.json").exists()
+
+
+def test_rollback_reconcile_is_safe_for_unknown_stage(tmp_path):
+    """An unmapped stage id is a no-op, not an error."""
+    from prep.services.pipeline.recovery import (
+        reconcile_stage_manifest_after_rollback,
+    )
+
+    reconcile_stage_manifest_after_rollback(tmp_path, "not_a_stage")

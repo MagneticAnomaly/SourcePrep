@@ -93,6 +93,50 @@ def record_guard_rejection(idx_dir: Path, stage: str, reason: str) -> None:
         pass  # non-fatal
 
 
+def reconcile_stage_manifest_after_rollback(idx_dir: Path, stage: str) -> None:
+    """Put the stage manifest back in step with the data on disk.
+
+    F-67 renames the stale manifest to ``<name>.f67_pending`` *before*
+    the pre-stage checkpoint is taken, so the manifest is not part of
+    the checkpoint set and ``restore_checkpoint`` cannot bring it back.
+    When the Write Guard rolls a stage back, the data files revert but
+    the manifest the rejected run just wrote survives — leaving the
+    index describing a graph it no longer has.
+
+    That mismatch is what makes a rejection silent: downstream stages
+    diff against the surviving manifest, conclude everything is current,
+    and no-op.  Restore the previous manifest alongside the restored
+    data, or remove the new one when there was no previous manifest so
+    the stage correctly reads as incomplete.
+
+    Non-fatal: the rollback itself has already succeeded.
+    """
+    try:
+        from prep.services.pipeline.stages import STAGE_MANIFEST_FILE, StageId
+
+        try:
+            manifest_name = STAGE_MANIFEST_FILE.get(StageId(stage))
+        except ValueError:
+            return  # not a known stage id
+        if not manifest_name:
+            return
+
+        manifest_path = Path(idx_dir) / manifest_name
+        backup_path = Path(idx_dir) / f"{manifest_name}.f67_pending"
+
+        if backup_path.exists():
+            if manifest_path.exists():
+                manifest_path.unlink()
+            backup_path.rename(manifest_path)
+        elif manifest_path.exists():
+            manifest_path.unlink()
+    except Exception:
+        logger.debug(
+            "Manifest reconcile after rollback failed (non-fatal) for stage %s",
+            stage, exc_info=True,
+        )
+
+
 def should_defer_selfheal_resurrection(idx_dir: Path, stage: str) -> bool:
     """True if selfheal must NOT re-trigger ``stage`` because it was
     recently rejected by the Write Guard. Called by the selfheal
