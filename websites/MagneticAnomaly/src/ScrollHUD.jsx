@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { ScrollSmoother } from 'gsap/ScrollSmoother';
 import { STOPS } from './stops';
 import { panels } from './portfolio/panels-data';
 
@@ -63,12 +64,15 @@ function MobileNav({ currentStop, activePanel, onSelectStop, onSelectPanel }) {
     if (!open) return;
     const onKey = (e) => { if (e.key === 'Escape') setOpen(false); };
     document.addEventListener('keydown', onKey);
-    // Scroll lock on html AND body — iOS Safari historically only honors it
-    // on body; both are restored on close.
+    // Scroll lock: the ScrollSmoother is the scroller — pause it; overflow on
+    // html/body kept as belt-and-suspenders for any native scroller fallback.
+    const sm = ScrollSmoother.get();
+    if (sm) sm.paused(true);
     document.documentElement.style.overflow = 'hidden';
     document.body.style.overflow = 'hidden';
     return () => {
       document.removeEventListener('keydown', onKey);
+      if (sm) sm.paused(false);
       document.documentElement.style.overflow = '';
       document.body.style.overflow = '';
     };

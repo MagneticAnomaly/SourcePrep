@@ -4,6 +4,7 @@ import { Sphere, Ring, Icosahedron, Stars, useTexture } from '@react-three/drei'
 import * as THREE from 'three';
 import { gsap } from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
+import { ScrollSmoother } from 'gsap/ScrollSmoother';
 import { MagneticParticles, EnceladusParticles, CeresParticles, MakemakeParticles, SaturnParticles } from './particles';
 import { PlanetMaterial } from './planets';
 import Payloads from './portfolio/Payloads';
@@ -14,40 +15,34 @@ import { useGSAP } from '@gsap/react';
 import { ScrollHUD } from './ScrollHUD';
 import { STOPS, ceresPoseAtProgress } from './stops';
 
-gsap.registerPlugin(ScrollTrigger);
+gsap.registerPlugin(ScrollTrigger, ScrollSmoother);
 
 ScrollTrigger.config({ ignoreMobileResize: true });
-// normalizeScroll stays ON for every device: bare false on touch brings back
-// the GSAP+iOS fixed-pin scroll freeze (page unscrollable until refresh),
-// while bare true ships GSAP's worst touch feel (flick momentum replaced with
-// dead-stop). The tuned momentum callback restores flick glide — duration
-// scales with release velocity, capped at 3s — while keeping the freeze fix.
-// DEV: ?ns=off|plain forces modes for A/B verification (dead code in prod).
-// The NSARMED guard makes the call idempotent against any HMR/module
-// re-eval — a second normalizeScroll() stacks a second scroll controller
-// (the "two competing scrolls" suspect) onto the same page.
-let nsArmed = false;
+// ScrollSmoother owns scrolling site-wide (created in useGSAP below, before
+// any trigger builds). One writer for scroll AND content motion — the days
+// of normalizeScroll's synthetic momentum fighting native iOS scrolling
+// (frozen page / dead-stop flicks / divergent overshoot) are over:
+// `smooth: 0` keeps desktop wheel native-feeling exactly as before;
+// `smoothTouch: 0.1` gives touch real inertia with iOS-safe normalization
+// inside Smoother's own engine, and pins live inside the smooth content.
+// DEV gates (?ns=, ?pin=) stay for on-device A/B (dead code in prod).
 const NSMODE = import.meta.env.DEV ? new URLSearchParams(location.search).get('ns') : null;
-// DEV: ?pin=transform forces transform pinning — under normalizeScroll on
-// touch GSAP flips pins to transform anyway; forcing it with normalize OFF
-// is the native-momentum + no-iOS-freeze candidate combination. (dead in prod)
 const PIN_TYPE = import.meta.env.DEV && new URLSearchParams(location.search).get('pin') === 'transform' ? 'transform' : undefined;
-if (!nsArmed) {
-  nsArmed = true;
-  if (NSMODE === 'off') ScrollTrigger.normalizeScroll(false);
-  else if (NSMODE === 'plain') ScrollTrigger.normalizeScroll(true);
-  // normalizeScroll's touch momentum tune: velocityY is px/second (Observer
-  // source). Glide distance = dur x 0.05 x v / 0.227, so duration sets how
-  // MANY "velocity-seconds" you travel. Held-then-released drags get no fake
-  // glide (native feel); slow releases glide a little; hard flicks ride.
-  else ScrollTrigger.normalizeScroll({
-    momentum: (self) => {
-      const v = Math.abs(self.velocityY);
-      if (v < 50) return 0;                      // touch-hold release = dead stop
-      return Math.min(3.2, 2.2 + v / 2500);      // ~2.2s slow glide -> 3.2s flick
-    },
-  });
-}
+
+// Scroll helpers used by every nav path (flights + panel hops). They talk to
+// the Smoother when it exists so scroll writes land in its virtual scroller;
+// window.scrollTo fallback keeps them correct outside the wrapper too.
+const scrollJumpNow = (y) => {
+  const sm = ScrollSmoother.get();
+  if (sm) sm.scrollTop(y, true);
+  else window.scrollTo({ top: y, behavior: 'instant' });
+};
+const scrollSmoothTo = (y) => {
+  const sm = ScrollSmoother.get();
+  if (sm) sm.scrollTo(y, true);
+  else window.scrollTo({ top: y, behavior: 'smooth' });
+};
+const currentScrollY = () => ScrollSmoother.get()?.scrollTop() ?? window.scrollY;
 
 // DEV-ONLY bisection harness for the WebGL flicker report. Visit with
 // ?nogl=<flag>[,<flag>...] to disable individual recent WebGL features and
@@ -685,7 +680,7 @@ function ScrollDebugHUD() {
     if (!(import.meta.env.DEV && new URLSearchParams(location.search).get('debug') === '1')) return;
     let ObserverMod = null;
     import('gsap/Observer').then((m) => { ObserverMod = m.Observer; });
-    let lastY = window.scrollY;
+    let lastY = currentScrollY();
     let lastSentTop = null;
     let scrollEvents = 0;
     const onScroll = () => { scrollEvents++; };
@@ -693,7 +688,7 @@ function ScrollDebugHUD() {
     const iv = setInterval(() => {
       const el = ref.current;
       if (!el) return;
-      const y = window.scrollY;
+      const y = currentScrollY();
       const sent = document.getElementById('gap-to-footer');
       const sentTop = sent ? Math.round(sent.getBoundingClientRect().top) : null;
       const dScroll = y - lastY;
@@ -769,7 +764,7 @@ export default function App() {
       ease: 'power2.in',
       onComplete: () => {
         // Snap while fully invisible — a timer would race the fade and flash
-        if (scrollY !== null) window.scrollTo({ top: scrollY, behavior: 'instant' });
+        if (scrollY !== null) scrollJumpNow(scrollY);
         if (sync) syncScrubToProgress(sync.id, sync.progress);
       },
     });
@@ -781,7 +776,7 @@ export default function App() {
       onComplete: () => {
         // Re-snap guarantees scroll/camera consistency even if the user
         // wheel-scrolled mid-flight.
-        if (scrollY !== null) window.scrollTo({ top: scrollY, behavior: 'instant' });
+        if (scrollY !== null) scrollJumpNow(scrollY);
         const release = () => {
           isNavigatingRef.current = false;
           if (import.meta.env.DEV) window.__isNavFlag = false;
@@ -813,7 +808,7 @@ export default function App() {
     if (stop.snapToTop) {
       const el = document.getElementById(stop.snapToTop);
       if (el) {
-        const desired = el.getBoundingClientRect().top + window.scrollY - 80;
+        const desired = el.getBoundingClientRect().top + currentScrollY() - 80;
         const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
         targetScrollY = Math.min(Math.max(desired, 0), maxScroll);
       }
@@ -884,6 +879,20 @@ export default function App() {
   }, [sceneReady]);
 
   useGSAP(() => {
+    // ScrollSmoother owns the scroller from here on. Created first so all
+    // ScrollTriggers below measure against its virtual scroller.
+    //   smooth: 0        — desktop wheel stays native-speed (unchanged feel)
+    //   smoothTouch: 0.1 — touch gets real inertia inside Smoother's engine
+    //   normalizeScroll  — iOS freeze protection (dev ?ns=off for A/B)
+    const smoother = ScrollSmoother.create({
+      wrapper: '#smooth-wrapper',
+      content: '#smooth-content',
+      smooth: 0,
+      smoothTouch: 0.1,
+      normalizeScroll: NSMODE !== 'off',
+      effects: false,
+    });
+
     // CONSTANTS FOR ORBITS (Hardcoded to match 3D Mesh positions)
     const saturnLookAt = new THREE.Vector3(-15, 0, -45);
     const saturnHighRadius = 120;
@@ -1151,6 +1160,7 @@ export default function App() {
       }
     });
 
+    return () => smoother.kill(); // gsap.context revert tears down triggers on its own
   }, { scope: appContainer });
 
   return (
@@ -1175,16 +1185,21 @@ export default function App() {
         onSelectPanel={navigateToPanel}
       />
 
-      {/* Plain pass-through wrapper — no position/overflow/height classes, so
-          GSAP pinning (which reparents sections into pin-spacers) is
-          unaffected. Targeted by pointToPointNavigate's fade-out. */}
-      <div id="content-layer">
-        <Hero ready={sceneReady} />
-        <Payloads />
-        <Manifesto />
-        <CommLink />
-        <SystemIndex />
-        <Footer />
+      {/* ScrollSmoother owns scrolling. Wrapper = fixed clip; content moves by
+          transform. Plain pass-throughs — no position/overflow/height extras,
+          so GSAP pinning (pin-spacers) measures normally. content-layer stays
+          the fade-out target for pointToPointNavigate. */}
+      <div id="smooth-wrapper" className="fixed inset-0 overflow-hidden">
+        <div id="smooth-content">
+          <div id="content-layer">
+            <Hero ready={sceneReady} />
+            <Payloads />
+            <Manifesto />
+            <CommLink />
+            <SystemIndex />
+            <Footer />
+          </div>
+        </div>
       </div>
 
       <ScrollDebugHUD />
