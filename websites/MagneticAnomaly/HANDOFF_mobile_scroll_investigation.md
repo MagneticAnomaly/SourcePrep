@@ -163,19 +163,33 @@ working until refresh" (the refresh collapses the stack). Class B cannot
 occur in production (no HMR) — but it CORRUPTED today's A/B measurements.
 
 **10-second discriminator on the device:** fully close the tab in Safari's
-tab switcher (not just reload — kill it), open a fresh tab to the same URL,
-feel it. Then in any state that feels wacky, from a desktop console attached
-via Safari Web Inspector (or a `?debug` HUD you add):
+tab switcher (not just reload — kill it), open a fresh tab to
+`http://<mac-ip>:5175/?debug=1` — this surfaces the scroll forensics HUD
+(bottom-left): `y:` window.scrollY, `vis:` viewport position of the
+unpinned `#gap-to-footer`, `sync:` (= Δvisual/Δscroll, healthy ≈ 1.00),
+`evt/s` native scroll rate, `norm:[N]` live normalize-scroll controllers.
 
-```js
-// node_modules gsap Observer module is importable: import { Observer } from 'gsap/Observer'
-// count live normalizer observers — must be exactly 1:
-Observer.getAll().filter(o => o.vars && o.vars.isNormalizer).length
-```
+**Investigation results for class B (2026-09-21, headless):**
+- Fresh page census: exactly 1 normalizer, one listener set. ✓ clean.
+- HMR churn probe (ScrollHUD fast-refresh cycle, same as today's repeated
+  edits): `norm` stayed `[1]` before and after. App.jsx edits full-reload
+  anyway (App exports globalCamera — boundary-incompatible), so no
+  duplicate-observer path reproduces. **Observer stacking is exonerated**
+  unless further evidence appears.
+- An idempotence guard (`nsArmed`) was added around the normalizeScroll
+  call anyway in App.jsx.
 
-If the wacky tab reports ≥2 and a fresh tab of the same build feels correct,
-today's remaining "synthetic momentum is untrustworthy" conclusion is weak
-and the tuned-momentum config deserves a re-test on a clean tab.
+**If class B is dead, "two competing scrolls" most likely names this:**
+scroll position stops the instant the finger lifts whenever GSAP's momentum
+tween declines to run, while the payloads/travel sections' `scrub: 1`
+smoothing keeps the CARDS and camera easing for ~1s afterward — the page
+content visibly glides after the scrollbar stops (or stops while GSAP
+still eases). Portfolio is the only section with scrub:1 smoothing, which
+is EXACTLY why Eric perceives momentum there and nowhere else. Two motion
+sources, not two scroll controllers. Test on the HUD: if `sync` stays ~1.0
+during flicks while the feel is still wrong, the real tension is
+scrollbar-vs-scrub-tail, and the fix is making scrollbar momentum reliable
+(H7 → ScrollSmoother) rather than finding a second controller.
 
 ### 5.6 Prior conclusions
 

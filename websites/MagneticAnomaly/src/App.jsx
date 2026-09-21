@@ -23,24 +23,31 @@ ScrollTrigger.config({ ignoreMobileResize: true });
 // dead-stop). The tuned momentum callback restores flick glide — duration
 // scales with release velocity, capped at 3s — while keeping the freeze fix.
 // DEV: ?ns=off|plain forces modes for A/B verification (dead code in prod).
+// The NSARMED guard makes the call idempotent against any HMR/module
+// re-eval — a second normalizeScroll() stacks a second scroll controller
+// (the "two competing scrolls" suspect) onto the same page.
+let nsArmed = false;
 const NSMODE = import.meta.env.DEV ? new URLSearchParams(location.search).get('ns') : null;
 // DEV: ?pin=transform forces transform pinning — under normalizeScroll on
 // touch GSAP flips pins to transform anyway; forcing it with normalize OFF
 // is the native-momentum + no-iOS-freeze candidate combination. (dead in prod)
 const PIN_TYPE = import.meta.env.DEV && new URLSearchParams(location.search).get('pin') === 'transform' ? 'transform' : undefined;
-if (NSMODE === 'off') ScrollTrigger.normalizeScroll(false);
-else if (NSMODE === 'plain') ScrollTrigger.normalizeScroll(true);
-// normalizeScroll's touch momentum tune: velocityY is px/second (Observer
-// source). Glide distance = dur x 0.05 x v / 0.227, so duration sets how
-// MANY "velocity-seconds" you travel. Held-then-released drags get no fake
-// glide (native feel); slow releases glide a little; hard flicks ride.
-else ScrollTrigger.normalizeScroll({
-  momentum: (self) => {
-    const v = Math.abs(self.velocityY);
-    if (v < 50) return 0;                      // touch-hold release = dead stop
-    return Math.min(3.2, 2.2 + v / 2500);      // ~2.2s slow glide -> 3.2s flick
-  },
-});
+if (!nsArmed) {
+  nsArmed = true;
+  if (NSMODE === 'off') ScrollTrigger.normalizeScroll(false);
+  else if (NSMODE === 'plain') ScrollTrigger.normalizeScroll(true);
+  // normalizeScroll's touch momentum tune: velocityY is px/second (Observer
+  // source). Glide distance = dur x 0.05 x v / 0.227, so duration sets how
+  // MANY "velocity-seconds" you travel. Held-then-released drags get no fake
+  // glide (native feel); slow releases glide a little; hard flicks ride.
+  else ScrollTrigger.normalizeScroll({
+    momentum: (self) => {
+      const v = Math.abs(self.velocityY);
+      if (v < 50) return 0;                      // touch-hold release = dead stop
+      return Math.min(3.2, 2.2 + v / 2500);      // ~2.2s slow glide -> 3.2s flick
+    },
+  });
+}
 
 // DEV-ONLY bisection harness for the WebGL flicker report. Visit with
 // ?nogl=<flag>[,<flag>...] to disable individual recent WebGL features and
@@ -666,6 +673,59 @@ const SceneContents = memo(function SceneContents({ onReady }) {
   );
 });
 
+// Dev-only scroll forensics HUD: visit with ?debug=1 (dev server only).
+// Overlays scrollY vs the VISUAL position of an unpinned element
+// (#gap-to-footer): with one healthy scroll controller those two move 1:1
+// (sync ≈ 1.0). If a second scroller/compositor writes position without
+// moving scrollY (or the reverse), sync drifts away from 1 — i.e. the
+// "two competing scrolls" suspicion becomes a number instead of a vibe.
+function ScrollDebugHUD() {
+  const ref = useRef();
+  useEffect(() => {
+    if (!(import.meta.env.DEV && new URLSearchParams(location.search).get('debug') === '1')) return;
+    let ObserverMod = null;
+    import('gsap/Observer').then((m) => { ObserverMod = m.Observer; });
+    let lastY = window.scrollY;
+    let lastSentTop = null;
+    let scrollEvents = 0;
+    const onScroll = () => { scrollEvents++; };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    const iv = setInterval(() => {
+      const el = ref.current;
+      if (!el) return;
+      const y = window.scrollY;
+      const sent = document.getElementById('gap-to-footer');
+      const sentTop = sent ? Math.round(sent.getBoundingClientRect().top) : null;
+      const dScroll = y - lastY;
+      let sync = '—';
+      if (sentTop !== null && lastSentTop !== null) {
+        const dVisual = lastSentTop - sentTop; // content moves up as scroll goes down
+        if (Math.abs(dScroll) > 1 || Math.abs(dVisual) > 1) {
+          sync = dScroll !== 0 ? (dVisual / dScroll).toFixed(2) : '0≠0!';
+        }
+      }
+      lastY = y; lastSentTop = sentTop;
+      let normalizers = '?', velocity = '';
+      if (ObserverMod) {
+        const all = (ObserverMod.getAll ? ObserverMod.getAll() : []).filter(o => o.vars && o.vars.isNormalizer);
+        normalizers = String(all.length);
+        const nrm = ObserverMod.getById && ObserverMod.getById('normalizer');
+        if (nrm) velocity = ` v:${Math.round(nrm.velocityY || 0)}`;
+      }
+      el.textContent = `y:${Math.round(y)} vis:${sentTop ?? '—'} sync:${sync} evt/s:${scrollEvents * 10} norm:[${normalizers}]${velocity}`;
+      scrollEvents = 0;
+    }, 120);
+    return () => { clearInterval(iv); window.removeEventListener('scroll', onScroll); };
+  }, []);
+  return (
+    <div
+      ref={ref}
+      className="fixed bottom-2 left-2 z-[9999] pointer-events-none font-mono text-[11px] text-signal bg-black/70 px-2 py-1 rounded"
+      style={{ display: import.meta.env.DEV && typeof location !== 'undefined' && new URLSearchParams(location.search).get('debug') === '1' ? 'block' : 'none' }}
+    />
+  );
+}
+
 export default function App() {
   const appContainer = useRef();
   const [sceneReady, setSceneReady] = useState(false);
@@ -1126,6 +1186,8 @@ export default function App() {
         <SystemIndex />
         <Footer />
       </div>
+
+      <ScrollDebugHUD />
     </div>
   );
 }
