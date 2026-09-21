@@ -9,6 +9,7 @@
 //     tagMobile?,                            // bracket tag shown below md only (falls back to tag)
 //     tagline (short — footer + panel <strong> lead),
 //     blurb (long — panel body only),
+//     blurbCompact (~2/3 trim of blurb — alt body for tight layouts),
 //     bullets: [..],
 //     cardOverlay?: boolean,                 // optional hover-gradient overlay (SourcePrep only)
 //     mockup: { type, ...variantProps }
@@ -38,6 +39,7 @@ export const panels = [
     url: 'https://halbert.computer',
     tagline: 'The mind in your computer and the smart in your home.',
     blurb: 'Halbert bridges host management and home automation into one local intelligence. It speaks in first person as the machine itself — reading its own sensors, logs, and drives, saying what’s off before it becomes your problem, turning out the lights when you ask, and giving your AI tools MCP access to your systems, their configs, and their hardware.',
+    blurbCompact: 'Halbert bridges host management and home automation into one local intelligence. It speaks as the machine itself — flagging what’s off before it’s your problem, turning out the lights when you ask, and giving your AI tools MCP access to its systems.',
     bullets: [
       'Proactive Triage Before It Becomes Your Problem',
       'Host Management + Home Automation, Bridged',
@@ -72,6 +74,7 @@ export const panels = [
     url: 'https://applivation.app',
     tagline: 'Job applications made easy.',
     blurb: 'Applivation is an autofill for job applications. It maps your saved career history onto grueling ATS forms in seconds, syncs invisibly through iCloud, and never auto-submits — you review and confirm every field. Privacy-first across iPhone, iPad, and Mac, with no third-party accounts and zero data mining.',
+    blurbCompact: 'Applivation is an autofill for job applications. Your saved career history maps onto ATS forms in seconds — never auto-submitted, you confirm every field. Privacy-first on iPhone, iPad, and Mac, zero data mining.',
     bullets: [
       'Autofill ATS Forms in Seconds',
       'iCloud Sync, Zero Data Mining',
@@ -115,6 +118,7 @@ export const panels = [
     url: 'https://sourceprep.io',
     tagline: 'The Context Engine for AI-Assisted Software Engineering.',
     blurb: 'SourcePrep bridges the gap between massive, complex codebases and LLMs by providing precise, graph-augmented context. It uses advanced AST parsing to trace dependencies, effectively fighting Context Bloat and reducing token costs.',
+    blurbCompact: 'SourcePrep gives LLMs precise, graph-augmented context for massive codebases — tracing dependencies to fight Context Bloat and cut token costs.',
     bullets: [
       'Native Semantic Search (Local ONNX)',
       'Code Graph & Trace Expansion',
@@ -142,6 +146,7 @@ export const panels = [
     url: 'https://homecolab.app',
     tagline: 'Find a Home... Together.',
     blurb: 'HomeColab is the ultimate shared workspace for homebuyers and a silent intelligence engine for real estate agents. It replaces messy group texts and notification noise with a structured, intent-driven experience.',
+    blurbCompact: 'HomeColab is a shared workspace for homebuyers and a silent intelligence engine for agents — no more messy group texts.',
     bullets: [
       'Universal Link Unfurling',
       'Partner Alignment & Heat Scores',
@@ -180,6 +185,7 @@ export const panels = [
     url: 'https://dinner.vision',
     tagline: 'Turn what you have into what you can cook.',
     blurb: 'An intelligent mobile app designed to eliminate decision fatigue. Harnessing the power of computer vision, it instantly transforms the random ingredients in your fridge into delicious, actionable meal ideas.',
+    blurbCompact: 'A mobile app that eliminates decision fatigue — computer vision turns the random ingredients in your fridge into actionable meal ideas.',
     bullets: [
       'Camera-First Ingredient Detection',
       'Smart Pantry Assumptions',
@@ -214,6 +220,7 @@ export const panels = [
     url: 'https://debate.haus',
     tagline: 'Elevating the Digital Public Square.',
     blurb: 'A video-first platform engineered to elevate the quality of online conversation. Moving beyond toxic comment threads, DebateHaus offers a structured, purpose-built format for civil, good-faith debate between creators, intellectuals, and institutions.',
+    blurbCompact: 'A video-first platform built to elevate online conversation — a structured format for civil, good-faith debate between creators, intellectuals, and institutions.',
     bullets: [
       'Structured Pre-Debate Negotiation',
       'Private Video Recording Environment',
