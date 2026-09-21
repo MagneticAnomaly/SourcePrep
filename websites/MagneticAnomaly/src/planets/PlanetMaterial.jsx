@@ -137,16 +137,22 @@ uniform vec3 uSunDirection;`
         '#include <opaque_fragment>',
         `
 if ( uAtmosphereIntensity > 0.0 ) {
+  // Atmosphere is a limb phenomenon: compute it from the UNPERTURBED
+  // surface normal. geometryNormal carries the normal-map/bump noise, so
+  // sampling it made the rim glow flicker at texel scale as the planet
+  // rotated — and the glow sits at the Bloom threshold, which amplified
+  // the noise into whole-canvas pulsing (reported as light-bulb
+  // flickering; isolated via the ?nogl=atmosphere kill switch).
   vec3 viewDir = normalize( vViewPosition );
-  float NdotV = max( 0.0, dot( geometryNormal, viewDir ) );
+  float NdotV = max( 0.0, dot( nonPerturbedNormal, viewDir ) );
   float fresnel = pow( 1.0 - NdotV, uAtmospherePower );
-  
+
   // Transform world sun direction into view space
   vec3 sunDirView = normalize( mat3( viewMatrix ) * uSunDirection );
   // No night-side floor: the limb only glows where the sun actually grazes it,
   // otherwise the dark side picks up a faint halo that reads as ambient light
-  float sunFactor = pow( saturate( dot( geometryNormal, sunDirView ) ), 1.5 );
-  
+  float sunFactor = pow( saturate( dot( nonPerturbedNormal, sunDirView ) ), 1.5 );
+
   outgoingLight += uAtmosphereColor * ( fresnel * uAtmosphereIntensity * sunFactor );
 }
 #include <opaque_fragment>`
