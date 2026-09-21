@@ -328,13 +328,15 @@ function Manifesto() {
     <>
       <div id="gap-to-manifesto" className="h-[150vh] pointer-events-none" />
       <section id="manifesto" ref={container} className="w-full h-[100dvh] relative z-10 flex flex-col items-center justify-center px-6 pointer-events-none">
-        <div className="text-center w-full max-w-5xl mx-auto">
+        <div className="text-center w-full max-w-6xl mx-auto">
           {/* Subtitle mask strip: OUT OF FLOW so the visible text block below
               centers as a unit. top-anchored (no CSS transform — GSAP's
-              entrance/scrub tweens animate this element's y and x). The 12rem
-              offset puts the bar ~one citation-gap above the headline so the
-              top gap mirrors the headline→citation gap (48px at desktop). */}
-          <div className="manifesto-neutral absolute left-0 top-[calc(50%-12rem)] w-screen flex items-center justify-center" style={{ height: '2.5rem' }}>
+              entrance/scrub tweens animate this element's y and x). The bar
+              (top −140px, 40px tall → bottom edge −100px) and the citation
+              (top +100px) mirror each other around the section center, so
+              with the headline alone in flow the two gaps are equal by
+              construction (~52px at the 96px headline). */}
+          <div className="manifesto-neutral absolute left-0 top-[calc(50%-140px)] w-screen flex items-center justify-center" style={{ height: '2.5rem' }}>
             <div className="subtitle-mask-manifesto absolute w-screen h-full bg-[#030305]/95 backdrop-blur-sm border-y border-white/5 flex items-center justify-center translate-z-0"
               style={{ clipPath: 'polygon(0% 0%, 0% 0%, 0% 100%, 0% 100%)' }}>
               <p className="absolute w-screen text-center font-mono text-[#8B949E] max-md:text-[3.2vw] md:text-base tracking-widest uppercase" style={{ textShadow: '0 0 10px rgba(255,255,255,0.1)' }}>
@@ -343,12 +345,12 @@ function Manifesto() {
               </p>
             </div>
           </div>
-          <h2 className="manifesto-drama font-serif text-5xl md:text-7xl lg:text-8xl italic text-white leading-tight max-md:text-[3.5em] max-md:leading-[1.1] max-sm:px-0 max-md:px-[0.25em] drop-shadow-[1px_2px_10px_rgba(0,0,0,0.8)] md:drop-shadow-[1px_2px_30px_rgba(0,0,0,0.4)]">
+          <h2 className="manifesto-drama font-serif text-5xl md:text-7xl xl:text-8xl italic text-white leading-tight max-md:text-[3.5em] max-md:leading-[1.1] max-sm:px-0 max-md:px-[0.25em] drop-shadow-[1px_2px_10px_rgba(0,0,0,0.8)] md:drop-shadow-[1px_2px_30px_rgba(0,0,0,0.4)]">
             {/* App Design is a Puzzle & Strategy Game. */}
-            Have fun arriving there.
+            So have fun arriving&nbsp;there.
           </h2>
-          <div className="manifesto-coda">
-            <p className="mt-12 md:mt-14 inline-block bg-[#030305]/95 backdrop-blur-sm border-y border-white/5 px-4 py-1.5 font-mono italic text-titan text-sm md:text-base tracking-widest">
+          <div className="manifesto-coda absolute left-0 top-[calc(50%+100px)] w-screen text-center">
+            <p className="inline-block bg-[#030305]/95 backdrop-blur-sm border-y border-white/5 px-4 py-1.5 font-mono italic text-titan text-sm md:text-base tracking-widest">
               – A Design Methodology
             </p>
           </div>
