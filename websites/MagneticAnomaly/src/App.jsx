@@ -695,7 +695,16 @@ export default function App() {
     }
     if (targetScrollY === null) {
       const targetTrigger = ScrollTrigger.getById('st-' + stop.triggerId);
-      if (targetTrigger) targetScrollY = targetTrigger.start;
+      if (targetTrigger) {
+        // Stops with landingProgress (Origin, Manifesto) land mid-pin so the
+        // section's top bar has finished revealing on arrival — the bar's
+        // clip-path open completes at 0.4 of the pin. Their STOPS poses are
+        // the scrub poses at that progress, so landing == scroll-resume still
+        // holds. Other stops snap to the pin start as before.
+        const landing = stop.landingProgress ?? 0;
+        targetScrollY =
+          targetTrigger.start + landing * (targetTrigger.end - targetTrigger.start);
+      }
     }
 
     // HUD switches at CLICK time, not on arrival: the orange dot moves
