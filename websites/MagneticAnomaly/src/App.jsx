@@ -347,10 +347,10 @@ function Manifesto() {
             It is what it could&nbsp;be.
           </h2>
           <div className="manifesto-coda">
-            <p className="font-serif text-2xl md:text-4xl lg:text-5xl italic text-white leading-tight drop-shadow-[1px_2px_10px_rgba(0,0,0,0.8)] md:drop-shadow-[1px_2px_30px_rgba(0,0,0,0.4)]">
+            <p className="font-serif text-[1.725rem] md:text-[2.59rem] lg:text-[3.45rem] italic text-white leading-tight drop-shadow-[1px_2px_10px_rgba(0,0,0,0.8)] md:drop-shadow-[1px_2px_30px_rgba(0,0,0,0.4)]">
               {'{And have fun arriving there}'}
             </p>
-            <p className="mt-4 font-mono italic text-titan text-sm md:text-base tracking-widest">
+            <p className="mt-4 inline-block bg-[#030305]/95 backdrop-blur-sm border-y border-white/5 px-4 py-1.5 font-mono italic text-titan text-sm md:text-base tracking-widest">
               – A Design Methodology
             </p>
           </div>
