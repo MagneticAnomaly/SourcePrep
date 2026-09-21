@@ -439,18 +439,18 @@ function CommLink() {
     <>
       <div id="gap-to-commlink" className="h-[150vh] pointer-events-none" />
       <section id="commlink" className="w-full py-32 px-6 relative z-10">
-        <div className="max-w-3xl mx-auto glass-panel rounded-[3rem] p-8 md:p-16 text-center">
-          <h3 className="font-mono text-sm tracking-[0.2em] text-titan mb-4">// CONTACT US</h3>
-          <h2 className="font-sans font-bold text-3xl md:text-4xl uppercase tracking-wider mb-10">Support & Inquiries</h2>
-          <p className="font-mono text-telemetry text-sm md:text-base mb-5">For inquiries, contact:</p>
-          {/* TODO(Eric): questions@magneticanomaly.llc must be CREATED in the
-              magneticanomaly.llc hosting panel before this address can
-              receive mail — tracked in docs/email-strategy/MASTER_EMAIL_AUDIT.md */}
+        <div className="max-w-2xl mx-auto glass-panel rounded-[3rem] p-10 md:p-16 text-center">
+          <h3 className="font-mono text-sm tracking-[0.2em] text-titan mb-6">// CONTACT US</h3>
+          <p className="font-mono text-telemetry text-sm md:text-base mb-10">For inquiries, contact:</p>
+          {/* Email intentionally HIDDEN behind the button — it lives only in
+              the href. TODO(Eric): questions@magneticanomaly.llc must be
+              CREATED in the hosting panel before it can receive mail —
+              tracked in docs/email-strategy/MASTER_EMAIL_AUDIT.md */}
           <a
             href="mailto:questions@magneticanomaly.llc"
-            className="font-mono text-titan text-lg md:text-2xl tracking-wide underline decoration-titan/40 underline-offset-8 hover:decoration-titan hover:text-ice transition-all break-all"
+            className="group inline-flex items-center font-mono font-bold text-sm uppercase tracking-widest bg-titan hover:bg-titan/80 text-void px-12 py-4 rounded-xl transition-colors"
           >
-            questions@magneticanomaly.llc
+            Email Us <ArrowRight className="w-4 h-4 ml-2 group-hover:translate-x-1 transition-transform" />
           </a>
 
           {/* PARKED (2026-09-21): FAQ + secure contact form. Uncomment the
