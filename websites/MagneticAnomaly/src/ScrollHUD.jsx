@@ -44,10 +44,126 @@ function Wordmark() {
   );
 }
 
+// Mobile navigation: a hamburger that fades in top-right once the wordmark
+// has docked left (same >50px scroll threshold), opening a full-screen menu
+// of the same STOPS the desktop rail navigates by — including the portfolio
+// sub-stops while Portfolio is the active stop. Selection closes the menu and
+// fires the identical pointToPointNavigate / navigateToPanel callbacks.
+function MobileNav({ currentStop, activePanel, onSelectStop, onSelectPanel }) {
+  const [open, setOpen] = useState(false);
+  const [scrolled, setScrolled] = useState(() => window.scrollY > 50);
+
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 50);
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e) => { if (e.key === 'Escape') setOpen(false); };
+    document.addEventListener('keydown', onKey);
+    document.documentElement.style.overflow = 'hidden'; // scroll lock
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.documentElement.style.overflow = '';
+    };
+  }, [open]);
+
+  const goStop = (i) => { setOpen(false); onSelectStop(i); };
+  const goPanel = (p) => { setOpen(false); onSelectPanel(p); };
+
+  return (
+    <div className="sm:hidden">
+      {/* Toggle — two bars that cross into an X */}
+      <button
+        aria-label={open ? 'Close menu' : 'Open menu'}
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        style={{ top: 'max(0.9rem, env(safe-area-inset-top))' }}
+        className={`fixed right-6 z-[70] w-10 h-10 transition-all duration-500 ${
+          scrolled || open ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+        }`}
+      >
+        <span
+          className={`absolute left-1/2 block w-5 h-0.5 bg-ice -translate-x-1/2 transition-all duration-300 ${
+            open ? 'top-1/2 -translate-y-1/2 rotate-45' : 'top-[calc(50%-4px)]'
+          }`}
+        />
+        <span
+          className={`absolute left-1/2 block w-5 h-0.5 bg-ice -translate-x-1/2 transition-all duration-300 ${
+            open ? 'top-1/2 -translate-y-1/2 -rotate-45' : 'top-[calc(50%+3px)]'
+          }`}
+        />
+      </button>
+
+      {/* Overlay menu — tap the dim to close */}
+      <div
+        aria-hidden={!open}
+        onClick={() => setOpen(false)}
+        style={{ touchAction: 'none', overscrollBehavior: 'contain' }}
+        className={`fixed inset-0 z-[60] bg-void/85 backdrop-blur-md transition-opacity duration-300 flex items-center justify-center ${
+          open ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+        }`}
+      >
+        <nav
+          aria-label="Stop menu"
+          className="flex flex-col items-center space-y-6"
+          onClick={(e) => e.stopPropagation()}
+        >
+          {STOPS.map((stop, i) => {
+            const isActive = currentStop === i;
+            const showSubStops = Boolean(stop.expandable) && isActive;
+            return (
+              <React.Fragment key={stop.id}>
+                <button
+                  onClick={() => goStop(i)}
+                  aria-current={isActive ? 'true' : undefined}
+                  style={{ transitionDelay: open ? `${i * 45}ms` : '0ms' }}
+                  className={`font-sans font-bold text-2xl tracking-widest transition-all duration-300 ${
+                    open ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-3'
+                  } ${isActive ? 'text-titan' : 'text-ice/80'}`}
+                >
+                  <span className="font-mono text-xs text-telemetry/60 mr-3 align-middle">
+                    {stop.num}
+                  </span>
+                  {stop.name}
+                </button>
+                {showSubStops && (
+                  <div className="flex flex-col items-center space-y-3 -mt-2">
+                    {panels.map((panel, panelIndex) => (
+                      <button
+                        key={panel.id}
+                        onClick={() => goPanel(panelIndex)}
+                        aria-current={activePanel === panelIndex ? 'true' : undefined}
+                        className={`font-mono text-sm tracking-widest transition-all duration-300 ${
+                          open ? 'opacity-100' : 'opacity-0'
+                        } ${activePanel === panelIndex ? 'text-titan' : 'text-telemetry'}`}
+                      >
+                        {panel.name}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </React.Fragment>
+            );
+          })}
+        </nav>
+      </div>
+    </div>
+  );
+}
+
 export function ScrollHUD({ currentStop, activePanel, onSelectStop, onSelectPanel }) {
   return (
     <>
       <Wordmark />
+      <MobileNav
+        currentStop={currentStop}
+        activePanel={activePanel}
+        onSelectStop={onSelectStop}
+        onSelectPanel={onSelectPanel}
+      />
       <nav
         aria-label="Stop navigation"
         style={{ paddingRight: 'env(safe-area-inset-right)' }}
