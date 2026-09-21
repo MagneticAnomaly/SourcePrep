@@ -13,7 +13,11 @@
 //    (listening, recognized, thinking, speaking) driven by the shared demo
 //    voice — a purely synthetic energy signal, silent, no AudioContext.
 //  - The status strip, the "Looking over what changed while you were out…"
-//    caption, the touch-bar hints, the home indicator, and the platform line.
+//    caption, the touch-bar hints, and the home indicator.
+//
+// The marketing plate's platform line ("Mac • Linux • Home Assistant",
+// under the device there) is deliberately NOT lifted: that content lives in
+// the panel's bracket tag here.
 //
 // Adaptations for this site (the only changes this file makes):
 //  - The Halbert palette is pinned on `.voice-plate` in index.css (light-theme
@@ -129,17 +133,6 @@ export default function VoiceModePlate({ className = '' }) {
             style={{ backgroundColor: 'color-mix(in srgb, var(--color-canvas) 35%, transparent)' }}
           />
         </div>
-      </div>
-
-      {/* platform line — absolutely placed below the frame so neither the
-          device's fit-to-frame scale nor the slot's flow is affected at any
-          viewport (color is handled by .voice-platform in index.css: bone on
-          this site's dark card, where the source sets ink on bone paper). */}
-      <div
-        className="voice-platform absolute inset-x-0 text-center text-[13px] font-mono font-bold uppercase tracking-[0.2em] whitespace-nowrap"
-        style={{ top: 'calc(100% + 10px)' }}
-      >
-        Mac • Linux • Home Assistant
       </div>
     </div>
   );

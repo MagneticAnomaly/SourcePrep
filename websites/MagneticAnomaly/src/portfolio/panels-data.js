@@ -31,11 +31,11 @@ export const panels = [
     id: 'halbert',
     status: 'live',
     name: 'Halbert',
-    tag: '[ VOICE / HOME-SERVER ]',
+    tag: '[ MAC • LINUX • HOME ASSISTANT ]',
     icon: '/Halbert-logo.svg',
     url: 'https://halbert.computer',
     tagline: 'The mind in your computer and the smart in your home.',
-    blurb: 'Halbert bridges host management and home automation into one local intelligence. It speaks in first person as the machine itself — reading its own sensors, logs, and drives, saying what’s off before it becomes your problem, turning out the lights when you ask, and giving your AI tools MCP access to your systems, their configs, and their hardware. Nothing leaves the machine unless you connect it.',
+    blurb: 'Halbert bridges host management and home automation into one local intelligence. It speaks in first person as the machine itself — reading its own sensors, logs, and drives, saying what’s off before it becomes your problem, turning out the lights when you ask, and giving your AI tools MCP access to your systems, their configs, and their hardware.',
     bullets: [
       'Proactive Triage Before It Becomes Your Problem',
       'Host Management + Home Automation, Bridged',

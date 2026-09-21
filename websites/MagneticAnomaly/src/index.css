@@ -98,9 +98,3 @@ body {
   top: 0;
   left: 0;
 }
-
-/* The platform line is ink-on-paper on the marketing site; here it sits on
-   the void card, so it gets bone at reduced opacity instead. */
-.voice-platform {
-  color: rgba(247, 244, 238, 0.75);
-}

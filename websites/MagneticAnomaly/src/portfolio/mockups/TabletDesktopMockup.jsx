@@ -24,10 +24,10 @@
 // element is `display:none` on mobile, so GSAP's yPercent tween is harmless
 // there.
 //
-// Sizing: the tablet frame is width-driven (aspect 3/4, 405px -> 540px tall +
-// the platform line below, inside the 600px state cell; `max-w-full` lets it
-// flex-clamp on narrow md columns — the plate's fit-to-width scale handles
-// the rest, which is exactly what the true-scale-model was built for).
+// Sizing: the tablet frame is width-driven (aspect 3/4, 405px -> 540px tall,
+// centered in the 600px state cell; `max-w-full` lets it flex-clamp on narrow
+// md columns — the plate's fit-to-width scale handles the rest, which is
+// exactly what the true-scale-model was built for).
 //
 // Owns its entire mockup-column wrapper end-to-end — <Panel> must NOT wrap
 // this in a shared column div (same contract as the other variants).
