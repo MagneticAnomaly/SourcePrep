@@ -70,3 +70,37 @@ body {
   margin: 0 !important;
   padding: 0 !important;
 }
+
+/* ------------------------------------------------------------------ */
+/* Halbert kiosk tablet — vendored from halbert.computer (see
+   src/portfolio/mockups/halbert/). The plate's inline styles reference
+   Halbert's token names (var(--color-ink), color-mix(...)); the light-theme
+   values from Halbert's shared-tokens/tokens.css are pinned HERE so the
+   vendored JSX stays byte-identical to its source. The plate shadow uses
+   Halbert's dark-theme value — this site's ground is dark. The frame's own
+   width budget lives with the consumer (the mockup variant passes a width
+   class); this block sets only the aspect + the palette. */
+.voice-plate {
+  --color-canvas: #F7F4EE; /* bone-100 — screen text, chips */
+  --color-ink: #1C1917;    /* graphite-900 — device shell, screen ground */
+  --color-accent: #D34E24; /* vermilion-600 — the mark, the speak chip */
+  --shadow-plate: 0 12px 32px -16px rgba(0, 0, 0, 0.75);
+  --tracking-label: 0.08em;
+  position: relative;
+  aspect-ratio: 3 / 4;
+}
+
+/* transform: scale() doesn't affect layout — without absolute positioning
+   the unscaled 640px-tall device would stretch the frame (same reason as
+   the marketing site). */
+.voice-device {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
+/* The platform line is ink-on-paper on the marketing site; here it sits on
+   the void card, so it gets bone at reduced opacity instead. */
+.voice-platform {
+  color: rgba(247, 244, 238, 0.75);
+}
