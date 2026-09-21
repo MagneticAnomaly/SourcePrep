@@ -107,10 +107,16 @@ export default function HybridDesktopPhonesMockup({ innerClass, desktop, phones 
   return (
     <div className="w-full lg:w-7/12 sm:scale-75 md:scale-100 relative max-md:min-h-0 max-md:flex-1 max-md:flex max-md:items-start max-md:justify-center md:h-[min(600px,68vh)]">
       {/* Mobile (<768px): same 2-state vertical reveal as md+. Clip height is
-          ASPECT-DRIVEN (20/21 ≈ width x 1.05 ≈ phone height + ~15px) because
-          the phones are width-driven — a fixed clip either cropped their tops
-          (Plus/Max widths) or pooled air oddly. Phones are TOP-anchored like
-          the dual-phone variants; air lives below them, nothing above. */}
+          ASPECT-DRIVEN (20/21 = width x 1.05) because the phones are
+          width-driven — a fixed clip either cropped their tops (Plus/Max
+          widths) or pooled air oddly. Since PhoneFrame moved its 6/13 ratio
+          onto the screen, a phone stands ~0.93 x the column width, so 1.05
+          leaves ~40px of slack under the pair rather than the ~15px it was
+          first tuned for. That slack is harmless — state 2's desktop is
+          top-anchored in its own cell and does not move — so the ratio stays
+          as-is instead of chasing a magic number that only holds at one
+          width. Phones are TOP-anchored like the dual-phone variants; air
+          lives below them, nothing above. */}
       <div className="md:hidden w-full aspect-[20/21] overflow-hidden relative">
         <div className={`${innerClass} flex flex-col w-full h-[200%]`}>
           <div className="h-1/2 w-full flex items-start justify-center gap-5">
