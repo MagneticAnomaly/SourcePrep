@@ -32,6 +32,11 @@
     the freeze class showing up from the compositor side.
 - **The two config axes are now dev-gated** for instant on-device A/B; see §5.
 - Everything I verified and rejected is in §6 so nobody re-treads.
+- **LATE-BREAKING: there are probably TWO separate bugs** — a production
+  baseline (GSAP-normalized momentum feels dead on iOS) and a dev-only
+  Observer-duplication artifact from today's HMR churn that corrupted our
+  on-device A/B results. Read §5.5 before trusting any negative measurement
+  against any config made on a long-lived tab.
 
 ## 1. Symptom reports (chronological, from Eric's phone)
 
