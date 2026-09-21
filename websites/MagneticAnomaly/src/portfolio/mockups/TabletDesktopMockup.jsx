@@ -24,12 +24,14 @@
 // is harmless.
 //
 // Sizing: `.voice-plate` is aspect-3/4 and the device is a true scale model
-// fitted by a single CSS scale, so it never reflows and can be driven from
-// either axis. md+ drives it by WIDTH (405px -> 540px tall, centered in the
-// 600px state cell; `max-w-full` flex-clamps it on narrow md columns). Mobile
-// drives it by HEIGHT — see the stage note on the `md:hidden` block below: the
-// clip is the COLUMN, and each state sizes its own device inside it, so the
-// desktop always matches SourcePrep's.
+// fitted by a single CSS scale, so it never reflows. Both breakpoints drive it
+// by WIDTH. md+: a flat 405px -> 540px tall, centered in the 600px state cell,
+// with `max-w-full` to flex-clamp on narrow md columns. Mobile: 69.75% of the
+// column = 1.5 phones wide, which lands it at a phone's exact height — see the
+// stage note on the `md:hidden` block below. Never size it by height there: a
+// device pinned to the stage height becomes the tallest thing on the page with
+// no buffer, and is the first casualty when Safari's chrome shortens the
+// viewport.
 //
 // Column (mobile): `sm:scale-75` and `max-md:min-h-0` both match SourcePrep's
 // column rather than diverging from it. The hybrids previously used
@@ -78,17 +80,21 @@ export default function TabletDesktopMockup({ innerClass, desktop }) {
           at the column width, identical to SourcePrep's, and each state sizes
           its OWN device inside it.
 
-          The tablet is the same idea from the other side: it is HEIGHT-driven
-          (`h-full` against the state cell) and `.voice-plate` carries
-          `aspect-ratio: 3/4`, so its width falls out of the cell height at any
-          column width. A fixed px width would shrink away on wide phones —
-          the mirror of the bug above. */}
+          The tablet is sized off the PHONES, not off the cell. A phone is
+          `w-[46.5%]` (PhoneFrame), so at 1.5 phones wide — `w-[69.75%]` — a
+          3/4 plate stands 0.6975 x 4/3 = 0.93 x the column width, which is a
+          phone's own height to within a pixel. It therefore reads as a
+          tablet (half again as wide as a phone) while sharing the phones'
+          height, and inherits their ~0.12W of slack inside the 1.05W stage.
+          It must NOT be `h-full`: that pinned it to the full stage height,
+          made it the tallest device on the site, and left it zero buffer, so
+          it was the first thing Safari's chrome cut off on a real phone. */}
       <div className="md:hidden w-full aspect-[20/21] overflow-hidden relative">
         <div className={`${innerClass} flex flex-col w-full h-[200%]`}>
           {/* State 1: the kiosk tablet, top-anchored like the dual-phone
               variants (air below the device, never above it). */}
           <div className="h-1/2 w-full flex items-start justify-center">
-            <VoiceModePlate className="h-full" />
+            <VoiceModePlate className="w-[69.75%]" />
           </div>
           {/* State 2: the desktop, TOP-anchored and full column width — the
               same place and size SourcePrep's desktop sits. `items-center`
