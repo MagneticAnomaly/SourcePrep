@@ -807,6 +807,13 @@ export default function App() {
     // Camera arc (PI -> 0 over the pin) is computed from self.progress in
     // onUpdate below via ceresPoseAtProgress — no timeline tween needed.
 
+    // LOAD-BEARING: anchor the timeline's duration to N*4 virtual units.
+    // Content tweens only reach unit (N-1)*4 + 2 = 18 for N=5; without this
+    // ghost the timeline measures 18 units long and ScrollTrigger's scrub
+    // maps the 15000px pin over a 20-unit grid AS IF it were 18 — every
+    // panel nav snap and progress computation lands 10% early, mid-swipe.
+    payloadTl.set({}, {}, totalUnits);
+
     // Initial State: hide off-screen panels to prevent backdrop-filter blur compositing
     const hideSelector = panels.slice(1).map((_, i) => `.app-panel-${i + 2}`).join(", ");
     gsap.set(hideSelector, { x: "105vw", visibility: "hidden" });

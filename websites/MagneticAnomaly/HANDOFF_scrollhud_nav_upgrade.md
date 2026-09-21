@@ -804,3 +804,17 @@ fun to click.
    scroll (CameraRig's 0.03 lerp still damps), while cards keep their 1s
    smoothing. Dev-only probes added: `window.__globalCamera`, `__ST`,
    `__isNavFlag` (all DEV-gated, DCE'd in production).
+
+7. **Timeline duration anchor + playhead sync on hops.** Removing the
+   ceresOrbit tween (item 6) silently shortened payloadTl from 20 to 18
+   virtual units (its content tweens end at (N-1)*4+2), which skewed every
+   progress→timeline-time mapping by 10% — panel hops landed mid-swipe
+   (visible as clipped text columns and mid-swipe cards in Eric's testing).
+   Fixed by pinning the duration back to `totalUnits` with a no-op ghost
+   tween (`payloadTl.set({}, {}, totalUnits)` — LOAD-BEARING, do not remove)
+   and by hard-syncing the playhead at each snap: `syncScrubToProgress`
+   defers one tick so the scrub tween exists, completes it with
+   `totalProgress(1)` (killing it instead permanently disabled the carousel
+   scrub — found live), then sets the exact `animation.progress`. Verified:
+   landed panels dead-center, neighbors parked at ±105vw hidden, wheel
+   scrub stays smooth after hops both directions.
