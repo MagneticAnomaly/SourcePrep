@@ -290,7 +290,7 @@ function Hero({ ready }) {
           <div className="subtitle-mask-hero absolute w-screen h-full bg-[#030305]/95 backdrop-blur-sm border-y border-white/5 flex items-center justify-center translate-z-0"
             style={{ clipPath: 'polygon(0% 0%, 0% 0%, 0% 100%, 0% 100%)' }}>
             <p className="absolute w-screen text-center font-mono text-[#8B949E] max-md:text-[3.2vw] md:text-xl" style={{ textShadow: '0 0 10px rgba(255,255,255,0.1)' }}>
-              App Design for Humans made by Human & Computers
+              App Design for Humans made by Humans & Computers
             </p>
           </div>
         </div>
