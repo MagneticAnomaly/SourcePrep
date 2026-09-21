@@ -6,6 +6,7 @@
 //   {
 //     id, status: 'live' | 'placeholder',   // SystemIndex filters to status==='live'
 //     name, tag, icon, url,                  // url:null for placeholder (excluded from footer)
+//     tagMobile?,                            // bracket tag shown below md only (falls back to tag)
 //     tagline (short — footer + panel <strong> lead),
 //     blurb (long — panel body only),
 //     bullets: [..],
@@ -32,6 +33,7 @@ export const panels = [
     status: 'live',
     name: 'Halbert',
     tag: '[ MAC • LINUX • HOME ASSISTANT ]',
+    tagMobile: '[ MAC • LINUX • H.A. ]',
     icon: '/Halbert-logo.svg',
     url: 'https://halbert.computer',
     tagline: 'The mind in your computer and the smart in your home.',
