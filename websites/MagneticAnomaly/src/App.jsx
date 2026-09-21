@@ -22,7 +22,11 @@ ScrollTrigger.config({ ignoreMobileResize: true });
 // while bare true ships GSAP's worst touch feel (flick momentum replaced with
 // dead-stop). The tuned momentum callback restores flick glide — duration
 // scales with release velocity, capped at 3s — while keeping the freeze fix.
-ScrollTrigger.normalizeScroll({
+// DEV: ?ns=off|plain forces modes for A/B verification (dead code in prod).
+const NSMODE = import.meta.env.DEV ? new URLSearchParams(location.search).get('ns') : null;
+if (NSMODE === 'off') ScrollTrigger.normalizeScroll(false);
+else if (NSMODE === 'plain') ScrollTrigger.normalizeScroll(true);
+else ScrollTrigger.normalizeScroll({
   momentum: (self) => Math.min(3, Math.abs(self.velocityY) / 1000),
 });
 
