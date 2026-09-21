@@ -318,6 +318,10 @@ function Manifesto() {
       scrollTrigger: { trigger: container.current, start: "top 60%" },
       y: 40, opacity: 0, duration: 1.5, ease: "power3.out"
     });
+    gsap.from(".manifesto-coda", {
+      scrollTrigger: { trigger: container.current, start: "top 55%" },
+      y: 20, opacity: 0, duration: 1, ease: "power2.out"
+    });
   }, { scope: container });
 
   return (
@@ -325,7 +329,10 @@ function Manifesto() {
       <div id="gap-to-manifesto" className="h-[150vh] pointer-events-none" />
       <section id="manifesto" ref={container} className="w-full h-[100dvh] relative z-10 flex flex-col items-center justify-center px-6 pointer-events-none">
         <div className="text-center w-full max-w-5xl mx-auto">
-          <div className="manifesto-neutral relative w-screen ml-[calc(50%-50vw)] flex items-center justify-center mb-[5em] md:mb-[10em]" style={{ height: '2.5rem' }}>
+          {/* Subtitle mask strip: OUT OF FLOW so the visible text block below
+              centers as a unit. top-anchored (no CSS transform — GSAP's
+              entrance/scrub tweens animate this element's y and x). */}
+          <div className="manifesto-neutral absolute left-0 top-[calc(50%-11.5rem)] w-screen flex items-center justify-center" style={{ height: '2.5rem' }}>
             <div className="subtitle-mask-manifesto absolute w-screen h-full bg-[#030305]/95 backdrop-blur-sm border-y border-white/5 flex items-center justify-center translate-z-0"
               style={{ clipPath: 'polygon(0% 0%, 0% 0%, 0% 100%, 0% 100%)' }}>
               <p className="absolute w-screen text-center font-mono text-[#8B949E] max-md:text-[3.2vw] md:text-base tracking-widest uppercase" style={{ textShadow: '0 0 10px rgba(255,255,255,0.1)' }}>
@@ -335,10 +342,18 @@ function Manifesto() {
               </p>
             </div>
           </div>
-          <h2 className="manifesto-drama font-serif text-5xl md:text-7xl lg:text-8xl italic text-white leading-tight max-md:text-[3.5em] max-md:leading-[1.1] max-sm:px-0 max-md:px-[0.25em] max-md:mt-[0.6em] mb-[2.25em] drop-shadow-[1px_2px_10px_rgba(0,0,0,0.8)] md:drop-shadow-[1px_2px_30px_rgba(0,0,0,0.4)]">
+          <h2 className="manifesto-drama font-serif text-5xl md:text-7xl lg:text-8xl italic text-white leading-tight max-md:text-[3.5em] max-md:leading-[1.1] max-sm:px-0 max-md:px-[0.25em] max-md:mt-[0.6em] mb-2 md:mb-3 drop-shadow-[1px_2px_10px_rgba(0,0,0,0.8)] md:drop-shadow-[1px_2px_30px_rgba(0,0,0,0.4)]">
             {/* App Design is a Puzzle & Strategy Game. */}
             It is what it could&nbsp;be.
           </h2>
+          <div className="manifesto-coda">
+            <p className="font-serif text-2xl md:text-4xl lg:text-5xl italic text-white leading-tight drop-shadow-[1px_2px_10px_rgba(0,0,0,0.8)] md:drop-shadow-[1px_2px_30px_rgba(0,0,0,0.4)]">
+              {'{And have fun arriving there}'}
+            </p>
+            <p className="mt-4 font-mono italic text-titan text-sm md:text-base tracking-widest">
+              – A Design Methodology
+            </p>
+          </div>
         </div>
       </section>
     </>
