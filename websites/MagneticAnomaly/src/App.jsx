@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { gsap } from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { MagneticParticles, EnceladusParticles, CeresParticles, MakemakeParticles, SaturnParticles } from './particles';
+import { PlanetMaterial } from './planets';
 import Payloads from './portfolio/Payloads';
 import { panels } from './portfolio/panels-data';
 import { EffectComposer, Bloom } from '@react-three/postprocessing';
@@ -18,6 +19,24 @@ gsap.registerPlugin(ScrollTrigger);
 // Fix for mobile scroll sticking issues when using fixed pinning
 ScrollTrigger.config({ ignoreMobileResize: true });
 ScrollTrigger.normalizeScroll(true);
+
+// DEV-ONLY bisection harness for the WebGL flicker report. Visit with
+// ?nogl=<flag>[,<flag>...] to disable individual recent WebGL features and
+// observe whether the flicker survives. Flags:
+//   moon-normal   — hero moon's runtime-generated normal map off
+//   ceres-normal  — Ceres pre-baked normal map off
+//   atmosphere    — atmosphere glow off on every planet (uniform-driven)
+//   roughmod      — roughness modulation off on every planet (uniform-driven)
+//   bump          — bump perturbation off on every planet (uniform-driven)
+//   bloom         — the Bloom post-processing pass off (scene renders direct)
+// Dead code in production builds.
+const NOGL = import.meta.env.DEV
+  ? new Set(
+      (new URLSearchParams(window.location.search).get('nogl') || '')
+        .split(',')
+        .filter(Boolean)
+    )
+  : new Set();
 
 /** ====== WEBGL BACKGROUND ====== */
 function AsteroidField({ count = 150 }) {
@@ -99,12 +118,17 @@ function SaturnScene() {
   const makemakeRef = useRef();
 
   // Load standard solar system textures
-  const [saturnMap, ceresMap, makemakeMap, ringMap, milkyWayMap] = useTexture([
+  const [saturnMap, ceresMap, makemakeMap, ringMap, milkyWayMap, ceresNormalMap] = useTexture([
     '/textures/saturn.jpg',
     '/textures/ceres.jpg',
     '/textures/2k_makemake_fictional.jpg',
     '/textures/2k_saturn_ring_alpha.png',
-    '/textures/2k_stars_milky_way.jpg'
+    '/textures/2k_stars_milky_way.jpg',
+    // Pre-baked tangent-space normal for ceres.jpg — Ceres is the only
+    // planet that wears a normal map (bump relief measures invisible at
+    // its camera distance). TextureLoader keeps it NoColorSpace, which is
+    // correct for linear normal data.
+    '/textures/ceres_normal.jpg'
   ]);
 
   useFrame((state) => {
@@ -137,10 +161,14 @@ function SaturnScene() {
         <group rotation={[Math.PI / 12, 0, Math.PI / 12]}>
           <group ref={saturnRef}>
             <Sphere args={[16, 64, 64]}>
-              <meshStandardMaterial
+              <PlanetMaterial
                 map={saturnMap}
-                roughness={0.9}
-                metalness={0.1}
+                bumpScale={NOGL.has('bump') ? 0 : 0.004}
+                roughness={0.8}
+                metalness={0.0}
+                atmosphereColor="#F6D186"
+                atmospherePower={4.0}
+                atmosphereIntensity={NOGL.has('atmosphere') ? 0 : 0.3}
               />
             </Sphere>
             <SaturnParticles />
@@ -152,25 +180,41 @@ function SaturnScene() {
 
       {/* Hero Moon (Enceladus) */}
       <group ref={enceladusRef} position={[-40, -5, 405]}>
-        <Sphere args={[2.5, 32, 32]}>
-          <meshStandardMaterial
+        <Sphere args={[2.5, 64, 64]}>
+          <PlanetMaterial
             map={ceresMap}
             color="#ECECEC"
-            roughness={0.4}
+            {...(NOGL.has('moon-normal')
+              ? {}
+              : { generateNormalMap: true, normalScale: 1.5, normalStrength: 3.5 })}
+            roughness={0.6}
             metalness={0.0}
+            roughnessModulation={NOGL.has('roughmod') ? 0 : 0.45}
+            atmosphereColor="#9AD0F5"
+            atmospherePower={4.5}
+            atmosphereIntensity={NOGL.has('atmosphere') ? 0 : 0.15}
           />
         </Sphere>
         <EnceladusParticles />
       </group>
 
-      {/* Ceres */}
+      {/* Ceres — only planet with a normal map (pre-baked; PlanetMaterial
+          auto-disables bump when one is active). normalScale 8 because the
+          baked slopes are ~3x gentler than the runtime generator's and
+          mip-average nearly flat at this camera distance — 8x restores
+          visible crater relief (measured; 1x reads as a smooth sphere). */}
       <group ref={ceresRef} position={[150, 20, -100]}>
         <Sphere args={[3.5, 32, 32]}>
-          <meshStandardMaterial
+          <PlanetMaterial
             map={ceresMap}
-            color="#DDDDDD"
-            roughness={0.2}
-            metalness={0.1}
+            {...(NOGL.has('ceres-normal')
+              ? {}
+              : { normalMap: ceresNormalMap, normalScale: 8 })}
+            color="#D8D8D8"
+            roughness={0.88}
+            metalness={0.0}
+            roughnessModulation={NOGL.has('roughmod') ? 0 : 0.3}
+            atmosphereIntensity={0.0}
           />
         </Sphere>
         <CeresParticles />
@@ -179,10 +223,15 @@ function SaturnScene() {
       {/* Makemake */}
       <group ref={makemakeRef} position={[-150, -30, 50]}>
         <Sphere args={[5.5, 32, 32]}>
-          <meshStandardMaterial
+          <PlanetMaterial
             map={makemakeMap}
-            roughness={0.9}
+            bumpScale={NOGL.has('bump') ? 0 : 0.25}
+            roughness={0.85}
             metalness={0.0}
+            roughnessModulation={NOGL.has('roughmod') ? 0 : 0.3}
+            atmosphereColor="#FFD2A8"
+            atmospherePower={5.0}
+            atmosphereIntensity={NOGL.has('atmosphere') ? 0 : 0.1}
           />
         </Sphere>
         <MakemakeParticles />
@@ -290,7 +339,7 @@ function Hero({ ready }) {
           <div className="subtitle-mask-hero absolute w-screen h-full bg-[#030305]/95 backdrop-blur-sm border-y border-white/5 flex items-center justify-center translate-z-0"
             style={{ clipPath: 'polygon(0% 0%, 0% 0%, 0% 100%, 0% 100%)' }}>
             <p className="absolute w-screen text-center font-mono text-[#8B949E] max-md:text-[3.2vw] md:text-xl" style={{ textShadow: '0 0 10px rgba(255,255,255,0.1)' }}>
-              App Design for Humans made by Human & Computers
+              App Design for Humans made by Humans & Computers
             </p>
           </div>
         </div>
@@ -318,42 +367,33 @@ function Manifesto() {
       scrollTrigger: { trigger: container.current, start: "top 60%" },
       y: 40, opacity: 0, duration: 1.5, ease: "power3.out"
     });
-    gsap.from(".manifesto-coda", {
-      scrollTrigger: { trigger: container.current, start: "top 55%" },
-      y: 20, opacity: 0, duration: 1, ease: "power2.out"
-    });
   }, { scope: container });
 
   return (
     <>
       <div id="gap-to-manifesto" className="h-[150vh] pointer-events-none" />
       <section id="manifesto" ref={container} className="w-full h-[100dvh] relative z-10 flex flex-col items-center justify-center px-6 pointer-events-none">
-        <div className="text-center w-full max-w-5xl mx-auto">
-          {/* Subtitle mask strip: OUT OF FLOW so the visible text block below
-              centers as a unit. top-anchored (no CSS transform — GSAP's
-              entrance/scrub tweens animate this element's y and x). */}
-          <div className="manifesto-neutral absolute left-0 top-[calc(50%-11.5rem)] w-screen flex items-center justify-center" style={{ height: '2.5rem' }}>
+        <div className="text-center w-full max-w-6xl mx-auto">
+          {/* Subtitle mask strip: OUT OF FLOW so the visible headline centers
+              as a unit in flow. top-anchored (no CSS transform — GSAP's
+              entrance/scrub tweens animate this element's y). The bar sits
+              BELOW the headline: near edge +100px from section center, the
+              same clearance it kept above (−140px top, 40px tall → −100px
+              bottom edge), mirrored. The citation block that used to own
+              this slot is gone. */}
+          <div className="manifesto-neutral absolute left-0 top-[calc(50%+100px)] w-screen flex items-center justify-center" style={{ height: '2.5rem' }}>
             <div className="subtitle-mask-manifesto absolute w-screen h-full bg-[#030305]/95 backdrop-blur-sm border-y border-white/5 flex items-center justify-center translate-z-0"
               style={{ clipPath: 'polygon(0% 0%, 0% 0%, 0% 100%, 0% 100%)' }}>
               <p className="absolute w-screen text-center font-mono text-[#8B949E] max-md:text-[3.2vw] md:text-base tracking-widest uppercase" style={{ textShadow: '0 0 10px rgba(255,255,255,0.1)' }}>
                 {/* We don't make games but we game design */}
-                <span className="md:hidden">Making apps for us to experience the world</span>
-                <span className="hidden md:inline">Making apps for humans to experience the world better</span>
+                So have fun arriving&nbsp;there.
               </p>
             </div>
           </div>
-          <h2 className="manifesto-drama font-serif text-5xl md:text-7xl lg:text-8xl italic text-white leading-tight max-md:text-[3.5em] max-md:leading-[1.1] max-sm:px-0 max-md:px-[0.25em] max-md:mt-[0.6em] mb-2 md:mb-3 drop-shadow-[1px_2px_10px_rgba(0,0,0,0.8)] md:drop-shadow-[1px_2px_30px_rgba(0,0,0,0.4)]">
+          <h2 className="manifesto-drama font-serif text-5xl md:text-7xl xl:text-8xl italic text-white leading-tight max-md:text-[3.5em] max-md:leading-[1.1] max-sm:px-0 max-md:px-[0.25em] drop-shadow-[1px_2px_10px_rgba(0,0,0,0.8)] md:drop-shadow-[1px_2px_30px_rgba(0,0,0,0.4)]">
             {/* App Design is a Puzzle & Strategy Game. */}
             It is what it could&nbsp;be.
           </h2>
-          <div className="manifesto-coda">
-            <p className="font-serif text-2xl md:text-4xl lg:text-5xl italic text-white leading-tight drop-shadow-[1px_2px_10px_rgba(0,0,0,0.8)] md:drop-shadow-[1px_2px_30px_rgba(0,0,0,0.4)]">
-              {'{And have fun arriving there}'}
-            </p>
-            <p className="mt-4 font-mono italic text-titan text-sm md:text-base tracking-widest">
-              – A Design Methodology
-            </p>
-          </div>
         </div>
       </section>
     </>
@@ -461,9 +501,10 @@ function CommLink() {
 
 function SystemIndex() {
   // Derived from the single source of truth (`panels`). Only status==='live'
-  // panels appear in the footer. All 5 apps are live (Applivation, SourcePrep,
-  // HomeColab, DinnerVision, DebateHaus), so the footer lists 5. If a panel is
-  // ever marked 'placeholder', it is excluded here (no dead "Visit Website" link).
+  // panels appear in the footer. All 5 apps are live (Halbert, Applivation,
+  // SourcePrep, HomeColab, DebateHaus — DinnerVision is parked in a comment in
+  // panels-data.js), so the footer lists 5. If a panel is ever marked
+  // 'placeholder', it is excluded here (no dead "Visit Website" link).
   const apps = panels
     .filter((p) => p.status === 'live')
     .map((p) => ({ name: p.name, icon: p.icon, url: p.url, tagline: p.tagline }));
@@ -565,13 +606,18 @@ function LoadingVeil({ ready }) {
 const SceneContents = memo(function SceneContents({ onReady }) {
   return (
     <>
-      <EffectComposer disableNormalPass>
-        <Bloom
-          luminanceThreshold={0.2}
-          mipmapBlur={true}
-          intensity={2.0}
-        />
-      </EffectComposer>
+      {/* ?nogl=bloom renders the scene without the post-processing chain —
+          the flicker's persistence without bloom separates a scene-side
+          cause from a bloom-threshold interaction. */}
+      {!NOGL.has('bloom') ? (
+        <EffectComposer disableNormalPass>
+          <Bloom
+            luminanceThreshold={0.2}
+            mipmapBlur={true}
+            intensity={2.0}
+          />
+        </EffectComposer>
+      ) : null}
       <Suspense fallback={null}>
         <SaturnScene />
         <FirstFrameSignal onReady={onReady} />
@@ -675,7 +721,16 @@ export default function App() {
     }
     if (targetScrollY === null) {
       const targetTrigger = ScrollTrigger.getById('st-' + stop.triggerId);
-      if (targetTrigger) targetScrollY = targetTrigger.start;
+      if (targetTrigger) {
+        // Stops with landingProgress (Origin, Manifesto) land mid-pin so the
+        // section's top bar has finished revealing on arrival — the bar's
+        // clip-path open completes at 0.4 of the pin. Their STOPS poses are
+        // the scrub poses at that progress, so landing == scroll-resume still
+        // holds. Other stops snap to the pin start as before.
+        const landing = stop.landingProgress ?? 0;
+        targetScrollY =
+          targetTrigger.start + landing * (targetTrigger.end - targetTrigger.start);
+      }
     }
 
     // HUD switches at CLICK time, not on arrival: the orange dot moves

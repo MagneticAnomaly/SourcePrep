@@ -2,6 +2,7 @@ import React, { Suspense, useRef, useMemo, useEffect } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
 import { Sphere, useTexture, Text } from '@react-three/drei';
 import { FaviconParticles } from './FaviconParticles';
+import { PlanetMaterial } from './planets';
 import * as THREE from 'three';
 
 function Monogram() {
@@ -68,11 +69,14 @@ function TinyMoon() {
       <directionalLight position={[-10, -5, -10]} intensity={0.4} color="#F8F9FA" />
 
       <Sphere args={[0.65, 64, 64]}>
-        <meshStandardMaterial
+        {/* Airless body — no atmosphere props; relief comes from the bump map */}
+        <PlanetMaterial
           map={ceresMap}
           color="#ECECEC"
-          roughness={0.5}
-          metalness={0.05}
+          bumpScale={0.2}
+          roughness={0.65}
+          metalness={0.0}
+          roughnessModulation={0.3}
         />
       </Sphere>
 

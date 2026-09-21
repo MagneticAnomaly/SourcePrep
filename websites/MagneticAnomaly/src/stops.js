@@ -1,8 +1,13 @@
 // Single source of truth for the ScrollHUD stop navigation. Coordinates are
 // the camera's resting state at the START of each stop's pinned section —
 // i.e. exactly where the ScrollTrigger onUpdate math (App.jsx useGSAP block)
-// places the camera at progress 0 of the `triggerId` trigger.
-// pointToPointNavigate snaps the scrollbar to that trigger's start AND tweens
+// places the camera at progress 0 of the `triggerId` trigger. Two stops
+// carry `landingProgress` (Origin, Manifesto): their hops land that far into
+// the pin instead of at its start, so the top bar has finished revealing on
+// arrival (its clip-path open completes at 0.4 of the pin), and their
+// coordinates are the scrub pose AT that progress — landing still equals
+// scroll-resume.
+// pointToPointNavigate snaps the scrollbar to that position AND tweens
 // globalCamera to these values, so the landing state and the scroll-resume
 // state are identical: no camera drift on the first scroll tick after a jump.
 //
@@ -22,11 +27,14 @@ export const STOPS = [
     num: '01',
     name: 'Origin',
     triggerId: 'hero',
-    // hero orbit start — equal to globalCamera's initial position (π * 0.45)
+    // Land at pin progress 0.45 — just past the hero bar reveal (completes
+    // at 0.4) so the bar is already in on arrival. pos is the scrub pose at
+    // that progress: angle = π*0.45 + 0.45 * (π*0.6 − π*0.45) sweep.
+    landingProgress: 0.45,
     pos: new THREE.Vector3(
-      -40 + Math.cos(Math.PI * 0.45) * 15,
+      -40 + Math.cos(Math.PI * (0.45 + 0.45 * 0.15)) * 15,
       -5,
-      405 + Math.sin(Math.PI * 0.45) * 15
+      405 + Math.sin(Math.PI * (0.45 + 0.45 * 0.15)) * 15
     ),
     lookAt: new THREE.Vector3(-40, -5, 405),
   },
@@ -45,8 +53,15 @@ export const STOPS = [
     num: '03',
     name: 'Manifesto',
     triggerId: 'manifesto',
-    // saturn high orbit start (angle π/2): x + cos(π/2)*120, z + sin(π/2)*120
-    pos: new THREE.Vector3(-15, 35, 75),
+    // Same rule as Origin: land at pin progress 0.45, past the manifesto
+    // bar reveal (completes at 0.4). pos is the scrub pose at 0.45 of the
+    // saturn high orbit — angle = π/2 * (1 − 0.45), radius 120, y 35.
+    landingProgress: 0.45,
+    pos: new THREE.Vector3(
+      -15 + Math.cos((Math.PI / 2) * 0.55) * 120,
+      35,
+      -45 + Math.sin((Math.PI / 2) * 0.55) * 120
+    ),
     lookAt: new THREE.Vector3(-15, 0, -45),
   },
   {

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { STOPS } from './stops';
 import { panels } from './portfolio/panels-data';
 
@@ -9,15 +9,34 @@ import { panels } from './portfolio/panels-data';
 //
 // The rail is desktop-only (hidden below sm:). The wordmark is its own fixed
 // element OUTSIDE the rail's `hidden sm:flex` wrapper so phones keep the one
-// piece of branding the old Navbar gave them.
+// piece of branding the old Navbar gave them. The wordmark is CENTERED at the
+// very top of the page and docks to the top-left once the user scrolls past
+// 50px — the same threshold and transition the pre-ScrollHUD Navbar used.
+// The HUD rewrite accidentally froze it at the dock; this restores it.
 //
 // Sub-stops derive dynamically from `panels` (panels-data.js) — add/remove/
 // reorder a project there and this nav follows automatically. Same source of
 // truth as the carousel timeline and the footer SystemIndex.
 
 function Wordmark() {
+  // Lazy init reads the live scroll position before first paint, so a
+  // refresh or deep link that lands mid-page never flashes the centered state.
+  const [scrolled, setScrolled] = useState(() => window.scrollY > 50);
+
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 50);
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
   return (
-    <div className="fixed top-0 left-0 z-50 px-6 pt-[max(1.5rem,env(safe-area-inset-top))]">
+    <div
+      className={`fixed top-0 z-50 whitespace-nowrap pt-[max(1.5rem,env(safe-area-inset-top))] transition-all duration-500 ${
+        scrolled
+          ? 'left-6' // docked left — the same 24px the px-6 padding used to give
+          : 'left-1/2 -translate-x-1/2' // centered on load, slides left on scroll
+      }`}
+    >
       <h1 className="font-sans font-bold text-sm sm:text-lg tracking-widest text-ice">
         MAGNETIC ANOMALY
       </h1>

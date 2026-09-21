@@ -37,7 +37,18 @@ export default function Panel({ index, panel }) {
                   )}
                 </div>
                 <div>
-                  <span className="font-mono text-xs text-telemetry tracking-widest block">{panel.tag}</span>
+                  <span className="font-mono text-xs text-telemetry tracking-widest block">
+                    {panel.tagMobile ? (
+                      // A panel can carry a shorter bracket tag for mobile
+                      // (the Halbert platform list); one renders per breakpoint.
+                      <>
+                        <span className="md:hidden">{panel.tagMobile}</span>
+                        <span className="hidden md:block">{panel.tag}</span>
+                      </>
+                    ) : (
+                      panel.tag
+                    )}
+                  </span>
                   <h4 className="font-sans text-2xl md:text-3xl font-bold text-ice">{panel.name}</h4>
                 </div>
               </div>
