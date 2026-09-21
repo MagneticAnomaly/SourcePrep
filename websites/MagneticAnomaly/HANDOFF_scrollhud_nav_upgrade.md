@@ -752,3 +752,24 @@ stack traces proved both teleports were complete, correct navigation cycles
 (snap + fade + HUD flip) with no in-page actor — someone was clicking the
 nav dots in the visible Chrome window while tests ran. The rail is evidently
 fun to click.
+
+### Post-ship fixes (2026-09-20, commits 37772162 + 9f97ebe3)
+
+1. **Content flash on stop click** — the spec's `setTimeout(100ms)` snap
+   raced the 250ms fade-out, so the page teleported at ~65% opacity. The
+   snap now runs from the fade tween's `onComplete` (fade tightened to
+   220ms). Verified: scroll only moves at opacity 0.
+
+2. **Directory stop re-anchored to the app list.** Originally the marker +
+   snap targeted the `#gap-to-footer` spacer (`min-h-100vh`,
+   `justify-center` + `mt-32 md:mt-64`), which lands the viewport on dead
+   space with the first app card below the fold. Now:
+   - SystemIndex is top-anchored (`pt-20 md:pt-24`, no centering margins),
+     list container has `id="system-index"`.
+   - The active-stop marker fires on `#system-index` at `top 65%`.
+   - The point-to-point snap anchors `#system-index`'s top 80px below the
+     viewport top via a live-rect computation clamped to maxScroll
+     (`snapToTop` field in stops.js), not a ScrollTrigger start.
+   - Footer is scroll-past content, not part of any stop; padding trimmed.
+   Verified: list top lands at exactly 80px, all 5 apps above the fold,
+   footer below the fold (top at 1103px at 1600×1000).
