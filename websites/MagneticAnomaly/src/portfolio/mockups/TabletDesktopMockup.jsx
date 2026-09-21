@@ -52,10 +52,25 @@ function desktopContent({ src, alt, label, emoji, labelClass }) {
 
 export default function TabletDesktopMockup({ innerClass, desktop }) {
   return (
-    <div className="w-full lg:w-7/12 scale-[0.85] sm:scale-90 md:scale-100 origin-top relative max-md:h-auto max-md:flex-1 max-md:flex max-md:items-center max-md:justify-center md:h-[min(600px,68vh)]">
-      {/* Mobile (<768px): the tablet alone, static — no reveal. */}
-      <div className="md:hidden flex items-center justify-center">
-        <VoiceModePlate className="w-[300px] max-w-full" />
+    <div className="w-full lg:w-7/12 scale-[0.85] sm:scale-90 md:scale-100 origin-top relative max-md:h-auto max-md:flex-1 max-md:flex max-md:items-start max-md:justify-center md:h-[min(600px,68vh)]">
+      {/* Mobile (<768px): same 2-state vertical reveal as md+ — tablet first,
+          then the desktop dashboard scrolls in during the inner-anim window.
+          The plate is a FIXED 300px device (not width-driven like the phone
+          frames), so a fixed 420px clip is correct here; state-1 is
+          top-anchored like the dual-phone variants (air below the device,
+          never above it). Both breakpoint copies carry `innerClass`; the
+          hidden one animating invisibly is harmless. */}
+      <div className="md:hidden w-[300px] max-w-full mx-auto h-[420px] overflow-hidden relative">
+        <div className={`${innerClass} flex flex-col w-full h-[200%]`}>
+          <div className="h-1/2 w-full flex items-start justify-center">
+            <VoiceModePlate className="w-[300px] max-w-full" />
+          </div>
+          <div className="h-1/2 w-full flex items-center justify-center">
+            <DesktopFrame title={desktop.title} className="w-full" hideChrome={desktop.hideChrome}>
+              {desktopContent(desktop)}
+            </DesktopFrame>
+          </div>
+        </div>
       </div>
 
       {/* md+ (>=768px): the 2-state reveal. Same clip + inner structure as
