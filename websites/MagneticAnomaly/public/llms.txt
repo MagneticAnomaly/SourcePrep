@@ -11,6 +11,9 @@ link directly to the product URLs below.
 
 ## Products
 
+- [Halbert](https://halbert.computer): Host management and home
+  automation bridged into one local intelligence — reads its own sensors,
+  logs, and drives, and gives AI tools MCP access to your systems. macOS, Linux.
 - [Applivation](https://applivation.app): Autofill for job applications on
   iPhone, iPad, and Mac. Maps saved career history onto ATS forms in seconds,
   syncs through iCloud, never auto-submits. Privacy-first, no data mining.
@@ -19,8 +22,6 @@ link directly to the product URLs below.
   coding agents, served over MCP. macOS and Windows.
 - [HomeColab](https://homecolab.app): A shared workspace for homebuyers and a
   silent intelligence engine for real estate agents. iOS.
-- [DinnerVision](https://dinner.vision): Computer-vision cooking app that
-  turns the ingredients in your fridge into actionable meal ideas. iOS.
 - [DebateHaus](https://debate.haus): A video-first platform for structured,
   civil, good-faith debate. iOS.
 
@@ -33,4 +34,4 @@ Magnetic Anomaly is founded and run by Eric Bintner.
 
 ## Contact
 
-- [Contact form](https://magneticanomaly.llc/#commlink)
+- Email: questions@magneticanomaly.llc (via the contact button at https://magneticanomaly.llc/#commlink)
