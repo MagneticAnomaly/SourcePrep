@@ -318,6 +318,10 @@ function Manifesto() {
       scrollTrigger: { trigger: container.current, start: "top 60%" },
       y: 40, opacity: 0, duration: 1.5, ease: "power3.out"
     });
+    gsap.from(".manifesto-coda", {
+      scrollTrigger: { trigger: container.current, start: "top 55%" },
+      y: 20, opacity: 0, duration: 1, ease: "power2.out"
+    });
   }, { scope: container });
 
   return (
@@ -335,10 +339,18 @@ function Manifesto() {
               </p>
             </div>
           </div>
-          <h2 className="manifesto-drama font-serif text-5xl md:text-7xl lg:text-8xl italic text-white leading-tight max-md:text-[3.5em] max-md:leading-[1.1] max-sm:px-0 max-md:px-[0.25em] max-md:mt-[0.6em] mb-[2.25em] drop-shadow-[1px_2px_10px_rgba(0,0,0,0.8)] md:drop-shadow-[1px_2px_30px_rgba(0,0,0,0.4)]">
+          <h2 className="manifesto-drama font-serif text-5xl md:text-7xl lg:text-8xl italic text-white leading-tight max-md:text-[3.5em] max-md:leading-[1.1] max-sm:px-0 max-md:px-[0.25em] max-md:mt-[0.6em] mb-6 md:mb-10 drop-shadow-[1px_2px_10px_rgba(0,0,0,0.8)] md:drop-shadow-[1px_2px_30px_rgba(0,0,0,0.4)]">
             {/* App Design is a Puzzle & Strategy Game. */}
             It is what it could&nbsp;be.
           </h2>
+          <div className="manifesto-coda">
+            <p className="font-serif text-2xl md:text-4xl lg:text-5xl italic text-white leading-tight drop-shadow-[1px_2px_10px_rgba(0,0,0,0.8)] md:drop-shadow-[1px_2px_30px_rgba(0,0,0,0.4)]">
+              {'{And have fun arriving there}'}
+            </p>
+            <p className="mt-6 font-mono italic text-titan text-sm md:text-base tracking-widest">
+              – A Design Methodology
+            </p>
+          </div>
         </div>
       </section>
     </>
