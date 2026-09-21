@@ -9,7 +9,8 @@
 //     tagMobile?,                            // bracket tag shown below md only (falls back to tag)
 //     tagline (short — footer + panel <strong> lead),
 //     blurb (long — panel body only),
-//     blurbCompact (~2/3 trim of blurb — alt body for tight layouts),
+//     blurbCompact? (~2/3 trim of blurb — mobile body; omit to reuse blurb
+//                   on mobile, e.g. SourcePrep where the full copy fits),
 //     bullets: [..],
 //     cardOverlay?: boolean,                 // optional hover-gradient overlay (SourcePrep only)
 //     mockup: { type, ...variantProps }
@@ -69,7 +70,7 @@ export const panels = [
     id: 'applivation',
     status: 'live',
     name: 'Applivation',
-    tag: '[ iOS / APP ]',
+    tag: '[ iCloud / iOS / MacOS ]',
     icon: '/Applivation-logo.png',
     url: 'https://applivation.app',
     tagline: 'Job applications made easy.',
@@ -113,12 +114,12 @@ export const panels = [
     id: 'sourceprep',
     status: 'live',
     name: 'SourcePrep',
-    tag: '[ DESKTOP / APP ]',
+    tag: '[ Mac / Win / Linux ]',
     icon: '/SourcePrep-Logo2.png',
     url: 'https://sourceprep.io',
     tagline: 'The Context Engine for AI-Assisted Software Engineering.',
     blurb: 'SourcePrep bridges the gap between massive, complex codebases and LLMs by providing precise, graph-augmented context. It uses advanced AST parsing to trace dependencies, effectively fighting Context Bloat and reducing token costs.',
-    blurbCompact: 'SourcePrep gives LLMs precise, graph-augmented context for massive codebases — tracing dependencies to fight Context Bloat and cut token costs.',
+    // No blurbCompact — the full copy fits mobile, so both sizes share it.
     bullets: [
       'Native Semantic Search (Local ONNX)',
       'Code Graph & Trace Expansion',
@@ -141,7 +142,7 @@ export const panels = [
     id: 'homecolab',
     status: 'live',
     name: 'HomeColab',
-    tag: '[ iOS / MOBILE ]',
+    tag: '[ iOS ]',
     icon: '/HomeColab-logo.png',
     url: 'https://homecolab.app',
     tagline: 'Find a Home... Together.',
@@ -215,7 +216,7 @@ export const panels = [
     id: 'debatehaus',
     status: 'live',
     name: 'DebateHaus',
-    tag: '[ iOS / MOBILE ]',
+    tag: '[ Web App ]',
     icon: '/DebateHaus_LogoColor.png',
     url: 'https://debate.haus',
     tagline: 'Elevating the Digital Public Square.',

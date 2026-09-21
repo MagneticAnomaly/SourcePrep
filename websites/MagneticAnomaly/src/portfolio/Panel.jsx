@@ -61,7 +61,17 @@ export default function Panel({ index, panel }) {
 
             <p className="font-mono text-[11px] md:text-sm text-telemetry max-md:text-[#A1AAB5] mb-4 md:mb-6 leading-relaxed">
               <strong className="text-ice">{panel.tagline}</strong><br /><br />
-              {panel.blurb}
+              {panel.blurbCompact ? (
+                // A panel can carry a trimmed blurb for mobile; one renders
+                // per breakpoint. Panels without one (SourcePrep — its full
+                // copy fits) reuse blurb at both sizes.
+                <>
+                  <span className="md:hidden">{panel.blurbCompact}</span>
+                  <span className="hidden md:inline">{panel.blurb}</span>
+                </>
+              ) : (
+                panel.blurb
+              )}
             </p>
 
             <div className="space-y-1.5 md:space-y-2 mb-4 md:mb-8 font-mono text-[10px] md:text-xs text-telemetry max-md:text-[#A1AAB5]">
