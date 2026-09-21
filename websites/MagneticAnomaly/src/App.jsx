@@ -337,7 +337,7 @@ function Manifesto() {
           </div>
           <h2 className="manifesto-drama font-serif text-5xl md:text-7xl lg:text-8xl italic text-white leading-tight max-md:text-[3.5em] max-md:leading-[1.1] max-sm:px-0 max-md:px-[0.25em] max-md:mt-[0.6em] mb-[2.25em] drop-shadow-[1px_2px_10px_rgba(0,0,0,0.8)] md:drop-shadow-[1px_2px_30px_rgba(0,0,0,0.4)]">
             {/* App Design is a Puzzle & Strategy Game. */}
-            Building the best things that can be imagined.
+            It is what it could&nbsp;be.
           </h2>
         </div>
       </section>
@@ -580,11 +580,27 @@ export default function App() {
   // locked out so the instant scroll snap can't corrupt the flight.
   const isNavigatingRef = useRef(false);
 
+  // After an invisible instant snap, force the target pin's scrubbed
+  // timeline to its exact progress — otherwise the scrub:1 smoothing tween
+  // keeps easing toward it for ~1s and the landed cards sit mid-swipe.
+  // Deferred one tick so the scroll event has spawned the scrub tween, then
+  // COMPLETED (not killed — a killed scrubber never regenerates and the
+  // carousel stops tracking wheel input entirely).
+  const syncScrubToProgress = useCallback((triggerId, progress) => {
+    gsap.delayedCall(0.06, () => {
+      const st = ScrollTrigger.getById(triggerId);
+      if (!st || !st.animation) return;
+      const scrubber = st.getTween && st.getTween();
+      if (scrubber) scrubber.totalProgress(1); // finishes AT the raw scroll target
+      st.animation.progress(progress); // exact playhead, belt + suspenders
+    });
+  }, []);
+
   // Core flight primitive: fade the DOM, snap the scrollbar instantly once
   // fully hidden (scrub timelines then RENDER the destination state without
   // ever playing it), fly the camera in a straight 3D line, release the lock
   // on arrival. Shared by stop-level and panel-level navigation.
-  const flyCameraAndSnap = useCallback(({ scrollY, pos, lookAt, duration = 1.3, settlePad = 0, onArrive }) => {
+  const flyCameraAndSnap = useCallback(({ scrollY, pos, lookAt, duration = 1.3, settlePad = 0, sync = null, onArrive }) => {
     isNavigatingRef.current = true;
     if (import.meta.env.DEV) window.__isNavFlag = true;
     gsap.to('#content-layer', {
@@ -594,6 +610,7 @@ export default function App() {
       onComplete: () => {
         // Snap while fully invisible — a timer would race the fade and flash
         if (scrollY !== null) window.scrollTo({ top: scrollY, behavior: 'instant' });
+        if (sync) syncScrubToProgress(sync.id, sync.progress);
       },
     });
     gsap.killTweensOf(globalCamera.pos);
@@ -658,6 +675,9 @@ export default function App() {
       scrollY: targetScrollY,
       pos: stop.pos,
       lookAt: stop.lookAt,
+      // Landing in the payloads pin: hard-sync the carousel timeline to its
+      // first-panel resting state so no swipe motion tail survives the fade-in
+      sync: stopIndex === 1 ? { id: 'st-payloads', progress: 0 } : null,
       onArrive: () => { if (stopIndex === 1) setActivePanel(0); },
     });
   }, [activeStop, flyCameraAndSnap]);
@@ -682,7 +702,7 @@ export default function App() {
       pos: pose.pos,
       lookAt: pose.lookAt,
       duration: 0.85, // shorter hop — chord flight across part of the Ceres arc
-      settlePad: 0.5, // outlast the payloads pin's scrub:1 smoothing tail
+      sync: { id: 'st-payloads', progress: panelProgress }, // land on an exact, settled card — no smoothing tail
     });
   }, [activeStop, activePanel, flyCameraAndSnap]);
 
