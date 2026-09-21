@@ -37,6 +37,12 @@ export function ScrollHUD({ currentStop, activePanel, onSelectStop, onSelectPane
         {STOPS.map((stop, i) => {
           const isActive = currentStop === i;
           const isExpanded = Boolean(stop.expandable) && isActive;
+          // Single-fill ownership: an expandable stop (Portfolio) only owns
+          // the orange fill while no panel is selected — i.e. during the
+          // transition flying TO it. Once a panel is active, the fill belongs
+          // to that sub-dot and the group dot becomes a hollow titan ring.
+          const isFilled = isActive && (!stop.expandable || activePanel === null);
+          const isGroupActive = isExpanded && activePanel !== null;
           return (
             <div key={stop.id} className="flex flex-col items-end">
               <button
@@ -55,9 +61,11 @@ export function ScrollHUD({ currentStop, activePanel, onSelectStop, onSelectPane
                 </span>
                 <span
                   className={`w-2.5 h-2.5 rounded-full border transition-all duration-300 ${
-                    isActive
+                    isFilled
                       ? 'bg-titan border-titan scale-125 shadow-[0_0_8px_rgba(229,141,87,0.6)]'
-                      : 'bg-transparent border-white/30 group-hover:scale-110 group-hover:border-telemetry'
+                      : isGroupActive
+                        ? 'bg-transparent border-titan'
+                        : 'bg-transparent border-white/30 group-hover:scale-110 group-hover:border-telemetry'
                   }`}
                 />
               </button>

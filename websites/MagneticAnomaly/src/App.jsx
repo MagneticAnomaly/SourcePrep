@@ -570,7 +570,9 @@ export default function App() {
 
   // --- ScrollHUD stop navigation state ---
   const [activeStop, setActiveStop] = useState(0);
-  const [activePanel, setActivePanel] = useState(0);
+  // null = no panel selected (outside portfolio OR in-flight to it, when the
+  // Portfolio main dot itself carries the orange fill for the transition)
+  const [activePanel, setActivePanel] = useState(null);
   // While a point-to-point flight runs, every ScrollTrigger camera callback is
   // locked out so the instant scroll snap can't corrupt the flight.
   const isNavigatingRef = useRef(false);
@@ -603,6 +605,14 @@ export default function App() {
     // 1. Lock out all ScrollTrigger camera writes for the flight
     isNavigatingRef.current = true;
 
+    // HUD switches at CLICK time, not on arrival: the orange dot moves
+    // instantly and the stop labels crossfade while the camera flies.
+    // Heading to Portfolio: activePanel stays null in flight, so the main
+    // Portfolio dot is filled for the transition, then hands the fill to
+    // panel 1 on arrival. Heading anywhere else: clear the panel selection.
+    setActiveStop(stopIndex);
+    if (stopIndex !== 1) setActivePanel(null);
+
     // 2. Fade out the content layer, THEN snap the scroll position via
     //    onComplete — the DOM teleport is fully invisible. (A timer can race
     //    the fade and flash the arriving content semi-opaque.)
@@ -632,8 +642,7 @@ export default function App() {
         // wheel-scrolled mid-flight, then release the lock and fade back in.
         if (targetScrollY !== null) window.scrollTo({ top: targetScrollY, behavior: 'instant' });
         isNavigatingRef.current = false;
-        setActiveStop(stopIndex);
-        if (stopIndex === 1) setActivePanel(0); // portfolio always lands on panel 1
+        if (stopIndex === 1) setActivePanel(0); // portfolio hands the fill to panel 1 on arrival
         gsap.to('#content-layer', { autoAlpha: 1, duration: 0.35, ease: 'power2.out' });
       },
     });
