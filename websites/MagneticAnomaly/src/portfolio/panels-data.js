@@ -32,14 +32,14 @@ export const panels = [
     status: 'live',
     name: 'Halbert',
     tag: '[ VOICE / HOME-SERVER ]',
-    icon: '/Halbert-logo.png',
+    icon: '/Halbert-logo.svg',
     url: 'https://halbert.computer',
     tagline: 'The mind in your computer and the smart in your home.',
-    blurb: 'Halbert is an embodied host intelligence that speaks in first person as the machine itself. It reads its own sensors, logs, and drives, triages problems before they become downtime, bridges Home Assistant with the host it runs on, and hands your AI tools native MCP access to your systems — 100% locally, with zero telemetry.',
+    blurb: 'Halbert bridges host management and home automation into one local intelligence. It speaks in first person as the machine itself — reading its own sensors, logs, and drives, saying what’s off before it becomes your problem, turning out the lights when you ask, and giving your AI tools MCP access to your systems, their configs, and their hardware. Nothing leaves the machine unless you connect it.',
     bullets: [
-      'Proactive Triage: SMART, ZFS, Config Drift',
+      'Proactive Triage Before It Becomes Your Problem',
+      'Host Management + Home Automation, Bridged',
       'Native MCP Server for AI Tools',
-      '100% Local — Zero Telemetry',
     ],
     // Mockup: hybrid — the kiosk tablet lifted from halbert.computer's intro
     // stop (complete with the Voice Mode mark's looping SVG animation) as
