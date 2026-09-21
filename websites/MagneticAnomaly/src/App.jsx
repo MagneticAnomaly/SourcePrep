@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { gsap } from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { MagneticParticles, EnceladusParticles, CeresParticles, MakemakeParticles, SaturnParticles } from './particles';
+import { PlanetMaterial } from './planets';
 import Payloads from './portfolio/Payloads';
 import { panels } from './portfolio/panels-data';
 import { EffectComposer, Bloom } from '@react-three/postprocessing';
@@ -137,10 +138,14 @@ function SaturnScene() {
         <group rotation={[Math.PI / 12, 0, Math.PI / 12]}>
           <group ref={saturnRef}>
             <Sphere args={[16, 64, 64]}>
-              <meshStandardMaterial
+              <PlanetMaterial
                 map={saturnMap}
-                roughness={0.9}
-                metalness={0.1}
+                bumpScale={0.004}
+                roughness={0.8}
+                metalness={0.0}
+                atmosphereColor="#F6D186"
+                atmospherePower={4.0}
+                atmosphereIntensity={0.3}
               />
             </Sphere>
             <SaturnParticles />
@@ -152,12 +157,19 @@ function SaturnScene() {
 
       {/* Hero Moon (Enceladus) */}
       <group ref={enceladusRef} position={[-40, -5, 405]}>
-        <Sphere args={[2.5, 32, 32]}>
-          <meshStandardMaterial
+        <Sphere args={[2.5, 64, 64]}>
+          <PlanetMaterial
             map={ceresMap}
             color="#ECECEC"
-            roughness={0.4}
+            generateNormalMap
+            normalScale={1.5}
+            normalStrength={3.5}
+            roughness={0.6}
             metalness={0.0}
+            roughnessModulation={0.45}
+            atmosphereColor="#9AD0F5"
+            atmospherePower={4.5}
+            atmosphereIntensity={0.15}
           />
         </Sphere>
         <EnceladusParticles />
@@ -166,11 +178,14 @@ function SaturnScene() {
       {/* Ceres */}
       <group ref={ceresRef} position={[150, 20, -100]}>
         <Sphere args={[3.5, 32, 32]}>
-          <meshStandardMaterial
+          <PlanetMaterial
             map={ceresMap}
-            color="#DDDDDD"
-            roughness={0.2}
-            metalness={0.1}
+            color="#D8D8D8"
+            bumpScale={0.3}
+            roughness={0.88}
+            metalness={0.0}
+            roughnessModulation={0.3}
+            atmosphereIntensity={0.0}
           />
         </Sphere>
         <CeresParticles />
@@ -179,10 +194,15 @@ function SaturnScene() {
       {/* Makemake */}
       <group ref={makemakeRef} position={[-150, -30, 50]}>
         <Sphere args={[5.5, 32, 32]}>
-          <meshStandardMaterial
+          <PlanetMaterial
             map={makemakeMap}
-            roughness={0.9}
+            bumpScale={0.25}
+            roughness={0.85}
             metalness={0.0}
+            roughnessModulation={0.3}
+            atmosphereColor="#FFD2A8"
+            atmospherePower={5.0}
+            atmosphereIntensity={0.1}
           />
         </Sphere>
         <MakemakeParticles />
