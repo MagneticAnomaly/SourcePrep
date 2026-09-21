@@ -583,13 +583,17 @@ export default function App() {
     // 1. Lock out all ScrollTrigger camera writes for the flight
     isNavigatingRef.current = true;
 
-    // 2. Fade out the content layer — starfield only during the flight
-    gsap.to('#content-layer', { autoAlpha: 0, duration: 0.25, ease: 'power2.in' });
-
-    // 3. Snap the scroll position once the fade has begun (invisible to the user)
-    setTimeout(() => {
-      if (targetTrigger) window.scrollTo({ top: targetTrigger.start, behavior: 'instant' });
-    }, 100);
+    // 2. Fade out the content layer, THEN snap the scroll position via
+    //    onComplete — the DOM teleport is fully invisible. (A timer can race
+    //    the fade and flash the arriving content semi-opaque.)
+    gsap.to('#content-layer', {
+      autoAlpha: 0,
+      duration: 0.22,
+      ease: 'power2.in',
+      onComplete: () => {
+        if (targetTrigger) window.scrollTo({ top: targetTrigger.start, behavior: 'instant' });
+      },
+    });
 
     // 4. Direct camera flight through 3D space — no intermediate stops
     gsap.killTweensOf(globalCamera.pos);
