@@ -331,26 +331,24 @@ function Manifesto() {
         <div className="text-center w-full max-w-5xl mx-auto">
           {/* Subtitle mask strip: OUT OF FLOW so the visible text block below
               centers as a unit. top-anchored (no CSS transform — GSAP's
-              entrance/scrub tweens animate this element's y and x). */}
-          <div className="manifesto-neutral absolute left-0 top-[calc(50%-11.5rem)] w-screen flex items-center justify-center" style={{ height: '2.5rem' }}>
+              entrance/scrub tweens animate this element's y and x). The 12rem
+              offset puts the bar ~one citation-gap above the headline so the
+              top gap mirrors the headline→citation gap (48px at desktop). */}
+          <div className="manifesto-neutral absolute left-0 top-[calc(50%-12rem)] w-screen flex items-center justify-center" style={{ height: '2.5rem' }}>
             <div className="subtitle-mask-manifesto absolute w-screen h-full bg-[#030305]/95 backdrop-blur-sm border-y border-white/5 flex items-center justify-center translate-z-0"
               style={{ clipPath: 'polygon(0% 0%, 0% 0%, 0% 100%, 0% 100%)' }}>
               <p className="absolute w-screen text-center font-mono text-[#8B949E] max-md:text-[3.2vw] md:text-base tracking-widest uppercase" style={{ textShadow: '0 0 10px rgba(255,255,255,0.1)' }}>
                 {/* We don't make games but we game design */}
-                <span className="md:hidden">Making apps for us to experience the world</span>
-                <span className="hidden md:inline">Making apps for humans to experience the world better</span>
+                It is what it could&nbsp;be.
               </p>
             </div>
           </div>
-          <h2 className="manifesto-drama font-serif text-5xl md:text-7xl lg:text-8xl italic text-white leading-tight max-md:text-[3.5em] max-md:leading-[1.1] max-sm:px-0 max-md:px-[0.25em] max-md:mt-[0.6em] mb-2 md:mb-3 drop-shadow-[1px_2px_10px_rgba(0,0,0,0.8)] md:drop-shadow-[1px_2px_30px_rgba(0,0,0,0.4)]">
+          <h2 className="manifesto-drama font-serif text-5xl md:text-7xl lg:text-8xl italic text-white leading-tight max-md:text-[3.5em] max-md:leading-[1.1] max-sm:px-0 max-md:px-[0.25em] drop-shadow-[1px_2px_10px_rgba(0,0,0,0.8)] md:drop-shadow-[1px_2px_30px_rgba(0,0,0,0.4)]">
             {/* App Design is a Puzzle & Strategy Game. */}
-            It is what it could&nbsp;be.
+            Have fun arriving there.
           </h2>
           <div className="manifesto-coda">
-            <p className="font-serif text-[1.725rem] md:text-[2.59rem] lg:text-[3.45rem] italic text-white leading-tight drop-shadow-[1px_2px_10px_rgba(0,0,0,0.8)] md:drop-shadow-[1px_2px_30px_rgba(0,0,0,0.4)]">
-              {'{And have fun arriving there}'}
-            </p>
-            <p className="mt-4 inline-block bg-[#030305]/95 backdrop-blur-sm border-y border-white/5 px-4 py-1.5 font-mono italic text-titan text-sm md:text-base tracking-widest">
+            <p className="mt-12 md:mt-14 inline-block bg-[#030305]/95 backdrop-blur-sm border-y border-white/5 px-4 py-1.5 font-mono italic text-titan text-sm md:text-base tracking-widest">
               – A Design Methodology
             </p>
           </div>
