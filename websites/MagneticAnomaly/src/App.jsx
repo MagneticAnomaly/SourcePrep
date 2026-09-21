@@ -9,7 +9,7 @@ import { PlanetMaterial } from './planets';
 import Payloads from './portfolio/Payloads';
 import { panels } from './portfolio/panels-data';
 import { EffectComposer, Bloom } from '@react-three/postprocessing';
-import { Terminal, Smartphone, Lock, Activity, Shield, ArrowRight, XSquare, MessageSquare, ExternalLink } from 'lucide-react';
+import { Terminal, Smartphone, Lock, Activity, Shield, ArrowRight, XSquare, ExternalLink } from 'lucide-react'; // MessageSquare parks with the FAQ block (CommLink)
 import { useGSAP } from '@gsap/react';
 import { ScrollHUD } from './ScrollHUD';
 import { STOPS, ceresPoseAtProgress } from './stops';
@@ -401,98 +401,122 @@ function Manifesto() {
 }
 
 function CommLink() {
-  const [formState, setFormState] = useState('idle'); // idle | sending | sent | error
-
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    setFormState('sending');
-
-    const formData = new FormData(e.target);
-
-    try {
-      const res = await fetch('https://formspree.io/f/xpwdgvkn', {
-        method: 'POST',
-        body: formData,
-        headers: { 'Accept': 'application/json' },
-      });
-      if (res.ok) {
-        setFormState('sent');
-        e.target.reset();
-        setTimeout(() => setFormState('idle'), 5000);
-      } else {
-        setFormState('error');
-        setTimeout(() => setFormState('idle'), 4000);
-      }
-    } catch {
-      setFormState('error');
-      setTimeout(() => setFormState('idle'), 4000);
-    }
-  };
+  // PARKED (2026-09-21): Formspree contact form + FAQ hidden until the
+  // questions@magneticanomaly.llc mailbox exists (recorded in
+  // docs/email-strategy/MASTER_EMAIL_AUDIT.md §5.1 and Next Steps) and the
+  // form flow is rebuilt around it. Restore by uncommenting this handler
+  // and the two marked blocks in the JSX below.
+  //
+  // const [formState, setFormState] = useState('idle'); // idle | sending | sent | error
+  //
+  // const handleSubmit = async (e) => {
+  //   e.preventDefault();
+  //   setFormState('sending');
+  //
+  //   const formData = new FormData(e.target);
+  //
+  //   try {
+  //     const res = await fetch('https://formspree.io/f/xpwdgvkn', {
+  //       method: 'POST',
+  //       body: formData,
+  //       headers: { 'Accept': 'application/json' },
+  //     });
+  //     if (res.ok) {
+  //       setFormState('sent');
+  //       e.target.reset();
+  //       setTimeout(() => setFormState('idle'), 5000);
+  //     } else {
+  //       setFormState('error');
+  //       setTimeout(() => setFormState('idle'), 4000);
+  //     }
+  //   } catch {
+  //     setFormState('error');
+  //     setTimeout(() => setFormState('idle'), 4000);
+  //   }
+  // };
 
   return (
     <>
       <div id="gap-to-commlink" className="h-[150vh] pointer-events-none" />
       <section id="commlink" className="w-full py-32 px-6 relative z-10">
-        <div className="max-w-7xl mx-auto glass-panel rounded-[3rem] p-8 md:p-16">
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-16">
+        <div className="max-w-3xl mx-auto glass-panel rounded-[3rem] p-8 md:p-16 text-center">
+          <h3 className="font-mono text-sm tracking-[0.2em] text-titan mb-4">// CONTACT US</h3>
+          <h2 className="font-sans font-bold text-3xl md:text-4xl uppercase tracking-wider mb-10">Support & Inquiries</h2>
+          <p className="font-mono text-telemetry text-sm md:text-base mb-5">For inquiries, contact:</p>
+          {/* TODO(Eric): questions@magneticanomaly.llc must be CREATED in the
+              magneticanomaly.llc hosting panel before this address can
+              receive mail — tracked in docs/email-strategy/MASTER_EMAIL_AUDIT.md */}
+          <a
+            href="mailto:questions@magneticanomaly.llc"
+            className="font-mono text-titan text-lg md:text-2xl tracking-wide underline decoration-titan/40 underline-offset-8 hover:decoration-titan hover:text-ice transition-all break-all"
+          >
+            questions@magneticanomaly.llc
+          </a>
 
-            {/* FAQ */}
-            <div>
-              <div className="mb-12">
-                <h3 className="font-mono text-sm tracking-[0.2em] text-titan mb-4">// CONTACT US</h3>
-                <h2 className="font-sans font-bold text-3xl md:text-4xl uppercase tracking-wider">Support & Inquiries</h2>
+          {/* PARKED (2026-09-21): FAQ + secure contact form. Uncomment the
+              state/handler above to re-enable.
+          <div className="max-w-7xl mx-auto glass-panel rounded-[3rem] p-8 md:p-16">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-16">
+
+              [FAQ]
+              <div>
+                <div className="mb-12">
+                  <h3 className="font-mono text-sm tracking-[0.2em] text-titan mb-4">// CONTACT US</h3>
+                  <h2 className="font-sans font-bold text-3xl md:text-4xl uppercase tracking-wider">Support & Inquiries</h2>
+                </div>
+
+                <div className="space-y-6 font-mono text-sm">
+                  <div className="border border-white/10 rounded-xl p-6 bg-white/5 hover:bg-white/10 transition-colors">
+                    <p className="text-titan mb-2 flex items-center"><MessageSquare className="w-4 h-4 mr-2" />&gt; QUERY: How do I restore purchases?</p>
+                    <p className="text-telemetry pl-6">Access the settings menu within any app and tap 'Restore Purchases'. Standard App Store authentication is required.</p>
+                  </div>
+                  <div className="border border-white/10 rounded-xl p-6 bg-white/5 hover:bg-white/10 transition-colors">
+                    <p className="text-titan mb-2 flex items-center"><MessageSquare className="w-4 h-4 mr-2" />&gt; QUERY: Can I access the beta?</p>
+                    <p className="text-telemetry pl-6">Beta access is currently restricted. Join our waitlist below.</p>
+                  </div>
+                  <div className="border border-white/10 rounded-xl p-6 bg-white/5 hover:bg-white/10 transition-colors">
+                    <p className="text-titan mb-2 flex items-center"><MessageSquare className="w-4 h-4 mr-2" />&gt; QUERY: Who builds these tools?</p>
+                    <p className="text-telemetry pl-6">Magnetic Anomaly LLC is based in Brooklyn, NY.</p>
+                  </div>
+                </div>
               </div>
 
-              <div className="space-y-6 font-mono text-sm">
-                <div className="border border-white/10 rounded-xl p-6 bg-white/5 hover:bg-white/10 transition-colors">
-                  <p className="text-titan mb-2 flex items-center"><MessageSquare className="w-4 h-4 mr-2" />&gt; QUERY: How do I restore purchases?</p>
-                  <p className="text-telemetry pl-6">Access the settings menu within any app and tap 'Restore Purchases'. Standard App Store authentication is required.</p>
-                </div>
-                <div className="border border-white/10 rounded-xl p-6 bg-white/5 hover:bg-white/10 transition-colors">
-                  <p className="text-titan mb-2 flex items-center"><MessageSquare className="w-4 h-4 mr-2" />&gt; QUERY: Can I access the beta?</p>
-                  <p className="text-telemetry pl-6">Beta access is currently restricted. Join our waitlist below.</p>
-                </div>
-                <div className="border border-white/10 rounded-xl p-6 bg-white/5 hover:bg-white/10 transition-colors">
-                  <p className="text-titan mb-2 flex items-center"><MessageSquare className="w-4 h-4 mr-2" />&gt; QUERY: Who builds these tools?</p>
-                  <p className="text-telemetry pl-6">Magnetic Anomaly LLC is based in Brooklyn, NY.</p>
-                </div>
+              [Form]
+              <div className="bg-[#030305] border border-white/5 rounded-[2rem] p-8 font-mono">
+                <h4 className="text-ice mb-8 pb-4 border-b border-white/10">Secure Contact Form</h4>
+                <form className="space-y-6" onSubmit={handleSubmit}>
+                  <div>
+                    <label className="block text-xs text-telemetry mb-2 tracking-widest uppercase">Email Address</label>
+                    <input name="email" type="email" required className="w-full bg-void border border-white/10 rounded-xl p-4 text-ice focus:border-titan focus:outline-none focus:ring-1 focus:ring-titan transition-all" placeholder="Enter email..." />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-telemetry mb-2 tracking-widest uppercase">Subject</label>
+                    <input name="subject" type="text" required className="w-full bg-void border border-white/10 rounded-xl p-4 text-ice focus:border-titan focus:outline-none focus:ring-1 focus:ring-titan transition-all" placeholder="How can we help?" />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-telemetry mb-2 tracking-widest uppercase">Message</label>
+                    <textarea name="message" rows="4" required className="w-full bg-void border border-white/10 rounded-xl p-4 text-ice focus:border-titan focus:outline-none focus:ring-1 focus:ring-titan transition-all resize-none" placeholder="Type message..."></textarea>
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={formState === 'sending'}
+                    className={`w-full font-bold py-4 rounded-xl transition-all uppercase tracking-widest text-sm flex justify-center items-center group ${formState === 'sent'
+                      ? 'bg-signal text-void'
+                      : formState === 'error'
+                        ? 'bg-red-500 text-white'
+                        : 'bg-titan hover:bg-titan/80 text-void'
+                      } ${formState === 'sending' ? 'opacity-70 cursor-wait' : ''}`}
+                  >
+                    {formState === 'idle' && <>Send Message <ArrowRight className="w-4 h-4 ml-2 group-hover:translate-x-1 transition-transform" /></>}
+                    {formState === 'sending' && 'Encrypting...'}
+                    {formState === 'sent' && 'Transmission Received.'}
+                    {formState === 'error' && 'Transmission Failed. Retry.'}
+                  </button>
+                </form>
               </div>
-            </div>
-
-            {/* Form */}
-            <div className="bg-[#030305] border border-white/5 rounded-[2rem] p-8 font-mono">
-              <h4 className="text-ice mb-8 pb-4 border-b border-white/10">Secure Contact Form</h4>
-              <form className="space-y-6" onSubmit={handleSubmit}>
-                <div>
-                  <label className="block text-xs text-telemetry mb-2 tracking-widest uppercase">Email Address</label>
-                  <input name="email" type="email" required className="w-full bg-void border border-white/10 rounded-xl p-4 text-ice focus:border-titan focus:outline-none focus:ring-1 focus:ring-titan transition-all" placeholder="Enter email..." />
-                </div>
-                <div>
-                  <label className="block text-xs text-telemetry mb-2 tracking-widest uppercase">Subject</label>
-                  <input name="subject" type="text" required className="w-full bg-void border border-white/10 rounded-xl p-4 text-ice focus:border-titan focus:outline-none focus:ring-1 focus:ring-titan transition-all" placeholder="How can we help?" />
-                </div>
-                <div>
-                  <label className="block text-xs text-telemetry mb-2 tracking-widest uppercase">Message</label>
-                  <textarea name="message" rows="4" required className="w-full bg-void border border-white/10 rounded-xl p-4 text-ice focus:border-titan focus:outline-none focus:ring-1 focus:ring-titan transition-all resize-none" placeholder="Type message..."></textarea>
-                </div>
-                <button
-                  type="submit"
-                  disabled={formState === 'sending'}
-                  className={`w-full font-bold py-4 rounded-xl transition-all uppercase tracking-widest text-sm flex justify-center items-center group ${formState === 'sent'
-                    ? 'bg-signal text-void'
-                    : formState === 'error'
-                      ? 'bg-red-500 text-white'
-                      : 'bg-titan hover:bg-titan/80 text-void'
-                    } ${formState === 'sending' ? 'opacity-70 cursor-wait' : ''}`}
-                >
-                  {formState === 'idle' && <>Send Message <ArrowRight className="w-4 h-4 ml-2 group-hover:translate-x-1 transition-transform" /></>}
-                  {formState === 'sending' && 'Encrypting...'}
-                  {formState === 'sent' && 'Transmission Received.'}
-                  {formState === 'error' && 'Transmission Failed. Retry.'}
-                </button>
-              </form>
             </div>
           </div>
+          */}
         </div>
       </section>
     </>

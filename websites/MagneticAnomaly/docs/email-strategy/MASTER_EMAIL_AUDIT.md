@@ -79,7 +79,7 @@ Everything else is either a `mailto:` link, a hardcoded address with no backend,
 | `dinnervision.app` | `support@dinnervision.app` | Docs `ToS.md` only | Planned support contact | **Not surfaced in shipped code yet** |
 | `debatehaus.com` | `business@debatehaus.com` | Stale `.env.local.example` placeholder | Dead SendGrid contact idea | **Dead / ignore** |
 | `debatehaus.com` | *(none)* | “Request Beta Access” CTA implies future email | Future beta signup | **Not decided yet** |
-| `magneticanomaly.llc` | *(none public)* | Formspree form only | Agency contact | **Consider adding a reply-from address** |
+| `magneticanomaly.llc` | `questions@magneticanomaly.llc` (PLANNED) | Site CommLink mailto link (shipped 2026-09-21) | Agency contact | **ALIAS NOT YET CREATED — add mailbox/forward in the hosting panel** |
 
 ### 4.2 Internal / staging / demo-only emails
 
@@ -99,8 +99,8 @@ Everything else is either a `mailto:` link, a hardcoded address with no backend,
 
 | Email / Provider | Purpose | Where | Status |
 |------------------|---------|-------|--------|
-| Formspree endpoint `xpwdgvkn` | Secure contact form (`email`, `subject`, `message`) | `src/App.jsx:386-483` | **Implemented UI + backend** |
-| *(none public)* | No hardcoded public email | — | — |
+| `questions@magneticanomaly.llc` (mailto) | Public agency contact email | `src/App.jsx` CommLink | **UI shipped 2026-09-21 — MAILBOX NOT YET CREATED in hosting** |
+| Formspree endpoint `xpwdgvkn` | Secure contact form (`email`, `subject`, `message`) | `src/App.jsx` CommLink (commented) | **Parked 2026-09-21 — FAQ + form commented out pending the questions@ mailbox** |
 | `href="#"` footer links | Privacy Policy / Terms of Service | `src/App.jsx:532-534` | **Dead links / TODO** |
 | Waitlist copy | FAQ says “join our waitlist below” | `src/App.jsx:434-436` | **Routes to same contact form** |
 
@@ -304,6 +304,7 @@ Everything else is either a `mailto:` link, a hardcoded address with no backend,
 
 1. Eric confirms the mailbox matrix above (which aliases, which inboxes, Google Workspace vs Resend forwarding).
 2. Fix immediately:
+   - **Create `questions@magneticanomaly.llc`** mailbox or forward in the magneticanomaly.llc hosting panel — the site's CommLink section now links to it (2026-09-21)
    - `support.sourceprep.io` DNS/hosting
    - `websites/apps/support/.env.local.example` comment (`bugs@prep.io` → `bugs@sourceprep.io`)
    - Decide `hello@` vs `support@`
