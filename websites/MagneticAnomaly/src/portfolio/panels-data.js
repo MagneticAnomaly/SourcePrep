@@ -17,12 +17,50 @@
 //   - desktop-browser:        one browser frame, inner anim xPercent
 //   - dual-phone-image:        two phone frames w/ remote screenshots, inner anim yPercent
 //   - dual-phone-placeholder:  two phone frames w/ bespoke gradient/label cells, inner anim yPercent
+//   - hybrid-desktop-phones:   2 phones -> 1 desktop, 2-state yPercent reveal
+//   - hybrid-tablet-desktop:   1 tablet (lifted Halbert kiosk plate, animated
+//                              in place — a single screen, no inner scroll)
+//                              -> 1 desktop, 2-state yPercent reveal
 //
 // GUARDRAIL: `panels` is a module-level const. If it ever becomes dynamic
 // (state/fetch), ScrollTrigger.refresh() must run after the post-update commit —
 // pin start/end are measured from the DOM at creation time.
 
 export const panels = [
+  {
+    id: 'halbert',
+    status: 'live',
+    name: 'Halbert',
+    tag: '[ VOICE / HOME-SERVER ]',
+    icon: '/Halbert-logo.png',
+    url: 'https://halbert.computer',
+    tagline: 'The mind in your computer and the smart in your home.',
+    blurb: 'Halbert is an embodied host intelligence that speaks in first person as the machine itself. It reads its own sensors, logs, and drives, triages problems before they become downtime, bridges Home Assistant with the host it runs on, and hands your AI tools native MCP access to your systems — 100% locally, with zero telemetry.',
+    bullets: [
+      'Proactive Triage: SMART, ZFS, Config Drift',
+      'Native MCP Server for AI Tools',
+      '100% Local — Zero Telemetry',
+    ],
+    // Mockup: hybrid — the kiosk tablet lifted from halbert.computer's intro
+    // stop (complete with the Voice Mode mark's looping SVG animation) as
+    // state 1, the desktop template as state 2. The tablet is a single
+    // screen (one device, like a phone — not a 2-screen set) and animates
+    // in place, so it carries no inner scroll of its own.
+    mockup: {
+      type: 'hybrid-tablet-desktop',
+      desktop: {
+        title: 'halbert-dashboard',
+        // Screenshot of the Tauri/web app lands here later — a data-only
+        // swap, same graceful pattern as every other panel.
+        // src: '/images/Halbert-desktop-dashboard.png',
+        // alt: 'Halbert host dashboard',
+        emoji: '🖥️',
+        label: 'HOST DASHBOARD',
+        labelClass: 'font-mono text-[10px] text-telemetry',
+      },
+    },
+  },
+
   {
     id: 'applivation',
     status: 'live',
@@ -126,6 +164,11 @@ export const panels = [
     },
   },
 
+  // HIDDEN (2026-09-21): DinnerVision parked, not removed — uncomment this
+  // entry to restore the panel, the footer SystemIndex row, and its nav
+  // sub-stop in one move (everything derives from `panels`). Keep it after
+  // HomeColab to preserve the original ordering.
+  /*
   {
     id: 'dinnervision',
     status: 'live',
@@ -158,6 +201,7 @@ export const panels = [
       ],
     },
   },
+  */
 
   {
     id: 'debatehaus',
