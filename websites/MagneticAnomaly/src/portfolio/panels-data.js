@@ -75,7 +75,7 @@ export const panels = [
     url: 'https://applivation.app',
     tagline: 'Job applications made easy.',
     blurb: 'Applivation is an autofill for job applications. It maps your saved career history onto grueling ATS forms in seconds, syncs invisibly through iCloud, and never auto-submits — you review and confirm every field. Privacy-first across iPhone, iPad, and Mac, with no third-party accounts and zero data mining.',
-    blurbCompact: 'Applivation is an autofill for job applications. Your saved career history maps onto ATS forms in seconds — never auto-submitted, you confirm every field. Privacy-first on iPhone, iPad, and Mac, zero data mining.',
+    blurbCompact: 'Applivation is an autofill for job applications powered by iCloud much like your Passwords app. Your saved career history maps onto ATS forms in seconds. Data is synced across all your Apple devices via iCloud and never leaves your devices.',
     bullets: [
       'Autofill ATS Forms in Seconds',
       'iCloud Sync, Zero Data Mining',
