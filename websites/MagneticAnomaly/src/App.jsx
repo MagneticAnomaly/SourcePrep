@@ -1,6 +1,6 @@
 import React, { useRef, useState, useLayoutEffect, useEffect, useCallback, Suspense, memo } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
-import { Sphere, Ring, Icosahedron, Stars, useTexture } from '@react-three/drei';
+import { Sphere, Ring, Icosahedron, Stars, useTexture, PerformanceMonitor, AdaptiveDpr } from '@react-three/drei';
 import * as THREE from 'three';
 import { gsap } from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
@@ -1033,7 +1033,16 @@ export default function App() {
           camera={{ position: [0, 0, 15], fov: 45, far: 5000 }}
           gl={{ antialias: false, powerPreference: "high-performance" }}
           dpr={[1, 1.5]}
+          performance={{ min: 0.5 }}
         >
+          {/* Adaptive render resolution: sustained GPU pressure (big windows,
+              close-up planets filling the frame) manifests as compositor
+              flicker before it shows up as dropped frames — the PerformanceMonitor
+              walks performance.current down toward 0.5 under load and
+              AdaptiveDpr rescales the backing store with it, trading pixels
+              for stability instead of flashing. Full quality when fps holds. */}
+          <PerformanceMonitor />
+          <AdaptiveDpr />
           <SceneContents onReady={handleReady} />
         </Canvas>
       </div>
