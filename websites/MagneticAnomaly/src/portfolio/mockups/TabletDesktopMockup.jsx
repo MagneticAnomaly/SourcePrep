@@ -52,7 +52,7 @@ function desktopContent({ src, alt, label, emoji, labelClass }) {
 
 export default function TabletDesktopMockup({ innerClass, desktop }) {
   return (
-    <div className="w-full lg:w-7/12 scale-[0.65] sm:scale-90 md:scale-100 origin-top relative max-md:h-auto max-md:flex-1 max-md:flex max-md:items-center max-md:justify-center md:h-[600px]">
+    <div className="w-full lg:w-7/12 scale-[0.85] sm:scale-90 md:scale-100 origin-top relative max-md:h-auto max-md:flex-1 max-md:flex max-md:items-center max-md:justify-center md:h-[min(600px,68vh)]">
       {/* Mobile (<768px): the tablet alone, static — no reveal. */}
       <div className="md:hidden flex items-center justify-center">
         <VoiceModePlate className="w-[300px] max-w-full" />
@@ -62,7 +62,7 @@ export default function TabletDesktopMockup({ innerClass, desktop }) {
           the phones hybrid: `overflow-hidden` clips the off-screen state,
           `max-md:hidden` keeps the GSAP-driven inner display:none on mobile.
           This element carries the real `mockup-inner-N`. */}
-      <div className="max-md:hidden w-full md:h-[600px] md:overflow-hidden md:relative">
+      <div className="max-md:hidden w-full md:h-[min(600px,68vh)] md:overflow-hidden md:relative">
         <div className={`${innerClass} flex flex-col md:h-[200%] w-full`}>
           {/* State 1: the kiosk tablet, centered in its cell. */}
           <div className="md:h-1/2 w-full flex items-center justify-center">

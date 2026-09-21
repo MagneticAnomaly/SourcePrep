@@ -94,7 +94,7 @@ export default function HybridDesktopPhonesMockup({ innerClass, desktop, phones 
   const c2 = [phoneCell(p2)];
 
   return (
-    <div className="w-full lg:w-7/12 scale-[0.65] sm:scale-90 md:scale-100 origin-top relative max-md:h-auto max-md:flex-1 max-md:flex max-md:items-center max-md:justify-center md:h-[600px]">
+    <div className="w-full lg:w-7/12 scale-[0.85] sm:scale-90 md:scale-100 origin-top relative max-md:h-auto max-md:flex-1 max-md:flex max-md:items-center max-md:justify-center md:h-[min(600px,68vh)]">
       {/* Mobile (<768px): static 2 phones, no reveal. The stage is too narrow
           for 2 phones side by side, so we skip the desktop state here and show
           the phones exactly like dual-phone mobile. */}
@@ -110,7 +110,7 @@ export default function HybridDesktopPhonesMockup({ innerClass, desktop, phones 
           - `max-md:hidden` keeps it display:none on mobile so the yPercent
             tween is harmless there. This element carries the real
             `mockup-inner-N`; GSAP drives it. */}
-      <div className="max-md:hidden w-full md:h-[600px] md:overflow-hidden md:relative">
+      <div className="max-md:hidden w-full md:h-[min(600px,68vh)] md:overflow-hidden md:relative">
         <div className={`${innerClass} flex flex-col md:h-[200%] w-full`}>
           {/* State 1: 2 phones (dual-phone template, static). `md:pb-16` lifts
               the pair 64px so the staggered phone 2 (md:translate-y-16) reaches

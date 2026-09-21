@@ -14,10 +14,12 @@ export default function Payloads() {
   return (
     <>
       <div id="gap-to-payloads" className="h-[150vh] pointer-events-none" />
-      <section id="payloads" ref={container} className="w-full min-h-[100dvh] flex flex-col justify-center pt-8 pb-12 md:py-12 relative z-10 max-md:h-[100dvh] max-md:justify-start max-md:pt-28 max-md:pb-2">
+      <section id="payloads" ref={container} className="w-full min-h-[100dvh] flex flex-col justify-center pt-8 pb-12 md:pt-[9vh] md:pb-12 relative z-10 max-md:h-[100dvh] max-md:justify-start max-md:pt-16 max-md:pb-4">
 
-        {/* Header matching Navbar width */}
-        <div className="max-w-7xl w-full px-6 mx-auto mb-6 md:mb-12 lg:mb-20 max-md:mb-4 max-md:shrink-0">
+        {/* Header matching layout width. On md+ the section is center-biased
+            slightly downward (pt 9vh) so the title doesn't ride the top edge
+            on medium landscape windows. */}
+        <div className="max-w-7xl w-full px-6 mx-auto mb-6 md:mb-10 lg:mb-14 max-md:mb-4 max-md:shrink-0">
           <h3 className="font-mono text-sm tracking-[0.2em] text-titan mb-4 uppercase max-md:mb-0 hidden md:block">// OUR WORK</h3>
           <h2 className="font-sans font-bold text-4xl md:text-5xl uppercase tracking-wider text-ice hidden md:block">Portfolio</h2>
           <h3 className="font-mono text-sm tracking-[0.2em] text-titan mb-0 uppercase md:hidden">// PORTFOLIO</h3>

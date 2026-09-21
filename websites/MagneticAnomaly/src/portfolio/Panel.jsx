@@ -19,7 +19,7 @@ export default function Panel({ index, panel }) {
 
   return (
     <div className={`${panelClass} absolute inset-0 w-full h-full flex flex-col justify-center px-2 sm:px-4 md:px-8 max-md:justify-start max-md:pb-2`}>
-      <div className="payload-card w-full relative glass-panel rounded-[2.5rem] p-2 md:p-3 overflow-hidden transition-all duration-700 hover:border-titan/50 hover:shadow-[0_0_40px_rgba(229,141,87,0.15)] md:bg-void/80 min-h-[500px] md:min-h-[650px] max-md:h-full max-md:rounded-[2rem] max-md:flex max-md:flex-col">
+      <div className="payload-card w-full relative glass-panel rounded-[2.5rem] p-2 md:p-3 overflow-hidden transition-all duration-700 hover:border-titan/50 hover:shadow-[0_0_40px_rgba(229,141,87,0.15)] md:bg-void/80 min-h-[500px] md:min-h-[min(650px,72vh)] max-md:h-full max-md:rounded-[2rem] max-md:flex max-md:flex-col">
         {panel.cardOverlay && (
           <div className="absolute inset-0 bg-gradient-to-br from-titan/5 to-transparent opacity-0 hover:opacity-100 transition-opacity duration-500" />
         )}
