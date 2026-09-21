@@ -86,8 +86,8 @@ export function ScrollHUD({ currentStop, activePanel, onSelectStop, onSelectPane
                           }`}
                         >
                           <span
-                            className={`text-[10px] transition-opacity px-2 py-0.5 ${
-                              isActivePanel ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                            className={`text-[10px] px-2 py-0.5 transition-colors ${
+                              isActivePanel ? 'text-titan' : 'text-telemetry group-hover:text-ice'
                             }`}
                           >
                             {panel.name}
