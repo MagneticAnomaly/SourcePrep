@@ -94,7 +94,7 @@ export default function HybridDesktopPhonesMockup({ innerClass, desktop, phones 
   const c2 = [phoneCell(p2)];
 
   return (
-    <div className="w-full lg:w-7/12 scale-[0.85] sm:scale-90 md:scale-100 origin-top relative max-md:h-auto max-md:flex-1 max-md:flex max-md:items-center max-md:justify-center md:h-[min(600px,68vh)]">
+    <div className="w-full lg:w-7/12 scale-[0.65] sm:scale-90 md:scale-100 origin-top relative max-md:h-auto max-md:flex-1 max-md:flex max-md:items-center max-md:justify-center md:h-[min(600px,68vh)]">
       {/* Mobile (<768px): static 2 phones, no reveal. The stage is too narrow
           for 2 phones side by side, so we skip the desktop state here and show
           the phones exactly like dual-phone mobile. */}
