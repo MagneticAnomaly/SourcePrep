@@ -24,10 +24,22 @@ ScrollTrigger.config({ ignoreMobileResize: true });
 // scales with release velocity, capped at 3s — while keeping the freeze fix.
 // DEV: ?ns=off|plain forces modes for A/B verification (dead code in prod).
 const NSMODE = import.meta.env.DEV ? new URLSearchParams(location.search).get('ns') : null;
+// DEV: ?pin=transform forces transform pinning — under normalizeScroll on
+// touch GSAP flips pins to transform anyway; forcing it with normalize OFF
+// is the native-momentum + no-iOS-freeze candidate combination. (dead in prod)
+const PIN_TYPE = import.meta.env.DEV && new URLSearchParams(location.search).get('pin') === 'transform' ? 'transform' : undefined;
 if (NSMODE === 'off') ScrollTrigger.normalizeScroll(false);
 else if (NSMODE === 'plain') ScrollTrigger.normalizeScroll(true);
+// normalizeScroll's touch momentum tune: velocityY is px/second (Observer
+// source). Glide distance = dur x 0.05 x v / 0.227, so duration sets how
+// MANY "velocity-seconds" you travel. Held-then-released drags get no fake
+// glide (native feel); slow releases glide a little; hard flicks ride.
 else ScrollTrigger.normalizeScroll({
-  momentum: (self) => Math.min(3, Math.abs(self.velocityY) / 1000),
+  momentum: (self) => {
+    const v = Math.abs(self.velocityY);
+    if (v < 50) return 0;                      // touch-hold release = dead stop
+    return Math.min(3.2, 2.2 + v / 2500);      // ~2.2s slow glide -> 3.2s flick
+  },
 });
 
 // DEV-ONLY bisection harness for the WebGL flicker report. Visit with
@@ -846,6 +858,7 @@ export default function App() {
       start: "top top",
       end: "+=1500",
       pin: true,
+      ...(PIN_TYPE ? { pinType: PIN_TYPE } : {}),
       anticipatePin: 1,
       animation: heroTl,
       scrub: true,
@@ -936,6 +949,7 @@ export default function App() {
       start: "top top",
       end: "+=" + (totalUnits * 750), // N panels * 4 units * 750 px
       pin: true,
+      ...(PIN_TYPE ? { pinType: PIN_TYPE } : {}),
       anticipatePin: 1,
       animation: payloadTl,
       scrub: 1,
@@ -995,6 +1009,7 @@ export default function App() {
       start: "center center",
       end: "+=1500",
       pin: true,
+      ...(PIN_TYPE ? { pinType: PIN_TYPE } : {}),
       anticipatePin: 1,
       animation: manifestoTl,
       scrub: true,
@@ -1034,6 +1049,7 @@ export default function App() {
       start: "center center",
       end: "+=1500",
       pin: true,
+      ...(PIN_TYPE ? { pinType: PIN_TYPE } : {}),
       anticipatePin: 1,
       animation: gsap.to(makemakeOrbit, { angle: -Math.PI / 2, ease: "none" }),
       scrub: true,
