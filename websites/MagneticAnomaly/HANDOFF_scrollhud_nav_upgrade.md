@@ -773,3 +773,34 @@ fun to click.
    - Footer is scroll-past content, not part of any stop; padding trimmed.
    Verified: list top lands at exactly 80px, all 5 apps above the fold,
    footer below the fold (top at 1103px at 1600×1000).
+
+3. **Sub-dot labels always visible when Portfolio is expanded** (telemetry
+   gray; active panel titan) — no hover needed to read the project list.
+
+4. **HUD state flips at click time, not arrival.** The orange fill + labels
+   lead the camera flight; the mid-flight strobe guard stays. Single-fill
+   rule: the Portfolio group dot owns the orange ONLY while flying TO
+   Portfolio (activePanel null); on arrival the fill hands to panel 1's
+   sub-dot and the group dot becomes a hollow titan ring.
+
+5. **Panel-level point-to-point navigation.** Sub-dot clicks no longer
+   smooth-scroll through ~9,000px of rapid card swipes. They reuse the same
+   fade/snap/fly choreography (`flyCameraAndSnap`) against the payloads pin:
+   the scrub timeline RENDERS the destination panel without playing the
+   transit. Landing offset is `+0.25` units (resting dwell before the inner
+   mockup pan at +0.5), not the +1 originally specced. `settlePad: 0.5`
+   holds the camera lock + fade-in until the pin's scrub:1 smoothing tail
+   finishes (~1.2s), so no card-settle motion shows during fade-in.
+
+6. **Camera pose math refactored to raw progress.** The payloads onUpdate
+   used to read the scrub-SMOOTHED `ceresOrbit.angle`; with scrub:1 a
+   discrete scroll fires onUpdate once while the smoothed angle still lags,
+   leaving the camera a full smoothing window stale (found live: a single
+   400px wheel tick after a panel hop moved the camera 0.00 units). The
+   camera now computes `ceresPoseAtProgress(self.progress)` — shared with
+   the panel-jump landing math, so landing pose ≡ scrub-resume pose by
+   construction. The `ceresOrbit` timeline tween is deleted (vestigial).
+   Behavior note: normal wheel scrolling now tracks the camera 1:1 with
+   scroll (CameraRig's 0.03 lerp still damps), while cards keep their 1s
+   smoothing. Dev-only probes added: `window.__globalCamera`, `__ST`,
+   `__isNavFlag` (all DEV-gated, DCE'd in production).

@@ -11,7 +11,7 @@ import { EffectComposer, Bloom } from '@react-three/postprocessing';
 import { Terminal, Smartphone, Lock, Activity, Shield, ArrowRight, XSquare, MessageSquare, ExternalLink } from 'lucide-react';
 import { useGSAP } from '@gsap/react';
 import { ScrollHUD } from './ScrollHUD';
-import { STOPS } from './stops';
+import { STOPS, ceresPoseAtProgress } from './stops';
 
 gsap.registerPlugin(ScrollTrigger);
 
@@ -216,9 +216,12 @@ export const globalCamera = {
   lookAt: HERO_CENTER.clone()
 };
 
-// Dev-only probe so point-to-point navigation can be verified headlessly
-// (camera pose assertions from Playwright). Dead-code-eliminated in prod.
-if (import.meta.env.DEV) window.__globalCamera = globalCamera;
+// Dev-only probes so headless verification can assert camera poses and
+// nav-lock/trigger states. Dead-code-eliminated in production builds.
+if (import.meta.env.DEV) {
+  window.__globalCamera = globalCamera;
+  window.__ST = ScrollTrigger;
+}
 
 function CameraRig() {
   const currentPos = useRef(globalCamera.pos.clone());
@@ -577,9 +580,50 @@ export default function App() {
   // locked out so the instant scroll snap can't corrupt the flight.
   const isNavigatingRef = useRef(false);
 
-  // Decoupled point-to-point navigation: fade the DOM, snap the scrollbar
-  // instantly to the target pin's start, and fly the camera directly there.
-  // The user never traverses intermediate scroll-scrubbed content.
+  // Core flight primitive: fade the DOM, snap the scrollbar instantly once
+  // fully hidden (scrub timelines then RENDER the destination state without
+  // ever playing it), fly the camera in a straight 3D line, release the lock
+  // on arrival. Shared by stop-level and panel-level navigation.
+  const flyCameraAndSnap = useCallback(({ scrollY, pos, lookAt, duration = 1.3, settlePad = 0, onArrive }) => {
+    isNavigatingRef.current = true;
+    if (import.meta.env.DEV) window.__isNavFlag = true;
+    gsap.to('#content-layer', {
+      autoAlpha: 0,
+      duration: 0.22,
+      ease: 'power2.in',
+      onComplete: () => {
+        // Snap while fully invisible — a timer would race the fade and flash
+        if (scrollY !== null) window.scrollTo({ top: scrollY, behavior: 'instant' });
+      },
+    });
+    gsap.killTweensOf(globalCamera.pos);
+    gsap.killTweensOf(globalCamera.lookAt);
+    gsap.to(globalCamera.pos, { x: pos.x, y: pos.y, z: pos.z, duration, ease: 'power2.inOut' });
+    gsap.to(globalCamera.lookAt, {
+      x: lookAt.x, y: lookAt.y, z: lookAt.z, duration, ease: 'power2.inOut',
+      onComplete: () => {
+        // Re-snap guarantees scroll/camera consistency even if the user
+        // wheel-scrolled mid-flight.
+        if (scrollY !== null) window.scrollTo({ top: scrollY, behavior: 'instant' });
+        const release = () => {
+          isNavigatingRef.current = false;
+          if (import.meta.env.DEV) window.__isNavFlag = false;
+          if (onArrive) onArrive();
+          gsap.to('#content-layer', { autoAlpha: 1, duration: 0.35, ease: 'power2.out' });
+        };
+        // Panel hops land inside the payloads pin, whose scrub:1 smoothing
+        // keeps the carousel DOM and orbit angle settling for ~1s after the
+        // snap. Hold the release until the settle completes so the unlocked
+        // onUpdate can't drag the camera back to a mid-settle pose and no
+        // card motion is visible during fade-in.
+        if (settlePad > 0) gsap.delayedCall(settlePad, release); else release();
+      },
+    });
+  }, []);
+
+  // Stop-level point-to-point navigation: fade the DOM, snap the scrollbar
+  // instantly to the target's scroll position, and fly the camera directly
+  // there. The user never traverses intermediate scroll-scrubbed content.
   const pointToPointNavigate = useCallback((stopIndex) => {
     const stop = STOPS[stopIndex];
     if (!stop || isNavigatingRef.current || stopIndex === activeStop) return;
@@ -602,9 +646,6 @@ export default function App() {
       if (targetTrigger) targetScrollY = targetTrigger.start;
     }
 
-    // 1. Lock out all ScrollTrigger camera writes for the flight
-    isNavigatingRef.current = true;
-
     // HUD switches at CLICK time, not on arrival: the orange dot moves
     // instantly and the stop labels crossfade while the camera flies.
     // Heading to Portfolio: activePanel stays null in flight, so the main
@@ -613,52 +654,37 @@ export default function App() {
     setActiveStop(stopIndex);
     if (stopIndex !== 1) setActivePanel(null);
 
-    // 2. Fade out the content layer, THEN snap the scroll position via
-    //    onComplete — the DOM teleport is fully invisible. (A timer can race
-    //    the fade and flash the arriving content semi-opaque.)
-    gsap.to('#content-layer', {
-      autoAlpha: 0,
-      duration: 0.22,
-      ease: 'power2.in',
-      onComplete: () => {
-        if (targetScrollY !== null) window.scrollTo({ top: targetScrollY, behavior: 'instant' });
-      },
+    flyCameraAndSnap({
+      scrollY: targetScrollY,
+      pos: stop.pos,
+      lookAt: stop.lookAt,
+      onArrive: () => { if (stopIndex === 1) setActivePanel(0); },
     });
+  }, [activeStop, flyCameraAndSnap]);
 
-    // 4. Direct camera flight through 3D space — no intermediate stops
-    gsap.killTweensOf(globalCamera.pos);
-    gsap.killTweensOf(globalCamera.lookAt);
-    gsap.to(globalCamera.pos, {
-      x: stop.pos.x, y: stop.pos.y, z: stop.pos.z,
-      duration: 1.3,
-      ease: 'power2.inOut',
-    });
-    gsap.to(globalCamera.lookAt, {
-      x: stop.lookAt.x, y: stop.lookAt.y, z: stop.lookAt.z,
-      duration: 1.3,
-      ease: 'power2.inOut',
-      onComplete: () => {
-        // Re-snap guarantees scroll/camera consistency even if the user
-        // wheel-scrolled mid-flight, then release the lock and fade back in.
-        if (targetScrollY !== null) window.scrollTo({ top: targetScrollY, behavior: 'instant' });
-        isNavigatingRef.current = false;
-        if (stopIndex === 1) setActivePanel(0); // portfolio hands the fill to panel 1 on arrival
-        gsap.to('#content-layer', { autoAlpha: 1, duration: 0.35, ease: 'power2.out' });
-      },
-    });
-  }, [activeStop]);
-
-  // In-section portfolio navigation: standard smooth scroll within the
-  // payloads pin. Each panel owns 4 timeline units of the N*4-unit carousel;
-  // +1 unit lands inside the panel dwell, clear of the 2.5–4.0 swipe window.
+  // Panel-level point-to-point navigation inside the portfolio carousel:
+  // same fade/snap/fly choreography against the payloads pin instead of a
+  // smooth scroll, so intermediate panels never visibly swipe past.
+  // Each panel owns 4 timeline units of the N*4-unit carousel; +0.25 lands
+  // in the resting dwell BEFORE the inner mockup pan (starts at +0.5) and
+  // clear of the incoming swipe (completes at the block boundary).
   const navigateToPanel = useCallback((panelIndex) => {
     if (isNavigatingRef.current) return;
+    if (activeStop === 1 && panelIndex === activePanel) return;
     const trigger = ScrollTrigger.getById('st-payloads');
     if (!trigger) return;
-    const panelProgress = (panelIndex * 4 + 1) / (panels.length * 4);
-    const targetScroll = trigger.start + panelProgress * (trigger.end - trigger.start);
-    window.scrollTo({ top: targetScroll, behavior: 'smooth' });
-  }, []);
+    const panelProgress = (panelIndex * 4 + 0.25) / (panels.length * 4);
+    const scrollY = trigger.start + panelProgress * (trigger.end - trigger.start);
+    const pose = ceresPoseAtProgress(panelProgress);
+    setActivePanel(panelIndex); // HUD answers the click instantly
+    flyCameraAndSnap({
+      scrollY,
+      pos: pose.pos,
+      lookAt: pose.lookAt,
+      duration: 0.85, // shorter hop — chord flight across part of the Ceres arc
+      settlePad: 0.5, // outlast the payloads pin's scrub:1 smoothing tail
+    });
+  }, [activeStop, activePanel, flyCameraAndSnap]);
 
   // Safety: unblock Hero entrance even if FirstFrameSignal never fires
   // (e.g. WebGL unavailable). Veil has its own independent timeout.
@@ -739,7 +765,12 @@ export default function App() {
     });
 
     // --- 3. PAYLOADS (ORBIT CERES) & HORIZONTAL SCROLL & INNER SCROLL ---
-    const ceresOrbit = { angle: Math.PI }; // Start Left
+    // The camera no longer reads a smoothed orbit object — with scrub:1 the
+    // onUpdate body fires on raw scroll events while the smoothed timeline
+    // value still lags ~1s behind, so a single discrete scroll left the
+    // camera a full smoothing window stale. The camera pose is pure
+    // progress math via ceresPoseAtProgress (shared with panel jumps), and
+    // CameraRig's 0.03 lerp provides the damping.
 
     const payloadTl = gsap.timeline();
     // Data-driven timeline: scales linearly with panel count N.
@@ -753,8 +784,8 @@ export default function App() {
     // commit -- pin start/end are measured from the DOM at creation time.
     const N_PANELS = panels.length;
     const totalUnits = N_PANELS * 4;
-    // 0 -> totalUnits: Camera pans 180 degrees (PI to 0)
-    payloadTl.to(ceresOrbit, { angle: 0, ease: "none", duration: totalUnits }, 0);
+    // Camera arc (PI -> 0 over the pin) is computed from self.progress in
+    // onUpdate below via ceresPoseAtProgress — no timeline tween needed.
 
     // Initial State: hide off-screen panels to prevent backdrop-filter blur compositing
     const hideSelector = panels.slice(1).map((_, i) => `.app-panel-${i + 2}`).join(", ");
@@ -789,10 +820,12 @@ export default function App() {
       },
       onUpdate: (self) => {
         if (!self.isActive || isNavigatingRef.current) return;
-        globalCamera.pos.x = ceresLookAt.x + Math.cos(ceresOrbit.angle) * ceresRadius;
-        globalCamera.pos.z = ceresLookAt.z + Math.sin(ceresOrbit.angle) * ceresRadius;
-        globalCamera.pos.y = ceresLookAt.y;
-        globalCamera.lookAt.copy(ceresLookAt);
+        // Camera follows RAW progress (scrub:1 smoothing would otherwise lag
+        // the pose ~1s behind a discrete scroll). Identical math to the
+        // ceresPoseAtProgress used by panel-level nav jumps.
+        const pose = ceresPoseAtProgress(self.progress);
+        globalCamera.pos.copy(pose.pos);
+        globalCamera.lookAt.copy(pose.lookAt);
         // Track the active portfolio panel for the ScrollHUD sub-dots. The
         // functional form dedupes — state only changes at panel boundaries,
         // not every scroll frame.

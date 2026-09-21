@@ -75,3 +75,16 @@ export const STOPS = [
 ];
 
 export default STOPS;
+
+// Ceres orbit parameters, matching the payloads ScrollTrigger math in
+// App.jsx (angle sweeps PI -> 0 linearly with pin progress, radius 50).
+// Gives the camera's resting pose for any carousel progress — used by the
+// panel-level point-to-point jump so the landing pose equals the pose
+// scrubbing would produce at the snapped scroll position.
+export const ceresPoseAtProgress = (progress) => {
+  const angle = Math.PI * (1 - progress);
+  return {
+    pos: new THREE.Vector3(150 + Math.cos(angle) * 50, 20, -100 + Math.sin(angle) * 50),
+    lookAt: new THREE.Vector3(150, 20, -100),
+  };
+};
