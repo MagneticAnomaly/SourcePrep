@@ -10,6 +10,8 @@ import { panels } from './portfolio/panels-data';
 import { EffectComposer, Bloom } from '@react-three/postprocessing';
 import { Terminal, Smartphone, Lock, Activity, Shield, ArrowRight, XSquare, MessageSquare, ExternalLink } from 'lucide-react';
 import { useGSAP } from '@gsap/react';
+import { ScrollHUD } from './ScrollHUD';
+import { STOPS, ceresPoseAtProgress } from './stops';
 
 gsap.registerPlugin(ScrollTrigger);
 
@@ -214,6 +216,13 @@ export const globalCamera = {
   lookAt: HERO_CENTER.clone()
 };
 
+// Dev-only probes so headless verification can assert camera poses and
+// nav-lock/trigger states. Dead-code-eliminated in production builds.
+if (import.meta.env.DEV) {
+  window.__globalCamera = globalCamera;
+  window.__ST = ScrollTrigger;
+}
+
 function CameraRig() {
   const currentPos = useRef(globalCamera.pos.clone());
   const currentLookAt = useRef(globalCamera.lookAt.clone());
@@ -248,55 +257,8 @@ function CameraRig() {
 
 /** ====== COMPONENTS ====== */
 
-function Navbar() {
-  const [scrolled, setScrolled] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
-
-  useEffect(() => {
-    const handleScroll = () => {
-      setScrolled(window.scrollY > 50);
-    };
-    window.addEventListener('scroll', handleScroll);
-    return () => window.removeEventListener('scroll', handleScroll);
-  }, []);
-
-  const navTransition = scrolled ? 'delay-[0ms]' : 'delay-[500ms]';
-  const contentTransition = scrolled ? 'delay-[500ms]' : 'delay-[0ms]';
-
-  return (
-    <>
-      <nav className={`fixed top-0 w-full z-50 transition-all duration-500 ${navTransition} ${scrolled ? 'bg-[#030305]/80 backdrop-blur-[7px] pt-[max(1rem,env(safe-area-inset-top))] pb-4' : 'bg-transparent pt-[max(2rem,env(safe-area-inset-top))] pb-8'}`}>
-        <div className="max-w-7xl mx-auto px-6 relative flex items-center h-8">
-          <h1 className={`absolute whitespace-nowrap w-max top-1/2 -translate-y-1/2 font-sans font-bold text-[1rem] sm:text-xl tracking-widest text-ice transition-all duration-500 ${contentTransition} ${scrolled ? 'left-6 -translate-x-0' : 'left-1/2 -translate-x-1/2'}`}>MAGNETIC ANOMALY</h1>
-
-          {/* <div className={`hidden md:flex items-center space-x-8 absolute right-6 transition-all duration-500 ${contentTransition} ${scrolled ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'}`}>
-            <a href="#gap-to-payloads" className="font-mono text-sm text-telemetry hover:text-titan transition-colors">PORTFOLIO</a>
-            <a href="#manifesto" className="font-mono text-sm text-telemetry hover:text-titan transition-colors">MANIFESTO</a>
-            <a href="#commlink" className="font-mono text-sm text-telemetry hover:text-titan transition-colors">CONTACT</a>
-          </div> */}
-
-          {/* <div className={`md:hidden absolute right-6 transition-all duration-500 ${contentTransition} ${scrolled ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'}`}>
-            <button onClick={() => setMenuOpen(true)} className="text-ice p-1 focus:outline-none">
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="18" x2="21" y2="18"></line></svg>
-            </button>
-          </div> */}
-        </div>
-      </nav>
-
-      {/* Mobile Menu Overlay */}
-      {/* <div className={`fixed inset-0 z-[60] bg-[#030305]/80 backdrop-blur-[7px] transition-all duration-500 flex flex-col items-center justify-center ${menuOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'}`}>
-        <button onClick={() => setMenuOpen(false)} className="absolute top-6 right-6 text-ice p-2 focus:outline-none">
-          <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
-        </button>
-        <div className="flex flex-col items-center space-y-12">
-          <a href="#gap-to-payloads" onClick={() => setMenuOpen(false)} className="font-sans font-bold text-2xl tracking-widest text-titan hover:text-ice transition-colors">PORTFOLIO</a>
-          <a href="#manifesto" onClick={() => setMenuOpen(false)} className="font-sans font-bold text-2xl tracking-widest text-titan hover:text-ice transition-colors">MANIFESTO</a>
-          <a href="#commlink" onClick={() => setMenuOpen(false)} className="font-sans font-bold text-2xl tracking-widest text-titan hover:text-ice transition-colors">CONTACT</a>
-        </div>
-      </div> */}
-    </>
-  );
-}
+// Navbar deleted — replaced by ScrollHUD (right-rail stop navigation in
+// ./ScrollHUD.jsx) backed by the STOPS data in ./stops.js.
 
 function Hero({ ready }) {
   const container = useRef();
@@ -492,8 +454,11 @@ function SystemIndex() {
     .map((p) => ({ name: p.name, icon: p.icon, url: p.url, tagline: p.tagline }));
 
   return (
-    <div id="gap-to-footer" className="min-h-[100vh] flex flex-col justify-center items-center px-6 relative z-10 w-full pb-24 md:pb-32">
-      <div className="max-w-3xl w-full mt-32 md:mt-64 relative z-20">
+    <div id="gap-to-footer" className="min-h-[100vh] flex flex-col items-center px-6 relative z-10 w-full pb-24 md:pb-32">
+      {/* Anchored to the TOP of the block, not centered: the Directory nav
+          stop snaps to this list's top (see stops.js snapToTop), so the dead
+          space a mt-64 + justify-center layout created breaks that landing. */}
+      <div id="system-index" className="max-w-3xl w-full pt-20 md:pt-24 relative z-20">
         <div className="flex flex-col space-y-3">
           {apps.map((app) => (
             <div key={app.name} className="flex flex-col sm:flex-row items-start sm:items-center justify-between p-6 rounded-2xl border border-white/5 bg-[#030305]/80 backdrop-blur-[7px] transition-colors duration-300 hover:border-white/10 gap-6 sm:gap-4">
@@ -520,8 +485,8 @@ function SystemIndex() {
 
 function Footer() {
   return (
-    <footer className="relative z-10 border-t border-white/5 bg-[#030305]/80 backdrop-blur-[7px] pt-16 pb-8 px-6 font-mono text-xs text-telemetry">
-      <div className="max-w-7xl mx-auto grid grid-cols-1 md:grid-cols-2 gap-8 mb-16 pt-12">
+    <footer className="relative z-10 border-t border-white/5 bg-[#030305]/80 backdrop-blur-[7px] pt-10 pb-6 px-6 font-mono text-xs text-telemetry">
+      <div className="max-w-7xl mx-auto grid grid-cols-1 md:grid-cols-2 gap-8 mb-10 pt-8">
         <div>
           <h2 className="font-sans font-bold text-lg text-ice tracking-widest mb-4">MAGNETIC ANOMALY</h2>
           <p className="mb-2">ENTITY: MAGNETIC ANOMALY LLC.</p>
@@ -606,6 +571,121 @@ export default function App() {
   const [sceneReady, setSceneReady] = useState(false);
   const handleReady = useCallback(() => setSceneReady(true), []);
 
+  // --- ScrollHUD stop navigation state ---
+  const [activeStop, setActiveStop] = useState(0);
+  // null = no panel selected (outside portfolio OR in-flight to it, when the
+  // Portfolio main dot itself carries the orange fill for the transition)
+  const [activePanel, setActivePanel] = useState(null);
+  // While a point-to-point flight runs, every ScrollTrigger camera callback is
+  // locked out so the instant scroll snap can't corrupt the flight.
+  const isNavigatingRef = useRef(false);
+
+  // Core flight primitive: fade the DOM, snap the scrollbar instantly once
+  // fully hidden (scrub timelines then RENDER the destination state without
+  // ever playing it), fly the camera in a straight 3D line, release the lock
+  // on arrival. Shared by stop-level and panel-level navigation.
+  const flyCameraAndSnap = useCallback(({ scrollY, pos, lookAt, duration = 1.3, settlePad = 0, onArrive }) => {
+    isNavigatingRef.current = true;
+    if (import.meta.env.DEV) window.__isNavFlag = true;
+    gsap.to('#content-layer', {
+      autoAlpha: 0,
+      duration: 0.22,
+      ease: 'power2.in',
+      onComplete: () => {
+        // Snap while fully invisible — a timer would race the fade and flash
+        if (scrollY !== null) window.scrollTo({ top: scrollY, behavior: 'instant' });
+      },
+    });
+    gsap.killTweensOf(globalCamera.pos);
+    gsap.killTweensOf(globalCamera.lookAt);
+    gsap.to(globalCamera.pos, { x: pos.x, y: pos.y, z: pos.z, duration, ease: 'power2.inOut' });
+    gsap.to(globalCamera.lookAt, {
+      x: lookAt.x, y: lookAt.y, z: lookAt.z, duration, ease: 'power2.inOut',
+      onComplete: () => {
+        // Re-snap guarantees scroll/camera consistency even if the user
+        // wheel-scrolled mid-flight.
+        if (scrollY !== null) window.scrollTo({ top: scrollY, behavior: 'instant' });
+        const release = () => {
+          isNavigatingRef.current = false;
+          if (import.meta.env.DEV) window.__isNavFlag = false;
+          if (onArrive) onArrive();
+          gsap.to('#content-layer', { autoAlpha: 1, duration: 0.35, ease: 'power2.out' });
+        };
+        // Panel hops land inside the payloads pin, whose scrub:1 smoothing
+        // keeps the carousel DOM and orbit angle settling for ~1s after the
+        // snap. Hold the release until the settle completes so the unlocked
+        // onUpdate can't drag the camera back to a mid-settle pose and no
+        // card motion is visible during fade-in.
+        if (settlePad > 0) gsap.delayedCall(settlePad, release); else release();
+      },
+    });
+  }, []);
+
+  // Stop-level point-to-point navigation: fade the DOM, snap the scrollbar
+  // instantly to the target's scroll position, and fly the camera directly
+  // there. The user never traverses intermediate scroll-scrubbed content.
+  const pointToPointNavigate = useCallback((stopIndex) => {
+    const stop = STOPS[stopIndex];
+    if (!stop || isNavigatingRef.current || stopIndex === activeStop) return;
+
+    // Snap target: normally the pinned trigger's measured start. Stops with
+    // snapToTop instead anchor the named element's top 80px below the
+    // viewport top (clamped to the scrollable range) — used by Directory,
+    // whose unpinned content must land on the app list, not a pin start.
+    let targetScrollY = null;
+    if (stop.snapToTop) {
+      const el = document.getElementById(stop.snapToTop);
+      if (el) {
+        const desired = el.getBoundingClientRect().top + window.scrollY - 80;
+        const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+        targetScrollY = Math.min(Math.max(desired, 0), maxScroll);
+      }
+    }
+    if (targetScrollY === null) {
+      const targetTrigger = ScrollTrigger.getById('st-' + stop.triggerId);
+      if (targetTrigger) targetScrollY = targetTrigger.start;
+    }
+
+    // HUD switches at CLICK time, not on arrival: the orange dot moves
+    // instantly and the stop labels crossfade while the camera flies.
+    // Heading to Portfolio: activePanel stays null in flight, so the main
+    // Portfolio dot is filled for the transition, then hands the fill to
+    // panel 1 on arrival. Heading anywhere else: clear the panel selection.
+    setActiveStop(stopIndex);
+    if (stopIndex !== 1) setActivePanel(null);
+
+    flyCameraAndSnap({
+      scrollY: targetScrollY,
+      pos: stop.pos,
+      lookAt: stop.lookAt,
+      onArrive: () => { if (stopIndex === 1) setActivePanel(0); },
+    });
+  }, [activeStop, flyCameraAndSnap]);
+
+  // Panel-level point-to-point navigation inside the portfolio carousel:
+  // same fade/snap/fly choreography against the payloads pin instead of a
+  // smooth scroll, so intermediate panels never visibly swipe past.
+  // Each panel owns 4 timeline units of the N*4-unit carousel; +0.25 lands
+  // in the resting dwell BEFORE the inner mockup pan (starts at +0.5) and
+  // clear of the incoming swipe (completes at the block boundary).
+  const navigateToPanel = useCallback((panelIndex) => {
+    if (isNavigatingRef.current) return;
+    if (activeStop === 1 && panelIndex === activePanel) return;
+    const trigger = ScrollTrigger.getById('st-payloads');
+    if (!trigger) return;
+    const panelProgress = (panelIndex * 4 + 0.25) / (panels.length * 4);
+    const scrollY = trigger.start + panelProgress * (trigger.end - trigger.start);
+    const pose = ceresPoseAtProgress(panelProgress);
+    setActivePanel(panelIndex); // HUD answers the click instantly
+    flyCameraAndSnap({
+      scrollY,
+      pos: pose.pos,
+      lookAt: pose.lookAt,
+      duration: 0.85, // shorter hop — chord flight across part of the Ceres arc
+      settlePad: 0.5, // outlast the payloads pin's scrub:1 smoothing tail
+    });
+  }, [activeStop, activePanel, flyCameraAndSnap]);
+
   // Safety: unblock Hero entrance even if FirstFrameSignal never fires
   // (e.g. WebGL unavailable). Veil has its own independent timeout.
   useEffect(() => {
@@ -644,6 +724,7 @@ export default function App() {
     heroTl.to(".subtitle-mask-hero", { clipPath: "polygon(100% 0%, 100% 0%, 100% 100%, 100% 100%)", ease: "power2.inOut", duration: 0.2 }, 0.8);
 
     ScrollTrigger.create({
+      id: "st-hero",
       trigger: "#hero",
       start: "top top",
       end: "+=1500",
@@ -651,8 +732,11 @@ export default function App() {
       anticipatePin: 1,
       animation: heroTl,
       scrub: true,
+      onToggle: (self) => {
+        if (self.isActive && !isNavigatingRef.current) setActiveStop(0);
+      },
       onUpdate: (self) => {
-        if (!self.isActive) return;
+        if (!self.isActive || isNavigatingRef.current) return;
         globalCamera.pos.x = enceladusLookAt.x + Math.cos(enceladusOrbit.angle) * enceladusRadius;
         globalCamera.pos.z = enceladusLookAt.z + Math.sin(enceladusOrbit.angle) * enceladusRadius;
         globalCamera.pos.y = enceladusLookAt.y;
@@ -668,19 +752,25 @@ export default function App() {
     };
     const travel1LookAt = { x: enceladusLookAt.x, y: enceladusLookAt.y, z: enceladusLookAt.z };
     ScrollTrigger.create({
+      id: "st-travel-1",
       trigger: "#gap-to-payloads", start: "top bottom", endTrigger: "#payloads", end: "top 20%", scrub: 1,
       animation: gsap.timeline()
         .to(travel1Pos, { x: ceresLookAt.x - ceresRadius, y: ceresLookAt.y, z: ceresLookAt.z, ease: "expo.inOut" }, 0)
         .to(travel1LookAt, { x: ceresLookAt.x, y: ceresLookAt.y, z: ceresLookAt.z, ease: "expo.inOut" }, 0),
       onUpdate: (self) => {
-        if (!self.isActive) return;
+        if (!self.isActive || isNavigatingRef.current) return;
         globalCamera.pos.copy(travel1Pos);
         globalCamera.lookAt.copy(travel1LookAt);
       }
     });
 
     // --- 3. PAYLOADS (ORBIT CERES) & HORIZONTAL SCROLL & INNER SCROLL ---
-    const ceresOrbit = { angle: Math.PI }; // Start Left
+    // The camera no longer reads a smoothed orbit object — with scrub:1 the
+    // onUpdate body fires on raw scroll events while the smoothed timeline
+    // value still lags ~1s behind, so a single discrete scroll left the
+    // camera a full smoothing window stale. The camera pose is pure
+    // progress math via ceresPoseAtProgress (shared with panel jumps), and
+    // CameraRig's 0.03 lerp provides the damping.
 
     const payloadTl = gsap.timeline();
     // Data-driven timeline: scales linearly with panel count N.
@@ -694,8 +784,8 @@ export default function App() {
     // commit -- pin start/end are measured from the DOM at creation time.
     const N_PANELS = panels.length;
     const totalUnits = N_PANELS * 4;
-    // 0 -> totalUnits: Camera pans 180 degrees (PI to 0)
-    payloadTl.to(ceresOrbit, { angle: 0, ease: "none", duration: totalUnits }, 0);
+    // Camera arc (PI -> 0 over the pin) is computed from self.progress in
+    // onUpdate below via ceresPoseAtProgress — no timeline tween needed.
 
     // Initial State: hide off-screen panels to prevent backdrop-filter blur compositing
     const hideSelector = panels.slice(1).map((_, i) => `.app-panel-${i + 2}`).join(", ");
@@ -717,6 +807,7 @@ export default function App() {
     });
 
     ScrollTrigger.create({
+      id: "st-payloads",
       trigger: "#payloads",
       start: "top top",
       end: "+=" + (totalUnits * 750), // N panels * 4 units * 750 px
@@ -724,12 +815,22 @@ export default function App() {
       anticipatePin: 1,
       animation: payloadTl,
       scrub: 1,
+      onToggle: (self) => {
+        if (self.isActive && !isNavigatingRef.current) setActiveStop(1);
+      },
       onUpdate: (self) => {
-        if (!self.isActive) return;
-        globalCamera.pos.x = ceresLookAt.x + Math.cos(ceresOrbit.angle) * ceresRadius;
-        globalCamera.pos.z = ceresLookAt.z + Math.sin(ceresOrbit.angle) * ceresRadius;
-        globalCamera.pos.y = ceresLookAt.y;
-        globalCamera.lookAt.copy(ceresLookAt);
+        if (!self.isActive || isNavigatingRef.current) return;
+        // Camera follows RAW progress (scrub:1 smoothing would otherwise lag
+        // the pose ~1s behind a discrete scroll). Identical math to the
+        // ceresPoseAtProgress used by panel-level nav jumps.
+        const pose = ceresPoseAtProgress(self.progress);
+        globalCamera.pos.copy(pose.pos);
+        globalCamera.lookAt.copy(pose.lookAt);
+        // Track the active portfolio panel for the ScrollHUD sub-dots. The
+        // functional form dedupes — state only changes at panel boundaries,
+        // not every scroll frame.
+        const panelIdx = Math.min(Math.floor(self.progress * N_PANELS), N_PANELS - 1);
+        setActivePanel((prev) => (prev === panelIdx ? prev : panelIdx));
       }
     });
 
@@ -741,12 +842,13 @@ export default function App() {
     const travel2Pos = { x: ceresLookAt.x, y: ceresLookAt.y, z: ceresLookAt.z + ceresRadius };
     const travel2LookAt = { x: ceresLookAt.x, y: ceresLookAt.y, z: ceresLookAt.z };
     ScrollTrigger.create({
+      id: "st-travel-2",
       trigger: "#gap-to-manifesto", start: "top bottom", endTrigger: "#manifesto", end: "center center", scrub: 1,
       animation: gsap.timeline()
         .to(travel2Pos, { x: saturnLookAt.x, y: saturnHighY, z: saturnLookAt.z + saturnHighRadius, ease: "expo.inOut" }, 0)
         .to(travel2LookAt, { x: saturnLookAt.x, y: saturnLookAt.y, z: saturnLookAt.z, ease: "expo.inOut" }, 0),
       onUpdate: (self) => {
-        if (!self.isActive) return;
+        if (!self.isActive || isNavigatingRef.current) return;
         globalCamera.pos.copy(travel2Pos);
         globalCamera.lookAt.copy(travel2LookAt);
       }
@@ -764,6 +866,7 @@ export default function App() {
     manifestoTl.to(".subtitle-mask-manifesto", { clipPath: "polygon(100% 0%, 100% 0%, 100% 100%, 100% 100%)", ease: "power2.inOut", duration: 0.2 }, 0.8);
 
     ScrollTrigger.create({
+      id: "st-manifesto",
       trigger: "#manifesto",
       start: "center center",
       end: "+=1500",
@@ -771,8 +874,11 @@ export default function App() {
       anticipatePin: 1,
       animation: manifestoTl,
       scrub: true,
+      onToggle: (self) => {
+        if (self.isActive && !isNavigatingRef.current) setActiveStop(2);
+      },
       onUpdate: (self) => {
-        if (!self.isActive) return;
+        if (!self.isActive || isNavigatingRef.current) return;
         globalCamera.pos.x = saturnLookAt.x + Math.cos(saturnHighOrbit.angle) * saturnHighRadius;
         globalCamera.pos.z = saturnLookAt.z + Math.sin(saturnHighOrbit.angle) * saturnHighRadius;
         globalCamera.pos.y = saturnHighY;
@@ -784,12 +890,13 @@ export default function App() {
     const travel3Pos = { x: saturnLookAt.x + saturnHighRadius, y: saturnHighY, z: saturnLookAt.z };
     const travel3LookAt = { x: saturnLookAt.x, y: saturnLookAt.y, z: saturnLookAt.z };
     ScrollTrigger.create({
+      id: "st-travel-3",
       trigger: "#gap-to-commlink", start: "top bottom", endTrigger: "#commlink", end: "center center", scrub: 1,
       animation: gsap.timeline()
         .to(travel3Pos, { x: makemakeLookAt.x + makemakeRadius, y: makemakeLookAt.y, z: makemakeLookAt.z, ease: "expo.inOut" }, 0)
         .to(travel3LookAt, { x: makemakeLookAt.x, y: makemakeLookAt.y, z: makemakeLookAt.z, ease: "expo.inOut" }, 0),
       onUpdate: (self) => {
-        if (!self.isActive) return;
+        if (!self.isActive || isNavigatingRef.current) return;
         globalCamera.pos.copy(travel3Pos);
         globalCamera.lookAt.copy(travel3LookAt);
       }
@@ -798,6 +905,7 @@ export default function App() {
     // --- 7. COMMLINK (ORBIT MAKEMAKE) ---
     const makemakeOrbit = { angle: 0 }; // Start aligned to the right
     ScrollTrigger.create({
+      id: "st-commlink",
       trigger: "#commlink",
       start: "center center",
       end: "+=1500",
@@ -805,13 +913,30 @@ export default function App() {
       anticipatePin: 1,
       animation: gsap.to(makemakeOrbit, { angle: -Math.PI / 2, ease: "none" }),
       scrub: true,
+      onToggle: (self) => {
+        if (self.isActive && !isNavigatingRef.current) setActiveStop(3);
+      },
       onUpdate: (self) => {
-        if (!self.isActive) return;
+        if (!self.isActive || isNavigatingRef.current) return;
         globalCamera.pos.x = makemakeLookAt.x + Math.cos(makemakeOrbit.angle) * makemakeRadius;
         globalCamera.pos.z = makemakeLookAt.z + Math.sin(makemakeOrbit.angle) * makemakeRadius;
         globalCamera.pos.y = makemakeLookAt.y;
         globalCamera.lookAt.copy(makemakeLookAt);
       }
+    });
+
+    // --- HUD STOP MARKER: DIRECTORY (unpinned) ---
+    // No camera writes here — the camera rests at commlink's end-of-orbit
+    // state. Marks Directory active when the APP LIST (#system-index) itself
+    // arrives — anchoring on the outer #gap-to-footer spacer lit the stop
+    // while the viewport still showed dead space above the list.
+    ScrollTrigger.create({
+      id: "st-gap-to-footer",
+      trigger: "#system-index",
+      start: "top 65%",
+      onToggle: (self) => {
+        if (self.isActive && !isNavigatingRef.current) setActiveStop(4);
+      },
     });
 
     // --- 8. FOOTER SLOW REVEAL ---
@@ -843,13 +968,24 @@ export default function App() {
 
       <LoadingVeil ready={sceneReady} />
 
-      <Navbar />
-      <Hero ready={sceneReady} />
-      <Payloads />
-      <Manifesto />
-      <CommLink />
-      <SystemIndex />
-      <Footer />
+      <ScrollHUD
+        currentStop={activeStop}
+        activePanel={activePanel}
+        onSelectStop={pointToPointNavigate}
+        onSelectPanel={navigateToPanel}
+      />
+
+      {/* Plain pass-through wrapper — no position/overflow/height classes, so
+          GSAP pinning (which reparents sections into pin-spacers) is
+          unaffected. Targeted by pointToPointNavigate's fade-out. */}
+      <div id="content-layer">
+        <Hero ready={sceneReady} />
+        <Payloads />
+        <Manifesto />
+        <CommLink />
+        <SystemIndex />
+        <Footer />
+      </div>
     </div>
   );
 }
