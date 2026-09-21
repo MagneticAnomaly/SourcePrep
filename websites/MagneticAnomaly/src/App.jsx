@@ -451,8 +451,11 @@ function SystemIndex() {
     .map((p) => ({ name: p.name, icon: p.icon, url: p.url, tagline: p.tagline }));
 
   return (
-    <div id="gap-to-footer" className="min-h-[100vh] flex flex-col justify-center items-center px-6 relative z-10 w-full pb-24 md:pb-32">
-      <div className="max-w-3xl w-full mt-32 md:mt-64 relative z-20">
+    <div id="gap-to-footer" className="min-h-[100vh] flex flex-col items-center px-6 relative z-10 w-full pb-24 md:pb-32">
+      {/* Anchored to the TOP of the block, not centered: the Directory nav
+          stop snaps to this list's top (see stops.js snapToTop), so the dead
+          space a mt-64 + justify-center layout created breaks that landing. */}
+      <div id="system-index" className="max-w-3xl w-full pt-20 md:pt-24 relative z-20">
         <div className="flex flex-col space-y-3">
           {apps.map((app) => (
             <div key={app.name} className="flex flex-col sm:flex-row items-start sm:items-center justify-between p-6 rounded-2xl border border-white/5 bg-[#030305]/80 backdrop-blur-[7px] transition-colors duration-300 hover:border-white/10 gap-6 sm:gap-4">
@@ -479,8 +482,8 @@ function SystemIndex() {
 
 function Footer() {
   return (
-    <footer className="relative z-10 border-t border-white/5 bg-[#030305]/80 backdrop-blur-[7px] pt-16 pb-8 px-6 font-mono text-xs text-telemetry">
-      <div className="max-w-7xl mx-auto grid grid-cols-1 md:grid-cols-2 gap-8 mb-16 pt-12">
+    <footer className="relative z-10 border-t border-white/5 bg-[#030305]/80 backdrop-blur-[7px] pt-10 pb-6 px-6 font-mono text-xs text-telemetry">
+      <div className="max-w-7xl mx-auto grid grid-cols-1 md:grid-cols-2 gap-8 mb-10 pt-8">
         <div>
           <h2 className="font-sans font-bold text-lg text-ice tracking-widest mb-4">MAGNETIC ANOMALY</h2>
           <p className="mb-2">ENTITY: MAGNETIC ANOMALY LLC.</p>
@@ -578,7 +581,24 @@ export default function App() {
   const pointToPointNavigate = useCallback((stopIndex) => {
     const stop = STOPS[stopIndex];
     if (!stop || isNavigatingRef.current || stopIndex === activeStop) return;
-    const targetTrigger = ScrollTrigger.getById('st-' + stop.triggerId);
+
+    // Snap target: normally the pinned trigger's measured start. Stops with
+    // snapToTop instead anchor the named element's top 80px below the
+    // viewport top (clamped to the scrollable range) — used by Directory,
+    // whose unpinned content must land on the app list, not a pin start.
+    let targetScrollY = null;
+    if (stop.snapToTop) {
+      const el = document.getElementById(stop.snapToTop);
+      if (el) {
+        const desired = el.getBoundingClientRect().top + window.scrollY - 80;
+        const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+        targetScrollY = Math.min(Math.max(desired, 0), maxScroll);
+      }
+    }
+    if (targetScrollY === null) {
+      const targetTrigger = ScrollTrigger.getById('st-' + stop.triggerId);
+      if (targetTrigger) targetScrollY = targetTrigger.start;
+    }
 
     // 1. Lock out all ScrollTrigger camera writes for the flight
     isNavigatingRef.current = true;
@@ -591,7 +611,7 @@ export default function App() {
       duration: 0.22,
       ease: 'power2.in',
       onComplete: () => {
-        if (targetTrigger) window.scrollTo({ top: targetTrigger.start, behavior: 'instant' });
+        if (targetScrollY !== null) window.scrollTo({ top: targetScrollY, behavior: 'instant' });
       },
     });
 
@@ -610,7 +630,7 @@ export default function App() {
       onComplete: () => {
         // Re-snap guarantees scroll/camera consistency even if the user
         // wheel-scrolled mid-flight, then release the lock and fade back in.
-        if (targetTrigger) window.scrollTo({ top: targetTrigger.start, behavior: 'instant' });
+        if (targetScrollY !== null) window.scrollTo({ top: targetScrollY, behavior: 'instant' });
         isNavigatingRef.current = false;
         setActiveStop(stopIndex);
         if (stopIndex === 1) setActivePanel(0); // portfolio always lands on panel 1
@@ -865,12 +885,13 @@ export default function App() {
 
     // --- HUD STOP MARKER: DIRECTORY (unpinned) ---
     // No camera writes here — the camera rests at commlink's end-of-orbit
-    // state. This trigger exists so the HUD can mark Directory active and
-    // point-to-point nav has a measured scroll target (getById().start).
+    // state. Marks Directory active when the APP LIST (#system-index) itself
+    // arrives — anchoring on the outer #gap-to-footer spacer lit the stop
+    // while the viewport still showed dead space above the list.
     ScrollTrigger.create({
       id: "st-gap-to-footer",
-      trigger: "#gap-to-footer",
-      start: "top 60%",
+      trigger: "#system-index",
+      start: "top 65%",
       onToggle: (self) => {
         if (self.isActive && !isNavigatingRef.current) setActiveStop(4);
       },
