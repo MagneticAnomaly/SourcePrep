@@ -88,6 +88,11 @@ function desktopContent({ src, alt, label, emoji, labelClass }) {
   );
 }
 
+// Responsive: the 2-state reveal runs on md+ (the stage is ~580-700px there).
+// On mobile it runs as a NARROWER copy of the same reveal (340px clip) —
+// earlier it was static phones-only, which made the Applivation panel's
+// inner-anim window visibly do nothing (no desktop screenshot). */
+
 export default function HybridDesktopPhonesMockup({ innerClass, desktop, phones }) {
   const [p1, p2] = phones;
   const c1 = [phoneCell(p1)];
@@ -95,12 +100,22 @@ export default function HybridDesktopPhonesMockup({ innerClass, desktop, phones 
 
   return (
     <div className="w-full lg:w-7/12 sm:scale-90 md:scale-100 relative max-md:h-auto max-md:flex-1 max-md:flex max-md:items-center max-md:justify-center md:h-[min(600px,68vh)]">
-      {/* Mobile (<768px): static 2 phones, no reveal. The stage is too narrow
-          for 2 phones side by side, so we skip the desktop state here and show
-          the phones exactly like dual-phone mobile. */}
-      <div className="md:hidden flex items-end justify-center gap-5">
-        <PhoneFrame innerClass={STATIC_INNER} cellElements={c1} />
-        <PhoneFrame innerClass={STATIC_INNER} cellElements={c2} staggered />
+      {/* Mobile (<768px): same 2-state vertical reveal as md+, fixed 340px
+          clip sized to the one-column stage. Both inner elements carry
+          `innerClass` — GSAP animates both copies; the breakpoint-hidden one
+          animating invisibly is harmless. */}
+      <div className="md:hidden w-full h-[340px] overflow-hidden relative">
+        <div className={`${innerClass} flex flex-col w-full h-[200%]`}>
+          <div className="h-1/2 w-full flex items-end justify-center gap-5 pb-1">
+            <PhoneFrame innerClass={STATIC_INNER} cellElements={c1} />
+            <PhoneFrame innerClass={STATIC_INNER} cellElements={c2} staggered />
+          </div>
+          <div className="h-1/2 w-full flex items-center justify-center">
+            <DesktopFrame title={desktop.title} className="w-[108%]" hideChrome={desktop.hideChrome}>
+              {desktopContent(desktop)}
+            </DesktopFrame>
+          </div>
+        </div>
       </div>
 
       {/* md+ (>=768px): the 2-state reveal.

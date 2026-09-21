@@ -124,9 +124,6 @@ function MobileNav({ currentStop, activePanel, onSelectStop, onSelectPanel }) {
                     open ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-3'
                   } ${isActive ? 'text-titan' : 'text-ice/80'}`}
                 >
-                  <span className="font-mono text-xs text-telemetry/60 mr-3 align-middle">
-                    {stop.num}
-                  </span>
                   {stop.name}
                 </button>
                 {showSubStops && (
