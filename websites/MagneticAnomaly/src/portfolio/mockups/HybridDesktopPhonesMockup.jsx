@@ -22,12 +22,10 @@
 // ({label, emoji, labelClass}). Ships now with placeholders; adding src to a
 // screen swaps it to the real screenshot (data-only change in panels-data.js).
 //
-// Responsive: the 2-state reveal runs on md+ only (the stage is ~580-700px
-// there, so the 2 phones fit natively and `overflow-hidden` clips only the
-// off-screen state). On mobile the stage is too narrow for 2 phones side by
-// side, so mobile shows the 2 phones statically — exactly like dual-phone
-// mobile. The animated `mockup-inner-N` element is `display:none` on mobile,
-// so GSAP's yPercent tween is harmless there.
+// Responsive: the 2-state reveal runs at BOTH sizes, as two sibling copies —
+// `md:hidden` (mobile) and `max-md:hidden` (md+) — because the stage geometry
+// differs. Both carry `innerClass`; the display:none one animating invisibly
+// is harmless.
 //
 // Sizing note: the reveal's vertical clip lives on a `w-full` container (the
 // same width as the column, 100% — NOT 110%). The desktop inside is
@@ -36,11 +34,24 @@
 // the `w-[110%]` desktop flex-shrinks to the cell width — exactly the same
 // flex-clamp that makes SourcePrep's `w-[110%]` desktop render at the column
 // width. Net: same <DesktopFrame>, same `w-[110%]` width class, same
-// flex-clamp behavior -> identical rendered size. (Only difference: no
-// `lg:translate-x-6` on the hybrid desktop, since it sits centered in its
-// state cell rather than right-shifted in a plain column.) The clip
-// container's overflow-hidden is for the VERTICAL reveal only; the desktop
-// fits the cell exactly (flex-clamped), so it is not clipped horizontally.
+// flex-clamp behavior -> identical rendered size.
+//
+// SourcePrep's desktop also carries a `lg:translate-x-6` nudge, and without it
+// the hybrid desktops sat 24px left of SourcePrep's — visible as a sideways
+// jump when the panels swipe past each other. The nudge lives on the md+ STAGE
+// here, NOT on <DesktopFrame>: the stage's overflow-hidden (required for the
+// vertical reveal) has no counterpart in SourcePrep's plain column, so nudging
+// the frame *inside* the clip pushed 24px of its right edge into that clip and
+// shaved it off the screenshot. Translating the stage moves the frame with it
+// and nothing clips the stage but the card, which has ~45px of room. State 1
+// rides along, which is what keeps the whole column visually consistent.
+//
+// Column (mobile): `sm:scale-75` and `max-md:min-h-0` both match SourcePrep's
+// column rather than diverging from it. The hybrids previously used
+// `sm:scale-90`, which at 640-767px made the stage wide enough that the
+// desktop grew taller than the card and its bottom edge was clipped;
+// `max-md:h-auto` additionally left the column height indefinite, silently
+// voiding percentage heights inside the stage.
 //
 // Owns its entire mockup-column wrapper end-to-end — <Panel> must NOT wrap
 // this in a shared column div (same contract as the other variants).
@@ -88,18 +99,13 @@ function desktopContent({ src, alt, label, emoji, labelClass }) {
   );
 }
 
-// Responsive: the 2-state reveal runs on md+ (the stage is ~580-700px there).
-// On mobile it runs as a NARROWER copy of the same reveal (340px clip) —
-// earlier it was static phones-only, which made the Applivation panel's
-// inner-anim window visibly do nothing (no desktop screenshot). */
-
 export default function HybridDesktopPhonesMockup({ innerClass, desktop, phones }) {
   const [p1, p2] = phones;
   const c1 = [phoneCell(p1)];
   const c2 = [phoneCell(p2)];
 
   return (
-    <div className="w-full lg:w-7/12 sm:scale-90 md:scale-100 relative max-md:h-auto max-md:flex-1 max-md:flex max-md:items-start max-md:justify-center md:h-[min(600px,68vh)]">
+    <div className="w-full lg:w-7/12 sm:scale-75 md:scale-100 relative max-md:min-h-0 max-md:flex-1 max-md:flex max-md:items-start max-md:justify-center md:h-[min(600px,68vh)]">
       {/* Mobile (<768px): same 2-state vertical reveal as md+. Clip height is
           ASPECT-DRIVEN (20/21 ≈ width x 1.05 ≈ phone height + ~15px) because
           the phones are width-driven — a fixed clip either cropped their tops
@@ -111,7 +117,13 @@ export default function HybridDesktopPhonesMockup({ innerClass, desktop, phones 
             <PhoneFrame innerClass={STATIC_INNER} cellElements={c1} />
             <PhoneFrame innerClass={STATIC_INNER} cellElements={c2} staggered />
           </div>
-          <div className="h-1/2 w-full flex items-center justify-center">
+          {/* State 2: the desktop, TOP-anchored — the same place SourcePrep's
+              desktop sits (a direct child of a `max-md:items-start` column,
+              flush with the column top). `items-center` here centred a 240px
+              desktop inside a 340px state cell sized for the PHONES, which
+              read as the desktop "sitting low"; the slack belongs below it,
+              exactly as it does on the SourcePrep panel. */}
+          <div className="h-1/2 w-full flex items-start justify-center">
             <DesktopFrame title={desktop.title} className="w-[108%]" hideChrome={desktop.hideChrome}>
               {desktopContent(desktop)}
             </DesktopFrame>
@@ -120,13 +132,14 @@ export default function HybridDesktopPhonesMockup({ innerClass, desktop, phones 
       </div>
 
       {/* md+ (>=768px): the 2-state reveal.
-          - The clip container is `w-[110%]` (NOT the column) so the desktop —
-            also `w-[110%]` via <DesktopFrame> — is not clipped narrower than
-            SourcePrep's at lg. Vertical clip here clips the off-screen state.
+          - The clip container is `w-full` (the column). The desktop inside is
+            `w-[110%]` via <DesktopFrame> and flex-clamps back to the cell
+            width, so it lands at SourcePrep's size. The vertical clip here is
+            what hides the off-screen state.
           - `max-md:hidden` keeps it display:none on mobile so the yPercent
             tween is harmless there. This element carries the real
             `mockup-inner-N`; GSAP drives it. */}
-      <div className="max-md:hidden w-full md:h-[min(600px,68vh)] md:overflow-hidden md:relative">
+      <div className="max-md:hidden w-full md:h-[min(600px,68vh)] md:overflow-hidden md:relative lg:translate-x-6">
         <div className={`${innerClass} flex flex-col md:h-[200%] w-full`}>
           {/* State 1: 2 phones (dual-phone template, static). `md:pb-16` lifts
               the pair 64px so the staggered phone 2 (md:translate-y-16) reaches
@@ -140,8 +153,9 @@ export default function HybridDesktopPhonesMockup({ innerClass, desktop, phones 
           {/* State 2: 1 desktop (desktop-browser template, static). Same
               <DesktopFrame> chrome + same `w-[110%]` width class as SourcePrep;
               the flex-row cell flex-clamps it to the cell width, so it renders
-              at the same size as SourcePrep's desktop. No lg:translate-x-6
-              (this desktop sits centered in its state cell). */}
+              at the same size as SourcePrep's desktop. The `lg:translate-x-6`
+              that aligns it with SourcePrep's is on the STAGE above, never
+              here — see the header note. */}
           <div className="md:h-1/2 w-full flex items-center justify-center">
             <DesktopFrame title={desktop.title} className="w-[110%]" hideChrome={desktop.hideChrome}>
               {desktopContent(desktop)}
