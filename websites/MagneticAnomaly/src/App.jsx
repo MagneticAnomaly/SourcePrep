@@ -100,12 +100,17 @@ function SaturnScene() {
   const makemakeRef = useRef();
 
   // Load standard solar system textures
-  const [saturnMap, ceresMap, makemakeMap, ringMap, milkyWayMap] = useTexture([
+  const [saturnMap, ceresMap, makemakeMap, ringMap, milkyWayMap, ceresNormalMap] = useTexture([
     '/textures/saturn.jpg',
     '/textures/ceres.jpg',
     '/textures/2k_makemake_fictional.jpg',
     '/textures/2k_saturn_ring_alpha.png',
-    '/textures/2k_stars_milky_way.jpg'
+    '/textures/2k_stars_milky_way.jpg',
+    // Pre-baked tangent-space normal for ceres.jpg — Ceres is the only
+    // planet that wears a normal map (bump relief measures invisible at
+    // its camera distance). TextureLoader keeps it NoColorSpace, which is
+    // correct for linear normal data.
+    '/textures/ceres_normal.jpg'
   ]);
 
   useFrame((state) => {
@@ -175,13 +180,18 @@ function SaturnScene() {
         <EnceladusParticles />
       </group>
 
-      {/* Ceres */}
+      {/* Ceres — only planet with a normal map (pre-baked; PlanetMaterial
+          auto-disables bump when one is active). normalScale 8 because the
+          baked slopes are ~3x gentler than the runtime generator's and
+          mip-average nearly flat at this camera distance — 8x restores
+          visible crater relief (measured; 1x reads as a smooth sphere). */}
       <group ref={ceresRef} position={[150, 20, -100]}>
         <Sphere args={[3.5, 32, 32]}>
           <PlanetMaterial
             map={ceresMap}
+            normalMap={ceresNormalMap}
+            normalScale={8}
             color="#D8D8D8"
-            bumpScale={0.3}
             roughness={0.88}
             metalness={0.0}
             roughnessModulation={0.3}
