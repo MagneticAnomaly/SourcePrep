@@ -20,6 +20,24 @@ gsap.registerPlugin(ScrollTrigger);
 ScrollTrigger.config({ ignoreMobileResize: true });
 ScrollTrigger.normalizeScroll(true);
 
+// DEV-ONLY bisection harness for the WebGL flicker report. Visit with
+// ?nogl=<flag>[,<flag>...] to disable individual recent WebGL features and
+// observe whether the flicker survives. Flags:
+//   moon-normal   — hero moon's runtime-generated normal map off
+//   ceres-normal  — Ceres pre-baked normal map off
+//   atmosphere    — atmosphere glow off on every planet (uniform-driven)
+//   roughmod      — roughness modulation off on every planet (uniform-driven)
+//   bump          — bump perturbation off on every planet (uniform-driven)
+//   bloom         — the Bloom post-processing pass off (scene renders direct)
+// Dead code in production builds.
+const NOGL = import.meta.env.DEV
+  ? new Set(
+      (new URLSearchParams(window.location.search).get('nogl') || '')
+        .split(',')
+        .filter(Boolean)
+    )
+  : new Set();
+
 /** ====== WEBGL BACKGROUND ====== */
 function AsteroidField({ count = 150 }) {
   const meshRef = useRef();
@@ -145,12 +163,12 @@ function SaturnScene() {
             <Sphere args={[16, 64, 64]}>
               <PlanetMaterial
                 map={saturnMap}
-                bumpScale={0.004}
+                bumpScale={NOGL.has('bump') ? 0 : 0.004}
                 roughness={0.8}
                 metalness={0.0}
                 atmosphereColor="#F6D186"
                 atmospherePower={4.0}
-                atmosphereIntensity={0.3}
+                atmosphereIntensity={NOGL.has('atmosphere') ? 0 : 0.3}
               />
             </Sphere>
             <SaturnParticles />
@@ -166,15 +184,15 @@ function SaturnScene() {
           <PlanetMaterial
             map={ceresMap}
             color="#ECECEC"
-            generateNormalMap
-            normalScale={1.5}
-            normalStrength={3.5}
+            {...(NOGL.has('moon-normal')
+              ? {}
+              : { generateNormalMap: true, normalScale: 1.5, normalStrength: 3.5 })}
             roughness={0.6}
             metalness={0.0}
-            roughnessModulation={0.45}
+            roughnessModulation={NOGL.has('roughmod') ? 0 : 0.45}
             atmosphereColor="#9AD0F5"
             atmospherePower={4.5}
-            atmosphereIntensity={0.15}
+            atmosphereIntensity={NOGL.has('atmosphere') ? 0 : 0.15}
           />
         </Sphere>
         <EnceladusParticles />
@@ -189,12 +207,13 @@ function SaturnScene() {
         <Sphere args={[3.5, 32, 32]}>
           <PlanetMaterial
             map={ceresMap}
-            normalMap={ceresNormalMap}
-            normalScale={8}
+            {...(NOGL.has('ceres-normal')
+              ? {}
+              : { normalMap: ceresNormalMap, normalScale: 8 })}
             color="#D8D8D8"
             roughness={0.88}
             metalness={0.0}
-            roughnessModulation={0.3}
+            roughnessModulation={NOGL.has('roughmod') ? 0 : 0.3}
             atmosphereIntensity={0.0}
           />
         </Sphere>
@@ -206,13 +225,13 @@ function SaturnScene() {
         <Sphere args={[5.5, 32, 32]}>
           <PlanetMaterial
             map={makemakeMap}
-            bumpScale={0.25}
+            bumpScale={NOGL.has('bump') ? 0 : 0.25}
             roughness={0.85}
             metalness={0.0}
-            roughnessModulation={0.3}
+            roughnessModulation={NOGL.has('roughmod') ? 0 : 0.3}
             atmosphereColor="#FFD2A8"
             atmospherePower={5.0}
-            atmosphereIntensity={0.1}
+            atmosphereIntensity={NOGL.has('atmosphere') ? 0 : 0.1}
           />
         </Sphere>
         <MakemakeParticles />
@@ -586,13 +605,18 @@ function LoadingVeil({ ready }) {
 const SceneContents = memo(function SceneContents({ onReady }) {
   return (
     <>
-      <EffectComposer disableNormalPass>
-        <Bloom
-          luminanceThreshold={0.2}
-          mipmapBlur={true}
-          intensity={2.0}
-        />
-      </EffectComposer>
+      {/* ?nogl=bloom renders the scene without the post-processing chain —
+          the flicker's persistence without bloom separates a scene-side
+          cause from a bloom-threshold interaction. */}
+      {!NOGL.has('bloom') ? (
+        <EffectComposer disableNormalPass>
+          <Bloom
+            luminanceThreshold={0.2}
+            mipmapBlur={true}
+            intensity={2.0}
+          />
+        </EffectComposer>
+      ) : null}
       <Suspense fallback={null}>
         <SaturnScene />
         <FirstFrameSignal onReady={onReady} />
