@@ -17,12 +17,14 @@ import { STOPS, ceresPoseAtProgress } from './stops';
 gsap.registerPlugin(ScrollTrigger);
 
 ScrollTrigger.config({ ignoreMobileResize: true });
-// normalizeScroll smooths desktop wheel behavior and fixes iOS scroll
-// sticking with pinned sections, BUT on touch devices it replaces native
-// touch scrolling with a JS-driven scroller: flick momentum disappears
-// (every swipe covers only its drag distance, then dead-stops on release).
-// Keep it for desktop precision; let touch devices keep native inertia.
-ScrollTrigger.normalizeScroll(!(typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches));
+// normalizeScroll stays ON for every device: bare false on touch brings back
+// the GSAP+iOS fixed-pin scroll freeze (page unscrollable until refresh),
+// while bare true ships GSAP's worst touch feel (flick momentum replaced with
+// dead-stop). The tuned momentum callback restores flick glide — duration
+// scales with release velocity, capped at 3s — while keeping the freeze fix.
+ScrollTrigger.normalizeScroll({
+  momentum: (self) => Math.min(3, Math.abs(self.velocityY) / 1000),
+});
 
 // DEV-ONLY bisection harness for the WebGL flicker report. Visit with
 // ?nogl=<flag>[,<flag>...] to disable individual recent WebGL features and

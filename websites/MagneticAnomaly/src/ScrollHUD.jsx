@@ -63,10 +63,14 @@ function MobileNav({ currentStop, activePanel, onSelectStop, onSelectPanel }) {
     if (!open) return;
     const onKey = (e) => { if (e.key === 'Escape') setOpen(false); };
     document.addEventListener('keydown', onKey);
-    document.documentElement.style.overflow = 'hidden'; // scroll lock
+    // Scroll lock on html AND body — iOS Safari historically only honors it
+    // on body; both are restored on close.
+    document.documentElement.style.overflow = 'hidden';
+    document.body.style.overflow = 'hidden';
     return () => {
       document.removeEventListener('keydown', onKey);
       document.documentElement.style.overflow = '';
+      document.body.style.overflow = '';
     };
   }, [open]);
 
