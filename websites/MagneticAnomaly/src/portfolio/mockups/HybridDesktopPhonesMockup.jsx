@@ -100,11 +100,12 @@ export default function HybridDesktopPhonesMockup({ innerClass, desktop, phones 
 
   return (
     <div className="w-full lg:w-7/12 sm:scale-90 md:scale-100 relative max-md:h-auto max-md:flex-1 max-md:flex max-md:items-center max-md:justify-center md:h-[min(600px,68vh)]">
-      {/* Mobile (<768px): same 2-state vertical reveal as md+, fixed 340px
-          clip sized to the one-column stage. Both inner elements carry
-          `innerClass` — GSAP animates both copies; the breakpoint-hidden one
-          animating invisibly is harmless. */}
-      <div className="md:hidden w-full h-[340px] overflow-hidden relative">
+      {/* Mobile (<768px): same 2-state vertical reveal as md+. The clip is
+          ASPECT-DRIVEN (7/8) not fixed-height — the phones are width-driven
+          (46.5% x 13/6 ≈ container width tall), so a fixed 340px clip crops
+          their tops on wider phones (iPhone Plus/Max class). Phones are
+          bottom-anchored, so spare air pools ABOVE them and tops never crop. */}
+      <div className="md:hidden w-full aspect-[7/8] overflow-hidden relative">
         <div className={`${innerClass} flex flex-col w-full h-[200%]`}>
           <div className="h-1/2 w-full flex items-end justify-center gap-5 pb-1">
             <PhoneFrame innerClass={STATIC_INNER} cellElements={c1} />
