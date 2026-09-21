@@ -566,19 +566,12 @@ function SystemIndex() {
 function Footer() {
   return (
     <footer className="relative z-10 border-t border-white/5 bg-[#030305]/80 backdrop-blur-[7px] pt-10 pb-6 px-6 font-mono text-xs text-telemetry">
-      <div className="max-w-7xl mx-auto grid grid-cols-1 md:grid-cols-2 gap-8 mb-10 pt-8">
+      <div className="max-w-7xl mx-auto mb-10 pt-8">
         <div>
           <h2 className="font-sans font-bold text-lg text-ice tracking-widest mb-4">MAGNETIC ANOMALY</h2>
           <p className="mb-2">ENTITY: MAGNETIC ANOMALY LLC.</p>
           <p>ORIGIN: CLINTON HILL, BROOKLYN</p>
           <p>COORDS: 40.6895° N, 73.9646° W</p>
-        </div>
-        <div className="md:text-right flex flex-col md:items-end justify-between">
-          <div className="space-x-4">
-            <a href="#" className="hover:text-ice transition-colors">Privacy Policy</a>
-            <span className="text-white/20">|</span>
-            <a href="#" className="hover:text-ice transition-colors">Terms of Service</a>
-          </div>
         </div>
       </div>
       <div className="max-w-7xl mx-auto text-center border-t border-white/5 pt-8 opacity-50">
