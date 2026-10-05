@@ -277,12 +277,16 @@ class TestDeepEnrichment:
             return_value=_instant_worker,
         ):
             pipeline.run_deep_enrichment("proj-1")
-            # Poll until complete or timeout
-            deadline = time.monotonic() + 10.0
+            # Poll until deep AND its chained finalize settle (the deep→
+            # finalize chain is unconditional since 2026-10-05).
+            deadline = time.monotonic() + 20.0
             while time.monotonic() < deadline:
                 status = pipeline.status("proj-1")
-                deep = status["deep_enrichment"]
-                if deep and deep["phase"] in ("completed", "failed"):
+                all_done = all(
+                    (status.get(g) or {}).get("phase") in ("completed", "failed")
+                    for g in ("deep_enrichment", "finalize")
+                )
+                if all_done:
                     break
                 time.sleep(0.1)
 
@@ -296,6 +300,15 @@ class TestDeepEnrichment:
             )
             assert deep["current_stage_index"] == len(DEEP_ENRICHMENT_STAGES)
             assert len(deep["stage_results"]) == len(DEEP_ENRICHMENT_STAGES)
+            # 2026-10-05: manual deep run chains finalize (Halbert stall
+            # at stage 10 — manual deep left finalize manifests a month
+            # old). This assertion pins the fix.
+            final = status["finalize"]
+            assert final is not None, (
+                "Manual deep_enrichment must chain finalize "
+                "(2026-10-05 always-chain policy)"
+            )
+            assert final["phase"] == "completed"
 
 
 class TestFinalize:
@@ -507,14 +520,19 @@ class TestAutoChainDeepEnrichment:
             assert deep is not None
             assert deep["phase"] == "completed"
 
-    def test_no_auto_chain_when_deep_mode_manual(self, pipeline):
-        """When pipeline_config.deep_enrichment.mode == 'manual', deep enrichment
-        should NOT auto-start after fast sync."""
+    def test_chain_fires_even_when_deep_mode_manual(self, pipeline):
+        """2026-10-05 (Halbert stall at stage 5): the fast→deep chain is
+        now UNCONDITIONAL — a run that is started continues to the end
+        regardless of auto_run / deep mode (the manual-mode gate was the
+        bug that left deep/finalize manifests stale on manual incremental
+        runs). This test used to assert deep did NOT chain on manual
+        mode; it now asserts the opposite: with auto_run off, a plain
+        run_fast_sync still runs all 15 stages."""
         with patch(
             "prep.services.pipeline.orchestrator.WorkerFactory.create_worker",
             return_value=_instant_worker,
         ):
-            # Default: _is_deep_enrichment_auto returns False (settings not configured)
+            # Default: _is_deep_enrichment_auto returns False (auto_run off)
             import prep.services.project_helpers
             with patch("prep.services.project_helpers.get_project_activity_status", return_value="active"):
                 started = pipeline.run_fast_sync("proj-1")
@@ -523,22 +541,29 @@ class TestAutoChainDeepEnrichment:
                 logging.error(pipeline.status("proj-1"))
             assert started is True
 
-            # Poll until fast sync completes (avoid fixed sleep flakiness)
-            deadline = time.monotonic() + 10.0
+            # Poll until all three groups settle (chain is unconditional)
+            deadline = time.monotonic() + 20.0
             while time.monotonic() < deadline:
                 status = pipeline.status("proj-1")
-                fast = status["fast_sync"]
-                if fast and fast["phase"] == "completed":
+                all_done = all(
+                    (status.get(g) or {}).get("phase") in ("completed", "failed")
+                    for g in ("fast_sync", "deep_enrichment", "finalize")
+                )
+                if all_done:
                     break
                 time.sleep(0.2)
 
             status = pipeline.status("proj-1")
             fast = status["fast_sync"]
             deep = status["deep_enrichment"]
+            final = status["finalize"]
             assert fast is not None
             assert fast["phase"] == "completed"
-            # Deep enrichment should NOT have started
-            assert deep is None
+            # Deep enrichment DID chain (new policy: run to the end)
+            assert deep is not None
+            assert deep["phase"] == "completed"
+            assert final is not None
+            assert final["phase"] == "completed"
 
 
 class TestAutoRunSingleAuthority:
@@ -729,6 +754,12 @@ class TestPipelineModes:
 
     All three must complete — reach phase=completed with all stages
     accounted for in stage_results.
+
+    2026-10-05 (Halbert stall at stage 5): a fast_sync run now chains
+    deep + finalize unconditionally, so these tests assert all 15
+    stages execute. The old no-chain behavior (stop at stage 5) is the
+    bug this policy change fixes — do not restore it without a
+    replacement "pipeline continues to the end" guarantee.
     """
 
     def test_initial_build_runs_every_stage(self, pipeline):
@@ -753,17 +784,21 @@ class TestPipelineModes:
             deadline = time.monotonic() + 10.0
             while time.monotonic() < deadline:
                 status = pipeline.status("proj-initial")
-                fs = status["fast_sync"]
-                if fs and fs["phase"] in ("completed", "failed"):
+                all_done = all(
+                    (status.get(g) or {}).get("phase") in ("completed", "failed")
+                    for g in ("fast_sync", "deep_enrichment", "finalize")
+                )
+                if all_done:
                     break
                 time.sleep(0.1)
 
             status = pipeline.status("proj-initial")
             fs = status["fast_sync"]
             assert fs["phase"] == "completed", f"Initial build stuck in {fs['phase']}"
-            # Every fast_sync stage should have run
-            assert len(executed) == 5, f"Expected 5 workers, got {len(executed)}: {executed}"
-            # All stage_results should be "completed" (none skipped)
+            # Every pipeline stage should have run (fast→deep→finalize
+            # chain is unconditional; see completion handler 2026-10-05)
+            assert len(executed) == 15, f"Expected 15 workers, got {len(executed)}: {executed}"
+            # All fast_sync stage_results should be "completed" (none skipped)
             for stage_name in ["structural", "inferred_edges", "catalogue", "validation", "knowledge"]:
                 assert fs["stage_results"].get(stage_name) == "completed", (
                     f"Stage {stage_name}: expected completed, got "
@@ -849,15 +884,19 @@ class TestPipelineModes:
             deadline = time.monotonic() + 10.0
             while time.monotonic() < deadline:
                 status = pipeline.status("proj-rebuild")
-                fs = status["fast_sync"]
-                if fs and fs["phase"] in ("completed", "failed"):
+                all_done = all(
+                    (status.get(g) or {}).get("phase") in ("completed", "failed")
+                    for g in ("fast_sync", "deep_enrichment", "finalize")
+                )
+                if all_done:
                     break
                 time.sleep(0.1)
 
             status = pipeline.status("proj-rebuild")
             fs = status["fast_sync"]
             assert fs["phase"] == "completed", f"Rebuild stuck in {fs['phase']}"
-            assert len(executed) == 5, f"Expected 5 workers, got {len(executed)}"
+            # Chain is unconditional: rebuild runs all 15 stages
+            assert len(executed) == 15, f"Expected 15 workers, got {len(executed)}"
             assert fs["current_stage_index"] == 5
 
 

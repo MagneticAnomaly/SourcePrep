@@ -1048,6 +1048,12 @@ class PipelineOrchestrator:
             except Exception:
                 logger.debug("Pre-build orphan prune failed (non-fatal)", exc_info=True)
 
+        # 2026-10-05 (Halbert stall at stage 5): the fast→deep chain is
+        # unconditional as of this date — see the completion handler in
+        # _advance_pipeline ("deep enrichment ALWAYS chains"). Callers no
+        # longer gate the chain on _chain_deep / auto_run; that flag is kept
+        # only so run_all()'s explicit chain still bypasses the Phase 26
+        # budget throttle and for chain-reason telemetry.
         return self._start_group(project_id, "fast_sync", FAST_SYNC_STAGES, resume_from=resume)
 
     def _locality_gate_blocks(self, project_id: str, group: str) -> bool:
@@ -1236,7 +1242,23 @@ class PipelineOrchestrator:
                 project_id, resume, len(DEEP_ENRICHMENT_STAGES),
                 DEEP_ENRICHMENT_STAGES[resume].value,
             )
-        return self._start_group(project_id, "deep_enrichment", DEEP_ENRICHMENT_STAGES, resume_from=resume)
+        # 2026-10-05 fix (Halbert stall at stage 5): a direct deep-enrichment
+        # start (POST /pipeline/deep, dashboard Deep button, watcher deep
+        # completion check) must chain finalize when it finishes — same
+        # promise run_all() makes via _chain_deep/_chain_finalize. Without
+        # this, the deep→finalize chain fires only when auto_run is on, so a
+        # manual deep run stalls at stage 10 with finalize manifests a month
+        # old. Set BEFORE _start_group so the completion handler sees it, and
+        # pop it back off if the start is refused so the flag never leaks to
+        # an unrelated completion.
+        self._chain_finalize[project_id] = True
+        started = self._start_group(
+            project_id, "deep_enrichment", DEEP_ENRICHMENT_STAGES,
+            resume_from=resume,
+        )
+        if not started:
+            self._chain_finalize.pop(project_id, None)
+        return started
 
     def run_finalize(self, project_id: str, force_from_start: bool = False) -> bool:
         """Start the Finalize group (stages 11-15).
@@ -2416,19 +2438,24 @@ class PipelineOrchestrator:
                         run.project_id, exc_info=True,
                     )
 
-            # Chain finalize after enrich if configured or explicitly requested
+            # Chain finalize after deep enrichment. 2026-10-05 (Halbert
+            # stall at stage 5/10): ALWAYS chain — a pipeline that is set
+            # running must continue to the end, whoever started it. Before
+            # this fix only run_all() (via _chain_finalize) or an auto_run-
+            # enabled project got the deep→finalize chain, so a manual deep
+            # run stopped at stage 10 (observed live: finalize manifests a
+            # month old after a manual deep run). run_finalize's own
+            # up-to-date gate still applies — if finalize is genuinely fresh,
+            # it no-ops with a log line instead of burning LLM calls.
             if run.group == "deep_enrichment":
-                should_chain_fin = False
+                should_chain_fin = True
+                chain_fin_reason = "always"
                 if self._chain_finalize.pop(run.project_id, False):
-                    should_chain_fin = True
-                if not should_chain_fin:
-                    is_auto = self._is_finalize_auto(run.project_id)
-                    if is_auto:
-                        should_chain_fin = True
+                    chain_fin_reason = "explicit_run_all"
                 if should_chain_fin:
                     logger.info(
-                        "Chaining finalize for %s after enrich completed",
-                        run.project_id,
+                        "Chaining finalize for %s after enrich completed (reason=%s)",
+                        run.project_id, chain_fin_reason,
                     )
                     try:
                         self.run_finalize(run.project_id)
@@ -2464,27 +2491,26 @@ class PipelineOrchestrator:
                         run.project_id, exc_info=True,
                     )
 
-            # Chain deep enrichment after fast sync if configured or explicitly requested
+            # Chain deep enrichment after fast sync. 2026-10-05 (Halbert
+            # stall at stage 5/10): ALWAYS chain — same policy as the
+            # deep→finalize chain above. Before this fix the chain fired
+            # only for run_all() or auto_run projects, so an incremental
+            # fast_sync (POST /pipeline/fast, watcher, coverage retrigger)
+            # stopped at stage 5 and deep/finalize outputs aged out
+            # (observed live on Halbert). run_deep_enrichment's own
+            # all-complete gate still applies: if deep is genuinely fresh
+            # (up-to-date manifests, no incremental changeset) it no-ops
+            # with a log line instead of burning LLM calls.
             if run.group == "fast_sync":
-                should_chain = False
-                chain_reason = "none"
-                # 1. Explicit chain from run_all()
+                should_chain = True
+                chain_reason = "always"
+                # 1. Explicit chain from run_all() — kept for telemetry and
+                # for the Phase 26 budget bypass below.
                 chain_deep = self._chain_deep
                 if chain_deep.pop(run.project_id, False):
-                    should_chain = True
                     chain_reason = "explicit_run_all"
-                # 2. Auto-chain: check persisted pipeline config
-                if not should_chain:
-                    is_auto = self._is_deep_enrichment_auto(run.project_id)
-                    logger.info(
-                        "Auto-chain check for %s: _is_deep_enrichment_auto=%s",
-                        run.project_id, is_auto,
-                    )
-                    if is_auto:
-                        should_chain = True
-                        chain_reason = "auto_config"
-                # Phase 26 (S-26.5): Budget throttle — skip auto-chain if budget exhausted
-                if should_chain and chain_reason != "explicit_run_all":
+                # Phase 26 (S-26.5): Budget throttle — skip chain if budget exhausted
+                if chain_reason != "explicit_run_all":
                     try:
                         from prep.services.pipeline_budget import budget as _budget
                         if not _budget.check_allowed(run.project_id):
