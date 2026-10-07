@@ -273,37 +273,36 @@ The watcher calls `trigger_build` → `run_fast_sync`. Since three-gates v2 the 
 
 ### 7.1 Resolution order (target, M1 — `resolveStageState` in `packages/ui/src/components/trace/stageResolver.ts`)
 
-Inputs per row: the cold-state value from the row's `compute*State` / `finStageState` function; the row's group view `{phase, currentStage, stageResults, source: 'live' | 'journal'}`; the row's artifact count; whether a rebuild is in progress.
+Inputs per row: the cold-state value from the row's `compute*State` / `finStageState` function; the row's group view `{phase, currentStage, stageResults, source: 'live' | 'journal'}`; whether the backend lists the stage in `zero_output_stages`; whether a rebuild is in progress.
 
 ```
 1. verdict = normalize(stageResults[stage])          # "failed: x" → failed
    failed               → 'error'
-   completed | restored → completedState(stage, count)     # §7.3
+   completed | restored → 'warning' if zeroOutput
+                          else cold if cold ∈ {warning, stale}      # keep quality signals
+                          else 'complete'
    skipped              → 'complete' if cold ∈ RUNNING∪PENDING else cold
    user_stopped         → 'idle'     if cold ∈ RUNNING∪PENDING else cold
 2. if source == 'live':
-   phase == 'completed'                     → completedState(stage, count)
-   phase ∈ POSITIONAL and same group as currentStage:
-     stage == currentStage:
-       phase == 'running' → cold if cold ∈ RUNNING else 'running'
-       phase == 'queued'  → 'queued'
-       otherwise          → cold                 # pausing/paused/cancelling keep existing rendering
-     stage downstream    → 'not_built' if cold ∈ COMPLETE∪RUNNING else cold   # I3 + I1
-     stage upstream      → 'complete'  if cold ∈ RUNNING else cold            # §2r
+   phase == 'completed'                     → 'complete'            # §9.3 #28/#29, unchanged
+   phase ∈ POSITIONAL and same group as currentStage (by name):
+     stage == currentStage → 'queued' if phase == 'queued' else cold
+     stage downstream      → 'not_built' if cold ∈ COMPLETE∪RUNNING else cold   # I3 + I1
+     stage upstream        → 'complete'  if cold ∈ RUNNING else cold            # §2r
 3. return cold
 finally: if rebuilding and result ∈ {running, queued} → 'rebuilding'
 ```
 
-`RUNNING = {running, rerunning, rebuilding}`, `PENDING = {queued, waiting}`, `COMPLETE = {complete, stale, warning}`, `POSITIONAL = {queued, running, pausing, paused, cancelling}`. Step 2 never uses journal data. Freeze-green never repaints a row that has a step-1 verdict.
+`RUNNING = {running, rerunning, rebuilding}`, `PENDING = {queued, waiting}`, `COMPLETE = {complete, stale, warning}`, `POSITIONAL = {queued, running, pausing, paused, cancelling}`. Step 2 never uses journal data. Freeze-green never repaints a row that has a step-1 verdict. The current stage keeps its cold state on purpose: no documented finding needs it promoted, and promoting it would change fixtures that pin the current behavior.
 
 ### 7.2 Row states (the real `StageState` vocabulary)
 
 | State | Shown when |
 |---|---|
-| `running` / `rerunning` / `rebuilding` | the group's current stage while the group runs (rebuild variant during a barrier-backed rebuild) |
+| `running` / `rerunning` / `rebuilding` | the group's current stage when its cold state says so (rebuild variant during a barrier-backed rebuild); never more than one per group |
 | `queued` | the group's current stage while the group is QUEUED |
 | `complete` | S1 verdict completed/skipped/restored with acceptable output, or cold state finds data |
-| `warning` | completed with zero output on a stage whose zero is a defect (§7.3), or cold-state low confidence |
+| `warning` | completed with an empty artifact on a stage where empty is a defect (§7.3), or cold-state low confidence |
 | `stale` | cold-state partial data |
 | `error` | S1 verdict failed |
 | `not_built` | downstream of the current stage in a live run, or cold state finds no data |
@@ -313,15 +312,14 @@ The StageRow renders `data-stage-state="paused"` for the whole row when its grou
 
 ### 7.3 Zero-output policy
 
-`completed` means the worker finished, not that it produced anything. The resolver checks the stage's artifact count:
+`completed` means the worker finished, not that it produced anything. The **backend** decides, in the same `/pipeline/status` build that reads the verdicts, which completed stages have an empty artifact where empty means a silent failure, and returns them as `zero_output_stages`. Computing it in one snapshot matters: SSE delivers verdicts before the poll delivers counts, so a UI-side check would pair a fresh `completed` with a pre-run count of 0 and flash a warning on every first build.
 
-| Stages | Zero output means | Row |
-|---|---|---|
-| structural, catalogue, knowledge, enrichment, clustering, deep_knowledge | a silent failure | `warning` |
-| inferred_edges, concepts, audit, antibodies, group_reasoning, deepening | a valid empty result | `complete` |
-| validation, atlas, rules | no count available | `complete` |
+| Stages | Artifact count key (`stages.<id>`) | Empty means | Row |
+|---|---|---|---|
+| structural, catalogue, knowledge, enrichment, clustering, deep_knowledge | `stats`, `augmented_nodes`, `chunks_embedded`, `enriched_nodes`, `module_count`, `deep_chunks_embedded` | a silent failure | `warning` |
+| all others | — | a valid empty result (0 inferred edges, 0 findings, 0 antibodies) or no count available | `complete` |
 
-Unknown count → `complete` (the pre-v2 behavior). Membership of group_reasoning, deepening and concepts is a recorded decision (ROADMAP DEC-2).
+The counts are on-disk artifact totals, not "items this run produced", so an incremental run with nothing new is not flagged. The table lives in `src/prep/api/routers/pipeline.py` (`_ZERO_OUTPUT_DEFECT_COUNT_KEYS`). Membership of group_reasoning, deepening and concepts is a recorded decision (ROADMAP DEC-2).
 
 ### 7.4 Group rollup (what is — `pipelineRollup.ts`)
 
