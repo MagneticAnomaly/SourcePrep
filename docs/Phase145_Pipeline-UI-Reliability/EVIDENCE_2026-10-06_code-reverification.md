@@ -10,7 +10,7 @@
 ## 0. Headline
 
 - **The drift hypothesis still holds.** The scheduler (S7), watcher (S9) and resume detector still contain zero references to `stage_results`, `PipelineState`, `PipelineGroupStateMachine` or `.transition(`. The UI still derives every row from manifest-backed fields.
-- **26 corrections.** Six of them change what the v2 plan must do (E2, E4, E6, E7, E8, E18). Four change Phase 148's proposal (E12, E19, E20, E15). The rest are documentation fixes.
+- **28 corrections** (E27–E28 added the same day while re-deriving REFERENCE §5.1). Six of them change what the v2 plan must do (E2, E4, E6, E7, E8, E18). Four change Phase 148's proposal (E12, E19, E20, E15). The rest are documentation fixes.
 - **Five new defects in v1** that the June scrutiny did not catch (D12–D16, §3).
 - **Two June risks are now cleared** (R11 wave dispatch, RT1.6 stage-in-two-groups), and one June defect is downgraded (D4).
 
@@ -46,6 +46,8 @@
 | **E24** | T2.d: watcher decisions invisible | Still true. `/watch/status` returns enabled, state, stale, pending, timestamps (`watcher.py:186`). Three-gates v2 added `_consecutive_trigger_failures` and backoff but exposes neither. | T2.d still needed, now smaller. |
 | **E25** | REFERENCE §8: I1–I12 aspirational | Shipped: I1, I2, I3, I13, I14, I15 (`ALL_INVARIANTS`, `invariants.py:538`). I14 checks "Not run" **text** against `stage_results == "completed"`; nothing checks row **state** against `stage_results`. | v2 adds I16 (row state agrees with S1 terminal verdicts). |
 | **E26** | README §2q: "three-gates v1, awaiting scrutiny" | `PROPOSAL_auto-incremental-three-gates-v2.md`: "Status: Implemented." | Ledger stale. Fixed in the same commit series as this doc. |
+| **E27** | (added same day, during the REFERENCE pass) REFERENCE §5.1: Run on a COMPLETED group either resets-and-starts or returns PIPELINE_UP_TO_DATE | The single Run button (auto-run spec) calls `POST /pipeline/all` → `run_all` (`orchestrator.py:1503`). If fast_sync is current it calls `run_deep_enrichment` directly; if deep reports "nothing to do" (`:1236`) it returns False **without attempting finalize**. | A stale or incomplete finalize group (the §2n / §2q RC#3 shape) cannot be repaired from the Run button. Quick fix candidate: fall through to `run_finalize` when deep returns False. |
+| **E28** | (added same day) — | When `run_all` returns False, `POST /pipeline/all` raises 409 `PIPELINE_ALREADY_RUNNING`, "Pipeline is already running for this project" (`pipeline.py:530`), even when nothing is running and every group is current. `/pipeline/fast`, `/deep` and `/finalize` use `PIPELINE_UP_TO_DATE` for the same case (`:340`, `:413`, `:443`). | Mislabeled toast on the only Run path. Same fix as E27: distinguish "active run exists" from "nothing to do". |
 
 ---
 
