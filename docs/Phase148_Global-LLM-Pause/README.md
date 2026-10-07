@@ -1,6 +1,13 @@
 # Phase 148 — Global LLM Pause, Serve/Build Controls & Resource Toggles
 
 **Status:** Open (Research Phase)
+
+> **Rebase required before external review (2026-10-06 — Phase 145 roadmap, milestone M4).** Three things in `PROPOSAL_global-orchestrator-state-machine.md` no longer match the code:
+> 1. **§3 Serve/Build split and Phase B are already delivered**, in a different shape, by the auto-run single-authority work (`docs/superpowers/specs/2026-09-15-auto-run-single-authority-design.md`): Serve over MCP is exposure only, `auto_rebuild.enabled` owns automation, only archived projects block pipelines, and there is no Free tier.
+> 2. **`pause_all()` cannot pause QUEUED runs** — there is no `(QUEUED, PAUSE)` transition — so PAUSED_ALL as defined ("all S1 PAUSED or terminal") is unreachable while any run is queued.
+> 3. **A `HoldPausedError` that escapes a worker hard-fails the run** (no conversion at the build boundary). Any hold-based drain needs the boundary fix (roadmap M3c) first.
+>
+> Evidence: `docs/Phase145_Pipeline-UI-Reliability/EVIDENCE_2026-10-06_code-reverification.md` E12, E19, E20. Sequencing and ownership: `docs/Phase145_Pipeline-UI-Reliability/ROADMAP_state-ownership_2026-10-06.md` §2 and §4 M4. The README's "Next Steps" item 3 ("S0 should compose with T1") now means: add S0's rows to the ownership table in `REFERENCE_canonical-pipeline-behavior.md` §4.
 **Goal:** Design a mechanism to universally pause all LLM calls while keeping the daemon and MCP session alive. Additionally, design the serve/build split and resource-type toggles that feed into the Phase 150 dashboard redesign.
 
 ## The Problem

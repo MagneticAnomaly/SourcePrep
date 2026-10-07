@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-> **STATUS: DRAFT v2 — 2026-10-06 — awaiting one independent scrutiny pass before execution** (corpus rule, README "Working principles"). Supersedes [`PROPOSAL_state-machine-re-centering-v1.md`](PROPOSAL_state-machine-re-centering-v1.md). Written against code at `3596543a`; every code claim below was checked in [`EVIDENCE_2026-10-06_code-reverification.md`](EVIDENCE_2026-10-06_code-reverification.md) (cited as E-numbers). Milestone M1 of [`ROADMAP_state-ownership_2026-10-06.md`](ROADMAP_state-ownership_2026-10-06.md).
+> **STATUS: DRAFT v2 — 2026-10-06 — dry-run verified on a scratch export (see "Dry-run verification record" at the end) — awaiting one independent scrutiny pass before execution** (corpus rule, README "Working principles"). Supersedes [`PROPOSAL_state-machine-re-centering-v1.md`](PROPOSAL_state-machine-re-centering-v1.md). Written against code at `3596543a`; every code claim below was checked in [`EVIDENCE_2026-10-06_code-reverification.md`](EVIDENCE_2026-10-06_code-reverification.md) (cited as E-numbers). Milestone M1 of [`ROADMAP_state-ownership_2026-10-06.md`](ROADMAP_state-ownership_2026-10-06.md).
 
 **Goal:** Every dashboard pipeline row resolves its state from the state machine's verdict for that stage (live, or from the journal after a restart) before falling back to artifact-derived cold state, so a stage that ran never reads "Not run", a failed stage renders as failed, a stage that ran and produced nothing where something was required shows a warning, and no group shows two spinners.
 
@@ -289,8 +289,8 @@ Expected: all PASS.
 
 - [ ] **Step 7: Lint, type-check, commit**
 
-Run: `.venv/bin/ruff check src/prep/services/pipeline/state_machine.py src/prep/services/pipeline/orchestrator.py && .venv/bin/mypy src/prep/services/pipeline/state_machine.py`
-Expected: no errors.
+Run: `.venv/bin/ruff check --output-format concise src/prep/services/pipeline/state_machine.py src/prep/services/pipeline/orchestrator.py | sort > /tmp/ruff_after.txt` and the same against a pre-change checkout (avoid `git stash` here — a pending stash must not be disturbed — and use `git show 3596543a:<path>` into a temp dir instead), then diff.
+Expected: one new finding, `UP006` on the `stage_errors: Dict[str, str]` line — deliberate: the file uses `Dict` throughout and ruff already flags every existing use, so the new field matches the surrounding style. `mypy src/prep/services/pipeline/state_machine.py` reports no new errors (the file and `pipeline.py` carry 7 pre-existing mypy errors between them at `3596543a`).
 
 ```bash
 git add src/prep/services/pipeline/state_machine.py src/prep/services/pipeline/orchestrator.py tests/test_pipeline_state_machine.py tests/test_phase145_m1_stage_errors.py
@@ -490,7 +490,7 @@ def _journal_last_runs(
     Suppressed while a reset barrier is active: the barrier means outputs
     were wiped, so the old verdicts no longer describe what is on disk.
     """
-    out: dict[str, Any] = {g: None for g in _LAST_RUN_GROUPS}
+    out: dict[str, Any] = dict.fromkeys(_LAST_RUN_GROUPS)
     if barrier_active:
         return out
     try:
@@ -569,12 +569,12 @@ And in the returned `ok({...})`, after `"barrier": barrier_payload,`:
 - [ ] **Step 5: Run the tests and the existing status tests**
 
 Run: `.venv/bin/pytest tests/test_phase145_m1_status_last_runs.py tests/test_pipeline_barrier_status.py tests/test_pipeline_status_audit.py tests/test_pipeline_journal.py -v`
-Expected: all PASS.
+Expected: all PASS except four **pre-existing** failures in `tests/test_pipeline_journal.py` that also fail on `3596543a` before any M1 change (verified 2026-10-06): `TestPipelineCheckpoint::test_no_checkpoint_for_safe_stage`, `TestOrchestratorJournalIntegration::test_start_group_writes_journal`, `::test_cancel_writes_journal`, `::test_resume_crashed_run`. They are outside M1's scope; see the roadmap parking lot.
 
 - [ ] **Step 6: Lint, type-check, commit**
 
-Run: `.venv/bin/ruff check src/prep/api/routers/pipeline.py && .venv/bin/mypy src/prep/api/routers/pipeline.py`
-Expected: no new errors.
+Run: `.venv/bin/ruff check src/prep/api/routers/pipeline.py tests/test_phase145_m1_status_last_runs.py && .venv/bin/mypy src/prep/api/routers/pipeline.py`
+Expected: the new test file passes ruff; `pipeline.py` shows no findings beyond those already present at `3596543a` (compare as in Task 1 Step 7); mypy shows no new errors.
 
 ```bash
 git add src/prep/api/routers/pipeline.py tests/test_phase145_m1_status_last_runs.py
@@ -1299,7 +1299,7 @@ Change line 2 to also import the type:
 import { useApiClient, type PipelineStatus, type PipelineGroupRuns, type KnowledgeEmbeddingStatus, type RebuildScope } from '@prep/ui'
 ```
 
-Add a module-level helper directly above `function _hydratePipelineStatus(`:
+Add a module-level helper directly above the `/**` doc comment that introduces `_hydratePipelineStatus` ("Pure helper that dispatches every slice…"), so the comment stays attached to its function:
 
 ```ts
 /** Phase 145 v2 (M1): the three S1 group runs from a status or SSE payload. */
@@ -1328,6 +1328,24 @@ In the SSE effect, directly after its `SYNC_RUNNING` dispatch (the one with `fin
     // Phase 145 v2 (M1): live group runs only — SSE carries no last_runs.
     dispatch({ type: 'PIPELINE_GROUPS', payload: _groupRuns(pipelineEvent) })
 ```
+
+- [ ] **Step 5b: Fix the pre-existing `current_stage` type errors at the same three sites**
+
+The dashboard's `tsc` has failed since `4ac5bc2f` (2026-06-22, the Phase 145 I3 fix): `PipelineGroupRun.current_stage` is `string | null`, but the reducer's `fastCurrentStage` / `deepCurrentStage` are `string | undefined`. Six TS2322 errors, and `npm run build` (`tsc && vite build`) stops at the typecheck. These are the same dispatch sites this task edits, so fix them here. In `useEnrichment.ts`:
+
+```ts
+// _hydratePipelineStatus
+    fastCurrentStage: fastActive ? (ps.fast_sync?.current_stage ?? undefined) : undefined,
+    deepCurrentStage: deepActive ? (ps.deep_enrichment?.current_stage ?? undefined) : undefined,
+// refreshStageDataFromPipeline
+      const fastStage = ps.fast_sync?.current_stage ?? undefined
+      const deepStage = ps.deep_enrichment?.current_stage ?? undefined
+// SSE effect
+      fastCurrentStage: fastActive ? (fast?.current_stage ?? undefined) : undefined,
+      deepCurrentStage: deepActive ? (deep?.current_stage ?? undefined) : undefined,
+```
+
+Each line replaces the same line without `?? undefined`. Verified on a scratch copy: with these six edits plus this task, `npx tsc --noEmit` in `src/prep/dashboard` exits 0.
 
 - [ ] **Step 6: Pass through `App.tsx` and `useDashboardPanels.tsx`**
 
@@ -1361,13 +1379,16 @@ In the `<GraphEnrichmentPipeline` JSX after `finalizePhase={p.finalizePhase}` (`
 - [ ] **Step 7: Test and typecheck the dashboard**
 
 Run: `cd src/prep/dashboard && npx vitest run && npx tsc --noEmit`
-Expected: all PASS; no type errors (after Task 6 Step 2).
+Expected: all PASS; `tsc` exits 0 (after Step 5b and Task 6 Step 2). Before Step 5b it fails with six pre-existing TS2322 errors.
 
 - [ ] **Step 8: Commit**
 
 ```bash
 git add src/prep/dashboard/src/state/enrichmentReducer.ts src/prep/dashboard/src/state/__tests__/enrichmentReducer.pipelineGroups.test.ts src/prep/dashboard/src/hooks/useEnrichment.ts src/prep/dashboard/src/App.tsx src/prep/dashboard/src/hooks/useDashboardPanels.tsx
-git commit -m "feat(dashboard): carry raw group runs, journal last runs and zero-output list to the pipeline panel"
+git commit -m "feat(dashboard): carry raw group runs, journal last runs and zero-output list to the pipeline panel
+
+Also fixes the six TS2322 current_stage errors introduced by 4ac5bc2f,
+which had been stopping the dashboard tsc (and npm run build)."
 ```
 
 ---
@@ -1380,17 +1401,57 @@ git commit -m "feat(dashboard): carry raw group runs, journal last runs and zero
 - Modify: `packages/ui/src/components/trace/__tests__/freezeGreen.test.ts` (delete the ported `i3SafeStageState` block, `:274–end`)
 - Modify: `packages/ui/src/components/trace/__tests__/statsSafeState.test.ts` (source pin follows the rename)
 
-- [ ] **Step 1: Point the source pin at the new call and watch it fail**
+- [ ] **Step 1: Point the source pins at the new call and watch them fail**
 
-`statsSafeState.test.ts` pins that every stage id appears in at least two resolver calls (badge + stats; the §9.3 #34 lesson). In that file:
+`statsSafeState.test.ts` source-pins two things that M1 changes:
 
-- rename `findI3SafeStageStateArgs` → `findResolveRowArgs` (definition at `:36` and the comment at `:114`);
-- change its opener regex to `const opener = /\bresolveRow\s*\(/g;`;
-- rename `I3_SAFE_STAGE_STATE_CALLS` → `RESOLVE_ROW_CALLS` (`:56`, `:118`);
-- change the `it.each` title to `'%s — appears in ≥ 2 resolveRow callsites (badge + stats safeState)'`.
+- **§9.3 #30/#33** — every stage id appears in at least two resolver calls (badge + stats).
+- **§9.3 #34 PR-G** — every stats line computes `safeState` through the same rebuild promotion as its badge (today: `i3SafeStageState(promoteForRebuild(…))`). After M1 both badge and stats call `resolveRow`, which applies the promotion itself, so the invariant becomes "every stats line computes `safeState` with `resolveRow`" — the badge/stats divergence PR-G fixed becomes structurally impossible rather than pinned by convention.
+
+Apply both edits with:
+
+```bash
+python3 - <<'PY'
+from pathlib import Path
+t = Path("packages/ui/src/components/trace/__tests__/statsSafeState.test.ts")
+s = t.read_text()
+
+# §9.3 #30/#33 pin: follow the rename.
+s = s.replace("findI3SafeStageStateArgs", "findResolveRowArgs")
+s = s.replace("I3_SAFE_STAGE_STATE_CALLS", "RESOLVE_ROW_CALLS")
+s = s.replace(r"const opener = /\bi3SafeStageState\s*\(/g;", r"const opener = /\bresolveRow\s*\(/g;")
+s = s.replace("'%s — appears in ≥ 2 i3SafeStageState callsites (badge + stats safeState)'",
+              "'%s — appears in ≥ 2 resolveRow callsites (badge + stats safeState)'")
+
+# §9.3 #34 PR-G pin: same promotion path as the badge = same resolver call.
+start = s.index("  it.each(STAGE_IDS)(\n    '%s — stats safeState computation wraps raw state in promoteForRebuild',")
+end = s.index("  it('every IIFE body with a safeState running/rebuilding branch has BOTH literals'")
+s = s[:start] + """  it.each(STAGE_IDS)(
+    '%s — stats safeState is computed by resolveRow (same promotion path as the badge)',
+    (stageId) => {
+      // Phase 145 v2 (M1): the badge and the stats line both call
+      // resolveRow, which applies the rebuild promotion itself, so they
+      // cannot diverge the way the PR-G bug did.
+      const re = new RegExp(`const safeState\\\\s*=\\\\s*resolveRow\\\\(\\\\s*'${stageId}'`);
+      expect(SRC).toMatch(re);
+    },
+  );
+
+""" + s[end:]
+s = s.replace("describe('Stats IIFE promoteForRebuild wrap (§9.3 #34 PR-G)'",
+              "describe('Stats IIFE uses the badge resolver (§9.3 #34 PR-G, Phase 145 v2 M1)'")
+
+# PRG-TQ-3 naming convention: follow the rename.
+s = s.replace(r"const re = /const\s+(\w+)\s*=\s*i3SafeStageState\s*\(/g;",
+              r"const re = /const\s+(\w+)\s*=\s*resolveRow\s*\(/g;")
+s = s.replace("violations.push(`Found 'const ${m[1]} = i3SafeStageState(' — expected 'safeState'`);",
+              "violations.push(`Found 'const ${m[1]} = resolveRow(' — expected 'safeState'`);")
+t.write_text(s)
+PY
+```
 
 Run: `cd packages/ui && npx vitest run src/components/trace/__tests__/statsSafeState.test.ts`
-Expected: FAIL — 15 stages report 0 matching calls.
+Expected: FAIL — the 15 "≥ 2 resolveRow callsites" cases and the 15 "computed by resolveRow" cases, because the component still calls `i3SafeStageState`.
 
 - [ ] **Step 2: Props, destructure, imports**
 
@@ -1440,8 +1501,8 @@ with:
   // Every row's state and stats line resolve through resolveRow, which
   // consults the state machine's verdict (live, or the journal after a
   // restart), then the live run's position, then the cold state, and
-  // applies the rebuild promotion described above. Replaces
-  // i3SafeStageState(promoteForRebuild(x), id, anchor, phase).
+  // applies the rebuild promotion described above. Replaces the
+  // i3SafeStageState + promoteForRebuild pair (both deleted in M1).
   const groupViews = groupRunViewsFrom(pipelineGroups, pipelineLastRuns, {
     fast_sync: { phase: fastSyncPhase, currentStage: fastCurrentStage },
     deep_enrichment: { phase: deepEnrichmentPhase, currentStage: deepCurrentStage },
@@ -1519,7 +1580,7 @@ Expected from the grep: matches only inside comments (prose in `GraphEnrichmentP
 - [ ] **Step 7: Run every UI test, typecheck and lint**
 
 Run: `cd packages/ui && npx vitest run && npm run typecheck && npm run lint`
-Expected: all PASS, including the untouched `GraphEnrichmentPipeline.behavioral.test.tsx` (legacy-prop path: every fixture keeps its expected `data-stage-state`; checked fixture-by-fixture during planning — CA5, CG, V3, V4, Fixture C/E/F/G and the phase-completed loops all resolve as before).
+Expected: vitest and typecheck PASS. `npm run lint` reports the same 3 errors and 4 warnings as before M1 — all pre-existing, none in files this plan touches (`FolderTree.tsx` irregular whitespace ×3; exhaustive-deps warnings in `ArchitectureDiagramDetail.tsx`, `Toast.tsx`, `useCancelToast.ts`). Vitest passes in full, including the untouched `GraphEnrichmentPipeline.behavioral.test.tsx` (legacy-prop path: every fixture keeps its expected `data-stage-state`; checked fixture-by-fixture during planning — CA5, CG, V3, V4, Fixture C/E/F/G and the phase-completed loops all resolve as before).
 
 - [ ] **Step 8: Finish Task 5 Steps 6–7 now, then commit**
 
@@ -1738,7 +1799,11 @@ def test_I16_passes_without_stage_results(page: Page) -> None:
     assert I16_row_state_matches_terminal_verdict(page, _idle_api()).passed
 ```
 
-Update both id-set assertions (`:661`, `:691`) from `{"I1", "I2", "I3", "I13", "I14", "I15"}` to `{"I1", "I2", "I3", "I13", "I14", "I15", "I16"}`, and in `test_run_all_returns_partial_failures` add `assert results["I16"].passed` after the I15 assertion.
+Update the three registry pins in the same file:
+
+- both id-set assertions (`:661`, `:691`): `{"I1", "I2", "I3", "I13", "I14", "I15"}` → `{"I1", "I2", "I3", "I13", "I14", "I15", "I16"}`;
+- in `test_run_all_returns_partial_failures`, add `assert results["I16"].passed` after the I15 assertion;
+- in `test_all_invariants_registry_includes_i14_and_i15` (`:1091`), add `assert "I16_row_state_matches_terminal_verdict" in names` and change `assert len(ALL_INVARIANTS) == 6  # I1, I2, I3, I13, I14, I15` to `assert len(ALL_INVARIANTS) == 7  # I1, I2, I3, I13, I14, I15, I16`.
 
 - [ ] **Step 2: Run and verify failure**
 
@@ -1893,7 +1958,7 @@ cd src/prep/dashboard && npx vitest run && npx tsc --noEmit && cd ../../..
 .venv/bin/ruff check src/ tools/ && .venv/bin/mypy src/
 ```
 
-Expected: everything green. Pre-existing failures, if any, are listed with their names and shown to fail on `main` before this work too.
+Ruff and mypy are not clean on `main` today (62 ruff findings in the four backend files this plan touches; 7 mypy errors in `state_machine.py` + `pipeline.py`), so judge them by diff against `3596543a`: M1 adds exactly one ruff finding (the deliberate `UP006`, Task 1) and no mypy errors. Tests: everything green except the pre-existing failures recorded at `3596543a`: four in `tests/test_pipeline_journal.py` (Task 2 Step 5 lists them) and the 3 `FolderTree.tsx` lint errors (Task 6 Step 7). Any other failure is a regression.
 
 - [ ] **Step 2: Restart the daemon before any live check**
 
@@ -1962,6 +2027,29 @@ Mark this proposal **executed** (with commit SHAs), update README §2a/§2n/§2r
 4. With `last_runs` suppressed under a barrier, can a stuck barrier (§2v) make the panel look *worse* than today after a restart? (Today it shows cold state in the same situation; confirm the parity.)
 5. Do the Storybook stories still render meaningful states through the legacy-prop fallback?
 6. Run the R1–R5 behavioral tests against the pre-M1 component: do they all fail? Any that pass are not pinning the change.
+
+## Dry-run verification record (2026-10-06/07)
+
+Tasks 1–8 were applied to scratch exports — every code block **verbatim, extracted from this file by script**; the few edits specified as exact strings in prose (Task 6 Step 1 renames, Task 8 registry pins, Task 5 Step 5b) applied exactly as written — to scratch exports of `3596543a` (`git archive` / `git ls-files | tar` into the session scratchpad; the working tree and git state were not touched), and the suites were run there. What was and was not exercised:
+
+| Area | Result |
+|---|---|
+| Task 4 resolver, alone | 35/35 resolver tests pass; `tsc --noEmit` clean |
+| Tasks 3 + 4 + 6 + 7 (whole `packages/ui`) | **38 files, 513/513 tests pass**; `tsc` clean; ESLint identical to `main` (3 pre-existing errors, 4 warnings, none in touched files) |
+| Codemod | 30 replacements, 0 `i3SafeStageState(` and 0 `promoteForRebuild(` left (after fixing a comment in this plan that itself contained those strings) |
+| Existing behavioral suite under the new resolver | 37/37 pass unchanged (legacy-prop path) |
+| New behavioral tests R1–R5 against the **pre-M1** component | 5/5 fail — each pins the change. R4 reproduces §2r: four fast-sync rows running at once |
+| R5 with only the freeze-green guard removed | fails at the guard's assertion (warning repainted complete) — the guard is pinned |
+| Task 5 (dashboard) + Step 5b | 6 files, 34/34 tests pass (incl. new reducer test); `tsc --noEmit` exits 0 |
+| Tasks 1 + 2 + 8 (backend + harness) | 324/324 in the state-machine, M1, invariants and run_session files; 405 passed across the wider set, with only the 4 pre-existing `test_pipeline_journal.py` failures |
+| New backend tests against **pre-M1** code | Task 1 integration test fails at `stage_results["rules"] == "failed"`; Task 2 tests fail at import |
+| Lint / types, backend | mypy: no new errors (7 pre-existing). Ruff: one new finding, the deliberate `UP006` (Task 1 Step 7) |
+
+Defects the dry-run found **in this plan**, all fixed above before commit: a third harness registry pin (`len(ALL_INVARIANTS) == 6`) the plan had missed; a second source pin in `statsSafeState.test.ts` (§9.3 #34 PR-G `promoteForRebuild` wrap) the plan had missed; a ruff `C420` in Task 2's helper; a self-matching comment that broke Task 6's verification grep; a helper placement that would have detached a JSDoc; wrong "lint/type clean" expectations on files that are not clean on `main`.
+
+Pre-existing defects it surfaced, **not caused by M1**: the dashboard `tsc` (and so `npm run build`) has failed since `4ac5bc2f` — fixed in Task 5 Step 5b because it sits on the same lines; four `test_pipeline_journal.py` tests fail on `main` (roadmap parking lot).
+
+Not exercised by the dry-run: Task 9 (docstring only), Task 10 (needs the live daemon and dashboard), Storybook rendering, and anything requiring a real pipeline run.
 
 ## Cross-references
 

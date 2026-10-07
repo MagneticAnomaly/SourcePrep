@@ -1,0 +1,320 @@
+# Roadmap — Pipeline state ownership (Phases 145 · 148 · 150)
+
+**Status:** Proposed 2026-10-06. Owner: Eric. Sequencing document — it does not replace any phase's own docs; it says what goes in which order and who owns which question.
+**Why this exists:** By September three efforts were each pointing at another: Phase 148's S0 proposal declared the nine state stores "Phase 145 T1's scope"; Phase 145's re-centering was a scrutinized-but-unrevised v1 waiting for "Fable"; Phase 150 was waiting on Phase 148's review. No document owned the order. Meanwhile the code moved (auto-run single authority, the chaining fix, archeology), which made parts of all three plans stale. This roadmap is the one place that answers "what is done, what is next, and in what order."
+**Grounding:** [`EVIDENCE_2026-10-06_code-reverification.md`](EVIDENCE_2026-10-06_code-reverification.md) (28 corrections, cited E1–E28), [`REFERENCE_canonical-pipeline-behavior.md`](REFERENCE_canonical-pipeline-behavior.md) (the contract, revised the same day).
+
+---
+
+## 0. In one paragraph
+
+The pipeline's UI drift comes from one cause: the per-group state machine (store S1) was meant to be the single source of truth, but eleven stores now answer pipeline questions and the dashboard reads almost all of them except S1. The target is a short hierarchy: **S0** (Phase 148, target) owns *system mode*; **S1** owns *each group's run and how each stage ended*, mirrored durably by the **journal (S10)**; every other store is an internal detail or an explicitly subordinate mirror, listed as such in REFERENCE §4. The work splits into seven milestones. **M0 is done** (corpus re-verified, contract refreshed, plan written). **M1** — the dashboard resolves every row from S1/S10 first — is specified to executable granularity and needs one independent scrutiny pass. **M1.5** is a small, independent Run-button fix. M2–M6 follow.
+
+---
+
+## 1. Where things stand (2026-10-06)
+
+| Workstream | State | Evidence |
+|---|---|---|
+| Drift diagnosis (Phase 145 SYNTHESIS/EVIDENCE/REFERENCE) | **Done**, re-verified today | E-doc §0, §2 |
+| UAT harness (`tools/phase145_uat`, `uat-orchestrator` skill) | **Done** — T1–T5, 100 pytest cases | README index |
+| UI invariants I1, I2, I3, I13, I14, I15 | **Shipped** | `invariants.py:538` |
+| Auto-incremental three gates (§2q) | **Shipped** (v2) | `PROPOSAL_auto-incremental-three-gates-v2.md` |
+| Chains always continue on success | **Shipped** `3596543a` (2026-10-05) | E22 |
+| Serve / Build split | **Shipped in a different shape** — auto-run single authority, 2026-09-16 | E19 |
+| Archeology three-wave view | **Shipped** `2a12a97c` | E21 |
+| vitest + RTL in `packages/ui` | **Shipped** (PR-H/1) | — |
+| Dashboard `tsc` / `npm run build` | **Broken since `4ac5bc2f`** (2026-06-22, the June I3 fix): six TS2322 `current_stage` errors. Fix is in M1 (v2 Task 5 Step 5b) | dry-run record in the v2 plan |
+| Corpus truth (this pass) | **Done** today | §4 M0 |
+| S1 re-centering of the dashboard | **Planned** — v2, executable, awaiting scrutiny | `PROPOSAL_state-machine-re-centering-v2.md` |
+| Thread A (concurrency, §2k) | Draft v1, needs diagnostics | `PROPOSAL_thread-A-v1-…` |
+| Threads B/C (barrier, resume detector) | Draft v2, never scrutinized | `PROPOSAL_threads-B-and-C-v2-…` |
+| Rebuild pre-registration hang (§2v) | Draft v1, awaiting sign-off | `PROPOSAL_rebuild-pre-registration-hang-…` |
+| Phase 148 S0 | Draft v1, partly superseded | E19, E20, E12 |
+| Phase 150 chrome / sidebar / compact | Scoping; specs S2–S4 not written | Phase 150 TODO |
+
+---
+
+## 2. Target ownership (the contract in one picture)
+
+```
+                        ┌─────────────────────────────┐
+  system mode ─────────▶│ S0  global state (Phase 148)│  NORMAL / PAUSING_ALL / PAUSED_ALL / DEGRADED / EMERGENCY
+                        └──────────────┬──────────────┘
+                                       │ admits / holds work
+                        ┌──────────────▼──────────────┐       ┌──────────────────────┐
+  per group, per run ──▶│ S1  PipelineGroupStateMachine│──────▶│ S10 journal (durable)│
+                        │  phase · current_stage ·     │ mirror│  stage_results, error│
+                        │  stage_results · stage_errors│       └──────────┬───────────┘
+                        └──────────────┬──────────────┘                  │
+                                       │ /pipeline/status (+ last_runs, zero_output_stages)
+                        ┌──────────────▼──────────────┐                  │
+  what the user sees ──▶│ dashboard resolver           │◀─────────────────┘ after a restart
+                        │ verdict → position → cold    │
+                        └─────────────────────────────┘
+  Subordinate: S2 slots, S3 last-run metadata, S4 manifests, S5 provenance, S6 disk flags,
+  S7 scheduler + holds, S9 watcher, S11 run history, S8 render memory. Each answers only the
+  questions REFERENCE §4 assigns it.
+```
+
+**Rule:** no new store, flag file or status field that answers a pipeline question may land without a row in REFERENCE §4 saying which question it owns or which canonical store it mirrors.
+
+---
+
+## 3. Naming — read this before citing anything
+
+| You see | In | It means | Write it as |
+|---|---|---|---|
+| S0–S11 | Phase 145 REFERENCE | state **stores** | "store S1" |
+| S0 | Phase 148 | the global state machine (= store S0, target) | "store S0" or "Phase 148 S0" |
+| S0–S9 | Phase 150 reorientation | **work scopes** (ownership decision, chrome spec, …) | "scope S3" |
+| T1–T5 | Phase 145 commits `feat(phase145): T1…` | the **UAT harness** tasks (shipped) | "harness T1" |
+| T1–T3 | Phase 145 re-centering v1 | the old re-centering **tiers** (superseded) | avoid; use milestones |
+| M0–M6 | this roadmap | **milestones** | "M1" |
+| E1–E28 / D12–D16 | 2026-10-06 evidence | corrections / new defects | "E8", "D13" |
+
+The harness/re-centering "T1" collision is why the June work looked shipped in `git log` when only the harness was.
+
+---
+
+## 4. Milestones
+
+### M0 — Corpus truth · **DONE 2026-10-06**
+
+- Re-verified every load-bearing June claim against code at `3596543a` → [`EVIDENCE_2026-10-06_code-reverification.md`](EVIDENCE_2026-10-06_code-reverification.md).
+- Rewrote [`REFERENCE_canonical-pipeline-behavior.md`](REFERENCE_canonical-pipeline-behavior.md) (applies scrutiny D7, D8, D10, D11; changelog inside).
+- Wrote [`PROPOSAL_state-machine-re-centering-v2.md`](PROPOSAL_state-machine-re-centering-v2.md); marked v1 superseded.
+- Fixed the README ledger (§2q shipped; new docs indexed) and added cross-phase pointers in Phase 148, Phase 150 and `MASTER_TODO.md`.
+
+### M1 — Dashboard rows resolve from S1/S10 first · **planned, executable**
+
+- **Plan:** [`PROPOSAL_state-machine-re-centering-v2.md`](PROPOSAL_state-machine-re-centering-v2.md), Tasks 1–10.
+- **Entry gate:** one independent scrutiny pass on v2 (corpus rule; the June self-scrutiny flagged its own author bias as R14). Six prompts are listed at the end of the plan.
+- **Contents:** S1 keeps `"failed"` canonical (`stage_errors`); `/pipeline/status` adds journal `last_runs` and same-snapshot `zero_output_stages`; one pure resolver replaces `i3SafeStageState(promoteForRebuild(…))` at 30 sites; five-file dashboard data path; behavioral tests; harness invariant I16; ownership docstring.
+- **Closes / narrows:** §2a, §2n, §2l Thread A, §2r, the §9.3 #30 class, and the "same stage, different answer after restart" defect D13.
+- **Exit:** v2 Task 10 — full suites green; payload smoke; UAT SCORECARD on PowerMateReborn with **I16 = 0** and I1/I3 no worse than `SCORECARD_uat_revalidation_2026-07-22.md`; restart check passes.
+- **Size:** 4 PRs. Backend small (two files). UI medium (one new module, one mechanical codemod, five plumbing files).
+
+### M1.5 — The Run button tells the truth · **small, independent, can ship first**
+
+Evidence E27/E28. When fast_sync and deep are current, `run_all` returns False without trying finalize, so a stale or incomplete finalize (§2n, §2q RC#3) can never be repaired from the only Run button, and the user is told "Pipeline is already running" when nothing is.
+
+**Change 1 — `src/prep/services/pipeline/orchestrator.py`, end of `run_all` (`:1503`):**
+
+```python
+        # Clean up the chain_deep flag since we're handling it directly
+        self._chain_deep.pop(project_id, None)
+        if self.run_deep_enrichment(project_id, force_from_start=force_from_start):
+            return True
+        # Deep is current too. Finalize may still be stale or incomplete
+        # (Phase 145 E27): try it directly instead of reporting nothing to do.
+        self._chain_finalize.pop(project_id, None)
+        return self.run_finalize(project_id, force_from_start=force_from_start)
+```
+
+**Change 2 — `src/prep/api/routers/pipeline.py`, `pipeline_run_all` (`:524–:533`):**
+
+```python
+    if not started:
+        if pipeline_orchestrator.has_active_run(project_id):
+            raise ApiException(
+                status_code=409,
+                code="PIPELINE_ALREADY_RUNNING",
+                message="Pipeline is already running for this project",
+            )
+        raise ApiException(
+            status_code=409,
+            code="PIPELINE_UP_TO_DATE",
+            message="Everything is already up to date",
+        )
+```
+
+**Tests — `tests/test_phase145_m15_run_all.py`:**
+
+```python
+"""Phase 145 M1.5 — run_all reaches finalize; /pipeline/all labels its 409s."""
+from __future__ import annotations
+
+from unittest.mock import patch
+
+from prep.services.build_orchestrator import BuildOrchestrator
+from prep.services.pipeline_orchestrator import PipelineOrchestrator
+
+
+def test_run_all_falls_through_to_finalize_when_fast_and_deep_are_current():
+    po = PipelineOrchestrator(orchestrator=BuildOrchestrator())
+    with patch.object(po, "run_fast_sync", return_value=False), \
+         patch.object(po, "run_deep_enrichment", return_value=False), \
+         patch.object(po, "run_finalize", return_value=True) as fin:
+        assert po.run_all("p") is True
+    fin.assert_called_once_with("p", force_from_start=False)
+    assert "p" not in po._chain_finalize
+
+
+def test_run_all_returns_false_when_nothing_has_work():
+    po = PipelineOrchestrator(orchestrator=BuildOrchestrator())
+    with patch.object(po, "run_fast_sync", return_value=False), \
+         patch.object(po, "run_deep_enrichment", return_value=False), \
+         patch.object(po, "run_finalize", return_value=False):
+        assert po.run_all("p") is False
+
+
+def test_pipeline_all_reports_up_to_date_when_nothing_is_running(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    import prep.services.project_helpers as ph
+    from prep.server import app
+    from prep.services.pipeline_orchestrator import pipeline_orchestrator
+
+    monkeypatch.setattr(ph, "require_project_writable", lambda pid: None)
+    monkeypatch.setattr(pipeline_orchestrator, "run_all", lambda pid: False)
+    monkeypatch.setattr(pipeline_orchestrator, "has_active_run", lambda pid: False)
+    res = TestClient(app).post("/projects/p/pipeline/all")
+    assert res.status_code == 409
+    assert res.json()["error"]["code"] == "PIPELINE_UP_TO_DATE"
+
+
+def test_pipeline_all_reports_already_running_when_a_run_is_active(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    import prep.services.project_helpers as ph
+    from prep.server import app
+    from prep.services.pipeline_orchestrator import pipeline_orchestrator
+
+    monkeypatch.setattr(ph, "require_project_writable", lambda pid: None)
+    monkeypatch.setattr(pipeline_orchestrator, "run_all", lambda pid: False)
+    monkeypatch.setattr(pipeline_orchestrator, "has_active_run", lambda pid: True)
+    res = TestClient(app).post("/projects/p/pipeline/all")
+    assert res.status_code == 409
+    assert res.json()["error"]["code"] == "PIPELINE_ALREADY_RUNNING"
+```
+
+**Dry-run (2026-10-07):** both changes and the four tests applied verbatim from this section to a scratch export of `3596543a`: 43/43 pass with `tests/test_pipeline_orchestrator.py`. Against unmodified code the API test returns `PIPELINE_ALREADY_RUNNING` with nothing running (E28 observed, not just read).
+
+Error bodies use the envelope `{"success": false, "data": null, "error": {"code", "message"}}` (`src/prep/api/envelope.py:103`), the same path `tests/test_api_envelope.py` asserts. The UAT harness is unaffected: it treats any 409 as a note, and its Op-4 fires during an active rebuild, so it still receives `PIPELINE_ALREADY_RUNNING`.
+
+### M2 — Every `stage_results` change goes through the state machine · **needs a proposal**
+
+Writer-side half of the contract. None of these change what the user sees; they make S1 actually own what its docstring claims.
+
+1. `Event.STAGE_SKIPPED` — `(RUNNING, STAGE_SKIPPED) → RUNNING`, writes `"skipped"`, advances the index, records `detail`. Replace the two hand-written skip paths (`orchestrator.py:4364`, `:4424`, `:4451`). Fallback: if the transition is rejected (state not RUNNING), log a warning and advance by hand so the pipeline cannot stall.
+2. `PipelineGroupStateMachine.mark_prior_stages_completed(n)` — used by the resume path (`:2237–:2266`, currently inside the journal `try`, so a journal failure silently skips it) and by hydration (`recovery.py:1523–:1524`).
+3. A method for `restored_from_backup` (`recovery.py:859`).
+4. **RECOVERING (DEC-6):** delete the state and the three events, or wire them to the journal crash path. Recommendation: delete — the crashed-runs banner and `recover_crashed_runs` are the real mechanism, and dead states mislead every reader (they misled the June corpus).
+5. **"Active" vocabulary (E15):** document the four sets (S1 `ACTIVE_STATES`, dashboard `ACTIVE`, harness `ACTIVE_PIPELINE_PHASES`, resolver `POSITIONAL_PHASES`) side by side in REFERENCE; rename the dashboard's three local `ACTIVE` sets to say what they gate.
+6. Remove the dead `atlasRunning` deep-group wiring (E16).
+
+**Entry:** M1 merged (the resolver tolerates both old and new writer behavior, so order is safe either way, but M1 first gives the harness I16 as a regression net). **Exit:** grep finds no `stage_results[...] =` outside `state_machine.py`; history records every stage change.
+
+### M3 — Upstream subsystem repairs · **existing proposals; each needs scrutiny, then execution**
+
+| Sub | What | Owner doc | Notes |
+|---|---|---|---|
+| **M3a** | Barrier safety: clear on every failure path, acquire after registration, un-swallow launch errors, early registration | **Merge** Thread B (`PROPOSAL_threads-B-and-C-v2`) with A1/A4/A5 of `PROPOSAL_rebuild-pre-registration-hang-…` into one proposal | Both specify the failure-path clear (E23). Adds invariants I5/I6. |
+| **M3b** | Resume detector rejects COMPLETE on empty output / stub manifests; hydration cross-checks S4 (OQ6) | Thread C | Needs DG2 evidence first. |
+| **M3c** | **Soft-hold never hard-fails a run:** convert `HoldPausedError` at the `BuildOrchestrator` boundary into pause semantics | **needs a proposal** | E12. **Prerequisite for M4** — any S0 drain built on holds inherits this. |
+| **M3d** | Watcher decisions on `/watch/status` (last N fire/refuse/coalesce with reasons) | REFERENCE §6.5 (T2.d) | Smaller since three-gates v2. Diagnostic invariant I9. |
+| **M3e** | Concurrency undershoot + cross-project work loss (§2k) | Thread A | DG-A diagnostics first. Invariant I12 (pytest). |
+| **M3f** | Progress honesty: monotonic progress, manifest `success_rate`, cache-hit accounting (§2j, §2o, §2t) | **needs a proposal** | No doc owns this today. |
+| **M3g** | Worker wall-clock watchdog (§2s "T4", rebuild-safety A6) | rebuild-safety A6 | For workers that hang without failing. |
+
+### M4 — Global layer: Phase 148 S0 v2 · **revise before external review**
+
+S0 v1 (2026-09-08) predates the auto-run single-authority work and has a transition defect. Revise to v2 **before** sending it for review:
+
+- **Drop §3 (Serve/Build split) and its Phase B** — delivered by the 2026-09-15 spec (E19). Keep resource toggles and pause-all.
+- **Handle QUEUED runs** in `pause_all()`: there is no `(QUEUED, PAUSE)` transition (E20). Options: dequeue + hold, or `CANCEL`; PAUSED_ALL must be defined as "no run RUNNING or PAUSING".
+- **Depend on M3c** if the drain uses holds.
+- **Add S0's rows to REFERENCE §4** (system mode) — DEC-1.
+- Then: external review → Phase A (state machine + toggles) → Phase C (UI, via Phase 150 chrome) → Phase D (LLM probe).
+
+### M5 — UI shell: Phase 150 · **on Phase 150's own schedule**
+
+Requirements this roadmap hands to Phase 150 (they do not change Phase 150's ownership of chrome/sidebar/Compact):
+
+- The rebuilt queue surface must show every group whose S1 phase is `queued`, not only what the scheduler (S7) reports — closes §2f/§2p UI side; invariant I4.
+- The global control bar reads S0 (M4).
+- Compact's "running / fresh" vocabulary uses the resolver's states, so the Compact view and the full panel cannot disagree.
+- The pipeline panel's stage-row logic is owned by Phase 145 (M1/M2); Phase 150 edits should leave `resolveRow` as the only path to a row state.
+
+### M6 — Keep the contract enforced · **ongoing**
+
+- **DEC-4:** list REFERENCE in `CLAUDE.md` as a must-update file for pipeline state changes (one line).
+- A `prep` concept capturing "S1 is canonical for stage verdicts", anchored to `state_machine.py` and `stageResolver.ts`, with the assertion "`grep -n 'stage_results\\[.*\\] *=' src/` matches only `state_machine.py`" (true after M2).
+- A fixture-based CI lane for the deterministic invariants (I1, I2, I3, I13–I16) — OQ8.
+- Optional: per-field `_provenance` labels on `/pipeline/status` (OQ5 remainder).
+
+---
+
+## 5. Dependencies
+
+```
+M0 ──▶ M1 scrutiny ──▶ M1 ──▶ M2
+                        │
+M1.5 (independent) ─────┤
+                        │
+M3a ────────────────────┤         (M3a and M2 both edit orchestrator.py: sequence them, don't run in parallel)
+M3c ──────────────▶ M4 (S0 v2) ──▶ M5 control bar
+M3b, M3d, M3e, M3f, M3g (independent of each other; order by pain)
+M5 queue requirement (I4) ── can land with Phase 150 scope S3/S9 any time after M1
+M6 ── continuous; DEC-4 can land today
+```
+
+---
+
+## 6. Recommended order
+
+1. **M1.5** — tiny, user-visible, no dependencies. Ship it now.
+2. **M1 scrutiny → M1** — the user-facing core of the original June intent.
+3. **M3c and M3a** — the two backend safety fixes that M4 would otherwise inherit (hold escape, barrier leak).
+4. **M4** — revise S0 to v2, send for review, then build.
+5. **M2** — writer-side canonicalization (anytime after M1; not in parallel with M3a).
+6. **M3b / M3d / M3e / M3f / M3g** — by observed pain in UAT campaigns.
+7. **M5** — on Phase 150's schedule, carrying the requirements in §4.
+
+---
+
+## 7. Decisions needed (Eric)
+
+| # | Decision | Recommendation |
+|---|---|---|
+| **DEC-1** | One ownership contract for S0 and S1, or two designs? | **One contract** (REFERENCE §4), separate PRs. S0 v2 adds its rows there. |
+| **DEC-2** | Which stages treat an empty artifact as a defect? | Start with structural, catalogue, knowledge, enrichment, clustering, deep_knowledge. Revisit group_reasoning, deepening, concepts after a 3-repo UAT campaign. |
+| **DEC-3** | Revise Phase 148 S0 to v2 before external review? | **Yes** (E19, E20, E12). |
+| **DEC-4** | Make REFERENCE a `CLAUDE.md` must-update file? | **Yes.** |
+| **DEC-5** | Who executes? Phase 145's rule is "document, don't fix; wait for Fable". | M1 is now specified task by task. Run its independent scrutiny now, then execute via subagent-driven development in a worktree — verifiers read-only on git. |
+| **DEC-6** | RECOVERING: delete or wire? | **Delete** (M2). |
+| **DEC-7** | Ship M1.5 ahead of M1? | **Yes.** |
+
+---
+
+## 8. Done means
+
+- Every dashboard row resolves from S1 (live) or S10 (journal) before cold state. *(M1)*
+- Every `stage_results` change goes through the state machine and its history. *(M2)*
+- A soft-hold, a capacity change or a failed run can never leave work silently failed, stuck or barrier-blocked. *(M3)*
+- System-wide pause is one store (S0) that composes with S1 instead of competing with it. *(M4)*
+- Harness invariants I1–I3, I13–I16 plus I4, I5, I6, I9, I12 hold across a three-repo UAT campaign.
+- Each Phase 145 §2 finding is closed with a commit cite or explicitly re-scoped.
+
+---
+
+## 9. Parking lot (not in any milestone)
+
+| Item | Pointer |
+|---|---|
+| §2c dashboard sluggish | Phase 145 README §2c; Phase 150 performance research |
+| §2e Process Logs hides the error | README §2e |
+| §2h overlapping config endpoints | README §2h |
+| §2m native/CoreML hangs | Phase 139 embedder hardening |
+| §2u SSE burst back-pressure on Update | README §2u; revisit after M1 (fewer contradictory renders) and M1.5 |
+| Four `tests/test_pipeline_journal.py` tests fail on `main` (`test_no_checkpoint_for_safe_stage`, `test_start_group_writes_journal`, `test_cancel_writes_journal`, `test_resume_crashed_run`) | Found during the M1 dry-run; unrelated to M1. Needs its own triage |
+
+---
+
+## 10. Cross-references
+
+- Phase 145: [`README.md`](README.md), [`SYNTHESIS_2026-06-18_did-the-state-machine-drift.md`](SYNTHESIS_2026-06-18_did-the-state-machine-drift.md), [`EVIDENCE_2026-10-06_code-reverification.md`](EVIDENCE_2026-10-06_code-reverification.md), [`REFERENCE_canonical-pipeline-behavior.md`](REFERENCE_canonical-pipeline-behavior.md), [`PROPOSAL_state-machine-re-centering-v2.md`](PROPOSAL_state-machine-re-centering-v2.md).
+- Phase 148: `docs/Phase148_Global-LLM-Pause/README.md`, `PROPOSAL_global-orchestrator-state-machine.md`.
+- Phase 150: `docs/Phase150_Dashboard-IA-Redesign/01_REORIENTATION_2026-09-08.md`, `TODO.md`.
+- Automation authority: `docs/superpowers/specs/2026-09-15-auto-run-single-authority-design.md`.
