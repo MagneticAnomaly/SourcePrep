@@ -1,453 +1,393 @@
-# Phase 145 Reference — Canonical pipeline behavior (the source of truth Fable should align against)
+# Phase 145 Reference — Canonical pipeline behavior
 
-**Status:** Living draft — 2026-06-18. **Subject to scrutiny like any other Phase 145 corpus doc.** Authored from the evidence in [`EVIDENCE_s1-vs-everyone-sync-table.md`](EVIDENCE_s1-vs-everyone-sync-table.md) + [`EVIDENCE_findings-replayed-against-pure-s1.md`](EVIDENCE_findings-replayed-against-pure-s1.md). Where it documents what *is*, it cites code. Where it documents what *should be* (after re-centering), it labels the section "(target)."
-**Purpose:** Give Fable (and any future human reviewer) one document that answers "what should every layer be in, for every user action and system event, at every state." This is the input the eventual Playwright invariant suite will assert against and the standard the re-centering proposal will be checked against.
-**Companion:** [`PROPOSAL_state-machine-re-centering-v1.md`](PROPOSAL_state-machine-re-centering-v1.md) is the implementation proposal that *executes* the target rows of this reference.
+**Status:** Living reference. Created 2026-06-18; **re-derived against code 2026-10-06** at `3596543a` (see changelog). Where it documents what *is*, it cites code. Where it documents what *should be*, the row or section says **(target)** and names the milestone that delivers it.
+**Purpose:** One document that answers "which store owns which pipeline question, and what should every layer show for every action and event." The UAT invariant suite asserts against it; the re-centering plan and Phase 148's S0 are checked against it.
+**Evidence base:** [`EVIDENCE_2026-10-06_code-reverification.md`](EVIDENCE_2026-10-06_code-reverification.md) (current), [`EVIDENCE_s1-vs-everyone-sync-table.md`](EVIDENCE_s1-vs-everyone-sync-table.md) and [`EVIDENCE_findings-replayed-against-pure-s1.md`](EVIDENCE_findings-replayed-against-pure-s1.md) (June, partly superseded — rows marked in the 2026-10-06 evidence).
+**Executed by:** [`PROPOSAL_state-machine-re-centering-v2.md`](PROPOSAL_state-machine-re-centering-v2.md) (milestone M1) and the later milestones in [`ROADMAP_state-ownership_2026-10-06.md`](ROADMAP_state-ownership_2026-10-06.md).
+
+---
+
+## Changelog
+
+| Date | Change | Evidence |
+|---|---|---|
+| 2026-10-06 | §1: `ACTIVE_STATES` corrected (QUEUED in, PAUSED out). `"skipped"` added to the stage-result vocabulary (written since April). `user_stopped` meaning corrected (cancel, not pause). OQ1 closed. | E1, E2, E10 |
+| 2026-10-06 | §2: RECOVERING rows marked unreachable. Direct-mutation writers listed. | E3, E2 |
+| 2026-10-06 | §3: inventory grows to 11 stores (journal, run history); S8 marked stateful; soft-holds moved from S6 to S7. | E9 |
+| 2026-10-06 | §4: "last finished run" moves from S3 to S10 (journal); "system mode" row added for Phase 148's S0 (target); target invariant restated as the v2 resolution order. | E8, E19 |
+| 2026-10-06 | §5.1 (scrutiny D7) re-derived from the single Run button; §5.5 from Update; §5.6 replaced (per-group pills removed). | E27, E28, E19 |
+| 2026-10-06 | §5.4 corrected: force-reset fails stale runs, it does not RESET or clear the barrier (`DELETE /pipeline/reset-barrier` does). §7.4 replaced with the rollup the code actually computes (README §4b's priority order was never implemented). | code read, `orchestrator.py:1839`, `pipelineRollup.ts` |
+| 2026-10-06 | §6.1 gains chaining rows (`3596543a`); §6.3 records the direct-write skip; §6.4 labeled target (scrutiny D8); §6.7 marked unreachable. | E22, E2, E3 |
+| 2026-10-06 | §7 rewritten in the real `StageState` vocabulary with the v2 resolution order and the per-stage zero-output policy. | E4, E6, E7, E18 |
+| 2026-10-06 | §8 marks shipped invariants (I1, I2, I3, I13, I14, I15) and adds I16 (proposed). | E25 |
+| 2026-10-06 | §9: each OQ given a status and owner; OQ7 gets a mechanism (scrutiny D10). | — |
+| 2026-10-06 | §10: precedent framing fixed (scrutiny D11). | — |
 
 ---
 
 ## 0. How to read this document
 
-- **§1–§3 describe what is.** State machine vocabulary, transitions, state stores. Cited to code.
-- **§4 describes the canonical rule for "which store owns which question."** This is the architectural contract the re-centering proposal restores.
-- **§5 is the (user action × current state) matrix.** What should happen, per layer, for every UI button click.
-- **§6 is the (system event × current state) matrix.** Same for daemon-internal events (worker completion, watcher fire, scheduler capacity change, daemon restart).
-- **§7 is the UI rendering contract.** Per-row state, per-group rollup, per-panel composition — formalized from README §4a and reconciled with this evidence.
-- **§8 is the Playwright invariant catalog.** A list of assertions a future test suite can express, each tied back to a §5/§6/§7 cell.
-- **§9 is the open question list.** Things the next scrutiny pass must answer before the proposal is marked ready.
+- **§1–§3 describe what is**, cited to code at the revision date.
+- **§4 is the ownership rule**: one canonical store per question.
+- **§5** is the (user action × group state) matrix. **§6** is the (system event × group state) matrix.
+- **§7** is the UI rendering contract. **§8** is the invariant catalog. **§9** is the open-question ledger.
+
+**Naming.** "S0–S11" in this document are *state stores*. Phase 150 uses "S0–S9" for unrelated *work scopes*; Phase 148 uses "S0" for its proposed global state machine, which this document adopts as store S0 (target). When citing across phases, write "store S1", "scope S3", etc.
 
 ---
 
-## 1. The state machine vocabulary (what is, cited)
+## 1. The state machine vocabulary (what is)
 
-From `src/prep/services/pipeline/state_machine.py:94–110`:
-
-```
-PipelineState (10 states):
-    IDLE         No run in progress
-    QUEUED       Waiting for compute capacity (LLM slot)
-    RUNNING      Actively executing stages
-    PAUSING      Pause signal sent, waiting for stage to flush
-    PAUSED       Stopped cleanly, checkpoint saved, can resume
-    CANCELLING   Cancel signal sent, waiting for stage to stop
-    CANCELLED    Cancelled by user
-    COMPLETED    All stages finished successfully
-    FAILED       A stage failed (actual error, not pause/cancel)
-    RECOVERING   Crash detected, restoring from checkpoint
-```
-
-From `state_machine.py:112–125`:
+`src/prep/services/pipeline/state_machine.py` — one `PipelineGroupStateMachine` per (project, group) run.
 
 ```
-Event (15 events):
-    START
-    ENQUEUE                  CAPACITY_AVAILABLE
-    STAGE_COMPLETED          ALL_STAGES_DONE
-    STAGE_FAILED
-    PAUSE                    STAGE_FLUSHED       RESUME
-    CANCEL                   STAGE_STOPPED
-    CRASH_DETECTED           RECOVERY_SUCCEEDED  RECOVERY_FAILED
-    RESET
+PipelineState (10):
+    IDLE  QUEUED  RUNNING  PAUSING  PAUSED  CANCELLING  CANCELLED  COMPLETED  FAILED  RECOVERING
+
+Event (15):
+    START  ENQUEUE  CAPACITY_AVAILABLE  STAGE_COMPLETED  ALL_STAGES_DONE  STAGE_FAILED
+    PAUSE  STAGE_FLUSHED  RESUME  CANCEL  STAGE_STOPPED
+    CRASH_DETECTED  RECOVERY_SUCCEEDED  RECOVERY_FAILED  RESET
+
+TERMINAL_STATES = {COMPLETED, FAILED, CANCELLED}                        (:195)
+ACTIVE_STATES   = {QUEUED, RUNNING, PAUSING, CANCELLING, RECOVERING}    (:202)
 ```
 
-From `state_machine.py:195–203`:
+PAUSED is neither active nor terminal. `is_paused` is its own property.
 
-```
-TERMINAL_STATES = {COMPLETED, FAILED, CANCELLED}
-ACTIVE_STATES   = {RUNNING, PAUSING, PAUSED, CANCELLING, RECOVERING}
-```
+### 1.1 Stage-result vocabulary (`stage_results: Dict[str, str]`)
 
-**Stage-result vocabulary** (the per-stage `stage_results: Dict[str, str]` dict S1 owns at `state_machine.py:268`):
+| Value | Writer | Via `Event`? | Meaning |
+|---|---|:--:|---|
+| `"completed"` | `transition(STAGE_COMPLETED)` (`state_machine.py:396`) | yes | Worker finished and the orchestrator advanced. **Says nothing about output size** — see §7.3. |
+| `"completed"` | resume-path prior stages (`orchestrator.py:2263`), paused-run hydration (`recovery.py:1524`) | **no** | Stage finished in an earlier run; this run resumes after it. |
+| `"skipped"` | freshness skip (`orchestrator.py:4424`), disabled-by-config skip (`:4364`) | **no** | Stage did not run because its output is current or it is disabled. The index is advanced by hand (`:4451`). |
+| `"failed"` | `transition(STAGE_FAILED)` (`:408`) | yes | Worker failed. |
+| `"failed: <detail>"` | `_on_build_transition` (`orchestrator.py:3069`) | after the event | Overwrites `"failed"` with the error text. **(target, M1)**: detail moves to a separate `stage_errors` map; the value stays `"failed"`. |
+| `"user_stopped"` | `_on_build_transition` (`:3062`) | **no** | Worker ended with a user-stop marker while the machine was not PAUSING/PAUSED/QUEUED. On current paths that means **after a cancel** (the machine is already CANCELLED). Not a pause. |
+| `"restored_from_backup"` | backup restore during recovery (`recovery.py:859`) | **no** | Stage output restored from a snapshot instead of re-running. |
+| *absent* | — | — | Stage not reached in this run. |
 
-```
-"completed"           Worker ran to completion AND fired STAGE_COMPLETED
-"failed"              Worker raised AND fired STAGE_FAILED
-"user_stopped"        User-initiated pause/cancel (line 2735)
-"restored_from_backup" Recovery stub (recovery.py:814)
-```
+`START` and `RESET` both clear the map (`state_machine.py:387`, `:425`).
 
-Plus the implicit value `<absent>` (key never set) meaning "not yet reached."
-
-**Gap surfaced by evidence:** S1's vocabulary has no `"skipped"` distinct from `"completed"`. The orchestrator's freshness skip fires `STAGE_COMPLETED` which writes `"completed"`. The skip reason is recorded separately in S3 (`pipeline_run_metadata.json`) via `mark_stage_skipped`. **The re-centering proposal must decide whether S1 should grow a `"skipped"` value or whether the UI should keep reading S3 for the skip nuance.**
+**Durable mirror.** The journal (store S10) records `"completed"` and `"failed"` per stage for every run (`pipeline_journal.py:274`, `:295`); it does not record skips, user stops or restores.
 
 ---
 
-## 2. The valid transition table (what is, cited)
+## 2. The valid transition table (what is)
 
-From `state_machine.py:130–191`. Each `(state, event) → new_state` pair:
+From `_TRANSITIONS`. Anything absent is rejected (`transition()` returns False; no raise).
 
-| From | Event | To |
-|---|---|---|
-| IDLE | START | RUNNING |
-| IDLE | ENQUEUE | QUEUED |
-| IDLE | CRASH_DETECTED | RECOVERING |
-| QUEUED | CAPACITY_AVAILABLE | RUNNING |
-| QUEUED | CANCEL | CANCELLED |
-| QUEUED | STAGE_COMPLETED | RUNNING |
-| QUEUED | ALL_STAGES_DONE | COMPLETED |
-| QUEUED | STAGE_FAILED | FAILED |
-| RUNNING | STAGE_COMPLETED | RUNNING *(advance stage)* |
-| RUNNING | ALL_STAGES_DONE | COMPLETED |
-| RUNNING | STAGE_FAILED | FAILED |
-| RUNNING | PAUSE | PAUSING |
-| RUNNING | ENQUEUE | QUEUED *(re-enqueue)* |
-| RUNNING | CANCEL | CANCELLING |
-| PAUSING | STAGE_FLUSHED | PAUSED |
-| PAUSING | STAGE_FAILED | FAILED |
-| PAUSING | CANCEL | CANCELLING |
-| PAUSED | RESUME | RUNNING |
-| PAUSED | ALL_STAGES_DONE | COMPLETED |
-| PAUSED | CANCEL | CANCELLED |
-| CANCELLING | STAGE_STOPPED | CANCELLED |
-| RECOVERING | RECOVERY_SUCCEEDED | RUNNING |
-| RECOVERING | RECOVERY_FAILED | FAILED |
-| COMPLETED | RESET | IDLE |
-| FAILED | RESET | IDLE |
-| CANCELLED | RESET | IDLE |
-| PAUSED | RESET | IDLE |
-| QUEUED | RESET | IDLE |
-
-Anything not in the table raises (per `state_machine.py:238+`). The transition table is the formal contract S1 exposes.
-
----
-
-## 3. The state-store inventory (what is, cited)
-
-Recap of [`EVIDENCE_s1-vs-everyone-sync-table.md`](EVIDENCE_s1-vs-everyone-sync-table.md) §3. Nine independent representations:
-
-| # | Store | Where | What it actually knows today |
+| From | Event | To | Note |
 |---|---|---|---|
-| **S1** | `PipelineGroupStateMachine` | `state_machine.py` | Run-level state + per-stage terminal status (`stage_results`) |
-| S2 | `BuildOrchestrator` slot phase | `build_orchestrator.py` | Per build-type slot phase (RUNNING/COMPLETED/FAILED) |
-| S3 | `pipeline_run_metadata.json` | `.sourceprep/` | Durable per-run metadata, with `mark_stage_skipped` carrying the skip reason |
-| S4 | `<stage>_manifest.json` | `.sourceprep/` | Per-stage provenance: model used, hashes, quality, output stats |
-| S5 | `provenance.state` (derived) | `pipeline_provenance.py:160–205` | `match` / `drift` / `missing` / `recovered_soft` / `recovered_stub` — *model comparison only*, not output presence |
-| S6 | Disk flags | `.sourceprep/` (`.reset_barrier`, `.guard_rejections.json`, soft-holds, `.checkpoints/`) | Recovery + integrity signals |
-| S7 | Scheduler per-node load | `scheduler.py` | `ComputeSlot.active_stages`, `current_limit`, AIMD state |
-| S8 | UI `compute*State` derivations | `GraphEnrichmentPipeline.tsx:505+` | Per-row state for the dashboard panels |
-| S9 | `AutoRebuildWatcher` state | `watcher.py` | `_enabled`, `_state` ∈ {`disabled`, `idle`, `pending`} |
+| IDLE | START | RUNNING | |
+| IDLE | ENQUEUE | QUEUED | |
+| QUEUED | CAPACITY_AVAILABLE | RUNNING | |
+| QUEUED | CANCEL | CANCELLED | |
+| QUEUED | STAGE_COMPLETED | RUNNING | Phase 48-F8 race cover |
+| QUEUED | ALL_STAGES_DONE | COMPLETED | Phase 48-F8 |
+| QUEUED | STAGE_FAILED | FAILED | Phase 48-F8 |
+| RUNNING | STAGE_COMPLETED | RUNNING | advances `current_stage_index` |
+| RUNNING | ALL_STAGES_DONE | COMPLETED | |
+| RUNNING | ENQUEUE | QUEUED | between-stage queuing |
+| RUNNING | PAUSE | PAUSING | |
+| RUNNING | CANCEL | CANCELLING | |
+| RUNNING | STAGE_FAILED | FAILED | |
+| PAUSING | STAGE_FLUSHED | PAUSED | |
+| PAUSING | STAGE_FAILED | FAILED | |
+| PAUSING | CANCEL | CANCELLING | |
+| PAUSED | RESUME | RUNNING | |
+| PAUSED | ALL_STAGES_DONE | COMPLETED | self-heal for settled paused runs (`reconcile_if_settled`) |
+| PAUSED | CANCEL | CANCELLED | |
+| CANCELLING | STAGE_STOPPED | CANCELLED | `_cancel_group` fires this synchronously after CANCEL |
+| IDLE | CRASH_DETECTED | RECOVERING | **unreachable: no caller fires CRASH_DETECTED** |
+| RECOVERING | RECOVERY_SUCCEEDED | RUNNING | **unreachable** |
+| RECOVERING | RECOVERY_FAILED | FAILED | **unreachable** |
+| COMPLETED / FAILED / CANCELLED / PAUSED / QUEUED | RESET | IDLE | |
 
-S1 was *supposed* to be the single owner per Phase 25B. Today it's one signal among nine. The proposal's job is to decide what each store *should* own, given that decoupling them entirely is impractical (S4 and S6 are durable / disk-backed for good reasons).
+**Not transitions, but state changes:** the skip paths and the resume/hydration paths change `current_stage_index` and `stage_results` by direct assignment (§1.1). They produce no `TransitionRecord` and no `_on_transition` callback. **(target, M2)**: an `Event.STAGE_SKIPPED` and a `mark_prior_stages_completed()` method so every change goes through the lock and the history.
 
----
-
-## 4. The canonical ownership rule (target — to be ratified by scrutiny)
-
-The architectural rule the re-centering proposal restores:
-
-> **For each pipeline question, exactly one store is canonical. Other stores are derived views or caches. When two stores disagree, the canonical one wins.**
-
-The proposed ownership per question:
-
-| Question | Canonical store | Other stores derive from / mirror it |
-|---|---|---|
-| Is the run active? | S1 (`state in ACTIVE_STATES`) | S2 slot phase mirrors |
-| Which stage is current? | S1 (`current_stage_index`) | S2 slot's build_type derives |
-| Did stage X finish? | S1 (`stage_results[X]` ∈ `{completed, failed, skipped}`) | S4 manifest existence is a downstream artifact |
-| Why did stage X end? | S1 + S4 (S1 for terminal status, S4 for `quality`/error detail) | S3 metadata mirrors |
-| What model was used? | S4 (`manifest.model`) | S5 `provenance.state` derives by comparing to current config |
-| Is the on-disk artifact current? | S5 derived from S4 + current config + S6 reset_barrier | (purely derived) |
-| Is a reset in progress? | S6 (`.reset_barrier`) | S1 stays in IDLE during reset; rehydrated after |
-| Is a stage's output queued for compute? | S7 (`ComputeSlot.queued`) | S1 should mirror via `Event.ENQUEUE` → QUEUED |
-| Is the watcher waiting on debounce? | S9 (`_state == "pending"`) | (not currently surfaced; should be exposed read-only via `/projects/<id>/watch/status`) |
-| What ran in the last finished run? | S3 (`pipeline_run_metadata.json`) | Durable mirror of S1 at run-end |
-
-**Key target invariant — the "compute*State must consult S1 first" rule:**
-
-> The UI's per-row state derivation MUST consult `stage_results[X]` from S1 first. Cold-state checks (count gates, manifest existence) are fallback for stages S1 has no opinion on (`<absent>` in `stage_results`).
-
-This is the smallest intervention that closes 6 of the open findings per the IQ2 analysis.
+**Not representable:** `(QUEUED, PAUSE)`. A queued run can only be cancelled or reset. Phase 148's `pause_all()` must account for this (EVIDENCE E20).
 
 ---
 
-## 5. (User action × current state) matrix (target)
+## 3. The state-store inventory (what is)
 
-For each user action a UI exposes, the table records:
-- What event fires on S1
-- What other stores are written (and by whom)
-- What the UI should render
-- What it must NOT render
-
-States across the top are *group-level* (`fast_sync` / `deep_enrichment` / `finalize` are each their own S1 state machine).
-
-### 5.1 Click **Run** on a group
-
-| Current state | Event | Other writes | UI renders | UI must NOT render |
+| # | Store | Where | Persistence | What it knows |
 |---|---|---|---|---|
-| IDLE | `START` if capacity, else `ENQUEUE` then `START` later | S2 slot acquire; S3 metadata created; S6 barrier check; S7 acquire (or enqueue) | "Started" toast; group goes Running; current stage gets spinner | Silent — nothing visible |
-| QUEUED | (already queued; no-op) | (none) | "Already queued behind X" toast | Re-enqueue or duplicate-queue badge |
-| RUNNING | (no-op) | (none) | "Already running" toast | Second spinner / second-run badge |
-| PAUSED | `RESUME` | S6 clears pause marker | "Resumed" toast; group returns to Running | "Started fresh" toast |
-| COMPLETED | (decision: `RESET` then `START` OR PIPELINE_UP_TO_DATE 409) | If RESET-then-START: full event chain | Per §4 ownership rule: if S5 says match AND S1 says completed, return 409 with the existing toast text and the row should render `complete`. Today this is inconsistent (§2l) | Conflicting toast vs row state (the §2l symptom) |
-| FAILED | `RESET` then `START` (force_from_start) | S6 barrier cleared (Thread B target) | "Restarting after failure" toast; row goes from red to spinner | Silent failure surface |
-| CANCELLED | `RESET` then `START` | (same as FAILED) | "Restarting after cancel" toast | "Already cancelled" without ability to restart |
-| RECOVERING | (rejected; no-op) | (none) | "Recovery in progress" toast | Allow start-during-recovery |
+| **S0** | Global orchestrator state machine **(target, Phase 148)** | proposed `services/global_state.py` | disk | System mode: NORMAL / PAUSING_ALL / PAUSED_ALL / DEGRADED / EMERGENCY |
+| **S1** | `PipelineGroupStateMachine` | `state_machine.py` | memory; lost on restart except hydrated paused runs | Run phase, current stage, `stage_results`, history |
+| S2 | `BuildOrchestrator` slot | `build_orchestrator.py` | memory | Per build-type slot phase, progress, error text |
+| S3 | `pipeline_run_metadata.json` | `<index>/` | disk, **one file overwritten by each group run** | Most recent group run: per-stage status incl. `skipped` + reason, quality summary |
+| S4 | `<stage>_manifest.json` | `<index>/` | disk | Per-stage provenance. Contents vary by stage: some record `quality` and `output_files.item_count`, many do not (E17) |
+| S5 | `provenance.state` | `pipeline_provenance.py` | derived | Model match/drift/missing/recovered vs current config. **Not** output presence |
+| S6 | Disk flags | `<index>/` | disk | `.reset_barrier`, `.guard_rejections.json`, pause markers, `.checkpoints/` |
+| S7 | Scheduler | `scheduler.py` | memory | Node load, queue, AIMD limits, **soft-holds** (`_holds`, `:345`) |
+| S8 | Dashboard stage derivation | `GraphEnrichmentPipeline.tsx`, `freezeGreen.ts` | **memory, stateful** | Per-row state; carries `wasCompleteRef`, `lastGoodStatsRef`, `rebuildSnapshotRef` across renders |
+| S9 | `AutoRebuildWatcher` | `core/watcher.py` | memory | enabled, state, pending paths, trigger backoff (backoff not exposed) |
+| **S10** | Pipeline journal | `pipeline_journal.py`, SQLite `pipeline_runs` | disk | Every run: status, stages, `stage_results` (completed/failed), error, checkpoint |
+| **S11** | Run history | `pipeline_history.py`, SQLite `pipeline_run_history` | disk | Every finished run: totals, quality, models |
 
-### 5.2 Click **Pause**
+---
 
-| Current state | Event | Other writes | UI renders |
+## 4. The ownership rule
+
+> **For each pipeline question exactly one store is canonical. Other stores are mirrors, caches or derivations. When two disagree, the canonical one wins, and the disagreement is a bug in the other.**
+
+| Question | Canonical | Mirrors / derivations |
+|---|---|---|
+| What mode is the whole system in? | **S0 (target, Phase 148)** | — |
+| Is this group's run active? | S1 (`phase`) | S2 slot phase |
+| Which stage is current? | S1 (`current_stage`, by **name**) | S2 |
+| How did stage X end, in the live run? | S1 (`stage_results[X]`) | S10 at write time; S3 for skips |
+| How did stage X end, when no live run exists? | **S10** (`get_latest_run(...).stage_results[X]`) | S11 summary |
+| Why did stage X fail? | S1 `stage_errors[X]` **(target, M1)**; today the suffix of `"failed: …"` | S10 `error` |
+| How much output does stage X's artifact hold? | The stage's own artifact count, as computed by `/pipeline/status` (§7.3) | S4 `output_files.item_count` where present |
+| What model built stage X? | S4 `model` | S5 derives match/drift |
+| Is a reset in progress? | S6 `.reset_barrier` | — |
+| Is this stage waiting for compute? | S7 queue | S1 mirrors via `ENQUEUE` → QUEUED |
+| Is a dispatch held? | S7 `_holds` | — |
+| What is the watcher doing? | S9 | (target: expose decisions via `/watch/status`, M3) |
+| What ran most recently, with skip reasons? | S3 | — |
+
+**Target invariant — the resolution order (M1).** The dashboard resolves each row by consulting, in order: S1's terminal verdict for the stage → S1's positional facts for a live run → the cold-state derivation from artifact counts. The full order, in the real UI vocabulary, is §7.1.
+
+---
+
+## 5. (User action × group state) matrix
+
+### 5.1 Click **Run** (stages 1–15)
+
+The single Run button is shown only when auto-run is off. It calls `POST /projects/{id}/pipeline/all` → `run_all` (`orchestrator.py:1503`).
+
+| Situation | What happens today | UI today | Target |
 |---|---|---|---|
-| RUNNING | `PAUSE` | S6 pause marker; S4 checkpoint | Pause icon, "Pausing…" |
-| PAUSING | (no-op) | (none) | Continue showing "Pausing…" |
-| PAUSED | (no-op) | (none) | "Already paused" toast |
-| QUEUED | `CANCEL` (treated as remove from queue) | S7 remove from queue | Confirm "Remove from queue?" |
-| Other | (rejected) | (none) | "Cannot pause" toast |
+| fast_sync run active | `run_all` returns False | 409 `PIPELINE_ALREADY_RUNNING` | Same; correct. |
+| fast_sync has work | fast starts; deep and finalize chain on success (§6.1) | Started | Same. |
+| fast current, deep has work | `run_deep_enrichment` starts directly; finalize chains on success | Started | Same. |
+| fast and deep current, finalize stale or incomplete | `run_deep_enrichment` returns False at "nothing to do" (`:1236`); **finalize never attempted** | 409 `PIPELINE_ALREADY_RUNNING` — **wrong text, nothing runs** (E27, E28) | **(target, M1.5)**: fall through to `run_finalize`; return `PIPELINE_UP_TO_DATE` only when no group had work. |
+| everything current | all return False | 409 `PIPELINE_ALREADY_RUNNING` (wrong text) | **(target, M1.5)**: 409 `PIPELINE_UP_TO_DATE`, toast "Already up to date". |
+| a group is PAUSED | not resumed by Run | — | Resume is its own action (§5.2). |
 
-### 5.3 Click **Cancel** (the X button on the queue widget)
+**Rebuild** (Settings → Danger Zone) is the `force_from_start` path: `POST /pipeline/rebuild` / `POST /pipeline/fast` with force. It writes the reset barrier first; if the forced run fails to start, the API clears the barrier (`pipeline.py:307`).
 
-| Current state | Event | Other writes | UI renders |
+### 5.2 Click **Pause** / **Resume** on a group
+
+| Group state | Event | Other writes | UI |
 |---|---|---|---|
-| QUEUED | `CANCEL` | S7 dequeue | "Cancelled" toast; row leaves queue |
-| RUNNING | `CANCEL` | S7 release on cancellation completion | Pause icon, "Cancelling…" then "Cancelled" |
-| PAUSING / PAUSED | `CANCEL` | S7 release | "Cancelled from pause" |
-| COMPLETED / FAILED / CANCELLED | (no-op) | (none) | "Already in terminal state" toast |
+| RUNNING | `PAUSE` → PAUSING; worker flushes; `STAGE_FLUSHED` → PAUSED | pause marker (S6), checkpoint, journal, scheduler release | Pausing… then Paused at stage N |
+| PAUSING / PAUSED | no-op | — | — |
+| QUEUED | **no transition exists** | — | Offer Cancel instead |
+| PAUSED + Resume | `RESUME` → RUNNING | clears pause marker | Running |
 
-### 5.4 Click **Force Reset**
+The pause marker is written before any worker interaction (Phase 118 U23); the journal records `run_paused` once the stage flushes (`orchestrator.py:3843`).
 
-| Current state | Event | Other writes | UI renders |
-|---|---|---|---|
-| Any | `RESET` | S6 `.reset_barrier` written; manifests wiped per scope; S6 cleared at boundary (per [`PROPOSAL_threads-B-and-C-v2`](PROPOSAL_threads-B-and-C-v2-barrier-and-resume-detector.md) Thread B target) | Confirm dialog → "Reset queued; will rebuild from scratch" toast | Silent — user can't tell barrier wrote |
+### 5.3 Click **Cancel**
+
+| Group state | Event | UI |
+|---|---|---|
+| QUEUED | `CANCEL` → CANCELLED | leaves queue |
+| RUNNING / PAUSING | `CANCEL` → CANCELLING, then `STAGE_STOPPED` → CANCELLED in the same call | Cancelled; the interrupted stage's entry becomes `user_stopped` when the worker reports |
+| PAUSED | `CANCEL` → CANCELLED | Cancelled |
+| Terminal | rejected | no-op |
+
+### 5.4 **Force Reset** and **Clear barrier**
+
+- `POST /pipeline/force-reset` → `force_reset_stale_runs` (`orchestrator.py:1839`): any run whose current stage's build slot has been idle for more than 600 s is moved to FAILED with `STAGE_FAILED` ("Force-reset: worker crashed"). It does not fire `RESET` and does not touch the barrier.
+- `DELETE /pipeline/reset-barrier` clears `.reset_barrier` (S6). Safe no-op when none is active.
+- Target unchanged from June: after either action the user can see what changed (run state, barrier state).
 
 ### 5.5 Click **Update** (Graph Scope card)
 
-| Current state of fast_sync group | Event | UI renders |
-|---|---|---|
-| IDLE + untraced files exist | `START` (incremental) | "Update started" + spinner |
-| IDLE + no untraced files | (no-op) | "Already current" toast |
-| RUNNING / QUEUED | (no-op or `ENQUEUE` per current rules) | Per §5.1 |
-| (Today: silent stuck "Updating…" — §2p) | — | Per the target rules, never silent |
+Visible when files are queued for tracing. Calls `POST /pipeline/fast` without force. On success, deep and finalize chain unconditionally (§6.1). Not-started cases return 409 `PIPELINE_UP_TO_DATE` or `PIPELINE_ALREADY_RUNNING` with the diagnostics at `pipeline.py:300–344`.
 
-### 5.6 Toggle **Auto ↔ Manual** on a group header
+### 5.6 Toggle **Auto-run** (project level)
 
-| Side effect | Notes |
-|---|---|
-| Update `auto_config.<group>` in project config | Pure config write; does not fire S1 events |
-| Watcher (S9) consults `auto_config` on its next debounce fire | Asymmetric: switching to Auto doesn't fire a rebuild immediately |
-| UI re-renders the toggle | No row-state changes |
+Per the 2026-09-15 auto-run single-authority spec: `config.auto_rebuild.enabled` owns automation (watcher, startup catch-up, chains). It fires no S1 events. Toggling it on does not start a run immediately. The per-group Auto/Manual pills no longer exist (`2339bb0e`).
 
-### 5.7 Toggle **Star** (boost)
+### 5.7 Toggle **Serve over MCP**
 
-| Side effect |
-|---|
-| Persist `priority_level == "boost"` in project config |
-| Scheduler (S7) reads new value on next allocation decision |
-| Does NOT fire S1 events |
-| UI re-renders star icon |
+Exposure only. No pipeline, watcher, priority or write-guard side effects (`1421d7b7`).
 
-### 5.8 Click **Stop** on the active run from the queue widget
+### 5.8 Toggle **Star** (priority boost)
 
-Equivalent to §5.3 Cancel.
+Persists `priority_level`; the scheduler reads it on the next allocation. No S1 events.
 
 ---
 
-## 6. (System event × current state) matrix (target)
+## 6. (System event × group state) matrix
 
-Daemon-internal events. The UI is a passive observer that re-renders from `/events` SSE or from polled status.
+### 6.1 Worker finishes a stage
 
-### 6.1 Worker finishes a stage successfully
-
-| Current state | Event fired by orchestrator | Result |
+| State | Event | Result |
 |---|---|---|
-| RUNNING with `current_stage_index < len(stages)-1` | `STAGE_COMPLETED` | `stage_results[current_stage] = "completed"`; `current_stage_index += 1`; state stays RUNNING; next stage starts |
-| RUNNING with `current_stage_index == len(stages)-1` | `STAGE_COMPLETED` then `ALL_STAGES_DONE` | state → COMPLETED; `_finalize_run_metadata` writes S3; cleanup hook runs (per [`PROPOSAL_threads-B-and-C-v2`](PROPOSAL_threads-B-and-C-v2-barrier-and-resume-detector.md) Thread B); maybe_clear_scoped_barrier called |
-| Other states | (would not be called — event rejected) | (n/a) |
+| RUNNING, not last stage | `STAGE_COMPLETED` | `stage_results[stage] = "completed"`, index + 1, next stage dispatched |
+| RUNNING, last stage | `STAGE_COMPLETED`, then `ALL_STAGES_DONE` | COMPLETED; journal completed; S3 finalized; scoped barrier cleared for this group (`:2433`, `:2476`, `:2487`) |
+| fast_sync COMPLETED | — | **always** chains `run_deep_enrichment` unless the token budget is exhausted on a non-explicit chain (`:2495`). Incremental and forced runs invalidate deep manifests first. |
+| deep_enrichment COMPLETED | — | **always** chains `run_finalize` (`:2442`). |
+| FAILED or CANCELLED | — | no chain. |
 
-### 6.2 Worker raises during a stage
+### 6.2 Worker fails
 
-| Current state | Event fired by orchestrator | Result |
+| State | Result |
+|---|---|
+| PAUSING / PAUSED / QUEUED | ignored as a pause/swap artifact; scheduler slot released (`:3028`) |
+| RUNNING, error text contains a user-stop marker | `stage_results[stage] = "user_stopped"`, no event (machine already CANCELLED on current paths) |
+| RUNNING, real error | `STAGE_FAILED` → FAILED; `stage_results[stage] = "failed: <error>"`; slot released. **The reset barrier is not cleared** (Thread B / rebuild-safety A1, M3). |
+
+Five call sites fire `STAGE_FAILED` with different cleanup: force-reset of a stale run (`:1887`), write-guard block (`:3000`), worker error (`:3064`), post-structural sanity (`:3163`), advance exception (`:3198`). A `HoldPausedError` that escapes a worker reaches this row as a real error (E12; target M3: convert at the build boundary).
+
+### 6.3 Freshness or config skip
+
+| Today | Target (M2) |
+|---|---|
+| `stage_results[stage] = "skipped"`, S3 records the reason, scheduler slot released, index advanced by hand (`:4424–:4455`) | `Event.STAGE_SKIPPED` performs the same changes under the lock with a history record; the reason travels as `detail` |
+
+### 6.4 Scheduler `capacity_changed` — **(target; today's behavior is the §2k cancellation)**
+
+| State | Target |
+|---|---|
+| RUNNING | Worker semaphores resize. Never cancel work in flight. No S1 event. |
+| QUEUED | `CAPACITY_AVAILABLE` when the budget allows. |
+
+Owned by Thread A (M3).
+
+### 6.5 Watcher trigger
+
+The watcher calls `trigger_build` → `run_fast_sync`. Since three-gates v2 the trigger result is honest, refusals back off exponentially, and the coverage cooldown is only spent on a successful trigger. **(target, M3)**: the last N decisions (fired / refused-with-reason / coalesced) are exposed on `/projects/{id}/watch/status`.
+
+### 6.6 Daemon restart
+
+| Disk state | Today | Target |
 |---|---|---|
-| RUNNING | `STAGE_FAILED` | `stage_results[current_stage] = "failed"`; state → FAILED; cleanup hook runs (must include barrier-clear per Thread B target) |
-| PAUSING | `STAGE_FAILED` (line 179 transition table) | state → FAILED |
-| Any other ACTIVE state | (depends on event path) | (must always release scheduler slot; must always surface to UI) |
-
-### 6.3 Freshness check skips a stage
-
-| Current state | Today | Target |
-|---|---|---|
-| RUNNING | `STAGE_COMPLETED` fired → `stage_results[X] = "completed"`; S3 `mark_stage_skipped` separately records `"skipped"` with reason | Either: (a) S1 grows `"skipped"` value and skip reason is stored on S1; OR (b) UI reads S3 for skip context when S1 says `"completed"` AND S3 says `"skipped"` |
-
-The proposal must pick (a) or (b). (a) is cleaner but a vocabulary change to S1; (b) preserves backward compatibility but keeps the dual-source duplication.
-
-### 6.4 Scheduler `capacity_changed` broadcast (e.g., on swarm window open/close)
-
-| Current state | Target |
-|---|---|
-| RUNNING | Subscribers (worker semaphores) resize. **NEVER cancel work in flight.** S1 stays RUNNING with no event fire. |
-| QUEUED | If `new_budget > 0`, `CAPACITY_AVAILABLE` fires → state → RUNNING |
-| QUEUED | If `new_budget == 0`, stay QUEUED |
-| (Today: §2k's work loss suggests capacity_changed sometimes results in cancellation rather than resize — the target is "never cancel from a capacity change") | — |
-
-### 6.5 Watcher fires a debounce trigger
-
-| Current state | Target |
-|---|---|
-| IDLE + auto_config enabled + no barrier | `START` fires; same as §5.1 |
-| IDLE + auto_config enabled + reset_barrier active | Skip with `selfheal_skipped` event surfaced to S9's debug log AND surfaced through `/projects/<id>/watch/status` as `last_decision: "barrier_active"` |
-| Any non-IDLE | Skip with `selfheal_skipped` event surfaced as `last_decision: "already_running"` |
-| Watcher disabled | (no fire) |
-
-**Target invariant — watcher visibility:** every watcher fire decision (fire / skip-because-X / debounce-coalesced) must be queryable via `/projects/<id>/watch/status` with the last 10 decisions + timestamps. (Today none are surfaced — that's §2q.)
-
-### 6.6 Daemon restart with paused/in-flight runs
-
-| Disk state | Target |
-|---|---|
-| `pipeline_run_metadata.json` present with `status: "paused"` + `.pause_marker` flag | `hydrate_paused_runs_from_disk` reconstructs S1 in PAUSED state. **Must cross-check S4 manifests** (per evidence §8 — today the cross-check is missing). If S3 says paused-at-stage-5 but S4 shows manifests 1–3 missing, the cross-check should refuse hydration and either route to RECOVERING or write a `.startup_hydration_error` flag visible in the UI. |
-| `pipeline_run_metadata.json` present with `status: "running"` (no clean shutdown) | `auto_recover_stale_pipelines` decides whether to auto-trigger a new run. **Must not silently mark a stage as restored if the actual data file is absent** — current bug source for §2o. |
-| No metadata or clean shutdown marker | No recovery action; S1 starts IDLE on first request. |
+| Paused run on disk | `hydrate_paused_runs_from_disk` rebuilds S1 from S3 + pause marker; prior stages written `"completed"` directly; S4 not consulted | **(target, M3 / OQ6)**: cross-check S4 before hydrating; refuse into a visible state on mismatch |
+| No live run | `status()` returns `null` for the group; the UI falls back to cold state | **(target, M1)**: `/pipeline/status` adds `last_runs.<group>` from S10 so terminal verdicts survive the restart |
 
 ### 6.7 Crash detected mid-run
 
-| Current state | Target |
-|---|---|
-| RUNNING | `CRASH_DETECTED` → RECOVERING; orchestrator restores from S4 checkpoint; on success `RECOVERY_SUCCEEDED` → RUNNING; on failure `RECOVERY_FAILED` → FAILED. UI shows "Recovering…" badge throughout. |
+**Unreachable today.** Nothing fires `CRASH_DETECTED`. Crash handling actually runs through the journal (`recover_crashed_runs`) and the crashed-runs banner. **(decision, M2)**: delete the RECOVERING state and its three events, or wire them to the journal path.
 
 ---
 
-## 7. UI rendering contract (target — formalized from README §4a)
+## 7. UI rendering contract
 
-Per-row state derivation, post-re-centering:
+### 7.1 Resolution order (target, M1 — `resolveStageState` in `packages/ui/src/components/trace/stageResolver.ts`)
+
+Inputs per row: the cold-state value from the row's `compute*State` / `finStageState` function; the row's group view `{phase, currentStage, stageResults, source: 'live' | 'journal'}`; the row's artifact count; whether a rebuild is in progress.
 
 ```
-row_state(stage_X, run_state_machine S1, status_payload):
-    # T1 (Thread T1 in proposal): consult S1 first
-    if stage_X in S1.stage_results:
-        match S1.stage_results[stage_X]:
-            "completed"    -> 'complete'
-            "failed"       -> 'failed'
-            "skipped"      -> 'skipped'         (after T1 vocabulary decision)
-            "user_stopped" -> 'paused'
-            "restored_from_backup" -> 'recovering'
-    # S1 has no opinion on this stage yet:
-    if S1.state in ACTIVE_STATES and S1.current_stage == stage_X:
-        return 'running'
-    if S1.state in ACTIVE_STATES and stage_X.index < S1.current_stage_index:
-        return 'complete'   # downstream of current — implicitly done
-    if S1.state in ACTIVE_STATES and stage_X.index > S1.current_stage_index:
-        return 'not_yet_reached'
-    if S1.state == IDLE:
-        # Fall back to cold-state checks against S4 manifests
-        return cold_state_from_S4(stage_X, status_payload)
-    if S1.state == QUEUED:
-        return 'queued'
-    if S1.state == PAUSED:
-        return 'paused'
-    # ... etc.
+1. verdict = normalize(stageResults[stage])          # "failed: x" → failed
+   failed               → 'error'
+   completed | restored → completedState(stage, count)     # §7.3
+   skipped              → 'complete' if cold ∈ RUNNING∪PENDING else cold
+   user_stopped         → 'idle'     if cold ∈ RUNNING∪PENDING else cold
+2. if source == 'live':
+   phase == 'completed'                     → completedState(stage, count)
+   phase ∈ POSITIONAL and same group as currentStage:
+     stage == currentStage:
+       phase == 'running' → cold if cold ∈ RUNNING else 'running'
+       phase == 'queued'  → 'queued'
+       otherwise          → cold                 # pausing/paused/cancelling keep existing rendering
+     stage downstream    → 'not_built' if cold ∈ COMPLETE∪RUNNING else cold   # I3 + I1
+     stage upstream      → 'complete'  if cold ∈ RUNNING else cold            # §2r
+3. return cold
+finally: if rebuilding and result ∈ {running, queued} → 'rebuilding'
 ```
 
-### 7.1 Per-row state table (formalized)
+`RUNNING = {running, rerunning, rebuilding}`, `PENDING = {queued, waiting}`, `COMPLETE = {complete, stale, warning}`, `POSITIONAL = {queued, running, pausing, paused, cancelling}`. Step 2 never uses journal data. Freeze-green never repaints a row that has a step-1 verdict.
 
-| State | Trigger | Row should show | Row must NOT show |
-|---|---|---|---|
-| `not_built` | S1 IDLE AND no manifest | Label + "Not built" | Spinner, 0% bar, "Pending" |
-| `not_yet_reached` | S1 RUNNING, this stage's index > current_stage_index | Dim label, no spinner | Spinner, % bar (this stage hasn't started) |
-| `running` | S1 RUNNING AND current_stage == this | Spinner + label + live % from S2 slot progress | Stale stat from prior run |
-| `complete` | S1 `stage_results[X] == "completed"` OR (idle AND manifest exists AND fresh) | Green check + label + last-run stat + age chip | Spinner |
-| `complete_stale` | S5 `provenance.state == "drift"` | Green check + amber stale chip | Just a check (no chip) |
-| `skipped` | S1 `stage_results[X] == "skipped"` (post-T1) OR (S1 says "completed" + S3 says skipped) | Grey check + skip-reason tooltip | "Running 0%" forever |
-| `failed` | S1 `stage_results[X] == "failed"` | Red icon + error tooltip | Silent success |
-| `paused` | S1 PAUSED OR `stage_results[X] == "user_stopped"` | Pause icon + "Paused at stage N" | Spinner |
-| `queued` | S1 QUEUED OR S7 says this project's stage is in queue | Hourglass + "Queued behind <X>" | Empty (the §2p, §2f symptom) |
-| `recovering` | S1 RECOVERING OR `stage_results[X] == "restored_from_backup"` | Spinner + "Self-healing…" | Plain "Running" |
-| `disabled` | Stage configured off (auto_config or manual disable) | Greyed label + "Disabled" | Spinner, % bar |
+### 7.2 Row states (the real `StageState` vocabulary)
 
-### 7.2 Group rollup (lowest-priority terminal state across stages — unchanged from README §4b, restated)
-
-| Group state | When |
+| State | Shown when |
 |---|---|
-| `complete` | Every stage `complete` or `skipped` |
-| `complete_stale` | Every stage `complete`/`skipped`, ≥1 stage's inputs newer |
-| `running` | ≥1 stage `running` or `queued` |
-| `failed` | ≥1 stage `failed` |
-| `paused` | ≥1 stage `paused` |
-| `recovering` | ≥1 stage `recovering` |
-| `not_built` | ≥1 stage `not_built` AND none `running`/`failed`/`recovering` |
+| `running` / `rerunning` / `rebuilding` | the group's current stage while the group runs (rebuild variant during a barrier-backed rebuild) |
+| `queued` | the group's current stage while the group is QUEUED |
+| `complete` | S1 verdict completed/skipped/restored with acceptable output, or cold state finds data |
+| `warning` | completed with zero output on a stage whose zero is a defect (§7.3), or cold-state low confidence |
+| `stale` | cold-state partial data |
+| `error` | S1 verdict failed |
+| `not_built` | downstream of the current stage in a live run, or cold state finds no data |
+| `disabled` / `waiting` / `idle` | cold-state upstream-not-ready; `idle` also marks a stage interrupted by cancel |
 
-### 7.3 UI invariants the rendering contract enforces
+The StageRow renders `data-stage-state="paused"` for the whole row when its group is paused (`GraphEnrichmentPipeline.tsx:824`).
 
-The following must hold for any single SSE snapshot or polled status response:
+### 7.3 Zero-output policy
 
-1. **Exactly one row per group renders `running`.** Per §6.1: only `current_stage` is running. Closes §2r entirely.
-2. **No row renders `running` with stale metadata** ("yesterday" / "1384 chunks embedded" while spinning).
-3. **No row renders `complete` while S1 says the stage hasn't been reached yet** (`stage_X.index > current_stage_index`). Closes §2r (downstream fake-complete) and the upstream-spinner half of it.
-4. **A `queued` group must appear somewhere visible to the user.** Either in the queue widget OR with a per-row hourglass on its first stage. Closes §2f and §2p UI sides.
-5. **Force Reset's confirmation toast must indicate the barrier was written.** Closes the silent-barrier half of §2l Thread B.
-6. **Any terminal state (`failed`/`cancelled`/`completed`) must persist across page refresh.** Closes the "refresh fixes nothing" anti-pattern.
-7. **A status field's source store must be discoverable** — either by naming convention (`stages.<stage>.from_S1` vs `from_S4`) OR by documenting per-field provenance in the API contract.
+`completed` means the worker finished, not that it produced anything. The resolver checks the stage's artifact count:
 
----
+| Stages | Zero output means | Row |
+|---|---|---|
+| structural, catalogue, knowledge, enrichment, clustering, deep_knowledge | a silent failure | `warning` |
+| inferred_edges, concepts, audit, antibodies, group_reasoning, deepening | a valid empty result | `complete` |
+| validation, atlas, rules | no count available | `complete` |
 
-## 8. Playwright invariant catalog (for Fable to drive eventually)
+Unknown count → `complete` (the pre-v2 behavior). Membership of group_reasoning, deepening and concepts is a recorded decision (ROADMAP DEC-2).
 
-Each invariant is a single assertion the test suite can express against a known-state daemon. Citations point to the §5/§6/§7 cell that justifies the invariant.
+### 7.4 Group rollup (what is — `pipelineRollup.ts`)
 
-| # | Invariant | From | Closes finding(s) |
-|---|---|---|---|
-| **I1** | For any group at any moment, exactly one row in that group has `data-state="running"`. | §7.3 #1 | §2r |
-| **I2** | No row with `data-state="running"` also displays a `last_run` chip from a prior run timestamp (the chip is hidden during run). | §7.3 #2 | §2r |
-| **I3** | No row at index > `current_stage_index` has `data-state="complete"`. | §7.3 #3 | §2r |
-| **I4** | When `/system/pipeline-queue` shows a project queued AND `/projects/<id>/pipeline/status.<group>.phase == "queued"`, the sidebar queue widget contains the project. | §7.3 #4 | §2f, §2p |
-| **I5** | After Force Reset, `.reset_barrier` is on disk AND the toast text contains "Reset queued" within 500 ms. | §7.3 #5 | §2l Thread B |
-| **I6** | After a failed terminal group, `.reset_barrier` is NOT on disk (per Thread B fix). | §6.2 | §2l Thread B |
-| **I7** | After a fast_sync run that processed N files, the Knowledge Embedding row's stat reads exactly N chunks within 2 s of `STAGE_COMPLETED`. | §7 reading contract | §2j |
-| **I8** | The Update button click on a group with no untraced files results in a "Already current" toast within 500 ms (not silent). | §5.5 | §2p |
-| **I9** | After 60 s of `auto_config.fastSync == true` AND ≥1 untraced file with mtime > debounce-window, either `/projects/<id>/pipeline/status.fast_sync.is_active == true` OR `/projects/<id>/watch/status.last_decision` was emitted explaining why. | §6.5 | §2q |
-| **I10** | `compute*State` invocation against any `(S1, status_payload)` pair always produces the row state defined in §7.1. | §7.1 | §2a, §2l Thread A, §2n |
-| **I11** | After a stage worker raises, the row's `data-state == "failed"` AND the error text contains the worker's exception class within 500 ms (no silent failure). | §6.2 | §2k partially (work loss surface) |
-| **I12** | After a `capacity_changed` event with `new_budget < current_in_flight`, in-flight count drops to `new_budget` via natural completion only — `run.state` stays in its current state, no `STAGE_FAILED` fires. | §6.4 | §2k |
+In order: every row `complete` → **complete**; every row `disabled` → **disabled**; every row `waiting`/`queued` → **idle**; any RUNNING row and no `error` → **running** ("running stage N of 5"); any `error` → **error**; otherwise → **mixed** ("expand to inspect").
 
-These twelve cover most of the UI-visible Phase 145 findings. Adding more would target backend-only invariants (resume detector correctness, watcher decisions, swarm window semantics) that don't need Playwright but could be pytest-asserted from the daemon directly.
+Consequence for M1: a zero-output `warning` row or a cancel-interrupted `idle` row makes its group **mixed**. That is intended — the header stops claiming complete — but it is a visible change.
+
+### 7.5 Invariants the contract enforces
+
+1. At most one row per group renders a RUNNING state. (I1)
+2. A running row shows no prior-run chip. (I2)
+3. No row downstream of a live run's current stage renders a COMPLETE state. (I3)
+4. A live run's current stage carries the current-stage decoration. (I13)
+5. No row says "Not run" against a `completed` verdict. (I14)
+6. No percent chip exceeds 100%. (I15)
+7. A row with a terminal S1 verdict renders the matching canon state: completed/skipped/restored → complete; failed → failed. (I16, proposed in M1)
+8. A queued group is visible somewhere. (§2f/§2p; delivered with Phase 150's queue rebuild, M5)
 
 ---
 
-## 9. Open questions for the scrutiny pass (NEEDS user/Fable input)
+## 8. Invariant catalog
 
-These must be answered before this reference doc is marked "ratified" and before the proposal is marked "ready":
+Canon mapping: `tools/phase145_uat/constants.py` `DOM_STATE_TO_CANON`.
 
-### OQ1 — S1 vocabulary: should `"skipped"` be a first-class `stage_results` value?
+| # | Invariant | Status |
+|---|---|---|
+| I1 | ≤ 1 running row per active group | **shipped** |
+| I2 | running row has no stale chip | **shipped** |
+| I3 | nothing downstream of current renders complete | **shipped** |
+| I13 | current stage has its decoration | **shipped** |
+| I14 | no "Not run" text against `completed` | **shipped** |
+| I15 | no percent chip > 100% | **shipped** |
+| I16 | row canon state agrees with S1 terminal verdicts | **proposed, M1** |
+| I4 | queued project visible in the queue widget | proposed, M5 (Phase 150 queue) |
+| I5 / I6 | barrier written on reset; absent after a failed terminal run | proposed, M3 (Thread B) |
+| I7 | knowledge row stat matches files processed | proposed, M3 (§2j) |
+| I8 | Update on a current project gives feedback | proposed, M1.5 |
+| I9 | watcher fires or explains within 60 s | proposed, M3 (T2.d) — diagnostic, not CI-grade (timing) |
+| I11 | worker failure renders error with reason | partly covered by I16 |
+| I12 | capacity change never fails a stage | proposed, M3 (Thread A) — pytest, not Playwright |
 
-Two options. **Option A** grows S1 to own the skip distinction — cleanest single-source-of-truth model, but a vocabulary breaking change (anything that reads `stage_results` must handle the new value). **Option B** leaves S1 conflating skip and completion and the UI reads S3 for skip context — preserves compatibility, perpetuates duplication. **Recommended:** Option A, but verify nothing critical reads `stage_results == "completed"` as a strict equality without also accepting `"skipped"`.
+The shipped invariants run inside the UAT harness against a live daemon (`tools/playwright_smoke.py`, `uat-orchestrator` skill). None run in CI today.
 
-### OQ2 — Resume detector: should it read S1?
+---
 
-Today the resume detector ignores S1 entirely. Should it cross-check S1 against S4 (its current source) and refuse to mark a stage COMPLETE if S1 disagrees? This is a layering question — making S1 a *reader-side authority* for resume could prevent §2o, but it also turns S1 into a dependency for a code path that currently has no S1 dependency. **Recommended for scrutiny:** investigate whether the resume detector should *consult* S1 as a sanity check OR whether S1 should *be derived from* resume detector output (the opposite direction).
+## 9. Open-question ledger
 
-### OQ3 — Watcher (S9) visibility: surfaced via API or also reflected in S1?
-
-Today S9 is invisible to the UI. Two surfacing options. **Option A** expose S9 through `/projects/<id>/watch/status` only — UI consumes the new endpoint, S1 unchanged. **Option B** make watcher fires/skips emit S1 events (e.g., a new `Event.WATCHER_SKIPPED`) so they appear in S1's transition history. **Recommended:** Option A. Watcher is an *initiator*, not part of the run lifecycle; folding it into S1 inflates the state machine.
-
-### OQ4 — Scheduler (S7) ↔ S1: how tight?
-
-`capacity_changed` events today don't fire S1 events. Should they (e.g., `CAPACITY_AVAILABLE` already exists; add `CAPACITY_RESCINDED`)? Or should they remain entirely separate, with S1 just exposing the scheduler's view as a read-only field in `to_dict()`? **Recommended for scrutiny:** keep S1 and S7 separate; have S7's `capacity_changed` resize semaphores directly and never cancel runs; surface S7's per-project status through the existing `scheduler` block in the API response.
-
-### OQ5 — Status endpoint: per-field source labeling?
-
-Today `/projects/<id>/pipeline/status` silently merges S1 + S4 + S5 + S7 + S6 into the same response. Should each field be tagged with its source store (e.g., `{"phase": "running", "_source": "S1"}`)? Useful for debugging + lets the UI pick deliberately. **Recommended:** add a `_provenance` sub-object to the response listing source per field; UI can ignore initially, debugging tools immediately benefit.
-
-### OQ6 — Daemon startup cross-check: should S3↔S4 mismatch refuse hydration?
-
-Today S1 hydrates from S3 even if S4 contradicts. Should hydration refuse to proceed if cross-check fails, leaving the project in a visible "recovery_needed" state until the user clicks Force Reset? This is the architectural question behind §2o. **Recommended for scrutiny:** YES with a soft fallback (refuse → set state to RECOVERING → auto-trigger a clean rebuild OR surface to user).
-
-### OQ7 — When this reference doc is wrong, who updates it?
-
-The doc encodes the target behavior. If a future Phase introduces a new state or a new event, this doc must update. Should the project's `CLAUDE.md` reference it as a "must-update when changing the pipeline" file?
-
-### OQ8 — Playwright invariants: which run in CI vs which are exploratory?
-
-The 12 invariants in §8 are aspirational. Some are stable contracts (I1, I2, I3 — purely UI rules) and could run as CI gates. Others (I9 — depends on FSEvents timing) may be flaky. The scrutiny pass should triage: which 6–8 are CI-grade vs which are diagnostic.
+| OQ | Question | Status |
+|---|---|---|
+| OQ1 | Should `"skipped"` be an S1 value? | **Closed by code**: yes, since 2026-04-04 (E2). M2 routes it through an event. |
+| OQ2 | Should the resume detector read S1? | **M3, with Thread C.** Recommendation stands: consult S4 output presence first (Thread C); S1 cross-check is secondary. |
+| OQ3 | Watcher visibility via API or S1 events? | **Decided: API** (`/watch/status` decision history). M3, T2.d. |
+| OQ4 | Scheduler ↔ S1 coupling? | **Decided: keep separate**; capacity changes resize, never cancel. M3, Thread A. |
+| OQ5 | Per-field source labels on `/pipeline/status`? | **Partly answered in M1**: the new `last_runs` block carries `source: "journal"`; live group blocks are S1 by construction. A full `_provenance` map is deferred to M6. |
+| OQ6 | Refuse hydration when S3 and S4 disagree? | **M3.** Recommendation: yes, into a visible needs-recovery state. |
+| OQ7 | Who keeps this document current? | **Proposed mechanism (scrutiny D10):** list it in `CLAUDE.md` as a must-update file for pipeline state changes, and point the `state_machine.py` docstring at it (M1 Task 8). Decision ROADMAP DEC-4. |
+| OQ8 | Which invariants are CI-grade? | I1, I2, I3, I13, I14, I15, I16 are deterministic given a DOM + payload and could run against fixtures in CI; I9 is timing-dependent. Wiring a CI fixture lane is M6. |
 
 ---
 
 ## 10. Cross-references
 
-- [`SYNTHESIS_2026-06-18_did-the-state-machine-drift.md`](SYNTHESIS_2026-06-18_did-the-state-machine-drift.md) — the hypothesis.
-- [`EVIDENCE_s1-vs-everyone-sync-table.md`](EVIDENCE_s1-vs-everyone-sync-table.md) — what is.
-- [`EVIDENCE_findings-replayed-against-pure-s1.md`](EVIDENCE_findings-replayed-against-pure-s1.md) — what would change if T1 lands.
-- [`PROPOSAL_state-machine-re-centering-v1.md`](PROPOSAL_state-machine-re-centering-v1.md) — the implementation plan that *executes* the target rows of this reference.
-- All open Phase 145 findings: README §2a–§2r.
-- Prior precedent of "extract canonical registry": prep concept "Canonical registry extracted to break triple-source duplication after audit finding" (`packages/ui/src/config/mcpSetup.ts`).
-- Phase 25B state machine introduction: `src/prep/services/pipeline/state_machine.py` (docstring).
-- Phase 118 U2 prior re-centering: `src/prep/services/pipeline/orchestrator.py:2713–2740`.
-- Phase 91 Resource Allocation contract: `docs/Phase91_QueueRefinement/01_Resource_Allocation_Design.md`.
-- Phase 117 scoped barriers: documented in `CLAUDE.md`.
-- Phase 134 changeset-driven pipeline (precedent for ~600-line cleanup of per-stage staleness): prep concept "Changeset-driven pipeline eliminates per-stage staleness derivation."
+- Hypothesis: [`SYNTHESIS_2026-06-18_did-the-state-machine-drift.md`](SYNTHESIS_2026-06-18_did-the-state-machine-drift.md).
+- Current evidence: [`EVIDENCE_2026-10-06_code-reverification.md`](EVIDENCE_2026-10-06_code-reverification.md).
+- Plan: [`PROPOSAL_state-machine-re-centering-v2.md`](PROPOSAL_state-machine-re-centering-v2.md). Superseded: [`PROPOSAL_state-machine-re-centering-v1.md`](PROPOSAL_state-machine-re-centering-v1.md), its scrutiny [`SCRUTINY_v1_state-machine-re-centering.md`](SCRUTINY_v1_state-machine-re-centering.md).
+- Roadmap: [`ROADMAP_state-ownership_2026-10-06.md`](ROADMAP_state-ownership_2026-10-06.md).
+- Global layer: `docs/Phase148_Global-LLM-Pause/PROPOSAL_global-orchestrator-state-machine.md` (store S0, target).
+- Automation authority: `docs/superpowers/specs/2026-09-15-auto-run-single-authority-design.md`.
+- Precedents (similar pattern, different scope): Phase 134 changeset-driven pipeline (runtime state, same module surface — the closer precedent); the `mcpSetup.ts` registry extraction (static configuration).
