@@ -24,7 +24,7 @@ The pipeline's UI drift comes from one cause: the per-group state machine (store
 | Serve / Build split | **Shipped in a different shape** — auto-run single authority, 2026-09-16 | E19 |
 | Archeology three-wave view | **Shipped** `2a12a97c` | E21 |
 | vitest + RTL in `packages/ui` | **Shipped** (PR-H/1) | — |
-| Dashboard `tsc` / `npm run build` | **Broken since `4ac5bc2f`** (2026-06-22, the June I3 fix): six TS2322 `current_stage` errors. Fix is in M1 (v2 Task 5 Step 5b) | dry-run record in the v2 plan |
+| Dashboard `tsc` / `npm run build` | **Fixed** `014bd021` (2026-10-09), ahead of M1: six TS2322 `current_stage` errors, broken since `4ac5bc2f` (2026-06-22, the June I3 fix). v2 Task 5 Step 5b is now a skip | `014bd021`; dry-run record in the v2 plan |
 | Corpus truth (this pass) | **Done** today | §4 M0 |
 | S1 re-centering of the dashboard | **Planned** — v2, executable, awaiting scrutiny | `PROPOSAL_state-machine-re-centering-v2.md` |
 | Thread A (concurrency, §2k) | Draft v1, needs diagnostics | `PROPOSAL_thread-A-v1-…` |

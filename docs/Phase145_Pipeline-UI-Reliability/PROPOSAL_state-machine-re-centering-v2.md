@@ -1329,23 +1329,11 @@ In the SSE effect, directly after its `SYNC_RUNNING` dispatch (the one with `fin
     dispatch({ type: 'PIPELINE_GROUPS', payload: _groupRuns(pipelineEvent) })
 ```
 
-- [ ] **Step 5b: Fix the pre-existing `current_stage` type errors at the same three sites**
+- [x] **Step 5b: Pre-existing `current_stage` type errors — already landed in `014bd021`, skip**
 
-The dashboard's `tsc` has failed since `4ac5bc2f` (2026-06-22, the Phase 145 I3 fix): `PipelineGroupRun.current_stage` is `string | null`, but the reducer's `fastCurrentStage` / `deepCurrentStage` are `string | undefined`. Six TS2322 errors, and `npm run build` (`tsc && vite build`) stops at the typecheck. These are the same dispatch sites this task edits, so fix them here. In `useEnrichment.ts`:
+Fixed ahead of M1 in `014bd021` (2026-10-09); do not re-apply. The dashboard's `tsc` had failed since `4ac5bc2f` (2026-06-22, the Phase 145 I3 fix): `PipelineGroupRun.current_stage` is `string | null`, but the reducer's `fastCurrentStage` / `deepCurrentStage` are `string | undefined` — six TS2322 errors, and `npm run build` (`tsc && vite build`) stopped at the typecheck. `014bd021` added `?? undefined` at all six sites in `useEnrichment.ts` (two each in `_hydratePipelineStatus`, `refreshStageDataFromPipeline` and the SSE effect). Step 5's anchors are the `SYNC_RUNNING` dispatches, not these lines, so Step 5 applies unchanged on top of it.
 
-```ts
-// _hydratePipelineStatus
-    fastCurrentStage: fastActive ? (ps.fast_sync?.current_stage ?? undefined) : undefined,
-    deepCurrentStage: deepActive ? (ps.deep_enrichment?.current_stage ?? undefined) : undefined,
-// refreshStageDataFromPipeline
-      const fastStage = ps.fast_sync?.current_stage ?? undefined
-      const deepStage = ps.deep_enrichment?.current_stage ?? undefined
-// SSE effect
-      fastCurrentStage: fastActive ? (fast?.current_stage ?? undefined) : undefined,
-      deepCurrentStage: deepActive ? (deep?.current_stage ?? undefined) : undefined,
-```
-
-Each line replaces the same line without `?? undefined`. Verified on a scratch copy: with these six edits plus this task, `npx tsc --noEmit` in `src/prep/dashboard` exits 0.
+Check before starting this task: `git merge-base --is-ancestor 014bd021 HEAD` exits 0, and `cd src/prep/dashboard && npx tsc --noEmit` exits 0 on the base.
 
 - [ ] **Step 6: Pass through `App.tsx` and `useDashboardPanels.tsx`**
 
@@ -1379,16 +1367,13 @@ In the `<GraphEnrichmentPipeline` JSX after `finalizePhase={p.finalizePhase}` (`
 - [ ] **Step 7: Test and typecheck the dashboard**
 
 Run: `cd src/prep/dashboard && npx vitest run && npx tsc --noEmit`
-Expected: all PASS; `tsc` exits 0 (after Step 5b and Task 6 Step 2). Before Step 5b it fails with six pre-existing TS2322 errors.
+Expected: all PASS; `tsc` exits 0 (after Task 6 Step 2).
 
 - [ ] **Step 8: Commit**
 
 ```bash
 git add src/prep/dashboard/src/state/enrichmentReducer.ts src/prep/dashboard/src/state/__tests__/enrichmentReducer.pipelineGroups.test.ts src/prep/dashboard/src/hooks/useEnrichment.ts src/prep/dashboard/src/App.tsx src/prep/dashboard/src/hooks/useDashboardPanels.tsx
-git commit -m "feat(dashboard): carry raw group runs, journal last runs and zero-output list to the pipeline panel
-
-Also fixes the six TS2322 current_stage errors introduced by 4ac5bc2f,
-which had been stopping the dashboard tsc (and npm run build)."
+git commit -m "feat(dashboard): carry raw group runs, journal last runs and zero-output list to the pipeline panel"
 ```
 
 ---
@@ -2047,7 +2032,7 @@ Tasks 1–8 were applied to scratch exports — every code block **verbatim, ext
 
 Defects the dry-run found **in this plan**, all fixed above before commit: a third harness registry pin (`len(ALL_INVARIANTS) == 6`) the plan had missed; a second source pin in `statsSafeState.test.ts` (§9.3 #34 PR-G `promoteForRebuild` wrap) the plan had missed; a ruff `C420` in Task 2's helper; a self-matching comment that broke Task 6's verification grep; a helper placement that would have detached a JSDoc; wrong "lint/type clean" expectations on files that are not clean on `main`.
 
-Pre-existing defects it surfaced, **not caused by M1**: the dashboard `tsc` (and so `npm run build`) has failed since `4ac5bc2f` — fixed in Task 5 Step 5b because it sits on the same lines; four `test_pipeline_journal.py` tests fail on `main` (roadmap parking lot).
+Pre-existing defects it surfaced, **not caused by M1**: the dashboard `tsc` (and so `npm run build`) had failed since `4ac5bc2f` — since fixed ahead of M1 in `014bd021` (Task 5 Step 5b now only records it); four `test_pipeline_journal.py` tests fail on `main` (roadmap parking lot).
 
 Not exercised by the dry-run: Task 9 (docstring only), Task 10 (needs the live daemon and dashboard), Storybook rendering, and anything requiring a real pipeline run.
 
