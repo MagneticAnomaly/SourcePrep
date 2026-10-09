@@ -107,8 +107,8 @@ function _hydratePipelineStatus(
     // Phase 145 I3: pass through current_stage when the group is active.
     // GraphEnrichmentPipeline uses these as anchors for the rebuild
     // freeze-green decision (see freezeGreen.ts).
-    fastCurrentStage: fastActive ? ps.fast_sync?.current_stage : undefined,
-    deepCurrentStage: deepActive ? ps.deep_enrichment?.current_stage : undefined,
+    fastCurrentStage: fastActive ? (ps.fast_sync?.current_stage ?? undefined) : undefined,
+    deepCurrentStage: deepActive ? (ps.deep_enrichment?.current_stage ?? undefined) : undefined,
     // §9.3 #28/#29: full group phase strings (unconditional — needed
     // specifically when phase === 'completed' to coerce stale per-stage
     // state to 'complete' in i3SafeStageState).
@@ -263,8 +263,8 @@ export function useEnrichment(selectedProjectId: string | null, deps: UseEnrichm
       const fastActivePoll = ACTIVE.has(ps.fast_sync?.phase ?? '')
       const deepActivePoll = ACTIVE.has(ps.deep_enrichment?.phase ?? '')
       const finActivePoll = ACTIVE.has(ps.finalize?.phase ?? '')
-      const fastStage = ps.fast_sync?.current_stage
-      const deepStage = ps.deep_enrichment?.current_stage
+      const fastStage = ps.fast_sync?.current_stage ?? undefined
+      const deepStage = ps.deep_enrichment?.current_stage ?? undefined
       const pollStages = (ps.stages ?? {}) as Record<string, unknown>
       // Per-stage authoritative signal — rescues stages when SSE is delayed
       // or the group-level current_stage is null between stage transitions.
@@ -654,8 +654,8 @@ export function useEnrichment(selectedProjectId: string | null, deps: UseEnrichm
       fastKnowledgeBuilding: fastActive && (_isStageActive(sseStages.knowledge) || fast?.current_stage === 'knowledge'),
       deepKnowledgeBuilding: deepActive && (_isStageActive(sseStages.deep_knowledge) || deep?.current_stage === 'deep_knowledge'),
       // Phase 145 I3 anchors.
-      fastCurrentStage: fastActive ? fast?.current_stage : undefined,
-      deepCurrentStage: deepActive ? deep?.current_stage : undefined,
+      fastCurrentStage: fastActive ? (fast?.current_stage ?? undefined) : undefined,
+      deepCurrentStage: deepActive ? (deep?.current_stage ?? undefined) : undefined,
       // §9.3 #28/#29: unconditional phase strings (SSE source).
       fastSyncPhase: fast?.phase ?? undefined,
       deepEnrichmentPhase: deep?.phase ?? undefined,
