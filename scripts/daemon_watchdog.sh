@@ -19,6 +19,10 @@ HISTORY_LOG="$LOG_DIR/history.log"
 # the daemon spawns subprocesses after tokenizer init. (Standalone
 # launches must set this too — dev.sh does the same.)
 export TOKENIZERS_PARALLELISM=false
+# Do not send ~/.cache/huggingface/token on the metadata HEADs the embedder
+# makes at load. Not HF_HUB_OFFLINE, which also breaks the dashboard's
+# model-download button. Found 2026-09-22 (Halbert security findings §11).
+export HF_HUB_DISABLE_IMPLICIT_TOKEN=1
 
 mkdir -p "$LOG_DIR"
 rm -f "$STOP_FILE"

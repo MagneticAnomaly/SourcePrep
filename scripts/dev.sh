@@ -14,6 +14,10 @@ PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
 # daemon silently hanging mid-stage with no traceback. Setting this
 # in the env before Python starts disables the threading at init.
 export TOKENIZERS_PARALLELISM=false
+# Do not send ~/.cache/huggingface/token on the metadata HEADs the embedder
+# makes at load. Not HF_HUB_OFFLINE, which also breaks the dashboard's
+# model-download button. Found 2026-09-22 (Halbert security findings §11).
+export HF_HUB_DISABLE_IMPLICIT_TOKEN=1
 
 # F-81: Ensure the daemon watchdog and all dev-server children die when
 # dev.sh exits (Ctrl-C, SIGTERM, normal exit). Without this the watchdog
