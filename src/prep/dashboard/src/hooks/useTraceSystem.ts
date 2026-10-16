@@ -1,5 +1,6 @@
 import { useState, useCallback, useEffect, useRef } from 'react'
 import {
+  ApiClientError,
   useApiClient,
   type ProjectConfig,
   type PipelineStatus,
@@ -323,57 +324,64 @@ export function useTraceSystem(selectedProjectId: string | null, deps: UseTraceS
 
   // ── Pipeline handlers ──────────────────────────────────────
 
+  // Auto-enable trace in project config when launching the pipeline.
+  // F-39 fixed the daemon-side false-negative on `exists`, so this is no
+  // longer needed for status correctness — but we still flip the flag so
+  // the watcher and the auto-trigger paths (which DO gate on enabled by
+  // design) pick up future file changes.
+  const ensureTraceEnabled = useCallback(() => {
+    if (!selectedProjectId || deps.projectConfig?.trace?.enabled) return
+    const newConfig = { ...deps.projectConfig, trace: { ...deps.projectConfig?.trace, enabled: true } }
+    deps.setProjectConfig(newConfig)
+    deps.setConfigDirty(true)
+    // Diff-only update — see handleEnableTrace.
+    api.updateProject(selectedProjectId, { config: { trace: { ...deps.projectConfig?.trace, enabled: true } } }).catch(() => { })
+  }, [api, selectedProjectId, deps.projectConfig, deps.setProjectConfig, deps.setConfigDirty])
+
   const handleRunFastSync = useCallback(async () => {
     if (!selectedProjectId) return
     try {
-      // Auto-enable trace in project config when launching the pipeline.
-      // F-39 fixed the daemon-side false-negative on `exists`, so this is no
-      // longer needed for status correctness — but we still flip the flag so
-      // the watcher and the auto-trigger paths (which DO gate on enabled by
-      // design) pick up future file changes.
-      if (!deps.projectConfig?.trace?.enabled) {
-        const newConfig = { ...deps.projectConfig, trace: { ...deps.projectConfig?.trace, enabled: true } }
-        deps.setProjectConfig(newConfig)
-        deps.setConfigDirty(true)
-        // Diff-only update — see handleEnableTrace.
-        api.updateProject(selectedProjectId, { config: { trace: { ...deps.projectConfig?.trace, enabled: true } } }).catch(() => { })
-      }
+      ensureTraceEnabled()
       setTraceStatus(prev => ({ ...prev, enabled: true, building: true }))
       await api.runPipelineFast(selectedProjectId)
     } catch (e) {
       setTraceStatus(prev => ({ ...prev, building: false }))
       onErrorRef.current(e instanceof Error ? e.message : 'Fast Sync encountered an issue. Check AI Gateway for model availability.', 'warning')
     }
-  }, [api, selectedProjectId, deps.projectConfig, deps.setProjectConfig, deps.setConfigDirty])
+  }, [api, selectedProjectId, ensureTraceEnabled])
 
-  // Run stages 1–15 (fast sync → deep enrichment → finalize). The manual
-  // path when auto-run is off; the daemon chains the groups itself.
+  // Run stages 1–15 (fast sync → deep enrichment → finalize). The daemon
+  // starts at the first stage with work and continues to stage 15, so a
+  // run that stopped after stage 10 picks up at finalize.
   const handleRunAll = useCallback(async () => {
     if (!selectedProjectId) return
     try {
-      setTraceStatus(prev => ({ ...prev, building: true }))
+      ensureTraceEnabled()
+      setTraceStatus(prev => ({ ...prev, enabled: true, building: true }))
       await api.runPipelineAll(selectedProjectId)
     } catch (e) {
       setTraceStatus(prev => ({ ...prev, building: false }))
+      if (e instanceof ApiClientError && e.code === 'PIPELINE_UP_TO_DATE') {
+        onErrorRef.current(e.message, 'info')
+        return
+      }
       onErrorRef.current(e instanceof Error ? e.message : 'Run encountered an issue. Check AI Gateway for model availability.', 'warning')
     }
-  }, [api, selectedProjectId])
+  }, [api, selectedProjectId, ensureTraceEnabled])
 
-  // handleTraceAll / handleRetraceStale — MUST be declared after
-  // handleRunFastSync since they delegate to the pipeline orchestrator.
+  // handleTraceAll / handleRetraceStale — the "Update" pill. MUST be
+  // declared after handleRunAll since they delegate to it: queued files go
+  // through all 15 stages, the same path as Run (2026-10-16 — the pill
+  // used to start Fast Sync alone).
   const handleTraceAll = useCallback(() => {
-    // Use the pipeline orchestrator (Fast Sync) instead of the legacy
-    // buildTrace endpoint.  The legacy endpoint only runs Stage 1
-    // (Rust parser) and never chains to stages 2-5 (edge discovery,
-    // catalogue, validation, knowledge embedding).
-    handleRunFastSync()
-  }, [handleRunFastSync])
+    handleRunAll()
+  }, [handleRunAll])
 
   const handleRetraceStale = useCallback(() => {
-    // Same as handleTraceAll — pipeline orchestrator detects stale files
-    // via check_coverage_gap() and runs them through all stages incrementally.
-    handleRunFastSync()
-  }, [handleRunFastSync])
+    // Same as handleTraceAll — the daemon detects stale files via
+    // check_coverage_gap() and runs them through all stages incrementally.
+    handleRunAll()
+  }, [handleRunAll])
 
   // ── Phase 25: Crash Recovery handlers ───────────────────────
 
