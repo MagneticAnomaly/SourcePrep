@@ -1209,12 +1209,9 @@ def configure(
                 # incremental but combined with the resume-path barrier
                 # bug below painted as "Rebuilding All" in the UI and
                 # surprised users. Always use run_fast_sync (incremental);
-                # deep enrichment auto-chains via _is_deep_enrichment_auto
-                # at fast-sync completion (orchestrator.py:2117), and
-                # finalize via _is_finalize_auto. The chain still happens —
-                # but each transition is driven by the per-project
-                # auto_config the completion handler reads, not by the
-                # startup path forging _chain_deep / _chain_finalize flags.
+                # its completion handler continues through deep enrichment
+                # and finalize (_continue_pipeline), so the startup path
+                # does not have to chain anything itself.
                 if needs_fast_sync and fast_auto:
                     started = _po.run_fast_sync(proj.id)
                     logger.info(

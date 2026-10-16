@@ -7,6 +7,7 @@ import json
 import logging
 import threading
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, Iterable, Optional
 
@@ -179,6 +180,41 @@ def _copy_safe_worker_result_keys(
             snapshot_data[key] = worker_result[key]
 
 
+# The groups in pipeline order. A run that is started continues through every
+# later group (2026-10-16, FINDING_pipeline-stops-at-group-boundaries); the
+# groups remain only as rebuild scopes and display headers.
+PIPELINE_GROUP_ORDER: tuple[str, ...] = ("fast_sync", "deep_enrichment", "finalize")
+
+GROUP_LABELS: dict[str, str] = {
+    "fast_sync": "Fast Sync",
+    "deep_enrichment": "Deep Enrichment",
+    "finalize": "Finalize",
+}
+
+
+@dataclass(frozen=True)
+class PipelineStart:
+    """What happened when the pipeline was asked to continue.
+
+    ``outcome`` is one of:
+
+    - ``started``: ``group`` started; the rest chains from its completion.
+    - ``up_to_date``: every group asked had nothing to do.
+    - ``running`` / ``paused``: ``group`` is active or paused and owns the
+      project's files, so nothing was started.
+    - ``refused``: the locality gate (``detail`` says why) or an archived
+      project stopped it.
+    """
+
+    outcome: str
+    group: str | None = None
+    detail: str = ""
+
+    @property
+    def started(self) -> bool:
+        return self.outcome == "started"
+
+
 class PipelineOrchestrator:
     """Sequences the 15-stage pipeline in three groups.
 
@@ -196,6 +232,7 @@ class PipelineOrchestrator:
         pipeline.run_deep_enrichment("proj-1")
         pipeline.run_finalize("proj-1")
         pipeline.run_all("proj-1")  # fast sync → deep enrichment → finalize
+        pipeline.start_pipeline("proj-1")  # same, returns a PipelineStart
 
         status = pipeline.status("proj-1")
     """
@@ -223,10 +260,11 @@ class PipelineOrchestrator:
         self._incremental_runs: set[str] = set()
         # Phase 53+: changed file paths for incremental structural rebuilds
         self._changed_paths: dict[str, set[str]] = {}
-        # Explicit chain flag: run_all() sets this so deep_enrichment chains after fast_sync
-        self._chain_deep: dict[str, bool] = {}
-        # Explicit chain flag: run_all() sets this so finalize chains after deep_enrichment
-        self._chain_finalize: dict[str, bool] = {}
+        # Projects whose current fast_sync was started by an explicit Run
+        # (start_pipeline). Read once by the fast_sync completion handler so
+        # an explicit run is not throttled by the Phase 26 budget. Chaining
+        # itself never depends on it: every run continues to stage 15.
+        self._explicit_runs: set[str] = set()
         # Phase 89: Track force_from_start for chain propagation to deep enrichment
         self._force_from_start_runs: set[str] = set()
         # Phase 91: Drain timeout checker (runs every 30s while swarm window is active)
@@ -1048,12 +1086,8 @@ class PipelineOrchestrator:
             except Exception:
                 logger.debug("Pre-build orphan prune failed (non-fatal)", exc_info=True)
 
-        # 2026-10-05 (Halbert stall at stage 5): the fast→deep chain is
-        # unconditional as of this date — see the completion handler in
-        # _advance_pipeline ("deep enrichment ALWAYS chains"). Callers no
-        # longer gate the chain on _chain_deep / auto_run; that flag is kept
-        # only so run_all()'s explicit chain still bypasses the Phase 26
-        # budget throttle and for chain-reason telemetry.
+        # The completion handler continues to deep enrichment and finalize
+        # whoever started this run (_continue_pipeline in _advance_pipeline).
         return self._start_group(project_id, "fast_sync", FAST_SYNC_STAGES, resume_from=resume)
 
     def _locality_gate_blocks(self, project_id: str, group: str) -> bool:
@@ -1242,23 +1276,12 @@ class PipelineOrchestrator:
                 project_id, resume, len(DEEP_ENRICHMENT_STAGES),
                 DEEP_ENRICHMENT_STAGES[resume].value,
             )
-        # 2026-10-05 fix (Halbert stall at stage 5): a direct deep-enrichment
-        # start (POST /pipeline/deep, dashboard Deep button, watcher deep
-        # completion check) must chain finalize when it finishes — same
-        # promise run_all() makes via _chain_deep/_chain_finalize. Without
-        # this, the deep→finalize chain fires only when auto_run is on, so a
-        # manual deep run stalls at stage 10 with finalize manifests a month
-        # old. Set BEFORE _start_group so the completion handler sees it, and
-        # pop it back off if the start is refused so the flag never leaks to
-        # an unrelated completion.
-        self._chain_finalize[project_id] = True
-        started = self._start_group(
+        # The completion handler continues to finalize whoever started this
+        # run (_continue_pipeline in _advance_pipeline).
+        return self._start_group(
             project_id, "deep_enrichment", DEEP_ENRICHMENT_STAGES,
             resume_from=resume,
         )
-        if not started:
-            self._chain_finalize.pop(project_id, None)
-        return started
 
     def run_finalize(self, project_id: str, force_from_start: bool = False) -> bool:
         """Start the Finalize group (stages 11-15).
@@ -1501,37 +1524,101 @@ class PipelineOrchestrator:
         }
 
     def run_all(self, project_id: str, force_from_start: bool = False) -> bool:
-        """Start Fast Sync, then chain Deep Enrichment, then Finalize.
+        """Run stages 1-15. True if any group started; see start_pipeline."""
+        return self.start_pipeline(project_id, force_from_start=force_from_start).started
 
-        Phase 61B: If fast_sync is already up-to-date (returns False),
-        directly calls run_deep_enrichment() instead of relying on the
-        completion-handler chain — which never fires if fast_sync didn't run.
+    def start_pipeline(
+        self, project_id: str, force_from_start: bool = False,
+    ) -> PipelineStart:
+        """Run stages 1-15 from the first group that has work (the Run button).
 
-        Phase 96: Also chains finalize after deep enrichment completes.
+        Groups that are up to date are passed over, so a stop after stage 10
+        resumes at finalize instead of reporting nothing to do (Phase 145
+        M1.5). The returned PipelineStart says why nothing started, for the
+        API to report it as itself.
         """
-        # Start fast sync; deep enrichment will be chained via the listener
-        with self._lock:
-            key = (project_id, "fast_sync")
-            run = self._runs.get(key)
-            if run and run.is_active:
-                return False
-            # Mark that deep should chain after fast, and finalize after deep
-            self._chain_deep[project_id] = True
-            self._chain_finalize[project_id] = True
-        fast_started = self.run_fast_sync(project_id, force_from_start=force_from_start)
-        if fast_started:
-            return True  # Deep will chain via completion handler
-
-        # Phase 61B: Fast sync is already up-to-date — chain deep directly.
-        # Without this, the completion handler never fires and deep enrichment
-        # is orphaned with _chain_deep set but never consumed.
-        logger.info(
-            "Fast sync up-to-date for %s — directly calling run_deep_enrichment",
-            project_id,
+        self._explicit_runs.add(project_id)
+        result = self._continue_pipeline(
+            project_id, PIPELINE_GROUP_ORDER,
+            force_from_start=force_from_start, reason="explicit",
         )
-        # Clean up the chain_deep flag since we're handling it directly
-        self._chain_deep.pop(project_id, None)
-        return self.run_deep_enrichment(project_id, force_from_start=force_from_start)
+        if not (result.started and result.group == "fast_sync"):
+            # Only the fast_sync completion handler reads the flag.
+            self._explicit_runs.discard(project_id)
+        return result
+
+    def _start_blocker(self, project_id: str) -> PipelineStart | None:
+        """Why no group can start for this project right now, or None.
+
+        An active or paused group owns the project's files (F-64), so the
+        pipeline waits for it — or for Resume — instead of starting around it.
+        Checked before each group so a blocked continuation never runs a
+        starter's selfheal pre-flight against files another run owns.
+        """
+        from prep.services.auto_run import is_project_locked
+
+        with self._lock:
+            runs = [(key[1], run) for key, run in self._runs.items() if key[0] == project_id]
+        # A PAUSED run whose stages all finished is done, not paused — the
+        # same reconciliation status() applies. Outside our lock: it takes
+        # the run's own lock via transition().
+        for _group, run in runs:
+            run.reconcile_if_settled()
+        for group, run in runs:
+            if run.is_active:
+                return PipelineStart("running", group)
+        for group, run in runs:
+            if run.is_paused:
+                return PipelineStart("paused", group)
+        if is_project_locked(project_id):
+            return PipelineStart("refused", detail="This project is archived.")
+        return None
+
+    def _continue_pipeline(
+        self,
+        project_id: str,
+        groups: Iterable[str],
+        *,
+        force_from_start: bool = False,
+        reason: str = "chain",
+    ) -> PipelineStart:
+        """Start the first of ``groups`` (in order) that has work.
+
+        The one rule for crossing a group boundary (2026-10-16): a group
+        with nothing to do hands on to the next one, and only a real blocker
+        stops the pipeline before stage 15. Used by start_pipeline and by
+        both completion handlers in _advance_pipeline; before this, three
+        paths crossed boundaries with different rules and the pipeline
+        stopped after stage 5 or 10 (FINDING_pipeline-stops-at-group-
+        boundaries).
+        """
+        starters = {
+            "fast_sync": self.run_fast_sync,
+            "deep_enrichment": self.run_deep_enrichment,
+            "finalize": self.run_finalize,
+        }
+        # A refusal recorded by an earlier, unrelated attempt must not be
+        # read as this one's.
+        self._gate_refusals.pop(project_id, None)
+        last_group: str | None = None
+        for group in groups:
+            blocker = self._start_blocker(project_id)
+            if blocker is not None:
+                logger.info(
+                    "[%s] Pipeline stops before %s: %s %s (reason=%s)",
+                    project_id, group, blocker.group or "", blocker.outcome, reason,
+                )
+                return blocker
+            if starters[group](project_id, force_from_start=force_from_start):
+                logger.info("[%s] Pipeline continues with %s (reason=%s)", project_id, group, reason)
+                return PipelineStart("started", group)
+            refusal = self._gate_refusals.pop(project_id, None)
+            if refusal:
+                return PipelineStart("refused", group, refusal)
+            logger.info("[%s] %s has nothing to do — continuing", project_id, group)
+            last_group = group
+        blocker = self._start_blocker(project_id)
+        return blocker or PipelineStart("up_to_date", last_group)
 
     def _emit_pipeline_status(self, project_id: str) -> None:
         """Emit a pipeline_status SSE event for the given project.
@@ -2438,32 +2525,20 @@ class PipelineOrchestrator:
                         run.project_id, exc_info=True,
                     )
 
-            # Chain finalize after deep enrichment. 2026-10-05 (Halbert
-            # stall at stage 5/10): ALWAYS chain — a pipeline that is set
-            # running must continue to the end, whoever started it. Before
-            # this fix only run_all() (via _chain_finalize) or an auto_run-
-            # enabled project got the deep→finalize chain, so a manual deep
-            # run stopped at stage 10 (observed live: finalize manifests a
-            # month old after a manual deep run). run_finalize's own
-            # up-to-date gate still applies — if finalize is genuinely fresh,
-            # it no-ops with a log line instead of burning LLM calls.
+            # Continue to finalize, whoever started this run (2026-10-05,
+            # 3596543a; one rule since 2026-10-16). run_finalize's own
+            # up-to-date gate still no-ops a genuinely fresh finalize.
             if run.group == "deep_enrichment":
-                should_chain_fin = True
-                chain_fin_reason = "always"
-                if self._chain_finalize.pop(run.project_id, False):
-                    chain_fin_reason = "explicit_run_all"
-                if should_chain_fin:
-                    logger.info(
-                        "Chaining finalize for %s after enrich completed (reason=%s)",
-                        run.project_id, chain_fin_reason,
+                try:
+                    result = self._continue_pipeline(
+                        run.project_id, ("finalize",), reason="deep_completed",
                     )
-                    try:
-                        self.run_finalize(run.project_id)
-                    except Exception:
-                        logger.debug(
-                            "Finalize chain failed for %s (non-fatal)",
-                            run.project_id, exc_info=True,
-                        )
+                    if pfl:
+                        pfl.log("deep_knowledge", f"Continue to finalize: {result.outcome}")
+                except Exception:
+                    logger.exception(
+                        "Continuing to finalize failed for %s", run.project_id,
+                    )
 
             # Log finalize group completion
             if run.group == "finalize":
@@ -2491,26 +2566,20 @@ class PipelineOrchestrator:
                         run.project_id, exc_info=True,
                     )
 
-            # Chain deep enrichment after fast sync. 2026-10-05 (Halbert
-            # stall at stage 5/10): ALWAYS chain — same policy as the
-            # deep→finalize chain above. Before this fix the chain fired
-            # only for run_all() or auto_run projects, so an incremental
-            # fast_sync (POST /pipeline/fast, watcher, coverage retrigger)
-            # stopped at stage 5 and deep/finalize outputs aged out
-            # (observed live on Halbert). run_deep_enrichment's own
-            # all-complete gate still applies: if deep is genuinely fresh
-            # (up-to-date manifests, no incremental changeset) it no-ops
-            # with a log line instead of burning LLM calls.
+            # Continue to deep enrichment, then finalize, whoever started
+            # this run (2026-10-05, 3596543a). If deep has nothing to do the
+            # continuation moves on to finalize instead of stopping after
+            # stage 5 (2026-10-16, Gap A). The up-to-date gates in
+            # run_deep_enrichment / run_finalize still no-op fresh groups.
             if run.group == "fast_sync":
                 should_chain = True
-                chain_reason = "always"
-                # 1. Explicit chain from run_all() — kept for telemetry and
-                # for the Phase 26 budget bypass below.
-                chain_deep = self._chain_deep
-                if chain_deep.pop(run.project_id, False):
-                    chain_reason = "explicit_run_all"
+                chain_reason = "chain"
+                # An explicit Run (start_pipeline) is not budget-throttled.
+                if run.project_id in self._explicit_runs:
+                    self._explicit_runs.discard(run.project_id)
+                    chain_reason = "explicit"
                 # Phase 26 (S-26.5): Budget throttle — skip chain if budget exhausted
-                if chain_reason != "explicit_run_all":
+                if chain_reason != "explicit":
                     try:
                         from prep.services.pipeline_budget import budget as _budget
                         if not _budget.check_allowed(run.project_id):
@@ -2556,26 +2625,26 @@ class PipelineOrchestrator:
                     _chain_force = run.project_id in self._force_from_start_runs
 
                     logger.info(
-                        "Chaining deep enrichment after fast sync for %s (reason=%s, force=%s)",
+                        "Continuing after fast sync for %s (reason=%s, force=%s)",
                         run.project_id, chain_reason, _chain_force,
                     )
                     try:
-                        started = self.run_deep_enrichment(
-                            run.project_id, force_from_start=_chain_force,
-                        )
-                        logger.info(
-                            "Deep enrichment chain result for %s: started=%s",
-                            run.project_id, started,
+                        result = self._continue_pipeline(
+                            run.project_id, ("deep_enrichment", "finalize"),
+                            force_from_start=_chain_force, reason=chain_reason,
                         )
                         if pfl:
-                            pfl.log("fast_sync", f"Auto-chained deep enrichment: started={started}, reason={chain_reason}")
+                            pfl.log("fast_sync", (
+                                f"Continue after fast sync: {result.outcome} "
+                                f"{result.group or ''}, reason={chain_reason}"
+                            ))
                     except Exception as chain_exc:
                         logger.exception(
-                            "Failed to chain deep enrichment for %s: %s",
+                            "Failed to continue after fast sync for %s: %s",
                             run.project_id, chain_exc,
                         )
                         if pfl:
-                            pfl.log("fast_sync", f"Auto-chain FAILED: {chain_exc}")
+                            pfl.log("fast_sync", f"Continue after fast sync FAILED: {chain_exc}")
                 else:
                     logger.info(
                         "NOT chaining deep enrichment for %s (reason=%s)",

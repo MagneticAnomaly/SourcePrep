@@ -165,7 +165,7 @@ def pipeline_with_real_project(tmp_path: Path):
         yield po, idx_dir
         po._runs.clear()
         po._incremental_runs.clear()
-        po._chain_deep.clear()
+        po._explicit_runs.clear()
         po._force_from_start_runs.clear()
         po._run_metadata.clear()
         pipeline_scheduler._slots.clear()

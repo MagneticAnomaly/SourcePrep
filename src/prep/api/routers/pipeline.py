@@ -196,6 +196,41 @@ def _reset_status_cache_for_tests() -> None:
 
 
 
+def _raise_for_unstarted(result: Any) -> None:
+    """Report why a whole-pipeline start (Run, Rebuild) did not start.
+
+    ``result`` is a PipelineStart. Before 2026-10-16 every case came back as
+    PIPELINE_ALREADY_RUNNING, including "everything is up to date" with
+    nothing running (Phase 145 M1.5, evidence E28).
+    """
+    from prep.services.pipeline.orchestrator import GROUP_LABELS
+
+    label = GROUP_LABELS.get(result.group or "", result.group or "A pipeline group")
+    if result.outcome == "refused":
+        raise ApiException(
+            status_code=403,
+            code="MODEL_LOCALITY_BLOCKED" if result.group else "PROJECT_LOCKED",
+            message=result.detail or "This project cannot run its pipeline.",
+        )
+    if result.outcome == "running":
+        raise ApiException(
+            status_code=409,
+            code="PIPELINE_ALREADY_RUNNING",
+            message=f"{label} is already running for this project.",
+        )
+    if result.outcome == "paused":
+        raise ApiException(
+            status_code=409,
+            code="PIPELINE_PAUSED",
+            message=f"{label} is paused. Resume it, or cancel it to start over.",
+        )
+    raise ApiException(
+        status_code=409,
+        code="PIPELINE_UP_TO_DATE",
+        message="Everything is already up to date.",
+    )
+
+
 def _raise_if_locality_blocked(project_id: str) -> None:
     """Surface a locality-gate refusal as itself.
 
@@ -514,24 +549,19 @@ def pipeline_run_single_stage(
 def pipeline_run_all(project_id: str) -> dict[str, Any]:
     """Run all 15 stages: Sync (1-5) → Enrich (6-10) → Finalize (11-15).
 
-    Phase 96E: chains all three groups end-to-end. fast_sync and
-    deep_enrichment chain via explicit_run_all, and deep_enrichment
-    chains to finalize via _chain_finalize.
+    Starts at the first group with work — a run that stopped after stage
+    10 resumes at finalize — and every later group chains from it.
+    ``first_group`` names the group that started.
     """
     from prep.services.project_helpers import require_project_writable
     require_project_writable(project_id)
 
     from prep.services.pipeline_orchestrator import pipeline_orchestrator
-    started = pipeline_orchestrator.run_all(project_id)
+    result = pipeline_orchestrator.start_pipeline(project_id)
+    if not result.started:
+        _raise_for_unstarted(result)
 
-    if not started:
-        raise ApiException(
-            status_code=409,
-            code="PIPELINE_ALREADY_RUNNING",
-            message="Pipeline is already running for this project",
-        )
-
-    return ok({"started": True, "group": "all"})
+    return ok({"started": True, "group": "all", "first_group": result.group})
 
 
 @router.post("/projects/{project_id}/pipeline/rebuild")
@@ -559,14 +589,9 @@ def pipeline_rebuild(project_id: str) -> dict[str, Any]:
         pass
 
     from prep.services.pipeline_orchestrator import pipeline_orchestrator
-    started = pipeline_orchestrator.run_all(project_id, force_from_start=True)
-
-    if not started:
-        raise ApiException(
-            status_code=409,
-            code="PIPELINE_ALREADY_RUNNING",
-            message="Pipeline is already running for this project",
-        )
+    result = pipeline_orchestrator.start_pipeline(project_id, force_from_start=True)
+    if not result.started:
+        _raise_for_unstarted(result)
 
     return ok({"started": True, "group": "all", "mode": "rebuild"})
 

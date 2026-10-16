@@ -28,6 +28,7 @@ from prep.services.pipeline_orchestrator import (
     PipelineRunPhase,
     StageId,
 )
+from prep.services.pipeline.state_machine import PipelineGroupStateMachine, PipelineState
 
 
 @pytest.fixture
@@ -56,7 +57,7 @@ def pipeline(orchestrator):
         # leak deferred callbacks into subsequent tests
         po._runs.clear()
         po._incremental_runs.clear()
-        po._chain_deep.clear()
+        po._explicit_runs.clear()
         po._force_from_start_runs.clear()
         pipeline_scheduler._slots.clear()
         pipeline_scheduler._queues.clear()
@@ -564,6 +565,83 @@ class TestAutoChainDeepEnrichment:
             assert deep["phase"] == "completed"
             assert final is not None
             assert final["phase"] == "completed"
+
+
+class TestPipelineContinuation:
+    """One rule for crossing a group boundary (2026-10-16, FINDING_pipeline-
+    stops-at-group-boundaries): a group with nothing to do hands on to the
+    next one; only a real blocker (active or paused run, locality refusal)
+    stops the pipeline before stage 15."""
+
+    @staticmethod
+    def _add_run(po, project_id, group, state):
+        sm = PipelineGroupStateMachine(
+            project_id=project_id, group=group, stages=["enrichment", "clustering"],
+        )
+        sm.state = state
+        po._runs[(project_id, group)] = sm
+        return sm
+
+    def test_run_all_falls_through_to_finalize_when_fast_and_deep_are_current(self, pipeline):
+        with patch.object(pipeline, "run_fast_sync", return_value=False), \
+             patch.object(pipeline, "run_deep_enrichment", return_value=False), \
+             patch.object(pipeline, "run_finalize", return_value=True) as fin:
+            assert pipeline.run_all("p") is True
+        fin.assert_called_once_with("p", force_from_start=False)
+        assert "p" not in pipeline._explicit_runs
+
+    def test_run_all_returns_false_when_nothing_has_work(self, pipeline):
+        with patch.object(pipeline, "run_fast_sync", return_value=False), \
+             patch.object(pipeline, "run_deep_enrichment", return_value=False), \
+             patch.object(pipeline, "run_finalize", return_value=False):
+            result = pipeline.start_pipeline("p")
+        assert result.outcome == "up_to_date"
+        assert result.started is False
+
+    def test_fast_completion_continues_to_finalize_when_deep_is_current(self, pipeline):
+        """Gap A: the 5→6 chain no-ops on a current deep group and must
+        still reach finalize. Real fast_sync run and completion handler."""
+        with patch(
+            "prep.services.pipeline.orchestrator.WorkerFactory.create_worker",
+            return_value=_instant_worker,
+        ), patch.object(pipeline, "run_deep_enrichment", return_value=False) as deep, \
+             patch.object(pipeline, "run_finalize", return_value=True) as fin:
+            assert pipeline.run_fast_sync("p-gap-a") is True
+            deadline = time.monotonic() + 10.0
+            while time.monotonic() < deadline and not fin.called:
+                time.sleep(0.05)
+        assert deep.called
+        assert fin.called, "fast→deep chain no-op'd and finalize was never tried"
+
+    def test_paused_group_stops_the_run_before_any_starter(self, pipeline):
+        self._add_run(pipeline, "p", "deep_enrichment", PipelineState.PAUSED)
+        with patch.object(pipeline, "run_fast_sync") as fast, \
+             patch.object(pipeline, "run_deep_enrichment") as deep, \
+             patch.object(pipeline, "run_finalize") as fin:
+            result = pipeline.start_pipeline("p")
+        assert (result.outcome, result.group) == ("paused", "deep_enrichment")
+        assert not (fast.called or deep.called or fin.called)
+
+    def test_active_group_reports_running_without_calling_starters(self, pipeline):
+        self._add_run(pipeline, "p", "finalize", PipelineState.RUNNING)
+        with patch.object(pipeline, "run_fast_sync") as fast:
+            result = pipeline.start_pipeline("p")
+        assert (result.outcome, result.group) == ("running", "finalize")
+        assert not fast.called
+
+    def test_locality_refusal_stops_the_continuation(self, pipeline):
+        def refuse_deep(project_id, force_from_start=False):
+            pipeline._gate_refusals[project_id] = "Refusing deep_enrichment: not local"
+            return False
+
+        with patch.object(pipeline, "run_fast_sync", return_value=False), \
+             patch.object(pipeline, "run_deep_enrichment", side_effect=refuse_deep), \
+             patch.object(pipeline, "run_finalize") as fin:
+            result = pipeline.start_pipeline("p")
+        assert result.outcome == "refused"
+        assert result.detail == "Refusing deep_enrichment: not local"
+        assert not fin.called
+        assert "p" not in pipeline._gate_refusals
 
 
 class TestAutoRunSingleAuthority:
