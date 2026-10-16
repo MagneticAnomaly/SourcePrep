@@ -231,6 +231,24 @@ def _raise_for_unstarted(result: Any) -> None:
     )
 
 
+def _raise_if_rebuild_blocked(project_id: str, group: str) -> None:
+    """Refuse a forced Fast Sync or Deep rebuild over a live run.
+
+    Checked before the route writes its barrier: write_reset_barrier
+    overwrites whatever barrier the running rebuild owns, and the refusal
+    path below would then clear it (2026-10-16). The orchestrator applies
+    the same check before its own rebuild work; this one reports it.
+    """
+    from prep.services.pipeline.orchestrator import PipelineStart
+    from prep.services.pipeline_orchestrator import pipeline_orchestrator
+
+    blocker = pipeline_orchestrator.rebuild_blocker(project_id, group)
+    # Anything but a PipelineStart -- a bare test double's auto-created
+    # attribute included -- is not a refusal.
+    if isinstance(blocker, PipelineStart):
+        _raise_for_unstarted(blocker)
+
+
 def _raise_if_locality_blocked(project_id: str) -> None:
     """Surface a locality-gate refusal as itself.
 
@@ -319,6 +337,7 @@ def pipeline_run_fast(
     force = bool(req.force_from_start) if req else False
 
     if force:
+        _raise_if_rebuild_blocked(project_id, "fast_sync")
         try:
             from prep.services.pipeline.recovery import write_reset_barrier
             if not write_reset_barrier(project_id, reason="rebuild", scope="sync"):
@@ -338,6 +357,9 @@ def pipeline_run_fast(
 
     if not started:
         if force:
+            # A run that started since the check above owns the barrier now;
+            # report it and leave the barrier be.
+            _raise_if_rebuild_blocked(project_id, "fast_sync")
             try:
                 from prep.services.pipeline.recovery import clear_reset_barrier
                 clear_reset_barrier(project_id)
@@ -395,6 +417,7 @@ def pipeline_run_deep(
     force = bool(req.force_from_start) if req else False
 
     if force:
+        _raise_if_rebuild_blocked(project_id, "deep_enrichment")
         try:
             from prep.services.pipeline.recovery import write_reset_barrier
             if not write_reset_barrier(project_id, reason="rebuild", scope="enrichment"):
@@ -415,6 +438,9 @@ def pipeline_run_deep(
     if not started:
         _raise_if_locality_blocked(project_id)
         if force:
+            # A run that started since the check above owns the barrier now;
+            # report it and leave the barrier be.
+            _raise_if_rebuild_blocked(project_id, "deep_enrichment")
             try:
                 from prep.services.pipeline.recovery import clear_reset_barrier
                 clear_reset_barrier(project_id)

@@ -659,6 +659,10 @@ class PipelineOrchestrator:
         """
         if not self._check_project_active(project_id):
             return False
+        # Before the force flag, the wipe or any store clear: a refused
+        # rebuild must leave a live run exactly as it was.
+        if force_from_start and self._rebuild_refused(project_id, "fast_sync"):
+            return False
         incremental = False
         # Phase 98: Selfheal pre-flight — resurrect missing stage data from backups
         if not force_from_start:
@@ -1173,6 +1177,10 @@ class PipelineOrchestrator:
             return False
         if self._locality_gate_blocks(project_id, "deep_enrichment"):
             return False
+        # Before the force flag, the wipe or any store clear: a refused
+        # rebuild must leave a live run exactly as it was.
+        if force_from_start and self._rebuild_refused(project_id, "deep_enrichment"):
+            return False
         # Phase 93: Don't start deep enrichment while fast_sync is active.
         # _start_group already has a cross-group guard (line ~1229), but that
         # check can miss timing windows when fast_sync and deep_enrichment
@@ -1573,6 +1581,54 @@ class PipelineOrchestrator:
         if is_project_locked(project_id):
             return PipelineStart("refused", detail="This project is archived.")
         return None
+
+    def rebuild_blocker(self, project_id: str, group: str) -> PipelineStart | None:
+        """Why a forced rebuild of ``group`` cannot start, or None.
+
+        A forced Fast Sync or Deep rebuild clears the concept/antibody stores
+        and build slots and drops the other groups' state machines
+        (_wipe_rebuild_caches). Done over a live run, that deleted the run
+        out from under its worker and started the rebuild beside it
+        (2026-10-16, FINDING_pipeline-stops-at-group-boundaries §8), so an
+        active run of any group refuses the rebuild before any of that work.
+
+        A paused run is dropped instead (F-87b): the rebuild redoes its
+        stages, so it is a stale card, not a claim on the files. The one
+        exception is a paused fast_sync, which _start_group will not
+        replace and a Deep rebuild does not redo (F-64) — cancel it to
+        start over. A Deep rebuild discards a hydration snapshot of it
+        (Phase 118 G3), so that one does not count.
+        """
+        blocker = self._start_blocker(project_id)
+        if blocker is None or blocker.outcome == "refused":
+            # The archived case is _check_project_active's to report.
+            return None
+        if blocker.outcome == "running":
+            return blocker
+        with self._lock:
+            fast = self._runs.get((project_id, "fast_sync"))
+        if fast is not None and fast.is_paused and not (
+            group == "deep_enrichment" and self._is_synthetic_paused(fast)
+        ):
+            return PipelineStart("paused", "fast_sync")
+        return None
+
+    def _rebuild_refused(self, project_id: str, group: str) -> bool:
+        """Log and report a forced rebuild that rebuild_blocker refuses."""
+        blocker = self.rebuild_blocker(project_id, group)
+        if blocker is None:
+            return False
+        logger.warning(
+            "[%s] Refusing forced %s rebuild — %s is %s",
+            project_id, group, blocker.group, blocker.outcome,
+        )
+        pfl = self._get_file_logger(project_id)
+        if pfl:
+            pfl.decision("rebuild_refused", blocker.outcome, {
+                "group": group,
+                "blocking_group": blocker.group,
+            })
+        return True
 
     def _continue_pipeline(
         self,
@@ -3671,9 +3727,12 @@ class PipelineOrchestrator:
                 # Drop deep_enrichment + finalize runs from a prior paused/cancelled
                 # state. fast_sync is about to be overwritten in _start_group so
                 # leave it alone — removing here would lose the new run's key.
+                # Never an active run: rebuild_blocker refuses the rebuild
+                # over one, and one that started since must keep its state
+                # machine so _start_group's guard sees it.
                 doomed = [
-                    k for k in self._runs.keys()
-                    if k[0] == project_id and k[1] != "fast_sync"
+                    k for k, run in self._runs.items()
+                    if k[0] == project_id and k[1] != "fast_sync" and not run.is_active
                 ]
                 for k in doomed:
                     del self._runs[k]

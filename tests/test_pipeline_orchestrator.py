@@ -644,6 +644,132 @@ class TestPipelineContinuation:
         assert "p" not in pipeline._gate_refusals
 
 
+class TestForcedRebuildOverLiveRun:
+    """A forced Fast Sync or Deep rebuild must not start over a live run
+    (2026-10-16, FINDING_pipeline-stops-at-group-boundaries §8). Live: the
+    F-87b cleanup in _wipe_rebuild_caches deleted a running finalize's state
+    machine before _start_group's cross-group guard could see it, and
+    fast_sync then ran alongside the orphaned finalize worker."""
+
+    _add_run = staticmethod(TestPipelineContinuation._add_run)
+
+    ACTIVE = [
+        PipelineState.QUEUED, PipelineState.RUNNING,
+        PipelineState.PAUSING, PipelineState.CANCELLING,
+    ]
+
+    @pytest.mark.parametrize("state", ACTIVE)
+    @pytest.mark.parametrize("group", ["fast_sync", "deep_enrichment", "finalize", "atlas"])
+    def test_forced_fast_sync_refuses_before_any_rebuild_work(self, pipeline, group, state):
+        live = self._add_run(pipeline, "p", group, state)
+        with patch.object(pipeline, "_wipe_rebuild_caches") as wipe, \
+             patch.object(pipeline, "_start_group") as start:
+            assert pipeline.run_fast_sync("p", force_from_start=True) is False
+        assert not wipe.called
+        assert not start.called
+        assert pipeline._runs.get(("p", group)) is live
+        assert live.state == state
+        # A refused rebuild must not mark the live run as a rebuild: cancel
+        # would revert it to backup and its chain would run forced.
+        assert "p" not in pipeline._force_from_start_runs
+
+    @pytest.mark.parametrize("state", ACTIVE)
+    @pytest.mark.parametrize("group", ["fast_sync", "deep_enrichment", "finalize", "atlas"])
+    def test_forced_deep_refuses_before_any_rebuild_work(self, pipeline, group, state):
+        live = self._add_run(pipeline, "p", group, state)
+        with patch.object(pipeline, "_wipe_rebuild_caches") as wipe, \
+             patch.object(pipeline, "_start_group") as start:
+            assert pipeline.run_deep_enrichment("p", force_from_start=True) is False
+        assert not wipe.called
+        assert not start.called
+        assert pipeline._runs.get(("p", group)) is live
+        assert "p" not in pipeline._force_from_start_runs
+
+    def test_running_finalize_and_its_stores_survive_a_forced_fast_sync(self, pipeline):
+        """The live repro, with the real wipe: the finalize state machine
+        stays, and the concept/antibody stores and build slots it is
+        writing are not cleared under it."""
+        from prep.services.antibody_store import antibody_store
+        from prep.services.concept_store import concept_store
+
+        fin = self._add_run(pipeline, "p", "finalize", PipelineState.RUNNING)
+        with patch.object(concept_store, "clear_project") as concepts, \
+             patch.object(antibody_store, "clear_project") as antibodies, \
+             patch.object(pipeline._orchestrator, "clear_project") as slots, \
+             patch.object(pipeline, "_start_group", return_value=False):
+            assert pipeline.run_fast_sync("p", force_from_start=True) is False
+        assert pipeline._runs.get(("p", "finalize")) is fin
+        assert fin.state == PipelineState.RUNNING
+        assert not (concepts.called or antibodies.called or slots.called)
+
+    def test_paused_fast_sync_refuses_a_forced_fast_sync_before_the_wipe(self, pipeline):
+        """_start_group refuses over a paused fast_sync ("cancel it to start
+        over"); the wipe used to run first and drop every other group's run."""
+        fast = self._add_run(pipeline, "p", "fast_sync", PipelineState.PAUSED)
+        deep = self._add_run(pipeline, "p", "deep_enrichment", PipelineState.PAUSED)
+        with patch.object(pipeline, "_wipe_rebuild_caches") as wipe:
+            assert pipeline.run_fast_sync("p", force_from_start=True) is False
+        assert not wipe.called
+        assert pipeline._runs.get(("p", "fast_sync")) is fast
+        assert pipeline._runs.get(("p", "deep_enrichment")) is deep
+
+    @pytest.mark.parametrize("group", ["deep_enrichment", "finalize", "atlas"])
+    def test_forced_fast_sync_still_drops_a_paused_downstream_run(self, pipeline, group):
+        """F-87b's purpose is kept: a rebuild redoes these stages, so a paused
+        (or cancelled) card from an earlier run is dropped, not a blocker."""
+        self._add_run(pipeline, "p", group, PipelineState.PAUSED)
+        self._add_run(pipeline, "p", "finalize" if group != "finalize" else "atlas",
+                      PipelineState.CANCELLED)
+        with patch.object(pipeline, "_start_group", return_value=True) as start:
+            assert pipeline.run_fast_sync("p", force_from_start=True) is True
+        assert start.called
+        assert [k for k in pipeline._runs if k[0] == "p"] == []
+
+    def test_wipe_never_drops_an_active_run(self, pipeline):
+        """A run that goes live between rebuild_blocker and the wipe keeps
+        its state machine, so _start_group's cross-group guard still sees
+        it."""
+        live = self._add_run(pipeline, "p", "finalize", PipelineState.RUNNING)
+        self._add_run(pipeline, "p", "deep_enrichment", PipelineState.PAUSED)
+        pipeline._wipe_rebuild_caches("p", scope="fast_sync")
+        assert [k for k in pipeline._runs if k[0] == "p"] == [("p", "finalize")]
+        assert pipeline._runs[("p", "finalize")] is live
+
+    def test_forced_deep_still_drops_a_paused_deep_and_finalize(self, pipeline):
+        self._add_run(pipeline, "p", "deep_enrichment", PipelineState.PAUSED)
+        self._add_run(pipeline, "p", "finalize", PipelineState.PAUSED)
+        with patch.object(pipeline, "_start_group", return_value=True) as start:
+            assert pipeline.run_deep_enrichment("p", force_from_start=True) is True
+        assert start.called
+        assert [k for k in pipeline._runs if k[0] == "p"] == []
+
+    def test_rebuild_blocker_names_the_live_group(self, pipeline):
+        self._add_run(pipeline, "p", "deep_enrichment", PipelineState.PAUSED)
+        self._add_run(pipeline, "p", "finalize", PipelineState.RUNNING)
+        for group in ("fast_sync", "deep_enrichment"):
+            result = pipeline.rebuild_blocker("p", group)
+            assert (result.outcome, result.group) == ("running", "finalize")
+
+    def test_rebuild_blocker_ignores_paused_runs_the_rebuild_redoes(self, pipeline):
+        self._add_run(pipeline, "p", "deep_enrichment", PipelineState.PAUSED)
+        self._add_run(pipeline, "p", "finalize", PipelineState.PAUSED)
+        assert pipeline.rebuild_blocker("p", "fast_sync") is None
+        assert pipeline.rebuild_blocker("p", "deep_enrichment") is None
+
+    def test_rebuild_blocker_reports_a_paused_fast_sync(self, pipeline):
+        self._add_run(pipeline, "p", "fast_sync", PipelineState.PAUSED)
+        for group in ("fast_sync", "deep_enrichment"):
+            result = pipeline.rebuild_blocker("p", group)
+            assert (result.outcome, result.group) == ("paused", "fast_sync")
+
+    def test_rebuild_blocker_lets_a_deep_rebuild_discard_a_synthetic_pause(self, pipeline):
+        """Phase 118 G3: run_deep_enrichment discards a hydration snapshot."""
+        fast = self._add_run(pipeline, "p", "fast_sync", PipelineState.PAUSED)
+        fast.started_at = fast.finished_at = 1000.0
+        assert pipeline.rebuild_blocker("p", "deep_enrichment") is None
+        assert pipeline.rebuild_blocker("p", "fast_sync").outcome == "paused"
+
+
 class TestAutoRunSingleAuthority:
     """Auto-run (config.auto_rebuild.enabled) is the single automation
     authority: the three chain gates follow it and ignore the legacy
