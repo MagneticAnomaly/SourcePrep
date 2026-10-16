@@ -1,0 +1,63 @@
+# Phase 145 Finding: the pipeline stops after stage 5 and stage 10
+
+**Status:** Root cause confirmed from live evidence. Fix not yet applied.
+**Found:** 2026-10-16, reported by Eric. Observed on Applifier (`7cdea5e4`) on 2026-10-15 and on Halbert (`aaa78a44`) on 2026-10-04.
+**Severity:** High. Every project stops at a group boundary, and once stopped at stage 10 the Run button cannot finish stages 11–15.
+
+---
+
+## 1. Symptom
+
+Since the per-group Auto pills were removed (auto-run single authority, 2026-09-16), a run stops at the end of stage 5 and at the end of stage 10 instead of running 1→15. Afterwards there is no ordinary way to continue. The Deep Enrichment and Finalize headers now show only a Resume button (when paused). The only start controls left are the Run button in the Fast Sync header and the Danger Zone rebuilds.
+
+## 2. Root cause 1: the running daemon predates the chain fix
+
+The fix that makes the chains unconditional, `3596543a` ("chain fast→deep→finalize unconditionally on group completion"), was committed on **2026-10-05 11:45**. The daemon on :8400 (pid 82838, run by `scripts/daemon_watchdog.sh`) was started on **2026-10-04 12:43** and has not been restarted since. `prep serve` has no hot reload, so the daemon is still running the old code.
+
+In the old code, the 5→6 and 10→11 chains fire only for `run_all()` or when `is_auto_run_enabled()` is true. **All 23 registered projects have `auto_rebuild.enabled = false`.** Before 2026-09-16 the per-group Auto pills were a second way to turn the chains on. Removing them left `/pipeline/all` as the only path that chains.
+
+Evidence from the live daemon log (`/tmp/prep_daemon_logs/daemon_20261004_164313.log`, Applifier, 2026-10-15):
+
+```
+17:11  POST /projects/7cdea5e4…/pipeline/fast            ← "Update" pill (434 untraced files)
+17:15  Pipeline 7cdea5e4…/fast_sync completed in 256.0s
+       Auto-chain check for 7cdea5e4…: _is_deep_enrichment_auto=False
+       NOT chaining deep enrichment for 7cdea5e4… (reason=none)
+18:09  POST /projects/7cdea5e4…/pipeline/deep            ← Danger Zone "Rebuild enrichment" (force_from_start)
+18:58  Pipeline 7cdea5e4…/deep_enrichment completed in 2895.8s
+       (no finalize chain attempted)
+09:39  POST /projects/7cdea5e4…/pipeline/stages/atlas/run?force=true   ← solo stage regenerate
+```
+
+Both `Auto-chain check …` log lines exist only in the pre-fix code; `3596543a` removed them. That proves the daemon is running pre-fix code. In this daemon session `/pipeline/all` was never called. The journal shows the same pattern: Halbert's fast_sync completed at 2026-10-04 23:34 and no deep run followed.
+
+Current state on Applifier: finalize never ran after the Oct 15 deep run. Concepts show 0, antibodies 0, and audit was built with the previous model (`drift`).
+
+## 3. Root cause 2: two paths still stop the pipeline after a restart
+
+These are in current `main` code. Both reproduce in scratch tests that assert 1→15 continuity (both fail today).
+
+**Gap A: the 5→6 chain never falls through to finalize.** In the fast_sync completion handler (`orchestrator.py` `_advance_pipeline`, the `run.group == "fast_sync"` branch), the chain calls `run_deep_enrichment()`. If deep is already current and the preceding fast_sync was not incremental, it returns False ("nothing to do") before `_chain_finalize` is set, and nothing tries finalize. A stale finalize stays stale.
+
+**Gap B: Run cannot finish stages 11–15 (roadmap M1.5, evidence E27/E28).** `run_all()` returns `run_deep_enrichment(...)` when fast is current and never calls `run_finalize()`. After a stop at 10, fast and deep are both current, so Run returns False. `/pipeline/all` then answers `409 PIPELINE_ALREADY_RUNNING` even though nothing is running. This is the "not possible to start it again" symptom. A restart does not fix it: Applifier's stale finalize cannot be finished from Run today.
+
+## 4. Why this keeps recurring
+
+There are three bespoke ways to cross a boundary: the fast completion handler, the deep completion handler, and `run_all`'s Phase 61B direct call. Each is coordinated through side-channel dicts (`_chain_deep`, `_chain_finalize`) with its own up-to-date and refusal handling. A fix to one path (for example `3596543a`) leaves the others with different behavior. Nothing in the dashboard shows that the daemon is running old code, which is how an 11-day-old process went unnoticed.
+
+## 5. Recommended fix (simplify, keep groups for the Danger Zone)
+
+1. **One continuation rule.** Add a single `_continue_pipeline(project_id, after_group, reason)` helper that tries each remaining group in order. When a group no-ops because it is up to date, the helper moves on to the next one. It stops only on a real refusal: active or paused run, locked project, locality gate, exhausted budget, or failure. Both completion handlers and `run_all` call it. `_chain_deep` and `_chain_finalize` go away; the explicit-run budget bypass becomes the `reason` argument.
+2. **Honest `/pipeline/all` result.** Return started / up to date / already running / refused (with reason) as distinct outcomes, so the UI can say "Everything is up to date" instead of "already running". This covers M1.5.
+3. **One start path in the UI.** The "Update" pill calls `/pipeline/all`, the same as Run. `/pipeline/fast` and `/pipeline/deep` remain only for the Danger Zone's force-from-start rebuilds, which is the one place groups matter to the user.
+4. **Stale-daemon guard (dev and dogfooding).** Record the git SHA at daemon start, report it in `/health`, and have the dashboard warn when it differs from the checkout's HEAD.
+
+Tests: promote the two scratch reproductions (`run_all` reaches finalize when 1–10 are current; the fast chain falls through to finalize when deep no-ops) into `tests/test_pipeline_orchestrator.py`. Add one `/pipeline/all` envelope test per outcome.
+
+## 6. Immediate action
+
+Restart the daemon so `3596543a` takes effect: SIGKILL pid 82838, and the watchdog respawns it. SIGKILL is required while mcp-remote SSE clients are attached. After the restart, 5→6 and 10→11 chain for every project. Gaps A and B remain until §5 lands. Until then, finishing a stale finalize (Applifier now) needs the Danger Zone finalize rebuild.
+
+## 7. Relation to the state-ownership roadmap
+
+§5.1–5.2 are M1.5 plus its chain-handler twin (Gap A). They are independent of M1, the dashboard re-sourcing, and can ship first, as DEC-7 already recommends. This finding does not change M1's scope.
