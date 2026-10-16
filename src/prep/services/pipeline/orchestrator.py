@@ -681,7 +681,7 @@ class PipelineOrchestrator:
         if force_from_start:
             self._force_from_start_runs.add(project_id)
         else:
-            self._force_from_start_runs.discard(project_id)
+            self._drop_leftover_rebuild_flag(project_id)
 
         if force_from_start and pfl:
             pfl.decision("mode_selection", "force_from_start", {
@@ -896,6 +896,8 @@ class PipelineOrchestrator:
                             "was_state": blocking_run[1],
                         })
                     blocking_run = None
+                    # The reset run owned any rebuild flag kept for it above.
+                    self._drop_leftover_rebuild_flag(project_id)
 
             if downstream_partial or blocking_run is not None:
                 reason_parts = []
@@ -1093,6 +1095,21 @@ class PipelineOrchestrator:
         # The completion handler continues to deep enrichment and finalize
         # whoever started this run (_continue_pipeline in _advance_pipeline).
         return self._start_group(project_id, "fast_sync", FAST_SYNC_STAGES, resume_from=resume)
+
+    def _drop_leftover_rebuild_flag(self, project_id: str) -> None:
+        """Forget a rebuild's flag before a non-forced fast_sync, if it is stale.
+
+        Nothing clears the flag when a rebuild completes, so a non-forced
+        start must, or it would run with rebuild semantics. While any group
+        is active or paused the flag may be that run's: the file watcher
+        calls run_fast_sync on every save without an active-run check, and
+        stripping the flag from a rebuild still in deep enrichment or
+        finalize made its later stages skip the per-stage wipe (U15) and a
+        cancel skip the revert to backup (F-84). Such a start is refused
+        anyway, so the flag stays.
+        """
+        if not self.has_active_run(project_id):
+            self._force_from_start_runs.discard(project_id)
 
     def _locality_gate_blocks(self, project_id: str, group: str) -> bool:
         """True when this project must run local models and a slot is not one.

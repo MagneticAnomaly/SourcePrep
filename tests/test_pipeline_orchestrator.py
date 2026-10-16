@@ -814,6 +814,68 @@ class TestAutoRunSingleAuthority:
         assert self._gates({}) == (False, False, False)
         assert self._gates(None) == (False, False, False)
 
+
+class TestRebuildFlagOwnership:
+    """A non-forced run_fast_sync drops a finished rebuild's flag only when
+    no run could own it. The watcher calls it on every save without an
+    active-run check; refused mid-rebuild, it used to strip the flag anyway,
+    so the rebuild's later stages skipped their per-stage wipe (U15) and a
+    cancel no longer reverted to backup (F-84)."""
+
+    @pytest.mark.parametrize("group,state", [
+        ("deep_enrichment", PipelineState.RUNNING),
+        ("finalize", PipelineState.RUNNING),
+        ("deep_enrichment", PipelineState.PAUSED),
+        ("fast_sync", PipelineState.RUNNING),
+    ])
+    def test_refused_start_keeps_live_rebuild_flag(self, pipeline, group, state):
+        TestPipelineContinuation._add_run(pipeline, "p", group, state)
+        pipeline._force_from_start_runs.add("p")
+        assert pipeline.run_fast_sync("p") is False
+        assert "p" in pipeline._force_from_start_runs
+
+    def test_start_with_no_live_run_drops_leftover_flag(self, pipeline):
+        """Nothing else clears the flag when a rebuild completes."""
+        pipeline._force_from_start_runs.add("p")
+        flag_at_start = []
+        with patch.object(
+            pipeline, "_start_group",
+            side_effect=lambda pid, *a, **k: flag_at_start.append(
+                pid in pipeline._force_from_start_runs) or True,
+        ):
+            assert pipeline.run_fast_sync("p") is True
+        assert flag_at_start == [False]
+
+    def test_stale_reset_run_releases_its_flag(self, pipeline):
+        """A downstream run reset as stale owned the flag; the incremental
+        fast_sync that replaces it must not inherit rebuild semantics."""
+        stale = TestPipelineContinuation._add_run(
+            pipeline, "p", "deep_enrichment", PipelineState.RUNNING,
+        )
+        stale.started_at = time.time() - 3600
+        pipeline._force_from_start_runs.add("p")
+
+        def fake_detect_resume(pid, stages, skip_mtime_cascade=False, pfl_fn=None):
+            return len(stages)  # every group complete on disk
+
+        fake_gap = {"stale": 2, "untraced": 0, "changed_paths": {"a.py", "b.py"}}
+        flag_at_start = []
+        with patch(
+            "prep.services.pipeline.resume.ResumeStrategy.detect_resume_point",
+            side_effect=fake_detect_resume,
+        ), patch(
+            "prep.services.pipeline.resume.ResumeStrategy.check_coverage_gap",
+            return_value=fake_gap,
+        ), patch.object(
+            pipeline, "_start_group",
+            side_effect=lambda pid, *a, **k: flag_at_start.append(
+                pid in pipeline._force_from_start_runs) or True,
+        ):
+            assert pipeline.run_fast_sync("p") is True
+        assert stale.state == PipelineState.FAILED
+        assert flag_at_start == [False]
+
+
 class TestFailureHandling:
     """Test pipeline behavior when a stage fails."""
 
