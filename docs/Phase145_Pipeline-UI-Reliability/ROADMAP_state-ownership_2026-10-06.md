@@ -21,6 +21,7 @@ The pipeline's UI drift comes from one cause: the per-group state machine (store
 | UI invariants I1, I2, I3, I13, I14, I15 | **Shipped** | `invariants.py:538` |
 | Auto-incremental three gates (§2q) | **Shipped** (v2) | `PROPOSAL_auto-incremental-three-gates-v2.md` |
 | Chains always continue on success | **Shipped** `3596543a` (2026-10-05) | E22 |
+| M1.5 + one continuation rule (Run reaches finalize; honest `/pipeline/all`; Update pill → `/pipeline/all`) | **Shipped** 2026-10-16 | `FINDING_pipeline-stops-at-group-boundaries.md` |
 | Serve / Build split | **Shipped in a different shape** — auto-run single authority, 2026-09-16 | E19 |
 | Archeology three-wave view | **Shipped** `2a12a97c` | E21 |
 | vitest + RTL in `packages/ui` | **Shipped** (PR-H/1) | — |
@@ -95,7 +96,9 @@ The harness/re-centering "T1" collision is why the June work looked shipped in `
 - **Exit:** v2 Task 10 — full suites green; payload smoke; UAT SCORECARD on PowerMateReborn with **I16 = 0** and I1/I3 no worse than `SCORECARD_uat_revalidation_2026-07-22.md`; restart check passes.
 - **Size:** 4 PRs. Backend small (two files). UI medium (one new module, one mechanical codemod, five plumbing files).
 
-### M1.5 — The Run button tells the truth · **small, independent, can ship first**
+### M1.5 — The Run button tells the truth · **shipped 2026-10-16**
+
+> Shipped in a broader shape than the sketch below: `run_all` became `start_pipeline`, and a single `_continue_pipeline` rule now crosses every group boundary (Run, the fast→deep handler, the deep→finalize handler). `/pipeline/all` and `/pipeline/rebuild` also report `PIPELINE_PAUSED` and 403 refusals. See `FINDING_pipeline-stops-at-group-boundaries.md` §8. The original sketch is kept for the record.
 
 Evidence E27/E28. When fast_sync and deep are current, `run_all` returns False without trying finalize, so a stale or incomplete finalize (§2n, §2q RC#3) can never be repaired from the only Run button, and the user is told "Pipeline is already running" when nothing is.
 

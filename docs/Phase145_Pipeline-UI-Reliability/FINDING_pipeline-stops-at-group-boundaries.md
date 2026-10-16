@@ -1,6 +1,6 @@
 # Phase 145 Finding: the pipeline stops after stage 5 and stage 10
 
-**Status:** Root cause confirmed from live evidence. Fix not yet applied.
+**Status:** Fixed 2026-10-16. The daemon was restarted (pid 9413) and §5.1–5.3 shipped (see §8). §5.4, the stale-daemon guard, is still open.
 **Found:** 2026-10-16, reported by Eric. Observed on Applifier (`7cdea5e4`) on 2026-10-15 and on Halbert (`aaa78a44`) on 2026-10-04.
 **Severity:** High. Every project stops at a group boundary, and once stopped at stage 10 the Run button cannot finish stages 11–15.
 
@@ -61,3 +61,18 @@ Restart the daemon so `3596543a` takes effect: SIGKILL pid 82838, and the watchd
 ## 7. Relation to the state-ownership roadmap
 
 §5.1–5.2 are M1.5 plus its chain-handler twin (Gap A). They are independent of M1, the dashboard re-sourcing, and can ship first, as DEC-7 already recommends. This finding does not change M1's scope.
+
+## 8. What shipped (2026-10-16)
+
+- **Daemon restarted** at 11:58 by SIGKILL of pid 82838; the watchdog respawned it as pid 9413 on current code.
+- **`PipelineOrchestrator._continue_pipeline`** is the one rule for crossing a group boundary. It checks `_start_blocker` before each group (active or paused run, archived project) so no starter's selfheal pre-flight runs against files another run owns. It passes over groups with nothing to do, and stops on a locality refusal, carrying the reason. Both completion handlers and `start_pipeline` use it.
+- **`run_all` → `start_pipeline`** returns a `PipelineStart(outcome, group, detail)`; `run_all` is kept as a bool wrapper. `_chain_deep` and `_chain_finalize` are gone. The one remaining flag, `_explicit_runs`, only exempts an explicit Run from the Phase 26 budget throttle.
+- **`/pipeline/all` and `/pipeline/rebuild`** now map outcomes to: 200 with `first_group`; 409 `PIPELINE_ALREADY_RUNNING` / `PIPELINE_PAUSED` / `PIPELINE_UP_TO_DATE`; 403 `MODEL_LOCALITY_BLOCKED` / `PROJECT_LOCKED`.
+- **Dashboard:** the Update pill (`handleTraceAll` / `handleRetraceStale`) calls `/pipeline/all`. Run also enables trace in project config, as the pill did. An up-to-date answer shows as info, not a warning.
+- **Tests:** `TestPipelineContinuation` (6) in `tests/test_pipeline_orchestrator.py`, `tests/test_phase145_m15_run_all.py` (6), and `src/prep/dashboard/src/hooks/__tests__/useTraceSystemRun.test.tsx` (2). The orchestrator and UI tests were seen failing on the pre-fix code.
+
+Not changed: `/pipeline/rebuild` still leaves its reset barrier in place when the start is refused. Clearing it there could remove a barrier owned by a rebuild that is already running, so it needs its own fix (Threads B/C).
+
+**Live verification (smoke-test, daemon pid 99570):** Run with stages 1–5 current reported `first_group: deep_enrichment`, then logged `Pipeline continues with finalize (reason=deep_completed)`. A forced Fast Sync, with auto-run off, chained `Pipeline continues with deep_enrichment (reason=chain)` → deep → finalize, completing all 15 stages.
+
+**New defect found during verification (pre-existing, not fixed here):** `run_fast_sync(force_from_start=True)` calls `_wipe_rebuild_caches`. Its F-87b block (`orchestrator.py`, "Drop deep_enrichment + finalize runs from a prior paused/cancelled state") deletes **every** other-group run for the project, including an *active* one. It also clears the BuildOrchestrator slots and the concept and antibody stores. All of this happens before `_start_group`'s cross-group guard runs, so a Danger Zone "Rebuild sync" issued while finalize runs orphans the finalize and runs alongside it. Observed live: finalize `run-3f93cfda0a45` was left `running` in the journal at `concepts` (hand-marked `cancelled` afterwards). Fix direction: the force paths of `run_fast_sync` and `run_deep_enrichment` should refuse while any group is active, before wiping anything.
