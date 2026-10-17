@@ -2,10 +2,10 @@
 
 last_runs: after a daemon restart the orchestrator holds no run for most
 groups, so the dashboard lost every stage verdict (EVIDENCE E8). The
-journal keeps them; /pipeline/status now returns the latest finished
-journal run for each group with no live run, while no group runs (A4),
-unless a forced rebuild wiped that group's outputs after the run finished
-(rebuild_wiped_at.json).
+journal keeps them; /pipeline/status now returns the latest journal run
+for each group with no live run, if that run finished (A12), while no
+group runs (A4), unless a forced rebuild wiped that group's outputs after
+the run finished (rebuild_wiped_at.json).
 
 zero_output_stages: completed stages whose artifact is empty, for the
 stages where empty means a silent failure (REFERENCE §7.3).
@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 from fastapi.testclient import TestClient
@@ -94,6 +95,45 @@ def test_running_journal_rows_are_ignored(client):
     pid = _add_project(c, root)
     j.start_run(pid, "finalize", FIN)  # never finished
     assert _status(c, pid)["last_runs"]["finalize"] is None
+
+
+def test_newer_unfinished_row_hides_an_older_finished_run(client):
+    # A12: the latest run per group, if that run finished, not the latest
+    # finished run. A newer paused, crashed or running row hides the older
+    # one; accepted.
+    c, j, root = client
+    pid = _add_project(c, root)
+    _finish(j, pid, "finalize", FIN, FIN)
+    j.start_run(pid, "finalize", FIN)
+    assert _status(c, pid)["last_runs"]["finalize"] is None
+
+
+def test_status_reads_live_verdicts_before_any_artifact_count(client):
+    # A5: a verdict read after the counts could be a fresh "completed"
+    # paired with a pre-run count, which _zero_output_stages would flag.
+    from prep.services.build_manager import build_manager
+    from prep.services.pipeline_orchestrator import pipeline_orchestrator
+    c, _, root = client
+    pid = _add_project(c, root)
+    calls: list[str] = []
+    real_status = pipeline_orchestrator.status
+    real_trace_index = build_manager.get_project_trace_index
+
+    def _spy_status(project_id):
+        calls.append("status")
+        return real_status(project_id)
+
+    def _spy_trace_index(proj):
+        calls.append("count")
+        return real_trace_index(proj)
+
+    with (
+        patch.object(pipeline_orchestrator, "status", side_effect=_spy_status),
+        patch.object(build_manager, "get_project_trace_index", side_effect=_spy_trace_index),
+    ):
+        _status(c, pid)
+    assert "status" in calls and "count" in calls
+    assert calls.index("status") < calls.index("count")
 
 
 def test_legacy_cancelled_row_reports_the_stop_not_a_failure(client):

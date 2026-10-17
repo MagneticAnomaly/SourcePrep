@@ -6,7 +6,9 @@ finalize runs again, nothing is running and the scoped barrier has
 cleared, so /pipeline/status would serve finalize's last journal run as
 "completed" over the emptied stores. <idx>/rebuild_wiped_at.json records
 when each group was wiped; journal runs that finished earlier are not
-served (see test_phase145_m1_status_last_runs.py).
+served (see test_phase145_m1_status_last_runs.py). A forced solo
+Regenerate stamps finalize too: U15 deletes the stage's files before its
+worker runs, and the solo run is journaled under its own stage id.
 """
 from __future__ import annotations
 
@@ -29,6 +31,7 @@ from prep.services.pipeline.orchestrator import (
     PipelineOrchestrator,
     read_rebuild_wiped_at,
 )
+from prep.services.pipeline.recovery import read_reset_barrier
 from prep.services.pipeline_journal import PipelineJournal
 
 
@@ -63,6 +66,8 @@ def pipeline():
     pipeline_scheduler._queues.clear()
     pipeline_scheduler._priority_projects.clear()
     pipeline_scheduler._swarm_window = None
+    pipeline_scheduler._capacity_listeners.clear()
+    pipeline_scheduler._last_broadcast_times.clear()
     pipeline_scheduler._init_embedding_slot()
     with patch("prep.services.project_helpers.get_project_activity_status", return_value="active"):
         po = PipelineOrchestrator(orchestrator=BuildOrchestrator())
@@ -84,6 +89,8 @@ def _settle(po: PipelineOrchestrator, pid: str, timeout: float = 15.0) -> None:
     while time.monotonic() < deadline and idle_polls < 5:
         idle_polls = 0 if po.status(pid)["any_running"] else idle_polls + 1
         time.sleep(0.05)
+    if idle_polls < 5:
+        raise AssertionError(f"pipeline never settled: {po.status(pid)}")
 
 
 def _instant_workers():
@@ -121,6 +128,10 @@ def test_forced_deep_enrichment_marks_finalize_wiped(project, pipeline):
 FIN = ["atlas", "rules", "concepts", "audit", "antibodies"]
 
 
+def _boom(slot, cb):
+    raise RuntimeError("boom")
+
+
 def _old_finalize_run(pid: str) -> str:
     j = pj_mod.journal
     run_id = j.start_run(pid, "finalize", FIN)
@@ -138,9 +149,6 @@ def test_rebuild_stopped_before_finalize_hides_the_pre_wipe_finalize_run(project
     pid, idx_dir = project
     _old_finalize_run(pid)
 
-    def _boom(slot, cb):
-        raise RuntimeError("boom")
-
     def _worker(_pid, stage):
         return _boom if stage == StageId.ENRICHMENT else (lambda slot, cb: {"ok": True})
 
@@ -151,10 +159,55 @@ def test_rebuild_stopped_before_finalize_hides_the_pre_wipe_finalize_run(project
         assert pipeline.run_fast_sync(pid, force_from_start=True) is True
         _settle(pipeline, pid)
     state = pipeline.status(pid)
+    # The scenario itself: deep failed, finalize never ran, and the scoped
+    # barrier has cleared, so neither A4 nor A9 hides the old run.
     assert not state["any_running"]
+    assert state["deep_enrichment"]["phase"] == "failed"
+    assert state["finalize"] is None
+    barrier = read_reset_barrier(pid)
+    assert barrier is None
+    last = _journal_last_runs(
+        pid, state, barrier_active=barrier is not None, idx_dir=idx_dir,
+    )
+    assert last["finalize"] is None
+
+
+def test_failed_forced_solo_regenerate_hides_the_pre_wipe_finalize_run(project, pipeline):
+    """Regenerate is forced by default, so U15 deletes the stage's files
+    before its worker runs, and nothing restores them when the worker
+    fails. The solo run is journaled under its stage id (R8) and leaves
+    status() once it ends, so finalize's older run must not be served
+    over the deleted files."""
+    from prep.api.routers.pipeline import _journal_last_runs
+    from prep.services.pipeline.stages import StageId
+
+    pid, idx_dir = project
+    _old_finalize_run(pid)
+    (idx_dir / "atlas.json").write_text("{}", encoding="utf-8")
+
+    with patch(
+        "prep.services.pipeline.orchestrator.WorkerFactory.create_worker",
+        return_value=_boom,
+    ):
+        assert pipeline.run_single_stage(pid, StageId.ATLAS, force=True) is True
+        _settle(pipeline, pid)
+    assert not (idx_dir / "atlas.json").exists()
+    state = pipeline.status(pid)
     assert state["finalize"] is None
     last = _journal_last_runs(pid, state, barrier_active=False, idx_dir=idx_dir)
     assert last["finalize"] is None
+
+
+def test_finalize_group_stages_do_not_stamp_the_marker(project, pipeline):
+    """Only a solo run stamps at stage start: a finalize group run's own
+    journal row is newer than any wipe it does."""
+    pid, idx_dir = project
+    # As a forced rebuild's chain leaves it, so U15 wipes each stage.
+    pipeline._force_from_start_runs.add(pid)
+    with _instant_workers():
+        assert pipeline.run_finalize(pid, force_from_start=True) is True
+        _settle(pipeline, pid)
+    assert not (idx_dir / REBUILD_WIPED_AT_FILENAME).exists()
 
 
 def test_completed_rebuild_serves_its_own_finalize_run(project, pipeline):

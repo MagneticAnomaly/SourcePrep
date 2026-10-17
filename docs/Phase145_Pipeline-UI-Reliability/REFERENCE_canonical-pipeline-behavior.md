@@ -27,6 +27,7 @@
 | 2026-10-17 | §5.4 gains the forced-rebuild rule: all three Danger Zone rebuilds refuse over an active run before any barrier, wipe or store clear, and drop a paused run they redo (`e01953a5`, `4866c0bf`, Rebuild all follow-up). | same, §8 |
 | 2026-10-17 | §1.1 durable mirror: the journal now records `"skipped"` (freshness, disabled and worker skips) and `"user_stopped"` (user cancel) alongside completed/failed; still not `restored_from_backup` (M1 amendments A2, A3). | test_phase145_m1_user_stop_journal.py, test_phase145_m1_worker_skip.py |
 | 2026-10-17 | §4: S6 gains `rebuild_wiped_at.json`. A forced Fast or Deep rebuild stamps finalize (its concept and antibody stores are emptied); `/pipeline/status` does not serve a journal run that finished before its group's wipe (M1 Task 2 follow-up). | test_phase145_m1_rebuild_wipe_marker.py |
+| 2026-10-17 | §4: a forced solo finalize-stage run (Regenerate) also stamps finalize, since U15 deletes its files and a failed worker leaves them deleted. §6.6: `last_runs` is served (Task 2) and lists when it is not: any group running (A4), barrier keeps only `failed` (A9), the wipe marker (M1 Task 2 review fixes). | test_phase145_m1_rebuild_wipe_marker.py, test_phase145_m1_status_last_runs.py |
 
 ---
 
@@ -156,7 +157,7 @@ From `_TRANSITIONS`. Anything absent is rejected (`transition()` returns False; 
 | What ran most recently, with skip reasons? | S3 | — |
 | Is this project's pipeline a forced rebuild? | orchestrator memory `_force_from_start_runs` — **not an S-store; candidate to move onto S1 (M2)**. Dropped by a non-forced start only when no group is active or paused. | S6 `.reset_barrier` (scope) |
 | Has finalize processed the current changeset? | S6 `finalize_consumed_changeset.json` (written by a full finalize run) | — |
-| Which groups' outputs did the last rebuild wipe, and when? | S6 `rebuild_wiped_at.json` (`{group: epoch}`, written by `_wipe_rebuild_caches`) | `/pipeline/status` `last_runs` omits journal runs that finished earlier |
+| Which groups' outputs did the last rebuild wipe, and when? | S6 `rebuild_wiped_at.json` (`{group: epoch}`, written by `_wipe_rebuild_caches` and by forced solo finalize-stage runs) | `/pipeline/status` `last_runs` omits journal runs that finished earlier |
 | Was the current fast_sync started by an explicit Run? | orchestrator memory `_explicit_runs` — read once at fast_sync completion; only exempts the run from the Phase 26 budget throttle. Chaining never depends on it. | — |
 
 **Target invariant — the resolution order (M1).** The dashboard resolves each row by consulting, in order: S1's terminal verdict for the stage → S1's positional facts for a live run → the cold-state derivation from artifact counts. The full order, in the real UI vocabulary, is §7.1.
@@ -283,7 +284,7 @@ The watcher calls `trigger_build` → `run_fast_sync`. Since three-gates v2 the 
 | Disk state | Today | Target |
 |---|---|---|
 | Paused run on disk | `hydrate_paused_runs_from_disk` rebuilds S1 from S3 + pause marker; prior stages written `"completed"` directly; S4 not consulted | **(target, M3 / OQ6)**: cross-check S4 before hydrating; refuse into a visible state on mismatch |
-| No live run | `status()` returns `null` for the group; the UI falls back to cold state | **(target, M1)**: `/pipeline/status` adds `last_runs.<group>` from S10 so terminal verdicts survive the restart |
+| No live run | `status()` returns `null` for the group; `/pipeline/status` serves `last_runs.<group>` from S10 (M1 Task 2), but the UI does not read it yet and falls back to cold state | **(target, M1)**: the UI resolves rows from `last_runs.<group>` so terminal verdicts survive the restart. Not served: all null while any group runs (M1 A4); under a reset barrier only `failed` verdicts are kept, and an entry with none left is null (A9); a run that finished before its group's `rebuild_wiped_at.json` stamp (§4) is null. The journal is cleared on full reset. |
 
 ### 6.7 Crash detected mid-run
 

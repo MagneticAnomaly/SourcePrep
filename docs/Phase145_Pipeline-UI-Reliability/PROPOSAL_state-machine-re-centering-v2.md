@@ -71,7 +71,7 @@ Where an amendment and a task below disagree, the amendment wins. Line numbers a
   - Task 9's known-gaps list adds the direct writes for `user_stopped` (journaled since A2), `restored_from_backup` (`recovery.py` ~:859) and worker skips (A3).
   - Task 6 Step 5 rationale: "any verdict present is from the current run *of that group*". A scoped Deep rebuild leaves fast's earlier live verdicts in place, which is harmless.
 
-**Execution order:** 1 (+A1) → 1b (A2) → 1c (A3) → 2 (+A2 map, A4, A5, A9, A12) → 3 → 4 (+A6) → 5 → 6 (+A13) → 7 (+A7, A8) → 8 → 9 (+A13) → docs (A2, A4, A11) → 10.
+**Execution order:** 1 (+A1) → 1b (A2) → 1c (A3) → 2 (+A2 map, A4, A5, A9, A12) → 3 → 4 (+A6) → 5 → 6 (+A13) → 7 (+A7, A8) → 8 → 9 (+A13) → docs (A2, A4, A9, A11, Task 2 wipe marker; R2 and REFERENCE §6.6 were updated with the Task 2 review fixes) → 10.
 
 ## 0. What changed from v1, and why
 
@@ -2056,7 +2056,7 @@ Mark this proposal **executed** (with commit SHAs), update README §2a/§2n/§2r
 | # | Risk | Mitigation |
 |---|---|---|
 | R1 | A zero-output `warning` makes its group rollup "mixed" (REFERENCE §7.4). Visible change. | Intended: the header stops claiming complete. Called out in the PR. |
-| R2 | Journal verdicts describe a run whose outputs were later changed by a reset. | Suppressed while a reset barrier is active (Task 2); the journal is also cleared by `index_destroy_project` on full reset. |
+| R2 | Journal verdicts describe a run whose outputs were later changed by a reset. | `last_runs` is all null while any group runs (A4). Under a reset barrier only `failed` verdicts are kept, and an entry with none left is null (A9). A journal run that finished before its group's `rebuild_wiped_at.json` stamp is not served; the stamp is written by `_wipe_rebuild_caches` (forced Fast and Deep rebuilds) and by forced solo finalize-stage runs (Task 2 follow-up). The journal is also cleared by `index_destroy_project` on full reset. |
 | R3 | Downstream `running` → `not_built` (I1) hides a genuinely running downstream worker. | Dispatch is strictly sequential (E13); a running downstream worker would itself be the bug. I1 has never been observed failing in the other direction. |
 | R4 | Verdict `completed` overrides a cold `not_built` that was honestly "artifact missing". | That case is exactly what `zero_output_stages` reports for the defect stages; for the others an empty artifact is a valid result. |
 | R5 | Old daemons send neither `last_runs` nor `zero_output_stages` nor `stage_errors`. | All three are optional end to end; the UI falls back to today's behavior. |

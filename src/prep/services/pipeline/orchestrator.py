@@ -92,7 +92,11 @@ REBUILD_WIPED_AT_FILENAME = "rebuild_wiped_at.json"
 # rebuilt group is not listed: U15 defers its file wipes to each stage's
 # start inside the new run, whose own journal row is newer than the
 # marker. A fast_sync rebuild also drops deep_enrichment's state machine,
-# but touches none of its outputs, so its journal verdicts still hold.
+# and touches none of its outputs except the deep-typed docs in
+# knowledge_documents.json (wiped with fast knowledge); status counts
+# deep_knowledge from deep_knowledge_manifest.json, so its verdict and
+# cold state agree. A forced solo finalize-stage run stamps finalize too
+# (U15 call site in _advance_pipeline).
 _REBUILD_WIPED_GROUPS: tuple[str, ...] = ("finalize",)
 
 
@@ -2944,6 +2948,15 @@ class PipelineOrchestrator:
         # reset until new data is ready to replace it" semantics the
         # user explicitly asked for.
         if run.project_id in self._force_from_start_runs:
+            # Phase 145 M1 (Task 2 follow-up): a forced solo Regenerate is
+            # journaled under its stage id (R8) and leaves status() once it
+            # ends, so if its worker fails nothing restores the files wiped
+            # here and /pipeline/status would serve finalize's older journal
+            # run over them. Stamp first, the same safe direction as
+            # _wipe_rebuild_caches. A finalize group run needs no stamp: its
+            # own journal row is newer than any wipe it does.
+            if run.group == stage.value:
+                self._record_rebuild_wiped(run.project_id, ("finalize",))
             try:
                 pfl_for_wipe = self._get_file_logger(run.project_id)
                 self._wipe_stage_files_for_rebuild(run.project_id, stage.value, pfl_for_wipe)
