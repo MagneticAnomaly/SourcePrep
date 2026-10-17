@@ -61,11 +61,26 @@ export const POSITIONAL_PHASES: ReadonlySet<string> = new Set([
   'queued', 'running', 'pausing', 'paused', 'cancelling',
 ]);
 
+/**
+ * S1 ACTIVE_STATES — the phases that make /pipeline/status any_running
+ * true. PAUSED is not active.
+ */
+export const ACTIVE_PHASES: ReadonlySet<string> = new Set([
+  'queued', 'running', 'pausing', 'cancelling', 'recovering',
+]);
+
 export function normalizeVerdict(raw: string | undefined): StageVerdict | undefined {
   if (!raw) return undefined;
+  // Only "failed" ever carried a detail suffix (pre-M1 daemons).
   if (raw === 'failed' || raw.startsWith('failed:')) return 'failed';
-  if (raw === 'completed' || raw === 'skipped' || raw === 'user_stopped') return raw;
-  if (raw.startsWith('restored_from_backup')) return 'restored_from_backup';
+  if (
+    raw === 'completed' ||
+    raw === 'skipped' ||
+    raw === 'user_stopped' ||
+    raw === 'restored_from_backup'
+  ) {
+    return raw;
+  }
   return undefined;
 }
 
@@ -88,6 +103,12 @@ export function groupRunViewsFrom(
   lastRuns: PipelineLastRuns | undefined,
   legacy: Record<GroupKey, LegacyGroupProps>,
 ): GroupRunViews {
+  // Phase 145 M1 (A4): the backend nulls last_runs while any group runs,
+  // but live runs arrive by SSE and last_runs only by poll. Until the next
+  // poll, a run that just started would pair with the previous poll's
+  // journal verdicts (a forced Fast rebuild painting old finalize verdicts
+  // over stores it is emptying), so the client applies the same rule.
+  const anyActive = Object.values(live ?? {}).some((r) => r != null && ACTIVE_PHASES.has(r.phase));
   const one = (key: GroupKey): GroupRunView => {
     const run = live?.[key];
     if (run) {
@@ -104,7 +125,7 @@ export function groupRunViewsFrom(
         source: 'live',
       };
     }
-    const last = lastRuns?.[key];
+    const last = anyActive ? undefined : lastRuns?.[key];
     if (last) return { stageResults: last.stage_results ?? {}, source: 'journal' };
     if (live === undefined) {
       // Callers that predate pipelineGroups (Storybook, older tests) pass

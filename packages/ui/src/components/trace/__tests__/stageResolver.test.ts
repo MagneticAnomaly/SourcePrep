@@ -75,6 +75,9 @@ describe('normalizeVerdict', () => {
     expect(normalizeVerdict(undefined)).toBeUndefined();
     expect(normalizeVerdict('')).toBeUndefined();
     expect(normalizeVerdict('mystery')).toBeUndefined();
+    // Only "failed" carries a detail suffix; recovery.py writes the exact value.
+    expect(normalizeVerdict('restored_from_backup_v2')).toBeUndefined();
+    expect(normalizeVerdict('restored_from_backup: x')).toBeUndefined();
   });
 });
 
@@ -99,8 +102,11 @@ describe('step 1 — terminal verdicts win', () => {
     expect(r('stale', 'catalogue', live('completed', undefined, { catalogue: 'completed' }))).toBe('stale');
   });
 
-  it('restored_from_backup behaves like completed', () => {
-    expect(r('not_built', 'clustering', live('running', 'deepening', { clustering: 'restored_from_backup' }))).toBe('complete');
+  it('restored_from_backup behaves like completed, zeroOutput included', () => {
+    const g = live('running', 'deepening', { clustering: 'restored_from_backup' });
+    expect(r('not_built', 'clustering', g)).toBe('complete');
+    // _zero_output_stages flags restored stages as well as completed ones.
+    expect(r('not_built', 'clustering', g, { zeroOutput: true })).toBe('warning');
   });
 
   it('skipped ends any running/pending cold state, else keeps cold (§2a)', () => {
@@ -114,6 +120,7 @@ describe('step 1 — terminal verdicts win', () => {
   it('user_stopped (a cancel, EVIDENCE E10) shows idle instead of activity, else cold', () => {
     const g = live('cancelled', undefined, { enrichment: 'user_stopped' });
     expect(r('running', 'enrichment', g)).toBe('idle');
+    expect(r('queued', 'enrichment', g)).toBe('idle');
     expect(r('complete', 'enrichment', g)).toBe('complete');
   });
 
@@ -192,9 +199,27 @@ describe('step 2 — positional rules (live runs only)', () => {
     expect(r('not_built', 'clustering', live('failed', 'enrichment'))).toBe('not_built');
   });
 
-  it('running and paused groups both apply the downstream rule', () => {
+  it('every positional phase applies the downstream rule (A7: paused too)', () => {
     expect(r('not_built', 'clustering', live('running', 'enrichment'))).toBe('not_built');
     expect(r('complete', 'clustering', live('paused', 'enrichment'))).toBe('not_built');
+    expect(r('complete', 'audit', live('pausing', 'rules'))).toBe('not_built');
+    expect(r('complete', 'audit', live('cancelling', 'rules'))).toBe('not_built');
+    expect(r('complete', 'audit', live('queued', 'rules'))).toBe('not_built');
+  });
+
+  it('legacy props: a current stage with no phase anchors like a running group', () => {
+    // Ported from freezeGreen.test.ts › i3SafeStageState "groupPhase=undefined
+    // preserves existing behavior", through groupRunViewsFrom's legacy branch.
+    const legacyView = (currentStage?: string): GroupRunView =>
+      groupRunViewsFrom(undefined, undefined, { ...noLegacy, fast_sync: { currentStage } }).fast_sync;
+    expect(r('complete', 'knowledge', legacyView('augment'))).toBe('not_built');
+    expect(r('complete', 'knowledge', legacyView(undefined))).toBe('complete');
+    const legacyFinalize = groupRunViewsFrom(undefined, undefined, {
+      ...noLegacy,
+      finalize: { currentStage: 'atlas' },
+    }).finalize;
+    // CHANGED (I1): i3SafeStageState kept a downstream running row running.
+    expect(r('running', 'rules', legacyFinalize)).toBe('not_built');
   });
 
   it('the current stage keeps its cold state, except a queued group shows queued', () => {
@@ -272,6 +297,28 @@ describe('groupRunViewsFrom', () => {
     );
     expect(v.finalize).toEqual({ stageResults: { antibodies: 'completed' }, source: 'journal' });
     expect(v.fast_sync).toEqual({});
+  });
+
+  it('A4: no journal view while any live run is active, even with stale last_runs', () => {
+    // SSE delivers a fresh fast_sync run before the next poll nulls last_runs.
+    const lastRuns = { fast_sync: null, deep_enrichment: null, finalize: last({ antibodies: 'completed' }) };
+    for (const phase of ['queued', 'running', 'pausing', 'cancelling', 'recovering'] as const) {
+      const v = groupRunViewsFrom(
+        { fast_sync: run('fast_sync', phase, 'structural', {}), deep_enrichment: null, finalize: null },
+        lastRuns,
+        noLegacy,
+      );
+      expect(v.finalize).toEqual({});
+    }
+    // A paused or finished run is not active (S1 ACTIVE_STATES), so the journal applies.
+    for (const phase of ['paused', 'completed', 'failed'] as const) {
+      const v = groupRunViewsFrom(
+        { fast_sync: run('fast_sync', phase, null, {}), deep_enrichment: null, finalize: null },
+        lastRuns,
+        noLegacy,
+      );
+      expect(v.finalize).toEqual({ stageResults: { antibodies: 'completed' }, source: 'journal' });
+    }
   });
 
   it('legacy props are used only when pipelineGroups is not passed at all', () => {

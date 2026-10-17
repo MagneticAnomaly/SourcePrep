@@ -41,6 +41,7 @@ Where an amendment and a task below disagree, the amendment wins. Line numbers a
   - Update the docstring, R2 and REFERENCE §6.6.
   - Add a test.
   - This also removes three SQLite reads per poll during runs.
+  - Task 4's `groupRunViewsFrom` applies the same rule on the client: no journal view while any live run is in an S1 active phase. Live runs arrive by SSE and `last_runs` only by poll, so without it a run that just started pairs with the previous poll's journal verdicts until the next poll.
 
 - **A5 (S5) · Task 2 Step 4.** Move `pipeline_state = pipeline_orchestrator.status(project_id)` to directly after `idx_dir = project_index_dir(proj)` at the top of `_build_status`.
   - Reword "Why same-snapshot matters": reading verdicts **before** counts is what guarantees a fresh `completed` is never paired with a pre-run count. The worst case is an older verdict with a newer count.
@@ -49,6 +50,7 @@ Where an amendment and a task below disagree, the amendment wins. Line numbers a
 - **A6 (S6) · Task 4 `groupRunViewsFrom`.** A run whose `group` differs from its slot key (a solo finalize-stage run surfaced through the `finalize` slot) contributes **verdicts only**: no positional rules, so rows after the solo stage keep their state.
   - Update the resolver test "solo finalize runs anchor by stage name" to match.
   - Rewrite R8: solo verdicts are served only while the solo run is active or paused, so a failed solo Regenerate disappears once it ends. Accepted for M1.
+  - Harness I3 anchors on the same slot, so it must skip a slot whose `group` differs from its key, or it reports the rows A6 keeps as violations during a solo Regenerate (Task 8 Step 3b).
 
 - **A7 (S7) · §2 and risk register.** A PAUSED live run anchors positional rules, and restart hydration pauses by default, so rows downstream of the paused stage render `not_built` even with prior data. This is consistent with harness I3 (paused counts as active).
   - Add a §2 row and risk **R10**.
@@ -1790,7 +1792,7 @@ git commit -m "test(ui): pin the S1-first row resolution in the rendered panel"
 ## Task 8: Harness invariant I16 — row state agrees with terminal verdicts
 
 **Files:**
-- Modify: `tools/phase145_uat/invariants.py` (new function before `ALL_INVARIANTS` at `:538`; register it)
+- Modify: `tools/phase145_uat/invariants.py` (new function before `ALL_INVARIANTS` at `:538`; register it; I3 skips solo finalize-stage runs, Step 3b)
 - Test: `tests/test_phase145_invariants.py` (new cases; update the two id-set assertions at `:661` and `:691`)
 
 I14 reads a row's **text**; nothing reads its **state** against `stage_results` (EVIDENCE E25).
@@ -1932,6 +1934,38 @@ Register it — `ALL_INVARIANTS` gains a last entry:
 
 Update the module docstring's invariant map (it lists I13–I15 near `:46`) with: `I16 → Phase 145 v2 M1 (row state disagrees with a terminal stage_results verdict)`.
 
+- [ ] **Step 3b: I3 skips a solo finalize-stage run (A6)**
+
+`status()` surfaces a solo Regenerate through the `finalize` slot with `group` set to its stage id. The resolver gives such a run verdicts only (A6), so the rows after the solo stage keep their state; before M1, `i3SafeStageState` anchored on the solo stage and I3 agreed. In `I3_downstream_not_complete`'s loop, directly after the `ACTIVE_PIPELINE_PHASES` check:
+
+```python
+        # Phase 145 M1 (A6): a solo finalize-stage run (group = its stage
+        # id) anchors no positional rule, so its downstream rows keep state.
+        if slot.get("group") not in (None, group):
+            continue
+```
+
+Append to `tests/test_phase145_invariants.py`, after the I3 cases:
+
+```python
+def test_I3_skips_a_solo_finalize_stage_run(page: Page) -> None:
+    # A6: rows after a solo Regenerate's stage keep their state.
+    page.set_content(
+        _html(
+            _row("atlas", "complete"),
+            _row("rules", "complete"),
+            _row("concepts", "running", current=True),
+            _row("audit", "complete"),
+            _row("antibodies", "complete"),
+        )
+    )
+    api = {"finalize": {"group": "concepts", "phase": "running", "current_stage": "concepts"}}
+    assert I3_downstream_not_complete(page, api).passed
+    # The finalize group run itself still anchors.
+    api["finalize"]["group"] = "finalize"
+    assert not I3_downstream_not_complete(page, api).passed
+```
+
 - [ ] **Step 4: Run the whole invariant suite**
 
 Run: `.venv/bin/pytest tests/test_phase145_invariants.py tests/test_phase145_run_session.py -v`
@@ -2062,7 +2096,7 @@ Mark this proposal **executed** (with commit SHAs), update README §2a/§2n/§2r
 | R5 | Old daemons send neither `last_runs` nor `zero_output_stages` nor `stage_errors`. | All three are optional end to end; the UI falls back to today's behavior. |
 | R6 | SSE replaces `pipelineGroups` more often than before → extra renders. | Same cadence as the existing `SYNC_RUNNING` dispatch from the same handler. |
 | R7 | The codemod regex misses a future call-site shape. | Verification greps in Task 6 Step 4 fail loudly (expect 0 / 30). |
-| R8 | Solo finalize-stage runs are keyed by stage id. `status()` surfaces one through the `finalize` slot only while it is active or paused, and it is journaled under that id, so `get_latest_run(pid, "finalize")` does not see it. | Accepted for M1: solo runs are a manual Regenerate path. Their verdicts are served only while the solo run is active or paused, so a failed solo Regenerate's `error` row falls back to cold state once the run ends. The solo run contributes verdicts only, with no positional rules, so the other finalize rows keep their state (A6). A forced solo run's wipe stamp keeps finalize's older journal run from being served over the files it deleted (R2). |
+| R8 | Solo finalize-stage runs are keyed by stage id. `status()` surfaces one through the `finalize` slot only while it is active or paused, and it is journaled under that id, so `get_latest_run(pid, "finalize")` does not see it. | Accepted for M1: solo runs are a manual Regenerate path. Their verdicts are served only while the solo run is active or paused, so a failed solo Regenerate never renders `error`: STAGE_FAILED moves the run to FAILED in the same transition that writes the verdict (`state_machine.py:178–179`), and `status()` stops surfacing it. The row then shows what the `finalize` slot serves instead: the in-memory finalize group run if one exists, else finalize's latest finished journal run if one is served, else its cold state. The solo run contributes verdicts only, with no positional rules, so the other finalize rows keep their state (A6); harness I3 skips such a slot to match (Task 8 Step 3b). A forced solo run's wipe stamp keeps finalize's older journal run from being served over the files it deleted (R2). |
 | R9 | `user_stopped` → `idle` could hide a stage that is genuinely running after a cancel. | Cancel transitions to CANCELLED synchronously (E10); nothing can run in a cancelled group. |
 
 ## Scrutiny prompts (for the independent pass)
