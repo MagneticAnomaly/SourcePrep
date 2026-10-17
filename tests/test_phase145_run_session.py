@@ -57,7 +57,7 @@ from tools.playwright_smoke import (
     _advance_scheduled_actions,
     is_any_running,
 )
-from tools.phase145_uat.invariants import ACTIVE_PIPELINE_PHASES, GROUPS
+from tools.phase145_uat.invariants import ACTIVE_PIPELINE_PHASES, ALL_INVARIANTS, GROUPS
 
 
 # ── Fixture builders ──────────────────────────────────────────────
@@ -464,6 +464,23 @@ class TestRenderScorecard:
         # Mapped-to-findings row also emitted.
         assert "Op-3 iter 2 I13" in md
         assert INV_TO_FINDING["I13"] in md
+
+    def test_every_registered_invariant_maps_to_a_finding(self):
+        # An invariant_failure's id comes from the events log, not from
+        # SHIPPED_INVARIANTS, so every registered invariant needs a mapping
+        # or its "Mapped to findings" row reads "?" (Phase 145 M1, I16).
+        registered = {fn.__name__.split("_", 1)[0] for fn in ALL_INVARIANTS}
+        assert registered <= set(INV_TO_FINDING)
+        m = _manifest_with([
+            IterResult(
+                op_id="Op-1", iter_num=1, run_dir="/tmp/run_c", status="fail",
+                invariants=dict.fromkeys(SHIPPED_INVARIANTS, True),
+                failures=[{"invariant_id": "I16", "count": 2,
+                           "first_evidence": {"stage_id": "antibodies"}}],
+            ),
+        ])
+        md = render_scorecard(m, today="2026-06-22")
+        assert f"| Op-1 iter 1 I16 | {INV_TO_FINDING['I16']} |" in md
 
     def test_trends_emit_per_op_per_invariant_failure_rate(self):
         m = _manifest_with([

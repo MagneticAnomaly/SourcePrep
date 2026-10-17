@@ -136,7 +136,8 @@ OPERATIONS: tuple[Operation, ...] = (
 
 OP_BY_ID: dict[str, Operation] = {op.id: op for op in OPERATIONS}
 
-# Maps every shipped invariant to the §-letter finding it primarily targets.
+# Maps every registered invariant (ALL_INVARIANTS, incl. those without a
+# Results column) to the §-letter finding it primarily targets.
 # Mirrors the docstrings on the invariant functions + PROPOSAL §3 table.
 # Used for the SCORECARD "Mapped to findings" section so the doc stays
 # self-explanatory without forcing the reader back to the proposal.
@@ -145,6 +146,9 @@ INV_TO_FINDING: dict[str, str] = {
     "I2":  "defensive (no §2r evidence today)",
     "I3":  "§2r (intra-group); cross-group leak NOT covered — see §9.1",
     "I13": "§2u §6.2",
+    "I14": "§9.3 #30 (\"Not run\" text against a completed stage)",
+    "I15": "§9.3 #31 (percent chip over 100%)",
+    "I16": "Phase 145 v2 M1 (row state vs terminal verdict)",
 }
 
 SHIPPED_INVARIANTS: tuple[str, ...] = ("I1", "I2", "I3", "I13")

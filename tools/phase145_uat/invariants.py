@@ -105,6 +105,10 @@ ACTIVE_PIPELINE_PHASES: frozenset[str] = frozenset({
     "running", "pausing", "paused", "recovering", "cancelling",
 })
 
+# Group phases where the dashboard may paint the group's paused stage
+# "paused" in place of its resolved state. I16 uses this set.
+PAUSED_PIPELINE_PHASES: frozenset[str] = frozenset({"paused", "pausing"})
+
 
 @dataclass
 class InvariantResult:
@@ -302,6 +306,11 @@ def I3_downstream_not_complete(page: Page, api: dict[str, Any]) -> InvariantResu
     moved past the reported current_stage. The harness's persistence gate
     suppresses single-tick races; only failures that persist across the
     persistence window are emitted.
+
+    Edge case (Phase 145 M1, A6): a slot whose group differs from its key
+    (a solo finalize-stage run surfaced through the finalize slot) anchors
+    nothing, matching stageResolver's groupRunViewsFrom; such slots are
+    skipped.
 
     KNOWN GAP — CROSS-GROUP STALE LEAK NOT COVERED. I3 only inspects rows
     in groups whose phase is in ACTIVE_PIPELINE_PHASES. If deep_enrichment
@@ -568,21 +577,24 @@ def I16_row_state_matches_terminal_verdict(
     the text is fine (REFERENCE §7.5 #7, Phase 145 v2 M1).
 
     Quiet on rows with no verdict, on "skipped"/"user_stopped", and on
-    rows of a paused/pausing group (the paused stage's row renders
-    "paused" in place of its resolved state). Reads live group
-    stage_results only — never last_runs.
+    the row a paused/pausing group paints "paused" in place of its
+    resolved state. The group's other rows are still checked: StageRow
+    paints only the paused stage, and restart hydration writes a
+    "completed" verdict for every stage before the resume index (A7).
+    Reads live group stage_results only — never last_runs.
     """
     label = "row state agrees with the stage's terminal verdict"
     verdicts = _flat_stage_results(api)
     if not verdicts:
         return InvariantResult("I16", label, True, {})
     paused_groups = {
-        g for g in GROUPS if (api.get(g) or {}).get("phase") in ("paused", "pausing")
+        g for g, slot in _group_phases(api).items()
+        if slot.get("phase") in PAUSED_PIPELINE_PHASES
     }
     failures = []
     for row in _scrape_rows(page):
         sid = row["stage_id"]
-        if STAGE_TO_GROUP.get(sid) in paused_groups:
+        if STAGE_TO_GROUP.get(sid) in paused_groups and row["state"] == "paused":
             continue
         raw = verdicts.get(sid)
         if raw is None:

@@ -1108,7 +1108,7 @@ def test_I15_treats_100_01_as_failure(page: Page) -> None:
 # ── Registry includes the new invariants ─────────────────────────
 
 
-def test_all_invariants_registry_includes_i14_and_i15() -> None:
+def test_all_invariants_registry_pins_every_invariant() -> None:
     """ALL_INVARIANTS is what watch_until_idle iterates per poll. If a
     new invariant is added without updating the tuple, it never runs
     against live data. Pin the registry.
@@ -1154,10 +1154,29 @@ def test_I16_quiet_for_skipped_and_user_stopped(page: Page) -> None:
     assert I16_row_state_matches_terminal_verdict(page, api).passed
 
 
-def test_I16_quiet_for_rows_in_a_paused_group(page: Page) -> None:
-    page.set_content(_html(_row("enrichment", "paused")))
-    api = {"deep_enrichment": {"phase": "paused", "stage_results": {"enrichment": "completed"}}}
+def test_I16_fires_when_restored_from_backup_verdict_row_is_not_built(page: Page) -> None:
+    page.set_content(_html(_row("antibodies", "not_built")))
+    api = {"finalize": {"phase": "completed", "stage_results": {
+        "antibodies": "restored_from_backup"}}}
+    r = I16_row_state_matches_terminal_verdict(page, api)
+    assert not r.passed
+    assert r.evidence["failures"][0]["expected_canon"] == "complete"
+
+
+@pytest.mark.parametrize("phase", ["paused", "pausing"])
+def test_I16_quiet_only_for_the_paused_row_of_a_paused_group(page: Page, phase: str) -> None:
+    # StageRow paints only the paused stage "paused"; the group's other
+    # rows render their resolved state, so a completed verdict upstream
+    # (restart hydration writes one per stage before the resume index)
+    # still has to read complete.
+    page.set_content(_html(_row("enrichment", "complete"), _row("clustering", "paused")))
+    api = {"deep_enrichment": {"phase": phase, "stage_results": {
+        "enrichment": "completed", "clustering": "completed"}}}
     assert I16_row_state_matches_terminal_verdict(page, api).passed
+    page.set_content(_html(_row("enrichment", "not_built"), _row("clustering", "paused")))
+    r = I16_row_state_matches_terminal_verdict(page, api)
+    assert not r.passed
+    assert [f["stage_id"] for f in r.evidence["failures"]] == ["enrichment"]
 
 
 def test_I16_passes_without_stage_results(page: Page) -> None:
