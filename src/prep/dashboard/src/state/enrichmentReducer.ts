@@ -72,9 +72,11 @@ export interface EnrichmentState {
   deepEnrichmentPhase: string | undefined
   finalizePhase: string | undefined
   // Phase 145 v2 (M1): raw S1 group runs (hydrate, poll and SSE), the
-  // journal's last finished run per group and the backend zero-output
-  // list (hydrate and poll only — SSE carries neither). The pipeline
-  // panel resolves every row from these (packages/ui stageResolver.ts).
+  // journal's last finished run per group (hydrate and poll only — SSE
+  // carries no last_runs) and the backend zero-output list, which hydrate
+  // and poll set; an SSE PIPELINE_GROUPS can only drop the entries whose
+  // verdict, or the run carrying it, changed. The pipeline panel resolves
+  // every row from these (packages/ui stageResolver.ts).
   pipelineGroups: PipelineGroupRuns
   pipelineLastRuns: PipelineLastRuns | undefined
   zeroOutputStages: string[]

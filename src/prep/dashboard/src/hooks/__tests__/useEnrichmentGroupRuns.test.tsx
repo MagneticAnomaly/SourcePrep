@@ -10,7 +10,7 @@
  *   - hydrate and poll dispatch all three;
  *   - an SSE event replaces the group runs and leaves the other two alone,
  *     except that it drops a zero-output flag whose verdict it replaces;
- *   - an older daemon that sends neither new field leaves them empty;
+ *   - a body with neither new field (an older daemon) clears them;
  *   - a project switch clears all three, and a late rehydrate or focus
  *     response for the old project (pipeline, augment, epistemic or module
  *     status) does not paint its state onto the new one (F-77).
@@ -100,10 +100,19 @@ describe('useEnrichment — Phase 145 v2 M1 group runs', () => {
     expect(result.current.zeroOutputStages).toEqual(['enrichment'])
   })
 
-  it('an older daemon that sends neither new field leaves them empty', async () => {
+  it('a body with neither new field (an older daemon) clears them', async () => {
+    // From a hydrate that set both, so keeping the previous values (e.g.
+    // `action.lastRuns ?? state.pipelineLastRuns` in the reducer) fails here.
+    let body = status({ last_runs: lastRuns, zero_output_stages: ['enrichment'] })
+    const { result, client } = setup(async () => body)
+    await waitFor(() => expect(result.current.pipelineLastRuns).toEqual(lastRuns))
+    expect(result.current.zeroOutputStages).toEqual(['enrichment'])
+    expect(client.getPipelineStatus).toHaveBeenCalledTimes(1)
+
     const fast = run('fast_sync', 'completed', { catalogue: 'completed' })
-    const { result } = setup(async () => status({ fast_sync: fast }))
-    await waitFor(() => expect(result.current.pipelineGroups.fast_sync).toEqual(fast))
+    body = status({ fast_sync: fast })
+    await act(() => result.current.refreshStageDataFromPipeline())
+    expect(result.current.pipelineGroups.fast_sync).toEqual(fast)
     expect(result.current.pipelineLastRuns).toBeUndefined()
     expect(result.current.zeroOutputStages).toEqual([])
   })

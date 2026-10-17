@@ -3,12 +3,13 @@
  * row-resolver slices it receives.
  *
  * App.tsx and PanelEnrichmentProps carry pipelineGroups / pipelineLastRuns /
- * zeroOutputStages, but the three <GraphEnrichmentPipeline> attributes land
- * with Task 6, which adds the component props (before that the dashboard tsc
- * fails with TS2322). Once the component declares them, nothing else notices
- * a missing attribute: the props are optional, so tsc stays green, and the
- * component tests pass the props directly. The live panel would quietly keep
- * resolving rows from cold state.
+ * zeroOutputStages (tsc enforces those: App passes them), but the three
+ * <GraphEnrichmentPipeline> attributes land with Task 6, which adds the
+ * component props (before that the dashboard tsc fails with TS2322). Once
+ * the component declares them, nothing else notices a missing attribute: the
+ * props are optional, so tsc stays green, and the component tests pass the
+ * props directly. The live panel would quietly keep resolving rows from cold
+ * state.
  *
  * Source pins, like packages/ui statsSafeState.test.ts. Each forwarding pin
  * is skipped until GraphEnrichmentPipeline declares that prop, then fails
@@ -30,10 +31,6 @@ const SLICES = ['pipelineGroups', 'pipelineLastRuns', 'zeroOutputStages'] as con
 const declares = (src: string, name: string) => new RegExp(`^\\s*${name}\\?:`, 'm').test(src)
 
 describe('useDashboardPanels — Phase 145 v2 M1 pipeline slices', () => {
-  it.each(SLICES)('PanelEnrichmentProps declares %s', (name) => {
-    expect(declares(PANELS, name)).toBe(true)
-  })
-
   for (const name of SLICES) {
     it.skipIf(!declares(COMPONENT, name))(
       `forwards ${name} to <GraphEnrichmentPipeline> once the component declares it`,

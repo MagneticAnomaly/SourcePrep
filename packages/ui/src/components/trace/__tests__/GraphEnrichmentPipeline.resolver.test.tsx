@@ -183,9 +183,10 @@ describe('GraphEnrichmentPipeline — rows resolve from S1 (Phase 145 v2 M1)', (
     expect(stateOf('structural')).toBe('complete');
     expect(stateOf('inferred_edges')).toBe('complete');
     // The anchor keeps its cold state ('stale'), which StageRow paints paused.
-    // data-stage-state reads 'paused' whatever the anchor resolves to, so the
-    // stats line (derived from the resolved state) pins the cold state: the
-    // prior run's coverage, not 'Not run'.
+    // data-stage-state reads 'paused' for any resolved state but complete or
+    // disabled (isStagePaused excludes those two), so it cannot tell 'stale'
+    // from, say, 'not_built'. The stats line (derived from the resolved
+    // state) pins the cold state: the prior run's coverage, not 'Not run'.
     expect(stateOf('catalogue')).toBe('paused');
     expect(row('catalogue')).toHaveTextContent('Paused · 33% coverage · 90% conf');
     expect(row('catalogue')).not.toHaveTextContent('Not run');
@@ -231,7 +232,8 @@ describe('GraphEnrichmentPipeline — rows resolve from S1 (Phase 145 v2 M1)', (
       const rules = row('rules');
       expect(stateOf('rules')).toBe('error');
       // isRunning is true for error && isRebuilding, so the row keeps the
-      // current-stage indicator and draws the progress bar, not the stats line.
+      // current-stage indicator and draws the progress bar, with the stats
+      // line ('Failed', asserted last) under it.
       expect(within(rules).getByTestId('current-stage-indicator')).toBeInTheDocument();
       // The rebuild variant with the failed overlay (red top half at full
       // width over the green bottom half), not the orange in-progress rebuild

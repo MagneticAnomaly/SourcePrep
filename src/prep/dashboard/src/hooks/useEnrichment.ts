@@ -305,6 +305,11 @@ export function useEnrichment(selectedProjectId: string | null, deps: UseEnrichm
         finalizePhase: ps.finalize?.phase ?? undefined,
       })
       // Phase 145 v2 (M1): raw group runs + durable fields for the row resolver.
+      // PIPELINE_GROUPS must come first (as in the hydrate): it drops each
+      // zero-output flag whose verdict differs from the stored groups', so
+      // after PIPELINE_DURABLE it would test this poll's fresh list against
+      // the previous poll's verdicts and drop flags computed from this one's
+      // (enrichmentReducer.pipelineGroups.test.ts, "the poll re-adds").
       dispatch({ type: 'PIPELINE_GROUPS', payload: _groupRuns(ps) })
       dispatch({ type: 'PIPELINE_DURABLE', lastRuns: ps.last_runs, zeroOutputStages: ps.zero_output_stages ?? [] })
 
