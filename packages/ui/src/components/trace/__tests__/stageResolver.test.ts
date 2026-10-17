@@ -1,0 +1,302 @@
+/**
+ * Phase 145 v2 (M1) — contract for the single row resolver.
+ *
+ * Ports every i3SafeStageState case (deleted in Task 6) and adds the S1
+ * verdict, journal, zero-output and §2r cases. REFERENCE §7.1 is the
+ * spec; EVIDENCE_2026-10-06 E-numbers justify each rule.
+ */
+import { describe, it, expect } from 'vitest';
+import {
+  groupKeyForStage,
+  groupRunViewsFrom,
+  hasTerminalVerdict,
+  normalizeVerdict,
+  resolveStageState,
+  type GroupRunView,
+  type ResolveContext,
+} from '../stageResolver';
+import type { StageState } from '../GraphEnrichmentPipeline';
+import type { PipelineGroupRun, PipelineLastRun } from '../../../types';
+
+const live = (
+  phase: string,
+  currentStage?: string,
+  stageResults: Record<string, string> = {},
+): GroupRunView => ({ phase, currentStage, stageResults, source: 'live' });
+
+const journal = (stageResults: Record<string, string>): GroupRunView => ({
+  stageResults,
+  source: 'journal',
+});
+
+const r = (
+  cold: StageState,
+  stageId: string,
+  group: GroupRunView,
+  opts: Partial<Omit<ResolveContext, 'group'>> = {},
+): StageState =>
+  resolveStageState(cold, stageId, { group, isRebuilding: false, zeroOutput: false, ...opts });
+
+const run = (
+  group: string,
+  phase: PipelineGroupRun['phase'],
+  currentStage: string | null,
+  stageResults: Record<string, string>,
+): PipelineGroupRun => ({
+  project_id: 'p',
+  group,
+  phase,
+  current_stage: currentStage,
+  current_stage_index: 0,
+  total_stages: 5,
+  started_at: null,
+  finished_at: null,
+  error: null,
+  stage_results: stageResults,
+});
+
+const noLegacy = {
+  fast_sync: {},
+  deep_enrichment: {},
+  finalize: {},
+};
+
+describe('normalizeVerdict', () => {
+  it('maps the S1 vocabulary and the "failed: <detail>" prefix', () => {
+    expect(normalizeVerdict('completed')).toBe('completed');
+    expect(normalizeVerdict('skipped')).toBe('skipped');
+    expect(normalizeVerdict('failed')).toBe('failed');
+    expect(normalizeVerdict('failed: Dispatch paused on soft-hold (project=x)')).toBe('failed');
+    expect(normalizeVerdict('user_stopped')).toBe('user_stopped');
+    expect(normalizeVerdict('restored_from_backup')).toBe('restored_from_backup');
+  });
+
+  it('has no opinion on absent or unknown values', () => {
+    expect(normalizeVerdict(undefined)).toBeUndefined();
+    expect(normalizeVerdict('')).toBeUndefined();
+    expect(normalizeVerdict('mystery')).toBeUndefined();
+  });
+});
+
+describe('step 1 — terminal verdicts win', () => {
+  it('failed (plain or prefixed) renders error whatever the cold state', () => {
+    expect(r('complete', 'rules', live('failed', undefined, { rules: 'failed' }))).toBe('error');
+    expect(r('not_built', 'rules', live('failed', undefined, { rules: 'failed: boom' }))).toBe('error');
+  });
+
+  it('completed renders complete even when cold state says not_built (§2n, §9.3 #30)', () => {
+    // Upstream stage finished this run but its cold derivation lags (positional rules alone would keep not_built).
+    expect(r('not_built', 'atlas', live('running', 'concepts', { atlas: 'completed' }))).toBe('complete');
+    expect(r('disabled', 'clustering', live('completed', undefined, { clustering: 'completed' }))).toBe('complete');
+  });
+
+  it('completed + zeroOutput renders warning (§2l Thread A)', () => {
+    expect(r('not_built', 'enrichment', live('completed', undefined, { enrichment: 'completed' }), { zeroOutput: true })).toBe('warning');
+  });
+
+  it('completed keeps cold quality signals (low confidence, partial coverage)', () => {
+    expect(r('warning', 'enrichment', live('completed', undefined, { enrichment: 'completed' }))).toBe('warning');
+    expect(r('stale', 'catalogue', live('completed', undefined, { catalogue: 'completed' }))).toBe('stale');
+  });
+
+  it('restored_from_backup behaves like completed', () => {
+    expect(r('not_built', 'clustering', live('running', 'deepening', { clustering: 'restored_from_backup' }))).toBe('complete');
+  });
+
+  it('skipped ends any running/pending cold state, else keeps cold (§2a)', () => {
+    const g = live('running', 'validation', { catalogue: 'skipped' });
+    expect(r('running', 'catalogue', g)).toBe('complete');
+    expect(r('queued', 'catalogue', g)).toBe('complete');
+    expect(r('not_built', 'catalogue', g)).toBe('not_built');
+    expect(r('disabled', 'catalogue', g)).toBe('disabled');
+  });
+
+  it('user_stopped (a cancel, EVIDENCE E10) shows idle instead of activity, else cold', () => {
+    const g = live('cancelled', undefined, { enrichment: 'user_stopped' });
+    expect(r('running', 'enrichment', g)).toBe('idle');
+    expect(r('complete', 'enrichment', g)).toBe('complete');
+  });
+
+  it('journal verdicts apply after a restart (EVIDENCE E8)', () => {
+    expect(r('not_built', 'antibodies', journal({ antibodies: 'completed' }))).toBe('complete');
+    expect(r('complete', 'rules', journal({ rules: 'failed' }))).toBe('error');
+  });
+
+  it('an unknown verdict value falls through to positional/cold rules', () => {
+    expect(r('complete', 'rules', live('running', 'atlas', { rules: 'mystery' }))).toBe('not_built');
+  });
+});
+
+describe('step 2 — positional rules (live runs only)', () => {
+  // Ported from freezeGreen.test.ts › i3SafeStageState — I3 contract.
+  it('overrides downstream complete → not_built when group is active', () => {
+    for (const stageId of ['rules', 'concepts', 'audit', 'antibodies']) {
+      expect(r('complete', stageId, live('running', 'atlas'))).toBe('not_built');
+    }
+  });
+
+  it('overrides downstream stale and warning the same as complete', () => {
+    expect(r('stale', 'rules', live('running', 'atlas'))).toBe('not_built');
+    expect(r('warning', 'rules', live('running', 'atlas'))).toBe('not_built');
+  });
+
+  it('preserves complete for stages at or before current_stage', () => {
+    for (const stageId of ['atlas', 'rules', 'concepts']) {
+      expect(r('complete', stageId, live('running', 'concepts'))).toBe('complete');
+    }
+  });
+
+  it('returns cold when the live group has no current_stage', () => {
+    expect(r('complete', 'rules', live('running'))).toBe('complete');
+  });
+
+  it('CHANGED (I1): downstream running → not_built; queued/not_built/error unchanged', () => {
+    expect(r('running', 'rules', live('running', 'atlas'))).toBe('not_built');
+    expect(r('queued', 'rules', live('running', 'atlas'))).toBe('queued');
+    expect(r('not_built', 'rules', live('running', 'atlas'))).toBe('not_built');
+    expect(r('error', 'rules', live('running', 'atlas'))).toBe('error');
+  });
+
+  it('fail-opens when stage id or current_stage is unknown', () => {
+    expect(r('complete', 'mystery', live('running', 'atlas'))).toBe('complete');
+    expect(r('complete', 'rules', live('running', 'mystery'))).toBe('complete');
+  });
+
+  it('normalizes the augment alias for fast_sync current_stage', () => {
+    expect(r('complete', 'catalogue', live('running', 'augment'))).toBe('complete');
+    expect(r('complete', 'validation', live('running', 'augment'))).toBe('not_built');
+    expect(r('complete', 'knowledge', live('running', 'augment'))).toBe('not_built');
+  });
+
+  it('group isolation: a current stage from another group never anchors this row', () => {
+    expect(r('complete', 'group_reasoning', live('running', 'inferred_edges'))).toBe('complete');
+  });
+
+  it('deep_enrichment downstream override — T4 baseline scenario', () => {
+    const g = live('running', 'enrichment');
+    expect(r('complete', 'enrichment', g)).toBe('complete');
+    for (const s of ['group_reasoning', 'clustering', 'deepening', 'deep_knowledge']) {
+      expect(r('complete', s, g)).toBe('not_built');
+    }
+  });
+
+  it('§9.3 #28/#29: a completed group coerces rows with no verdict to complete', () => {
+    expect(r('running', 'enrichment', live('completed'))).toBe('complete');
+    expect(r('idle', 'group_reasoning', live('completed'))).toBe('complete');
+    expect(r('not_built', 'clustering', live('completed'))).toBe('complete');
+    expect(r('queued', 'deepening', live('completed'))).toBe('complete');
+  });
+
+  it('does NOT coerce when the group is cancelled or failed', () => {
+    expect(r('running', 'enrichment', live('cancelled', 'enrichment'))).toBe('running');
+    expect(r('not_built', 'clustering', live('failed', 'enrichment'))).toBe('not_built');
+  });
+
+  it('running and paused groups both apply the downstream rule', () => {
+    expect(r('not_built', 'clustering', live('running', 'enrichment'))).toBe('not_built');
+    expect(r('complete', 'clustering', live('paused', 'enrichment'))).toBe('not_built');
+  });
+
+  it('the current stage keeps its cold state, except a queued group shows queued', () => {
+    expect(r('not_built', 'catalogue', live('running', 'catalogue'))).toBe('not_built');
+    expect(r('rerunning', 'catalogue', live('running', 'catalogue'))).toBe('rerunning');
+    expect(r('complete', 'catalogue', live('queued', 'catalogue'))).toBe('queued');
+    expect(r('running', 'catalogue', live('pausing', 'catalogue'))).toBe('running');
+  });
+
+  it('§2r: an upstream row with no verdict cannot still be running', () => {
+    expect(r('running', 'inferred_edges', live('running', 'catalogue'))).toBe('complete');
+    expect(r('not_built', 'inferred_edges', live('running', 'catalogue'))).toBe('not_built');
+  });
+
+  it('A6: a solo finalize-stage run contributes verdicts only (EVIDENCE E14)', () => {
+    // run_single_stage registers a solo Regenerate under its stage id, and
+    // status() surfaces it through the finalize slot while it is active or
+    // paused. Its current stage says nothing about the other finalize rows:
+    // no anchoring, no downstream not_built, so every row keeps its state.
+    const viewOf = (soloRun: PipelineGroupRun): GroupRunView =>
+      groupRunViewsFrom({ fast_sync: null, deep_enrichment: null, finalize: soloRun }, undefined, noLegacy)
+        .finalize;
+    for (const phase of ['running', 'paused'] as const) {
+      const solo = viewOf(run('concepts', phase, 'concepts', {}));
+      expect(solo).toEqual({ stageResults: {}, source: 'live' });
+      expect(r('running', 'rules', solo)).toBe('running');
+      expect(r('complete', 'audit', solo)).toBe('complete');
+      expect(r('complete', 'antibodies', solo)).toBe('complete');
+    }
+    // The solo run's own verdict still applies (a stop is written while CANCELLING).
+    const stopped = viewOf(run('concepts', 'cancelling', 'concepts', { concepts: 'user_stopped' }));
+    expect(r('running', 'concepts', stopped)).toBe('idle');
+    expect(r('complete', 'audit', stopped)).toBe('complete');
+  });
+
+  it('journal views never trigger positional rules', () => {
+    expect(r('complete', 'rules', { ...journal({}), currentStage: 'atlas', phase: 'running' })).toBe('complete');
+  });
+
+  it('a view with no source returns cold', () => {
+    expect(r('complete', 'rules', {})).toBe('complete');
+  });
+});
+
+describe('rebuild promotion', () => {
+  it('promotes running and queued to rebuilding during a rebuild', () => {
+    expect(r('running', 'catalogue', live('running', 'catalogue'), { isRebuilding: true })).toBe('rebuilding');
+    expect(r('complete', 'catalogue', live('queued', 'catalogue'), { isRebuilding: true })).toBe('rebuilding');
+  });
+
+  it('leaves terminal states alone during a rebuild', () => {
+    expect(r('complete', 'structural', live('running', 'catalogue', { structural: 'completed' }), { isRebuilding: true })).toBe('complete');
+  });
+});
+
+describe('groupRunViewsFrom', () => {
+  const last = (stage_results: Record<string, string>): PipelineLastRun => ({
+    source: 'journal', run_id: 'r', status: 'completed', finished_at: 1, stage_results, error: null,
+  });
+
+  it('a live run wins over the journal', () => {
+    const v = groupRunViewsFrom(
+      { fast_sync: null, deep_enrichment: null, finalize: run('finalize', 'running', 'atlas', {}) },
+      { fast_sync: null, deep_enrichment: null, finalize: last({ antibodies: 'completed' }) },
+      noLegacy,
+    );
+    expect(v.finalize).toEqual({ phase: 'running', currentStage: 'atlas', stageResults: {}, source: 'live' });
+  });
+
+  it('the journal is used when the group has no live run', () => {
+    const v = groupRunViewsFrom(
+      { fast_sync: null, deep_enrichment: null, finalize: null },
+      { fast_sync: null, deep_enrichment: null, finalize: last({ antibodies: 'completed' }) },
+      noLegacy,
+    );
+    expect(v.finalize).toEqual({ stageResults: { antibodies: 'completed' }, source: 'journal' });
+    expect(v.fast_sync).toEqual({});
+  });
+
+  it('legacy props are used only when pipelineGroups is not passed at all', () => {
+    const legacy = { fast_sync: { phase: 'completed' }, deep_enrichment: { currentStage: 'enrichment' }, finalize: {} };
+    const v = groupRunViewsFrom(undefined, undefined, legacy);
+    expect(v.fast_sync).toEqual({ phase: 'completed', currentStage: undefined, source: 'live' });
+    expect(v.deep_enrichment).toEqual({ phase: 'running', currentStage: 'enrichment', source: 'live' });
+    expect(v.finalize).toEqual({});
+    const ignored = groupRunViewsFrom({ fast_sync: null, deep_enrichment: null, finalize: null }, undefined, legacy);
+    expect(ignored.fast_sync).toEqual({});
+  });
+});
+
+describe('helpers', () => {
+  it('groupKeyForStage maps the 15 stages and rejects unknowns', () => {
+    expect(groupKeyForStage('knowledge')).toBe('fast_sync');
+    expect(groupKeyForStage('deep_knowledge')).toBe('deep_enrichment');
+    expect(groupKeyForStage('antibodies')).toBe('finalize');
+    expect(groupKeyForStage('mystery')).toBeNull();
+  });
+
+  it('hasTerminalVerdict reads the stage group view', () => {
+    const views = { fast_sync: {}, deep_enrichment: live('running', 'clustering', { enrichment: 'completed' }), finalize: {} };
+    expect(hasTerminalVerdict('enrichment', views)).toBe(true);
+    expect(hasTerminalVerdict('clustering', views)).toBe(false);
+    expect(hasTerminalVerdict('mystery', views)).toBe(false);
+  });
+});

@@ -2062,7 +2062,7 @@ Mark this proposal **executed** (with commit SHAs), update README §2a/§2n/§2r
 | R5 | Old daemons send neither `last_runs` nor `zero_output_stages` nor `stage_errors`. | All three are optional end to end; the UI falls back to today's behavior. |
 | R6 | SSE replaces `pipelineGroups` more often than before → extra renders. | Same cadence as the existing `SYNC_RUNNING` dispatch from the same handler. |
 | R7 | The codemod regex misses a future call-site shape. | Verification greps in Task 6 Step 4 fail loudly (expect 0 / 30). |
-| R8 | Solo finalize runs keyed by stage id are journaled under that id, so `get_latest_run(pid, "finalize")` does not see them. | Accepted for M1: solo runs are a manual regenerate path; their live verdict is still served while the run exists. |
+| R8 | Solo finalize-stage runs are keyed by stage id. `status()` surfaces one through the `finalize` slot only while it is active or paused, and it is journaled under that id, so `get_latest_run(pid, "finalize")` does not see it. | Accepted for M1: solo runs are a manual Regenerate path. Their verdicts are served only while the solo run is active or paused, so a failed solo Regenerate's `error` row falls back to cold state once the run ends. The solo run contributes verdicts only, with no positional rules, so the other finalize rows keep their state (A6). A forced solo run's wipe stamp keeps finalize's older journal run from being served over the files it deleted (R2). |
 | R9 | `user_stopped` → `idle` could hide a stage that is genuinely running after a cancel. | Cancel transitions to CANCELLED synchronously (E10); nothing can run in a cancelled group. |
 
 ## Scrutiny prompts (for the independent pass)
