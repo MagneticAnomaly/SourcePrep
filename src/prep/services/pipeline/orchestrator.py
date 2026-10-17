@@ -3261,7 +3261,6 @@ class PipelineOrchestrator:
                     "Pipeline %s/%s — stage %s failed: %s",
                     project_id, matching_run.group, stage.value, slot.error,
                 )
-                matching_run.stage_results[stage.value] = f"failed: {slot.error}"
 
             # Release scheduler slot (outside lock)
             _release_node = getattr(matching_run, '_current_node_id', None)

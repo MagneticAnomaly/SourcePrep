@@ -270,6 +270,9 @@ class PipelineGroupStateMachine:
     finished_at: Optional[float] = None
     error: Optional[str] = None
     stage_results: Dict[str, str] = field(default_factory=dict)
+    # Phase 145 v2 (M1): failure detail per stage. stage_results keeps the
+    # canonical "failed" so live S1 and the journal share one vocabulary.
+    stage_errors: Dict[str, str] = field(default_factory=dict)
 
     # Journal integration
     journal_run_id: Optional[str] = None
@@ -392,6 +395,7 @@ class PipelineGroupStateMachine:
                 self.finished_at = None
                 self.error = None
                 self.stage_results = {}
+                self.stage_errors = {}
 
             elif event == Event.STAGE_COMPLETED:
                 stage = self.current_stage
@@ -409,6 +413,7 @@ class PipelineGroupStateMachine:
                 stage = self.current_stage
                 if stage:
                     self.stage_results[stage] = "failed"
+                    self.stage_errors[stage] = detail or f"Stage {stage} failed"
                 self.error = detail or f"Stage {stage} failed"
                 self.finished_at = now
 
@@ -431,6 +436,7 @@ class PipelineGroupStateMachine:
                 self.finished_at = None
                 self.error = None
                 self.stage_results = {}
+                self.stage_errors = {}
                 self.journal_run_id = None
 
             # Record history
@@ -477,6 +483,7 @@ class PipelineGroupStateMachine:
                 "finished_at": self.finished_at,
                 "error": self.error,
                 "stage_results": dict(self.stage_results),
+                "stage_errors": dict(self.stage_errors),
                 "journal_run_id": self.journal_run_id,
                 "is_active": self.is_active,
                 "is_paused": self.is_paused,

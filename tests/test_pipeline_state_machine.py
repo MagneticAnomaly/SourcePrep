@@ -693,3 +693,43 @@ class TestFinalizeGroup:
         assert sm.state == PipelineState.PAUSED
         sm.transition(Event.RESUME)
         assert sm.state == PipelineState.RUNNING
+
+
+# ── Phase 145 v2 M1 Task 1: stage_errors ─────────────────────────
+
+class TestStageErrors:
+    """stage_results keeps the canonical "failed"; the detail lives in
+    stage_errors (REFERENCE §1.1, EVIDENCE E11)."""
+
+    def test_stage_failed_records_detail_separately(self):
+        sm = make_sm()
+        sm.transition(Event.START)
+        sm.transition(Event.STAGE_FAILED, detail="Stage structural failed: boom")
+        assert sm.stage_results["structural"] == "failed"
+        assert sm.stage_errors["structural"] == "Stage structural failed: boom"
+
+    def test_stage_failed_without_detail_records_default(self):
+        sm = make_sm()
+        sm.transition(Event.START)
+        sm.transition(Event.STAGE_FAILED)
+        assert sm.stage_errors["structural"] == "Stage structural failed"
+
+    def test_start_and_reset_clear_stage_errors(self):
+        sm = make_sm()
+        sm.transition(Event.START)
+        sm.transition(Event.STAGE_FAILED, detail="x")
+        sm.transition(Event.RESET)
+        assert sm.stage_errors == {}
+        sm.transition(Event.START)
+        sm.transition(Event.STAGE_FAILED, detail="y")
+        sm.transition(Event.RESET)
+        sm.transition(Event.START)
+        assert sm.stage_errors == {}
+
+    def test_to_dict_exposes_stage_errors(self):
+        sm = make_sm()
+        sm.transition(Event.START)
+        sm.transition(Event.STAGE_FAILED, detail="x")
+        d = sm.to_dict()
+        assert d["stage_results"] == {"structural": "failed"}
+        assert d["stage_errors"] == {"structural": "x"}
