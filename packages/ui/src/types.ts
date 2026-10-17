@@ -1143,7 +1143,32 @@ export interface PipelineGroupRun {
   finished_at: number | null;
   error: string | null;
   stage_results: Record<string, string>;
+  /** Phase 145 v2 (M1): failure detail per stage (stage_results keeps "failed"). Absent on older daemons. */
+  stage_errors?: Record<string, string>;
   is_queued?: boolean;
+}
+
+/** Phase 145 v2 (M1): the three live S1 group runs from /pipeline/status or SSE. */
+export type PipelineGroupRuns = {
+  fast_sync: PipelineGroupRun | null;
+  deep_enrichment: PipelineGroupRun | null;
+  finalize: PipelineGroupRun | null;
+};
+
+/** Phase 145 v2 (M1): latest finished journal run (store S10) for a group with no live run. */
+export interface PipelineLastRun {
+  source: 'journal';
+  run_id: string;
+  status: 'completed' | 'failed' | 'cancelled';
+  finished_at: number | null;
+  stage_results: Record<string, string>;
+  error: string | null;
+}
+
+export interface PipelineLastRuns {
+  fast_sync: PipelineLastRun | null;
+  deep_enrichment: PipelineLastRun | null;
+  finalize: PipelineLastRun | null;
 }
 
 /**
@@ -1375,6 +1400,10 @@ export interface PipelineStatus {
   branch_state?: any | null;
   /** barrier status included in live poll response */
   barrier?: BarrierStatus;
+  /** Phase 145 v2 (M1): journal verdicts for groups with no live run. Absent on older daemons. */
+  last_runs?: PipelineLastRuns;
+  /** Phase 145 v2 (M1): completed stages whose artifact is empty where empty is a defect. */
+  zero_output_stages?: string[];
 }
 
 /**
