@@ -61,6 +61,8 @@ import {
   type TokenBudgetData,
   type AtlasStatus,
   type RulesStatus,
+  type PipelineGroupRuns,
+  type PipelineLastRuns,
   type ConceptsStatus,
   type AuditPipelineStatus,
   type AntibodiesStatus,
@@ -221,6 +223,10 @@ export interface PanelEnrichmentProps {
   fastSyncPhase?: string
   deepEnrichmentPhase?: string
   finalizePhase?: string
+  /** Phase 145 v2 (M1): see enrichmentReducer. */
+  pipelineGroups?: PipelineGroupRuns
+  pipelineLastRuns?: PipelineLastRuns
+  zeroOutputStages?: string[]
   rulesStatus?: RulesStatus
   conceptsStatus?: ConceptsStatus
   auditPipelineStatus?: AuditPipelineStatus

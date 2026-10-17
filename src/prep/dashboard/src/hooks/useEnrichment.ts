@@ -1,5 +1,5 @@
 import { useReducer, useCallback, useEffect, useRef } from 'react'
-import { useApiClient, type PipelineStatus, type KnowledgeEmbeddingStatus, type RebuildScope } from '@prep/ui'
+import { useApiClient, type PipelineStatus, type PipelineGroupRuns, type KnowledgeEmbeddingStatus, type RebuildScope } from '@prep/ui'
 import {
   enrichmentReducer,
   initialEnrichmentState,
@@ -49,6 +49,15 @@ function _isStageActive(stage: unknown): boolean {
   if (!stage || typeof stage !== 'object') return false
   const s = stage as { running?: unknown; slot_phase?: unknown }
   return s.running === true || s.slot_phase === 'running'
+}
+
+/** Phase 145 v2 (M1): the three S1 group runs from a status or SSE payload. */
+function _groupRuns(ps: Pick<PipelineStatus, 'fast_sync' | 'deep_enrichment' | 'finalize'>): PipelineGroupRuns {
+  return {
+    fast_sync: ps.fast_sync ?? null,
+    deep_enrichment: ps.deep_enrichment ?? null,
+    finalize: ps.finalize ?? null,
+  }
 }
 
 /**
@@ -116,6 +125,9 @@ function _hydratePipelineStatus(
     deepEnrichmentPhase: ps.deep_enrichment?.phase ?? undefined,
     finalizePhase: ps.finalize?.phase ?? undefined,
   })
+  // Phase 145 v2 (M1): raw group runs + durable fields for the row resolver.
+  dispatch({ type: 'PIPELINE_GROUPS', payload: _groupRuns(ps) })
+  dispatch({ type: 'PIPELINE_DURABLE', lastRuns: ps.last_runs, zeroOutputStages: ps.zero_output_stages ?? [] })
   if (ps.stages?.inferred_edges) {
     dispatch({ type: 'INFERRED_EDGES_STATUS', payload: ps.stages.inferred_edges })
   }
@@ -289,6 +301,9 @@ export function useEnrichment(selectedProjectId: string | null, deps: UseEnrichm
         deepEnrichmentPhase: ps.deep_enrichment?.phase ?? undefined,
         finalizePhase: ps.finalize?.phase ?? undefined,
       })
+      // Phase 145 v2 (M1): raw group runs + durable fields for the row resolver.
+      dispatch({ type: 'PIPELINE_GROUPS', payload: _groupRuns(ps) })
+      dispatch({ type: 'PIPELINE_DURABLE', lastRuns: ps.last_runs, zeroOutputStages: ps.zero_output_stages ?? [] })
 
       // Finalize group running — poll path previously didn't dispatch this.
       // Phase 118 F-NEW-6: gate per-stage fallback on group active.
@@ -535,13 +550,17 @@ export function useEnrichment(selectedProjectId: string | null, deps: UseEnrichm
   // something is running.
 
   const rehydrate = useCallback((projectId: string, signal?: { aborted: boolean }) => {
+    // F-77 / Phase 145 v2 (M1): the reset handlers call this without a
+    // signal, so also drop a response that lands after a project switch —
+    // otherwise it repaints the old project's verdicts onto the new rows.
+    const stale = () => signal?.aborted || latestProjectIdRef.current !== projectId
     // Fetch all enrichment statuses in parallel
     Promise.allSettled([
       api.getAugmentStatus(projectId),
       api.getEpistemicStatus(projectId),
       api.getModuleStatus(projectId),
     ]).then(([aug, epi, mod]) => {
-      if (signal?.aborted) return
+      if (stale()) return
       if (aug.status === 'fulfilled') dispatch({ type: 'AUGMENTATION_STATUS', payload: aug.value })
       if (epi.status === 'fulfilled') dispatch({ type: 'EPISTEMIC_STATUS', payload: epi.value })
       if (mod.status === 'fulfilled') dispatch({ type: 'MODULE_STATUS', payload: mod.value })
@@ -549,7 +568,7 @@ export function useEnrichment(selectedProjectId: string | null, deps: UseEnrichm
 
     // Hydrate running flags + stage data from pipeline status
     api.getPipelineStatus(projectId).then((ps: PipelineStatus) => {
-      if (signal?.aborted) return
+      if (stale()) return
       _hydratePipelineStatus(ps, dispatch)
     }).catch(() => { /* silent — SSE will provide updates */ })
   }, [api])
@@ -593,18 +612,26 @@ export function useEnrichment(selectedProjectId: string | null, deps: UseEnrichm
   // full re-hydrate when the tab becomes visible again.
   useEffect(() => {
     if (!selectedProjectId) return
+    const pid = selectedProjectId
+    // F-77 / Phase 145 v2 (M1): a focus that lands as the user switches
+    // projects must not repaint this project's verdicts onto the next one.
+    const stale = () => latestProjectIdRef.current !== pid
     const onVisibilityChange = () => {
       if (document.hidden) return
-      void api.getPipelineStatus(selectedProjectId).then((ps: PipelineStatus) => {
+      void api.getPipelineStatus(pid).then((ps: PipelineStatus) => {
+        if (stale()) return
         _hydratePipelineStatus(ps, dispatch)
       }).catch(() => { /* silent */ })
-      void api.getAugmentStatus(selectedProjectId).then((status) => {
+      void api.getAugmentStatus(pid).then((status) => {
+        if (stale()) return
         dispatch({ type: 'AUGMENTATION_STATUS', payload: status })
       }).catch(() => { /* silent */ })
-      void api.getEpistemicStatus(selectedProjectId).then((status) => {
+      void api.getEpistemicStatus(pid).then((status) => {
+        if (stale()) return
         dispatch({ type: 'EPISTEMIC_STATUS', payload: status })
       }).catch(() => { /* silent */ })
-      void api.getModuleStatus(selectedProjectId).then((status) => {
+      void api.getModuleStatus(pid).then((status) => {
+        if (stale()) return
         dispatch({ type: 'MODULE_STATUS', payload: status })
       }).catch(() => { /* silent */ })
     }
@@ -661,6 +688,8 @@ export function useEnrichment(selectedProjectId: string | null, deps: UseEnrichm
       deepEnrichmentPhase: deep?.phase ?? undefined,
       finalizePhase: pipelineEvent.finalize?.phase ?? undefined,
     })
+    // Phase 145 v2 (M1): live group runs only — SSE carries no last_runs.
+    dispatch({ type: 'PIPELINE_GROUPS', payload: _groupRuns(pipelineEvent) })
 
     // Sync paused flags — check 'paused' (state machine), 'pausing'
     // (intermediate — worker flushing), and legacy 'failed' + error

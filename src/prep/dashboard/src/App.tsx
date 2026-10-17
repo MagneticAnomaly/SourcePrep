@@ -469,6 +469,10 @@ function App() {
     fastSyncPhase,
     deepEnrichmentPhase,
     finalizePhase,
+    // Phase 145 v2 (M1): raw group runs + journal verdicts for the row resolver.
+    pipelineGroups,
+    pipelineLastRuns,
+    zeroOutputStages,
     handleRunAugmentation, handleRunEpistemic, handleRunModuleSynthesis,
     handleRunDeepening, handleRunKnowledgeBuild,
     handlePausePipeline, handleResumePipeline, handleSwapModel,
@@ -1029,6 +1033,9 @@ function App() {
       fastSyncPhase,
       deepEnrichmentPhase,
       finalizePhase,
+      pipelineGroups,
+      pipelineLastRuns,
+      zeroOutputStages,
       refreshStageDataFromPipeline,
       // Phase 117: scoped rebuild + stop handlers
       triggerRebuild,

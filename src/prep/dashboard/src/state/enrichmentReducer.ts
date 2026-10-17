@@ -11,6 +11,8 @@ import type {
   AuditPipelineStatus,
   AntibodiesStatus,
   ArcheologyStatus,
+  PipelineGroupRuns,
+  PipelineLastRuns,
 } from '@prep/ui'
 
 // ── State ─────────────────────────────────────────────────────
@@ -69,6 +71,13 @@ export interface EnrichmentState {
   fastSyncPhase: string | undefined
   deepEnrichmentPhase: string | undefined
   finalizePhase: string | undefined
+  // Phase 145 v2 (M1): raw S1 group runs (hydrate, poll and SSE), the
+  // journal's last finished run per group and the backend zero-output
+  // list (hydrate and poll only — SSE carries neither). The pipeline
+  // panel resolves every row from these (packages/ui stageResolver.ts).
+  pipelineGroups: PipelineGroupRuns
+  pipelineLastRuns: PipelineLastRuns | undefined
+  zeroOutputStages: string[]
   // Finalize stage statuses (Phase 96)
   rulesStatus?: RulesStatus
   conceptsStatus?: ConceptsStatus
@@ -112,6 +121,9 @@ export const initialEnrichmentState: EnrichmentState = {
   fastSyncPhase: undefined,
   deepEnrichmentPhase: undefined,
   finalizePhase: undefined,
+  pipelineGroups: { fast_sync: null, deep_enrichment: null, finalize: null },
+  pipelineLastRuns: undefined,
+  zeroOutputStages: [],
   fastPausedStage: undefined,
   deepPausedStage: undefined,
   finalizePausedStage: undefined,
@@ -138,6 +150,11 @@ export type EnrichmentAction =
   | { type: 'SYNC_RUNNING'; inferredEdgesRunning: boolean; augmenting: boolean; validating: boolean; epistemicRunning: boolean; groupReasoningRunning: boolean; clusterRunning: boolean; atlasRunning: boolean; deepeningRunning: boolean; fastKnowledgeBuilding: boolean; deepKnowledgeBuilding: boolean; fastCurrentStage?: string; deepCurrentStage?: string; fastSyncPhase?: string; deepEnrichmentPhase?: string; finalizePhase?: string }
   // Sync paused flags (from pipeline phase: paused | pausing | legacy failed)
   | { type: 'SYNC_PAUSED'; fastPaused: boolean; deepPaused: boolean; finalizePaused: boolean; fastPausedStage?: string; deepPausedStage?: string; finalizePausedStage?: string }
+  // Phase 145 v2 (M1): raw S1 group runs (hydrate, poll and SSE)
+  | { type: 'PIPELINE_GROUPS'; payload: PipelineGroupRuns }
+  // Phase 145 v2 (M1): journal last runs + zero-output list (hydrate and poll
+  // only — a separate action so an SSE event cannot wipe them)
+  | { type: 'PIPELINE_DURABLE'; lastRuns: PipelineLastRuns | undefined; zeroOutputStages: string[] }
   // Manual stage start (optimistic UI feedback)
   | { type: 'STAGE_STARTED'; stage: StageName }
   // Manual stage failure (revert optimistic flag)
@@ -221,6 +238,12 @@ export function enrichmentReducer(state: EnrichmentState, action: EnrichmentActi
         deepEnrichmentPhase: action.deepEnrichmentPhase,
         finalizePhase: action.finalizePhase,
       }
+
+    case 'PIPELINE_GROUPS':
+      return { ...state, pipelineGroups: action.payload }
+
+    case 'PIPELINE_DURABLE':
+      return { ...state, pipelineLastRuns: action.lastRuns, zeroOutputStages: action.zeroOutputStages }
 
     case 'SYNC_PAUSED':
       return {
