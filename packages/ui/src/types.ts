@@ -1148,14 +1148,18 @@ export interface PipelineGroupRun {
   is_queued?: boolean;
 }
 
-/** Phase 145 v2 (M1): the three live S1 group runs from /pipeline/status or SSE. */
-export type PipelineGroupRuns = {
-  fast_sync: PipelineGroupRun | null;
-  deep_enrichment: PipelineGroupRun | null;
-  finalize: PipelineGroupRun | null;
-};
+/**
+ * Phase 145 v2 (M1): the three live S1 group runs from /pipeline/status or SSE.
+ * Picked from PipelineStatus so the two declarations cannot drift.
+ */
+export type PipelineGroupRuns = Pick<PipelineStatus, 'fast_sync' | 'deep_enrichment' | 'finalize'>;
 
-/** Phase 145 v2 (M1): latest finished journal run (store S10) for a group with no live run. */
+/**
+ * Phase 145 v2 (M1): latest finished journal run (store S10) for a group with no
+ * in-memory run, served only while no group runs (A4). Under a reset barrier
+ * stage_results keeps only "failed" verdicts (A9). In a legacy cancelled run a
+ * "failed" verdict is served as "user_stopped" (A2).
+ */
 export interface PipelineLastRun {
   source: 'journal';
   run_id: string;
@@ -1165,6 +1169,7 @@ export interface PipelineLastRun {
   error: string | null;
 }
 
+/** Phase 145 v2 (M1): PipelineStatus.last_runs, every group key present, each null or a journal run. */
 export interface PipelineLastRuns {
   fast_sync: PipelineLastRun | null;
   deep_enrichment: PipelineLastRun | null;
@@ -1400,9 +1405,17 @@ export interface PipelineStatus {
   branch_state?: any | null;
   /** barrier status included in live poll response */
   barrier?: BarrierStatus;
-  /** Phase 145 v2 (M1): journal verdicts for groups with no live run. Absent on older daemons. */
+  /**
+   * Phase 145 v2 (M1): journal verdicts for groups with no in-memory run. All null
+   * while any group runs (A4); under a reset barrier only failed verdicts are kept
+   * (A9); runs older than the last rebuild wipe are null. Absent on older daemons.
+   */
   last_runs?: PipelineLastRuns;
-  /** Phase 145 v2 (M1): completed stages whose artifact is empty where empty is a defect. */
+  /**
+   * Phase 145 v2 (M1): stages whose verdict (live, else journal) is completed or
+   * restored_from_backup and whose artifact is empty where empty is a defect
+   * (DEC-2). Absent on older daemons.
+   */
   zero_output_stages?: string[];
 }
 
