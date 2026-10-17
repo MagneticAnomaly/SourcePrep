@@ -7,7 +7,9 @@
  *    repaint them green because the legacy current-stage props are unset
  *    outside running/queued/pausing/recovering.
  * V2 a failed finalize verdict reads 'Failed', never 'Not run', next to
- *    its red badge.
+ *    its red badge; a failed fast or deep verdict whose status payload is
+ *    absent reads 'Failed', never 'Complete' (or validation's '0 issues
+ *    found' placeholder).
  * V3 a failed row's 'Failed' text is not remembered as the row's last good
  *    stats, so a later rebuild cannot restore it onto the row.
  *
@@ -24,6 +26,7 @@ import type { PipelineGroupRun } from '../../../types';
 afterEach(() => cleanup());
 
 const FAST = ['structural', 'inferred_edges', 'catalogue', 'validation', 'knowledge'];
+const DEEP = ['enrichment', 'group_reasoning', 'clustering', 'deepening', 'deep_knowledge'];
 const FIN = ['atlas', 'rules', 'concepts', 'audit', 'antibodies'];
 const allCompleted = (ids: string[]) => Object.fromEntries(ids.map((i) => [i, 'completed']));
 
@@ -112,6 +115,27 @@ describe('GraphEnrichmentPipeline — Task 6 review pins (Phase 145 v2 M1)', () 
       expect(row(stageId)).not.toHaveTextContent('Not run');
     },
   );
+
+  // structural is left out: its stats line is the graph counts the trace
+  // prop always carries.
+  it.each([
+    ...FAST.slice(1).map((id) => ['fast_sync', id] as const),
+    ...DEEP.map((id) => ['deep_enrichment', id] as const),
+  ])("V2: a failed %s verdict for %s with no status payload reads 'Failed', not 'Complete'", (group, stageId) => {
+    const ids = group === 'fast_sync' ? FAST : DEEP;
+    const results: Record<string, string> = allCompleted(ids.slice(0, ids.indexOf(stageId)));
+    results[stageId] = 'failed';
+    render(
+      <GraphEnrichmentPipeline
+        {...base}
+        pipelineGroups={{ ...noGroups, [group]: run(group, 'failed', stageId, results) }}
+      />,
+    );
+    expect(stateOf(stageId)).toBe('error');
+    expect(row(stageId)).toHaveTextContent('Failed');
+    expect(row(stageId)).not.toHaveTextContent('Complete');
+    expect(row(stageId)).not.toHaveTextContent('0 issues found');
+  });
 
   it("V3: a rebuild does not restore a failed row's 'Failed' text as its last good stats", () => {
     const seeded = { seeded: true, count: 12 };

@@ -1294,8 +1294,10 @@ export function GraphEnrichmentPipeline({
     // §9.3 #33 PR-F F5 — when safeState coerces to 'complete' (groupPhase
     // ='completed') but the data prop hasn't loaded yet (polling lag),
     // we'd previously return '' here — green chip with blank stats text.
-    // Return 'Complete' so the row reflects the badge state.
-    if (!inferredEdges) return 'Complete';
+    // Return 'Complete' so the row reflects the badge state. Phase 145 v2
+    // (M1): a failed verdict resolves the row to 'error', so it reads
+    // 'Failed' instead (as on the finalize rows, see atlasStats).
+    if (!inferredEdges) return safeState === 'error' ? 'Failed' : 'Complete';
     return `${inferredEdges.edge_count} edges discovered`;
   })();
 
@@ -1313,7 +1315,7 @@ export function GraphEnrichmentPipeline({
     }
     if (safeState === 'disabled') return 'Waiting for graph';
     if (safeState === 'not_built') return 'Not run';
-    if (!augmentation) return 'Complete';  // §9.3 #33 PR-F F5 — see inferredEdgesStats
+    if (!augmentation) return safeState === 'error' ? 'Failed' : 'Complete';  // §9.3 #33 PR-F F5 — see inferredEdgesStats
     // §9.3 #31 — defensive clamp. Matches the catalogueProgress clamp at the
     // sibling IIFE below. When augmented_nodes > total_nodes (seen live as
     // 7812/142 → 5501%), the raw ratio escapes 0-100. Data-semantics fix is
@@ -1347,6 +1349,7 @@ export function GraphEnrichmentPipeline({
     if ((safeState === 'running' || safeState === 'rebuilding')) return 'Validating...';
     if (safeState === 'disabled') return 'Waiting for catalogue';
     if (safeState === 'not_built') return 'Not run';
+    if (safeState === 'error') return 'Failed';  // Phase 145 v2 M1 — see inferredEdgesStats
     return '0 issues found'; // Placeholder until Rust validator is fully implemented
   })();
 
@@ -1363,7 +1366,7 @@ export function GraphEnrichmentPipeline({
     }
     if (safeState === 'disabled') return 'Waiting for catalogue';
     if (safeState === 'not_built') return 'Not run';
-    if (!epistemic) return 'Complete';  // §9.3 #33 PR-F F5 — see inferredEdgesStats
+    if (!epistemic) return safeState === 'error' ? 'Failed' : 'Complete';  // §9.3 #33 PR-F F5 — see inferredEdgesStats
     const conf = epistemic.avg_confidence > 0
       ? `${Math.round(epistemic.avg_confidence * 100)}% conf`
       : '';
@@ -1378,7 +1381,7 @@ export function GraphEnrichmentPipeline({
     if ((safeState === 'running' || safeState === 'rebuilding')) return 'Synthesizing...';
     if (safeState === 'disabled') return 'Waiting for enrichment';
     if (safeState === 'not_built') return 'Not run';
-    if (!modules) return 'Complete';  // §9.3 #33 PR-F F5 — see inferredEdgesStats
+    if (!modules) return safeState === 'error' ? 'Failed' : 'Complete';  // §9.3 #33 PR-F F5 — see inferredEdgesStats
     return `${modules.module_count} modules · ${modules.total_files_clustered} files`;
   })();
 
@@ -1435,7 +1438,7 @@ export function GraphEnrichmentPipeline({
       return 'Waiting for enrichment';
     }
     if (safeState === 'not_built') return 'Not run';
-    if (!deepening) return 'Complete';  // §9.3 #33 PR-F F5 — see inferredEdgesStats
+    if (!deepening) return safeState === 'error' ? 'Failed' : 'Complete';  // §9.3 #33 PR-F F5 — see inferredEdgesStats
     const settled = Number.isFinite(deepening.settled_ratio) ? deepening.settled_ratio : 0;
     const avg = Number.isFinite(deepening.avg_score) ? deepening.avg_score : 0;
     const pct = Math.round(settled * 100);
@@ -1453,7 +1456,7 @@ export function GraphEnrichmentPipeline({
     if ((safeState === 'running' || safeState === 'rebuilding')) return 'Embedding...';
     if (safeState === 'disabled') return 'Waiting for catalogue';
     if (safeState === 'not_built') return 'Not run';
-    if (!knowledge) return 'Complete';  // §9.3 #33 PR-F F5 — see inferredEdgesStats
+    if (!knowledge) return safeState === 'error' ? 'Failed' : 'Complete';  // §9.3 #33 PR-F F5 — see inferredEdgesStats
     return `${knowledge.chunks_embedded} chunks embedded`;
   })();
 
@@ -1472,7 +1475,7 @@ export function GraphEnrichmentPipeline({
     if ((safeState === 'running' || safeState === 'rebuilding')) return 'Re-embedding with deep data...';
     if (safeState === 'disabled') return 'Waiting for enrichment + clusters';
     if (safeState === 'not_built') return 'Not run';
-    if (!deepKnowledgeSource) return 'Complete';  // §9.3 #33 PR-F F5 — see inferredEdgesStats
+    if (!deepKnowledgeSource) return safeState === 'error' ? 'Failed' : 'Complete';  // §9.3 #33 PR-F F5 — see inferredEdgesStats
     return `${deepKnowledgeSource.chunks_embedded} chunks embedded`;  // Total includes deep + fast
   })();
 
@@ -1558,7 +1561,7 @@ export function GraphEnrichmentPipeline({
         if (safeState === 'disabled') return 'Waiting for enrichment';
         if (safeState === 'not_built') return 'Not run';
         if (groupReasoning?.enabled && groupReasoning?.group_count > 0) return `${groupReasoning.group_count} groups analyzed`;
-        return 'Complete';
+        return safeState === 'error' ? 'Failed' : 'Complete';  // Phase 145 v2 M1 — see inferredEdgesStats
       })(),
       progress: (() => {
         const isRunning = groupReasoningRunning || groupReasoning?.slot_phase === 'running' || groupReasoning?.running;
@@ -1829,9 +1832,12 @@ export function GraphEnrichmentPipeline({
       //
       // Phase 145 v2 (M1, A13): never repaint a row the state machine has
       // a verdict for. START clears a group's stage_results, so during a
-      // rebuild any verdict present is from the current run of that group
-      // (a scoped Deep rebuild leaves fast's earlier live verdicts in place,
-      // which is harmless: those rows already resolve from the verdict).
+      // rebuild any verdict present is from the current run of that group.
+      // A Deep-scoped rebuild leaves fast's earlier live verdicts in place:
+      // skipping freeze-green for them is right (they resolve from the
+      // verdict), but a stale failed one would take StageRow's
+      // error && isRebuilding branch, so the fast rows get the rebuild flag
+      // only when fast is in the rebuild's scope (U3, fastRowsRebuilding).
       // The anchors are the resolver's own (positionalAnchor), not the
       // legacy current-stage props: those are unset for a paused or
       // cancelling run, and failing open there repainted the rows the
@@ -1985,6 +1991,12 @@ export function GraphEnrichmentPipeline({
 
   // ── Phase 117: resolve active rebuild scope and RebuildingRow context ───
   const activeRebuildScope = rebuildScope(barrier);
+  // Phase 145 v2 (M1, U3): a Deep-scoped rebuild ('enrichment') does not
+  // re-run fast and leaves fast's live run in place, so a stale failed fast
+  // verdict must not render as an active rebuild stage (StageRow's
+  // error && isRebuilding branch: rebuild bar, failed overlay, current-stage
+  // indicator). A8 keeps that branch for the stages a rebuild covers.
+  const fastRowsRebuilding = isRebuilding && activeRebuildScope !== 'enrichment';
   const allStages: EnrichmentStage[] = [...fastStages, ...deepStages, ...finalizeStages];
   const stagesInScope: EnrichmentStage[] =
     activeRebuildScope === 'sync'
@@ -2133,7 +2145,7 @@ export function GraphEnrichmentPipeline({
                   onPause={stage.state === 'running' || stage.state === 'rerunning' || stage.state === 'rebuilding' ? onPausePipeline : undefined}
                   onResume={isStagePaused && onResumePipeline ? () => onResumePipeline('fast_sync') : undefined}
                   showDetails={showDetails}
-                  isRebuilding={isRebuilding}
+                  isRebuilding={fastRowsRebuilding}
                   onRebuild={onRebuild}
                 />
                 {showRecover && (

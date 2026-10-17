@@ -15,6 +15,9 @@
  * A8 a failed verdict under a rebuild barrier renders StageRow's
  *    error && isRebuilding branch: the rebuild bar with its failed overlay,
  *    and the row keeps the current-stage indicator.
+ * U3 a Deep-scoped rebuild leaves fast's live run in place, so a stale
+ *    failed fast verdict is not part of the rebuild: the fast rows do not
+ *    take that branch, and only the deep current stage is indicated.
  *
  * These render the real component (no resolver mock), so they pin the
  * wiring as well as the resolver. Each case also passes the legacy phase /
@@ -242,4 +245,43 @@ describe('GraphEnrichmentPipeline — rows resolve from S1 (Phase 145 v2 M1)', (
       expect(rules).toHaveTextContent('Failed');
     },
   );
+
+  it('U3: under a Deep-scoped rebuild a stale failed fast verdict is not an active rebuild stage', () => {
+    // A forced Deep rebuild drops finalize's state machine but not
+    // fast_sync's, so fast's earlier failed run is still live.
+    render(
+      <GraphEnrichmentPipeline
+        {...base}
+        barrier={{ active: true, reason: 'rebuild', scope: 'enrichment' }}
+        fastSyncPhase="failed"
+        deepEnrichmentPhase="running"
+        deepCurrentStage="clustering"
+        epistemic={{ enabled: true, enriched_nodes: 40, avg_confidence: 0.9, running: false }}
+        clusterRunning
+        pipelineGroups={{
+          ...noGroups,
+          fast_sync: {
+            ...run('fast_sync', 'failed', 'validation', {
+              structural: 'completed', inferred_edges: 'completed', catalogue: 'completed', validation: 'failed',
+            }),
+            error: 'boom',
+            stage_errors: { validation: 'boom' },
+          },
+          deep_enrichment: run('deep_enrichment', 'running', 'clustering', {
+            enrichment: 'completed', group_reasoning: 'completed',
+          }),
+        }}
+      />,
+    );
+    expect(stateOf('validation')).toBe('error');
+    expect(stateOf('clustering')).toBe('rebuilding');
+    const indicated = screen.getAllByTestId('current-stage-indicator')
+      .map((el) => el.closest('[data-stage-id]')?.getAttribute('data-stage-id'));
+    expect(indicated).toEqual(['clustering']);
+    // The fast row is a plain failed row: stats line, no rebuild bar.
+    const validation = row('validation');
+    expect(validation).toHaveTextContent('Failed');
+    expect(validation.querySelector('.bg-red-500')).toBeNull();
+    expect(validation.querySelector('.bg-success')).toBeNull();
+  });
 });
