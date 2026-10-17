@@ -669,8 +669,10 @@ def _journal_last_runs(
     A run that finished before a forced rebuild last wiped its group is
     ``None``: ``<idx>/rebuild_wiped_at.json`` records the wipe, because a
     rebuild whose chain stops early leaves no live run and no barrier over
-    the emptied finalize stores. A missing or garbled marker counts as no
-    wipe.
+    the emptied finalize stores. A forced solo Regenerate stamps only its
+    stage, as ``<group>.<stage>``; a verdict that finished before its
+    stage's stamp is dropped, and an entry that drop leaves empty is
+    ``None``. A missing or garbled marker counts as no wipe.
 
     All ``None`` while any group runs (A4): a forced Fast rebuild empties
     the concept and antibody stores, and its ``sync`` barrier clears at the
@@ -702,9 +704,15 @@ def _journal_last_runs(
             entry = _pj.journal.get_latest_run(project_id, group)
             if entry is None or entry.status not in ("completed", "failed", "cancelled"):
                 continue
-            if group in wiped_at and (entry.finished_at or 0.0) < wiped_at[group]:
+            finished_at = entry.finished_at or 0.0
+            if group in wiped_at and finished_at < wiped_at[group]:
                 continue
-            stage_results = dict(entry.stage_results)
+            stage_results = {
+                sid: val for sid, val in entry.stage_results.items()
+                if finished_at >= wiped_at.get(f"{group}.{sid}", 0.0)
+            }
+            if entry.stage_results and not stage_results:
+                continue
             if entry.status == "cancelled":
                 stage_results = {
                     sid: "user_stopped" if val == "failed" else val

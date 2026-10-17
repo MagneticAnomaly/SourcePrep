@@ -5,7 +5,8 @@ groups, so the dashboard lost every stage verdict (EVIDENCE E8). The
 journal keeps them; /pipeline/status now returns the latest journal run
 for each group with no live run, if that run finished (A12), while no
 group runs (A4), unless a forced rebuild wiped that group's outputs after
-the run finished (rebuild_wiped_at.json).
+the run finished (rebuild_wiped_at.json); a forced solo Regenerate's
+per-stage stamp drops only that stage's verdict.
 
 zero_output_stages: completed stages whose artifact is empty, for the
 stages where empty means a silent failure (REFERENCE §7.3).
@@ -239,6 +240,36 @@ def test_wipe_marker_only_drops_the_groups_it_names(client):
     last = _journal_last_runs("p1", {}, barrier_active=False, idx_dir=root)
     assert last["finalize"] is None
     assert last["deep_enrichment"] is not None
+
+
+# A forced solo Regenerate stamps "<group>.<stage>": only that stage's
+# verdict predates what is on disk.
+
+def test_stage_wipe_stamp_drops_only_that_stage_verdict(client):
+    _, j, root = client
+    run_id = _finish(j, "p1", "finalize", FIN, FIN)
+    finished_at = j.get_run(run_id).finished_at
+    _write_wiped_at(root, {"finalize.atlas": finished_at + 1, "finalize.rules": finished_at - 1})
+    last = _journal_last_runs("p1", {}, barrier_active=False, idx_dir=root)
+    assert last["finalize"]["run_id"] == run_id
+    assert last["finalize"]["stage_results"] == {s: "completed" for s in FIN if s != "atlas"}
+
+
+def test_entry_whose_every_verdict_was_wiped_is_not_served(client):
+    _, j, root = client
+    run_id = j.start_run("p1", "finalize", FIN)
+    j.stage_failed(run_id, "atlas", "boom")
+    _write_wiped_at(root, {"finalize.atlas": j.get_run(run_id).finished_at + 1})
+    assert _journal_last_runs("p1", {}, barrier_active=False, idx_dir=root)["finalize"] is None
+
+
+def test_stage_wipe_stamp_never_hides_an_entry_that_had_no_verdicts(client):
+    _, j, root = client
+    run_id = _finish(j, "p1", "finalize", FIN, [])
+    _write_wiped_at(root, {"finalize.atlas": j.get_run(run_id).finished_at + 1})
+    last = _journal_last_runs("p1", {}, barrier_active=False, idx_dir=root)
+    assert last["finalize"]["run_id"] == run_id
+    assert last["finalize"]["stage_results"] == {}
 
 
 @pytest.mark.parametrize("payload", ["{not json", '["finalize"]', {"finalize": "soon"}])

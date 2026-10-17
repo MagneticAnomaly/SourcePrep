@@ -82,8 +82,10 @@ def _read_finalize_consumed_changeset(idx_dir: Path) -> str | None:
 
 
 # Records when a forced rebuild last wiped each group's outputs, as
-# {group: epoch}, so /pipeline/status stops serving journal runs that
-# finished before the wipe (Phase 145 M1 Task 2 follow-up).
+# {group: epoch}, and when a forced solo Regenerate wiped one stage's, as
+# {"<group>.<stage>": epoch}, so /pipeline/status stops serving journal
+# runs, or stage verdicts, that finished before the wipe (Phase 145 M1
+# Task 2 follow-up).
 REBUILD_WIPED_AT_FILENAME = "rebuild_wiped_at.json"
 
 # Groups whose last finished run no longer describes disk once
@@ -95,13 +97,16 @@ REBUILD_WIPED_AT_FILENAME = "rebuild_wiped_at.json"
 # and touches none of its outputs except the deep-typed docs in
 # knowledge_documents.json (wiped with fast knowledge); status counts
 # deep_knowledge from deep_knowledge_manifest.json, so its verdict and
-# cold state agree. A forced solo finalize-stage run stamps finalize too
-# (U15 call site in _advance_pipeline).
+# cold state agree. A forced solo finalize-stage run stamps only its own
+# stage, as "finalize.<stage>" (U15 call site in _advance_pipeline).
 _REBUILD_WIPED_GROUPS: tuple[str, ...] = ("finalize",)
 
 
 def read_rebuild_wiped_at(idx_dir: Path) -> dict[str, float]:
-    """``{group: epoch}`` from the rebuild wipe marker; ``{}`` if absent or garbled."""
+    """``{group or group.stage: epoch}`` from the rebuild wipe marker.
+
+    ``{}`` if absent or garbled; entries without a numeric value are dropped.
+    """
     try:
         raw = json.loads((Path(idx_dir) / REBUILD_WIPED_AT_FILENAME).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -2376,8 +2381,9 @@ class PipelineOrchestrator:
             )
 
     @staticmethod
-    def _record_rebuild_wiped(project_id: str, groups: tuple[str, ...]) -> None:
-        """Stamp ``groups`` as wiped now in the rebuild wipe marker.
+    def _record_rebuild_wiped(project_id: str, keys: tuple[str, ...]) -> None:
+        """Stamp ``keys`` (groups, or ``<group>.<stage>``) as wiped now in the
+        rebuild wipe marker.
 
         Merges into the existing marker; a garbled one is replaced.
         """
@@ -2388,8 +2394,8 @@ class PipelineOrchestrator:
             idx_dir = Path(project_index_dir(require_project(project_id)))
             marker: dict[str, float] = read_rebuild_wiped_at(idx_dir)
             now = time.time()
-            for group in groups:
-                marker[group] = now
+            for key in keys:
+                marker[key] = now
             path = idx_dir / REBUILD_WIPED_AT_FILENAME
             tmp = path.with_suffix(".tmp")
             tmp.write_text(json.dumps(marker), encoding="utf-8")
@@ -2951,12 +2957,14 @@ class PipelineOrchestrator:
             # Phase 145 M1 (Task 2 follow-up): a forced solo Regenerate is
             # journaled under its stage id (R8) and leaves status() once it
             # ends, so if its worker fails nothing restores the files wiped
-            # here and /pipeline/status would serve finalize's older journal
-            # run over them. Stamp first, the same safe direction as
-            # _wipe_rebuild_caches. A finalize group run needs no stamp: its
-            # own journal row is newer than any wipe it does.
+            # here and /pipeline/status would serve finalize's older verdict
+            # for this stage over them. Stamp first, the same safe direction
+            # as _wipe_rebuild_caches. Only this stage: the other finalize
+            # verdicts (an unrelated failure included) still describe their
+            # outputs. A finalize group run needs no stamp: its own journal
+            # row is newer than any wipe it does.
             if run.group == stage.value:
-                self._record_rebuild_wiped(run.project_id, ("finalize",))
+                self._record_rebuild_wiped(run.project_id, (f"finalize.{stage.value}",))
             try:
                 pfl_for_wipe = self._get_file_logger(run.project_id)
                 self._wipe_stage_files_for_rebuild(run.project_id, stage.value, pfl_for_wipe)
