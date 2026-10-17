@@ -238,6 +238,9 @@ describe('step 2 — positional rules (live runs only)', () => {
     expect(r('rerunning', 'catalogue', live('running', 'catalogue'))).toBe('rerunning');
     expect(r('complete', 'catalogue', live('queued', 'catalogue'))).toBe('queued');
     expect(r('running', 'catalogue', live('pausing', 'catalogue'))).toBe('running');
+    // A7: a paused anchor keeps its cold state too (rendered pin: Task 7 R6).
+    expect(r('stale', 'catalogue', live('paused', 'catalogue'))).toBe('stale');
+    expect(r('complete', 'catalogue', live('paused', 'catalogue'))).toBe('complete');
   });
 
   it('§2r: an upstream row with no verdict cannot still be running', () => {

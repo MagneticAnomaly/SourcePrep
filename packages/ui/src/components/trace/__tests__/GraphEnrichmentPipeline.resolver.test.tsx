@@ -4,11 +4,14 @@
  * R1 §2n after a restart (journal verdict, 0 antibodies) → complete.
  * R2 §2l Thread A (completed + empty artifact) → warning.
  * R3 failed verdict from an older daemon ("failed: …") → error.
- * R4 §2r stale running flags → exactly one running row per group.
+ * R4 §2r stale running flags → exactly one running row per group; an
+ *    upstream row's flag is cleared by its verdict or, with none, by the
+ *    upstream positional rule.
  * R5 freeze-green does not repaint a verdict during a rebuild.
  * R6 (A7) a paused live run anchors positional rules: rows past the paused
- *    stage render not_built even with prior data on disk. Restart hydration
- *    pauses by default, so this is the after-restart panel (no barrier).
+ *    stage render not_built even with prior data on disk, and the paused
+ *    stage keeps its cold state. Restart hydration pauses by default, so
+ *    this is the after-restart panel (no barrier).
  * A8 a failed verdict under a rebuild barrier renders StageRow's
  *    error && isRebuilding branch: the rebuild bar with its failed overlay,
  *    and the row keeps the current-stage indicator.
@@ -103,13 +106,19 @@ describe('GraphEnrichmentPipeline — rows resolve from S1 (Phase 145 v2 M1)', (
     expect(stateOf('rules')).toBe('error');
   });
 
-  it('R4: stale running flags cannot put two rows of a group in a running state', () => {
+  // With a verdict, inferred_edges resolves through the verdict rule; without
+  // one, only the upstream positional rule (§2r) can stop its stale running
+  // flag from spinning.
+  it.each<{ rule: string; results: Record<string, string> }>([
+    { rule: 'verdict', results: { structural: 'completed', inferred_edges: 'completed' } },
+    { rule: 'upstream positional', results: { structural: 'completed' } },
+  ])('R4 ($rule): stale running flags cannot put two rows of a group in a running state', ({ results }) => {
     render(
       <GraphEnrichmentPipeline
         {...base}
         fastSyncPhase="running"
         fastCurrentStage="catalogue"
-        pipelineGroups={{ ...noGroups, fast_sync: run('fast_sync', 'running', 'catalogue', { structural: 'completed', inferred_edges: 'completed' }) }}
+        pipelineGroups={{ ...noGroups, fast_sync: run('fast_sync', 'running', 'catalogue', results) }}
         inferredEdgesRunning
         augmenting
         fastKnowledgeBuilding
@@ -171,7 +180,12 @@ describe('GraphEnrichmentPipeline — rows resolve from S1 (Phase 145 v2 M1)', (
     expect(stateOf('structural')).toBe('complete');
     expect(stateOf('inferred_edges')).toBe('complete');
     // The anchor keeps its cold state ('stale'), which StageRow paints paused.
+    // data-stage-state reads 'paused' whatever the anchor resolves to, so the
+    // stats line (derived from the resolved state) pins the cold state: the
+    // prior run's coverage, not 'Not run'.
     expect(stateOf('catalogue')).toBe('paused');
+    expect(row('catalogue')).toHaveTextContent('Paused · 33% coverage · 90% conf');
+    expect(row('catalogue')).not.toHaveTextContent('Not run');
     // Downstream: not reached in this run, prior data notwithstanding (A7).
     expect(stateOf('validation')).toBe('not_built');
     expect(stateOf('knowledge')).toBe('not_built');
@@ -216,13 +230,15 @@ describe('GraphEnrichmentPipeline — rows resolve from S1 (Phase 145 v2 M1)', (
       // isRunning is true for error && isRebuilding, so the row keeps the
       // current-stage indicator and draws the progress bar, not the stats line.
       expect(within(rules).getByTestId('current-stage-indicator')).toBeInTheDocument();
-      // The rebuild variant (red top half for the failed overlay, full width;
-      // green bottom half) rather than the blue initialize bar.
+      // The rebuild variant with the failed overlay (red top half at full
+      // width over the green bottom half), not the orange in-progress rebuild
+      // fill or the blue initialize bar.
       const failedFill = rules.querySelector<HTMLElement>('.bg-red-500');
       expect(failedFill).not.toBeNull();
       expect(failedFill?.style.width).toBe('100%');
       expect(rules.querySelector('.bg-success')).not.toBeNull();
       expect(rules.querySelector('.bg-orange-500')).toBeNull();
+      expect(rules.querySelector('.bg-blue-500')).toBeNull();
       expect(rules).toHaveTextContent('Failed');
     },
   );
