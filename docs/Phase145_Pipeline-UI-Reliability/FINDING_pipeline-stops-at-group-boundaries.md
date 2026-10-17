@@ -84,3 +84,11 @@ The fix:
 - **F-87b** now skips active runs too. A run that starts between the check and the wipe keeps its state machine, so `_start_group`'s guard still sees it.
 - **`/pipeline/fast` and `/pipeline/deep`** check `rebuild_blocker` before writing their barrier. They answer 409 `PIPELINE_ALREADY_RUNNING` naming the group (e.g. "Finalize is already running for this project.") or 409 `PIPELINE_PAUSED`, and leave the barrier untouched. Before, a refused forced start overwrote the running rebuild's barrier scope and then cleared it. If the orchestrator refuses because a run started after that check, the route reports it the same way and does not clear the barrier.
 - **Tests:** `TestForcedRebuildOverLiveRun` in `tests/test_pipeline_orchestrator.py` and three router tests in `tests/api/routers/test_pipeline_scoped_rebuild.py`. The router tests use a real orchestrator with a running finalize. They were seen failing on the pre-fix code; the F-87b filter test was seen failing with the filter removed.
+
+## 9. Follow-up (2026-10-17): the rebuild fixes land on main, and Rebuild all joins them
+
+- **On main:** the side-session fixes were cherry-picked as `e01953a5` (forced rebuild refuses over a live run) and `4866c0bf` (a watcher save during a rebuild keeps its flag).
+- **Rebuild all (`/pipeline/rebuild`) now follows the same rule.** It wrote its barrier before checking anything. `start_pipeline` (`357f9123`) also refused a paused deep or finalize run, although F-87b drops those on the other two rebuild paths. Now `_continue_pipeline` applies `rebuild_blocker` on a forced continuation and `_start_blocker` otherwise. The route checks `rebuild_blocker` before writing its barrier, and clears the barrier it wrote when the start is refused and nothing live owns it.
+- **Live check (smoke-test, daemon pid 11378):** with a forced Deep rebuild running, `POST /pipeline/fast {"force_from_start": true}` and `POST /pipeline/rebuild` both answered 409 `PIPELINE_ALREADY_RUNNING` ("Deep Enrichment is already running for this project."). The `.reset_barrier` file was unchanged. Deep then completed and continued to finalize, the barrier cleared at the deep boundary, and the journal held no orphaned rows.
+- **Contract:** REFERENCE §4, §5.1, §5.4, §5.5 and §6.1 are updated to match.
+

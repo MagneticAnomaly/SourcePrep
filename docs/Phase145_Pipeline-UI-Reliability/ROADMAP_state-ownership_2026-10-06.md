@@ -22,6 +22,7 @@ The pipeline's UI drift comes from one cause: the per-group state machine (store
 | Auto-incremental three gates (§2q) | **Shipped** (v2) | `PROPOSAL_auto-incremental-three-gates-v2.md` |
 | Chains always continue on success | **Shipped** `3596543a` (2026-10-05) | E22 |
 | M1.5 + one continuation rule (Run reaches finalize; honest `/pipeline/all`; Update pill → `/pipeline/all`) | **Shipped** 2026-10-16 | `FINDING_pipeline-stops-at-group-boundaries.md` |
+| Forced rebuilds never start over a live run; Rebuild all writes no barrier over one (part of M3a's barrier safety) | **Shipped** 2026-10-17 (`e01953a5`, `4866c0bf`, follow-up) | same finding, §8–§9 |
 | Serve / Build split | **Shipped in a different shape** — auto-run single authority, 2026-09-16 | E19 |
 | Archeology three-wave view | **Shipped** `2a12a97c` | E21 |
 | vitest + RTL in `packages/ui` | **Shipped** (PR-H/1) | — |

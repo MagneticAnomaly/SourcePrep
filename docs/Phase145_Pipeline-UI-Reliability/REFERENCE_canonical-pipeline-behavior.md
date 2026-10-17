@@ -22,6 +22,8 @@
 | 2026-10-06 | §8 marks shipped invariants (I1, I2, I3, I13, I14, I15) and adds I16 (proposed). | E25 |
 | 2026-10-06 | §9: each OQ given a status and owner; OQ7 gets a mechanism (scrutiny D10). | — |
 | 2026-10-06 | §10: precedent framing fixed (scrutiny D11). | — |
+| 2026-10-17 | §5.1, §5.5 and §6.1 re-derived from `_continue_pipeline`: one rule crosses every group boundary, a group with nothing to do hands on to the next, and `/pipeline/all` reports its outcome as itself (M1.5 shipped, `357f9123`). Update calls `/pipeline/all` (`05af7dbb`). | FINDING_pipeline-stops-at-group-boundaries |
+| 2026-10-17 | §5.4 gains the forced-rebuild rule: all three Danger Zone rebuilds refuse over an active run before any barrier, wipe or store clear, and drop a paused run they redo (`e01953a5`, `4866c0bf`, Rebuild all follow-up). | same, §8 |
 
 ---
 
@@ -149,6 +151,8 @@ From `_TRANSITIONS`. Anything absent is rejected (`transition()` returns False; 
 | Is a dispatch held? | S7 `_holds` | — |
 | What is the watcher doing? | S9 | (target: expose decisions via `/watch/status`, M3) |
 | What ran most recently, with skip reasons? | S3 | — |
+| Is this project's pipeline a forced rebuild? | orchestrator memory `_force_from_start_runs` — **not an S-store; candidate to move onto S1 (M2)**. Dropped by a non-forced start only when no group is active or paused. | S6 `.reset_barrier` (scope) |
+| Was the current fast_sync started by an explicit Run? | orchestrator memory `_explicit_runs` — read once at fast_sync completion; only exempts the run from the Phase 26 budget throttle. Chaining never depends on it. | — |
 
 **Target invariant — the resolution order (M1).** The dashboard resolves each row by consulting, in order: S1's terminal verdict for the stage → S1's positional facts for a live run → the cold-state derivation from artifact counts. The full order, in the real UI vocabulary, is §7.1.
 
@@ -158,18 +162,19 @@ From `_TRANSITIONS`. Anything absent is rejected (`transition()` returns False; 
 
 ### 5.1 Click **Run** (stages 1–15)
 
-The single Run button is shown only when auto-run is off. It calls `POST /projects/{id}/pipeline/all` → `run_all` (`orchestrator.py:1503`).
+The single Run button is shown only when auto-run is off. It calls `POST /projects/{id}/pipeline/all` → `start_pipeline` → `_continue_pipeline` over all three groups (`run_all` is a bool wrapper). Before each group, `_start_blocker` reads S1: an active or paused run of any group, or an archived project, stops the run. A group with nothing to do hands on to the next.
 
-| Situation | What happens today | UI today | Target |
-|---|---|---|---|
-| fast_sync run active | `run_all` returns False | 409 `PIPELINE_ALREADY_RUNNING` | Same; correct. |
-| fast_sync has work | fast starts; deep and finalize chain on success (§6.1) | Started | Same. |
-| fast current, deep has work | `run_deep_enrichment` starts directly; finalize chains on success | Started | Same. |
-| fast and deep current, finalize stale or incomplete | `run_deep_enrichment` returns False at "nothing to do" (`:1236`); **finalize never attempted** | 409 `PIPELINE_ALREADY_RUNNING` — **wrong text, nothing runs** (E27, E28) | **(target, M1.5)**: fall through to `run_finalize`; return `PIPELINE_UP_TO_DATE` only when no group had work. |
-| everything current | all return False | 409 `PIPELINE_ALREADY_RUNNING` (wrong text) | **(target, M1.5)**: 409 `PIPELINE_UP_TO_DATE`, toast "Already up to date". |
-| a group is PAUSED | not resumed by Run | — | Resume is its own action (§5.2). |
+| Situation | What happens | API answer |
+|---|---|---|
+| any group active | nothing starts, no starter or selfheal runs | 409 `PIPELINE_ALREADY_RUNNING`, naming the group |
+| any group PAUSED (and not settled) | nothing starts; Resume is its own action (§5.2) | 409 `PIPELINE_PAUSED`, naming the group |
+| fast_sync has work | fast starts; deep and finalize continue from its completion (§6.1) | 200, `first_group: fast_sync` |
+| fast current, deep has work | deep starts; finalize continues from its completion | 200, `first_group: deep_enrichment` |
+| fast and deep current, finalize stale, incomplete or with changeset adds/modifies | finalize starts | 200, `first_group: finalize` |
+| locality gate refuses a group | stops there, reason carried in the result | 403 `MODEL_LOCALITY_BLOCKED` |
+| every group current | nothing starts | 409 `PIPELINE_UP_TO_DATE`; the dashboard shows it as info |
 
-**Rebuild** (Settings → Danger Zone) is the `force_from_start` path: `POST /pipeline/rebuild` / `POST /pipeline/fast` with force. It writes the reset barrier first; if the forced run fails to start, the API clears the barrier (`pipeline.py:307`).
+Finalize's own up-to-date gate re-runs it whenever the last changeset lists added or modified files (`_finalize_has_incremental_work`), so "up to date" is rarer than it looks.
 
 ### 5.2 Click **Pause** / **Resume** on a group
 
@@ -191,7 +196,19 @@ The pause marker is written before any worker interaction (Phase 118 U23); the j
 | PAUSED | `CANCEL` → CANCELLED | Cancelled |
 | Terminal | rejected | no-op |
 
-### 5.4 **Force Reset** and **Clear barrier**
+### 5.4 Danger Zone rebuilds, **Force Reset** and **Clear barrier**
+
+**Rebuild** (Settings → Danger Zone) is the `force_from_start` path: `POST /pipeline/fast` (sync), `POST /pipeline/deep` (enrichment) and `POST /pipeline/rebuild` (all, via `start_pipeline(force_from_start=True)`). All three apply `rebuild_blocker` **before** writing the reset barrier, and the orchestrator applies it again before setting the rebuild flag, wiping caches or clearing the concept/antibody stores:
+
+| Situation | What happens | API answer |
+|---|---|---|
+| any group active (solo finalize stages included) | refused; the live run, its barrier and its state machine are untouched | 409 `PIPELINE_ALREADY_RUNNING` |
+| fast_sync PAUSED | refused (`_start_group` will not replace it; cancel it to start over). A Deep rebuild discards a hydration snapshot of it (Phase 118 G3). | 409 `PIPELINE_PAUSED` |
+| a deep or finalize run PAUSED | dropped (F-87b): the rebuild redoes its stages | started |
+| started, then refused for another reason | the route clears the barrier it wrote, unless a run that started meanwhile now owns it | as §5.1 |
+
+F-87b's state-machine cleanup inside `_wipe_rebuild_caches` never deletes an active run. A non-forced fast_sync drops a leftover rebuild flag (`_force_from_start_runs`) only when no group is active or paused, so a watcher save during a rebuild cannot strip it.
+
 
 - `POST /pipeline/force-reset` → `force_reset_stale_runs` (`orchestrator.py:1839`): any run whose current stage's build slot has been idle for more than 600 s is moved to FAILED with `STAGE_FAILED` ("Force-reset: worker crashed"). It does not fire `RESET` and does not touch the barrier.
 - `DELETE /pipeline/reset-barrier` clears `.reset_barrier` (S6). Safe no-op when none is active.
@@ -199,7 +216,7 @@ The pause marker is written before any worker interaction (Phase 118 U23); the j
 
 ### 5.5 Click **Update** (Graph Scope card)
 
-Visible when files are queued for tracing. Calls `POST /pipeline/fast` without force. On success, deep and finalize chain unconditionally (§6.1). Not-started cases return 409 `PIPELINE_UP_TO_DATE` or `PIPELINE_ALREADY_RUNNING` with the diagnostics at `pipeline.py:300–344`.
+Visible when files are queued for tracing. Takes the Run path (`POST /pipeline/all`, §5.1), so queued files go through all 15 stages; before 2026-10-16 it called `POST /pipeline/fast`.
 
 ### 5.6 Toggle **Auto-run** (project level)
 
@@ -223,8 +240,8 @@ Persists `priority_level`; the scheduler reads it on the next allocation. No S1 
 |---|---|---|
 | RUNNING, not last stage | `STAGE_COMPLETED` | `stage_results[stage] = "completed"`, index + 1, next stage dispatched |
 | RUNNING, last stage | `STAGE_COMPLETED`, then `ALL_STAGES_DONE` | COMPLETED; journal completed; S3 finalized; scoped barrier cleared for this group (`:2433`, `:2476`, `:2487`) |
-| fast_sync COMPLETED | — | **always** chains `run_deep_enrichment` unless the token budget is exhausted on a non-explicit chain (`:2495`). Incremental and forced runs invalidate deep manifests first. |
-| deep_enrichment COMPLETED | — | **always** chains `run_finalize` (`:2442`). |
+| fast_sync COMPLETED | — | **always** `_continue_pipeline(deep_enrichment, finalize)`: deep starts, or finalize if deep has nothing to do. Skipped only when the token budget is exhausted and the run was not an explicit Run (`_explicit_runs`). Incremental and forced runs invalidate deep manifests first; a forced run carries force into the continuation. |
+| deep_enrichment COMPLETED | — | **always** `_continue_pipeline(finalize)`. |
 | FAILED or CANCELLED | — | no chain. |
 
 ### 6.2 Worker fails
