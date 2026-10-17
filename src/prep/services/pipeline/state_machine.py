@@ -35,6 +35,47 @@ Valid transitions::
       └──── RECOVERING ──→ RUNNING (resume from checkpoint)
                    │
                    └──→ FAILED (recovery failed)
+
+Ownership (Phase 145, 2026-10-06):
+    This machine is the canonical store for "is the group's run active",
+    "which stage is current" and "how did each stage end in this run"
+    (``stage_results``; failure detail in ``stage_errors``). The journal
+    (pipeline_journal) mirrors verdicts durably; /pipeline/status serves
+    both; the dashboard resolves rows from them
+    (packages/ui/src/components/trace/stageResolver.ts).
+
+    The ownership table and behavior matrix are in
+    docs/Phase145_Pipeline-UI-Reliability/REFERENCE_canonical-pipeline-behavior.md.
+    Update it when you add a state, an event or a stage_results value.
+
+    Known gaps (ROADMAP M2): the skip, resume and hydration paths write
+    stage_results and current_stage_index directly instead of through an
+    Event, so they leave no TransitionRecord and fire no _on_transition
+    callback. The direct ``stage_results`` writes, verdict first:
+
+    - "skipped": freshness skip, index + 1 (orchestrator.py
+      ``_should_skip_stage_freshness``). Journaled (``stage_skipped``).
+    - "skipped": disabled-by-config skip, index + 1 (orchestrator.py
+      ``_skip_stage_disabled_by_config``). Journaled (``stage_skipped``).
+    - "skipped": worker-reported skip, overwriting the "completed" that
+      STAGE_COMPLETED just wrote (orchestrator.py ``_on_build_transition``;
+      Phase 145 M1 (A3)). Journaled (``stage_skipped``).
+    - "user_stopped": a user cancel mid-stage; no event, the cancel path
+      has already moved the machine (orchestrator.py
+      ``_on_build_transition``; Phase 145 M1 (A2)). Journaled
+      (``stage_stopped``).
+    - "completed": stages before the resume point, index set to
+      ``resume_from`` (orchestrator.py ``_start_group``). Journaled
+      (``stage_completed``).
+    - "completed": stages before the resume point of a paused run rebuilt
+      at startup, index set to the resume point (recovery.py
+      ``hydrate_paused_runs_from_disk``). Not journaled: hydration opens
+      no journal run.
+    - "restored_from_backup": stage output restored from a snapshot,
+      index + 1 (recovery.py ``try_restore_stage_from_backup``). Not
+      journaled.
+
+    RECOVERING and CRASH_DETECTED / RECOVERY_* have no callers.
 """
 
 from __future__ import annotations
@@ -257,7 +298,7 @@ class PipelineGroupStateMachine:
     Thread-safe.  All state mutations go through ``transition()``.
     """
     project_id: str
-    group: str  # "fast_sync" or "deep_enrichment"
+    group: str  # "fast_sync" | "deep_enrichment" | "finalize", or a stage id for solo runs
     stages: List[str] = field(default_factory=list)
 
     # Current state
