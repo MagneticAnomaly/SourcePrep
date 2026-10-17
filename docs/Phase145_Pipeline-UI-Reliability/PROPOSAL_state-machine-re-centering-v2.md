@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-> **STATUS: DRAFT v2 — 2026-10-06 — dry-run verified on a scratch export (see "Dry-run verification record" at the end) — awaiting one independent scrutiny pass before execution** (corpus rule, README "Working principles"). Supersedes [`PROPOSAL_state-machine-re-centering-v1.md`](PROPOSAL_state-machine-re-centering-v1.md). Written against code at `3596543a`; every code claim below was checked in [`EVIDENCE_2026-10-06_code-reverification.md`](EVIDENCE_2026-10-06_code-reverification.md) (cited as E-numbers). Milestone M1 of [`ROADMAP_state-ownership_2026-10-06.md`](ROADMAP_state-ownership_2026-10-06.md).
+> **STATUS: v2.1 — 2026-10-17 — independently scrutinized ([`SCRUTINY_v2_state-machine-re-centering.md`](SCRUTINY_v2_state-machine-re-centering.md), verdict READY WITH EDITS); amendments A1–A13 below supersede the task text where they differ; executing on branch `phase145-m1` from `4505e0b6`.** Previously: DRAFT v2 — 2026-10-06 — dry-run verified on a scratch export (see "Dry-run verification record" at the end) — awaiting one independent scrutiny pass before execution (corpus rule, README "Working principles"). Supersedes [`PROPOSAL_state-machine-re-centering-v1.md`](PROPOSAL_state-machine-re-centering-v1.md). Written against code at `3596543a`; every code claim below was checked in [`EVIDENCE_2026-10-06_code-reverification.md`](EVIDENCE_2026-10-06_code-reverification.md) (cited as E-numbers). Milestone M1 of [`ROADMAP_state-ownership_2026-10-06.md`](ROADMAP_state-ownership_2026-10-06.md).
 
 **Goal:** Every dashboard pipeline row resolves its state from the state machine's verdict for that stage (live, or from the journal after a restart) before falling back to artifact-derived cold state, so a stage that ran never reads "Not run", a failed stage renders as failed, a stage that ran and produced nothing where something was required shows a warning, and no group shows two spinners.
 
@@ -11,6 +11,67 @@
 **Tech Stack:** Python 3.11 / FastAPI / pytest (backend); TypeScript / React / vitest + happy-dom + RTL (`packages/ui`, `src/prep/dashboard`); Playwright via `tools/phase145_uat` (harness).
 
 ---
+
+## v2.1 — Amendments after the independent scrutiny (2026-10-17)
+
+Where an amendment and a task below disagree, the amendment wins. Line numbers are at `4505e0b6`. S-numbers refer to the scrutiny findings.
+
+- **A1 (S1) · Task 1 Step 2.** In the fixture teardown, replace `po._chain_deep.clear()` with `po._explicit_runs.clear()`. The Step 5 else-block is now near `orchestrator.py:3258–3264`; the text is unchanged.
+
+- **A2 (S2) · new Task 1b — the journal mirrors user stops.**
+  - Add `PipelineJournal.stage_stopped(run_id, stage)`. It sets `stage_results[stage] = "user_stopped"` and leaves status, error, `finished_at` and the heartbeat alone; `run_cancelled` / `run_paused` own those.
+  - In `_on_build_transition`'s failure branch, when `user_initiated`, call a new `_journal_stage_stopped(run, stage)` instead of `_journal_stage_failed(...)`. Real failures keep `_journal_stage_failed`. The live `user_stopped` direct write stays (M2).
+  - Tests:
+    - Journal unit: start → `stage_completed` → `stage_stopped` → `run_cancelled` gives status `cancelled` and the stage `user_stopped`.
+    - Integration through the real `_cancel_group` mid-stage (a worker blocked on a barrier): live and journal both say `user_stopped`.
+  - Task 2's `_journal_last_runs` also maps **legacy** rows: for `status == "cancelled"`, `failed` → `user_stopped`. This is safe because FAILED + CANCEL has no transition. Add a test.
+  - Docs: the REFERENCE §1.1 durable-mirror sentence; an EVIDENCE E10 note (the run is CANCELLING when the stage verdict is written).
+
+- **A3 (S3, decision) · new Task 1c — a worker-reported skip is a `skipped` verdict, not a completion.**
+  - In `_on_build_transition`'s COMPLETED branch, when `slot.result` is a dict whose `skipped` is `True`:
+    - after the STAGE_COMPLETED transition, set `stage_results[stage] = "skipped"`. This is a direct write, like the freshness and disabled skip paths; M2 routes all three through `Event.STAGE_SKIPPED`.
+    - journal `skipped` instead of `completed`.
+    - make S3 run metadata end as `skipped` with `reason = str(result.get("reason") or "skipped by worker")`, using `_update_run_metadata_for_skip` after `_write_stage_manifest_and_update_run`, or by making that helper honor the flag.
+    - The run still advances and chains as before.
+  - Add `PipelineJournal.stage_skipped(run_id, stage)` (no status change) and `_journal_stage_skipped`. Call it from the freshness-skip and disabled-skip paths too, so S10 mirrors S1 for every skip (S12).
+  - Check the readers that compare verdicts to `"completed"` (`tools/playwright_smoke.py` ~:666; `tools/phase145_uat/invariants.py` I14). Treat `skipped` as finished where they mean "the stage finished", and report what changed.
+  - Tests: a worker returning `{"skipped": True, "reason": "no_llm"}` gives live `skipped`, journal `skipped`, and the group completes and chains. `_zero_output_stages` ignores it. The DEC-2 key set is unchanged.
+
+- **A4 (S4) · Task 2 `_journal_last_runs`.** Return all-`None` while any group is active (`pipeline_state.get("any_running")`) as well as under a barrier: journal verdicts are served only while no group runs.
+  - Update the docstring, R2 and REFERENCE §6.6.
+  - Add a test.
+  - This also removes three SQLite reads per poll during runs.
+
+- **A5 (S5) · Task 2 Step 4.** Move `pipeline_state = pipeline_orchestrator.status(project_id)` to directly after `idx_dir = project_index_dir(proj)` at the top of `_build_status`.
+  - Reword "Why same-snapshot matters": reading verdicts **before** counts is what guarantees a fresh `completed` is never paired with a pre-run count. The worst case is an older verdict with a newer count.
+  - Run the status-endpoint tests.
+
+- **A6 (S6) · Task 4 `groupRunViewsFrom`.** A run whose `group` differs from its slot key (a solo finalize-stage run surfaced through the `finalize` slot) contributes **verdicts only**: no positional rules, so rows after the solo stage keep their state.
+  - Update the resolver test "solo finalize runs anchor by stage name" to match.
+  - Rewrite R8: solo verdicts are served only while the solo run is active or paused, so a failed solo Regenerate disappears once it ends. Accepted for M1.
+
+- **A7 (S7) · §2 and risk register.** A PAUSED live run anchors positional rules, and restart hydration pauses by default, so rows downstream of the paused stage render `not_built` even with prior data. This is consistent with harness I3 (paused counts as active).
+  - Add a §2 row and risk **R10**.
+  - Task 7 adds behavioral test **R6**, which pins this through `pipelineGroups`.
+
+- **A8 (S8) · Task 7.** Accept that a failed verdict under an active rebuild barrier renders StageRow's `error && isRebuilding` branch (rebuild bar, failed overlay, current-stage indicator). Pin it with a test.
+
+- **A9 (S9) · Task 2 `_journal_last_runs`.** Under a barrier, with nothing running, keep only `failed` verdicts in each entry (drop the rest), so a stuck barrier still shows the failure that explains it.
+
+- **A10 (S10) · stale base.**
+  - §1: M1.5 has shipped (`357f9123`).
+  - Lint and mypy diffs are taken against the execution base `4505e0b6`, not `3596543a`.
+  - The dry-run record's test counts have moved; re-count at execution.
+
+- **A11 (S11) · REFERENCE §7.5 #7.** Drop `skipped → complete` so it matches Task 8: `skipped` is absent from I16 by design.
+
+- **A12 (S12) · Task 2 docstring.** "The latest journal run per group, if that run finished": a newer paused, crashed or running row hides older finished ones. Accepted. `restored_from_backup` is still not journaled.
+
+- **A13 (S13) · Task 9 and Task 6 Step 5.**
+  - Task 9's known-gaps list adds the direct writes for `user_stopped` (journaled since A2), `restored_from_backup` (`recovery.py` ~:859) and worker skips (A3).
+  - Task 6 Step 5 rationale: "any verdict present is from the current run *of that group*". A scoped Deep rebuild leaves fast's earlier live verdicts in place, which is harmless.
+
+**Execution order:** 1 (+A1) → 1b (A2) → 1c (A3) → 2 (+A2 map, A4, A5, A9, A12) → 3 → 4 (+A6) → 5 → 6 (+A13) → 7 (+A7, A8) → 8 → 9 (+A13) → docs (A2, A4, A11) → 10.
 
 ## 0. What changed from v1, and why
 
