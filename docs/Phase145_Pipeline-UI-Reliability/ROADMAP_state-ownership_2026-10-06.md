@@ -313,7 +313,7 @@ M6 ── continuous; DEC-4 can land today
 | §2m native/CoreML hangs | Phase 139 embedder hardening |
 | §2u SSE burst back-pressure on Update | README §2u; revisit after M1 (fewer contradictory renders) and M1.5 |
 | Four `tests/test_pipeline_journal.py` tests fail on `main` (`test_no_checkpoint_for_safe_stage`, `test_start_group_writes_journal`, `test_cancel_writes_journal`, `test_resume_crashed_run`) | Found during the M1 dry-run; unrelated to M1. Needs its own triage |
-| A failed forced solo Regenerate leaves its files deleted, but a finalize group run still in memory from the same daemon session keeps serving that stage's `completed` verdict (and phase) over them until restart; the wipe stamp filters only the journal | PROPOSAL v2 R8; found in the M1 Task 2 hardening review |
+| A solo Regenerate's verdict is served only over a finalize run that is served (in memory, or finalize's latest journal row, finished and newer than its group wipe stamp): with none, a failed forced Regenerate's row falls back to cold state ("Not run" over the files U15 deleted) instead of `error`. The rest of this gap closed with the M1 review fix U1 (newest finished run per stage) | PROPOSAL v2 R8; found in the M1 Task 2 hardening review |
 
 ---
 

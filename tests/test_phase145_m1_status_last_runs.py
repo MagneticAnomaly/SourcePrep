@@ -6,7 +6,9 @@ journal keeps them; /pipeline/status now returns the latest journal run
 for each group with no live run, if that run finished (A12), while no
 group runs (A4), unless a forced rebuild wiped that group's outputs after
 the run finished (rebuild_wiped_at.json); a forced solo Regenerate's
-per-stage stamp drops only that stage's verdict.
+per-stage stamp drops only that stage's verdict. A tie with a stamp counts
+as before the wipe. A solo Regenerate is journaled under its stage id; its
+verdict replaces finalize's for that stage when it finished later (U1).
 
 zero_output_stages: completed stages whose artifact is empty, for the
 stages where empty means a silent failure (REFERENCE §7.3).
@@ -272,25 +274,173 @@ def test_stage_wipe_stamp_never_hides_an_entry_that_had_no_verdicts(client):
     assert last["finalize"]["stage_results"] == {}
 
 
-# Only a run (or verdict) that finished strictly before its stamp is
-# dropped; a tie keeps it.
+# A tie hides: the stamp is written before the wipe, so a run (or verdict)
+# that finished at its stamp finished at or before the wipe.
 
-def test_group_wipe_stamp_equal_to_finished_at_keeps_the_run(client):
+def test_group_wipe_stamp_equal_to_finished_at_hides_the_run(client):
     _, j, root = client
     run_id = _finish(j, "p1", "finalize", FIN, FIN)
     _write_wiped_at(root, {"finalize": j.get_run(run_id).finished_at})
-    last = _journal_last_runs("p1", {}, barrier_active=False, idx_dir=root)
-    assert last["finalize"] is not None
-    assert last["finalize"]["run_id"] == run_id
+    assert _journal_last_runs("p1", {}, barrier_active=False, idx_dir=root)["finalize"] is None
 
 
-def test_stage_wipe_stamp_equal_to_finished_at_keeps_the_verdict(client):
+def test_stage_wipe_stamp_equal_to_finished_at_drops_the_verdict(client):
     _, j, root = client
     run_id = _finish(j, "p1", "finalize", FIN, FIN)
     _write_wiped_at(root, {"finalize.atlas": j.get_run(run_id).finished_at})
     last = _journal_last_runs("p1", {}, barrier_active=False, idx_dir=root)
     assert last["finalize"] is not None
-    assert last["finalize"]["stage_results"] == dict.fromkeys(FIN, "completed")
+    assert last["finalize"]["stage_results"] == {s: "completed" for s in FIN if s != "atlas"}
+
+
+# ── U1: a finalize stage's verdict is the newest finished run's. A solo
+# Regenerate (run_single_stage) is journaled under its stage id, so
+# get_latest_run(pid, "finalize") never sees it ──
+
+def _set_finished_at(j: PipelineJournal, run_id: str, ts: float) -> None:
+    """Pin a row's finished_at so the newer-than comparisons are exact."""
+    conn = j._require_conn()
+    conn.execute("UPDATE pipeline_runs SET finished_at = ? WHERE run_id = ?", (ts, run_id))
+    conn.commit()
+
+
+def _group(j: PipelineJournal, results: dict[str, str], finished_at: float) -> str:
+    run_id = j.start_run("p1", "finalize", FIN)
+    for sid, val in results.items():
+        if val == "completed":
+            j.stage_completed(run_id, sid)
+        else:
+            j.stage_failed(run_id, sid, "boom")
+    if "failed" not in results.values():
+        j.run_completed(run_id)
+    _set_finished_at(j, run_id, finished_at)
+    return run_id
+
+
+def _solo(j: PipelineJournal, stage: str, verdict: str, finished_at: float | None) -> str:
+    run_id = j.start_run("p1", stage, [stage])
+    if verdict == "completed":
+        j.stage_completed(run_id, stage)
+        j.run_completed(run_id)
+    elif verdict == "failed":
+        j.stage_failed(run_id, stage, "solo boom")
+    elif verdict == "legacy_cancelled":
+        j.stage_failed(run_id, stage, "Cancelled by user")
+        j.run_cancelled(run_id)
+    if finished_at is not None:
+        _set_finished_at(j, run_id, finished_at)
+    return run_id
+
+
+def _finalize_last(root: Path, barrier_active: bool = False) -> dict | None:
+    return _journal_last_runs("p1", {}, barrier_active=barrier_active, idx_dir=root)["finalize"]
+
+
+def test_newer_successful_solo_replaces_a_failed_finalize_verdict(client):
+    _, j, root = client
+    run_id = _group(j, {"atlas": "failed"}, finished_at=100.0)
+    _solo(j, "atlas", "completed", finished_at=200.0)
+    last = _finalize_last(root)
+    assert last["run_id"] == run_id
+    assert last["status"] == "failed"  # the row as recorded
+    assert last["stage_results"] == {"atlas": "completed"}
+
+
+def test_newer_failed_solo_replaces_a_completed_finalize_verdict(client):
+    _, j, root = client
+    _group(j, dict.fromkeys(FIN, "completed"), finished_at=100.0)
+    _solo(j, "atlas", "failed", finished_at=200.0)
+    assert _finalize_last(root)["stage_results"] == {
+        **dict.fromkeys(FIN, "completed"), "atlas": "failed",
+    }
+
+
+@pytest.mark.parametrize("solo_finished_at", [50.0, 100.0])
+def test_solo_not_newer_than_the_finalize_run_does_not_replace_it(client, solo_finished_at):
+    _, j, root = client
+    _solo(j, "atlas", "failed", finished_at=solo_finished_at)
+    _group(j, dict.fromkeys(FIN, "completed"), finished_at=100.0)
+    assert _finalize_last(root)["stage_results"] == dict.fromkeys(FIN, "completed")
+
+
+def test_unfinished_solo_row_does_not_replace_the_finalize_verdict(client):
+    # A crashed or paused Regenerate decided nothing.
+    _, j, root = client
+    _group(j, dict.fromkeys(FIN, "completed"), finished_at=100.0)
+    _solo(j, "atlas", "running", finished_at=None)
+    assert _finalize_last(root)["stage_results"] == dict.fromkeys(FIN, "completed")
+
+
+def test_solo_rows_without_a_finalize_entry_serve_nothing(client):
+    _, j, root = client
+    _solo(j, "atlas", "completed", finished_at=200.0)
+    assert _finalize_last(root) is None
+
+
+def test_legacy_cancelled_solo_row_reports_the_stop(client):
+    _, j, root = client
+    _group(j, dict.fromkeys(FIN, "completed"), finished_at=100.0)
+    _solo(j, "atlas", "legacy_cancelled", finished_at=200.0)
+    assert _finalize_last(root)["stage_results"]["atlas"] == "user_stopped"
+
+
+def test_legacy_cancel_mapping_stays_with_its_own_row(client):
+    # A cancelled finalize row maps its own legacy "failed"; a newer solo
+    # failure for another stage is a real failure.
+    _, j, root = client
+    run_id = j.start_run("p1", "finalize", FIN)
+    j.stage_failed(run_id, "atlas", "Cancelled by user")
+    j.run_cancelled(run_id)
+    _set_finished_at(j, run_id, 100.0)
+    _solo(j, "rules", "failed", finished_at=200.0)
+    assert _finalize_last(root)["stage_results"] == {"atlas": "user_stopped", "rules": "failed"}
+
+
+def test_solo_verdict_after_its_stamp_restores_an_entry_the_stamp_emptied(client):
+    # The forced Regenerate stamped atlas before wiping it, then succeeded.
+    _, j, root = client
+    _group(j, {"atlas": "failed"}, finished_at=100.0)
+    _write_wiped_at(root, {"finalize.atlas": 150.0})
+    _solo(j, "atlas", "completed", finished_at=200.0)
+    assert _finalize_last(root)["stage_results"] == {"atlas": "completed"}
+
+
+@pytest.mark.parametrize("stamp", [200.0, 250.0])
+def test_solo_verdict_at_or_before_its_stamp_is_not_served(client, stamp):
+    _, j, root = client
+    _group(j, dict.fromkeys(FIN, "completed"), finished_at=100.0)
+    _solo(j, "atlas", "failed", finished_at=200.0)
+    _write_wiped_at(root, {"finalize.atlas": stamp})
+    assert _finalize_last(root)["stage_results"] == {
+        s: "completed" for s in FIN if s != "atlas"
+    }
+
+
+def test_group_wipe_still_hides_finalize_despite_newer_solo_rows(client):
+    _, j, root = client
+    _group(j, dict.fromkeys(FIN, "completed"), finished_at=100.0)
+    _write_wiped_at(root, {"finalize": 150.0})
+    _solo(j, "atlas", "completed", finished_at=200.0)
+    assert _finalize_last(root) is None
+
+
+def test_barrier_keeps_a_newer_solo_failure(client):
+    _, j, root = client
+    _group(j, dict.fromkeys(FIN, "completed"), finished_at=100.0)
+    _solo(j, "atlas", "failed", finished_at=200.0)
+    assert _finalize_last(root, barrier_active=True)["stage_results"] == {"atlas": "failed"}
+
+
+def test_solo_overlay_reaches_the_status_endpoint(client):
+    c, j, root = client
+    pid = _add_project(c, root)
+    run_id = j.start_run(pid, "finalize", FIN)
+    j.stage_failed(run_id, "atlas", "boom")
+    solo = j.start_run(pid, "atlas", ["atlas"])
+    j.stage_completed(solo, "atlas")
+    j.run_completed(solo)
+    _set_finished_at(j, solo, j.get_run(run_id).finished_at + 1)
+    assert _status(c, pid)["last_runs"]["finalize"]["stage_results"] == {"atlas": "completed"}
 
 
 @pytest.mark.parametrize("payload", ["{not json", '["finalize"]', {"finalize": "soon"}])

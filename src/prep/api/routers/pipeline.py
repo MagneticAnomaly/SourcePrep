@@ -28,13 +28,16 @@ import logging
 import shutil
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, TypeGuard
 
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
 from prep.api.envelope import ApiException, ok
 from prep.core.project_registry import project_index_dir
+
+if TYPE_CHECKING:
+    from prep.services.pipeline_journal import JournalEntry
 
 logger = logging.getLogger(__name__)
 
@@ -654,6 +657,36 @@ _ZERO_OUTPUT_DEFECT_COUNT_KEYS: dict[str, str] = {
 }
 
 
+def _journal_row_finished(entry: JournalEntry | None) -> TypeGuard[JournalEntry]:
+    return entry is not None and entry.status in ("completed", "failed", "cancelled")
+
+
+def _wiped_since(wiped_at: dict[str, float], key: str, finished_at: float) -> bool:
+    """Whether ``key``'s wipe stamp is at or after ``finished_at``.
+
+    The stamp is written before the wipe, so a run or verdict that finished
+    at its stamp finished at or before the wipe: a tie hides it.
+    """
+    return key in wiped_at and finished_at <= wiped_at[key]
+
+
+def _journal_row_verdicts(
+    entry: JournalEntry, group: str, wiped_at: dict[str, float],
+) -> dict[str, str]:
+    """A finished journal row's stage verdicts that its ``<group>.<stage>``
+    wipe stamps leave standing, legacy cancels mapped (A2)."""
+    finished_at = entry.finished_at or 0.0
+    verdicts = {
+        sid: val for sid, val in entry.stage_results.items()
+        if not _wiped_since(wiped_at, f"{group}.{sid}", finished_at)
+    }
+    if entry.status == "cancelled":
+        verdicts = {
+            sid: "user_stopped" if val == "failed" else val for sid, val in verdicts.items()
+        }
+    return verdicts
+
+
 def _journal_last_runs(
     project_id: str,
     pipeline_state: dict[str, Any],
@@ -672,7 +705,16 @@ def _journal_last_runs(
     the emptied finalize stores. A forced solo Regenerate stamps only its
     stage, as ``<group>.<stage>``; a verdict that finished before its
     stage's stamp is dropped, and an entry that drop leaves empty is
-    ``None``. A missing or garbled marker counts as no wipe.
+    ``None``. A missing or garbled marker counts as no wipe. The stamp is
+    written before the wipe, so finishing at the stamp counts as before it.
+
+    Finalize verdicts are the newest finished run's (U1). A solo
+    Regenerate is journaled under its stage id, so ``get_latest_run(pid,
+    "finalize")`` never sees it: each finalize stage's own latest row, if
+    it finished after the finalize entry, replaces that stage's verdict
+    (same wipe and legacy-cancel rules, its own row's). No finalize entry
+    means ``None``, solo rows or not. This adds one read per finalize stage,
+    only on the idle path.
 
     All ``None`` while any group runs (A4): a forced Fast rebuild empties
     the concept and antibody stores, and its ``sync`` barrier clears at the
@@ -690,9 +732,10 @@ def _journal_last_runs(
     transition, so a ``failed`` verdict in a ``cancelled`` run can only be
     the stop.
 
-    ``status`` and ``error`` describe the journal row as recorded and may
-    refer to a verdict the wipe or barrier filter dropped, so UI code reads
-    only ``stage_results``.
+    ``status``, ``error`` and ``finished_at`` describe the group's journal
+    row as recorded and may refer to a verdict the wipe or barrier filter
+    dropped or a newer solo run replaced, so UI code reads only
+    ``stage_results``.
     """
     out: dict[str, Any] = dict.fromkeys(_LAST_RUN_GROUPS)
     if pipeline_state.get("any_running"):
@@ -700,28 +743,29 @@ def _journal_last_runs(
     try:
         from prep.services import pipeline_journal as _pj
         from prep.services.pipeline.orchestrator import read_rebuild_wiped_at
+        from prep.services.pipeline.stages import FINALIZE_STAGES
 
         wiped_at = read_rebuild_wiped_at(idx_dir)
         for group in _LAST_RUN_GROUPS:
             if pipeline_state.get(group) is not None:
                 continue
             entry = _pj.journal.get_latest_run(project_id, group)
-            if entry is None or entry.status not in ("completed", "failed", "cancelled"):
+            if not _journal_row_finished(entry):
                 continue
             finished_at = entry.finished_at or 0.0
-            if group in wiped_at and finished_at < wiped_at[group]:
+            if _wiped_since(wiped_at, group, finished_at):
                 continue
-            stage_results = {
-                sid: val for sid, val in entry.stage_results.items()
-                if finished_at >= wiped_at.get(f"{group}.{sid}", 0.0)
-            }
+            stage_results = _journal_row_verdicts(entry, group, wiped_at)
+            if group == "finalize":
+                for stage in FINALIZE_STAGES:
+                    solo = _pj.journal.get_latest_run(project_id, stage.value)
+                    if not _journal_row_finished(solo) or (solo.finished_at or 0.0) <= finished_at:
+                        continue
+                    verdict = _journal_row_verdicts(solo, group, wiped_at).get(stage.value)
+                    if verdict is not None:
+                        stage_results[stage.value] = verdict
             if entry.stage_results and not stage_results:
                 continue
-            if entry.status == "cancelled":
-                stage_results = {
-                    sid: "user_stopped" if val == "failed" else val
-                    for sid, val in stage_results.items()
-                }
             if barrier_active:
                 stage_results = {
                     sid: val for sid, val in stage_results.items() if val == "failed"

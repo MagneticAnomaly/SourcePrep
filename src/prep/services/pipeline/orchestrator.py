@@ -45,6 +45,7 @@ from .stages import (
     StageId,
 )
 from .state_machine import (
+    TERMINAL_STATES,
     ActiveProjectGuard,
     Event,
     PipelineGroupStateMachine,
@@ -117,6 +118,49 @@ def read_rebuild_wiped_at(idx_dir: Path) -> dict[str, float]:
         str(key): float(ts) for key, ts in raw.items()
         if isinstance(ts, (int, float)) and not isinstance(ts, bool)
     }
+
+
+_TERMINAL_PHASES: frozenset[str] = frozenset(s.value for s in TERMINAL_STATES)
+
+
+def _overlay_newer_solo_verdicts(
+    group_view: dict[str, Any], solo_views: Iterable[dict[str, Any]],
+) -> dict[str, Any]:
+    """A terminal finalize group run's ``to_dict()``, with each stage's
+    verdict taken from the newest finished run that covered it.
+
+    Phase 145 M1 (U1): a solo Regenerate runs under its stage id as the
+    group key and leaves status() once it ends, so the finalize slot kept
+    serving the group run's older verdict for that stage: a retry that
+    fixed a failed atlas still read failed, and a failed forced Regenerate
+    (U15 deleted the stage's files) still read completed until a restart.
+    A terminal solo run that finished after the group run replaces the
+    verdict for its stage; its failure detail replaces ``stage_errors``,
+    and any other verdict drops the old detail. Read-side only, on copies:
+    the group run's own record and phase are unchanged. A group run that
+    is not terminal is returned as is.
+    """
+    if group_view.get("phase") not in _TERMINAL_PHASES:
+        return group_view
+    results = dict(group_view.get("stage_results") or {})
+    errors = dict(group_view.get("stage_errors") or {})
+    newest: dict[str, float] = {}
+    group_finished = group_view.get("finished_at") or 0.0
+    for solo in solo_views:
+        finished = solo.get("finished_at") or 0.0
+        if solo.get("phase") not in _TERMINAL_PHASES or finished <= group_finished:
+            continue
+        solo_errors = solo.get("stage_errors") or {}
+        for sid, verdict in (solo.get("stage_results") or {}).items():
+            if finished <= newest.get(sid, group_finished):
+                continue
+            newest[sid] = finished
+            results[sid] = verdict
+            if sid in solo_errors:
+                errors[sid] = solo_errors[sid]
+            else:
+                errors.pop(sid, None)
+    return {**group_view, "stage_results": results, "stage_errors": errors}
 
 
 def _apply_worker_quality_overrides(
@@ -1836,6 +1880,16 @@ class PipelineOrchestrator:
                 if active_solo or paused_solo:
                     fin_run = active_solo or paused_solo
 
+        # Phase 145 M1 (U1): once both have ended, a finalize stage's verdict
+        # is the newest finished run's, the group run's or a solo
+        # Regenerate's. An active or paused solo run took the slot above
+        # (A6), so this only ever overlays onto the group run.
+        finalize_view = fin_run.to_dict() if fin_run else None
+        if finalize_view is not None and finalize_view.get("group") == "finalize" and solo_runs:
+            finalize_view = _overlay_newer_solo_verdicts(
+                finalize_view, [r.to_dict() for r in solo_runs],
+            )
+
         # F-41: walk the 15 stages via lock-free snapshots instead of
         # ``BuildOrchestrator.status()``.  The previous implementation
         # acquired ``BuildOrchestrator._lock`` 15 separate times in this
@@ -1881,7 +1935,7 @@ class PipelineOrchestrator:
             "run_id": active_run_id,
             "fast_sync": fast_run.to_dict() if fast_run else None,
             "deep_enrichment": deep_run.to_dict() if deep_run else None,
-            "finalize": fin_run.to_dict() if fin_run else None,
+            "finalize": finalize_view,
             "stages": stage_statuses,
             "any_running": (
                 (fast_run.is_active if fast_run else False) or

@@ -1159,13 +1159,15 @@ export type PipelineGroupRuns = Pick<PipelineStatus, 'fast_sync' | 'deep_enrichm
  * with no in-memory run, served only if it finished (completed, failed or
  * cancelled) and only while no group runs (A4). A newer paused, crashed, running
  * or resolved-crash ('discarded' / 'resumed') row makes it null, even when an
- * older finished run exists (A12). A run that finished before its group's
- * rebuild wipe is null, and a verdict older than its stage's solo-Regenerate wipe
- * is dropped (rebuild_wiped_at.json). Under a reset barrier stage_results keeps
- * only "failed" verdicts (A9). In a legacy cancelled run a "failed" verdict is
- * served as "user_stopped" (A2). status and error describe the journal row as
- * recorded and may refer to a verdict the wipe or barrier filter dropped, so UI
- * code reads only stage_results.
+ * older finished run exists (A12). A run that finished at or before its group's
+ * rebuild wipe is null, and a verdict not newer than its stage's solo-Regenerate
+ * wipe is dropped (rebuild_wiped_at.json). For finalize, a stage's own latest
+ * journal row (a solo Regenerate) replaces the stage's verdict when it finished
+ * later (U1). Under a reset barrier stage_results keeps only "failed" verdicts
+ * (A9). In a legacy cancelled run a "failed" verdict is served as "user_stopped"
+ * (A2). status, error and finished_at describe the group's journal row as
+ * recorded and may refer to a verdict the wipe or barrier filter dropped or a
+ * newer solo run replaced, so UI code reads only stage_results.
  */
 export interface PipelineLastRun {
   source: 'journal';
@@ -1380,6 +1382,11 @@ export interface ArcheologySnapshot {
 export interface PipelineStatus {
   fast_sync: PipelineGroupRun | null;
   deep_enrichment: PipelineGroupRun | null;
+  /**
+   * The finalize group run, or an active / paused solo Regenerate (group = its
+   * stage id). Phase 145 v2 (M1, U1): on a terminal group run, stage_results and
+   * stage_errors carry the verdict of any solo Regenerate that finished later.
+   */
   finalize: PipelineGroupRun | null;
   archeology?: ArcheologyStatus;
   stages: {

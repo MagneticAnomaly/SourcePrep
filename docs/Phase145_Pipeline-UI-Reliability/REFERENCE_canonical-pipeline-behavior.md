@@ -29,6 +29,7 @@
 | 2026-10-17 | §4: S6 gains `rebuild_wiped_at.json`. A forced Fast or Deep rebuild stamps finalize (its concept and antibody stores are emptied); `/pipeline/status` does not serve a journal run that finished before its group's wipe (M1 Task 2 follow-up). | test_phase145_m1_rebuild_wipe_marker.py |
 | 2026-10-17 | §4: a forced solo finalize-stage run (Regenerate) also stamps finalize, since U15 deletes its files and a failed worker leaves them deleted. §6.6: `last_runs` is served (Task 2) and lists when it is not: any group running (A4), barrier keeps only `failed` (A9), the wipe marker (M1 Task 2 review fixes). | test_phase145_m1_rebuild_wipe_marker.py, test_phase145_m1_status_last_runs.py |
 | 2026-10-17 | §4, §6.6: a forced solo Regenerate stamps only its own stage (`finalize.<stage>`), so `last_runs` drops just that stage's older verdict; the other finalize verdicts, an unrelated failure included, are still served (M1 Task 2 hardening). | test_phase145_m1_rebuild_wipe_marker.py, test_phase145_m1_status_last_runs.py |
+| 2026-10-17 | §4, §6.6: a finalize stage's verdict is the newest finished run's that covered it. `status()` overlays a solo Regenerate's verdict (and failure detail) onto a copy of a terminal finalize group run's when it finished later; `last_runs.finalize` does the same from the stage's own journal row. A wipe stamp hides a run or verdict that finished at it, not just before (M1 review fixes U1, M). | test_phase145_m1_solo_verdict_overlay.py, test_phase145_m1_status_last_runs.py, test_phase145_m1_rebuild_wipe_marker.py |
 
 ---
 
@@ -146,8 +147,8 @@ From `_TRANSITIONS`. Anything absent is rejected (`transition()` returns False; 
 | What mode is the whole system in? | **S0 (target, Phase 148)** | — |
 | Is this group's run active? | S1 (`phase`) | S2 slot phase |
 | Which stage is current? | S1 (`current_stage`, by **name**) | S2 |
-| How did stage X end, in the live run? | S1 (`stage_results[X]`) | S10 at write time; S3 for skips |
-| How did stage X end, when no live run exists? | **S10** (`get_latest_run(...).stage_results[X]`) | S11 summary |
+| How did stage X end, in the live run? | S1 (`stage_results[X]`). For a finalize stage, the newest finished run that covered it: a terminal finalize group run's verdict gives way to a solo Regenerate's (run under the stage id) that finished later, overlaid by `status()` on read (M1 review fix U1) | S10 at write time; S3 for skips |
+| How did stage X end, when no live run exists? | **S10** (`get_latest_run(...).stage_results[X]`). For a finalize stage, the stage's own latest row (`get_latest_run(pid, stage)`, a solo Regenerate) when it finished after finalize's (U1) | S11 summary |
 | Why did stage X fail? | S1 `stage_errors[X]` **(target, M1)**; today the suffix of `"failed: …"` | S10 `error` |
 | How much output does stage X's artifact hold? | The stage's own artifact count, as computed by `/pipeline/status` (§7.3) | S4 `output_files.item_count` where present |
 | What model built stage X? | S4 `model` | S5 derives match/drift |
@@ -158,7 +159,7 @@ From `_TRANSITIONS`. Anything absent is rejected (`transition()` returns False; 
 | What ran most recently, with skip reasons? | S3 | — |
 | Is this project's pipeline a forced rebuild? | orchestrator memory `_force_from_start_runs` — **not an S-store; candidate to move onto S1 (M2)**. Dropped by a non-forced start only when no group is active or paused. | S6 `.reset_barrier` (scope) |
 | Has finalize processed the current changeset? | S6 `finalize_consumed_changeset.json` (written by a full finalize run) | — |
-| Which groups' outputs did the last rebuild wipe, and when? | S6 `rebuild_wiped_at.json` (`{group or group.stage: epoch}`; a group key is written by `_wipe_rebuild_caches`, a `finalize.<stage>` key by a forced solo finalize-stage run) | `/pipeline/status` `last_runs` omits journal runs that finished before their group's stamp, and stage verdicts that finished before their stage's stamp |
+| Which groups' outputs did the last rebuild wipe, and when? | S6 `rebuild_wiped_at.json` (`{group or group.stage: epoch}`; a group key is written by `_wipe_rebuild_caches`, a `finalize.<stage>` key by a forced solo finalize-stage run) | `/pipeline/status` `last_runs` omits journal runs that finished at or before their group's stamp, and stage verdicts that finished at or before their stage's stamp (the stamp is written before the wipe, so a tie counts as before it) |
 | Was the current fast_sync started by an explicit Run? | orchestrator memory `_explicit_runs` — read once at fast_sync completion; only exempts the run from the Phase 26 budget throttle. Chaining never depends on it. | — |
 
 **Target invariant — the resolution order (M1).** The dashboard resolves each row by consulting, in order: S1's terminal verdict for the stage → S1's positional facts for a live run → the cold-state derivation from artifact counts. The full order, in the real UI vocabulary, is §7.1.
@@ -285,7 +286,7 @@ The watcher calls `trigger_build` → `run_fast_sync`. Since three-gates v2 the 
 | Disk state | Today | Target |
 |---|---|---|
 | Paused run on disk | `hydrate_paused_runs_from_disk` rebuilds S1 from S3 + pause marker; prior stages written `"completed"` directly; S4 not consulted | **(target, M3 / OQ6)**: cross-check S4 before hydrating; refuse into a visible state on mismatch |
-| No live run | `status()` returns `null` for the group; `/pipeline/status` serves `last_runs.<group>` from S10 (M1 Task 2), but the UI does not read it yet and falls back to cold state | **(target, M1)**: the UI resolves rows from `last_runs.<group>` so terminal verdicts survive the restart. Not served: all null while any group runs (M1 A4); under a reset barrier only `failed` verdicts are kept, and an entry with none left is null (A9); a run that finished before its group's `rebuild_wiped_at.json` stamp (§4) is null, a verdict that finished before its stage's stamp is dropped, and an entry that drop leaves empty is null. The journal is cleared on full reset. |
+| No live run | `status()` returns `null` for the group; `/pipeline/status` serves `last_runs.<group>` from S10 (M1 Task 2), but the UI does not read it yet and falls back to cold state | **(target, M1)**: the UI resolves rows from `last_runs.<group>` so terminal verdicts survive the restart. Not served: all null while any group runs (M1 A4); under a reset barrier only `failed` verdicts are kept, and an entry with none left is null (A9); a run that finished at or before its group's `rebuild_wiped_at.json` stamp (§4) is null, a verdict that finished at or before its stage's stamp is dropped, and an entry that drop leaves empty is null. A finalize stage's verdict is the newest finished run's: the stage's own latest journal row (a solo Regenerate, journaled under the stage id) replaces finalize's verdict when it finished later, under the same rules; with no finalize entry, solo rows alone are not served (U1). The journal is cleared on full reset. |
 
 ### 6.7 Crash detected mid-run
 

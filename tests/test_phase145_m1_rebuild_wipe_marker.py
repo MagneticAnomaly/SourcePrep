@@ -9,7 +9,8 @@ when each group was wiped; journal runs that finished earlier are not
 served (see test_phase145_m1_status_last_runs.py). A forced solo
 Regenerate stamps only its own stage, as "finalize.<stage>": U15 deletes
 that stage's files before its worker runs, and the solo run is journaled
-under its own stage id.
+under its own stage id; its own verdict, newer than finalize's, is served
+for that stage (U1, test_phase145_m1_solo_verdict_overlay.py).
 """
 from __future__ import annotations
 
@@ -178,8 +179,9 @@ def test_failed_forced_solo_regenerate_hides_its_pre_wipe_stage_verdict(project,
     before its worker runs, and nothing restores them when the worker
     fails. The solo run is journaled under its stage id (R8) and leaves
     status() once it ends, so finalize's older verdict for that stage must
-    not be served over the deleted files. The other stages' verdicts still
-    describe their own outputs."""
+    not be served over the deleted files: the stage reads the Regenerate's
+    own failure (U1). The other stages' verdicts still describe their own
+    outputs."""
     from prep.api.routers.pipeline import _journal_last_runs
     from prep.services.pipeline.stages import StageId
 
@@ -193,13 +195,22 @@ def test_failed_forced_solo_regenerate_hides_its_pre_wipe_stage_verdict(project,
     ):
         assert pipeline.run_single_stage(pid, StageId.ATLAS, force=True) is True
         _settle(pipeline, pid)
+    # The Regenerate really failed, live and in the journal: a patch that
+    # missed the worker would leave a completed run and still pass below.
+    assert pipeline._runs[(pid, "atlas")].state.value == "failed"
+    solo = pj_mod.journal.get_latest_run(pid, "atlas")
+    assert solo is not None
+    assert solo.status == "failed"
+    assert solo.stage_results == {"atlas": "failed"}
     assert not (idx_dir / "atlas.json").exists()
     assert set(read_rebuild_wiped_at(idx_dir)) == {"finalize.atlas"}
     state = pipeline.status(pid)
     assert state["finalize"] is None
     last = _journal_last_runs(pid, state, barrier_active=False, idx_dir=idx_dir)
     assert last["finalize"] is not None
-    assert last["finalize"]["stage_results"] == {s: "completed" for s in FIN if s != "atlas"}
+    assert last["finalize"]["stage_results"] == {
+        **{s: "completed" for s in FIN if s != "atlas"}, "atlas": "failed",
+    }
 
 
 def test_successful_forced_solo_regenerate_keeps_an_unrelated_failed_verdict(project, pipeline):
@@ -230,7 +241,10 @@ def test_successful_forced_solo_regenerate_keeps_an_unrelated_failed_verdict(pro
     last = _journal_last_runs(pid, state, barrier_active=False, idx_dir=idx_dir)
     assert last["finalize"] is not None
     assert last["finalize"]["run_id"] == run_id
-    assert last["finalize"]["stage_results"] == {"rules": "completed", "concepts": "failed"}
+    # atlas reads the Regenerate's own, newer verdict (U1).
+    assert last["finalize"]["stage_results"] == {
+        "atlas": "completed", "rules": "completed", "concepts": "failed",
+    }
 
 
 def test_finalize_group_stages_do_not_stamp_the_marker(project, pipeline):
