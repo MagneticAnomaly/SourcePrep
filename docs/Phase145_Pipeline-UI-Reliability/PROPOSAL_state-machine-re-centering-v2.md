@@ -1425,7 +1425,7 @@ In the `<GraphEnrichmentPipeline` JSX after `finalizePhase={p.finalizePhase}` (`
           zeroOutputStages={p.zeroOutputStages}
 ```
 
-(These props do not exist on the component until Task 6; do Steps 6–7 of this task after Task 6 Step 2, or expect the dashboard typecheck to fail until then.)
+(These props do not exist on the component until Task 6; do Steps 6–7 of this task after Task 6 Step 2, or expect the dashboard typecheck to fail until then.) As executed, Task 5 landed the `App.tsx` and props-interface parts; the three JSX attributes are finished in Task 6 Step 8, and `src/prep/dashboard/src/hooks/__tests__/useDashboardPanels.pipelineSlices.test.ts` fails once the component declares a prop the panel does not forward.
 
 - [ ] **Step 7: Test and typecheck the dashboard**
 
@@ -1443,7 +1443,7 @@ git commit -m "feat(dashboard): carry raw group runs, journal last runs and zero
 
 ## Task 6: Wire the resolver into `GraphEnrichmentPipeline`
 
-**Files:**
+**Files:** (Step 8 also modifies `src/prep/dashboard/src/hooks/useDashboardPanels.tsx`: the three `<GraphEnrichmentPipeline>` attributes deferred from Task 5 Step 6)
 - Modify: `packages/ui/src/components/trace/GraphEnrichmentPipeline.tsx` (imports `:16`, `:19`; props interface; destructure; the `promoteForRebuild` const at `:1088–:1089`; 30 call sites; freeze-green loop at `:1776`)
 - Modify: `packages/ui/src/components/trace/freezeGreen.ts` (delete `i3SafeStageState`, `:136–:203`)
 - Modify: `packages/ui/src/components/trace/__tests__/freezeGreen.test.ts` (delete the ported `i3SafeStageState` block, `:274–end`)
@@ -1630,10 +1630,10 @@ Expected from the grep: matches only inside comments (prose in `GraphEnrichmentP
 Run: `cd packages/ui && npx vitest run && npm run typecheck && npm run lint`
 Expected: vitest and typecheck PASS. `npm run lint` reports the same 3 errors and 4 warnings as before M1 — all pre-existing, none in files this plan touches (`FolderTree.tsx` irregular whitespace ×3; exhaustive-deps warnings in `ArchitectureDiagramDetail.tsx`, `Toast.tsx`, `useCancelToast.ts`). Vitest passes in full, including the untouched `GraphEnrichmentPipeline.behavioral.test.tsx` (legacy-prop path: every fixture keeps its expected `data-stage-state`; checked fixture-by-fixture during planning — CA5, CG, V3, V4, Fixture C/E/F/G and the phase-completed loops all resolve as before).
 
-- [ ] **Step 8: Finish Task 5 Steps 6–7 now, then commit**
+- [ ] **Step 8: Finish Task 5 Steps 6–7 now, then commit** — add `pipelineGroups={p.pipelineGroups}`, `pipelineLastRuns={p.pipelineLastRuns}` and `zeroOutputStages={p.zeroOutputStages}` right after `finalizePhase={p.finalizePhase}` in `useDashboardPanels.tsx`, replacing the Task 5 marker comment there; check with `grep -n 'pipelineGroups={p.pipelineGroups}' src/prep/dashboard/src/hooks/useDashboardPanels.tsx`, then run Task 5 Step 7 (its `useDashboardPanels.pipelineSlices.test.ts` forwarding pins stop being skipped once the props exist).
 
 ```bash
-git add packages/ui/src/components/trace/GraphEnrichmentPipeline.tsx packages/ui/src/components/trace/freezeGreen.ts packages/ui/src/components/trace/__tests__/freezeGreen.test.ts packages/ui/src/components/trace/__tests__/statsSafeState.test.ts
+git add packages/ui/src/components/trace/GraphEnrichmentPipeline.tsx packages/ui/src/components/trace/freezeGreen.ts packages/ui/src/components/trace/__tests__/freezeGreen.test.ts packages/ui/src/components/trace/__tests__/statsSafeState.test.ts src/prep/dashboard/src/hooks/useDashboardPanels.tsx
 git commit -m "refactor(ui): every pipeline row resolves through stageResolver
 
 Phase 145 v2 M1 Task 6. The 30 i3SafeStageState(promoteForRebuild(x))

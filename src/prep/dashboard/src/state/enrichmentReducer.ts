@@ -150,7 +150,8 @@ export type EnrichmentAction =
   | { type: 'SYNC_RUNNING'; inferredEdgesRunning: boolean; augmenting: boolean; validating: boolean; epistemicRunning: boolean; groupReasoningRunning: boolean; clusterRunning: boolean; atlasRunning: boolean; deepeningRunning: boolean; fastKnowledgeBuilding: boolean; deepKnowledgeBuilding: boolean; fastCurrentStage?: string; deepCurrentStage?: string; fastSyncPhase?: string; deepEnrichmentPhase?: string; finalizePhase?: string }
   // Sync paused flags (from pipeline phase: paused | pausing | legacy failed)
   | { type: 'SYNC_PAUSED'; fastPaused: boolean; deepPaused: boolean; finalizePaused: boolean; fastPausedStage?: string; deepPausedStage?: string; finalizePausedStage?: string }
-  // Phase 145 v2 (M1): raw S1 group runs (hydrate, poll and SSE)
+  // Phase 145 v2 (M1): raw S1 group runs (hydrate, poll and SSE); drops any
+  // zero-output flag whose verdict it replaces
   | { type: 'PIPELINE_GROUPS'; payload: PipelineGroupRuns }
   // Phase 145 v2 (M1): journal last runs + zero-output list (hydrate and poll
   // only — a separate action so an SSE event cannot wipe them)
@@ -180,6 +181,20 @@ export type EnrichmentAction =
   | { type: 'DESTROYED' }
 
 // ── Reducer ───────────────────────────────────────────────────
+
+/**
+ * Phase 145 M1 (Task 5 review): the run and verdict a stage's zero-output
+ * flag is paired with. Stage ids are unique across groups, so the first slot
+ * whose run holds a verdict for the stage is the one (a solo finalize-stage
+ * run included: its `group` is the stage id).
+ */
+function verdictKey(groups: PipelineGroupRuns, stageId: string): string | undefined {
+  for (const run of [groups.fast_sync, groups.deep_enrichment, groups.finalize]) {
+    const verdict = run?.stage_results?.[stageId]
+    if (run && verdict !== undefined) return `${run.group}|${run.started_at}|${verdict}`
+  }
+  return undefined
+}
 
 export function enrichmentReducer(state: EnrichmentState, action: EnrichmentAction): EnrichmentState {
   switch (action.type) {
@@ -239,8 +254,23 @@ export function enrichmentReducer(state: EnrichmentState, action: EnrichmentActi
         finalizePhase: action.finalizePhase,
       }
 
-    case 'PIPELINE_GROUPS':
-      return { ...state, pipelineGroups: action.payload }
+    case 'PIPELINE_GROUPS': {
+      // Phase 145 M1 (Task 5 review): the backend pairs zero_output_stages
+      // with the verdicts of the same /pipeline/status snapshot (A5), but SSE
+      // replaces the verdicts between polls, and keeps doing so while a
+      // hidden tab stops polling. A stage whose verdict, or the run carrying
+      // it, has changed since loses its flag until the next poll brings a
+      // fresh list. Otherwise a re-run that now has output keeps the
+      // previous run's warning.
+      const zero = state.zeroOutputStages.filter(
+        (sid) => verdictKey(state.pipelineGroups, sid) === verdictKey(action.payload, sid),
+      )
+      return {
+        ...state,
+        pipelineGroups: action.payload,
+        zeroOutputStages: zero.length === state.zeroOutputStages.length ? state.zeroOutputStages : zero,
+      }
+    }
 
     case 'PIPELINE_DURABLE':
       return { ...state, pipelineLastRuns: action.lastRuns, zeroOutputStages: action.zeroOutputStages }

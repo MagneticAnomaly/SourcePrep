@@ -8,11 +8,12 @@
  * client stubbed:
  *
  *   - hydrate and poll dispatch all three;
- *   - an SSE event replaces the group runs and leaves the other two alone;
+ *   - an SSE event replaces the group runs and leaves the other two alone,
+ *     except that it drops a zero-output flag whose verdict it replaces;
  *   - an older daemon that sends neither new field leaves them empty;
  *   - a project switch clears all three, and a late rehydrate or focus
- *     response for the old project does not paint its verdicts onto the
- *     new one (F-77).
+ *     response for the old project (pipeline, augment, epistemic or module
+ *     status) does not paint its state onto the new one (F-77).
  *
  * `cleanup` is called by hand: vitest.config.ts sets `globals: false`, so
  * @testing-library/react does not auto-register an afterEach.
@@ -28,6 +29,7 @@ import {
   type PipelineStatus,
 } from '@prep/ui'
 import { useEnrichment } from '../useEnrichment'
+import { initialEnrichmentState } from '../../state/enrichmentReducer'
 
 afterEach(cleanup)
 
@@ -58,11 +60,16 @@ const EMPTY_GROUPS = { fast_sync: null, deep_enrichment: null, finalize: null }
 
 type Props = { pid: string | null; events?: Record<string, PipelineStatus & { project_id: string }> }
 
-function setup(getPipelineStatus: (pid: string) => Promise<PipelineStatus>) {
+type SliceFetcher = (pid: string) => Promise<unknown>
+type SliceFetchers = Partial<Record<'getAugmentStatus' | 'getEpistemicStatus' | 'getModuleStatus', SliceFetcher>>
+
+const never: SliceFetcher = () => new Promise(() => {})
+
+function setup(getPipelineStatus: (pid: string) => Promise<PipelineStatus>, slices: SliceFetchers = {}) {
   const client = {
-    getAugmentStatus: vi.fn(() => new Promise(() => {})),
-    getEpistemicStatus: vi.fn(() => new Promise(() => {})),
-    getModuleStatus: vi.fn(() => new Promise(() => {})),
+    getAugmentStatus: vi.fn(slices.getAugmentStatus ?? never),
+    getEpistemicStatus: vi.fn(slices.getEpistemicStatus ?? never),
+    getModuleStatus: vi.fn(slices.getModuleStatus ?? never),
     getPipelineStatus: vi.fn(getPipelineStatus),
   }
   const wrapper = ({ children }: { children: ReactNode }) => (
@@ -127,6 +134,20 @@ describe('useEnrichment — Phase 145 v2 M1 group runs', () => {
     expect(result.current.zeroOutputStages).toEqual(['enrichment'])
   })
 
+  it('an SSE re-run drops the zero-output flag it re-verdicts until the next poll', async () => {
+    // Phase 145 M1 (Task 5 review): the flag was paired with run 1's verdict.
+    const { result, rerender } = setup(async () => status({
+      deep_enrichment: run('deep_enrichment', 'completed', { enrichment: 'completed' }),
+      zero_output_stages: ['enrichment'],
+    }))
+    await waitFor(() => expect(result.current.zeroOutputStages).toEqual(['enrichment']))
+
+    const rerun = { ...run('deep_enrichment', 'running', { enrichment: 'completed' }), started_at: 5 }
+    rerender({ pid: 'p1', events: { p1: { ...status({ deep_enrichment: rerun }), project_id: 'p1' } } })
+    expect(result.current.pipelineGroups.deep_enrichment).toEqual(rerun)
+    expect(result.current.zeroOutputStages).toEqual([])
+  })
+
   // The two refreshes that run outside the mount hydration (which has its
   // own `unmounted` guard): rehydrate, as the reset handlers call it, and the
   // Phase 118 U9 focus / visibility refresh.
@@ -138,6 +159,17 @@ describe('useEnrichment — Phase 145 v2 M1 group runs', () => {
   it.each(refreshes)('a project switch clears them, and a late %s response for the old project does not repaint', async (_name, refresh) => {
     let calls = 0
     let settleLate: (ps: PipelineStatus) => void = () => {}
+    // The refresh's augment / epistemic / module statuses for p1 land late
+    // too (rehydrate's allSettled needs all three). The mount hydration's
+    // first call and every p2 call never answer.
+    const lateSlices: (() => void)[] = []
+    const lateSlice = (payload: unknown): SliceFetcher => {
+      let n = 0
+      return (pid) => {
+        if (pid !== 'p1' || ++n === 1) return new Promise(() => {})
+        return new Promise((res) => { lateSlices.push(() => res(payload)) })
+      }
+    }
     const { result, rerender } = setup((pid) => {
       if (pid !== 'p1') return new Promise(() => {}) // p2 never answers
       calls += 1
@@ -148,6 +180,10 @@ describe('useEnrichment — Phase 145 v2 M1 group runs', () => {
         }))
       }
       return new Promise<PipelineStatus>((res) => { settleLate = res })
+    }, {
+      getAugmentStatus: lateSlice({ ...initialEnrichmentState.augmentationStatus, enabled: true, total_nodes: 99 }),
+      getEpistemicStatus: lateSlice({ ...initialEnrichmentState.epistemicStatus, enabled: true, enriched_nodes: 99 }),
+      getModuleStatus: lateSlice({ ...initialEnrichmentState.moduleStatus, enabled: true, module_count: 99 }),
     })
     await waitFor(() => expect(result.current.pipelineLastRuns).toEqual(lastRuns))
 
@@ -163,9 +199,15 @@ describe('useEnrichment — Phase 145 v2 M1 group runs', () => {
         finalize: run('finalize', 'failed', { atlas: 'failed' }),
         last_runs: lastRuns, zero_output_stages: ['enrichment'],
       }))
+      expect(lateSlices).toHaveLength(3)
+      for (const settle of lateSlices) settle()
     })
     expect(result.current.pipelineGroups).toEqual(EMPTY_GROUPS)
     expect(result.current.pipelineLastRuns).toBeUndefined()
     expect(result.current.zeroOutputStages).toEqual([])
+    // The other slices these refreshes dispatch keep p2's reset values too.
+    expect(result.current.augmentationStatus).toEqual(initialEnrichmentState.augmentationStatus)
+    expect(result.current.epistemicStatus).toEqual(initialEnrichmentState.epistemicStatus)
+    expect(result.current.moduleStatus).toEqual(initialEnrichmentState.moduleStatus)
   })
 })

@@ -52,7 +52,7 @@ function _isStageActive(stage: unknown): boolean {
 }
 
 /** Phase 145 v2 (M1): the three S1 group runs from a status or SSE payload. */
-function _groupRuns(ps: Pick<PipelineStatus, 'fast_sync' | 'deep_enrichment' | 'finalize'>): PipelineGroupRuns {
+function _groupRuns(ps: PipelineGroupRuns): PipelineGroupRuns {
   return {
     fast_sync: ps.fast_sync ?? null,
     deep_enrichment: ps.deep_enrichment ?? null,
