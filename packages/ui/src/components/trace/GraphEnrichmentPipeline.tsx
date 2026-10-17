@@ -13,10 +13,11 @@ import { BarrierIndicator } from './BarrierIndicator';
 import { isPipelineRebuilding, computeOverallRebuildPercent, rebuildScope, type RebuildStageSnapshot } from './rebuildProgress';
 import { RebuildingRow } from './RebuildingRow';
 import { ProvenanceChip } from './ProvenanceChip';
-import { i3SafeStageState, shouldApplyFreezeGreen } from './freezeGreen';
+import { shouldApplyFreezeGreen } from './freezeGreen';
+import { groupKeyForStage, groupRunViewsFrom, hasTerminalVerdict, resolveStageState } from './stageResolver';
 import { rebuildSnapshotDecision } from './rebuildSnapshot';
 import { HealthBadge } from '../pipeline/HealthBadge';
-import type { AugmentationStatus, DeepAnalysisRunStatus, EpistemicStatus, ModuleStatus, DeepeningStatus, KnowledgeEmbeddingStatus, InferredEdgesStatus, AtlasStatus, StageProvenance, RulesStatus, ConceptsStatus, AuditPipelineStatus, AntibodiesStatus, BarrierStatus, PipelineHealth, RebuildScope, StageRebuildProvenance, ArcheologyStatus } from '../../types';
+import type { AugmentationStatus, DeepAnalysisRunStatus, EpistemicStatus, ModuleStatus, DeepeningStatus, KnowledgeEmbeddingStatus, InferredEdgesStatus, AtlasStatus, StageProvenance, RulesStatus, ConceptsStatus, AuditPipelineStatus, AntibodiesStatus, BarrierStatus, PipelineHealth, RebuildScope, StageRebuildProvenance, ArcheologyStatus, PipelineGroupRuns, PipelineLastRuns } from '../../types';
 import { ArcheologyWaves } from '../archeology/ArcheologyWaves';
 import type { ApiClient } from '../../api/client';
 
@@ -129,11 +130,20 @@ export interface GraphEnrichmentPipelineProps {
   /** §9.3 #28/#29: full group phase strings from API /pipeline/status.
    * When a group transitions to `completed`, current_stage goes null but
    * per-stage compute fns may still return stale running/idle state.
-   * Passed to i3SafeStageState so the helper can coerce stale state to
-   * 'complete' once the group has authoritatively settled. */
+   * The row resolver uses these (with the current-stage props) only when
+   * pipelineGroups is not passed, to coerce stale state to 'complete' once
+   * the group has authoritatively settled. */
   fastSyncPhase?: string;
   deepEnrichmentPhase?: string;
   finalizePhase?: string;
+  /** Phase 145 v2 (M1): live S1 group runs (/pipeline/status + SSE). When
+   *  passed, every row resolves from these; the phase/current-stage props
+   *  above are only a fallback for callers that don't pass it. */
+  pipelineGroups?: PipelineGroupRuns;
+  /** Phase 145 v2 (M1): journal's last finished run per group with no live run. */
+  pipelineLastRuns?: PipelineLastRuns;
+  /** Phase 145 v2 (M1): completed stages whose artifact is empty where empty is a defect. */
+  zeroOutputStages?: string[];
   /** True while the project is switching and initial data hasn't loaded yet */
   projectLoading?: boolean;
   /** Phase 98: per-group collapse state. Defaults to all collapsed when omitted. */
@@ -1057,6 +1067,9 @@ export function GraphEnrichmentPipeline({
   fastSyncPhase,
   deepEnrichmentPhase,
   finalizePhase,
+  pipelineGroups,
+  pipelineLastRuns,
+  zeroOutputStages,
   provenance,
   projectLoading,
   fastCollapsed = true,
@@ -1086,8 +1099,27 @@ export function GraphEnrichmentPipeline({
   // stage state to 'rebuilding' so the progress bar switches to
   // the rebuild variant.
   const isRebuilding = isPipelineRebuilding(barrier);
-  const promoteForRebuild = (s: StageState): StageState =>
-    isRebuilding && (s === 'running' || s === 'queued') ? 'rebuilding' : s;
+  // ── Phase 145 v2 (M1): one resolver for every row ─────────
+  // Every row's state and stats line resolve through resolveRow, which
+  // consults the state machine's verdict (live, or the journal after a
+  // restart), then the live run's position, then the cold state, and
+  // applies the rebuild promotion described above. Replaces the
+  // i3SafeStageState + promoteForRebuild pair (both deleted in M1).
+  const groupViews = groupRunViewsFrom(pipelineGroups, pipelineLastRuns, {
+    fast_sync: { phase: fastSyncPhase, currentStage: fastCurrentStage },
+    deep_enrichment: { phase: deepEnrichmentPhase, currentStage: deepCurrentStage },
+    finalize: { phase: finalizePhase, currentStage: finalizeCurrentStageId },
+  });
+  const zeroOutputSet = new Set(zeroOutputStages ?? []);
+  const resolveRow = (stageId: EnrichmentStageId, cold: StageState): StageState => {
+    const key = groupKeyForStage(stageId);
+    if (!key) return cold;
+    return resolveStageState(cold, stageId, {
+      group: groupViews[key],
+      isRebuilding,
+      zeroOutput: zeroOutputSet.has(stageId),
+    });
+  };
 
   // Freeze pre-rebuild green: remember which stages have reached
   // 'complete' so that when a rebuild wipes their manifests (they
@@ -1228,7 +1260,7 @@ export function GraphEnrichmentPipeline({
     // never says 'Not run' when the group's API phase has flipped to
     // 'completed'. Keeps stats in lock-step with the badge state from
     // the corresponding stage-array entry below.
-    const safeState = i3SafeStageState(promoteForRebuild(structuralState), 'structural', fastCurrentStage, fastSyncPhase);
+    const safeState = resolveRow('structural', structuralState);
     if (safeState === 'not_built') return 'Not run';
     if (safeState === 'disabled') return 'Disabled';
     if ((safeState === 'running' || safeState === 'rebuilding')) return trace.counts.nodes > 0
@@ -1245,7 +1277,7 @@ export function GraphEnrichmentPipeline({
   const inferredEdgesState = computeInferredEdgesState(trace, inferredEdges, inferredEdgesRunning, augmenting, validating, fastKnowledgeBuilding);
   const inferredEdgesStats = (() => {
     // §9.3 #30 — see structuralStats above.
-    const safeState = i3SafeStageState(promoteForRebuild(inferredEdgesState), 'inferred_edges', fastCurrentStage, fastSyncPhase);
+    const safeState = resolveRow('inferred_edges', inferredEdgesState);
     if ((safeState === 'running' || safeState === 'rebuilding')) {
       const sp = inferredEdges?.slot_progress;
       if (sp && sp.total > 0) return `${sp.current}/${sp.total} files · ${sp.message || 'Discovering...'}`;
@@ -1265,7 +1297,7 @@ export function GraphEnrichmentPipeline({
   const catalogueState = computeAugmentState(trace, augmentation, augmenting, validating, fastKnowledgeBuilding);
   const catalogueStats = (() => {
     // §9.3 #30 — see structuralStats above.
-    const safeState = i3SafeStageState(promoteForRebuild(catalogueState), 'catalogue', fastCurrentStage, fastSyncPhase);
+    const safeState = resolveRow('catalogue', catalogueState);
     if ((safeState === 'running' || safeState === 'rebuilding')) {
       // Show file progress so the user knows it's alive at 99%
       const cur = augmentation?.progress_current ?? 0;
@@ -1305,7 +1337,7 @@ export function GraphEnrichmentPipeline({
   const validationState = computeValidationState(trace, augmentation, augmenting, validating, fastKnowledgeBuilding);
   const validationStats = (() => {
     // §9.3 #30 — see structuralStats above.
-    const safeState = i3SafeStageState(promoteForRebuild(validationState), 'validation', fastCurrentStage, fastSyncPhase);
+    const safeState = resolveRow('validation', validationState);
     if ((safeState === 'running' || safeState === 'rebuilding')) return 'Validating...';
     if (safeState === 'disabled') return 'Waiting for catalogue';
     if (safeState === 'not_built') return 'Not run';
@@ -1316,7 +1348,7 @@ export function GraphEnrichmentPipeline({
   const enrichmentState = computeEpistemicState(trace, augmentation, epistemic, epistemicRunning, clusterRunning, atlasRunning, deepeningRunning, deepKnowledgeBuilding);
   const enrichmentStats = (() => {
     // §9.3 #30 — see structuralStats above.
-    const safeState = i3SafeStageState(promoteForRebuild(enrichmentState), 'enrichment', deepCurrentStage, deepEnrichmentPhase);
+    const safeState = resolveRow('enrichment', enrichmentState);
     if ((safeState === 'running' || safeState === 'rebuilding')) {
       const cur = epistemic?.progress_current ?? 0;
       const tot = epistemic?.progress_total ?? 0;
@@ -1336,7 +1368,7 @@ export function GraphEnrichmentPipeline({
   const clusteringState = computeModuleState(epistemic, modules, clusterRunning, atlasRunning, deepeningRunning, deepKnowledgeBuilding);
   const clusteringStats = (() => {
     // §9.3 #30 — see structuralStats above.
-    const safeState = i3SafeStageState(promoteForRebuild(clusteringState), 'clustering', deepCurrentStage, deepEnrichmentPhase);
+    const safeState = resolveRow('clustering', clusteringState);
     if ((safeState === 'running' || safeState === 'rebuilding')) return 'Synthesizing...';
     if (safeState === 'disabled') return 'Waiting for enrichment';
     if (safeState === 'not_built') return 'Not run';
@@ -1352,11 +1384,11 @@ export function GraphEnrichmentPipeline({
     // raw running flag with safeState, which bypassed the coercion: in the
     // race window where the API has flipped finalizePhase to 'completed'
     // but the raw flag is still true for one poll tick, the badge (which
-    // uses i3SafeStageState too) would show green ✓ while the stats line
+    // uses resolveRow too) would show green ✓ while the stats line
     // still read 'Building atlas...' — the same green-chip-next-to-
     // contradictory-text class PR-D was meant to fix. See PR-F F4 in the
     // PROPOSAL for the regression trace.
-    const safeState = i3SafeStageState(promoteForRebuild(atlasState), 'atlas', finalizeCurrentStageId, finalizePhase);
+    const safeState = resolveRow('atlas', atlasState);
     if ((safeState === 'running' || safeState === 'rebuilding')) return 'Building atlas...';
     // Show real data whenever it exists, regardless of whatever the
     // pre-finalize-move computeAtlasState heuristics decide. This prevents
@@ -1382,7 +1414,7 @@ export function GraphEnrichmentPipeline({
   const deepeningState = computeDeepeningState(epistemic, deepening, deepeningRunning, modules, deepKnowledgeBuilding);
   const deepeningStats = (() => {
     // §9.3 #30 — see structuralStats above.
-    const safeState = i3SafeStageState(promoteForRebuild(deepeningState), 'deepening', deepCurrentStage, deepEnrichmentPhase);
+    const safeState = resolveRow('deepening', deepeningState);
     if ((safeState === 'running' || safeState === 'rebuilding')) {
       const iter = deepening?.iteration ?? 0;
       const max = deepening?.max_iterations ?? '?';
@@ -1407,7 +1439,7 @@ export function GraphEnrichmentPipeline({
   const fastKnowledgeState = computeFastKnowledgeState(trace, augmentation, knowledge, fastKnowledgeBuilding, augmenting);
   const fastKnowledgeStats = (() => {
     // §9.3 #30 — see structuralStats above.
-    const safeState = i3SafeStageState(promoteForRebuild(fastKnowledgeState), 'knowledge', fastCurrentStage, fastSyncPhase);
+    const safeState = resolveRow('knowledge', fastKnowledgeState);
     if ((safeState === 'running' || safeState === 'rebuilding')) return 'Embedding...';
     if (safeState === 'disabled') return 'Waiting for catalogue';
     if (safeState === 'not_built') return 'Not run';
@@ -1426,7 +1458,7 @@ export function GraphEnrichmentPipeline({
     // ='completed' with deep_knowledge stage_results also 'completed', yet
     // the stats line still read 'Not run' because the raw computed state
     // hadn't caught up.
-    const safeState = i3SafeStageState(promoteForRebuild(deepKnowledgeState), 'deep_knowledge', deepCurrentStage, deepEnrichmentPhase);
+    const safeState = resolveRow('deep_knowledge', deepKnowledgeState);
     if ((safeState === 'running' || safeState === 'rebuilding')) return 'Re-embedding with deep data...';
     if (safeState === 'disabled') return 'Waiting for enrichment + clusters';
     if (safeState === 'not_built') return 'Not run';
@@ -1436,16 +1468,17 @@ export function GraphEnrichmentPipeline({
 
   // ── Build stage arrays by group ────────────────────────────
 
-  // Phase 145 I3: wrap every per-stage computed state with i3SafeStageState
-  // so that when a group is active with a known current_stage, downstream
-  // rows can never render `complete`/`stale`/`warning` from prior-run
-  // data. Applied at construction so the wasCompleteRef / freeze-green
-  // path sees the corrected state too.
+  // Phase 145 I3: wrap every per-stage computed state with resolveRow
+  // (i3SafeStageState until Phase 145 v2 M1) so that when a group is
+  // active with a known current_stage, downstream rows can never render
+  // `complete`/`stale`/`warning` from prior-run data. Applied at
+  // construction so the wasCompleteRef / freeze-green path sees the
+  // corrected state too.
   const fastStages: EnrichmentStage[] = [
-    { id: 'structural', label: 'Structural Graph', icon: GitBranch, modelTag: 'Rust', state: i3SafeStageState(promoteForRebuild(structuralState), 'structural', fastCurrentStage, fastSyncPhase), stats: structuralStats },
+    { id: 'structural', label: 'Structural Graph', icon: GitBranch, modelTag: 'Rust', state: resolveRow('structural', structuralState), stats: structuralStats },
     {
       id: 'inferred_edges', label: 'Edge Discovery', icon: Code2, modelTag: 'Code',
-      state: i3SafeStageState(promoteForRebuild(inferredEdgesState), 'inferred_edges', fastCurrentStage, fastSyncPhase), stats: inferredEdgesStats,
+      state: resolveRow('inferred_edges', inferredEdgesState), stats: inferredEdgesStats,
       progress: inferredEdgesState === 'running' && inferredEdges?.slot_progress?.total
         ? Math.min(100, Math.round((inferredEdges.slot_progress.current / inferredEdges.slot_progress.total) * 100))
         : undefined,
@@ -1453,13 +1486,13 @@ export function GraphEnrichmentPipeline({
     },
     {
       id: 'catalogue', label: 'Fast Catalogue', icon: Database, modelTag: 'Fast',
-      state: i3SafeStageState(promoteForRebuild(catalogueState), 'catalogue', fastCurrentStage, fastSyncPhase), stats: catalogueStats, progress: catalogueProgress,
+      state: resolveRow('catalogue', catalogueState), stats: catalogueStats, progress: catalogueProgress,
       rerun: catalogueState === 'running' ? computeStageRerun(augmentation?.progress_baseline, augmentation?.progress_total) : undefined,
     },
-    { id: 'validation', label: 'Relationship Validation', icon: ShieldCheck, modelTag: 'Rust', state: i3SafeStageState(promoteForRebuild(validationState), 'validation', fastCurrentStage, fastSyncPhase), stats: validationStats },
+    { id: 'validation', label: 'Relationship Validation', icon: ShieldCheck, modelTag: 'Rust', state: resolveRow('validation', validationState), stats: validationStats },
     {
       id: 'knowledge', label: 'Knowledge Embedding', icon: Database,
-      state: i3SafeStageState(promoteForRebuild(fastKnowledgeState), 'knowledge', fastCurrentStage, fastSyncPhase), stats: fastKnowledgeStats,
+      state: resolveRow('knowledge', fastKnowledgeState), stats: fastKnowledgeStats,
       progress: fastKnowledgeState === 'running'
         ? (knowledge?.progress_total ? Math.min(100, Math.round((knowledge.progress_current ?? 0) / knowledge.progress_total * 100)) : 0)
         : undefined,
@@ -1470,7 +1503,7 @@ export function GraphEnrichmentPipeline({
   const deepStages: EnrichmentStage[] = [
     {
       id: 'enrichment', label: 'Deep Reasoning', icon: Brain, modelTag: 'Thinking',
-      state: i3SafeStageState(promoteForRebuild(enrichmentState), 'enrichment', deepCurrentStage, deepEnrichmentPhase), stats: enrichmentStats,
+      state: resolveRow('enrichment', enrichmentState), stats: enrichmentStats,
       progress: (epistemicRunning || epistemic?.running) && epistemic?.progress_total
         ? Math.min(100, Math.round((epistemic.progress_current ?? 0) / epistemic.progress_total * 100))
         : (enrichmentState === 'running' ? 0 : undefined),
@@ -1486,7 +1519,7 @@ export function GraphEnrichmentPipeline({
       // PR-G fixed for the other 14 stages but missed for group_reasoning
       // because its stats text was 'Analyzed' (not 'Not run') and never
       // appeared in the PR-D STAGE_IDS scope.
-      state: i3SafeStageState(promoteForRebuild((() => {
+      state: resolveRow('group_reasoning', (() => {
         if (groupReasoningRunning || groupReasoning?.slot_phase === 'running' || groupReasoning?.running) return 'running' as StageState;
         if (!epistemic?.enabled || !epistemic?.enriched_nodes) return 'disabled' as StageState;
         // If a later stage is running or already complete, group_reasoning must have finished
@@ -1494,7 +1527,7 @@ export function GraphEnrichmentPipeline({
         if (clusteringState === 'complete' || atlasState === 'complete' || deepeningState === 'complete' || deepeningState === 'stale') return 'complete' as StageState;
         if (groupReasoning?.enabled && groupReasoning?.group_count > 0) return 'complete' as StageState;
         return 'not_built' as StageState;
-      })()), 'group_reasoning', deepCurrentStage, deepEnrichmentPhase),
+      })()),
       stats: (() => {
         // §9.3 #34 PR-G addenda — switch on safeState (matching the badge)
         // instead of raw flags. The computed-state IIFE is the same as the
@@ -1510,7 +1543,7 @@ export function GraphEnrichmentPipeline({
           if (groupReasoning?.enabled && groupReasoning?.group_count > 0) return 'complete';
           return 'not_built';
         })();
-        const safeState = i3SafeStageState(promoteForRebuild(groupReasoningState), 'group_reasoning', deepCurrentStage, deepEnrichmentPhase);
+        const safeState = resolveRow('group_reasoning', groupReasoningState);
         if ((safeState === 'running' || safeState === 'rebuilding')) return 'Analyzing groups...';
         if (safeState === 'disabled') return 'Waiting for enrichment';
         if (safeState === 'not_built') return 'Not run';
@@ -1534,14 +1567,14 @@ export function GraphEnrichmentPipeline({
     },
     {
       id: 'clustering', label: 'Module Synthesis', icon: Layers, modelTag: 'Thinking',
-      state: i3SafeStageState(promoteForRebuild(clusteringState), 'clustering', deepCurrentStage, deepEnrichmentPhase), stats: clusteringStats,
+      state: resolveRow('clustering', clusteringState), stats: clusteringStats,
       progress: (clusterRunning || modules?.running) && modules?.progress_total
         ? Math.min(100, Math.round((modules.progress_current ?? 0) / modules.progress_total * 100))
         : (clusteringState === 'running' ? 0 : undefined),
       rerun: clusteringState === 'running' ? computeStageRerun(modules?.progress_baseline, modules?.progress_total) : undefined,
     },
     { id: 'deepening', label: 'Continuous Deepening', icon: Network,
-      state: i3SafeStageState(promoteForRebuild(deepeningState), 'deepening', deepCurrentStage, deepEnrichmentPhase), stats: deepeningStats,
+      state: resolveRow('deepening', deepeningState), stats: deepeningStats,
       progress: deepeningState === 'running' ? (deepeningProgress ?? 0) : undefined,
       rerun: deepeningState === 'running'
         ? computeStageRerun(deepening?.progress_baseline, deepening?.progress_total)
@@ -1549,7 +1582,7 @@ export function GraphEnrichmentPipeline({
     },
     {
       id: 'deep_knowledge', label: 'Deep Knowledge Embedding', icon: Database,
-      state: i3SafeStageState(promoteForRebuild(deepKnowledgeState), 'deep_knowledge', deepCurrentStage, deepEnrichmentPhase), stats: deepKnowledgeStats,
+      state: resolveRow('deep_knowledge', deepKnowledgeState), stats: deepKnowledgeStats,
       progress: deepKnowledgeState === 'running'
         ? (deepKnowledgeSource?.progress_total ? Math.min(100, Math.round((deepKnowledgeSource.progress_current ?? 0) / deepKnowledgeSource.progress_total * 100)) : 0)
         : undefined,
@@ -1615,7 +1648,7 @@ export function GraphEnrichmentPipeline({
 
   const finalizeStages: EnrichmentStage[] = [
     { id: 'atlas', label: 'Atlas Building', icon: Map, modelTag: 'Thinking',
-      state: i3SafeStageState(promoteForRebuild(finStageState('atlas', atlasDone)), 'atlas', finalizeCurrentStageId, finalizePhase),
+      state: resolveRow('atlas', finStageState('atlas', atlasDone)),
       stats: atlasStats,
       progress: finStageState('atlas', atlasDone) === 'running' ? finalizePercent(effectiveAtlas) : undefined,
       rerun: finStageState('atlas', atlasDone) === 'running'
@@ -1624,12 +1657,12 @@ export function GraphEnrichmentPipeline({
     },
     {
       id: 'rules', label: 'Rules Generation', icon: FileText, modelTag: 'CPU',
-      state: i3SafeStageState(promoteForRebuild(finStageState('rules', rulesDone)), 'rules', finalizeCurrentStageId, finalizePhase),
+      state: resolveRow('rules', finStageState('rules', rulesDone)),
       // §9.3 #30 — switch on safe-coerced state so we never say 'Not run'
       // when finalizePhase has flipped to 'completed'.
       stats: (() => {
         if (effectiveRulesStatus?.generated) return 'Generated';
-        const safeState = i3SafeStageState(promoteForRebuild(finStageState('rules', false)), 'rules', finalizeCurrentStageId, finalizePhase);
+        const safeState = resolveRow('rules', finStageState('rules', false));
         if ((safeState === 'running' || safeState === 'rebuilding')) return 'Generating...';
         if (safeState === 'complete') return 'Complete';  // §9.3 #33 PR-F F5
         return 'Not run';
@@ -1641,11 +1674,11 @@ export function GraphEnrichmentPipeline({
     },
     {
       id: 'concepts', label: 'Concept Seeding', icon: Lightbulb, modelTag: 'Thinking',
-      state: i3SafeStageState(promoteForRebuild(finStageState('concepts', !!effectiveConceptsStatus?.seeded)), 'concepts', finalizeCurrentStageId, finalizePhase),
+      state: resolveRow('concepts', finStageState('concepts', !!effectiveConceptsStatus?.seeded)),
       // §9.3 #30 — see rules stats above.
       stats: (() => {
         if (effectiveConceptsStatus?.seeded) return `${effectiveConceptsStatus.count} concepts`;
-        const safeState = i3SafeStageState(promoteForRebuild(finStageState('concepts', false)), 'concepts', finalizeCurrentStageId, finalizePhase);
+        const safeState = resolveRow('concepts', finStageState('concepts', false));
         if ((safeState === 'running' || safeState === 'rebuilding')) return 'Seeding...';
         if (safeState === 'complete') return 'Complete';  // §9.3 #33 PR-F F5
         return 'Not run';
@@ -1657,11 +1690,11 @@ export function GraphEnrichmentPipeline({
     },
     {
       id: 'audit', label: 'Structural Audit', icon: ClipboardCheck, modelTag: 'Thinking',
-      state: i3SafeStageState(promoteForRebuild(finStageState('audit', !!effectiveAuditPipelineStatus?.exists)), 'audit', finalizeCurrentStageId, finalizePhase),
+      state: resolveRow('audit', finStageState('audit', !!effectiveAuditPipelineStatus?.exists)),
       // §9.3 #30 — see rules stats above.
       stats: (() => {
         if (effectiveAuditPipelineStatus?.exists) return `${effectiveAuditPipelineStatus.finding_count} findings`;
-        const safeState = i3SafeStageState(promoteForRebuild(finStageState('audit', false)), 'audit', finalizeCurrentStageId, finalizePhase);
+        const safeState = resolveRow('audit', finStageState('audit', false));
         if ((safeState === 'running' || safeState === 'rebuilding')) return 'Auditing...';
         if (safeState === 'complete') return 'Complete';  // §9.3 #33 PR-F F5
         return 'Not run';
@@ -1673,11 +1706,11 @@ export function GraphEnrichmentPipeline({
     },
     {
       id: 'antibodies', label: 'Immune System', icon: Shield, modelTag: 'CPU',
-      state: i3SafeStageState(promoteForRebuild(finStageState('antibodies', !!(effectiveAntibodiesStatus?.count))), 'antibodies', finalizeCurrentStageId, finalizePhase),
+      state: resolveRow('antibodies', finStageState('antibodies', !!(effectiveAntibodiesStatus?.count))),
       // §9.3 #30 — see rules stats above.
       stats: (() => {
         if (effectiveAntibodiesStatus?.count) return `${effectiveAntibodiesStatus.count} antibodies`;
-        const safeState = i3SafeStageState(promoteForRebuild(finStageState('antibodies', false)), 'antibodies', finalizeCurrentStageId, finalizePhase);
+        const safeState = resolveRow('antibodies', finStageState('antibodies', false));
         if ((safeState === 'running' || safeState === 'rebuilding')) return 'Deriving...';
         if (safeState === 'complete') return 'Complete';  // §9.3 #33 PR-F F5
         return 'Not run';
@@ -1773,7 +1806,13 @@ export function GraphEnrichmentPipeline({
       // group bug). See freezeGreen.ts for the helper docstring and the
       // T4 baseline at SCORECARD_uat_baseline_2026-06-22.md for live
       // evidence (I3 fires 11/12 iters before this fix).
-      if (shouldApplyFreezeGreen({
+      //
+      // Phase 145 v2 (M1, A13): never repaint a row the state machine has
+      // a verdict for. START clears a group's stage_results, so during a
+      // rebuild any verdict present is from the current run of that group
+      // (a scoped Deep rebuild leaves fast's earlier live verdicts in place,
+      // which is harmless: those rows already resolve from the verdict).
+      if (!hasTerminalVerdict(stage.id, groupViews) && shouldApplyFreezeGreen({
         stageId: stage.id,
         isPreviouslyComplete: wasCompleteRef.current[stage.id] ?? false,
         currentState: stage.state,

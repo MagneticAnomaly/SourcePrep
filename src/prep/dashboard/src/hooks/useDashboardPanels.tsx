@@ -1140,9 +1140,9 @@ export function useDashboardPanels(props: DashboardPanelsProps) {
           fastSyncPhase={p.fastSyncPhase}
           deepEnrichmentPhase={p.deepEnrichmentPhase}
           finalizePhase={p.finalizePhase}
-          // Phase 145 v2 (M1) Task 5 Step 6: pipelineGroups / pipelineLastRuns /
-          // zeroOutputStages go here once Task 6 adds the props (pinned by
-          // __tests__/useDashboardPanels.pipelineSlices.test.ts).
+          pipelineGroups={p.pipelineGroups}
+          pipelineLastRuns={p.pipelineLastRuns}
+          zeroOutputStages={p.zeroOutputStages}
           rulesStatus={p.rulesStatus}
           conceptsStatus={p.conceptsStatus}
           auditPipelineStatus={p.auditPipelineStatus}

@@ -10,9 +10,9 @@
  *
  * Test pattern follows RebuildingRow.test.tsx — source-inspection /
  * pure function calls (no DOM render). RTL + happy-dom ARE available
- * as of PR-H but unnecessary here: i3SafeStageState / shouldApplyFreezeGreen
- * are pure functions; rendering through the component would add cost
- * without strengthening the pin.
+ * as of PR-H but unnecessary here: shouldApplyFreezeGreen and the stage
+ * taxonomy helpers are pure functions; rendering through the component
+ * would add cost without strengthening the pin.
  */
 
 import { describe, it, expect } from 'vitest';
@@ -21,7 +21,6 @@ import {
   DEEP_STAGE_ORDER,
   FINALIZE_STAGE_ORDER,
   groupForStage,
-  i3SafeStageState,
   normalizeFastStage,
   shouldApplyFreezeGreen,
   stagePositionInGroup,
@@ -268,138 +267,6 @@ describe('freezeGreen helpers', () => {
         deepCurrentStage: 'clustering',
         finalizeCurrentStage: undefined,
       })).toBe(true);
-    });
-  });
-
-  // ── i3SafeStageState — second leak path ─────────────────────────
-  //
-  // Whereas shouldApplyFreezeGreen handles the rebuild-time freeze-green
-  // override branch, i3SafeStageState handles the per-stage compute
-  // functions (finStageState, computeXxxState) that return 'complete'
-  // directly when data exists on disk from a prior run. Both close I3;
-  // they're at different points in the state computation flow.
-
-  describe('i3SafeStageState — I3 contract on computed states', () => {
-    it('overrides downstream complete → not_built when group is active', () => {
-      // Finalize on atlas (idx 0). rules (1), concepts (2), audit (3),
-      // antibodies (4) have data on disk from prior run → compute fn
-      // returns 'complete'. I3-safe wrapper must override to 'not_built'
-      // so the harness's COMPLETE_DOM_STATES check passes.
-      for (const stageId of ['rules', 'concepts', 'audit', 'antibodies']) {
-        expect(i3SafeStageState('complete', stageId, 'atlas')).toBe('not_built');
-      }
-    });
-
-    it('overrides downstream stale and warning the same as complete', () => {
-      // DOM_STATE_TO_CANON treats {complete, stale, warning} all as
-      // 'complete' for invariant purposes — override all three.
-      expect(i3SafeStageState('stale', 'rules', 'atlas')).toBe('not_built');
-      expect(i3SafeStageState('warning', 'rules', 'atlas')).toBe('not_built');
-    });
-
-    it('preserves complete for stages at or before current_stage', () => {
-      // Finalize on concepts (idx 2). atlas (0), rules (1), concepts (2)
-      // legitimately have run this rebuild and should stay 'complete'.
-      for (const stageId of ['atlas', 'rules', 'concepts']) {
-        expect(i3SafeStageState('complete', stageId, 'concepts')).toBe('complete');
-      }
-    });
-
-    it('returns computed state unchanged when group has no current_stage', () => {
-      // Group settled / not running → no anchor. Computed 'complete' is
-      // the legitimate prior-run state and should display.
-      expect(i3SafeStageState('complete', 'rules', undefined)).toBe('complete');
-    });
-
-    it('returns computed state unchanged for non-complete inputs', () => {
-      // running / queued / failed are not leak candidates.
-      expect(i3SafeStageState('running', 'rules', 'atlas')).toBe('running');
-      expect(i3SafeStageState('queued', 'rules', 'atlas')).toBe('queued');
-      expect(i3SafeStageState('not_built', 'rules', 'atlas')).toBe('not_built');
-      expect(i3SafeStageState('error', 'rules', 'atlas')).toBe('error');
-    });
-
-    it('fail-opens when stage id or current_stage is unknown', () => {
-      expect(i3SafeStageState('complete', 'mystery', 'atlas')).toBe('complete');
-      expect(i3SafeStageState('complete', 'rules', 'mystery')).toBe('complete');
-    });
-
-    it('normalizes augment alias when looking up fast_sync current_stage', () => {
-      // Backend may emit augment. Catalogue (idx 2) is at-or-before;
-      // validation (3) and knowledge (4) are downstream.
-      expect(i3SafeStageState('complete', 'catalogue', 'augment')).toBe('complete');
-      expect(i3SafeStageState('complete', 'validation', 'augment')).toBe('not_built');
-      expect(i3SafeStageState('complete', 'knowledge', 'augment')).toBe('not_built');
-    });
-
-    it('group isolation: passing a fast current_stage does not touch deep rows', () => {
-      // current = inferred_edges (fast group). deep stages aren't in the
-      // fast group, so groupForStage returns 'deep' for them and the
-      // anchor lookup uses the DEEP anchor (not passed here). Result:
-      // pass-through.
-      expect(i3SafeStageState('complete', 'group_reasoning', 'inferred_edges')).toBe('complete');
-    });
-
-    it('deep_enrichment downstream override — real T4 fire scenario', () => {
-      // Reproduces baseline SCORECARD_uat_baseline_2026-06-22 evidence:
-      // deep on enrichment (0); group_reasoning, clustering, deepening
-      // all returned 'complete' from their compute fns reading prior-run
-      // data. Wrapper overrides each to 'not_built'.
-      expect(i3SafeStageState('complete', 'enrichment', 'enrichment')).toBe('complete');
-      expect(i3SafeStageState('complete', 'group_reasoning', 'enrichment')).toBe('not_built');
-      expect(i3SafeStageState('complete', 'clustering', 'enrichment')).toBe('not_built');
-      expect(i3SafeStageState('complete', 'deepening', 'enrichment')).toBe('not_built');
-      expect(i3SafeStageState('complete', 'deep_knowledge', 'enrichment')).toBe('not_built');
-    });
-
-    // ── §9.3 #28/#29 — groupPhase='completed' coercion ────────────
-
-    it('coerces running to complete when groupPhase is completed', () => {
-      // §9.3 #28 — Deep Reasoning shows blue icon + spinner + 100% bar
-      // (state='running') while API reports deep_enrichment.phase=completed.
-      // The coercion turns the stale running render into a clean done row.
-      expect(i3SafeStageState('running', 'enrichment', undefined, 'completed')).toBe('complete');
-    });
-
-    it('coerces idle/not_built to complete when groupPhase is completed', () => {
-      // §9.3 #29 — Group Reasoning / Module Synthesis / Continuous Deepening
-      // render as empty circle (state='idle' / 'not_built') despite carrying
-      // real analyzed counts and the API reporting phase=completed.
-      // Coercion forces the green chip on every stage in the completed group.
-      expect(i3SafeStageState('idle', 'group_reasoning', undefined, 'completed')).toBe('complete');
-      expect(i3SafeStageState('not_built', 'clustering', undefined, 'completed')).toBe('complete');
-      expect(i3SafeStageState('queued', 'deepening', undefined, 'completed')).toBe('complete');
-    });
-
-    it('does NOT coerce when groupPhase is cancelled or failed', () => {
-      // Cancel-mid-stage and stage-failure leave a mix of finished +
-      // unfinished rows. The per-stage compute fns model this correctly;
-      // a blanket coercion would lie about which stages actually ran.
-      expect(i3SafeStageState('running', 'enrichment', 'enrichment', 'cancelled')).toBe('running');
-      expect(i3SafeStageState('not_built', 'clustering', 'enrichment', 'failed')).toBe('not_built');
-    });
-
-    it('does NOT coerce when groupPhase is running or paused', () => {
-      // Active phases must let the existing downstream-stale logic apply,
-      // not bypass it via the completed-coercion shortcut.
-      expect(i3SafeStageState('not_built', 'clustering', 'enrichment', 'running')).toBe('not_built');
-      expect(i3SafeStageState('complete', 'clustering', 'enrichment', 'paused')).toBe('not_built');
-    });
-
-    it('groupPhase=completed takes precedence over an undefined groupCurrentStage', () => {
-      // The previous code path early-returned computedState when
-      // groupCurrentStage was undefined. With the new coercion, completed
-      // wins regardless of whether the anchor is present.
-      // Pre-fix: would have returned 'running' (stale).
-      // Post-fix: returns 'complete'.
-      expect(i3SafeStageState('running', 'deepening', undefined, 'completed')).toBe('complete');
-    });
-
-    it('groupPhase=undefined preserves existing behavior (backwards compat)', () => {
-      // Callers that pre-date the new param keep working identically.
-      expect(i3SafeStageState('complete', 'rules', undefined, undefined)).toBe('complete');
-      expect(i3SafeStageState('running', 'rules', 'atlas', undefined)).toBe('running');
-      expect(i3SafeStageState('complete', 'knowledge', 'augment', undefined)).toBe('not_built');
     });
   });
 });
