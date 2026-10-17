@@ -263,6 +263,9 @@ class PipelineGroupStateMachine:
     # Current state
     state: PipelineState = PipelineState.IDLE
     current_stage_index: int = 0
+    # Index the run started at: 0 for a full run, > 0 when it resumed past
+    # stages that an earlier run completed.
+    resumed_from: int = 0
     started_at: Optional[float] = None
     finished_at: Optional[float] = None
     error: Optional[str] = None

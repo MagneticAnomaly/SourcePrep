@@ -23,6 +23,7 @@
 | 2026-10-06 | §9: each OQ given a status and owner; OQ7 gets a mechanism (scrutiny D10). | — |
 | 2026-10-06 | §10: precedent framing fixed (scrutiny D11). | — |
 | 2026-10-17 | §5.1, §5.5 and §6.1 re-derived from `_continue_pipeline`: one rule crosses every group boundary, a group with nothing to do hands on to the next, and `/pipeline/all` reports its outcome as itself (M1.5 shipped, `357f9123`). Update calls `/pipeline/all` (`05af7dbb`). | FINDING_pipeline-stops-at-group-boundaries |
+| 2026-10-17 | §5.1 and §4: finalize's incremental hatch fires once per changeset (`finalize_consumed_changeset.json`); S1 gains `resumed_from`. | test_finalize_changeset_consumed.py |
 | 2026-10-17 | §5.4 gains the forced-rebuild rule: all three Danger Zone rebuilds refuse over an active run before any barrier, wipe or store clear, and drop a paused run they redo (`e01953a5`, `4866c0bf`, Rebuild all follow-up). | same, §8 |
 
 ---
@@ -152,6 +153,7 @@ From `_TRANSITIONS`. Anything absent is rejected (`transition()` returns False; 
 | What is the watcher doing? | S9 | (target: expose decisions via `/watch/status`, M3) |
 | What ran most recently, with skip reasons? | S3 | — |
 | Is this project's pipeline a forced rebuild? | orchestrator memory `_force_from_start_runs` — **not an S-store; candidate to move onto S1 (M2)**. Dropped by a non-forced start only when no group is active or paused. | S6 `.reset_barrier` (scope) |
+| Has finalize processed the current changeset? | S6 `finalize_consumed_changeset.json` (written by a full finalize run) | — |
 | Was the current fast_sync started by an explicit Run? | orchestrator memory `_explicit_runs` — read once at fast_sync completion; only exempts the run from the Phase 26 budget throttle. Chaining never depends on it. | — |
 
 **Target invariant — the resolution order (M1).** The dashboard resolves each row by consulting, in order: S1's terminal verdict for the stage → S1's positional facts for a live run → the cold-state derivation from artifact counts. The full order, in the real UI vocabulary, is §7.1.
@@ -174,7 +176,7 @@ The single Run button is shown only when auto-run is off. It calls `POST /projec
 | locality gate refuses a group | stops there, reason carried in the result | 403 `MODEL_LOCALITY_BLOCKED` |
 | every group current | nothing starts | 409 `PIPELINE_UP_TO_DATE`; the dashboard shows it as info |
 
-Finalize's own up-to-date gate re-runs it whenever the last changeset lists added or modified files (`_finalize_has_incremental_work`), so "up to date" is rarer than it looks.
+Finalize's own up-to-date gate re-runs it once for each changeset with added or modified files (`_finalize_has_incremental_work`). A full finalize run, one that started at stage 11, records the changeset's `run_id` in `<index>/finalize_consumed_changeset.json`, so the next Run reports up to date instead of re-running five LLM stages for the same changes (2026-10-17).
 
 ### 5.2 Click **Pause** / **Resume** on a group
 

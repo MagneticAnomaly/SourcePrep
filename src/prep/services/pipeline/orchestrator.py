@@ -67,6 +67,19 @@ logger = logging.getLogger(__name__)
 # (50%+ shrink) still block.
 _BASELINE_SHRINK_TOLERANCE = 0.10
 
+# Records which changeset the last full finalize run processed, so the
+# Phase 145 incremental hatch in run_finalize fires once per changeset.
+_FINALIZE_CONSUMED_FILENAME = "finalize_consumed_changeset.json"
+
+
+def _read_finalize_consumed_changeset(idx_dir: Path) -> str | None:
+    try:
+        raw = json.loads((Path(idx_dir) / _FINALIZE_CONSUMED_FILENAME).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    run_id = raw.get("changeset_run_id") if isinstance(raw, dict) else None
+    return run_id if isinstance(run_id, str) and run_id else None
+
 
 def _apply_worker_quality_overrides(
     quality: Optional[Dict[str, Any]],
@@ -2276,6 +2289,11 @@ class PipelineOrchestrator:
         finalize is only triggered by a deep completion (or explicit request),
         so this cannot self-trigger; finalize workers are idempotent via
         ``should_process``.
+
+        2026-10-17: a changeset a full finalize run already processed is not
+        work. Nothing recorded that before, so once Run could reach finalize
+        (357f9123) every Run re-ran all five finalize stages, LLM calls
+        included, for the same changes.
         """
         try:
             from prep.core.project_registry import project_index_dir
@@ -2285,9 +2303,33 @@ class PipelineOrchestrator:
             project = require_project(project_id)
             idx_dir = Path(project_index_dir(project))
             cs = read_changeset(idx_dir)
-            return bool(cs and (cs.added or cs.modified))
+            if not (cs and (cs.added or cs.modified)):
+                return False
+            return cs.run_id != _read_finalize_consumed_changeset(idx_dir)
         except Exception:
             return False
+
+    @staticmethod
+    def _record_finalize_consumed_changeset(project_id: str) -> None:
+        """Mark the current changeset as processed by a full finalize run."""
+        try:
+            from prep.core.project_registry import project_index_dir
+            from prep.services.pipeline.changeset import read_changeset
+            from prep.services.project_helpers import require_project
+
+            idx_dir = Path(project_index_dir(require_project(project_id)))
+            cs = read_changeset(idx_dir)
+            if cs is None or not cs.run_id:
+                return
+            path = idx_dir / _FINALIZE_CONSUMED_FILENAME
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps({"changeset_run_id": cs.run_id}), encoding="utf-8")
+            tmp.replace(path)
+        except Exception:
+            logger.debug(
+                "Recording finalize's consumed changeset failed for %s (non-fatal)",
+                project_id, exc_info=True,
+            )
 
     @staticmethod
     def _is_finalize_auto(project_id: str) -> bool:
@@ -2401,6 +2443,7 @@ class PipelineOrchestrator:
             )
             sm.add_guard(self._default_guard)
             sm.current_stage_index = resume_from
+            sm.resumed_from = resume_from
 
             # Attempt START transition (ActiveProjectGuard may block)
             if not sm.transition(Event.START):
@@ -2622,6 +2665,10 @@ class PipelineOrchestrator:
             # Log finalize group completion
             if run.group == "finalize":
                 logger.info("Finalize complete for %s", run.project_id)
+                # Only a run that started at stage 11 put every finalize
+                # stage through the current changeset.
+                if run.resumed_from == 0:
+                    self._record_finalize_consumed_changeset(run.project_id)
                 # Clear the reset barrier: every stage now has a genuine
                 # manifest, so subsequent selfheal runs can safely consider
                 # orphan outputs and backup sources again.
