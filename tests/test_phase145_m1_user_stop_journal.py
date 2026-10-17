@@ -1,0 +1,114 @@
+"""Phase 145 v2 M1 amendment A2 — the journal mirrors a user stop.
+
+Before: ``_cancel_group`` cancels the build slot, which fails synchronously
+with "Cancelled by user". ``_on_build_transition`` wrote the live verdict
+``"user_stopped"`` but then journaled the stage as ``"failed"`` (and the run
+as ``failed`` until ``run_cancelled`` overwrote it), so after a daemon restart
+the journal said the stage failed while live S1 had said the user stopped it.
+After: both say ``"user_stopped"``.
+
+Drives the real cancel path (``cancel_finalize`` -> ``_cancel_group`` ->
+``BuildOrchestrator.cancel`` -> ``_on_build_transition``) with a real
+``BuildOrchestrator`` and a real ``PipelineJournal`` on a temp DB; only the
+workers and the freshness check are stubbed.
+"""
+from __future__ import annotations
+
+import threading
+import time
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import pytest
+
+from prep.services import pipeline_journal as pj_mod
+from prep.services.build_orchestrator import BuildOrchestrator
+from prep.services.pipeline.stages import STAGE_BUILD_TYPE, StageId
+from prep.services.pipeline_journal import PipelineJournal
+from prep.services.pipeline_orchestrator import PipelineOrchestrator
+
+
+@pytest.fixture
+def pipeline(tmp_path: Path, monkeypatch):
+    from prep.services.pipeline.scheduler import pipeline_scheduler
+    pipeline_scheduler._slots.clear()
+    pipeline_scheduler._queues.clear()
+    pipeline_scheduler._priority_projects.clear()
+    pipeline_scheduler._swarm_window = None
+    pipeline_scheduler._capacity_listeners.clear()
+    pipeline_scheduler._last_broadcast_times.clear()
+    pipeline_scheduler._init_embedding_slot()
+    j = PipelineJournal()
+    j.init(tmp_path / "journal.db")
+    monkeypatch.setattr(pj_mod, "journal", j)
+    project = SimpleNamespace(id="proj-m1-stop", path=str(tmp_path), mode="embedded", config={})
+    with patch(
+        "prep.services.project_helpers.get_project_activity_status", return_value="active",
+    ), patch(
+        "prep.services.project_helpers.require_project", return_value=project,
+    ):
+        po = PipelineOrchestrator(orchestrator=BuildOrchestrator())
+        yield po, project, j
+        po._runs.clear()
+        po._incremental_runs.clear()
+        po._explicit_runs.clear()
+        po._force_from_start_runs.clear()
+        pipeline_scheduler._slots.clear()
+        pipeline_scheduler._queues.clear()
+        pipeline_scheduler._priority_projects.clear()
+    j.close()
+
+
+def _blocking_on(stage_value: str, started: threading.Event, release: threading.Event):
+    def worker_factory(project_id, stage):
+        def worker(slot, progress_cb):
+            if stage.value == stage_value:
+                started.set()
+                release.wait(timeout=10)
+            return {"ok": True}
+        return worker
+    return worker_factory
+
+
+def _wait_phase(po, pid, group, phases, timeout=10.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        g = po.status(pid).get(group)
+        if g and g["phase"] in phases:
+            return g
+        time.sleep(0.05)
+    raise AssertionError(f"{group} never reached {phases}: {po.status(pid)}")
+
+
+def test_user_cancel_mid_stage_journals_user_stopped(pipeline):
+    po, project, j = pipeline
+    started = threading.Event()
+    release = threading.Event()
+    with patch(
+        "prep.services.pipeline.orchestrator.WorkerFactory.create_worker",
+        side_effect=_blocking_on("rules", started, release),
+    ), patch(
+        "prep.services.pipeline.orchestrator.ResumeStrategy.should_skip_stage_freshness",
+        return_value=(False, ""),
+    ):
+        assert po.run_finalize(project.id)
+        assert started.wait(timeout=5), "rules worker never started"
+        try:
+            assert po.cancel_finalize(project.id)
+        finally:
+            release.set()
+        fin = _wait_phase(po, project.id, "finalize", ("cancelled",))
+        # Let the released worker thread exit before teardown.
+        slot = po._orchestrator.status(project.id, STAGE_BUILD_TYPE[StageId.RULES])
+        if slot.thread is not None:
+            slot.thread.join(timeout=5)
+
+    assert fin["stage_results"] == {"atlas": "completed", "rules": "user_stopped"}
+
+    run_id = po._runs[(project.id, "finalize")].journal_run_id
+    assert run_id
+    entry = j.get_run(run_id)
+    assert entry is not None
+    assert entry.status == "cancelled"
+    assert entry.stage_results == {"atlas": "completed", "rules": "user_stopped"}

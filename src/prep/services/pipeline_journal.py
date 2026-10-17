@@ -315,6 +315,32 @@ class PipelineJournal:
         self._stop_heartbeat(run_id)
         logger.info("Journal: run failed %s at stage %s: %s", run_id, stage, error)
 
+    def stage_stopped(self, run_id: str, stage: str) -> None:
+        """Record that the user stopped a stage mid-run.
+
+        Phase 145 M1 (A2): a user cancel fails the build slot with
+        "Cancelled by user"; live S1 records ``"user_stopped"`` and the
+        journal must agree, or after a restart it reports a failure the user
+        never had. Only the stage verdict is written: status, error,
+        finished_at and the heartbeat belong to ``run_cancelled`` /
+        ``run_paused``, which the stop path calls next.
+        """
+        conn = self._require_conn()
+        with self._lock:
+            row = conn.execute(
+                "SELECT stage_results FROM pipeline_runs WHERE run_id = ?",
+                (run_id,),
+            ).fetchone()
+            if row:
+                results = json.loads(row["stage_results"] or "{}")
+                results[stage] = "user_stopped"
+                conn.execute(
+                    "UPDATE pipeline_runs SET stage_results = ? WHERE run_id = ?",
+                    (json.dumps(results), run_id),
+                )
+                conn.commit()
+        logger.debug("Journal: stage stopped by user %s/%s", run_id, stage)
+
     def run_completed(self, run_id: str) -> None:
         """Record that the entire run finished successfully."""
         conn = self._require_conn()

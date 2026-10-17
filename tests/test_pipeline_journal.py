@@ -75,6 +75,34 @@ class TestPipelineJournal:
         assert entry.error == "OOM killed"
         assert entry.stage_results["enrichment"] == "failed"
 
+    def test_stage_stopped_then_run_cancelled(self):
+        """Phase 145 M1 (A2): a user stop mid-stage is journaled as
+        "user_stopped", matching live S1, not "failed"."""
+        run_id = self.journal.start_run("proj-1", "finalize", ["atlas", "rules", "concepts"])
+        self.journal.stage_completed(run_id, "atlas")
+        self.journal.stage_stopped(run_id, "rules")
+        self.journal.run_cancelled(run_id)
+
+        entry = self.journal.get_run(run_id)
+        assert entry.status == "cancelled"
+        assert entry.stage_results == {"atlas": "completed", "rules": "user_stopped"}
+
+    def test_stage_stopped_leaves_run_fields_alone(self):
+        """run_cancelled / run_paused own status, error, finished_at and the
+        heartbeat; stage_stopped records only the stage verdict."""
+        run_id = self.journal.start_run("proj-1", "finalize", ["atlas", "rules"])
+        before = self.journal.get_run(run_id)
+        time.sleep(0.01)
+        self.journal.stage_stopped(run_id, "atlas")
+
+        entry = self.journal.get_run(run_id)
+        assert entry.stage_results == {"atlas": "user_stopped"}
+        assert entry.status == "running"
+        assert entry.error is None
+        assert entry.finished_at is None
+        assert entry.last_heartbeat == before.last_heartbeat
+        assert run_id in self.journal._heartbeat_threads
+
     def test_heartbeat_updates_timestamp(self):
         run_id = self.journal.start_run("proj-1", "fast_sync", ["structural"])
         entry_before = self.journal.get_run(run_id)

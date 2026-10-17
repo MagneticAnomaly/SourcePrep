@@ -3289,7 +3289,14 @@ class PipelineOrchestrator:
                     "duration": slot.duration_seconds,
                 })
                 pfl.end_run("failed", error=slot.error)
-            self._journal_stage_failed(matching_run, stage, slot.error or "Unknown error")
+            # Phase 145 M1 (A2): a user stop journals the same "user_stopped"
+            # verdict live S1 holds. stage_failed would also mark the run
+            # failed until _cancel_group's run_cancelled overwrote it, and
+            # leave the stage "failed" in the journal for good.
+            if user_initiated:
+                self._journal_stage_stopped(matching_run, stage)
+            else:
+                self._journal_stage_failed(matching_run, stage, slot.error or "Unknown error")
             self._stop_heartbeat_timer(matching_run)
             self._release_group_models_via_sm(matching_run)
             return
@@ -4331,6 +4338,15 @@ class PipelineOrchestrator:
             journal.stage_failed(run.journal_run_id, stage.value, error)
         except Exception:
             logger.debug("Journal stage_failed write failed", exc_info=True)
+
+    def _journal_stage_stopped(self, run: PipelineGroupStateMachine, stage: StageId) -> None:
+        if not run.journal_run_id:
+            return
+        try:
+            from prep.services.pipeline_journal import journal
+            journal.stage_stopped(run.journal_run_id, stage.value)
+        except Exception:
+            logger.debug("Journal stage_stopped write failed", exc_info=True)
 
     def _journal_run_failed(
         self,
