@@ -26,6 +26,7 @@
 | 2026-10-17 | §5.1 and §4: finalize's incremental hatch fires once per changeset (`finalize_consumed_changeset.json`); S1 gains `resumed_from`. | test_finalize_changeset_consumed.py |
 | 2026-10-17 | §5.4 gains the forced-rebuild rule: all three Danger Zone rebuilds refuse over an active run before any barrier, wipe or store clear, and drop a paused run they redo (`e01953a5`, `4866c0bf`, Rebuild all follow-up). | same, §8 |
 | 2026-10-17 | §1.1 durable mirror: the journal now records `"skipped"` (freshness, disabled and worker skips) and `"user_stopped"` (user cancel) alongside completed/failed; still not `restored_from_backup` (M1 amendments A2, A3). | test_phase145_m1_user_stop_journal.py, test_phase145_m1_worker_skip.py |
+| 2026-10-17 | §4: S6 gains `rebuild_wiped_at.json`. A forced Fast or Deep rebuild stamps finalize (its concept and antibody stores are emptied); `/pipeline/status` does not serve a journal run that finished before its group's wipe (M1 Task 2 follow-up). | test_phase145_m1_rebuild_wipe_marker.py |
 
 ---
 
@@ -155,6 +156,7 @@ From `_TRANSITIONS`. Anything absent is rejected (`transition()` returns False; 
 | What ran most recently, with skip reasons? | S3 | — |
 | Is this project's pipeline a forced rebuild? | orchestrator memory `_force_from_start_runs` — **not an S-store; candidate to move onto S1 (M2)**. Dropped by a non-forced start only when no group is active or paused. | S6 `.reset_barrier` (scope) |
 | Has finalize processed the current changeset? | S6 `finalize_consumed_changeset.json` (written by a full finalize run) | — |
+| Which groups' outputs did the last rebuild wipe, and when? | S6 `rebuild_wiped_at.json` (`{group: epoch}`, written by `_wipe_rebuild_caches`) | `/pipeline/status` `last_runs` omits journal runs that finished earlier |
 | Was the current fast_sync started by an explicit Run? | orchestrator memory `_explicit_runs` — read once at fast_sync completion; only exempts the run from the Phase 26 budget throttle. Chaining never depends on it. | — |
 
 **Target invariant — the resolution order (M1).** The dashboard resolves each row by consulting, in order: S1's terminal verdict for the stage → S1's positional facts for a live run → the cold-state derivation from artifact counts. The full order, in the real UI vocabulary, is §7.1.

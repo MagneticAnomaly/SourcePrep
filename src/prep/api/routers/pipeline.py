@@ -27,6 +27,7 @@ import asyncio
 import logging
 import shutil
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter
@@ -657,12 +658,19 @@ def _journal_last_runs(
     project_id: str,
     pipeline_state: dict[str, Any],
     barrier_active: bool,
+    idx_dir: Path,
 ) -> dict[str, Any]:
     """The latest journal run per group, if that run finished.
 
     Only for groups with no in-memory run. A newer paused, crashed or
     running row hides older finished ones; that is accepted (Phase 145 M1
     A12).
+
+    A run that finished before a forced rebuild last wiped its group is
+    ``None``: ``<idx>/rebuild_wiped_at.json`` records the wipe, because a
+    rebuild whose chain stops early leaves no live run and no barrier over
+    the emptied finalize stores. A missing or garbled marker counts as no
+    wipe.
 
     All ``None`` while any group runs (A4): a forced Fast rebuild empties
     the concept and antibody stores, and its ``sync`` barrier clears at the
@@ -685,12 +693,16 @@ def _journal_last_runs(
         return out
     try:
         from prep.services import pipeline_journal as _pj
+        from prep.services.pipeline.orchestrator import read_rebuild_wiped_at
 
+        wiped_at = read_rebuild_wiped_at(idx_dir)
         for group in _LAST_RUN_GROUPS:
             if pipeline_state.get(group) is not None:
                 continue
             entry = _pj.journal.get_latest_run(project_id, group)
             if entry is None or entry.status not in ("completed", "failed", "cancelled"):
+                continue
+            if group in wiped_at and (entry.finished_at or 0.0) < wiped_at[group]:
                 continue
             stage_results = dict(entry.stage_results)
             if entry.status == "cancelled":
@@ -1268,7 +1280,8 @@ async def pipeline_status(project_id: str) -> dict[str, Any]:
         }
 
         last_runs = _journal_last_runs(
-            project_id, pipeline_state, barrier_active=barrier_info is not None,
+            project_id, pipeline_state,
+            barrier_active=barrier_info is not None, idx_dir=idx_dir,
         )
         zero_output_stages = _zero_output_stages(pipeline_state, last_runs, stage_data)
 

@@ -81,6 +81,35 @@ def _read_finalize_consumed_changeset(idx_dir: Path) -> str | None:
     return run_id if isinstance(run_id, str) and run_id else None
 
 
+# Records when a forced rebuild last wiped each group's outputs, as
+# {group: epoch}, so /pipeline/status stops serving journal runs that
+# finished before the wipe (Phase 145 M1 Task 2 follow-up).
+REBUILD_WIPED_AT_FILENAME = "rebuild_wiped_at.json"
+
+# Groups whose last finished run no longer describes disk once
+# _wipe_rebuild_caches has run. For both scopes it empties finalize's
+# concept and antibody stores and drops finalize's state machine. The
+# rebuilt group is not listed: U15 defers its file wipes to each stage's
+# start inside the new run, whose own journal row is newer than the
+# marker. A fast_sync rebuild also drops deep_enrichment's state machine,
+# but touches none of its outputs, so its journal verdicts still hold.
+_REBUILD_WIPED_GROUPS: tuple[str, ...] = ("finalize",)
+
+
+def read_rebuild_wiped_at(idx_dir: Path) -> dict[str, float]:
+    """``{group: epoch}`` from the rebuild wipe marker; ``{}`` if absent or garbled."""
+    try:
+        raw = json.loads((Path(idx_dir) / REBUILD_WIPED_AT_FILENAME).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    return {
+        str(group): float(ts) for group, ts in raw.items()
+        if isinstance(ts, (int, float)) and not isinstance(ts, bool)
+    }
+
+
 def _apply_worker_quality_overrides(
     quality: Optional[Dict[str, Any]],
     worker_result: Any,
@@ -2343,6 +2372,31 @@ class PipelineOrchestrator:
             )
 
     @staticmethod
+    def _record_rebuild_wiped(project_id: str, groups: tuple[str, ...]) -> None:
+        """Stamp ``groups`` as wiped now in the rebuild wipe marker.
+
+        Merges into the existing marker; a garbled one is replaced.
+        """
+        try:
+            from prep.core.project_registry import project_index_dir
+            from prep.services.project_helpers import require_project
+
+            idx_dir = Path(project_index_dir(require_project(project_id)))
+            marker: dict[str, float] = read_rebuild_wiped_at(idx_dir)
+            now = time.time()
+            for group in groups:
+                marker[group] = now
+            path = idx_dir / REBUILD_WIPED_AT_FILENAME
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(marker), encoding="utf-8")
+            tmp.replace(path)
+        except Exception:
+            logger.debug(
+                "Recording the rebuild wipe failed for %s (non-fatal)",
+                project_id, exc_info=True,
+            )
+
+    @staticmethod
     def _is_finalize_auto(project_id: str) -> bool:
         """Whether finalize auto-chains after deep enrichment (auto-run)."""
         from prep.services.auto_run import is_auto_run_enabled
@@ -3796,6 +3850,13 @@ class PipelineOrchestrator:
                 })
         except Exception:
             logger.debug("cache wipe failed (non-fatal)", exc_info=True)
+
+        # Phase 145 M1 (Task 2 follow-up): record the wipe before it happens,
+        # the safe direction (as Phase 128 drops the success marker first).
+        # If the chain stops before finalize runs again, nothing is running
+        # and the scoped barrier has cleared, so /pipeline/status would
+        # otherwise serve finalize's last journal run over emptied stores.
+        self._record_rebuild_wiped(project_id, _REBUILD_WIPED_GROUPS)
 
         # Clear derived finalize-stage SQLite stores so the rebuild
         # doesn't inherit stale concepts/antibodies. The files wiped
