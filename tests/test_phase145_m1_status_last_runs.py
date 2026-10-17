@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Literal
 from unittest.mock import patch
 
 import pytest
@@ -317,7 +318,12 @@ def _group(j: PipelineJournal, results: dict[str, str], finished_at: float) -> s
     return run_id
 
 
-def _solo(j: PipelineJournal, stage: str, verdict: str, finished_at: float | None) -> str:
+SoloVerdict = Literal["completed", "failed", "legacy_cancelled", "running"]
+
+
+def _solo(
+    j: PipelineJournal, stage: str, verdict: SoloVerdict, finished_at: float | None,
+) -> str:
     run_id = j.start_run("p1", stage, [stage])
     if verdict == "completed":
         j.stage_completed(run_id, stage)
@@ -327,6 +333,10 @@ def _solo(j: PipelineJournal, stage: str, verdict: str, finished_at: float | Non
     elif verdict == "legacy_cancelled":
         j.stage_failed(run_id, stage, "Cancelled by user")
         j.run_cancelled(run_id)
+    elif verdict == "running":
+        pass  # started, never finished: a crashed or paused Regenerate
+    else:
+        raise ValueError(f"unknown solo verdict {verdict!r}")
     if finished_at is not None:
         _set_finished_at(j, run_id, finished_at)
     return run_id

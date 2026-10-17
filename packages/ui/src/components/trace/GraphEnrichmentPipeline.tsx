@@ -1786,8 +1786,8 @@ export function GraphEnrichmentPipeline({
   for (const stage of [...fastStages, ...deepStages, ...finalizeStages]) {
     if (stage.state === 'complete') wasCompleteRef.current[stage.id] = true;
     // Phase 145 v2 (M1): only a failed verdict makes a row 'error', and
-    // its stats text ('Failed' on finalize rows) is not "last good" — a
-    // rebuild that later wipes the stage would restore it onto the row.
+    // its stats text ('Failed') is not "last good" — a rebuild that later
+    // wipes the stage would restore it onto the row.
     if (
       stage.state !== 'error'
       && typeof stage.stats === 'string' && stage.stats && !NEVER_GENERATED_STATS.has(stage.stats)
@@ -1833,11 +1833,15 @@ export function GraphEnrichmentPipeline({
       // Phase 145 v2 (M1, A13): never repaint a row the state machine has
       // a verdict for. START clears a group's stage_results, so during a
       // rebuild any verdict present is from the current run of that group.
-      // A Deep-scoped rebuild leaves fast's earlier live verdicts in place:
-      // skipping freeze-green for them is right (they resolve from the
-      // verdict), but a stale failed one would take StageRow's
-      // error && isRebuilding branch, so the fast rows get the rebuild flag
-      // only when fast is in the rebuild's scope (U3, fastRowsRebuilding).
+      // A group outside the rebuild's scope keeps its earlier verdicts: a
+      // Deep-scoped rebuild leaves fast's live run in place, a stuck
+      // Fast-scoped barrier leaves deep's journal row served, and either
+      // can leave a finalize run's. Skipping freeze-green for them is right
+      // (they resolve from the verdict), but a stale failed one would take
+      // StageRow's error && isRebuilding branch, so each group's rows get
+      // the rebuild flag only when that group is in the rebuild's scope
+      // (U3, fastRowsRebuilding / deepRowsRebuilding /
+      // finalizeRowsRebuilding).
       // The anchors are the resolver's own (positionalAnchor), not the
       // legacy current-stage props: those are unset for a paused or
       // cancelling run, and failing open there repainted the rows the
@@ -1991,12 +1995,18 @@ export function GraphEnrichmentPipeline({
 
   // ── Phase 117: resolve active rebuild scope and RebuildingRow context ───
   const activeRebuildScope = rebuildScope(barrier);
-  // Phase 145 v2 (M1, U3): a Deep-scoped rebuild ('enrichment') does not
-  // re-run fast and leaves fast's live run in place, so a stale failed fast
-  // verdict must not render as an active rebuild stage (StageRow's
-  // error && isRebuilding branch: rebuild bar, failed overlay, current-stage
-  // indicator). A8 keeps that branch for the stages a rebuild covers.
+  // Phase 145 v2 (M1, U3): a group outside the rebuild's scope keeps its
+  // last verdicts, so a stale failed one must not render as an active
+  // rebuild stage (StageRow's error && isRebuilding branch: rebuild bar,
+  // failed overlay, current-stage indicator). A8 keeps that branch for the
+  // stages a rebuild covers. The scopes match stagesInScope below: a
+  // Deep-scoped rebuild ('enrichment') leaves fast's live run in place; a
+  // stuck Fast-scoped barrier ('sync', which clears only when fast
+  // completes) leaves deep's journal row served; finalize runs inside a
+  // rebuild's barrier only for a full one ('all').
   const fastRowsRebuilding = isRebuilding && activeRebuildScope !== 'enrichment';
+  const deepRowsRebuilding = isRebuilding && activeRebuildScope !== 'sync';
+  const finalizeRowsRebuilding = isRebuilding && activeRebuildScope === 'all';
   const allStages: EnrichmentStage[] = [...fastStages, ...deepStages, ...finalizeStages];
   const stagesInScope: EnrichmentStage[] =
     activeRebuildScope === 'sync'
@@ -2214,7 +2224,7 @@ export function GraphEnrichmentPipeline({
                   onResume={isStagePaused && onResumePipeline ? () => onResumePipeline('deep_enrichment') : undefined}
                   isPaused={isStagePaused}
                   showDetails={showDetails}
-                  isRebuilding={isRebuilding}
+                  isRebuilding={deepRowsRebuilding}
                   onRebuild={onRebuild}
                 />
                 {showRecover && (
@@ -2282,7 +2292,7 @@ export function GraphEnrichmentPipeline({
                   onResume={isStagePaused && onResumePipeline ? () => onResumePipeline('finalize') : undefined}
                   isPaused={isStagePaused}
                   showDetails={showDetails}
-                  isRebuilding={isRebuilding}
+                  isRebuilding={finalizeRowsRebuilding}
                   onRebuild={onRebuild}
                 />
                 {showRecover && (

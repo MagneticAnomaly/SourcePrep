@@ -17,7 +17,9 @@
  *    and the row keeps the current-stage indicator.
  * U3 a Deep-scoped rebuild leaves fast's live run in place, so a stale
  *    failed fast verdict is not part of the rebuild: the fast rows do not
- *    take that branch, and only the deep current stage is indicated.
+ *    take that branch, and only the deep current stage is indicated. The
+ *    same holds for deep rows under a stuck Fast-scoped barrier and for
+ *    finalize rows under any barrier but a full rebuild's.
  *
  * These render the real component (no resolver mock), so they pin the
  * wiring as well as the resolver. Each case also passes the legacy phase /
@@ -286,4 +288,75 @@ describe('GraphEnrichmentPipeline — rows resolve from S1 (Phase 145 v2 M1)', (
     expect(validation.querySelector('.bg-red-500')).toBeNull();
     expect(validation.querySelector('.bg-success')).toBeNull();
   });
+
+  it('U3: under a stuck Fast-scoped rebuild a failed deep journal verdict is not an active rebuild stage', () => {
+    // A failed Fast rebuild leaves its 'sync' barrier in place
+    // (maybe_clear_scoped_barrier clears on completion only). The forced
+    // rebuild dropped deep's state machine, so deep's pre-rebuild journal
+    // row is served, and A9 keeps its failed verdict.
+    render(
+      <GraphEnrichmentPipeline
+        {...base}
+        barrier={{ active: true, reason: 'rebuild', scope: 'sync' }}
+        fastSyncPhase="failed"
+        pipelineGroups={{
+          ...noGroups,
+          fast_sync: {
+            ...run('fast_sync', 'failed', 'validation', {
+              structural: 'completed', inferred_edges: 'completed', catalogue: 'completed', validation: 'failed',
+            }),
+            error: 'boom',
+            stage_errors: { validation: 'boom' },
+          },
+        }}
+        pipelineLastRuns={{
+          ...noLastRuns,
+          deep_enrichment: {
+            source: 'journal', run_id: 'r3', status: 'failed', finished_at: 2,
+            stage_results: { clustering: 'failed' }, error: 'boom',
+          },
+        }}
+      />,
+    );
+    expect(stateOf('validation')).toBe('error');
+    expect(stateOf('clustering')).toBe('error');
+    // Fast is the rebuild's scope, so its failed row keeps A8's branch.
+    const indicated = screen.getAllByTestId('current-stage-indicator')
+      .map((el) => el.closest('[data-stage-id]')?.getAttribute('data-stage-id'));
+    expect(indicated).toEqual(['validation']);
+    // The deep row is a plain failed row: stats line, no rebuild bar.
+    const clustering = row('clustering');
+    expect(clustering).toHaveTextContent('Failed');
+    expect(clustering.querySelector('.bg-red-500')).toBeNull();
+    expect(clustering.querySelector('.bg-success')).toBeNull();
+  });
+
+  // Finalize is in scope only for a full ('all') rebuild: a Deep rebuild's
+  // barrier clears when deep completes, before finalize starts.
+  it.each(['sync', 'enrichment'] as const)(
+    'U3: under a stuck %s-scoped rebuild a failed finalize verdict is not an active rebuild stage',
+    (scope) => {
+      render(
+        <GraphEnrichmentPipeline
+          {...base}
+          barrier={{ active: true, reason: 'rebuild', scope }}
+          finalizePhase="failed"
+          pipelineGroups={{
+            ...noGroups,
+            finalize: {
+              ...run('finalize', 'failed', 'rules', { atlas: 'completed', rules: 'failed' }),
+              error: 'boom',
+              stage_errors: { rules: 'boom' },
+            },
+          }}
+        />,
+      );
+      expect(stateOf('rules')).toBe('error');
+      expect(screen.queryAllByTestId('current-stage-indicator')).toEqual([]);
+      const rules = row('rules');
+      expect(rules).toHaveTextContent('Failed');
+      expect(rules.querySelector('.bg-red-500')).toBeNull();
+      expect(rules.querySelector('.bg-success')).toBeNull();
+    },
+  );
 });

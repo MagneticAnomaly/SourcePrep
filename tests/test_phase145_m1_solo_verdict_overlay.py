@@ -208,6 +208,33 @@ def test_overlay_skips_older_tied_and_unfinished_solo_runs():
     assert out["stage_errors"] == {}
 
 
+@pytest.mark.parametrize(
+    ("later", "earlier", "want_result", "want_errors"),
+    [
+        (
+            _view("atlas", "failed", 30.0, {"atlas": "failed"}, {"atlas": "late"}),
+            _view("atlas", "completed", 20.0, {"atlas": "completed"}),
+            "failed", {"atlas": "late"},
+        ),
+        (
+            _view("atlas", "completed", 30.0, {"atlas": "completed"}),
+            _view("atlas", "failed", 20.0, {"atlas": "failed"}, {"atlas": "mid"}),
+            "completed", {},
+        ),
+    ],
+    ids=["later-failed", "later-completed"],
+)
+def test_overlay_newest_solo_run_per_stage_wins_whatever_the_order(
+    later, earlier, want_result, want_errors,
+):
+    """Two solo runs of one stage, both after the group run, the later one
+    listed first: its verdict and failure detail win, not the last seen."""
+    group = _view("finalize", "failed", 10.0, {"atlas": "failed"}, {"atlas": "boom"})
+    out = _overlay_newer_solo_verdicts(group, [later, earlier])
+    assert out["stage_results"] == {"atlas": want_result}
+    assert out["stage_errors"] == want_errors
+
+
 def test_overlay_serves_a_newer_stop_or_skip_without_the_old_failure_detail():
     group = _view(
         "finalize", "failed", 10.0,
