@@ -1,0 +1,203 @@
+"""Phase 145 v2 M1 Task 2 — durable verdicts and same-snapshot zero output.
+
+last_runs: after a daemon restart the orchestrator holds no run for most
+groups, so the dashboard lost every stage verdict (EVIDENCE E8). The
+journal keeps them; /pipeline/status now returns the latest finished
+journal run for each group with no live run, while no group runs (A4).
+
+zero_output_stages: completed stages whose artifact is empty, for the
+stages where empty means a silent failure (REFERENCE §7.3).
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+import prep.server as server
+import prep.services.project_helpers as ph
+from prep.api.routers.pipeline import _journal_last_runs, _zero_output_stages
+from prep.core.project_registry import ProjectRegistry
+from prep.server import app
+from prep.services import pipeline_journal as pj_mod
+from prep.services.pipeline_journal import PipelineJournal
+
+
+@pytest.fixture()
+def client(tmp_path: Path, monkeypatch):
+    reg = ProjectRegistry(db_path=tmp_path / "registry.db")
+    server._registry = reg
+    ph._registry = reg
+    server._project_indexes.clear()
+    server._project_trace_indexes.clear()
+    j = PipelineJournal()
+    j.init(tmp_path / "journal.db")
+    monkeypatch.setattr(pj_mod, "journal", j)
+    yield TestClient(app), j, tmp_path
+    j.close()
+
+
+def _add_project(c: TestClient, root: Path) -> str:
+    res = c.post("/projects", json={"path": str(root), "name": "t", "mode": "embedded"})
+    assert res.status_code == 200
+    return str(res.json()["data"]["project"]["id"])
+
+
+def _status(c: TestClient, pid: str) -> dict:
+    from prep.api.routers.pipeline import _status_cache, _status_cache_lock
+    with _status_cache_lock:
+        _status_cache.pop(pid, None)
+    res = c.get(f"/projects/{pid}/pipeline/status")
+    assert res.status_code == 200
+    return res.json()["data"]
+
+
+def _finish(
+    j: PipelineJournal, pid: str, group: str, stages: list[str], completed: list[str],
+) -> str:
+    run_id = j.start_run(pid, group, stages)
+    for s in completed:
+        j.stage_completed(run_id, s)
+    j.run_completed(run_id)
+    return run_id
+
+
+GROUPS = ("fast_sync", "deep_enrichment", "finalize")
+FIN = ["atlas", "rules", "concepts", "audit", "antibodies"]
+DEEP = ["enrichment", "group_reasoning", "clustering", "deepening", "deep_knowledge"]
+
+
+def test_no_journal_rows_gives_null_last_runs(client):
+    c, _, root = client
+    pid = _add_project(c, root)
+    data = _status(c, pid)
+    assert data["last_runs"] == {"fast_sync": None, "deep_enrichment": None, "finalize": None}
+    assert data["zero_output_stages"] == []
+
+
+def test_latest_finished_run_is_reported_with_its_verdicts(client):
+    c, j, root = client
+    pid = _add_project(c, root)
+    _finish(j, pid, "finalize", FIN, FIN)
+    last = _status(c, pid)["last_runs"]["finalize"]
+    assert last["source"] == "journal"
+    assert last["status"] == "completed"
+    assert last["stage_results"]["antibodies"] == "completed"
+
+
+def test_running_journal_rows_are_ignored(client):
+    c, j, root = client
+    pid = _add_project(c, root)
+    j.start_run(pid, "finalize", FIN)  # never finished
+    assert _status(c, pid)["last_runs"]["finalize"] is None
+
+
+def test_legacy_cancelled_row_reports_the_stop_not_a_failure(client):
+    # A2: before stage_stopped existed, a user cancel journaled the stage
+    # as "failed" and then run_cancelled set the run "cancelled".
+    c, j, root = client
+    pid = _add_project(c, root)
+    run_id = j.start_run(pid, "finalize", FIN)
+    j.stage_completed(run_id, "atlas")
+    j.stage_failed(run_id, "rules", "Cancelled by user")
+    j.run_cancelled(run_id)
+    last = _status(c, pid)["last_runs"]["finalize"]
+    assert last["status"] == "cancelled"
+    assert last["stage_results"] == {"atlas": "completed", "rules": "user_stopped"}
+
+
+def test_real_failure_keeps_its_failed_verdict(client):
+    c, j, root = client
+    pid = _add_project(c, root)
+    run_id = j.start_run(pid, "finalize", FIN)
+    j.stage_completed(run_id, "atlas")
+    j.stage_failed(run_id, "rules", "boom")
+    last = _status(c, pid)["last_runs"]["finalize"]
+    assert last["status"] == "failed"
+    assert last["stage_results"] == {"atlas": "completed", "rules": "failed"}
+
+
+def test_last_runs_suppressed_while_reset_barrier_active(client):
+    from prep.services.pipeline.recovery import write_reset_barrier
+    c, j, root = client
+    pid = _add_project(c, root)
+    _finish(j, pid, "finalize", FIN, FIN)
+    assert write_reset_barrier(pid, "m1_test")
+    assert _status(c, pid)["last_runs"]["finalize"] is None
+
+
+def test_barrier_keeps_only_the_failure_that_explains_it(client):
+    # A9: a stuck barrier must still show why it is stuck.
+    from prep.services.pipeline.recovery import write_reset_barrier
+    c, j, root = client
+    pid = _add_project(c, root)
+    run_id = j.start_run(pid, "finalize", FIN)
+    j.stage_completed(run_id, "atlas")
+    j.stage_failed(run_id, "rules", "boom")
+    assert write_reset_barrier(pid, "m1_test")
+    last = _status(c, pid)["last_runs"]["finalize"]
+    assert last is not None
+    assert last["status"] == "failed"
+    assert last["stage_results"] == {"rules": "failed"}
+
+
+def test_last_runs_suppressed_while_any_group_runs(client):
+    # A4: a forced Fast rebuild wipes the concept/antibody stores and its
+    # sync barrier clears at the fast boundary; an old finalize run must
+    # not paint those stages complete while the deep phase runs.
+    from prep.services.pipeline_orchestrator import pipeline_orchestrator
+    c, j, root = client
+    pid = _add_project(c, root)
+    _finish(j, pid, "finalize", FIN, FIN)
+    # The helper keys off the orchestrator's real status() field.
+    assert "any_running" in pipeline_orchestrator.status(pid)
+
+    idle = {"fast_sync": {"phase": "completed"}, "any_running": False}
+    assert _journal_last_runs(pid, idle, barrier_active=False)["finalize"] is not None
+
+    running = {"fast_sync": {"phase": "running"}, "any_running": True}
+    assert _journal_last_runs(pid, running, barrier_active=False) == dict.fromkeys(GROUPS)
+
+
+def test_completed_enrichment_with_empty_artifact_is_flagged(client):
+    c, j, root = client
+    pid = _add_project(c, root)
+    _finish(j, pid, "deep_enrichment", DEEP, DEEP)  # no trace_epistemic.jsonl on disk
+    assert "enrichment" in _status(c, pid)["zero_output_stages"]
+
+
+def test_empty_antibodies_are_never_flagged(client):
+    c, j, root = client
+    pid = _add_project(c, root)
+    _finish(j, pid, "finalize", FIN, FIN)  # no antibodies on disk
+    assert "antibodies" not in _status(c, pid)["zero_output_stages"]
+
+
+# ── _zero_output_stages is pure: pin the same-snapshot contract ──
+
+def test_zero_output_requires_completed_verdict():
+    state = {"deep_enrichment": {"stage_results": {}}}
+    assert _zero_output_stages(state, {}, {"enrichment": {"enriched_nodes": 0}}) == []
+
+
+def test_zero_output_ignores_skipped_verdict():
+    # A3: a worker-reported skip (e.g. no LLM) did no work by design.
+    state = {"deep_enrichment": {"stage_results": {"enrichment": "skipped"}}}
+    assert _zero_output_stages(state, {}, {"enrichment": {"enriched_nodes": 0}}) == []
+
+
+def test_zero_output_prefers_live_verdicts_over_journal():
+    state = {"deep_enrichment": {"stage_results": {"enrichment": "failed"}}}
+    last = {"deep_enrichment": {"stage_results": {"enrichment": "completed"}}}
+    assert _zero_output_stages(state, last, {"enrichment": {"enriched_nodes": 0}}) == []
+
+
+def test_zero_output_ignores_nonzero_and_missing_counts():
+    state = {
+        "deep_enrichment": {
+            "stage_results": {"enrichment": "completed", "clustering": "completed"},
+        },
+    }
+    data = {"enrichment": {"enriched_nodes": 12}, "clustering": {}}
+    assert _zero_output_stages(state, {}, data) == []

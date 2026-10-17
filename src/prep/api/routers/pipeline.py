@@ -634,6 +634,130 @@ def pipeline_rebuild(project_id: str) -> dict[str, Any]:
     return ok({"started": True, "group": "all", "mode": "rebuild"})
 
 
+# ── Phase 145 v2 M1 Task 2: durable verdicts + same-snapshot zero output ──
+
+_LAST_RUN_GROUPS: tuple[str, ...] = ("fast_sync", "deep_enrichment", "finalize")
+
+# Stages where an empty artifact after a completed run means the stage
+# failed silently, mapped to the stage_data key that holds the artifact
+# count. Every other stage may legitimately produce nothing (0 inferred
+# edges, 0 audit findings, 0 derivable antibodies). REFERENCE §7.3;
+# membership is ROADMAP DEC-2.
+_ZERO_OUTPUT_DEFECT_COUNT_KEYS: dict[str, str] = {
+    "structural": "stats",
+    "catalogue": "augmented_nodes",
+    "knowledge": "chunks_embedded",
+    "enrichment": "enriched_nodes",
+    "clustering": "module_count",
+    "deep_knowledge": "deep_chunks_embedded",
+}
+
+
+def _journal_last_runs(
+    project_id: str,
+    pipeline_state: dict[str, Any],
+    barrier_active: bool,
+) -> dict[str, Any]:
+    """The latest journal run per group, if that run finished.
+
+    Only for groups with no in-memory run. A newer paused, crashed or
+    running row hides older finished ones; that is accepted (Phase 145 M1
+    A12).
+
+    All ``None`` while any group runs (A4): a forced Fast rebuild empties
+    the concept and antibody stores, and its ``sync`` barrier clears at the
+    fast boundary, so an old finalize run would paint those stages complete
+    over empty stores for the whole deep phase. Journal verdicts are served
+    only while no group runs.
+
+    Under a reset barrier the outputs were wiped, so old verdicts no longer
+    describe what is on disk. Only ``failed`` verdicts are kept, so a stuck
+    barrier still shows the failure that explains it; an entry with none
+    left is ``None`` (A9).
+
+    Legacy rows (A2): before the journal recorded ``user_stopped``, a user
+    cancel was journaled as ``failed``. FAILED + CANCEL has no state-machine
+    transition, so a ``failed`` verdict in a ``cancelled`` run can only be
+    the stop.
+    """
+    out: dict[str, Any] = dict.fromkeys(_LAST_RUN_GROUPS)
+    if pipeline_state.get("any_running"):
+        return out
+    try:
+        from prep.services import pipeline_journal as _pj
+
+        for group in _LAST_RUN_GROUPS:
+            if pipeline_state.get(group) is not None:
+                continue
+            entry = _pj.journal.get_latest_run(project_id, group)
+            if entry is None or entry.status not in ("completed", "failed", "cancelled"):
+                continue
+            stage_results = dict(entry.stage_results)
+            if entry.status == "cancelled":
+                stage_results = {
+                    sid: "user_stopped" if val == "failed" else val
+                    for sid, val in stage_results.items()
+                }
+            if barrier_active:
+                stage_results = {
+                    sid: val for sid, val in stage_results.items() if val == "failed"
+                }
+                if not stage_results:
+                    continue
+            out[group] = {
+                "source": "journal",
+                "run_id": entry.run_id,
+                "status": entry.status,
+                "finished_at": entry.finished_at,
+                "stage_results": stage_results,
+                "error": entry.error,
+            }
+    except Exception:
+        logger.debug("journal last-run lookup failed for %s", project_id, exc_info=True)
+    return out
+
+
+def _zero_output_stages(
+    pipeline_state: dict[str, Any],
+    last_runs: dict[str, Any],
+    stage_data: dict[str, Any],
+) -> list[str]:
+    """Completed stages whose artifact is empty, where empty is a defect.
+
+    Verdicts come from the live run first, else the journal. Computed
+    server-side because SSE delivers group dicts faster than the poll
+    delivers counts: a UI pairing a fresh ``completed`` with a pre-run
+    count of 0 would flash a warning on every first build.
+
+    ``_build_status`` reads the live verdicts (``pipeline_state``) before
+    the artifact counts. That order is what guarantees a fresh
+    ``completed`` is never paired with a pre-run count; the worst case is
+    an older verdict with a newer count (Phase 145 M1 A5). Journal
+    verdicts are looked up after the counts, but only when that early read
+    saw no group running (A4), so a journal run is newer than the counts
+    only if a whole group run started and finished inside one status build.
+    """
+    verdicts: dict[str, str] = {}
+    for group in _LAST_RUN_GROUPS:
+        src = pipeline_state.get(group) or last_runs.get(group) or {}
+        for sid, val in (src.get("stage_results") or {}).items():
+            if isinstance(val, str):
+                verdicts[sid] = val
+    out: list[str] = []
+    for sid, key in _ZERO_OUTPUT_DEFECT_COUNT_KEYS.items():
+        if verdicts.get(sid) not in ("completed", "restored_from_backup"):
+            continue
+        info = stage_data.get(sid)
+        if not isinstance(info, dict) or key not in info:
+            continue
+        try:
+            if int(info[key] or 0) == 0:
+                out.append(sid)
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
 @router.get("/projects/{project_id}/pipeline/status")
 async def pipeline_status(project_id: str) -> dict[str, Any]:
     """Get the full 15-stage pipeline status (three-group model).
@@ -655,6 +779,13 @@ async def pipeline_status(project_id: str) -> dict[str, Any]:
 
         proj = _require_project(project_id)
         idx_dir = project_index_dir(proj)
+
+        # Pipeline orchestrator group-level status.
+        # Phase 145 M1 (A5): read before any artifact count below, so a
+        # verdict in this snapshot is never newer than the counts it is
+        # paired with (see _zero_output_stages).
+        from prep.services.pipeline_orchestrator import pipeline_orchestrator
+        pipeline_state = pipeline_orchestrator.status(project_id)
 
         def _fast_line_count(path) -> int:
             """Count lines in a JSONL file without loading it."""
@@ -1007,10 +1138,6 @@ async def pipeline_status(project_id: str) -> dict[str, Any]:
         except Exception:
             pass
 
-        # Pipeline orchestrator group-level status
-        from prep.services.pipeline_orchestrator import pipeline_orchestrator
-        pipeline_state = pipeline_orchestrator.status(project_id)
-
         # Merge live build-slot progress into each stage's data so the UI
         # can show progress bars that update during long-running stages.
         slot_stages = pipeline_state.get("stages") or {}
@@ -1140,6 +1267,11 @@ async def pipeline_status(project_id: str) -> dict[str, Any]:
             "written_at": barrier_info["written_at"] if barrier_info else None,
         }
 
+        last_runs = _journal_last_runs(
+            project_id, pipeline_state, barrier_active=barrier_info is not None,
+        )
+        zero_output_stages = _zero_output_stages(pipeline_state, last_runs, stage_data)
+
         # Phase 117: attach provenance to each stage entry
         from prep.services.pipeline_provenance import compute_stage_provenance
         for stage_id, stage_info in stage_data.items():
@@ -1256,6 +1388,8 @@ async def pipeline_status(project_id: str) -> dict[str, Any]:
             "scheduler": scheduler_data,
             "agent": agent_data,
             "barrier": barrier_payload,
+            "last_runs": last_runs,
+            "zero_output_stages": zero_output_stages,
             "archeology": archeology_status,
         })
 
