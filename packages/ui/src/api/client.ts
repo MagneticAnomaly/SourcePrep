@@ -66,12 +66,29 @@ export interface ApplyVendorProposalsResponse {
   dismissed_proposals: string[];
 }
 
+/** Whether the daemon runs the code on disk (`prep.services.code_freshness`). */
+export interface DaemonCodeFreshness {
+  stale: boolean;
+  changed_count: number;
+  /** Up to five changed source files, relative to the package root. */
+  changed: string[];
+  started_at?: string | null;
+  checked_at?: string | null;
+}
+
+export interface HealthResponse {
+  status: string;
+  version: string;
+  /** Absent on daemons older than 2026-10-17. */
+  code?: DaemonCodeFreshness | null;
+}
+
 export interface ApiClient {
   // Configuration
   readonly baseUrl: string;
 
   // Health
-  getHealth(): Promise<{ status: string; version: string }>;
+  getHealth(): Promise<HealthResponse>;
 
   // Projects CRUD
   listProjects(): Promise<ListProjectsResponse>;
@@ -448,7 +465,7 @@ export class PrepApiClient implements ApiClient {
 
   // ── Health ──────────────────────────────────────────────────
 
-  async getHealth(): Promise<{ status: string; version: string }> {
+  async getHealth(): Promise<HealthResponse> {
     // /health returns raw JSON, not an envelope
     const res = await this.fetchImpl(new URL('/health', this.baseUrl).toString(), {
       headers: { Accept: 'application/json' },

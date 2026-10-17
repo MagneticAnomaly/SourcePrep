@@ -1,6 +1,6 @@
 # Phase 145 Finding: the pipeline stops after stage 5 and stage 10
 
-**Status:** Fixed 2026-10-16. The daemon was restarted (pid 9413) and §5.1–5.3 shipped (see §8). §5.4, the stale-daemon guard, is still open.
+**Status:** Fixed 2026-10-16. The daemon was restarted (pid 9413) and §5.1–5.3 shipped (see §8). §5.4, the stale-daemon guard, shipped 2026-10-17 (§10).
 **Found:** 2026-10-16, reported by Eric. Observed on Applifier (`7cdea5e4`) on 2026-10-15 and on Halbert (`aaa78a44`) on 2026-10-04.
 **Severity:** High. Every project stops at a group boundary, and once stopped at stage 10 the Run button cannot finish stages 11–15.
 
@@ -91,4 +91,12 @@ The fix:
 - **Rebuild all (`/pipeline/rebuild`) now follows the same rule.** It wrote its barrier before checking anything. `start_pipeline` (`357f9123`) also refused a paused deep or finalize run, although F-87b drops those on the other two rebuild paths. Now `_continue_pipeline` applies `rebuild_blocker` on a forced continuation and `_start_blocker` otherwise. The route checks `rebuild_blocker` before writing its barrier, and clears the barrier it wrote when the start is refused and nothing live owns it.
 - **Live check (smoke-test, daemon pid 11378):** with a forced Deep rebuild running, `POST /pipeline/fast {"force_from_start": true}` and `POST /pipeline/rebuild` both answered 409 `PIPELINE_ALREADY_RUNNING` ("Deep Enrichment is already running for this project."). The `.reset_barrier` file was unchanged. Deep then completed and continued to finalize, the barrier cleared at the deep boundary, and the journal held no orphaned rows.
 - **Contract:** REFERENCE §4, §5.1, §5.4, §5.5 and §6.1 are updated to match.
+
+## 10. Stale-daemon guard (§5.4, 2026-10-17)
+
+`prep.services.code_freshness` records the mtime and content hash of every loaded `prep` source the first time it sees it. A daemon thread rechecks every `PREP_CODE_FRESHNESS_POLL_SEC` (default 30 s). `GET /health` carries the cached result as `code: {stale, changed_count, changed[≤5], started_at, checked_at}`. A bare mtime change does not count, a deleted source does, and modules loaded lazily are baselined when first seen. Cost: 153 files, about 20 ms for the first check and 1 ms per recheck. The dashboard's 5 s health poll shows a dismissible amber banner while the daemon is stale.
+
+Verified live: appending a line to a loaded module turned `/health` stale within one poll and showed the banner; restoring the file cleared both.
+
+**The same failure in the dashboard:** both dashboard Vite dev servers (:5274 started 2026-10-04 by `scripts/dev.sh`, :5275 started 2026-10-02) were serving modules cached around 2026-10-09; their file watchers had stopped, so even `touch` was not picked up. The :5274 server was restarted through `.claude/launch.json` (config `dashboard`). The :5275 server was left alone. The daemon-side guard cannot see this case; a stale dev bundle needs its own check if it recurs.
 

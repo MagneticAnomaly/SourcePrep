@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { FileText, Settings, AlertCircle, AlertTriangle, X, GitBranch } from 'lucide-react'
-import type { AdvancedConfig, AtlasStatus, ActivityHeatmapData, UserRole, PipelineProvenance, AssignmentMode, LLMConfig } from '@prep/ui'
+import type { AdvancedConfig, AtlasStatus, ActivityHeatmapData, UserRole, PipelineProvenance, AssignmentMode, LLMConfig, DaemonCodeFreshness } from '@prep/ui'
 import {
   // API
   useApiClient,
@@ -69,6 +69,11 @@ function App() {
   // ── Connection state ───────────────────────────────────────
   const [isConnected, setIsConnected] = useState(false)
   const [isDaemonUnhealthy, setIsDaemonUnhealthy] = useState(false)
+  // Stale-daemon guard: /health says when loaded sources changed on disk
+  // under the running daemon (no hot reload). Dismissal lasts until the
+  // set of changed files grows.
+  const [staleCode, setStaleCode] = useState<DaemonCodeFreshness | null>(null)
+  const [staleCodeDismissedAt, setStaleCodeDismissedAt] = useState(0)
 
   // Health polling: visibility-aware with grace period to prevent
   // flicker when Chrome throttles background tabs.
@@ -84,7 +89,8 @@ function App() {
       if (document.hidden) return
 
       try {
-        await api.getHealth()
+        const health = await api.getHealth()
+        setStaleCode(health.code?.stale ? health.code : null)
         if (!isConnected) setIsConnected(true)
         failCount = 0
         setIsDaemonUnhealthy(false)
@@ -1128,6 +1134,27 @@ function App() {
           </button>
           <button
             onClick={() => setProjectLimitBannerDismissed(true)}
+            className="ml-2 p-1 hover:bg-white/20 rounded transition-colors"
+            title="Dismiss"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+      {staleCode && staleCode.changed_count > staleCodeDismissedAt && !isDaemonUnhealthy && (
+        <div
+          data-testid="stale-daemon-banner"
+          className="fixed inset-x-0 top-0 z-[96] bg-amber-500/90 backdrop-blur text-white px-4 py-2 text-sm font-medium flex items-center justify-center gap-2 shadow-lg"
+        >
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          <span>
+            The SourcePrep daemon is running older code than what is on disk:{' '}
+            {staleCode.changed_count} source file{staleCode.changed_count === 1 ? '' : 's'} changed since it started
+            {staleCode.changed[0] ? ` (${staleCode.changed[0]}${staleCode.changed_count > 1 ? ', …' : ''})` : ''}.
+            Restart the daemon to load them.
+          </span>
+          <button
+            onClick={() => setStaleCodeDismissedAt(staleCode.changed_count)}
             className="ml-2 p-1 hover:bg-white/20 rounded transition-colors"
             title="Dismiss"
           >

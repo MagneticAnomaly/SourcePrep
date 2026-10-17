@@ -103,8 +103,22 @@ async def lifespan(app: FastAPI):
     except Exception:
         logger.debug("Idle-release timer failed to start (non-fatal)", exc_info=True)
 
+    # Stale-daemon guard: report when loaded `prep` sources change on disk
+    # under the running daemon (no hot reload). /health carries the result.
+    try:
+        from prep.services import code_freshness
+        code_freshness.start()
+    except Exception:
+        logger.debug("Code freshness guard failed to start (non-fatal)", exc_info=True)
+
     logger.info("SourcePrep EventBus initialized")
     yield
+
+    try:
+        from prep.services import code_freshness
+        code_freshness.stop()
+    except Exception:
+        logger.debug("Code freshness guard failed to stop (non-fatal)", exc_info=True)
 
     # Phase 139: stop RSS sampler before SQLite shutdown.
     try:

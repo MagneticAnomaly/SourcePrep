@@ -2,6 +2,7 @@ import type {
   ApiClient,
   ApplyVendorProposalsRequest,
   ApplyVendorProposalsResponse,
+  HealthResponse,
   VendorScanResult,
 } from './client';
 
@@ -50,7 +51,7 @@ export class MockApiClient implements ApiClient {
   private _barrierWrittenAt: number | null = Date.now() / 1000 - 120;
   private _barrierReason: string | null = 'enrichment_reset';
 
-  async getHealth(): Promise<{ status: string; version: string }> {
+  async getHealth(): Promise<HealthResponse> {
     return { status: 'ok', version: '0.1.0-mock' };
   }
 
