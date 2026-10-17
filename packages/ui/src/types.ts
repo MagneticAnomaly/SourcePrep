@@ -1155,10 +1155,15 @@ export interface PipelineGroupRun {
 export type PipelineGroupRuns = Pick<PipelineStatus, 'fast_sync' | 'deep_enrichment' | 'finalize'>;
 
 /**
- * Phase 145 v2 (M1): latest finished journal run (store S10) for a group with no
- * in-memory run, served only while no group runs (A4). Under a reset barrier
- * stage_results keeps only "failed" verdicts (A9). In a legacy cancelled run a
- * "failed" verdict is served as "user_stopped" (A2).
+ * Phase 145 v2 (M1): the newest journal run (store S10) of any status for a group
+ * with no in-memory run, served only if it finished (completed, failed or
+ * cancelled) and only while no group runs (A4). A newer paused, crashed, running
+ * or resolved-crash ('discarded' / 'resumed') row makes it null, even when an
+ * older finished run exists (A12). A run that finished before its group's
+ * rebuild wipe is null, and a verdict older than its stage's solo-Regenerate wipe
+ * is dropped (rebuild_wiped_at.json). Under a reset barrier stage_results keeps
+ * only "failed" verdicts (A9). In a legacy cancelled run a "failed" verdict is
+ * served as "user_stopped" (A2).
  */
 export interface PipelineLastRun {
   source: 'journal';
