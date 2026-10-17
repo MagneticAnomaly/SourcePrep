@@ -30,6 +30,7 @@
 | 2026-10-17 | §4: a forced solo finalize-stage run (Regenerate) also stamps finalize, since U15 deletes its files and a failed worker leaves them deleted. §6.6: `last_runs` is served (Task 2) and lists when it is not: any group running (A4), barrier keeps only `failed` (A9), the wipe marker (M1 Task 2 review fixes). | test_phase145_m1_rebuild_wipe_marker.py, test_phase145_m1_status_last_runs.py |
 | 2026-10-17 | §4, §6.6: a forced solo Regenerate stamps only its own stage (`finalize.<stage>`), so `last_runs` drops just that stage's older verdict; the other finalize verdicts, an unrelated failure included, are still served (M1 Task 2 hardening). | test_phase145_m1_rebuild_wipe_marker.py, test_phase145_m1_status_last_runs.py |
 | 2026-10-17 | §4, §6.6: a finalize stage's verdict is the newest finished run's that covered it. `status()` overlays a solo Regenerate's verdict (and failure detail) onto a copy of a terminal finalize group run's when it finished later; `last_runs.finalize` does the same from the stage's own journal row. A wipe stamp hides a run or verdict that finished at it, not just before (M1 review fixes U1, M). | test_phase145_m1_solo_verdict_overlay.py, test_phase145_m1_status_last_runs.py, test_phase145_m1_rebuild_wipe_marker.py |
+| 2026-10-17 | §1.1, §6.2: `"user_stopped"` is written while the machine is CANCELLING, not after it is CANCELLED (`BuildOrchestrator.cancel` notifies `_on_build_transition` synchronously; `STAGE_STOPPED` follows in the same `_cancel_group` call). §1.1 gains the worker-reported `"skipped"` row (A3), including what happens when a pause has `STAGE_COMPLETED` rejected (M1 Task 9 review fixes). | test_phase145_m1_user_stop_journal.py, test_pipeline_state_machine.py |
 
 ---
 
@@ -70,9 +71,10 @@ PAUSED is neither active nor terminal. `is_paused` is its own property.
 | `"completed"` | `transition(STAGE_COMPLETED)` (`state_machine.py:396`) | yes | Worker finished and the orchestrator advanced. **Says nothing about output size** — see §7.3. |
 | `"completed"` | resume-path prior stages (`orchestrator.py:2263`), paused-run hydration (`recovery.py:1524`) | **no** | Stage finished in an earlier run; this run resumes after it. |
 | `"skipped"` | freshness skip (`orchestrator.py:4424`), disabled-by-config skip (`:4364`) | **no** | Stage did not run because its output is current or it is disabled. The index is advanced by hand (`:4451`). |
+| `"skipped"` | worker-reported skip (`_on_build_transition`, after `STAGE_COMPLETED`; M1 A3) | **no** | The worker ran and returned `{"skipped": True}`. When `STAGE_COMPLETED` was accepted (RUNNING or QUEUED) this overwrites its `"completed"` and the index has advanced; in any other state, PAUSING included, the event is rejected, so nothing is overwritten and the index stays. |
 | `"failed"` | `transition(STAGE_FAILED)` (`:408`) | yes | Worker failed. |
 | `"failed: <detail>"` | `_on_build_transition` (`orchestrator.py:3069`) | after the event | Overwrites `"failed"` with the error text. **(target, M1)**: detail moves to a separate `stage_errors` map; the value stays `"failed"`. |
-| `"user_stopped"` | `_on_build_transition` (`:3062`) | **no** | Worker ended with a user-stop marker while the machine was not PAUSING/PAUSED/QUEUED. On current paths that means **after a cancel** (the machine is already CANCELLED). Not a pause. |
+| `"user_stopped"` | `_on_build_transition` (`:3062`) | **no** | Worker ended with a user-stop marker while the machine was not PAUSING/PAUSED/QUEUED. On a user cancel the machine is CANCELLING at the write; `STAGE_STOPPED` → CANCELLED follows in the same `_cancel_group` call. `_advance_pipeline`'s stuck-slot reset also cancels a slot, which writes it while RUNNING until the retried stage's verdict replaces it. Not a pause. |
 | `"restored_from_backup"` | backup restore during recovery (`recovery.py:859`) | **no** | Stage output restored from a snapshot instead of re-running. |
 | *absent* | — | — | Stage not reached in this run. |
 
@@ -257,7 +259,7 @@ Persists `priority_level`; the scheduler reads it on the next allocation. No S1 
 | State | Result |
 |---|---|
 | PAUSING / PAUSED / QUEUED | ignored as a pause/swap artifact; scheduler slot released (`:3028`) |
-| RUNNING, error text contains a user-stop marker | `stage_results[stage] = "user_stopped"`, no event (machine already CANCELLED on current paths) |
+| RUNNING / CANCELLING, error text contains a user-stop marker | `stage_results[stage] = "user_stopped"`, no event. On a user cancel the machine is CANCELLING; `STAGE_STOPPED` → CANCELLED follows in the same `_cancel_group` call |
 | RUNNING, real error | `STAGE_FAILED` → FAILED; `stage_results[stage] = "failed: <error>"`; slot released. **The reset barrier is not cleared** (Thread B / rebuild-safety A1, M3). |
 
 Five call sites fire `STAGE_FAILED` with different cleanup: force-reset of a stale run (`:1887`), write-guard block (`:3000`), worker error (`:3064`), post-structural sanity (`:3163`), advance exception (`:3198`). A `HoldPausedError` that escapes a worker reaches this row as a real error (E12; target M3: convert at the build boundary).

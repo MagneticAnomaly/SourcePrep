@@ -81,8 +81,9 @@ def _wait_phase(po, pid, group, phases, timeout=10.0):
     raise AssertionError(f"{group} never reached {phases}: {po.status(pid)}")
 
 
-def test_user_cancel_mid_stage_journals_user_stopped(pipeline):
-    po, project, j = pipeline
+def _cancel_mid_rules(po, project):
+    """Run finalize, cancel it while the rules worker is running, and return
+    the settled finalize status."""
     started = threading.Event()
     release = threading.Event()
     with patch(
@@ -103,6 +104,12 @@ def test_user_cancel_mid_stage_journals_user_stopped(pipeline):
         slot = po._orchestrator.status(project.id, STAGE_BUILD_TYPE[StageId.RULES])
         if slot.thread is not None:
             slot.thread.join(timeout=5)
+    return fin
+
+
+def test_user_cancel_mid_stage_journals_user_stopped(pipeline):
+    po, project, j = pipeline
+    fin = _cancel_mid_rules(po, project)
 
     assert fin["stage_results"] == {"atlas": "completed", "rules": "user_stopped"}
 
@@ -112,3 +119,24 @@ def test_user_cancel_mid_stage_journals_user_stopped(pipeline):
     assert entry is not None
     assert entry.status == "cancelled"
     assert entry.stage_results == {"atlas": "completed", "rules": "user_stopped"}
+
+
+def test_user_stopped_is_written_while_cancelling(pipeline, monkeypatch):
+    """The verdict lands while the machine is CANCELLING, not after it is
+    CANCELLED: ``_cancel_group`` fires CANCEL, ``BuildOrchestrator.cancel``
+    notifies ``_on_build_transition`` synchronously, and STAGE_STOPPED moves
+    the machine to CANCELLED only afterwards (state_machine.py known gaps;
+    REFERENCE §1.1, §6.2; M1 Task 9 review fix)."""
+    po, project, j = pipeline
+    seen: list[tuple[str, str | None]] = []
+    journal_stage_stopped = po._journal_stage_stopped
+
+    def spy(run, stage):
+        seen.append((run.state.value, run.stage_results.get(stage.value)))
+        journal_stage_stopped(run, stage)
+
+    monkeypatch.setattr(po, "_journal_stage_stopped", spy)
+    fin = _cancel_mid_rules(po, project)
+
+    assert seen == [("cancelling", "user_stopped")]
+    assert fin["phase"] == "cancelled"

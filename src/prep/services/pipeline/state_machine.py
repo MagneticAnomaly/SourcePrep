@@ -48,27 +48,35 @@ Ownership (Phase 145, 2026-10-06):
     docs/Phase145_Pipeline-UI-Reliability/REFERENCE_canonical-pipeline-behavior.md.
     Update it when you add a state, an event or a stage_results value.
 
-    Known gaps (ROADMAP M2): the skip, resume and hydration paths write
-    stage_results and current_stage_index directly instead of through an
-    Event, so they leave no TransitionRecord and fire no _on_transition
-    callback. The direct ``stage_results`` writes, verdict first:
+    Known gaps (ROADMAP M2): the skip, cancel, resume, hydration and
+    backup-restore paths write stage_results directly instead of through an
+    Event, so they leave no TransitionRecord in ``history`` and log no
+    transition line. Each entry says what happens to current_stage_index.
+    The direct ``stage_results`` writes, verdict first:
 
     - "skipped": freshness skip, index + 1 (orchestrator.py
       ``_should_skip_stage_freshness``). Journaled (``stage_skipped``).
     - "skipped": disabled-by-config skip, index + 1 (orchestrator.py
       ``_skip_stage_disabled_by_config``). Journaled (``stage_skipped``).
-    - "skipped": worker-reported skip, overwriting the "completed" that
-      STAGE_COMPLETED just wrote (orchestrator.py ``_on_build_transition``;
-      Phase 145 M1 (A3)). Journaled (``stage_skipped``).
-    - "user_stopped": a user cancel mid-stage; no event, the cancel path
-      has already moved the machine (orchestrator.py
-      ``_on_build_transition``; Phase 145 M1 (A2)). Journaled
-      (``stage_stopped``).
+    - "skipped": worker-reported skip, written after STAGE_COMPLETED. When
+      that event is accepted (RUNNING or QUEUED) it has already written
+      "completed" and advanced the index; in any other state, PAUSING
+      included, it is rejected and the index stays (orchestrator.py
+      ``_on_build_transition``; Phase 145 M1 (A3)). Journaled
+      (``stage_skipped``).
+    - "user_stopped": a user cancel mid-stage, index unchanged. No event:
+      the write lands while the cancel path holds the machine in
+      CANCELLING, and STAGE_STOPPED → CANCELLED follows in the same
+      ``_cancel_group`` call (orchestrator.py ``_on_build_transition``;
+      Phase 145 M1 (A2)). ``_advance_pipeline``'s stuck-slot reset also
+      cancels a slot, which writes it while RUNNING until the retried
+      stage's verdict replaces it. Journaled (``stage_stopped``).
     - "completed": stages before the resume point, index set to
       ``resume_from`` (orchestrator.py ``_start_group``). Journaled
-      (``stage_completed``).
-    - "completed": stages before the resume point of a paused run rebuilt
-      at startup, index set to the resume point (recovery.py
+      (``stage_completed``). The live write sits inside the journal
+      ``try``, so a journal failure skips it too.
+    - "completed": stages before the resume point of a paused run
+      rehydrated at startup, index set to the resume point (recovery.py
       ``hydrate_paused_runs_from_disk``). Not journaled: hydration opens
       no journal run.
     - "restored_from_backup": stage output restored from a snapshot,
