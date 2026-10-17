@@ -46,6 +46,7 @@ Findings each invariant targets (per PROPOSAL §3 table + 2026-06-22 review):
     I13 → §2u §6.2 (refresh wipes the current-stage decoration)
     I14 → §9.3 #30 (literal "Not run" text against completed stage_results)
     I15 → §9.3 #31 (percent chip exceeds 100% — Fast Catalogue 5501% class)
+    I16 → Phase 145 v2 M1 (row state disagrees with a terminal stage_results verdict)
 
 Known gaps NOT covered by I1/I2/I3/I13 — track in PROPOSAL §9.1:
     - I3 CROSS-GROUP stale leak: if deep_enrichment is running while
@@ -318,6 +319,10 @@ def I3_downstream_not_complete(page: Page, api: dict[str, Any]) -> InvariantResu
     for group, slot in _group_phases(api).items():
         if slot.get("phase") not in ACTIVE_PIPELINE_PHASES:
             continue
+        # Phase 145 M1 (A6): a solo finalize-stage run (group = its stage
+        # id) anchors no positional rule, so its downstream rows keep state.
+        if slot.get("group") not in (None, group):
+            continue
         current = slot.get("current_stage") or slot.get("stage")
         if current is None:
             continue
@@ -538,6 +543,68 @@ def I15_no_percent_chip_exceeds_100(
     )
 
 
+# ── I16 ───────────────────────────────────────────────────────────
+
+
+# Terminal verdicts with exactly one acceptable canon row state. "skipped"
+# and "user_stopped" are absent on purpose: their row depends on cold
+# state by design (REFERENCE §7.1).
+_VERDICT_TO_CANON: dict[str, str] = {
+    "completed": "complete",
+    "restored_from_backup": "complete",
+    "failed": "failed",
+}
+
+
+def I16_row_state_matches_terminal_verdict(
+    page: Page, api: dict[str, Any]
+) -> InvariantResult:
+    """A row whose live stage_results verdict is terminal renders the
+    matching canon state: completed / restored_from_backup → complete
+    (incl. stale/warning), failed or "failed: <detail>" → failed.
+
+    Complements I14, which reads the row's text: I16 reads
+    data-stage-state, so a badge that disagrees with S1 fires even when
+    the text is fine (REFERENCE §7.5 #7, Phase 145 v2 M1).
+
+    Quiet on rows with no verdict, on "skipped"/"user_stopped", and on
+    rows of a paused/pausing group (the paused stage's row renders
+    "paused" in place of its resolved state). Reads live group
+    stage_results only — never last_runs.
+    """
+    label = "row state agrees with the stage's terminal verdict"
+    verdicts = _flat_stage_results(api)
+    if not verdicts:
+        return InvariantResult("I16", label, True, {})
+    paused_groups = {
+        g for g in GROUPS if (api.get(g) or {}).get("phase") in ("paused", "pausing")
+    }
+    failures = []
+    for row in _scrape_rows(page):
+        sid = row["stage_id"]
+        if STAGE_TO_GROUP.get(sid) in paused_groups:
+            continue
+        raw = verdicts.get(sid)
+        if raw is None:
+            continue
+        verdict = "failed" if raw.startswith("failed:") else raw
+        expected = _VERDICT_TO_CANON.get(verdict)
+        if expected is None:
+            continue
+        actual = DOM_STATE_TO_CANON.get(row["state"], "unknown")
+        if actual != expected:
+            failures.append({
+                "stage_id": sid,
+                "api_verdict": raw,
+                "row_state": row["state"],
+                "expected_canon": expected,
+                "actual_canon": actual,
+            })
+    return InvariantResult(
+        "I16", label, not failures, {"failures": failures} if failures else {}
+    )
+
+
 # ── Registry ──────────────────────────────────────────────────────
 
 
@@ -548,6 +615,7 @@ ALL_INVARIANTS = (
     I13_current_stage_decoration_exists,
     I14_no_not_run_text_against_completed_stage,
     I15_no_percent_chip_exceeds_100,
+    I16_row_state_matches_terminal_verdict,
 )
 
 

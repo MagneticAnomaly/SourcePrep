@@ -29,6 +29,7 @@ from tools.phase145_uat.invariants import (
     I13_current_stage_decoration_exists,
     I14_no_not_run_text_against_completed_stage,
     I15_no_percent_chip_exceeds_100,
+    I16_row_state_matches_terminal_verdict,
     run_all,
 )
 
@@ -478,6 +479,24 @@ def test_I3_fires_on_paused_phase(page: Page) -> None:
     assert r.evidence["failures"][0]["phase"] == "paused"
 
 
+def test_I3_skips_a_solo_finalize_stage_run(page: Page) -> None:
+    # A6: rows after a solo Regenerate's stage keep their state.
+    page.set_content(
+        _html(
+            _row("atlas", "complete"),
+            _row("rules", "complete"),
+            _row("concepts", "running", current=True),
+            _row("audit", "complete"),
+            _row("antibodies", "complete"),
+        )
+    )
+    api = {"finalize": {"group": "concepts", "phase": "running", "current_stage": "concepts"}}
+    assert I3_downstream_not_complete(page, api).passed
+    # The finalize group run itself still anchors.
+    api["finalize"]["group"] = "finalize"
+    assert not I3_downstream_not_complete(page, api).passed
+
+
 # ── I13: exactly one current-stage indicator per non-idle group ──
 
 
@@ -658,7 +677,7 @@ def test_run_all_returns_one_result_per_invariant(page: Page) -> None:
     api = {"fast_sync": {"phase": "running", "current_stage": "structural"}}
     results = run_all(page, api)
     assert len(results) == len(ALL_INVARIANTS)
-    assert {r.invariant_id for r in results} == {"I1", "I2", "I3", "I13", "I14", "I15"}
+    assert {r.invariant_id for r in results} == {"I1", "I2", "I3", "I13", "I14", "I15", "I16"}
 
 
 def test_run_all_against_clean_idle_state_all_pass(page: Page) -> None:
@@ -688,7 +707,7 @@ def test_run_all_returns_partial_failures(page: Page) -> None:
     )
     api = {"fast_sync": {"phase": "running", "current_stage": "structural"}}
     results = {r.invariant_id: r for r in run_all(page, api)}
-    assert set(results) == {"I1", "I2", "I3", "I13", "I14", "I15"}
+    assert set(results) == {"I1", "I2", "I3", "I13", "I14", "I15", "I16"}
     assert not results["I1"].passed
     assert results["I2"].passed  # no chip → I2 N/A
     assert not results["I3"].passed
@@ -696,6 +715,7 @@ def test_run_all_returns_partial_failures(page: Page) -> None:
     # I14/I15 N/A on this DOM (no "Not run" text, no >100% chips).
     assert results["I14"].passed
     assert results["I15"].passed
+    assert results["I16"].passed
 
 
 def test_to_json_round_trip(page: Page) -> None:
@@ -1096,4 +1116,50 @@ def test_all_invariants_registry_includes_i14_and_i15() -> None:
     names = {fn.__name__ for fn in ALL_INVARIANTS}
     assert "I14_no_not_run_text_against_completed_stage" in names
     assert "I15_no_percent_chip_exceeds_100" in names
-    assert len(ALL_INVARIANTS) == 6  # I1, I2, I3, I13, I14, I15
+    assert "I16_row_state_matches_terminal_verdict" in names
+    assert len(ALL_INVARIANTS) == 7  # I1, I2, I3, I13, I14, I15, I16
+
+
+# ── I16: row state agrees with terminal verdicts (Phase 145 v2 M1) ──
+
+
+def test_I16_fires_when_completed_verdict_row_is_not_built(page: Page) -> None:
+    page.set_content(_html(_row("antibodies", "not_built")))
+    api = {"finalize": {"phase": "completed", "stage_results": {"antibodies": "completed"}}}
+    r = I16_row_state_matches_terminal_verdict(page, api)
+    assert not r.passed
+    assert r.evidence["failures"][0]["stage_id"] == "antibodies"
+    assert r.evidence["failures"][0]["expected_canon"] == "complete"
+
+
+def test_I16_fires_when_prefixed_failed_verdict_row_is_complete(page: Page) -> None:
+    page.set_content(_html(_row("rules", "complete")))
+    api = {"finalize": {"phase": "failed", "stage_results": {"rules": "failed: boom"}}}
+    r = I16_row_state_matches_terminal_verdict(page, api)
+    assert not r.passed
+    assert r.evidence["failures"][0]["expected_canon"] == "failed"
+
+
+def test_I16_passes_for_warning_and_error_rows(page: Page) -> None:
+    page.set_content(_html(_row("enrichment", "warning"), _row("clustering", "error")))
+    api = {"deep_enrichment": {"phase": "failed", "stage_results": {
+        "enrichment": "completed", "clustering": "failed"}}}
+    assert I16_row_state_matches_terminal_verdict(page, api).passed
+
+
+def test_I16_quiet_for_skipped_and_user_stopped(page: Page) -> None:
+    page.set_content(_html(_row("concepts", "not_built"), _row("audit", "idle")))
+    api = {"finalize": {"phase": "cancelled", "stage_results": {
+        "concepts": "skipped", "audit": "user_stopped"}}}
+    assert I16_row_state_matches_terminal_verdict(page, api).passed
+
+
+def test_I16_quiet_for_rows_in_a_paused_group(page: Page) -> None:
+    page.set_content(_html(_row("enrichment", "paused")))
+    api = {"deep_enrichment": {"phase": "paused", "stage_results": {"enrichment": "completed"}}}
+    assert I16_row_state_matches_terminal_verdict(page, api).passed
+
+
+def test_I16_passes_without_stage_results(page: Page) -> None:
+    page.set_content(_html(_row("structural", "complete")))
+    assert I16_row_state_matches_terminal_verdict(page, _idle_api()).passed
