@@ -14,7 +14,7 @@ import { isPipelineRebuilding, computeOverallRebuildPercent, rebuildScope, type 
 import { RebuildingRow } from './RebuildingRow';
 import { ProvenanceChip } from './ProvenanceChip';
 import { shouldApplyFreezeGreen } from './freezeGreen';
-import { groupKeyForStage, groupRunViewsFrom, hasTerminalVerdict, resolveStageState } from './stageResolver';
+import { groupKeyForStage, groupRunViewsFrom, hasTerminalVerdict, positionalAnchor, resolveStageState } from './stageResolver';
 import { rebuildSnapshotDecision } from './rebuildSnapshot';
 import { HealthBadge } from '../pipeline/HealthBadge';
 import type { AugmentationStatus, DeepAnalysisRunStatus, EpistemicStatus, ModuleStatus, DeepeningStatus, KnowledgeEmbeddingStatus, InferredEdgesStatus, AtlasStatus, StageProvenance, RulesStatus, ConceptsStatus, AuditPipelineStatus, AntibodiesStatus, BarrierStatus, PipelineHealth, RebuildScope, StageRebuildProvenance, ArcheologyStatus, PipelineGroupRuns, PipelineLastRuns } from '../../types';
@@ -120,10 +120,12 @@ export interface GraphEnrichmentPipelineProps {
   /** F-58: which finalize stage is currently running (from SSE current_stage) */
   finalizeCurrentStage?: string;
   /** Phase 145 I3: which fast_sync stage is currently running (from API
-   * current_stage). Needed by the rebuild freeze-green helper to
-   * distinguish "previously-complete stages the rebuild has already
+   * current_stage). Anchors the rebuild freeze-green helper, which
+   * distinguishes "previously-complete stages the rebuild has already
    * passed" (preserve green) from "downstream stages the rebuild hasn't
-   * reached yet" (do NOT preserve green — that's a stale leak). */
+   * reached yet" (do NOT preserve green — that's a stale leak). Since
+   * Phase 145 v2 M1 it does so only through the row resolver's fallback,
+   * when pipelineGroups is not passed. */
   fastCurrentStage?: string;
   /** Phase 145 I3: same as fastCurrentStage but for deep_enrichment. */
   deepCurrentStage?: string;
@@ -137,8 +139,11 @@ export interface GraphEnrichmentPipelineProps {
   deepEnrichmentPhase?: string;
   finalizePhase?: string;
   /** Phase 145 v2 (M1): live S1 group runs (/pipeline/status + SSE). When
-   *  passed, every row resolves from these; the phase/current-stage props
-   *  above are only a fallback for callers that don't pass it. */
+   *  passed, every row resolves from these and the rebuild freeze-green
+   *  guard anchors on them; the phase/current-stage props above are only a
+   *  fallback for callers that don't pass it. One exception:
+   *  finalizeCurrentStage (with finalizeGroupRunning) still feeds the
+   *  finalize rows' cold state through finStageState. */
   pipelineGroups?: PipelineGroupRuns;
   /** Phase 145 v2 (M1): journal's last finished run per group with no live run. */
   pipelineLastRuns?: PipelineLastRuns;
@@ -922,9 +927,10 @@ function StageRow({
                  * rebuild barrier is active, force the rebuild variant
                  * (orange-on-top, green-on-bottom stacked bar). The old
                  * check only fired when the stage's computed state was
-                 * exactly 'rebuilding' — but promoteForRebuild only
-                 * promotes raw 'running' / 'queued' states. If a stage
-                 * legitimately runs with raw state (because the
+                 * exactly 'rebuilding' — but the rebuild promotion
+                 * (resolveStageState; promoteForRebuild before Phase 145
+                 * v2 M1) only promotes raw 'running' / 'queued' states.
+                 * If a stage legitimately runs with raw state (because the
                  * compute*State function returned 'running' but the
                  * promote pass hadn't run yet, or some compute path
                  * never goes through promote), `variant` was undefined
@@ -1407,6 +1413,10 @@ export function GraphEnrichmentPipeline({
     // When finalizePhase === 'completed' safeState coerces to 'complete' —
     // do not display the 'Not run' fallback in that case.
     if (safeState === 'complete') return 'Complete';  // §9.3 #33 PR-F F5
+    // Phase 145 v2 (M1): a failed verdict resolves the row to 'error'.
+    // Without this branch the fall-through below put "Not run" next to a
+    // red badge for a stage that ran. The four finalize IIFEs do the same.
+    if (safeState === 'error') return 'Failed';
     return 'Not run';
   })();
 
@@ -1665,6 +1675,7 @@ export function GraphEnrichmentPipeline({
         const safeState = resolveRow('rules', finStageState('rules', false));
         if ((safeState === 'running' || safeState === 'rebuilding')) return 'Generating...';
         if (safeState === 'complete') return 'Complete';  // §9.3 #33 PR-F F5
+        if (safeState === 'error') return 'Failed';  // Phase 145 v2 M1 — see atlasStats
         return 'Not run';
       })(),
       progress: finStageState('rules', rulesDone) === 'running' ? finalizePercent(effectiveRulesStatus) : undefined,
@@ -1681,6 +1692,7 @@ export function GraphEnrichmentPipeline({
         const safeState = resolveRow('concepts', finStageState('concepts', false));
         if ((safeState === 'running' || safeState === 'rebuilding')) return 'Seeding...';
         if (safeState === 'complete') return 'Complete';  // §9.3 #33 PR-F F5
+        if (safeState === 'error') return 'Failed';  // Phase 145 v2 M1 — see atlasStats
         return 'Not run';
       })(),
       progress: finStageState('concepts', !!effectiveConceptsStatus?.seeded) === 'running' ? finalizePercent(effectiveConceptsStatus) : undefined,
@@ -1697,6 +1709,7 @@ export function GraphEnrichmentPipeline({
         const safeState = resolveRow('audit', finStageState('audit', false));
         if ((safeState === 'running' || safeState === 'rebuilding')) return 'Auditing...';
         if (safeState === 'complete') return 'Complete';  // §9.3 #33 PR-F F5
+        if (safeState === 'error') return 'Failed';  // Phase 145 v2 M1 — see atlasStats
         return 'Not run';
       })(),
       progress: finStageState('audit', !!effectiveAuditPipelineStatus?.exists) === 'running' ? finalizePercent(effectiveAuditPipelineStatus) : undefined,
@@ -1713,6 +1726,7 @@ export function GraphEnrichmentPipeline({
         const safeState = resolveRow('antibodies', finStageState('antibodies', false));
         if ((safeState === 'running' || safeState === 'rebuilding')) return 'Deriving...';
         if (safeState === 'complete') return 'Complete';  // §9.3 #33 PR-F F5
+        if (safeState === 'error') return 'Failed';  // Phase 145 v2 M1 — see atlasStats
         return 'Not run';
       })(),
       progress: finStageState('antibodies', !!(effectiveAntibodiesStatus?.count)) === 'running' ? finalizePercent(effectiveAntibodiesStatus) : undefined,
@@ -1768,7 +1782,13 @@ export function GraphEnrichmentPipeline({
   ]);
   for (const stage of [...fastStages, ...deepStages, ...finalizeStages]) {
     if (stage.state === 'complete') wasCompleteRef.current[stage.id] = true;
-    if (typeof stage.stats === 'string' && stage.stats && !NEVER_GENERATED_STATS.has(stage.stats)) {
+    // Phase 145 v2 (M1): only a failed verdict makes a row 'error', and
+    // its stats text ('Failed' on finalize rows) is not "last good" — a
+    // rebuild that later wipes the stage would restore it onto the row.
+    if (
+      stage.state !== 'error'
+      && typeof stage.stats === 'string' && stage.stats && !NEVER_GENERATED_STATS.has(stage.stats)
+    ) {
       lastGoodStatsRef.current[stage.id] = stage.stats;
     }
   }
@@ -1812,14 +1832,18 @@ export function GraphEnrichmentPipeline({
       // rebuild any verdict present is from the current run of that group
       // (a scoped Deep rebuild leaves fast's earlier live verdicts in place,
       // which is harmless: those rows already resolve from the verdict).
+      // The anchors are the resolver's own (positionalAnchor), not the
+      // legacy current-stage props: those are unset for a paused or
+      // cancelling run, and failing open there repainted the rows the
+      // resolver had just made not_built (A7).
       if (!hasTerminalVerdict(stage.id, groupViews) && shouldApplyFreezeGreen({
         stageId: stage.id,
         isPreviouslyComplete: wasCompleteRef.current[stage.id] ?? false,
         currentState: stage.state,
         regressedStates,
-        fastCurrentStage,
-        deepCurrentStage,
-        finalizeCurrentStage: finalizeCurrentStageId,
+        fastCurrentStage: positionalAnchor(groupViews.fast_sync),
+        deepCurrentStage: positionalAnchor(groupViews.deep_enrichment),
+        finalizeCurrentStage: positionalAnchor(groupViews.finalize),
       })) {
         stage.state = 'complete';
         stage.progress = undefined;

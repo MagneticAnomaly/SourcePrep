@@ -212,14 +212,16 @@ export interface PanelEnrichmentProps {
   finalizeCurrentStage?: string
   /** Phase 145 I3: anchors for the rebuild freeze-green helper. Threaded
    * to GraphEnrichmentPipeline so it can distinguish downstream stages
-   * (do NOT freeze green) from already-passed stages (preserve green). */
+   * (do NOT freeze green) from already-passed stages (preserve green).
+   * Since Phase 145 v2 M1 the panel anchors on pipelineGroups when it is
+   * passed (it always is here) and reads these only as a fallback. */
   fastCurrentStage?: string
   deepCurrentStage?: string
   /** §9.3 #28/#29: full group phase strings. When a group transitions to
    * `completed`, current_stage goes null but per-stage compute fns may
-   * still return stale running/idle state. The phase string lets
-   * i3SafeStageState coerce stale state to 'complete' once the group
-   * is authoritatively done. */
+   * still return stale running/idle state. The phase string lets the
+   * pipeline row resolver coerce stale state to 'complete' once the group
+   * is authoritatively done (used only when pipelineGroups is absent). */
   fastSyncPhase?: string
   deepEnrichmentPhase?: string
   finalizePhase?: string

@@ -244,16 +244,19 @@ describe('CoverageBar width clamps (§9.3 #33 PR-F F1)', () => {
 describe('Stats IIFE uses the badge resolver (§9.3 #34 PR-G, Phase 145 v2 M1)', () => {
   // PR-D + PR-F left the stats IIFEs computing safeState directly from the
   // raw computed state, without first wrapping in promoteForRebuild. The
-  // BADGE state at every stage-array entry DOES wrap with promoteForRebuild
-  // (lines ~1448, 1451, 1459, 1462, 1465, 1476, 1516, 1523, 1531 + the 5
-  // finalize badges). During a /pipeline/rebuild this produced a desync:
-  // badge shows the rebuild progress-bar variant (rebuilding); stats text
-  // wouldn't match because the running-branch only matched 'running'.
+  // BADGE state at every stage-array entry DID wrap with promoteForRebuild.
+  // During a /pipeline/rebuild this produced a desync: badge shows the
+  // rebuild progress-bar variant (rebuilding); stats text wouldn't match
+  // because the running-branch only matched 'running'.
   //
   // PR-G fix: every stats safeState is computed from
   // i3SafeStageState(promoteForRebuild(<rawState>), ...) — matching the
   // badge pattern — AND every running-text branch now also matches
   // 'rebuilding' so the stats text fires during rebuild too.
+  //
+  // Phase 145 v2 M1: both the badge and the stats line now call
+  // resolveRow, which applies the promotion itself; the pin below checks
+  // that.
 
   it.each(STAGE_IDS)(
     '%s — stats safeState is computed by resolveRow (same promotion path as the badge)',

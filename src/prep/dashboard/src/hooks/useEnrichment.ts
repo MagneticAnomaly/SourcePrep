@@ -114,13 +114,16 @@ function _hydratePipelineStatus(
     fastKnowledgeBuilding: fastActive && (_isStageActive(stages.knowledge) || ps.fast_sync?.current_stage === 'knowledge'),
     deepKnowledgeBuilding: deepActive && (_isStageActive(stages.deep_knowledge) || ps.deep_enrichment?.current_stage === 'deep_knowledge'),
     // Phase 145 I3: pass through current_stage when the group is active.
-    // GraphEnrichmentPipeline uses these as anchors for the rebuild
-    // freeze-green decision (see freezeGreen.ts).
+    // GraphEnrichmentPipeline used these as anchors for the rebuild
+    // freeze-green decision (see freezeGreen.ts). Since Phase 145 v2 M1 it
+    // anchors on pipelineGroups (PIPELINE_GROUPS below) and reads these
+    // only when that prop is absent.
     fastCurrentStage: fastActive ? (ps.fast_sync?.current_stage ?? undefined) : undefined,
     deepCurrentStage: deepActive ? (ps.deep_enrichment?.current_stage ?? undefined) : undefined,
     // §9.3 #28/#29: full group phase strings (unconditional — needed
     // specifically when phase === 'completed' to coerce stale per-stage
-    // state to 'complete' in i3SafeStageState).
+    // state to 'complete'). Since Phase 145 v2 M1 the row resolver reads
+    // them only when pipelineGroups is absent (i3SafeStageState before).
     fastSyncPhase: ps.fast_sync?.phase ?? undefined,
     deepEnrichmentPhase: ps.deep_enrichment?.phase ?? undefined,
     finalizePhase: ps.finalize?.phase ?? undefined,

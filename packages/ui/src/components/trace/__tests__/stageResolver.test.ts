@@ -11,6 +11,7 @@ import {
   groupRunViewsFrom,
   hasTerminalVerdict,
   normalizeVerdict,
+  positionalAnchor,
   resolveStageState,
   type GroupRunView,
   type ResolveContext,
@@ -362,5 +363,27 @@ describe('helpers', () => {
       deep_enrichment: live('running', 'clustering', { enrichment: 'mystery' }),
       finalize: {},
     })).toBe(false);
+  });
+
+  it('positionalAnchor is the current stage exactly when positional rules apply', () => {
+    // The panel's freeze-green guard anchors on this, so it agrees with the
+    // resolver about which rows a run has not reached (A7: paused and
+    // cancelling included — the legacy current-stage props are unset there).
+    for (const phase of ['queued', 'running', 'pausing', 'paused', 'cancelling']) {
+      expect(positionalAnchor(live(phase, 'catalogue'))).toBe('catalogue');
+    }
+    for (const phase of ['completed', 'failed', 'cancelled', 'idle', 'recovering']) {
+      expect(positionalAnchor(live(phase, 'catalogue'))).toBeUndefined();
+    }
+    expect(positionalAnchor(live('running'))).toBeUndefined();
+    expect(positionalAnchor({ ...journal({}), phase: 'running', currentStage: 'atlas' })).toBeUndefined();
+    expect(positionalAnchor({})).toBeUndefined();
+    // A6: a solo finalize-stage run anchors nothing.
+    const solo = groupRunViewsFrom(
+      { fast_sync: null, deep_enrichment: null, finalize: run('concepts', 'running', 'concepts', {}) },
+      undefined,
+      noLegacy,
+    ).finalize;
+    expect(positionalAnchor(solo)).toBeUndefined();
   });
 });

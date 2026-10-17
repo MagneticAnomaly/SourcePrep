@@ -98,6 +98,21 @@ export function hasTerminalVerdict(stageId: string, views: GroupRunViews): boole
   return normalizeVerdict(views[key].stageResults?.[stageId]) !== undefined;
 }
 
+/**
+ * The stage a group's positional rules anchor on: the live run's current
+ * stage while its phase is in POSITIONAL_PHASES, else undefined (journal
+ * views, A6 solo runs, settled or recovering runs). The panel's rebuild
+ * freeze-green guard anchors on this same value, so it cannot repaint a
+ * row these rules left not_built. Phase 145 M1 (A7): a paused or
+ * cancelling run has no legacy current-stage prop to anchor on.
+ */
+export function positionalAnchor(group: GroupRunView): string | undefined {
+  if (group.source !== 'live' || !group.phase || !POSITIONAL_PHASES.has(group.phase)) {
+    return undefined;
+  }
+  return group.currentStage;
+}
+
 export function groupRunViewsFrom(
   live: PipelineGroupRuns | undefined,
   lastRuns: PipelineLastRuns | undefined,
@@ -172,10 +187,11 @@ function baseResolve(cold: StageState, stageId: string, ctx: ResolveContext): St
   if (group.source !== 'live' || !group.phase) return cold;
   // §9.3 #28/#29: a completed group has finished every stage.
   if (group.phase === 'completed') return 'complete';
-  if (!POSITIONAL_PHASES.has(group.phase) || !group.currentStage) return cold;
+  const anchor = positionalAnchor(group);
+  if (!anchor) return cold;
 
   const stageGroup = groupForStage(stageId);
-  const current = stageGroup === 'fast' ? normalizeFastStage(group.currentStage) : group.currentStage;
+  const current = stageGroup === 'fast' ? normalizeFastStage(anchor) : anchor;
   if (!current || stageGroup === null || groupForStage(current) !== stageGroup) return cold;
   const pos = stagePositionInGroup(stageId);
   const cur = stagePositionInGroup(current);
