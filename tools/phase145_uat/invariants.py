@@ -452,11 +452,14 @@ def I14_no_not_run_text_against_completed_stage(
     Stateless predicate over (row text, stage_results map). Fires on any
     row where both conditions hold; quiet on rows where:
       - the API has no stage_results entry (stage never ran)
-      - the API status is anything other than "completed". "skipped" is
-        excluded on purpose (Phase 145 M1, A3): a config-disabled or
-        no-LLM skip can leave a stage with no output, where "Not run" is
-        an honest render, not a stale one
+      - the API status is anything other than "completed"
       - the row's text doesn't contain the "Not run" marker
+
+    I14 deliberately does not check "skipped" rows (Phase 145 M1, A3). A
+    skip may or may not leave output: freshness and atlas-current skips do,
+    no-LLM and disabled skips may not, and on those "Not run" is honest.
+    Worker skips were recorded as "completed" before A3, so I14 used to
+    check them; that coverage is dropped on purpose.
 
     If stage_results is empty (e.g. group never reached completion), the
     invariant short-circuits without false positives — there's no

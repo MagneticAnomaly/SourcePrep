@@ -726,6 +726,14 @@ class TestStageErrors:
         sm.transition(Event.START)
         assert sm.stage_errors == {}
 
+    def test_start_clears_stage_errors(self):
+        """START is only reachable from IDLE, where RESET has normally
+        emptied the map already; seed it to exercise START's own clear."""
+        sm = make_sm()
+        sm.stage_errors = {"structural": "stale"}
+        sm.transition(Event.START)
+        assert sm.stage_errors == {}
+
     def test_to_dict_exposes_stage_errors(self):
         sm = make_sm()
         sm.transition(Event.START)

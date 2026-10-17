@@ -133,6 +133,64 @@ def test_worker_reported_skip_is_skipped_everywhere(pipeline):
     assert _s3_stage(idx_dir, "audit").status == "completed"
 
 
+def test_worker_skip_keeps_elapsed_and_result_in_run_metadata(pipeline):
+    """The worker ran, so S3 keeps what a completion would record (elapsed
+    time, result keys, manifest file) under the "skipped" status."""
+    po, project, j, idx_dir = pipeline
+    _run_finalize(po, project, [], {"atlas": {
+        "stage": "atlas", "skipped": True, "chars": 42, "mode": "segmented",
+        "_stage_timing": {"started_at": 1.0, "elapsed": 1.25},
+    }})
+
+    atlas = _s3_stage(idx_dir, "atlas")
+    assert atlas.status == "skipped"
+    assert atlas.elapsed_seconds == 1.25
+    assert atlas.worker_result == {
+        "stage": "atlas", "skipped": True, "chars": 42, "mode": "segmented",
+        "reason": "skipped by worker",
+    }
+    assert atlas.manifest_file == "atlas_manifest.json"
+
+
+def test_worker_skip_in_fast_sync_still_chains(pipeline):
+    """A worker skip ends its stage normally, so fast_sync completes and the
+    run continues into deep_enrichment (and on to finalize)."""
+    po, project, j, idx_dir = pipeline
+    executed: list[str] = []
+    with patch(
+        "prep.services.pipeline.orchestrator.WorkerFactory.create_worker",
+        side_effect=_workers(executed, {
+            "catalogue": {"stage": "catalogue", "skipped": True, "reason": "no_llm"},
+        }),
+    ), patch(
+        "prep.services.pipeline.orchestrator.ResumeStrategy.should_skip_stage_freshness",
+        side_effect=_no_freshness_skip,
+    ):
+        assert po.run_fast_sync(project.id)
+        # Wait for the whole chain inside the patches so no real worker runs.
+        deadline = time.monotonic() + 20.0
+        while time.monotonic() < deadline:
+            status = po.status(project.id)
+            if all(
+                (status.get(g) or {}).get("phase") in ("completed", "failed")
+                for g in ("fast_sync", "deep_enrichment", "finalize")
+            ):
+                break
+            time.sleep(0.1)
+        else:
+            raise AssertionError(f"chain never settled: {po.status(project.id)}")
+
+    fast = status["fast_sync"]
+    assert fast["phase"] == "completed"
+    assert fast["stage_results"]["catalogue"] == "skipped"
+    deep = status["deep_enrichment"]
+    assert deep["phase"] == "completed"
+    assert executed[:10] == [
+        "structural", "inferred_edges", "catalogue", "validation", "knowledge",
+        "enrichment", "group_reasoning", "clustering", "deepening", "deep_knowledge",
+    ]
+
+
 @pytest.mark.parametrize(("result", "verdict", "reason"), [
     # atlas reports an up-to-date skip without a reason (workers/__init__.py).
     ({"stage": "atlas", "skipped": True}, "skipped", "skipped by worker"),

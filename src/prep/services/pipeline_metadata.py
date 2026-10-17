@@ -259,8 +259,30 @@ def mark_stage_skipped(
     meta: PipelineRunMetadata,
     stage_id: str,
     reason: str = "",
+    worker_result: dict[str, Any] | None = None,
+    manifest_file: str | None = None,
 ) -> None:
-    """Mark a stage as freshness-skipped in the run metadata."""
+    """Mark a stage as skipped in the run metadata.
+
+    Freshness and config-disabled skips never launch a worker: elapsed is
+    0 and the result is just ``{skipped, reason}``. A worker that ran and
+    reported ``{"skipped": True}`` (Phase 145 M1, A3) passes its
+    ``worker_result``; the record then keeps what ``mark_stage_completed``
+    keeps (elapsed time, model, result keys, manifest file) with
+    ``skipped``/``reason`` added and a ``"skipped"`` status.
+    """
+    if worker_result is not None:
+        mark_stage_completed(
+            meta, stage_id, worker_result=worker_result, manifest_file=manifest_file,
+        )
+        for s in meta.stages:
+            if s.stage_id == stage_id:
+                s.status = "skipped"
+                s.worker_result = {
+                    **(s.worker_result or {}), "skipped": True, "reason": reason,
+                }
+                return
+        return
     for s in meta.stages:
         if s.stage_id == stage_id:
             s.status = "skipped"

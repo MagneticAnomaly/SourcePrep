@@ -193,6 +193,17 @@ def _copy_safe_worker_result_keys(
             snapshot_data[key] = worker_result[key]
 
 
+def _worker_skip_reason(worker_result: Any) -> str | None:
+    """Phase 145 M1 (A3): why a worker reported a skip, or None if it did not.
+
+    Workers with nothing to do (no LLM, no concepts, atlas already current)
+    return ``{"skipped": True, "reason": ...}``. Only the bool True counts.
+    """
+    if isinstance(worker_result, dict) and worker_result.get("skipped") is True:
+        return str(worker_result.get("reason") or "skipped by worker")
+    return None
+
+
 # The groups in pipeline order. A run that is started continues through every
 # later group (2026-10-16, FINDING_pipeline-stops-at-group-boundaries); the
 # groups remain only as rebuild scopes and display headers.
@@ -3155,9 +3166,8 @@ class PipelineOrchestrator:
                 # That is a skip, not a completion: S1, the journal and run
                 # metadata say "skipped", as they already do for freshness
                 # and config-disabled skips. The run advances as before.
-                worker_skip_reason: str | None = None
-                if isinstance(slot.result, dict) and slot.result.get("skipped") is True:
-                    worker_skip_reason = str(slot.result.get("reason") or "skipped by worker")
+                worker_skip_reason = _worker_skip_reason(slot.result)
+                if worker_skip_reason is not None:
                     matching_run.stage_results[stage.value] = "skipped"
 
                 pfl = self._get_file_logger(project_id)
@@ -3174,15 +3184,10 @@ class PipelineOrchestrator:
                 else:
                     self._journal_stage_completed(matching_run, stage)
                 # Phase 49: write stage manifest + update run metadata
+                # (run metadata records a worker skip as "skipped").
                 self._write_stage_manifest_and_update_run(
                     matching_run, stage, slot,
                 )
-                # After the manifest writer, whose run-metadata update marks
-                # the stage "completed".
-                if worker_skip_reason is not None:
-                    self._update_run_metadata_for_skip(
-                        matching_run, stage, worker_skip_reason,
-                    )
                 # Phase 72 Stage 4: Update stage snapshot on completion
                 self._update_stage_snapshot_from_slot(matching_run, stage, slot)
                 # Phase 50: Atlas/rules generation
@@ -5572,11 +5577,15 @@ class PipelineOrchestrator:
         worker_result: Any,
         manifest_filename: str,
     ) -> None:
-        """Update the in-memory run metadata after a stage completes."""
+        """Update the in-memory run metadata after a stage's worker returns.
+
+        A worker that reported ``{"skipped": True}`` is recorded as skipped.
+        """
         try:
             from prep.core.project_registry import project_index_dir
             from prep.services.pipeline_metadata import (
                 mark_stage_completed,
+                mark_stage_skipped,
                 save_run_metadata,
             )
             from prep.services.project_helpers import require_project
@@ -5586,12 +5595,25 @@ class PipelineOrchestrator:
             if not run_meta:
                 return
 
-            mark_stage_completed(
-                run_meta,
-                stage.value,
-                worker_result=worker_result if isinstance(worker_result, dict) else None,
-                manifest_file=manifest_filename,
-            )
+            skip_reason = _worker_skip_reason(worker_result)
+            if skip_reason is not None:
+                # Phase 145 M1 (A3): the worker ran and reported a skip. Keep
+                # what a completion records (elapsed, result keys, manifest)
+                # under a "skipped" status, in this one save.
+                mark_stage_skipped(
+                    run_meta,
+                    stage.value,
+                    reason=skip_reason,
+                    worker_result=worker_result,
+                    manifest_file=manifest_filename,
+                )
+            else:
+                mark_stage_completed(
+                    run_meta,
+                    stage.value,
+                    worker_result=worker_result if isinstance(worker_result, dict) else None,
+                    manifest_file=manifest_filename,
+                )
 
             project = require_project(run.project_id)
             idx_dir = project_index_dir(project)
@@ -5605,16 +5627,20 @@ class PipelineOrchestrator:
         stage: StageId,
         reason: str,
     ) -> None:
-        """Mark a freshness-skipped stage as ``skipped`` in run metadata.
+        """Mark a freshness- or config-disabled-skipped stage as ``skipped``
+        in run metadata.
 
-        The normal completion path goes through
-        ``_update_run_metadata_for_stage`` after a worker finishes.
-        Freshness-skipped stages never launch a worker, so this helper
-        flushes the same on-disk state with a ``"skipped"`` status and
-        the reason string surfaced by ``ResumeStrategy.should_skip_stage_freshness``.
-        Without it, ``pipeline_run_metadata.json`` keeps the initial
-        ``"pending"`` entry forever and the UI renders the skipped stage
-        as still running.
+        Those two skips never launch a worker, so nothing reaches
+        ``_update_run_metadata_for_stage``. This helper flushes the same
+        on-disk state with a ``"skipped"`` status and the skip's reason
+        (from ``ResumeStrategy.should_skip_stage_freshness`` or the
+        ``disabled_stages`` config). Without it,
+        ``pipeline_run_metadata.json`` keeps the initial ``"pending"`` entry
+        forever and the UI renders the skipped stage as still running.
+
+        A worker that runs and reports ``{"skipped": True}`` is handled in
+        ``_update_run_metadata_for_stage`` instead (Phase 145 M1, A3), which
+        keeps the worker's elapsed time and result.
         """
         try:
             from prep.core.project_registry import project_index_dir

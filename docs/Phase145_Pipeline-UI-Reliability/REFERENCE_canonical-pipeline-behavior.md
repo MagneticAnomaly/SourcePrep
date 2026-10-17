@@ -25,6 +25,7 @@
 | 2026-10-17 | §5.1, §5.5 and §6.1 re-derived from `_continue_pipeline`: one rule crosses every group boundary, a group with nothing to do hands on to the next, and `/pipeline/all` reports its outcome as itself (M1.5 shipped, `357f9123`). Update calls `/pipeline/all` (`05af7dbb`). | FINDING_pipeline-stops-at-group-boundaries |
 | 2026-10-17 | §5.1 and §4: finalize's incremental hatch fires once per changeset (`finalize_consumed_changeset.json`); S1 gains `resumed_from`. | test_finalize_changeset_consumed.py |
 | 2026-10-17 | §5.4 gains the forced-rebuild rule: all three Danger Zone rebuilds refuse over an active run before any barrier, wipe or store clear, and drop a paused run they redo (`e01953a5`, `4866c0bf`, Rebuild all follow-up). | same, §8 |
+| 2026-10-17 | §1.1 durable mirror: the journal now records `"skipped"` (freshness, disabled and worker skips) and `"user_stopped"` (user cancel) alongside completed/failed; still not `restored_from_backup` (M1 amendments A2, A3). | test_phase145_m1_user_stop_journal.py, test_phase145_m1_worker_skip.py |
 
 ---
 
@@ -73,7 +74,7 @@ PAUSED is neither active nor terminal. `is_paused` is its own property.
 
 `START` and `RESET` both clear the map (`state_machine.py:387`, `:425`).
 
-**Durable mirror.** The journal (store S10) records `"completed"` and `"failed"` per stage for every run (`pipeline_journal.py:274`, `:295`); it does not record skips, user stops or restores.
+**Durable mirror.** The journal (store S10) records per stage for every run `"completed"` and `"failed"` (`pipeline_journal.py:274`, `:321`), `"skipped"` for freshness, disabled-by-config and worker-reported skips (`stage_skipped`, `:295`), and `"user_stopped"` for a user cancel mid-stage (`stage_stopped`, `:344`). It still does not record `"restored_from_backup"`.
 
 ---
 
