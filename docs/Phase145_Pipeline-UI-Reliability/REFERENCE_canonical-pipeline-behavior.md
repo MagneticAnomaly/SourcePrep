@@ -1,6 +1,6 @@
 # Phase 145 Reference — Canonical pipeline behavior
 
-**Status:** Living reference. Created 2026-06-18; **re-derived against code 2026-10-06** at `3596543a` (see changelog). §1.1, §4's failure row, §6.2, §6.3, §6.6 and §7 were re-cited 2026-10-17 at `7a8f6157` (branch `phase145-m1`, milestone M1); other line cites are still at `3596543a`. Where it documents what *is*, it cites code. Where it documents what *should be*, the row or section says **(target)** and names the milestone that delivers it.
+**Status:** Living reference. Created 2026-06-18; **re-derived against code 2026-10-06** at `3596543a` (see changelog). §1.1, §4's failure row, §6.2, §6.3, §6.6, §7, §8 and §9 OQ7 were re-cited 2026-10-17 at `7a8f6157` (branch `phase145-m1`, milestone M1); other line cites are still at `3596543a`. Where it documents what *is*, it cites code. Where it documents what *should be*, the row or section says **(target)** and names the milestone that delivers it.
 **Purpose:** One document that answers "which store owns which pipeline question, and what should every layer show for every action and event." The UAT invariant suite asserts against it; the re-centering plan and Phase 148's S0 are checked against it.
 **Evidence base:** [`EVIDENCE_2026-10-06_code-reverification.md`](EVIDENCE_2026-10-06_code-reverification.md) (current), [`EVIDENCE_s1-vs-everyone-sync-table.md`](EVIDENCE_s1-vs-everyone-sync-table.md) and [`EVIDENCE_findings-replayed-against-pure-s1.md`](EVIDENCE_findings-replayed-against-pure-s1.md) (June, partly superseded — rows marked in the 2026-10-06 evidence).
 **Executed by:** [`PROPOSAL_state-machine-re-centering-v2.md`](PROPOSAL_state-machine-re-centering-v2.md) (milestone M1) and the later milestones in [`ROADMAP_state-ownership_2026-10-06.md`](ROADMAP_state-ownership_2026-10-06.md).
@@ -36,6 +36,7 @@
 | 2026-10-17 | §6.6: the restart row is what is, not target: `last_runs` is served and the dashboard resolves rows from it. Its rules are listed in one place (A4, A12, wipe stamps, legacy cancels, the finalize newest-run overlay from the M1 review fixes, A9), next to the live-side overlay in `status()`. | test_phase145_m1_status_last_runs.py, test_phase145_m1_solo_verdict_overlay.py, test_phase145_m1_rebuild_wipe_marker.py |
 | 2026-10-17 | §3, §4, §7.1–§7.3: the resolution order is shipped (M1 Tasks 4–6). §7.1 describes the dashboard data path (reducer `pipelineGroups` / `pipelineLastRuns` / `zeroOutputStages`) and how each group view is built: a live run whose `group` differs from its slot key gives verdicts only (A6), and no journal view while any live run is in an S1 active phase (A4); freeze-green and per-group rebuild flags (A7, U3, A8). §7.2: the paused attribute marks the paused stage's row only. §7.3: the reducer drops a flag whose verdict changed. | stageResolver.test.ts, GraphEnrichmentPipeline.resolver.test.tsx, GraphEnrichmentPipeline.verdicts.test.tsx, enrichmentReducer.pipelineGroups.test.ts |
 | 2026-10-17 | §7.5 #7 drops `skipped → complete` (A11: `skipped` and `user_stopped` are absent from I16 by design). §8: I16 is implemented (M1 Task 8). §9 OQ7: the `state_machine.py` docstring pointer landed in M1 Task 9. | test_phase145_invariants.py |
+| 2026-10-17 | §1.1: a worker skip under PAUSING writes `"skipped"` on the still-current stage, which Resume re-dispatches with the verdict set; the stuck-slot reset's `user_stopped` renders the retried stage `idle` while it runs (also §6.2, §7.2). §5.3: `user_stopped` is written inside `_cancel_group`, not when the worker reports. §6.2: the post-structural sanity site also marks the next stage (`inferred_edges`) failed and writes no journal row (pre-existing, ROADMAP §9). §6.6: the `:767` empty-entry rule runs after the finalize overlay. Status line names every section re-cited at `7a8f6157`; the standalone per-section commit lines in §1.1, §6.2 and §7 go (docs-step review fixes). | code read; state-machine replay START → STAGE_COMPLETED → STAGE_FAILED |
 
 ---
 
@@ -71,16 +72,14 @@ PAUSED is neither active nor terminal. `is_paused` is its own property.
 
 ### 1.1 Stage-result vocabulary (`stage_results: Dict[str, str]`)
 
-Cites in this table are at `7a8f6157`.
-
 | Value | Writer | Via `Event`? | Meaning |
 |---|---|:--:|---|
 | `"completed"` | `transition(STAGE_COMPLETED)` (`state_machine.py:450–454`) | yes | Worker finished and the orchestrator advanced. **Says nothing about output size** — see §7.3. |
 | `"completed"` | resume-path prior stages (`_start_group`, `orchestrator.py:2601`), paused-run hydration (`recovery.py:1524`) | **no** | Stage finished in an earlier run; this run resumes after it. |
-| `"skipped"` | freshness skip (`_should_skip_stage_freshness`, `orchestrator.py:4808`), disabled-by-config skip (`_skip_stage_disabled_by_config`, `:4746`), worker-reported skip (`_on_build_transition`, `:3300`; M1 A3) | **no** | Freshness and disabled: the stage did not run because its output is current or it is disabled; the index is advanced by hand (`:4840`, `:4778`). Worker-reported: the worker ran and returned `{"skipped": True}` (`_worker_skip_reason`, `:278`). When `STAGE_COMPLETED` was accepted (RUNNING or QUEUED) this overwrites its `"completed"` and the index has advanced; in any other state, PAUSING included, the event is rejected, so nothing is overwritten and the index stays. All three are journaled as `"skipped"` (`stage_skipped`; M1 1c). |
+| `"skipped"` | freshness skip (`_should_skip_stage_freshness`, `orchestrator.py:4808`), disabled-by-config skip (`_skip_stage_disabled_by_config`, `:4746`), worker-reported skip (`_on_build_transition`, `:3300`; M1 A3) | **no** | Freshness and disabled: the stage did not run because its output is current or it is disabled; the index is advanced by hand (`:4840`, `:4778`). Worker-reported: the worker ran and returned `{"skipped": True}` (`_worker_skip_reason`, `:278`). When `STAGE_COMPLETED` was accepted (RUNNING or QUEUED) this overwrites its `"completed"` and the index has advanced; in any other state, PAUSING included, the event is rejected: the index stays and `"skipped"` lands on the still-current stage. `resume_paused` re-dispatches that stage with the verdict still set (`:2118`), so while it re-runs its row renders `complete` over a running cold state (§7.1 step 1). All three are journaled as `"skipped"` (`stage_skipped`; M1 1c). |
 | `"failed"` | `transition(STAGE_FAILED)` (`state_machine.py:462–466`) | yes | Worker failed. The detail is in `stage_errors[stage]` (`:466`), cleared with the map and exposed by `to_dict()` (`:536`). |
 | `"failed: <detail>"` | pre-M1 daemons only: `_on_build_transition` overwrote `"failed"` with the error text until M1 Task 1 (`61dfbf66`) | — | **No longer written**: the value stays `"failed"` and the detail lives in `stage_errors`. An older daemon may still send the prefix; the UI reads it as `failed` (`normalizeVerdict`, `packages/ui/src/components/trace/stageResolver.ts:75`), as does harness I16 (`tools/phase145_uat/invariants.py:602`). |
-| `"user_stopped"` | `_on_build_transition` (`orchestrator.py:3410`) | **no** | Worker ended with a user-stop marker while the machine was not PAUSING/PAUSED/QUEUED. On a user cancel the machine is CANCELLING at the write; `STAGE_STOPPED` → CANCELLED follows in the same `_cancel_group` call (`:3594`, `:3600`, `:3604`). `_advance_pipeline`'s stuck-slot reset also cancels a slot (`:3214`), which writes it while RUNNING until the retried stage's verdict replaces it (a pre-existing defect, ROADMAP §9). Not a pause. Journaled as `"user_stopped"` since M1 1b (`stage_stopped`, called at `:3450`). |
+| `"user_stopped"` | `_on_build_transition` (`orchestrator.py:3410`) | **no** | Worker ended with a user-stop marker while the machine was not PAUSING/PAUSED/QUEUED. On a user cancel the machine is CANCELLING at the write; `STAGE_STOPPED` → CANCELLED follows in the same `_cancel_group` call (`:3594`, `:3600`, `:3604`). `_advance_pipeline`'s stuck-slot reset also cancels a slot (`:3214`), which writes it while RUNNING until the retried stage's verdict replaces it; meanwhile the retried stage's row renders `idle` (§7.1 step 1). The write is a pre-existing defect (ROADMAP §9). Not a pause. Journaled as `"user_stopped"` since M1 1b (`stage_stopped`, called at `:3450`). |
 | `"restored_from_backup"` | backup restore during recovery (`recovery.py:859`) | **no** | Stage output restored from a snapshot instead of re-running; index + 1 (`:860`). |
 | *absent* | — | — | Stage not reached in this run. |
 
@@ -208,7 +207,7 @@ The pause marker is written before any worker interaction (Phase 118 U23); the j
 | Group state | Event | UI |
 |---|---|---|
 | QUEUED | `CANCEL` → CANCELLED | leaves queue |
-| RUNNING / PAUSING | `CANCEL` → CANCELLING, then `STAGE_STOPPED` → CANCELLED in the same call | Cancelled; the interrupted stage's entry becomes `user_stopped` when the worker reports |
+| RUNNING / PAUSING | `CANCEL` → CANCELLING, then `STAGE_STOPPED` → CANCELLED in the same call | Cancelled; the interrupted stage's entry becomes `user_stopped` inside the same call, while CANCELLING (§1.1) |
 | PAUSED | `CANCEL` → CANCELLED | Cancelled |
 | Terminal | rejected | no-op |
 
@@ -262,15 +261,15 @@ Persists `priority_level`; the scheduler reads it on the next allocation. No S1 
 
 ### 6.2 Worker fails
 
-Cites in this section are `orchestrator.py` at `7a8f6157`.
+Bare line cites in this section are `orchestrator.py`.
 
 | State | Result |
 |---|---|
 | PAUSING / PAUSED / QUEUED | ignored as a pause/swap artifact; scheduler slot released (`:3376–3386`) |
-| RUNNING / CANCELLING, error text contains a user-stop marker | `stage_results[stage] = "user_stopped"`, no event (`:3402–3410`); journaled `"user_stopped"` (`:3450`); slot released, heartbeat timer stopped. On a user cancel the machine is CANCELLING; `STAGE_STOPPED` → CANCELLED and the journal's `run_cancelled` follow in the same `_cancel_group` call. `_advance_pipeline`'s stuck-slot reset (`:3214`) also lands here, with the run still RUNNING and no cancel to follow (pre-existing, ROADMAP §9) |
+| RUNNING / CANCELLING, error text contains a user-stop marker | `stage_results[stage] = "user_stopped"`, no event (`:3402–3410`); journaled `"user_stopped"` (`:3450`); slot released, heartbeat timer stopped. On a user cancel the machine is CANCELLING; `STAGE_STOPPED` → CANCELLED and the journal's `run_cancelled` follow in the same `_cancel_group` call. `_advance_pipeline`'s stuck-slot reset (`:3214`) also lands here, with the run still RUNNING and no cancel to follow, so the retried stage's row renders `idle` while it runs (§7.1 step 1; pre-existing, ROADMAP §9) |
 | RUNNING, real error | `STAGE_FAILED` → FAILED (`:3412`); `stage_results[stage] = "failed"` with the error text in `stage_errors[stage]` (M1 Task 1); journaled `"failed"` with the error (`:3452`); slot released. **The reset barrier is not cleared** (Thread B / rebuild-safety A1, M3). |
 
-Five call sites fire `STAGE_FAILED` with different cleanup: force-reset of a stale run (`:2169`), write-guard block (`:3348`), worker error (`:3412`), post-structural sanity (`:3517`), advance exception (`:3552`). The write-guard site fires after `STAGE_COMPLETED` (`:3269`) has advanced the index, so S1's `"failed"` and `stage_errors` land on the next stage (on none when the guarded stage was the last), while the journal marks the guarded stage failed (`:3356`) — pre-existing, ROADMAP §9. A `HoldPausedError` that escapes a worker reaches this row as a real error (E12; target M3: convert at the build boundary).
+Five call sites fire `STAGE_FAILED` with different cleanup: force-reset of a stale run (`:2169`), write-guard block (`:3348`), worker error (`:3412`), post-structural sanity (`:3517`), advance exception (`:3552`). The write-guard site fires after `STAGE_COMPLETED` (`:3269`) has advanced the index, so S1's `"failed"` and `stage_errors` land on the next stage (on none when the guarded stage was the last), while the journal marks the guarded stage failed (`:3356`) — pre-existing, ROADMAP §9. The post-structural sanity site (`:3517`) also fires after `STAGE_COMPLETED`, so `"failed"` and the 0-nodes detail land on `inferred_edges` while structural keeps `"completed"`. It writes nothing to the journal, so S10 keeps the run `running`, its journal heartbeat thread still beating, until the next daemon start marks it `crashed` — pre-existing, ROADMAP §9. A `HoldPausedError` that escapes a worker reaches this row as a real error (E12; target M3: convert at the build boundary).
 
 ### 6.3 Freshness or config skip
 
@@ -304,9 +303,9 @@ The watcher calls `trigger_build` → `run_fast_sync`. Since three-gates v2 the 
 2. **A group with an in-memory run gets none** (`:750`); its live S1 run is served instead.
 3. **Latest row only, and only if it finished** (A12, `:752–754`): the group's newest journal row, served when its status is completed, failed or cancelled. A newer paused, crashed or running row, or a resolved crash, hides older finished ones.
 4. **Group wipe stamp** (`:756`): null when the row finished at or before its group's `rebuild_wiped_at.json` stamp (§4). `_wipe_rebuild_caches` stamps only `finalize`, on forced Fast and Deep rebuilds (`orchestrator.py:103`, `:3934`). The stamp is written before the wipe, so a tie counts as before it.
-5. **Per-stage wipe stamp** (`:673–687`): a verdict that finished at or before its `finalize.<stage>` stamp, written when a forced solo Regenerate wipes that stage's files (`orchestrator.py:3020–3021`), is dropped; an entry the drop leaves empty is null (`:767`).
+5. **Per-stage wipe stamp** (`:673–687`): a verdict that finished at or before its `finalize.<stage>` stamp, written when a forced solo Regenerate wipes that stage's files (`orchestrator.py:3020–3021`), is dropped.
 6. **Legacy cancels** (A2, `:683–686`): in a row whose status is `cancelled`, `"failed"` is served as `"user_stopped"` (FAILED + CANCEL has no transition, so it can only be the stop).
-7. **Finalize: newest finished run per stage** (M1 review fix U1, `:759–766`): each finalize stage's own latest journal row (a solo Regenerate, journaled under the stage id) replaces that stage's verdict when it finished after the finalize row, under rules 3, 5 and 6 applied to its own row. With no finalize entry, solo rows alone are not served.
+7. **Finalize: newest finished run per stage** (M1 review fix U1, `:759–766`): each finalize stage's own latest journal row (a solo Regenerate, journaled under the stage id) replaces that stage's verdict when it finished after the finalize row, under rules 3, 5 and 6 applied to its own row. With no finalize entry, solo rows alone are not served. An entry whose row had verdicts but that rules 5–7 leave with none is null (`:767`).
 8. **Reset barrier** (A9, `:769–774`): only `"failed"` verdicts are kept, so a stuck barrier still shows the failure that explains it; an entry with none left is null.
 
 `status`, `error` and `finished_at` describe the group's journal row as recorded and may refer to a verdict rules 5, 7 or 8 dropped or replaced, so UI code reads only `stage_results` (`PipelineLastRun`, `packages/ui/src/types.ts`).
@@ -322,8 +321,6 @@ The live side applies rule 7 too. Once a solo Regenerate and the finalize group 
 ## 7. UI rendering contract
 
 ### 7.1 Resolution order (M1 — `resolveStageState` in `packages/ui/src/components/trace/stageResolver.ts`)
-
-Cites in §7 are at `7a8f6157`.
 
 **How the dashboard gets S1 and S10 (M1 Task 5).** `useEnrichment` dispatches the three raw S1 group runs (`PIPELINE_GROUPS`) from the hydrate, the poll and every SSE event, and `last_runs` with `zero_output_stages` (`PIPELINE_DURABLE`) from the hydrate and the poll only, since SSE carries neither (`src/prep/dashboard/src/hooks/useEnrichment.ts:132–133`, `:313–314`, `:700`). The reducer holds them as `pipelineGroups`, `pipelineLastRuns` and `zeroOutputStages` (`state/enrichmentReducer.ts:80–82`). `App.tsx` and `useDashboardPanels.tsx` pass the three to `GraphEnrichmentPipeline` (`useDashboardPanels.tsx:1145–1147`).
 
@@ -369,7 +366,7 @@ finally: if rebuilding and result ∈ {running, queued} → 'rebuilding'
 | `stale` | cold-state partial data |
 | `error` | verdict failed (live S1 or journal) |
 | `not_built` | downstream of the current stage in a live run, or cold state finds no data |
-| `disabled` / `waiting` / `idle` | cold-state upstream-not-ready; `idle` also marks a stage interrupted by cancel |
+| `disabled` / `waiting` / `idle` | cold-state upstream-not-ready; `idle` also marks a stage interrupted by cancel, and a stage retried after `_advance_pipeline`'s stuck-slot reset while it runs (§1.1; pre-existing write, ROADMAP §9) |
 
 StageRow renders `data-stage-state="paused"` on the paused stage's row only (attribute `GraphEnrichmentPipeline.tsx:839`; `isStagePaused` per group, e.g. `:2143`); the group's other rows keep their resolved state.
 
