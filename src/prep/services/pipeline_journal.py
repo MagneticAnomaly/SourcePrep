@@ -292,6 +292,32 @@ class PipelineJournal:
                 conn.commit()
         logger.debug("Journal: stage completed %s/%s", run_id, stage)
 
+    def stage_skipped(self, run_id: str, stage: str) -> None:
+        """Record that a stage was skipped (freshness, disabled, or the
+        worker reported nothing to do).
+
+        Phase 145 M1 (A3): live S1 records ``"skipped"`` for every skip; the
+        journal must agree. The run is still going, so status is unchanged.
+        """
+        conn = self._require_conn()
+        now = time.time()
+        with self._lock:
+            row = conn.execute(
+                "SELECT stage_results FROM pipeline_runs WHERE run_id = ?",
+                (run_id,),
+            ).fetchone()
+            if row:
+                results = json.loads(row["stage_results"] or "{}")
+                results[stage] = "skipped"
+                conn.execute(
+                    """UPDATE pipeline_runs
+                       SET stage_results = ?, last_heartbeat = ?
+                       WHERE run_id = ?""",
+                    (json.dumps(results), now, run_id),
+                )
+                conn.commit()
+        logger.debug("Journal: stage skipped %s/%s", run_id, stage)
+
     def stage_failed(self, run_id: str, stage: str, error: str) -> None:
         """Record that a stage failed."""
         conn = self._require_conn()

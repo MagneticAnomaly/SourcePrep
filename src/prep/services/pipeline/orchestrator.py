@@ -3150,6 +3150,16 @@ class PipelineOrchestrator:
                 # Fetch build slot for file logger + manifest writer
                 slot = self._orchestrator.status(project_id, build_type)
 
+                # Phase 145 M1 (A3): a worker with nothing to do (no LLM, no
+                # concepts, atlas already current) returns {"skipped": True}.
+                # That is a skip, not a completion: S1, the journal and run
+                # metadata say "skipped", as they already do for freshness
+                # and config-disabled skips. The run advances as before.
+                worker_skip_reason: str | None = None
+                if isinstance(slot.result, dict) and slot.result.get("skipped") is True:
+                    worker_skip_reason = str(slot.result.get("reason") or "skipped by worker")
+                    matching_run.stage_results[stage.value] = "skipped"
+
                 pfl = self._get_file_logger(project_id)
                 if pfl:
                     pfl.stage_end(stage.value, "completed", data={
@@ -3159,11 +3169,20 @@ class PipelineOrchestrator:
                     pfl.transition(build_type.value, old_phase.value, new_phase.value,
                                    f"Stage {stage.value} completed")
                 # Phase 25: journal
-                self._journal_stage_completed(matching_run, stage)
+                if worker_skip_reason is not None:
+                    self._journal_stage_skipped(matching_run, stage)
+                else:
+                    self._journal_stage_completed(matching_run, stage)
                 # Phase 49: write stage manifest + update run metadata
                 self._write_stage_manifest_and_update_run(
                     matching_run, stage, slot,
                 )
+                # After the manifest writer, whose run-metadata update marks
+                # the stage "completed".
+                if worker_skip_reason is not None:
+                    self._update_run_metadata_for_skip(
+                        matching_run, stage, worker_skip_reason,
+                    )
                 # Phase 72 Stage 4: Update stage snapshot on completion
                 self._update_stage_snapshot_from_slot(matching_run, stage, slot)
                 # Phase 50: Atlas/rules generation
@@ -4330,6 +4349,15 @@ class PipelineOrchestrator:
         except Exception:
             logger.debug("Journal stage_completed write failed", exc_info=True)
 
+    def _journal_stage_skipped(self, run: PipelineGroupStateMachine, stage: StageId) -> None:
+        if not run.journal_run_id:
+            return
+        try:
+            from prep.services.pipeline_journal import journal
+            journal.stage_skipped(run.journal_run_id, stage.value)
+        except Exception:
+            logger.debug("Journal stage_skipped write failed", exc_info=True)
+
     def _journal_stage_failed(self, run: PipelineGroupStateMachine, stage: StageId, error: str) -> None:
         if not run.journal_run_id:
             return
@@ -4575,6 +4603,8 @@ class PipelineOrchestrator:
         if pfl:
             pfl.log(stage.value, f"SKIPPED (disabled by config): {reason}")
         run.stage_results[stage.value] = "skipped"
+        # Phase 145 M1 (A3): the journal mirrors S1 for every skip.
+        self._journal_stage_skipped(run, stage)
 
         try:
             from datetime import datetime
@@ -4635,6 +4665,8 @@ class PipelineOrchestrator:
             if pfl:
                 pfl.log(stage.value, f"SKIPPED (freshness): {reason}")
             run.stage_results[stage.value] = "skipped"
+            # Phase 145 M1 (A3): the journal mirrors S1 for every skip.
+            self._journal_stage_skipped(run, stage)
 
             # Persist the skip to pipeline_run_metadata.json so the dashboard
             # can distinguish "skipped because already current" from "still

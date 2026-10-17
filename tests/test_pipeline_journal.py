@@ -75,6 +75,17 @@ class TestPipelineJournal:
         assert entry.error == "OOM killed"
         assert entry.stage_results["enrichment"] == "failed"
 
+    def test_stage_skipped_keeps_run_running(self):
+        """Phase 145 M1 (A3): a skip is journaled "skipped", matching live
+        S1; the run itself carries on."""
+        run_id = self.journal.start_run("proj-1", "finalize", ["atlas", "rules"])
+        self.journal.stage_skipped(run_id, "atlas")
+
+        entry = self.journal.get_run(run_id)
+        assert entry.stage_results == {"atlas": "skipped"}
+        assert entry.status == "running"
+        assert entry.finished_at is None
+
     def test_stage_stopped_then_run_cancelled(self):
         """Phase 145 M1 (A2): a user stop mid-stage is journaled as
         "user_stopped", matching live S1, not "failed"."""

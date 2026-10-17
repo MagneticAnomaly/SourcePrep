@@ -665,7 +665,11 @@ def _check_disk_consistency(
             continue
         results = gslot.get("stage_results") or {}
         for stage_id, state in results.items():
-            if state != "completed":
+            # Phase 145 M1 (A3): a skipped stage finished too. Worker-reported
+            # skips were "completed" before A3 and every skip path leaves a
+            # manifest (freshness requires one; the disabled-by-config and
+            # worker-reported skips write one), so the check still holds.
+            if state not in ("completed", "skipped"):
                 continue
             manifest = STAGE_MANIFEST.get(stage_id)
             if not manifest:

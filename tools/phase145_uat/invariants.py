@@ -452,7 +452,10 @@ def I14_no_not_run_text_against_completed_stage(
     Stateless predicate over (row text, stage_results map). Fires on any
     row where both conditions hold; quiet on rows where:
       - the API has no stage_results entry (stage never ran)
-      - the API status is anything other than "completed"
+      - the API status is anything other than "completed". "skipped" is
+        excluded on purpose (Phase 145 M1, A3): a config-disabled or
+        no-LLM skip can leave a stage with no output, where "Not run" is
+        an honest render, not a stale one
       - the row's text doesn't contain the "Not run" marker
 
     If stage_results is empty (e.g. group never reached completion), the
