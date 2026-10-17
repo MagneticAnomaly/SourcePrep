@@ -259,3 +259,46 @@ def test_forced_fast_over_a_paused_fast_sync_is_409_paused(
     assert resp.json()["error"]["code"] == "PIPELINE_PAUSED"
     assert barrier_calls == []
     assert po._runs.get((fake_project, "finalize")) is fin
+
+
+# ── Rebuild all follows the same rule (2026-10-17) ───────────────────────
+#
+# /pipeline/rebuild wrote its barrier before asking whether anything was
+# live, and start_pipeline refused a paused downstream run that the
+# rebuild redoes (F-87b drops those on the Fast Sync and Deep paths).
+
+
+def test_rebuild_all_over_a_running_group_is_409_and_leaves_it_alone(
+    client, fake_project, live_finalize, barrier_calls,
+):
+    po, fin = live_finalize
+
+    resp = client.post(f"/projects/{fake_project}/pipeline/rebuild")
+
+    assert resp.status_code == 409, resp.text[:300]
+    error = resp.json()["error"]
+    assert error["code"] == "PIPELINE_ALREADY_RUNNING"
+    assert "Finalize" in error["message"]
+    assert barrier_calls == []
+    assert po._runs.get((fake_project, "finalize")) is fin
+    assert fin.state.value == "running"
+
+
+def test_rebuild_all_drops_a_paused_downstream_run_instead_of_refusing(
+    client, fake_project, live_finalize, barrier_calls, monkeypatch,
+):
+    from prep.services.pipeline.state_machine import PipelineState
+
+    po, fin = live_finalize
+    fin.state = PipelineState.PAUSED
+    started: list[tuple[str, bool]] = []
+    monkeypatch.setattr(
+        po, "run_fast_sync",
+        lambda pid, force_from_start=False: started.append((pid, force_from_start)) or True,
+    )
+
+    resp = client.post(f"/projects/{fake_project}/pipeline/rebuild")
+
+    assert resp.status_code == 200, resp.text[:300]
+    assert started == [(fake_project, True)]
+    assert barrier_calls == [("write", fake_project, "all")]

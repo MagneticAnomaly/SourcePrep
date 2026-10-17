@@ -73,7 +73,8 @@ def test_locality_refusal_is_403(client: TestClient) -> None:
 def test_rebuild_uses_the_same_labels(client: TestClient) -> None:
     with patch.object(pipeline_orchestrator, "start_pipeline",
                       return_value=PipelineStart("paused", "fast_sync")) as sp, \
-         patch("prep.services.pipeline.recovery.write_reset_barrier"):
+         patch("prep.services.pipeline.recovery.write_reset_barrier"), \
+         patch("prep.services.pipeline.recovery.clear_reset_barrier"):
         res = client.post("/projects/p/pipeline/rebuild")
     sp.assert_called_once_with("p", force_from_start=True)
     assert res.status_code == 409

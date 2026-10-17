@@ -1675,7 +1675,13 @@ class PipelineOrchestrator:
         self._gate_refusals.pop(project_id, None)
         last_group: str | None = None
         for group in groups:
-            blocker = self._start_blocker(project_id)
+            # A forced rebuild redoes a paused run's stages, so it drops that
+            # run (F-87b) and refuses only a live one; a normal start waits
+            # for Resume as well.
+            blocker = (
+                self.rebuild_blocker(project_id, group) if force_from_start
+                else self._start_blocker(project_id)
+            )
             if blocker is not None:
                 logger.info(
                     "[%s] Pipeline stops before %s: %s %s (reason=%s)",

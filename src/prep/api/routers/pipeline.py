@@ -604,6 +604,10 @@ def pipeline_rebuild(project_id: str) -> dict[str, Any]:
     from prep.services.project_helpers import require_project_writable
     require_project_writable(project_id)
 
+    # Before the barrier, as on the forced Fast Sync and Deep routes: a
+    # refused rebuild must not overwrite the barrier a live run owns.
+    _raise_if_rebuild_blocked(project_id, "fast_sync")
+
     # Reset barrier: block selfheal and backup restore for the duration of
     # the rebuild. force_from_start already bypasses most selfheal paths,
     # but the barrier is defense-in-depth and covers any stage that slips
@@ -617,6 +621,14 @@ def pipeline_rebuild(project_id: str) -> dict[str, Any]:
     from prep.services.pipeline_orchestrator import pipeline_orchestrator
     result = pipeline_orchestrator.start_pipeline(project_id, force_from_start=True)
     if not result.started:
+        # A run that started since the check above owns the barrier now;
+        # report it and leave the barrier be. Otherwise the barrier is ours.
+        _raise_if_rebuild_blocked(project_id, "fast_sync")
+        try:
+            from prep.services.pipeline.recovery import clear_reset_barrier
+            clear_reset_barrier(project_id)
+        except Exception:
+            logger.debug("Failed to clear refused rebuild barrier", exc_info=True)
         _raise_for_unstarted(result)
 
     return ok({"started": True, "group": "all", "mode": "rebuild"})

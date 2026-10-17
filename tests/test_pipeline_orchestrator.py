@@ -629,6 +629,22 @@ class TestPipelineContinuation:
         assert (result.outcome, result.group) == ("running", "finalize")
         assert not fast.called
 
+    def test_forced_start_drops_a_paused_downstream_run_instead_of_refusing(self, pipeline):
+        """Rebuild all redoes a paused deep/finalize run (F-87b drops it), so
+        a forced start passes it; a normal Run still waits for Resume."""
+        self._add_run(pipeline, "p", "deep_enrichment", PipelineState.PAUSED)
+        with patch.object(pipeline, "run_fast_sync", return_value=True) as fast:
+            result = pipeline.start_pipeline("p", force_from_start=True)
+        assert (result.outcome, result.group) == ("started", "fast_sync")
+        fast.assert_called_once_with("p", force_from_start=True)
+
+    def test_forced_start_still_refuses_over_a_running_group(self, pipeline):
+        self._add_run(pipeline, "p", "finalize", PipelineState.RUNNING)
+        with patch.object(pipeline, "run_fast_sync") as fast:
+            result = pipeline.start_pipeline("p", force_from_start=True)
+        assert (result.outcome, result.group) == ("running", "finalize")
+        assert not fast.called
+
     def test_locality_refusal_stops_the_continuation(self, pipeline):
         def refuse_deep(project_id, force_from_start=False):
             pipeline._gate_refusals[project_id] = "Refusing deep_enrichment: not local"
