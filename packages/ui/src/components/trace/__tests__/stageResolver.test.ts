@@ -87,7 +87,7 @@ describe('step 1 — terminal verdicts win', () => {
     expect(r('not_built', 'rules', live('failed', undefined, { rules: 'failed: boom' }))).toBe('error');
   });
 
-  it('completed renders complete even when cold state says not_built (§2n, §9.3 #30)', () => {
+  it('completed renders complete over a lagging cold state (not_built, disabled, error) (§2n, §9.3 #30)', () => {
     // Upstream stage finished this run but its cold derivation lags (positional rules alone would keep not_built).
     expect(r('not_built', 'atlas', live('running', 'concepts', { atlas: 'completed' }))).toBe('complete');
     expect(r('disabled', 'clustering', live('completed', undefined, { clustering: 'completed' }))).toBe('complete');

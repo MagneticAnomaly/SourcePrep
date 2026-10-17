@@ -1163,7 +1163,9 @@ export type PipelineGroupRuns = Pick<PipelineStatus, 'fast_sync' | 'deep_enrichm
  * rebuild wipe is null, and a verdict older than its stage's solo-Regenerate wipe
  * is dropped (rebuild_wiped_at.json). Under a reset barrier stage_results keeps
  * only "failed" verdicts (A9). In a legacy cancelled run a "failed" verdict is
- * served as "user_stopped" (A2).
+ * served as "user_stopped" (A2). status and error describe the journal row as
+ * recorded and may refer to a verdict the wipe or barrier filter dropped, so UI
+ * code reads only stage_results.
  */
 export interface PipelineLastRun {
   source: 'journal';

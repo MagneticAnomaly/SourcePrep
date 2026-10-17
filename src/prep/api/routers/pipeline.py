@@ -689,6 +689,10 @@ def _journal_last_runs(
     cancel was journaled as ``failed``. FAILED + CANCEL has no state-machine
     transition, so a ``failed`` verdict in a ``cancelled`` run can only be
     the stop.
+
+    ``status`` and ``error`` describe the journal row as recorded and may
+    refer to a verdict the wipe or barrier filter dropped, so UI code reads
+    only ``stage_results``.
     """
     out: dict[str, Any] = dict.fromkeys(_LAST_RUN_GROUPS)
     if pipeline_state.get("any_running"):

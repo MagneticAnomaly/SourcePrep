@@ -114,7 +114,7 @@ def read_rebuild_wiped_at(idx_dir: Path) -> dict[str, float]:
     if not isinstance(raw, dict):
         return {}
     return {
-        str(group): float(ts) for group, ts in raw.items()
+        str(key): float(ts) for key, ts in raw.items()
         if isinstance(ts, (int, float)) and not isinstance(ts, bool)
     }
 

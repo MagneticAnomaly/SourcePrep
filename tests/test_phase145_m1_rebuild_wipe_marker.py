@@ -218,6 +218,13 @@ def test_successful_forced_solo_regenerate_keeps_an_unrelated_failed_verdict(pro
     with _instant_workers():
         assert pipeline.run_single_stage(pid, StageId.ATLAS, force=True) is True
         _settle(pipeline, pid)
+    # The Regenerate itself succeeded (journaled under its stage id, R8),
+    # and stamped only its own stage.
+    solo = j.get_latest_run(pid, "atlas")
+    assert solo is not None
+    assert solo.status == "completed"
+    assert solo.stage_results == {"atlas": "completed"}
+    assert set(read_rebuild_wiped_at(idx_dir)) == {"finalize.atlas"}
     state = pipeline.status(pid)
     assert state["finalize"] is None
     last = _journal_last_runs(pid, state, barrier_active=False, idx_dir=idx_dir)

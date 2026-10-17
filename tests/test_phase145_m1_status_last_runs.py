@@ -272,6 +272,27 @@ def test_stage_wipe_stamp_never_hides_an_entry_that_had_no_verdicts(client):
     assert last["finalize"]["stage_results"] == {}
 
 
+# Only a run (or verdict) that finished strictly before its stamp is
+# dropped; a tie keeps it.
+
+def test_group_wipe_stamp_equal_to_finished_at_keeps_the_run(client):
+    _, j, root = client
+    run_id = _finish(j, "p1", "finalize", FIN, FIN)
+    _write_wiped_at(root, {"finalize": j.get_run(run_id).finished_at})
+    last = _journal_last_runs("p1", {}, barrier_active=False, idx_dir=root)
+    assert last["finalize"] is not None
+    assert last["finalize"]["run_id"] == run_id
+
+
+def test_stage_wipe_stamp_equal_to_finished_at_keeps_the_verdict(client):
+    _, j, root = client
+    run_id = _finish(j, "p1", "finalize", FIN, FIN)
+    _write_wiped_at(root, {"finalize.atlas": j.get_run(run_id).finished_at})
+    last = _journal_last_runs("p1", {}, barrier_active=False, idx_dir=root)
+    assert last["finalize"] is not None
+    assert last["finalize"]["stage_results"] == dict.fromkeys(FIN, "completed")
+
+
 @pytest.mark.parametrize("payload", ["{not json", '["finalize"]', {"finalize": "soon"}])
 def test_garbled_wipe_marker_counts_as_no_marker(client, payload):
     _, j, root = client
