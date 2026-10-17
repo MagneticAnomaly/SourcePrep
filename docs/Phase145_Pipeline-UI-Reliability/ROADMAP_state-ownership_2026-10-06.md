@@ -8,11 +8,11 @@
 
 ## 0. In one paragraph
 
-The pipeline's UI drift comes from one cause: the per-group state machine (store S1) was meant to be the single source of truth, but eleven stores now answer pipeline questions and the dashboard reads almost all of them except S1. The target is a short hierarchy: **S0** (Phase 148, target) owns *system mode*; **S1** owns *each group's run and how each stage ended*, mirrored durably by the **journal (S10)**; every other store is an internal detail or an explicitly subordinate mirror, listed as such in REFERENCE §4. The work splits into seven milestones. **M0 is done** (corpus re-verified, contract refreshed, plan written). **M1** — the dashboard resolves every row from S1/S10 first — is specified to executable granularity and needs one independent scrutiny pass. **M1.5** is a small, independent Run-button fix. M2–M6 follow.
+The pipeline's UI drift comes from one cause: the per-group state machine (store S1) was meant to be the single source of truth, but eleven stores now answer pipeline questions and the dashboard reads almost all of them except S1. The target is a short hierarchy: **S0** (Phase 148, target) owns *system mode*; **S1** owns *each group's run and how each stage ended*, mirrored durably by the **journal (S10)**; every other store is an internal detail or an explicitly subordinate mirror, listed as such in REFERENCE §4. The work splits into seven milestones. **M0 is done** (corpus re-verified, contract refreshed, plan written). **M1** — the dashboard resolves every row from S1/S10 first — is implemented on branch `phase145-m1` (2026-10-17), pending live verification and merge. **M1.5**, a small independent Run-button fix, shipped 2026-10-16. M2–M6 follow.
 
 ---
 
-## 1. Where things stand (2026-10-06)
+## 1. Where things stand (2026-10-06; updated 2026-10-17)
 
 | Workstream | State | Evidence |
 |---|---|---|
@@ -28,7 +28,7 @@ The pipeline's UI drift comes from one cause: the per-group state machine (store
 | vitest + RTL in `packages/ui` | **Shipped** (PR-H/1) | — |
 | Dashboard `tsc` / `npm run build` | **Fixed** `014bd021` (2026-10-09), ahead of M1: six TS2322 `current_stage` errors, broken since `4ac5bc2f` (2026-06-22, the June I3 fix). v2 Task 5 Step 5b is now a skip | `014bd021`; dry-run record in the v2 plan |
 | Corpus truth (this pass) | **Done** today | §4 M0 |
-| S1 re-centering of the dashboard | **Planned** — v2, executable, awaiting scrutiny | `PROPOSAL_state-machine-re-centering-v2.md` |
+| S1 re-centering of the dashboard (M1) | **Implemented on branch `phase145-m1`** (2026-10-17), pending live verification (v2 Task 10) and merge. Scope: S1 keeps `"failed"` canonical, detail in `stage_errors`; the journal records user stops and every skip; `/pipeline/status` serves journal `last_runs` and same-snapshot `zero_output_stages`; one resolver (`stageResolver.ts`) for every row, fed by the dashboard reducer; behavioral tests; harness I16; ownership docstring | `PROPOSAL_state-machine-re-centering-v2.md` (scrutinized, amendments A1–A13); REFERENCE §6.6, §7.1 |
 | Thread A (concurrency, §2k) | Draft v1, needs diagnostics | `PROPOSAL_thread-A-v1-…` |
 | Threads B/C (barrier, resume detector) | Draft v2, never scrutinized | `PROPOSAL_threads-B-and-C-v2-…` |
 | Rebuild pre-registration hang (§2v) | Draft v1, awaiting sign-off | `PROPOSAL_rebuild-pre-registration-hang-…` |
@@ -88,11 +88,11 @@ The harness/re-centering "T1" collision is why the June work looked shipped in `
 - Wrote [`PROPOSAL_state-machine-re-centering-v2.md`](PROPOSAL_state-machine-re-centering-v2.md); marked v1 superseded.
 - Fixed the README ledger (§2q shipped; new docs indexed) and added cross-phase pointers in Phase 148, Phase 150 and `MASTER_TODO.md`.
 
-### M1 — Dashboard rows resolve from S1/S10 first · **planned, executable**
+### M1 — Dashboard rows resolve from S1/S10 first · **implemented on branch `phase145-m1`, pending live verification and merge**
 
 - **Plan:** [`PROPOSAL_state-machine-re-centering-v2.md`](PROPOSAL_state-machine-re-centering-v2.md), Tasks 1–10.
-- **Entry gate:** one independent scrutiny pass on v2 (corpus rule; the June self-scrutiny flagged its own author bias as R14). Six prompts are listed at the end of the plan.
-- **Contents:** S1 keeps `"failed"` canonical (`stage_errors`); `/pipeline/status` adds journal `last_runs` and same-snapshot `zero_output_stages`; one pure resolver replaces `i3SafeStageState(promoteForRebuild(…))` at 30 sites; five-file dashboard data path; behavioral tests; harness invariant I16; ownership docstring.
+- **Entry gate:** one independent scrutiny pass on v2 (corpus rule; the June self-scrutiny flagged its own author bias as R14). **Done** 2026-10-17: [`SCRUTINY_v2_state-machine-re-centering.md`](SCRUTINY_v2_state-machine-re-centering.md), READY WITH EDITS; the plan's amendments A1–A13 apply it.
+- **Contents:** S1 keeps `"failed"` canonical (`stage_errors`); the journal records user stops and every skip (A2, A3); `/pipeline/status` adds journal `last_runs` and same-snapshot `zero_output_stages`; one pure resolver replaces `i3SafeStageState(promoteForRebuild(…))` at 30 sites; five-file dashboard data path; behavioral tests; harness invariant I16; ownership docstring.
 - **Closes / narrows:** §2a, §2n, §2l Thread A, §2r, the §9.3 #30 class, and the "same stage, different answer after restart" defect D13.
 - **Exit:** v2 Task 10 — full suites green; payload smoke; UAT SCORECARD on PowerMateReborn with **I16 = 0** and I1/I3 no worse than `SCORECARD_uat_revalidation_2026-07-22.md`; restart check passes.
 - **Size:** 4 PRs. Backend small (two files). UI medium (one new module, one mechanical codemod, five plumbing files).
@@ -314,6 +314,17 @@ M6 ── continuous; DEC-4 can land today
 | §2u SSE burst back-pressure on Update | README §2u; revisit after M1 (fewer contradictory renders) and M1.5 |
 | Four `tests/test_pipeline_journal.py` tests fail on `main` (`test_no_checkpoint_for_safe_stage`, `test_start_group_writes_journal`, `test_cancel_writes_journal`, `test_resume_crashed_run`) | Found during the M1 dry-run; unrelated to M1. Needs its own triage |
 | A solo Regenerate's verdict is served only over a finalize run that is served (in memory, or finalize's latest journal row, finished and newer than its group wipe stamp): with none, a failed forced Regenerate's row falls back to cold state ("Not run" over the files U15 deleted) instead of `error`. The rest of this gap closed with the M1 review fix U1 (newest finished run per stage) | PROPOSAL v2 R8; found in the M1 Task 2 hardening review |
+
+Pre-existing defects found during M1 (2026-10-17), recorded here and **not fixed** on `phase145-m1`. Cites are at `7a8f6157`; `orchestrator.py` is `src/prep/services/pipeline/orchestrator.py`.
+
+| Item | Pointer |
+|---|---|
+| **Drain-timeout cancels never happen.** The drain-timeout watchdog (`_start_drain_timer`) calls `strong_self.cancel(pid)` for each timed-out project (`orchestrator.py:400`), but `PipelineOrchestrator` has no `cancel` method, so each call raises `AttributeError`, which the surrounding `except` logs as "Failed to cancel drained project" (`:401–405`) | Phase 91 swarm drain; timer started from `_advance_pipeline` when a swarm window opens (`:3069–3074`) |
+| **The stuck-slot force reset is classified as a user stop.** When `_advance_pipeline` cannot start a stage's build slot it cancels the slot (`:3207–3214`), which `BuildOrchestrator.cancel` marks "Cancelled by user", and retries (`:3216`) while the run continues. `_on_build_transition`'s failure branch treats the marker as a user stop: S1 `user_stopped` (`:3410`) until the retried stage's verdict replaces it, journal `stage_stopped` (`:3450`), scheduler slot released (`:3419–3420`), heartbeat timer stopped (`:3453`). No `run_cancelled` or `run_paused` follows, so the retried stage runs without its scheduler slot or heartbeat timer | REFERENCE §1.1, §6.2 |
+| **A write-guard failure marks the next stage failed.** `STAGE_COMPLETED` (`:3269`) advances `current_stage_index` before `_write_guard_check` (`:3336`) raises, so the `STAGE_FAILED` fired at `:3347–3348` writes `"failed"` and `stage_errors` on the next stage (on none after the group's last stage), and the guarded stage keeps `"completed"` in S1. The journal marks the guarded stage failed (`_journal_run_failed`, `:3356`), so S1 and S10 disagree | REFERENCE §6.2 |
+| **Resumed-stage marks are lost with the journal.** On a resumed start, `_start_group` writes the S1 `"completed"` marks for the stages before `resume_from` inside the journal `try` (`:2589–2605`, the write at `:2601`), so a journal failure (`start_run` or a `stage_completed` raising) drops them | EVIDENCE §2; M2 item 2 moves the write out |
+| **`tests/test_pipeline_stage_endpoint.py::test_cancel_unknown_group_returns_400` fails on `main` (`4505e0b6`).** It expects 400 `INVALID_GROUP`, but `pipeline_cancel` treats any group outside the orchestrator set as a ProgressManager task type and answers 409 `NOT_RUNNING` when nothing was cancelled (`src/prep/api/routers/pipeline.py:1554–1566`). The test or the route's validation is stale | v2 Task 10 Step 1 baseline |
+| **`run_single_stage` does not refuse while finalize is PAUSED (or active).** Its own guard checks only fast_sync and deep_enrichment (`orchestrator.py:1511–1520`), so it still runs the selfheal pre-flight or, with `force` (the Regenerate route's default, `pipeline.py:519`), adds the project to `_force_from_start_runs` (`:1532`) before `_start_group`'s cross-group guard (`:2534–2540`) refuses the start (409 `PIPELINE_GROUP_ACTIVE`). The refused forced call leaves the rebuild flag set; `_drop_leftover_rebuild_flag` keeps it while a group is paused (`:1205–1218`), so a later resume of that finalize run takes the rebuild paths (per-stage wipe `:3010–3026`, freshness bypass `:4796`), and a cancel of it takes the rebuild revert (F-84, `:3627–3629`) | REFERENCE §5.4 forced-rebuild rule (Regenerate is not covered by it) |
 
 ---
 

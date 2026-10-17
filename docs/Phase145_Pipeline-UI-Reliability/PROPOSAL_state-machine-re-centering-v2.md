@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-> **STATUS: v2.1 — 2026-10-17 — independently scrutinized ([`SCRUTINY_v2_state-machine-re-centering.md`](SCRUTINY_v2_state-machine-re-centering.md), verdict READY WITH EDITS); amendments A1–A13 below supersede the task text where they differ; executing on branch `phase145-m1` from `4505e0b6`.** Previously: DRAFT v2 — 2026-10-06 — dry-run verified on a scratch export (see "Dry-run verification record" at the end) — awaiting one independent scrutiny pass before execution (corpus rule, README "Working principles"). Supersedes [`PROPOSAL_state-machine-re-centering-v1.md`](PROPOSAL_state-machine-re-centering-v1.md). Written against code at `3596543a`; every code claim below was checked in [`EVIDENCE_2026-10-06_code-reverification.md`](EVIDENCE_2026-10-06_code-reverification.md) (cited as E-numbers). Milestone M1 of [`ROADMAP_state-ownership_2026-10-06.md`](ROADMAP_state-ownership_2026-10-06.md).
+> **STATUS: v2.1 — 2026-10-17 — executed on branch `phase145-m1` (from `4505e0b6`: Tasks 1–9 with amendments A1–A13, the review fixes and the docs step), pending Task 10 live verification.** Independently scrutinized ([`SCRUTINY_v2_state-machine-re-centering.md`](SCRUTINY_v2_state-machine-re-centering.md), verdict READY WITH EDITS); amendments A1–A13 below supersede the task text where they differ, and where a done task's code blocks differ from the committed code, the committed code is the reference. Previously: DRAFT v2 — 2026-10-06 — dry-run verified on a scratch export (see "Dry-run verification record" at the end) — awaiting one independent scrutiny pass before execution (corpus rule, README "Working principles"). Supersedes [`PROPOSAL_state-machine-re-centering-v1.md`](PROPOSAL_state-machine-re-centering-v1.md). Written against code at `3596543a`; every code claim below was checked in [`EVIDENCE_2026-10-06_code-reverification.md`](EVIDENCE_2026-10-06_code-reverification.md) (cited as E-numbers). Milestone M1 of [`ROADMAP_state-ownership_2026-10-06.md`](ROADMAP_state-ownership_2026-10-06.md).
 
 **Goal:** Every dashboard pipeline row resolves its state from the state machine's verdict for that stage (live, or from the journal after a restart) before falling back to artifact-derived cold state, so a stage that ran never reads "Not run", a failed stage renders as failed, a stage that ran and produced nothing where something was required shows a warning, and no group shows two spinners.
 
@@ -93,7 +93,7 @@ Where an amendment and a task below disagree, the amendment wins. Line numbers a
 
 **In scope (this plan):** Tasks 1–9 below.
 
-**Out of scope (owned elsewhere, see the roadmap):** routing skips/resume writes through `Event` (M2); deleting or wiring RECOVERING (M2); the Run-button fall-through and 409 label (M1.5); barrier failure-path clear, resume detector, hydration cross-check, watcher decisions, concurrency, hold→pause boundary (M3); Phase 148 S0 (M4); queue visibility in the sidebar (M5, Phase 150).
+**Out of scope (owned elsewhere, see the roadmap):** routing skips/resume writes through `Event` (M2); deleting or wiring RECOVERING (M2); the Run-button fall-through and 409 label (M1.5, **shipped** `357f9123` before execution began, A10); barrier failure-path clear, resume detector, hydration cross-check, watcher decisions, concurrency, hold→pause boundary (M3); Phase 148 S0 (M4); queue visibility in the sidebar (M5, Phase 150).
 
 ## 2. What this closes
 
@@ -732,6 +732,8 @@ git commit -m "feat(ui): types for status last_runs, zero_output_stages, stage_e
 
 ## Task 4: The resolver (`stageResolver.ts`)
 
+> **Reference: the committed code.** Where the code blocks below differ from `packages/ui/src/components/trace/stageResolver.ts` and `__tests__/stageResolver.test.ts` as committed on `phase145-m1` (`465797a1`; review fixes `f0faf413`, `de6166c4`; hardening `99bdd955`, `980ce088`), the committed code is the reference. It adds A6 (a run whose `group` differs from its slot key contributes verdicts only), A4's client half (`ACTIVE_PHASES`: no journal view while any live run is in an S1 active phase), `positionalAnchor` (A7, shared with the panel's freeze-green guard), and an exact match for `restored_from_backup` in `normalizeVerdict`. REFERENCE §7.1 describes the committed behavior.
+
 **Files:**
 - Create: `packages/ui/src/components/trace/stageResolver.ts`
 - Test: `packages/ui/src/components/trace/__tests__/stageResolver.test.ts` (create)
@@ -1231,6 +1233,8 @@ resolve to not_built (I1 enforced)."
 ---
 
 ## Task 5: Dashboard data path
+
+> **Reference: the committed code.** Where the code blocks below differ from the committed dashboard files (`247ab2fe`; review fixes `b6f17f22`, `2cecf145`), the committed code is the reference. In particular `PIPELINE_GROUPS` does more than store the runs (Task 5 review): it drops each zero-output flag whose verdict, or the run carrying it, has changed (`verdictKey`, `enrichmentReducer.ts`), so hydrate and poll dispatch `PIPELINE_GROUPS` before `PIPELINE_DURABLE`; and the rehydrate and tab-focus paths drop a response that lands after a project switch. REFERENCE §7.1 and §7.3 describe the committed behavior.
 
 **Files:**
 - Modify: `src/prep/dashboard/src/state/enrichmentReducer.ts`
@@ -2039,7 +2043,7 @@ cd src/prep/dashboard && npx vitest run && npx tsc --noEmit && cd ../../..
 .venv/bin/ruff check src/ tools/ && .venv/bin/mypy src/
 ```
 
-Ruff and mypy are not clean on `main` today (62 ruff findings in the four backend files this plan touches; 7 mypy errors in `state_machine.py` + `pipeline.py`), so judge them by diff against `3596543a`: M1 adds exactly one ruff finding (the deliberate `UP006`, Task 1) and no mypy errors. Tests: everything green except the pre-existing failures recorded at `3596543a`: four in `tests/test_pipeline_journal.py` (Task 2 Step 5 lists them) and the 3 `FolderTree.tsx` lint errors (Task 6 Step 7). Any other failure is a regression.
+Ruff and mypy are not clean on `main` (at `3596543a`: 62 ruff findings in the four backend files this plan touches; 7 mypy errors in `state_machine.py` + `pipeline.py`), so judge them by diff against the execution base `4505e0b6` (A10): M1 adds exactly one ruff finding (the deliberate `UP006`, Task 1) and no mypy errors. Tests: judge by diff against a full-suite run on `4505e0b6`, which already fails more than the four `tests/test_pipeline_journal.py` tests Task 2 Step 5 lists (among them `tests/test_pipeline_stage_endpoint.py::test_cancel_unknown_group_returns_400`, ROADMAP §9); lint keeps the 3 `FolderTree.tsx` errors (Task 6 Step 7). A failure not in that baseline is a regression.
 
 - [ ] **Step 2: Restart the daemon before any live check**
 
@@ -2051,7 +2055,7 @@ There is no hot reload: the old `stage_results` / status code stays in memory an
 curl -s localhost:8400/projects/<project_id>/pipeline/status | python3 -c "import sys,json; d=json.load(sys.stdin)['data']; print(sorted(d), d['last_runs'], d['zero_output_stages'])"
 ```
 
-Expected: keys include `last_runs` and `zero_output_stages`; on a project with no live run, `last_runs` has journal entries for groups that have ever finished.
+Expected: keys include `last_runs` and `zero_output_stages`. `last_runs` has an entry for each group with no in-memory run whose latest journal run finished (A12), provided no group is running (A4), there is no reset barrier or the entry keeps only `failed` verdicts under one (A9), and the group has no newer wipe stamp: its `rebuild_wiped_at.json` stamp, if any, is older than that run's finish (a `finalize.<stage>` stamp drops only that stage's verdict). Every other group is `null`; REFERENCE §6.6 lists the rules.
 
 - [ ] **Step 4: Live UAT session**
 
@@ -2106,11 +2110,13 @@ Mark this proposal **executed** (with commit SHAs), update README §2a/§2n/§2r
 1. Is there any reachable state in which a live run's `stage_results` holds a verdict for its **current** stage? (The resolver lets the verdict win.)
 2. Does any consumer outside the dashboard (MCP tools, CLI, `playwright_smoke.py`, the docs-site demos) read `stage_results` values or the removed `"failed: …"` prefix?
 3. Is `_ZERO_OUTPUT_DEFECT_COUNT_KEYS` complete and correct, especially `knowledge` for projects with a deliberately empty knowledge scope? (ROADMAP DEC-2.)
-4. With `last_runs` suppressed under a barrier, can a stuck barrier (§2v) make the panel look *worse* than today after a restart? (Today it shows cold state in the same situation; confirm the parity.)
+4. With `last_runs` suppressed under a barrier, can a stuck barrier (§2v) make the panel look *worse* than today after a restart? (Today it shows cold state in the same situation; confirm the parity.) **Answered by A9:** the scrutiny confirmed parity, and `last_runs` no longer suppresses everything under a barrier: with nothing running it keeps the `failed` verdicts (`pipeline.py:769–774` at `7a8f6157`), so a stuck barrier shows the failure that explains it, as `error` (through StageRow's `error && isRebuilding` branch for rows in a rebuild barrier's scope, A8); the other rows keep their cold state, as before.
 5. Do the Storybook stories still render meaningful states through the legacy-prop fallback?
 6. Run the R1–R5 behavioral tests against the pre-M1 component: do they all fail? Any that pass are not pinning the change.
 
 ## Dry-run verification record (2026-10-06/07)
+
+> **Counts as of 2026-10-07, at `3596543a`; not re-counted.** They describe this plan's code blocks applied to that base, before the v2.1 amendments, the review fixes and the hardening, all of which added tests. The execution on `phase145-m1` ran its suites per task; Task 10 Step 1 records the final counts (A10).
 
 Tasks 1–8 were applied to scratch exports — every code block **verbatim, extracted from this file by script**; the few edits specified as exact strings in prose (Task 6 Step 1 renames, Task 8 registry pins, Task 5 Step 5b) applied exactly as written — to scratch exports of `3596543a` (`git archive` / `git ls-files | tar` into the session scratchpad; the working tree and git state were not touched), and the suites were run there. What was and was not exercised:
 
