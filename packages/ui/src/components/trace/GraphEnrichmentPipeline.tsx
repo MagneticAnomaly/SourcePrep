@@ -1792,7 +1792,13 @@ export function GraphEnrichmentPipeline({
     // Finalize miscellaneous (atlas) (Phase 118 U14)
     'Waiting for modules', 'Ready to build',
   ]);
-  for (const stage of [...fastStages, ...deepStages, ...finalizeStages]) {
+  // Phase 145 M1 follow-up P3: not on the render where projectId changed.
+  // Its status props still describe the OUTGOING project (the same reason
+  // rebuildSnapshotDecision skips it), so recording here refilled the refs
+  // cleared above with that project's state and stats, and a rebuild then
+  // painted them onto the new project's wiped rows (SourcePrep's "751
+  // modules · 751 files" on PowerMateReborn, SCORECARD_uat_m1_2026-10-18).
+  for (const stage of projectChangedThisRender ? [] : [...fastStages, ...deepStages, ...finalizeStages]) {
     if (stage.state === 'complete') wasCompleteRef.current[stage.id] = true;
     // Phase 145 v2 (M1): only a failed verdict makes a row 'error', and
     // its stats text ('Failed') is not "last good" — a rebuild that later
