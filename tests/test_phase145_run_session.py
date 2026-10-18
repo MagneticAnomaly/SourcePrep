@@ -3571,3 +3571,273 @@ class TestOrphanedBarrierDefenses:
         assert "expect_activity=True" in inspect.getsource(ps.run_initial)
         # Incremental legitimately no-ops; it must NOT set the flag.
         assert "expect_activity" not in inspect.getsource(ps.run_incremental)
+
+
+# ── M1 UAT harness follow-ups H1–H6 (SCORECARD_uat_m1_2026-10-18.md) ──
+#
+# Shared fakes for driving watch_until_idle without a browser or daemon:
+# a fake clock (sleep advances it), a page whose DOM the fake API rewrites
+# on every status poll, and an API that replays a scripted poll sequence.
+
+
+class _FakeClock:
+    def __init__(self) -> None:
+        self.t = 1000.0
+
+    def monotonic(self) -> float:
+        return self.t
+
+    def time(self) -> float:
+        return 1_760_000_000.0 + self.t
+
+    def sleep(self, s: float) -> None:
+        self.t += s
+
+
+class _FakeLocator:
+    def __init__(self, n: int) -> None:
+        self._n = n
+
+    def count(self) -> int:
+        return self._n
+
+
+class _FakePage:
+    """dom: {stage_id: {"state": str, "current": bool, "progress": int|None}}.
+    testids: data-testids present on the page (barrier banner, rebuilding row)."""
+
+    def __init__(self) -> None:
+        self.dom: dict = {}
+        self.testids: set = set()
+
+    def evaluate(self, script, *args):
+        if "percent_values" in script:  # invariants._scrape_rows
+            return [
+                {
+                    "stage_id": sid,
+                    "state": row["state"],
+                    "has_last_run_chip": False,
+                    "has_current_stage_indicator": bool(row.get("current")),
+                    "text": "",
+                    "percent_values": [],
+                }
+                for sid, row in self.dom.items()
+            ]
+        return {  # playwright_smoke.scrape_pipeline_dom
+            sid: {"state": row["state"], "progress": row.get("progress")}
+            for sid, row in self.dom.items()
+        }
+
+    def screenshot(self, **kw) -> None:
+        return None
+
+    def locator(self, sel: str) -> _FakeLocator:
+        return _FakeLocator(sum(1 for t in self.testids if f'"{t}"' in sel))
+
+
+class _FakeApi:
+    """Replays [(status, dom, testids)] one entry per status poll; the last
+    entry repeats."""
+
+    def __init__(self, page: _FakePage, script: list) -> None:
+        self.page = page
+        self.script = script
+        self.i = 0
+
+    def status(self, pid: str) -> dict:
+        status, dom, testids = self.script[min(self.i, len(self.script) - 1)]
+        self.i += 1
+        self.page.dom = dom
+        self.page.testids = set(testids)
+        return status
+
+    def queue(self) -> dict:
+        return {}
+
+
+def _fs_status(phase: str, *, current=None, results=None, finished_at=None, barrier=None) -> dict:
+    return {
+        "fast_sync": {
+            "phase": phase, "current_stage": current,
+            "stage_results": results or {}, "finished_at": finished_at,
+        },
+        "deep_enrichment": {"phase": "idle"},
+        "finalize": {"phase": "idle"},
+        "barrier": barrier or {"active": False},
+    }
+
+
+def _structural_script(bad_polls: set, *, bad_row: dict, running_polls: int = 14,
+                       done_polls: int = 8) -> list:
+    """fast_sync runs `structural` for `running_polls` polls (2 s apart), then
+    completes. On the poll indexes in `bad_polls` the structural row renders
+    `bad_row` instead of the agreeing running row."""
+    good = {"state": "running", "current": True}
+    script = []
+    for i in range(running_polls):
+        row = bad_row if i in bad_polls else good
+        script.append((_fs_status("running", current="structural"), {"structural": row}, ()))
+    done = _fs_status("completed", results={"structural": "completed"}, finished_at=1.0)
+    for _ in range(done_polls):
+        script.append((done, {"structural": {"state": "complete"}}, ()))
+    return script
+
+
+def _run_watch(monkeypatch, tmp_path, script, **kw):
+    import tools.playwright_smoke as ps
+
+    clock = _FakeClock()
+    monkeypatch.setattr(ps, "time", clock)
+    page = _FakePage()
+    api = _FakeApi(page, script)
+    ctx = ps.RunContext(tmp_path / "rebuild", "rebuild", verbose=False)
+    ok = ps.watch_until_idle(api, page, "pid", ctx, max_seconds=kw.pop("max_seconds", 120), **kw)
+    events = [json.loads(line) for line in ctx.events_path.read_text().splitlines()]
+    return ok, ctx, events
+
+
+def _kinds(events: list, kind: str) -> list:
+    return [e for e in events if e["kind"] == kind]
+
+
+class TestDesyncPersistenceGateH1:
+    """H1: a desync scores only when the same stage shows the same
+    disagreement on 2 consecutive polls (the invariant persistence gate).
+    A single-poll hit is logged as a non-failing `desync_transient`, so
+    sampling skew (D2–D4) and the P2 post-completion flicker (D1, D5)
+    stay countable without failing the iteration."""
+
+    def _ctx(self, tmp_path):
+        import tools.playwright_smoke as ps
+
+        return ps.RunContext(tmp_path / "rebuild", "rebuild", verbose=False)
+
+    @staticmethod
+    def _events(ctx, kind):
+        if not ctx.events_path.exists():
+            return []
+        rows = [json.loads(line) for line in ctx.events_path.read_text().splitlines()]
+        return [r for r in rows if r["kind"] == kind]
+
+    def _tick(self, ctx, gate, disagreement, *, stage="atlas", api_state=None,
+              dom_state="running", now=0.0):
+        import tools.playwright_smoke as ps
+
+        return ps._gate_desync(
+            ctx, _FakePage(), gate, stage, disagreement,
+            api_state=api_state, api_progress=None,
+            dom_row={"state": dom_state, "progress": 67},
+            group_phase={}, now=now,
+        )
+
+    def test_gate_threshold_is_the_invariant_persistence_threshold(self):
+        import inspect
+
+        import tools.playwright_smoke as ps
+
+        assert ps.INVARIANT_PERSISTENCE_TICKS == 2
+        assert "_should_emit_invariant_failure(" in inspect.getsource(ps._PersistenceGate)
+
+    def test_single_poll_disagreement_is_a_transient_not_a_desync(self, tmp_path):
+        import tools.playwright_smoke as ps
+
+        ctx, gate = self._ctx(tmp_path), ps._PersistenceGate()
+        d1 = ("dom_claims_running_while_api_idle", "running")
+        assert self._tick(ctx, gate, d1, now=1.0) is False
+        assert self._tick(ctx, gate, None, now=3.0) is False
+        assert ctx.summary.desync_count == 0
+        assert ctx.summary.desync_transient_count == 1
+        [t] = self._events(ctx, "desync_transient")
+        assert (t["stage"], t["subtype"], t["ticks"]) == ("atlas", d1[0], 1)
+        assert self._events(ctx, "desync") == []
+
+    def test_two_consecutive_polls_emit_exactly_one_desync(self, tmp_path):
+        import tools.playwright_smoke as ps
+
+        ctx, gate = self._ctx(tmp_path), ps._PersistenceGate()
+        d = ("api_running_dom_not_running", "idle")
+        emitted = [self._tick(ctx, gate, d, api_state="running", dom_state="idle", now=t)
+                   for t in (1.0, 3.0, 5.0)]
+        assert emitted == [False, True, False]
+        assert ctx.summary.desync_count == 1
+        assert ctx.summary.desync_transient_count == 0
+        [ev] = self._events(ctx, "desync")
+        assert ev["subtype"] == d[0] and ev["ticks"] == 2
+
+    def test_cleared_disagreement_clears_last_desync_sig(self, tmp_path):
+        # Pre-H1 the dedup signature was never cleared, so the same
+        # disagreement recurring after the stage agreed again was dropped.
+        import tools.playwright_smoke as ps
+
+        ctx, gate = self._ctx(tmp_path), ps._PersistenceGate()
+        d = ("api_running_dom_not_running", "idle")
+        seq = [d, d, None, d, d]
+        emitted = [self._tick(ctx, gate, x, api_state="running", dom_state="idle", now=float(i))
+                   for i, x in enumerate(seq)]
+        assert emitted == [False, True, False, False, True]
+        assert ctx.summary.desync_count == 2
+
+    def test_subtype_change_on_single_polls_is_two_transients(self, tmp_path):
+        # D3/D4 shape at one stage: each subtype is seen for one poll only.
+        import tools.playwright_smoke as ps
+
+        ctx, gate = self._ctx(tmp_path), ps._PersistenceGate()
+        a = ("api_running_dom_not_running", "not_built")
+        b = ("progress_gap", "api=40% dom=20%")
+        for i, x in enumerate([a, b, None]):
+            assert self._tick(ctx, gate, x, api_state="running", now=float(i)) is False
+        assert ctx.summary.desync_count == 0
+        assert [t["subtype"] for t in self._events(ctx, "desync_transient")] == [a[0], b[0]]
+
+    def test_group_phase_anomaly_single_poll_is_transient(self, tmp_path):
+        # A2 (companion of D1/D5): finalize completed, atlas row spins for one poll.
+        import tools.playwright_smoke as ps
+
+        ctx, gate = self._ctx(tmp_path), ps._PersistenceGate()
+        gp = {"fast_sync": {}, "deep_enrichment": {},
+              "finalize": {"phase": "completed", "stage_results": {"atlas": "completed"}}}
+        ps._check_group_phase_consistency({}, gp, {"atlas": {"state": "running", "progress": 67}},
+                                          ctx, 1.0, gate)
+        ps._check_group_phase_consistency({}, gp, {"atlas": {"state": "complete", "progress": None}},
+                                          ctx, 3.0, gate)
+        assert ctx.summary.anomaly_count == 0
+        assert ctx.summary.anomaly_transient_count == 1
+        [t] = self._events(ctx, "anomaly_transient")
+        assert t["subtype"] == "group_completed_but_stage_dom_running"
+        assert t["stage"] == "atlas"
+
+    def test_group_phase_anomaly_persisting_two_polls_emits_once(self, tmp_path):
+        import tools.playwright_smoke as ps
+
+        ctx, gate = self._ctx(tmp_path), ps._PersistenceGate()
+        gp = {"fast_sync": {}, "deep_enrichment": {}, "finalize": {"phase": "completed"}}
+        for t in (1.0, 3.0, 5.0):
+            ps._check_group_phase_consistency(
+                {}, gp, {"antibodies": {"state": "rebuilding", "progress": None}}, ctx, t, gate)
+        assert ctx.summary.anomaly_count == 1
+        assert len(self._events(ctx, "anomaly")) == 1
+
+
+class TestWatchLoopTransientVsPersistentDesyncH1:
+    """End to end through watch_until_idle (fake page, API and clock): a
+    one-poll disagreement leaves the iteration passing, the same
+    disagreement held for 2+ polls still fails it."""
+
+    def test_one_poll_disagreement_passes_the_iteration(self, monkeypatch, tmp_path):
+        bad = {"state": "complete", "current": True}  # D2 shape: DOM ahead of a cached API sample
+        ok, ctx, events = _run_watch(monkeypatch, tmp_path, _structural_script({9}, bad_row=bad))
+        assert ok is True
+        assert ctx.summary.desync_count == 0
+        assert [e["subtype"] for e in _kinds(events, "desync_transient")] == [
+            "api_running_dom_not_running"]
+        assert _kinds(events, "desync") == []
+
+    def test_persistent_disagreement_still_fails_the_iteration(self, monkeypatch, tmp_path):
+        bad = {"state": "idle", "current": True}  # D7 shape held for 3 polls
+        ok, ctx, events = _run_watch(monkeypatch, tmp_path,
+                                     _structural_script({9, 10, 11}, bad_row=bad))
+        assert ok is False
+        assert ctx.summary.desync_count == 1
+        [d] = _kinds(events, "desync")
+        assert (d["stage"], d["subtype"]) == ("structural", "api_running_dom_not_running")
+        assert d["ticks"] == 2

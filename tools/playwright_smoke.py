@@ -114,6 +114,10 @@ class ModeSummary:
     pass_: bool = False
     desync_count: int = 0
     anomaly_count: int = 0   # Phase 118: softer mismatches, e.g. polling-grace hits
+    # H1 (SCORECARD_uat_m1_2026-10-18): one-poll hits that never reached
+    # the 2-poll persistence gate. Logged and counted, never failing.
+    desync_transient_count: int = 0
+    anomaly_transient_count: int = 0
     invariant_failure_count: int = 0   # Phase 145 T2: I1/I2/I3/I13 violations
     error_count: int = 0
     stages_seen: list[str] = field(default_factory=list)
@@ -129,6 +133,8 @@ class ModeSummary:
             "pass": self.pass_,
             "desync_count": self.desync_count,
             "anomaly_count": self.anomaly_count,
+            "desync_transient_count": self.desync_transient_count,
+            "anomaly_transient_count": self.anomaly_transient_count,
             "invariant_failure_count": self.invariant_failure_count,
             "error_count": self.error_count,
             "stages_seen": self.stages_seen,
@@ -690,11 +696,16 @@ def _check_group_phase_consistency(
     dom: dict[str, dict[str, Any]],
     ctx: "RunContext",
     now: float,
+    gate: "_PersistenceGate",
 ) -> None:
     """Phase 118 extra scrutiny: if a group's API phase is terminal for
     this run, no stage row in that group should be DOM-rendered as
     `running`. Catches stale-spinner-after-group-finish bugs (the
     F-NEW-4 family).
+
+    H1: scored through `gate` per (group, stage): a hit counts once it
+    holds for 2 polls; a one-poll hit (A2, the companion of the P2
+    post-completion flicker) is logged as `anomaly_transient`.
 
     §9.3 second-pass audit: pre-fix only fired on `completed`, missing
     the same bug class for `failed` and `cancelled`. The canonical
@@ -708,36 +719,33 @@ def _check_group_phase_consistency(
     # (which catches drift in the run_session.py _TERMINAL_PHASES superset).
     canonical_terminal = {"completed", "failed", "cancelled"}
     for group_name, gslot in group_phase.items():
-        if not gslot or gslot.get("phase") not in canonical_terminal:
-            continue
+        terminal = bool(gslot) and gslot.get("phase") in canonical_terminal
         for stage_id, g in STAGE_ORDER:
             if g != group_name:
                 continue
             row = dom.get(stage_id)
-            if not row:
-                continue
-            if canon_dom_state(row.get("state", "") or "") == "running":
-                ctx.summary.anomaly_count += 1
-                ctx.log(Event(now, "anomaly", {
+            payload: Optional[dict[str, Any]] = None
+            if terminal and row and canon_dom_state(row.get("state", "") or "") == "running":
+                payload = {
                     "subtype": "group_completed_but_stage_dom_running",
                     "stage": stage_id,
                     "group": group_name,
                     "dom": {"state": row.get("state"), "progress": row.get("progress")},
-                }))
+                }
+            _gate_anomaly(ctx, gate, f"group_phase:{stage_id}", payload, now)
 
 
-def _check_barrier_ui(api: Api, pid: str, page: Page, ctx: "RunContext", now: float) -> None:
+def _check_barrier_ui(status: dict[str, Any], page: Page, ctx: "RunContext", now: float) -> None:
     """Phase 118 extra scrutiny: when the API reports a barrier is active,
     the panel should expose a barrier indicator. We intentionally don't
     fail loudly here because barrier-indicator visibility may be hidden
     by panel state — log as anomaly if API says barrier active but the
     indicator isn't in the DOM at all.
+
+    Judges the poll's own `status` snapshot (it used to fetch a second
+    one, so the barrier and the DOM scrape described different moments).
     """
-    try:
-        st = api.status(pid)
-    except Exception:
-        return
-    bar = st.get("barrier") or {}
+    bar = status.get("barrier") or {}
     if not bar.get("active"):
         return
     try:
@@ -798,6 +806,7 @@ def _should_emit_invariant_failure(
     pending: dict[str, tuple[str, int]],
     last_emitted: dict[str, str],
     persistence: int = INVARIANT_PERSISTENCE_TICKS,
+    transients: Optional[list[tuple[str, int]]] = None,
 ) -> bool:
     """Decide whether THIS observation should produce an event.
 
@@ -805,6 +814,10 @@ def _should_emit_invariant_failure(
     tick is the first to cross the persistence threshold for the current
     evidence signature; returns False both during the warm-up ticks
     (count < persistence) and on identical re-observations after emit.
+
+    When a new signature replaces a pending one that never reached the
+    threshold, the replaced `(signature, ticks)` is appended to
+    `transients` (if given): that streak ended as a transient.
 
     Evidence is serialised with sort_keys + default=str so the signature
     is stable across runs and dict-iteration order. Any unhashable or
@@ -814,7 +827,12 @@ def _should_emit_invariant_failure(
     """
     sig = json.dumps(evidence, sort_keys=True, default=str)
     prev = pending.get(invariant_id)
-    new_count = prev[1] + 1 if (prev and prev[0] == sig) else 1
+    if prev and prev[0] == sig:
+        new_count = prev[1] + 1
+    else:
+        new_count = 1
+        if prev and prev[1] < persistence and transients is not None:
+            transients.append((prev[0], prev[1]))
     pending[invariant_id] = (sig, new_count)
     if new_count < persistence:
         return False
@@ -827,16 +845,189 @@ def _should_emit_invariant_failure(
 def _clear_pending_invariant(
     invariant_id: str,
     pending: dict[str, tuple[str, int]],
-) -> None:
+    persistence: int = INVARIANT_PERSISTENCE_TICKS,
+) -> Optional[tuple[str, int]]:
     """Drop the persistence buffer for an invariant that just passed.
 
     A pass between failures resets the consecutive-tick counter — the
-    next failure starts a fresh persistence countdown. Without this an
-    intermittent bug that flickered pass/fail/pass/fail would never
-    accumulate to PERSISTENCE consecutive failing ticks and would stay
-    silent.
+    next failure starts a fresh persistence countdown, so a flicker
+    (fail/pass/fail) never adds up to PERSISTENCE consecutive ticks.
+
+    Returns the dropped `(signature, ticks)` when the streak ended below
+    the threshold (a transient), else None.
     """
-    pending.pop(invariant_id, None)
+    prev = pending.pop(invariant_id, None)
+    if prev is not None and prev[1] < persistence:
+        return prev
+    return None
+
+
+@dataclass
+class _GateStep:
+    emit: bool        # this observation crossed the threshold: log the failure
+    ticks: int        # consecutive polls the current streak has failed
+    transients: list[dict[str, Any]]  # payloads of streaks this one replaced
+
+
+@dataclass
+class _PersistenceGate:
+    """The 2-poll persistence + dedup gate, keyed per check.
+
+    H1 (SCORECARD_uat_m1_2026-10-18): desyncs, the group-phase and
+    barrier anomalies and the §8 invariants all score through this gate,
+    built on `_should_emit_invariant_failure` / `_clear_pending_invariant`.
+    A disagreement scores once it holds for INVARIANT_PERSISTENCE_TICKS
+    consecutive polls; a streak that ends sooner (the check passes, or a
+    different signature replaces it) is returned as a transient so the
+    caller can log it without failing. A pass also clears the dedup
+    signature, so a disagreement that recurs after clearing scores again.
+
+    `payloads` holds the latest payload of each pending streak; it is what
+    a transient event carries, plus `ticks`.
+    """
+
+    pending: dict[str, tuple[str, int]] = field(default_factory=dict)
+    last_emitted: dict[str, str] = field(default_factory=dict)
+    payloads: dict[str, dict[str, Any]] = field(default_factory=dict)
+
+    def observe(self, key: str, evidence: dict[str, Any], payload: dict[str, Any]) -> _GateStep:
+        replaced: list[tuple[str, int]] = []
+        prev_payload = self.payloads.get(key)
+        emit = _should_emit_invariant_failure(
+            key, evidence, pending=self.pending, last_emitted=self.last_emitted,
+            transients=replaced,
+        )
+        self.payloads[key] = payload
+        transients = [
+            {**prev_payload, "ticks": ticks}
+            for _sig, ticks in replaced if prev_payload is not None
+        ]
+        return _GateStep(emit=emit, ticks=self.pending[key][1], transients=transients)
+
+    def clear(self, key: str) -> Optional[dict[str, Any]]:
+        dropped = _clear_pending_invariant(key, self.pending)
+        payload = self.payloads.pop(key, None)
+        self.last_emitted.pop(key, None)
+        if dropped is None or payload is None:
+            return None
+        return {**payload, "ticks": dropped[1]}
+
+
+def _log_transients(
+    ctx: "RunContext", kind: str, transients: list[dict[str, Any]], now: float,
+) -> None:
+    """Log `<kind>_transient` events (desync / anomaly) and count them."""
+    for t in transients:
+        if kind == "desync":
+            ctx.summary.desync_transient_count += 1
+        else:
+            ctx.summary.anomaly_transient_count += 1
+        ctx.log(Event(now, f"{kind}_transient", t))
+
+
+def _gate_anomaly(
+    ctx: "RunContext",
+    gate: _PersistenceGate,
+    key: str,
+    payload: Optional[dict[str, Any]],
+    now: float,
+) -> None:
+    """Feed one anomaly check's per-poll result through the gate.
+
+    `payload` None means the check agreed this poll. A hit scores (anomaly
+    event, anomaly_count) once it holds for 2 polls; shorter hits are
+    logged as `anomaly_transient`.
+    """
+    if payload is None:
+        t = gate.clear(key)
+        if t is not None:
+            _log_transients(ctx, "anomaly", [t], now)
+        return
+    evidence = {k: payload.get(k) for k in ("subtype", "group", "stage")}
+    step = gate.observe(key, evidence, payload)
+    _log_transients(ctx, "anomaly", step.transients, now)
+    if step.emit:
+        ctx.summary.anomaly_count += 1
+        ctx.log(Event(now, "anomaly", {**payload, "ticks": step.ticks}))
+
+
+def _stage_disagreement(
+    api_state: Optional[str],
+    api_progress: Optional[int],
+    dom_row: dict[str, Any],
+    *,
+    any_running: bool,
+) -> Optional[tuple[str, str]]:
+    """The per-stage desync rule for one poll: `(subtype, detail)` or None.
+
+    See desync-rules.md (.claude/skills/playwright-smoke/references/).
+    """
+    dom_state_raw = dom_row.get("state", "") or ""
+    dom_canon = canon_dom_state(dom_state_raw)
+
+    disagreement: Optional[tuple[str, str]] = None
+    if api_state == "running" and dom_canon != "running":
+        disagreement = ("api_running_dom_not_running", dom_state_raw)
+    elif api_state == "complete" and dom_canon in {"running", "failed"}:
+        # The API says we already finished this stage in the
+        # current run, but the DOM still shows work happening.
+        disagreement = ("api_complete_dom_still_running", dom_state_raw)
+    elif api_state == "running" and api_progress is not None:
+        dom_progress = dom_row.get("progress")
+        if isinstance(dom_progress, (int, float)) and abs(api_progress - int(dom_progress)) > 5:
+            disagreement = ("progress_gap", f"api={api_progress}% dom={int(dom_progress)}%")
+
+    # Idle lie: API has no running group, DOM claims running.
+    if api_state is None and not any_running and dom_canon == "running":
+        disagreement = ("dom_claims_running_while_api_idle", dom_state_raw)
+    return disagreement
+
+
+def _gate_desync(
+    ctx: "RunContext",
+    page: Page,
+    gate: _PersistenceGate,
+    stage_id: str,
+    disagreement: Optional[tuple[str, str]],
+    *,
+    api_state: Optional[str],
+    api_progress: Optional[int],
+    dom_row: dict[str, Any],
+    group_phase: dict[str, Any],
+    now: float,
+) -> bool:
+    """Feed one stage's per-poll disagreement through the gate.
+
+    Returns True iff a failing `desync` was emitted this poll. The first
+    poll of a streak takes the screenshot (the moment triage needs, even
+    when the streak turns out transient); the scoring poll takes another.
+    """
+    if disagreement is None:
+        t = gate.clear(stage_id)
+        if t is not None:
+            _log_transients(ctx, "desync", [t], now)
+        return False
+    kind = disagreement[0]
+    dom_state_raw = dom_row.get("state", "") or ""
+    payload: dict[str, Any] = {
+        "stage": stage_id,
+        "subtype": kind,
+        "api": {"state": api_state, "progress": api_progress},
+        "dom": {"state": dom_state_raw, "progress": dom_row.get("progress"),
+                "canon": canon_dom_state(dom_state_raw)},
+    }
+    step = gate.observe(stage_id, {"stage": stage_id, "subtype": kind}, payload)
+    _log_transients(ctx, "desync", step.transients, now)
+    if step.ticks == 1:
+        shot = ctx.snap(page, f"desync_seen_{stage_id}_{kind}")
+        if shot is not None:
+            payload["screenshot"] = shot.name
+    if not step.emit:
+        return False
+    ctx.summary.desync_count += 1
+    ctx.log(Event(now, "desync", {**payload, "ticks": step.ticks}))
+    ctx.snap(page, f"desync_{stage_id}_{kind}")
+    return True
 
 
 # Phase 145 T3 — scheduled side-effect scheduler. Extracted to a pure
@@ -1128,7 +1319,12 @@ def watch_until_idle(
     # log readers can correlate against daemon logs / wall-clock UTC.
     t0_mono = time.monotonic()
     last_api_verdict: dict[str, Optional[str]] = {}
-    last_desync_sig: dict[str, tuple[str, str]] = {}
+    # H1: per-stage desyncs and the group-phase anomaly score only after
+    # 2 consecutive polls (same gate as the invariants, below). The desync
+    # gate's `last_emitted` is the old `last_desync_sig`; a stage that
+    # agrees again clears it.
+    desync_gate = _PersistenceGate()
+    anomaly_gate = _PersistenceGate()
     # Phase 145 T2: invariant emission state.
     #   - `pending_invariant_failure`: (invariant_id → (sig, consecutive_count))
     #     accumulating during the persistence warm-up window.
@@ -1387,10 +1583,12 @@ def watch_until_idle(
             # changing existing pass criteria.
             api_stages = status.get("stages") or {}
             group_phase_for_extras = _group_phase(status)
-            _check_group_phase_consistency(api_stages, group_phase_for_extras, dom, ctx, now_wall)
+            _check_group_phase_consistency(
+                api_stages, group_phase_for_extras, dom, ctx, now_wall, anomaly_gate,
+            )
             if repo_path is not None:
                 _check_disk_consistency(repo_path, api_stages, group_phase_for_extras, ctx, now_wall)
-            _check_barrier_ui(api, pid, page, ctx, now_wall)
+            _check_barrier_ui(status, page, ctx, now_wall)
             if running:
                 saw_running = True
                 idle_since = None
@@ -1415,46 +1613,21 @@ def watch_until_idle(
                         ctx.snap(page, f"{group}_{stage_id}_{api_state}")
                     last_api_verdict[stage_id] = api_state
 
-                # Dedupe desync emission: only on signature change.
                 dom_row = dom.get(stage_id)
                 if dom_row is None or elapsed <= startup_grace_seconds:
                     continue
 
-                dom_state_raw = dom_row.get("state", "") or ""
-                dom_canon = canon_dom_state(dom_state_raw)
-
-                disagreement: Optional[tuple[str, str]] = None
-                if api_state == "running" and dom_canon != "running":
-                    disagreement = ("api_running_dom_not_running", dom_state_raw)
-                elif api_state == "complete" and dom_canon in {"running", "failed"}:
-                    # The API says we already finished this stage in the
-                    # current run, but the DOM still shows work happening.
-                    disagreement = ("api_complete_dom_still_running", dom_state_raw)
-                elif api_state == "running" and api_progress is not None:
-                    dom_progress = dom_row.get("progress")
-                    if isinstance(dom_progress, (int, float)) and abs(api_progress - int(dom_progress)) > 5:
-                        disagreement = ("progress_gap", f"api={api_progress}% dom={int(dom_progress)}%")
-
-                # Idle lie: API has no running group, DOM claims running.
-                if api_state is None and not running and dom_canon == "running":
-                    disagreement = ("dom_claims_running_while_api_idle", dom_state_raw)
-
-                if disagreement is None:
-                    continue
-
-                prev_sig = last_desync_sig.get(stage_id)
-                if prev_sig == disagreement:
-                    continue  # same disagreement we already logged
-                last_desync_sig[stage_id] = disagreement
-                ctx.summary.desync_count += 1
-                ctx.log(Event(now_wall, "desync", {
-                    "stage": stage_id,
-                    "subtype": disagreement[0],
-                    "api": {"state": api_state, "progress": api_progress},
-                    "dom": {"state": dom_state_raw, "progress": dom_row.get("progress"), "canon": dom_canon},
-                }))
-                ctx.snap(page, f"desync_{stage_id}_{disagreement[0]}")
-                ok = False
+                # H1: scored through the 2-poll gate; a one-poll hit is a
+                # non-failing desync_transient.
+                disagreement = _stage_disagreement(
+                    api_state, api_progress, dom_row, any_running=running,
+                )
+                if _gate_desync(
+                    ctx, page, desync_gate, stage_id, disagreement,
+                    api_state=api_state, api_progress=api_progress,
+                    dom_row=dom_row, group_phase=group_phase, now=now_wall,
+                ):
+                    ok = False
 
             # Phase 145 T2: §8 invariant checks. Run on every API-poll tick
             # (~2s cadence — same loop as the desync detector) AFTER the
