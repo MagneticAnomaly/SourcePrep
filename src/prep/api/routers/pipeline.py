@@ -670,21 +670,69 @@ def _wiped_since(wiped_at: dict[str, float], key: str, finished_at: float) -> bo
     return key in wiped_at and finished_at <= wiped_at[key]
 
 
+def _has_worker_skip_signature(sid: str, idx_dir: Path) -> bool:
+    """Whether ``sid``'s files look like a worker-reported skip: a manifest
+    with no ``finished_at`` over a missing or empty output file.
+
+    A skip return carries no ``_stage_timing``, so its manifest gets no
+    ``finished_at``, and the skipped worker writes no output; every success
+    return carries the timing. The resume detector reads the same
+    signature as "not run" (``resume.py``, Phase 118 U10). Only stages
+    with an output file (``STAGE_OUTPUT_FILE``) can match. The output is
+    stat-ed first, so the manifest is read only when the output is empty.
+    """
+    from prep.services.pipeline.manifest_store import ManifestStore
+    from prep.services.pipeline.stages import STAGE_OUTPUT_FILE, StageId
+
+    try:
+        stage = StageId(sid)
+    except ValueError:
+        return False
+    output_file = STAGE_OUTPUT_FILE.get(stage)
+    if not output_file:
+        return False
+    try:
+        out = idx_dir / output_file
+        if out.exists() and out.stat().st_size > 0:
+            return False
+    except OSError:
+        return False
+    manifest = ManifestStore(idx_dir).read_provenance(stage)
+    return isinstance(manifest, dict) and not manifest.get("finished_at")
+
+
 def _journal_row_verdicts(
-    entry: JournalEntry, group: str, wiped_at: dict[str, float],
+    entry: JournalEntry, stamp_prefix: str, wiped_at: dict[str, float], idx_dir: Path,
 ) -> dict[str, str]:
-    """A finished journal row's stage verdicts that its ``<group>.<stage>``
-    wipe stamps leave standing, legacy cancels mapped (A2)."""
+    """A finished journal row's stage verdicts that its wipe stamps leave
+    standing, with legacy rows' verdicts mapped.
+
+    ``stamp_prefix`` names the per-stage stamps, ``<stamp_prefix>.<stage>``:
+    the row's group, except that a solo Regenerate's row (grouped under its
+    stage id) uses ``finalize``, the prefix its forced run stamps.
+
+    Legacy cancels (A2): ``"failed"`` in a ``cancelled`` row is
+    ``"user_stopped"``. Legacy worker skips: before A3 a worker-reported
+    skip (catalogue, enrichment, clustering and others with no LLM) was
+    journaled ``"completed"``, which would paint those rows warning (zero
+    output) or complete over nothing until each group ran again. A
+    ``"completed"`` verdict whose stage has the worker-skip signature on
+    disk (``_has_worker_skip_signature``) is served as ``"skipped"``.
+    """
     finished_at = entry.finished_at or 0.0
     verdicts = {
         sid: val for sid, val in entry.stage_results.items()
-        if not _wiped_since(wiped_at, f"{group}.{sid}", finished_at)
+        if not _wiped_since(wiped_at, f"{stamp_prefix}.{sid}", finished_at)
     }
     if entry.status == "cancelled":
         verdicts = {
             sid: "user_stopped" if val == "failed" else val for sid, val in verdicts.items()
         }
-    return verdicts
+    return {
+        sid: "skipped"
+        if val == "completed" and _has_worker_skip_signature(sid, idx_dir) else val
+        for sid, val in verdicts.items()
+    }
 
 
 def _journal_last_runs(
@@ -730,7 +778,9 @@ def _journal_last_runs(
     Legacy rows (A2): before the journal recorded ``user_stopped``, a user
     cancel was journaled as ``failed``. FAILED + CANCEL has no state-machine
     transition, so a ``failed`` verdict in a ``cancelled`` run can only be
-    the stop.
+    the stop. Before A3, a worker-reported skip was journaled
+    ``completed``; one whose stage still has the skip signature on disk is
+    served as ``skipped`` (``_journal_row_verdicts``).
 
     ``status``, ``error`` and ``finished_at`` describe the group's journal
     row as recorded and may refer to a verdict the wipe or barrier filter
@@ -755,13 +805,15 @@ def _journal_last_runs(
             finished_at = entry.finished_at or 0.0
             if _wiped_since(wiped_at, group, finished_at):
                 continue
-            stage_results = _journal_row_verdicts(entry, group, wiped_at)
+            stage_results = _journal_row_verdicts(entry, group, wiped_at, idx_dir)
             if group == "finalize":
                 for stage in FINALIZE_STAGES:
                     solo = _pj.journal.get_latest_run(project_id, stage.value)
                     if not _journal_row_finished(solo) or (solo.finished_at or 0.0) <= finished_at:
                         continue
-                    verdict = _journal_row_verdicts(solo, group, wiped_at).get(stage.value)
+                    verdict = _journal_row_verdicts(
+                        solo, group, wiped_at, idx_dir,
+                    ).get(stage.value)
                     if verdict is not None:
                         stage_results[stage.value] = verdict
             if entry.stage_results and not stage_results:
@@ -789,6 +841,7 @@ def _zero_output_stages(
     pipeline_state: dict[str, Any],
     last_runs: dict[str, Any],
     stage_data: dict[str, Any],
+    live_count_pending: frozenset[str] = frozenset(),
 ) -> list[str]:
     """Completed stages whose artifact is empty, where empty is a defect.
 
@@ -804,16 +857,28 @@ def _zero_output_stages(
     verdicts are looked up after the counts, but only when that early read
     saw no group running (A4), so a journal run is newer than the counts
     only if a whole group run started and finished inside one status build.
+
+    ``live_count_pending``: stages whose count is not on disk yet although
+    a live verdict may already say ``completed``. deep_knowledge's count is
+    read from its manifest, which the orchestrator writes after
+    ``STAGE_COMPLETED`` sets the verdict, so a build inside that window
+    would pair the fresh verdict with no count (M1 review). A live verdict
+    for such a stage is not judged; a journal verdict still is.
     """
     verdicts: dict[str, str] = {}
+    live_verdict: dict[str, bool] = {}
     for group in _LAST_RUN_GROUPS:
-        src = pipeline_state.get(group) or last_runs.get(group) or {}
+        live = pipeline_state.get(group)
+        src = live or last_runs.get(group) or {}
         for sid, val in (src.get("stage_results") or {}).items():
             if isinstance(val, str):
                 verdicts[sid] = val
+                live_verdict[sid] = bool(live)
     out: list[str] = []
     for sid, key in _ZERO_OUTPUT_DEFECT_COUNT_KEYS.items():
         if verdicts.get(sid) not in ("completed", "restored_from_backup"):
+            continue
+        if sid in live_count_pending and live_verdict.get(sid):
             continue
         info = stage_data.get(sid)
         if not isinstance(info, dict) or key not in info:
@@ -973,7 +1038,14 @@ async def pipeline_status(project_id: str) -> dict[str, Any]:
         # enrichment reset, so its presence/absence cleanly tracks
         # "has this stage completed in the current state."
         dk_manifest = idx_dir / "deep_knowledge_manifest.json"
-        if dk_manifest.exists():
+        # Phase 145 M1 (review): the orchestrator writes this manifest after
+        # STAGE_COMPLETED has set deep_knowledge's verdict, so with no
+        # manifest the count below is not this run's yet
+        # (_zero_output_stages' live_count_pending). Decided here, with the
+        # count, so a manifest that lands later in this build cannot pair
+        # the fresh verdict with this 0.
+        dk_count_pending = not dk_manifest.exists()
+        if not dk_count_pending:
             try:
                 dm = _json.loads(dk_manifest.read_text(encoding="utf-8"))
                 hist_total = int(
@@ -1339,7 +1411,10 @@ async def pipeline_status(project_id: str) -> dict[str, Any]:
             project_id, pipeline_state,
             barrier_active=barrier_info is not None, idx_dir=idx_dir,
         )
-        zero_output_stages = _zero_output_stages(pipeline_state, last_runs, stage_data)
+        zero_output_stages = _zero_output_stages(
+            pipeline_state, last_runs, stage_data,
+            live_count_pending=frozenset({"deep_knowledge"}) if dk_count_pending else frozenset(),
+        )
 
         # Phase 117: attach provenance to each stage entry
         from prep.services.pipeline_provenance import compute_stage_provenance

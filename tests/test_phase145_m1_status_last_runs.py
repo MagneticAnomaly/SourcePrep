@@ -72,6 +72,7 @@ def _finish(
 
 
 GROUPS = ("fast_sync", "deep_enrichment", "finalize")
+FAST = ["structural", "inferred_edges", "catalogue", "validation", "knowledge"]
 FIN = ["atlas", "rules", "concepts", "audit", "antibodies"]
 DEEP = ["enrichment", "group_reasoning", "clustering", "deepening", "deep_knowledge"]
 
@@ -197,12 +198,15 @@ def test_last_runs_suppressed_while_any_group_runs(client):
     c, j, root = client
     pid = _add_project(c, root)
     _finish(j, pid, "finalize", FIN, FIN)
+    _finish(j, pid, "fast_sync", FAST, FAST)
     # The helper keys off the orchestrator's real status() field.
     assert "any_running" in pipeline_orchestrator.status(pid)
 
     idle = {"fast_sync": {"phase": "completed"}, "any_running": False}
     last = _journal_last_runs(pid, idle, barrier_active=False, idx_dir=root)
     assert last["finalize"] is not None
+    # A group with an in-memory run is served live, never from the journal.
+    assert last["fast_sync"] is None
 
     running = {"fast_sync": {"phase": "running"}, "any_running": True}
     last = _journal_last_runs(pid, running, barrier_active=False, idx_dir=root)
@@ -515,3 +519,107 @@ def test_zero_output_ignores_nonzero_and_missing_counts():
     }
     data = {"enrichment": {"enriched_nodes": 12}, "clustering": {}}
     assert _zero_output_stages(state, {}, data) == []
+
+
+# ── Legacy worker skips (M1 review): before A3 a worker-reported skip was
+# journaled "completed". Its stage keeps the skip signature on disk: a
+# manifest with no finished_at (a skip return has no _stage_timing) over a
+# missing or empty output file ──
+
+def _manifest(idx_dir: Path, stage: str, **fields: object) -> None:
+    from prep.services.pipeline.stages import stage_manifest_name
+    (idx_dir / stage_manifest_name(stage)).write_text(
+        json.dumps({"stage_id": stage, **fields}), encoding="utf-8",
+    )
+
+
+def test_legacy_completed_worker_skip_is_served_as_skipped(client):
+    _, j, root = client
+    _finish(j, "p1", "deep_enrichment", DEEP, DEEP)
+    _manifest(root, "enrichment")  # no finished_at, no trace_epistemic.jsonl
+    _manifest(root, "clustering")
+    (root / "trace_modules.jsonl").write_text("", encoding="utf-8")
+    last = _journal_last_runs("p1", {}, barrier_active=False, idx_dir=root)
+    verdicts = last["deep_enrichment"]["stage_results"]
+    assert verdicts["enrichment"] == "skipped"
+    assert verdicts["clustering"] == "skipped"
+    # No manifest at all: not the skip signature, so not remapped.
+    assert verdicts["group_reasoning"] == "completed"
+    counts = {"enrichment": {"enriched_nodes": 0}, "clustering": {"module_count": 0}}
+    assert _zero_output_stages({}, last, counts) == []
+
+
+@pytest.mark.parametrize("case", ["finished_manifest", "output_present", "no_output_file"])
+def test_completed_verdict_without_the_skip_signature_is_kept(client, case):
+    _, j, root = client
+    _finish(j, "p1", "deep_enrichment", DEEP, DEEP)
+    stage = "enrichment"
+    if case == "finished_manifest":
+        # The worker finished and wrote nothing: a silent failure.
+        _manifest(root, stage, finished_at="2026-10-17T00:00:00+00:00")
+    elif case == "output_present":
+        _manifest(root, stage)
+        (root / "trace_epistemic.jsonl").write_text('{"id": "n1"}\n', encoding="utf-8")
+    else:
+        # deep_knowledge has no output file, so it can never match.
+        stage = "deep_knowledge"
+        _manifest(root, stage)
+    last = _journal_last_runs("p1", {}, barrier_active=False, idx_dir=root)
+    assert last["deep_enrichment"]["stage_results"][stage] == "completed"
+
+
+def test_legacy_skip_mapping_reaches_the_status_endpoint(client):
+    from prep.core.project_registry import project_index_dir
+    from prep.services.project_helpers import require_project
+    c, j, root = client
+    pid = _add_project(c, root)
+    idx_dir = Path(project_index_dir(require_project(pid)))
+    idx_dir.mkdir(parents=True, exist_ok=True)
+    _finish(j, pid, "deep_enrichment", DEEP, DEEP)
+    _manifest(idx_dir, "enrichment")
+    data = _status(c, pid)
+    assert data["last_runs"]["deep_enrichment"]["stage_results"]["enrichment"] == "skipped"
+    assert "enrichment" not in data["zero_output_stages"]
+
+
+# ── deep_knowledge (M1 review): its count comes from its manifest, written
+# after STAGE_COMPLETED has set the live verdict ──
+
+def test_live_completed_deep_knowledge_waits_for_its_manifest():
+    state = {"deep_enrichment": {"stage_results": {"deep_knowledge": "completed"}}}
+    data = {"deep_knowledge": {"deep_chunks_embedded": 0}}
+    pending = frozenset({"deep_knowledge"})
+    assert _zero_output_stages(state, {}, data, live_count_pending=pending) == []
+    assert _zero_output_stages(state, {}, data) == ["deep_knowledge"]
+
+
+def test_journal_deep_knowledge_verdict_is_judged_even_when_pending():
+    # No run is writing the manifest, so nothing is imminent.
+    last = {"deep_enrichment": {"stage_results": {"deep_knowledge": "completed"}}}
+    data = {"deep_knowledge": {"deep_chunks_embedded": 0}}
+    pending = frozenset({"deep_knowledge"})
+    assert _zero_output_stages({}, last, data, live_count_pending=pending) == ["deep_knowledge"]
+
+
+def test_status_does_not_flag_live_deep_knowledge_before_its_manifest(client):
+    from prep.core.project_registry import project_index_dir
+    from prep.services.pipeline.state_machine import Event, PipelineGroupStateMachine
+    from prep.services.pipeline_orchestrator import pipeline_orchestrator
+    from prep.services.project_helpers import require_project
+    c, _, root = client
+    pid = _add_project(c, root)
+    idx_dir = Path(project_index_dir(require_project(pid)))
+    idx_dir.mkdir(parents=True, exist_ok=True)
+    sm = PipelineGroupStateMachine(project_id=pid, group="deep_enrichment", stages=DEEP)
+    assert sm.transition(Event.START)
+    for _ in DEEP:
+        assert sm.transition(Event.STAGE_COMPLETED)
+    pipeline_orchestrator._runs[(pid, "deep_enrichment")] = sm
+    try:
+        # STAGE_COMPLETED has fired; the manifest write has not happened yet.
+        assert "deep_knowledge" not in _status(c, pid)["zero_output_stages"]
+        # The manifest lands with no items: a completed, empty stage.
+        (idx_dir / "deep_knowledge_manifest.json").write_text("{}", encoding="utf-8")
+        assert "deep_knowledge" in _status(c, pid)["zero_output_stages"]
+    finally:
+        pipeline_orchestrator._runs.pop((pid, "deep_enrichment"), None)
