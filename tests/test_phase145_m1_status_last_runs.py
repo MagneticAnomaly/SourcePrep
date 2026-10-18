@@ -561,11 +561,74 @@ def test_completed_verdict_without_the_skip_signature_is_kept(client, case):
         _manifest(root, stage)
         (root / "trace_epistemic.jsonl").write_text('{"id": "n1"}\n', encoding="utf-8")
     else:
-        # deep_knowledge has no output file, so it can never match.
+        # deep_knowledge has no output file, so the manifest signature can
+        # never match it; with an input to embed its build was not empty.
         stage = "deep_knowledge"
         _manifest(root, stage)
+        (root / "trace_augmented.jsonl").write_text('{"node_id": "n1"}\n', encoding="utf-8")
     last = _journal_last_runs("p1", {}, barrier_active=False, idx_dir=root)
     assert last["deep_enrichment"]["stage_results"][stage] == "completed"
+
+
+# ── Legacy empty knowledge builds (M1 final review): until then a
+# knowledge build with nothing to embed was journaled "completed", and its
+# return carried _stage_timing, so its manifest has finished_at. Neither
+# knowledge stage has an output file. KnowledgeIndex.build reads only
+# trace_augmented, trace_epistemic and trace_modules; with all three missing
+# or empty it can only have returned status "empty" ──
+
+def test_legacy_completed_empty_knowledge_build_is_served_as_skipped(client):
+    _, j, root = client
+    _finish(j, "p1", "fast_sync", FAST, FAST)
+    _finish(j, "p1", "deep_enrichment", DEEP, DEEP)
+    for stage in ("knowledge", "deep_knowledge"):
+        _manifest(root, stage, finished_at="2026-10-01T00:00:00+00:00")
+    (root / "trace_modules.jsonl").write_text("", encoding="utf-8")
+    last = _journal_last_runs("p1", {}, barrier_active=False, idx_dir=root)
+    assert last["fast_sync"]["stage_results"]["knowledge"] == "skipped"
+    assert last["deep_enrichment"]["stage_results"]["deep_knowledge"] == "skipped"
+    counts = {"knowledge": {"chunks_embedded": 0}, "deep_knowledge": {"deep_chunks_embedded": 0}}
+    assert _zero_output_stages({}, last, counts) == []
+
+
+@pytest.mark.parametrize(
+    "input_file", ["trace_augmented.jsonl", "trace_epistemic.jsonl", "trace_modules.jsonl"],
+)
+def test_completed_knowledge_build_with_an_input_is_kept(client, input_file):
+    _, j, root = client
+    _finish(j, "p1", "fast_sync", FAST, FAST)
+    _finish(j, "p1", "deep_enrichment", DEEP, DEEP)
+    (root / input_file).write_text('{"node_id": "n1"}\n', encoding="utf-8")
+    last = _journal_last_runs("p1", {}, barrier_active=False, idx_dir=root)
+    assert last["fast_sync"]["stage_results"]["knowledge"] == "completed"
+    assert last["deep_enrichment"]["stage_results"]["deep_knowledge"] == "completed"
+    counts = {"knowledge": {"chunks_embedded": 0}, "deep_knowledge": {"deep_chunks_embedded": 0}}
+    assert _zero_output_stages({}, last, counts) == ["knowledge", "deep_knowledge"]
+
+
+def test_no_llm_project_pre_m1_rows_flag_nothing_at_the_status_endpoint(client):
+    """The upgrade path: a no-LLM project's pre-M1 rows journaled every stage
+    "completed". The no-LLM workers' skip returns left manifests without
+    finished_at; the empty knowledge builds' returns were timed."""
+    from prep.core.project_registry import project_index_dir
+    from prep.services.project_helpers import require_project
+    c, j, root = client
+    pid = _add_project(c, root)
+    idx_dir = Path(project_index_dir(require_project(pid)))
+    idx_dir.mkdir(parents=True, exist_ok=True)
+    _finish(j, pid, "fast_sync", FAST, FAST)
+    _finish(j, pid, "deep_enrichment", DEEP, DEEP)
+    for stage in ("catalogue", "enrichment", "clustering"):
+        _manifest(idx_dir, stage)
+    for stage in ("knowledge", "deep_knowledge"):
+        _manifest(idx_dir, stage, finished_at="2026-10-01T00:00:00+00:00")
+    data = _status(c, pid)
+    fast = data["last_runs"]["fast_sync"]["stage_results"]
+    deep = data["last_runs"]["deep_enrichment"]["stage_results"]
+    assert fast["catalogue"] == fast["knowledge"] == "skipped"
+    assert deep["enrichment"] == deep["clustering"] == deep["deep_knowledge"] == "skipped"
+    for stage in ("catalogue", "knowledge", "enrichment", "clustering", "deep_knowledge"):
+        assert stage not in data["zero_output_stages"]
 
 
 def test_legacy_skip_mapping_reaches_the_status_endpoint(client):

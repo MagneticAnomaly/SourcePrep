@@ -8,7 +8,8 @@ run that failed at group_reasoning kept rendering 'error' over a stage the
 resumed run had completed.
 
 Real BuildOrchestrator, real PipelineJournal on a temp DB and the real
-hydration code; only workers, freshness and project lookup are stubbed.
+hydration code; only workers, freshness, project lookup and deep's
+post-flight CodeIndex build are stubbed.
 """
 from __future__ import annotations
 
@@ -58,6 +59,10 @@ def pipeline(tmp_path: Path, monkeypatch):
         "prep.services.project_helpers.get_registry", return_value=registry,
     ), patch(
         "prep.services.auto_run.is_project_locked", return_value=False,
+    ), patch.object(
+        # Deep's post-flight starts a real CodeIndex build in a thread, which
+        # swaps idx_dir mid-test and drops the files the test wrote.
+        PipelineOrchestrator, "_trigger_code_index_build", lambda self, pid, pfl=None: None,
     ):
         po = PipelineOrchestrator(orchestrator=BuildOrchestrator())
         yield po, j, idx_dir
@@ -103,6 +108,9 @@ def _ok_workers(project_id, stage):
 
 def test_resumed_hydrated_run_journals_its_verdicts(pipeline):
     po, j, idx_dir = pipeline
+    # Catalogue output, so the knowledge stages had something to embed: an
+    # empty knowledge build's legacy "completed" is served as skipped.
+    (idx_dir / "trace_augmented.jsonl").write_text('{"node_id": "n1"}\n', encoding="utf-8")
     # The run before the restart failed at group_reasoning.
     old = j.start_run(PID, "deep_enrichment", DEEP)
     j.stage_completed(old, "enrichment")

@@ -670,16 +670,43 @@ def _wiped_since(wiped_at: dict[str, float], key: str, finished_at: float) -> bo
     return key in wiped_at and finished_at <= wiped_at[key]
 
 
+# What KnowledgeIndex.build reads (src/prep/core/knowledge.py). With every
+# one missing or empty it can only return status "empty".
+_KNOWLEDGE_BUILD_INPUTS: tuple[str, ...] = (
+    "trace_augmented.jsonl", "trace_epistemic.jsonl", "trace_modules.jsonl",
+)
+
+
+def _files_missing_or_empty(idx_dir: Path, names: tuple[str, ...]) -> bool:
+    for name in names:
+        try:
+            path = idx_dir / name
+            if path.exists() and path.stat().st_size > 0:
+                return False
+        except OSError:
+            return False
+    return True
+
+
 def _has_worker_skip_signature(sid: str, idx_dir: Path) -> bool:
     """Whether ``sid``'s files look like a worker-reported skip: a manifest
-    with no ``finished_at`` over a missing or empty output file.
+    with no ``finished_at`` over a missing or empty output file, or, for
+    knowledge and deep_knowledge, nothing on disk to embed.
 
-    A skip return carries no ``_stage_timing``, so its manifest gets no
-    ``finished_at``, and the skipped worker writes no output; every success
-    return carries the timing. The resume detector reads the same
-    signature as "not run" (``resume.py``, Phase 118 U10). Only stages
-    with an output file (``STAGE_OUTPUT_FILE``) can match. The output is
-    stat-ed first, so the manifest is read only when the output is empty.
+    A worker skip return other than the knowledge worker's carries no
+    ``_stage_timing``, so its manifest gets no ``finished_at``, and the
+    skipped worker writes no output; every success return carries the
+    timing. The resume detector reads the same signature as "not run"
+    (``resume.py``, Phase 118 U10). Only stages with an output file
+    (``STAGE_OUTPUT_FILE``) can match it. The output is stat-ed first, so
+    the manifest is read only when the output is empty.
+
+    The knowledge stages have no output file, and their worker always
+    returns the timing: until the M1 final review an empty build was
+    journaled ``"completed"`` with ``finished_at`` set. Theirs is the
+    empty-build signature instead: every KnowledgeIndex input missing or
+    empty, so the build had nothing to embed. That build is now journaled
+    ``"skipped"`` (``no_documents``), so only a legacy row matches.
     """
     from prep.services.pipeline.manifest_store import ManifestStore
     from prep.services.pipeline.stages import STAGE_OUTPUT_FILE, StageId
@@ -688,14 +715,10 @@ def _has_worker_skip_signature(sid: str, idx_dir: Path) -> bool:
         stage = StageId(sid)
     except ValueError:
         return False
+    if stage in (StageId.KNOWLEDGE, StageId.DEEP_KNOWLEDGE):
+        return _files_missing_or_empty(idx_dir, _KNOWLEDGE_BUILD_INPUTS)
     output_file = STAGE_OUTPUT_FILE.get(stage)
-    if not output_file:
-        return False
-    try:
-        out = idx_dir / output_file
-        if out.exists() and out.stat().st_size > 0:
-            return False
-    except OSError:
+    if not output_file or not _files_missing_or_empty(idx_dir, (output_file,)):
         return False
     manifest = ManifestStore(idx_dir).read_provenance(stage)
     return isinstance(manifest, dict) and not manifest.get("finished_at")
@@ -714,10 +737,11 @@ def _journal_row_verdicts(
     Legacy cancels (A2): ``"failed"`` in a ``cancelled`` row is
     ``"user_stopped"``. Legacy worker skips: before A3 a worker-reported
     skip (catalogue, enrichment, clustering and others with no LLM) was
-    journaled ``"completed"``, which would paint those rows warning (zero
-    output) or complete over nothing until each group ran again. A
-    ``"completed"`` verdict whose stage has the worker-skip signature on
-    disk (``_has_worker_skip_signature``) is served as ``"skipped"``.
+    journaled ``"completed"``, and so was an empty knowledge build until
+    the M1 final review, which would paint those rows warning (zero
+    output) or complete over nothing until each group ran again. A ``"completed"``
+    verdict whose stage has the worker-skip signature on disk
+    (``_has_worker_skip_signature``) is served as ``"skipped"``.
     """
     finished_at = entry.finished_at or 0.0
     verdicts = {
