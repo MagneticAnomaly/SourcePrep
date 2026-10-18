@@ -151,7 +151,12 @@ INV_TO_FINDING: dict[str, str] = {
     "I16": "Phase 145 v2 M1 (row state vs terminal verdict)",
 }
 
-SHIPPED_INVARIANTS: tuple[str, ...] = ("I1", "I2", "I3", "I13")
+# The invariants with a Results column and a trend line: those REFERENCE §8
+# (docs/Phase145_Pipeline-UI-Reliability/REFERENCE_canonical-pipeline-
+# behavior.md) marks shipped. I16 runs too and its failures still reach the
+# Notes and "Mapped to findings" sections; it gets a column once §8 marks it
+# shipped (after its first live run, v2 Task 10).
+SHIPPED_INVARIANTS: tuple[str, ...] = ("I1", "I2", "I3", "I13", "I14", "I15")
 
 
 # ── Daemon health pre-check (PROPOSAL §7 RU6) ─────────────────────
@@ -825,8 +830,8 @@ def render_scorecard(manifest: SessionManifest, *, today: Optional[str] = None) 
         "",
         "## Results",
         "",
-        "| Op | Iter | Status | I1 | I2 | I3 | I13 | Notes |",
-        "|---|---:|:--:|:--:|:--:|:--:|:--:|---|",
+        "| Op | Iter | Status | " + " | ".join(SHIPPED_INVARIANTS) + " | Notes |",
+        "|---|---:|:--:|" + ":--:|" * len(SHIPPED_INVARIANTS) + "---|",
     ]
 
     sorted_results = sorted(

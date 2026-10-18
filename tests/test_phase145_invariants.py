@@ -1179,6 +1179,29 @@ def test_I16_quiet_only_for_the_paused_row_of_a_paused_group(page: Page, phase: 
     assert [f["stage_id"] for f in r.evidence["failures"]] == ["enrichment"]
 
 
+def test_I16_checks_a_paused_row_whose_group_is_not_paused(page: Page) -> None:
+    # The skip is for the paused row of a paused group only: a row painted
+    # "paused" against a completed verdict in a group that is not paused
+    # disagrees with S1.
+    page.set_content(_html(_row("clustering", "paused")))
+    api = {"deep_enrichment": {"phase": "completed", "stage_results": {"clustering": "completed"}}}
+    r = I16_row_state_matches_terminal_verdict(page, api)
+    assert not r.passed
+    assert r.evidence["failures"][0]["stage_id"] == "clustering"
+
+
+def test_I16_checks_a_paused_row_from_another_group_than_the_paused_one(page: Page) -> None:
+    # fast_sync is paused, but clustering belongs to deep_enrichment.
+    page.set_content(_html(_row("clustering", "paused")))
+    api = {
+        "fast_sync": {"phase": "paused", "stage_results": {"structural": "completed"}},
+        "deep_enrichment": {"phase": "completed", "stage_results": {"clustering": "completed"}},
+    }
+    r = I16_row_state_matches_terminal_verdict(page, api)
+    assert not r.passed
+    assert [f["stage_id"] for f in r.evidence["failures"]] == ["clustering"]
+
+
 def test_I16_passes_without_stage_results(page: Page) -> None:
     page.set_content(_html(_row("structural", "complete")))
     assert I16_row_state_matches_terminal_verdict(page, _idle_api()).passed

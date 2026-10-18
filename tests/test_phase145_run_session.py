@@ -435,7 +435,8 @@ class TestRenderScorecard:
         assert f"**Iterations recorded:** 0/{3 * len(OPERATIONS)} (partial)" in md
         assert "NOTE: partial session" in md
         assert "Status legend:" in md
-        assert "| Op | Iter | Status | I1 | I2 | I3 | I13 | Notes |" in md
+        assert "| Op | Iter | Status | I1 | I2 | I3 | I13 | I14 | I15 | Notes |" in md
+        assert "|---|---:|:--:|:--:|:--:|:--:|:--:|:--:|:--:|---|" in md
         # No iterations recorded ⇒ explicit "none yet" fallback.
         assert "No iterations recorded yet" in md
 
@@ -445,7 +446,7 @@ class TestRenderScorecard:
                        status="pass", invariants={k: True for k in SHIPPED_INVARIANTS}),
         ])
         md = render_scorecard(m, today="2026-06-22")
-        assert "| Op-1 Rebuild All clean | 1 | pass | ✓ | ✓ | ✓ | ✓ | clean |" in md
+        assert "| Op-1 Rebuild All clean | 1 | pass | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | clean |" in md
 
     def test_fail_row_renders_with_x_and_failure_summary(self):
         m = _manifest_with([
@@ -788,10 +789,11 @@ class TestMdCellInScorecard:
         ])
         md = render_scorecard(m, today="2026-06-22")
         row = [line for line in md.splitlines() if line.startswith("| Op-1")][0]
-        # Eight columns means seven separators after the leading `|`.
+        # Op, Iter, Status, one column per shipped invariant, Notes: the
+        # unescaped `|` count is one more than the column count.
         # Escaping the embedded `|` is what keeps the count right.
-        # Counts include leading and trailing `|` so 7 separators + 2 = 9 segments.
-        assert row.count("|") - row.count("\\|") == 9
+        columns = 4 + len(SHIPPED_INVARIANTS)
+        assert row.count("|") - row.count("\\|") == columns + 1
 
 
 # ── Partial-session banner + bare-fail trend (Lens A #4, B #2) ───
