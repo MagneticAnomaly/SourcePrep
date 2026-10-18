@@ -3499,11 +3499,22 @@ class PipelineOrchestrator:
             # to FAILED as part of the cancel/pause flow itself — there's no
             # additional action needed; the state machine has already moved
             # via the explicit endpoint path.
+            #
+            # Phase 145 M1 (review): a failure that lands while the run is
+            # CANCELLING is the stop too. Only a user cancel moves a run
+            # there, and a worker can fail between its CANCEL and the slot
+            # cancel; (CANCELLING, STAGE_FAILED) has no rule, so S1 would
+            # record nothing while the journal said "failed" (served as
+            # "user_stopped" once run_cancelled marked the row, A2).
             err_text = (slot.error or "").lower()
-            user_initiated = "paused by user" in err_text or "cancelled by user" in err_text
+            user_initiated = (
+                "paused by user" in err_text
+                or "cancelled by user" in err_text
+                or matching_run.state == PipelineState.CANCELLING
+            )
             if user_initiated:
                 logger.info(
-                    "Pipeline %s/%s — stage %s ended with user-initiated marker %r; "
+                    "Pipeline %s/%s — stage %s ended by a user stop (%r); "
                     "no additional state transition (already handled by pause/cancel endpoint)",
                     project_id, matching_run.group, stage.value, slot.error,
                 )

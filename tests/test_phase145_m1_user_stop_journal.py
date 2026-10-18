@@ -140,3 +140,57 @@ def test_user_stopped_is_written_while_cancelling(pipeline, monkeypatch):
 
     assert seen == [("cancelling", "user_stopped")]
     assert fin["phase"] == "cancelled"
+
+
+def test_failure_that_lands_while_cancelling_is_the_stop(pipeline, monkeypatch):
+    """A worker can fail for real between ``_cancel_group``'s CANCEL and its
+    slot cancel. Its error carries no user-stop marker, and (CANCELLING,
+    STAGE_FAILED) has no rule, so before the fix S1 recorded no verdict
+    while the journal said "failed", served as "user_stopped" after a
+    restart (A2). Only a user cancel reaches CANCELLING, so it is the stop
+    in both (Phase 145 M1 review)."""
+    po, project, j = pipeline
+    started = threading.Event()
+    release = threading.Event()
+
+    def worker_factory(project_id, stage):
+        def worker(slot, progress_cb):
+            if stage.value == "rules":
+                started.set()
+                release.wait(timeout=10)
+                raise RuntimeError("rules worker crashed")
+            return {"ok": True}
+        return worker
+
+    real_cancel = po._orchestrator.cancel
+
+    def cancel_after_the_failure(project_id, build_type):
+        # The worker fails, and _on_build_transition runs on its thread,
+        # before the slot cancel that would have marked it "Cancelled by user".
+        release.set()
+        slot = po._orchestrator.status(project_id, build_type)
+        if slot.thread is not None:
+            slot.thread.join(timeout=5)
+        return real_cancel(project_id, build_type)
+
+    monkeypatch.setattr(po._orchestrator, "cancel", cancel_after_the_failure)
+    with patch(
+        "prep.services.pipeline.orchestrator.WorkerFactory.create_worker",
+        side_effect=worker_factory,
+    ), patch(
+        "prep.services.pipeline.orchestrator.ResumeStrategy.should_skip_stage_freshness",
+        return_value=(False, ""),
+    ):
+        assert po.run_finalize(project.id)
+        assert started.wait(timeout=5), "rules worker never started"
+        assert po.cancel_finalize(project.id)
+        fin = _wait_phase(po, project.id, "finalize", ("cancelled",))
+
+    assert "rules worker crashed" in (
+        po._orchestrator.status(project.id, STAGE_BUILD_TYPE[StageId.RULES]).error or ""
+    )
+    assert fin["stage_results"] == {"atlas": "completed", "rules": "user_stopped"}
+    assert fin["stage_errors"] == {}
+    entry = j.get_run(po._runs[(project.id, "finalize")].journal_run_id)
+    assert entry.status == "cancelled"
+    assert entry.stage_results == {"atlas": "completed", "rules": "user_stopped"}
