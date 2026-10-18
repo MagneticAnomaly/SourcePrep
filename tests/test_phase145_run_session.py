@@ -4105,3 +4105,80 @@ class TestInvariantObservabilityH4:
                                   "status": "pass", "invariants": {}, "failures": [],
                                   "started_at": "", "ended_at": "", "notes": ""})
         assert r.invariant_counters == {} and r.transients == {} and r.poll_count == 0
+
+
+class TestPayloadContextH5:
+    """H5: desync and anomaly payloads carry the stage's stage_results
+    entry and its group's phase / finished_at (and journal_run_id), the
+    fields the M1 triage had to reconstruct from daemon logs to tell a
+    post-completion flicker (D1/D5) from sampling skew."""
+
+    GP = {
+        "fast_sync": {"phase": "idle"},
+        "deep_enrichment": {"phase": "idle"},
+        "finalize": {"phase": "completed", "finished_at": 1760000061.4,
+                     "journal_run_id": "run-7", "stage_results": {"atlas": "completed"}},
+    }
+
+    def test_stage_context_reads_the_stages_group_slot(self):
+        import tools.playwright_smoke as ps
+
+        assert ps._stage_context(self.GP, "atlas") == {
+            "group": "finalize", "group_phase": "completed",
+            "group_finished_at": 1760000061.4, "journal_run_id": "run-7",
+            "stage_result": "completed",
+        }
+
+    def test_stage_context_tolerates_an_empty_slot(self):
+        import tools.playwright_smoke as ps
+
+        assert ps._stage_context(self.GP, "structural") == {
+            "group": "fast_sync", "group_phase": "idle", "group_finished_at": None,
+            "journal_run_id": None, "stage_result": None,
+        }
+
+    def test_desync_and_transient_payloads_carry_context(self, monkeypatch, tmp_path):
+        bad = {"state": "idle", "current": True}
+        _, _, events = _run_watch(monkeypatch, tmp_path,
+                                  _structural_script({9, 10}, bad_row=bad))
+        [d] = _kinds(events, "desync")
+        assert d["group"] == "fast_sync" and d["group_phase"] == "running"
+        assert "group_finished_at" in d and "stage_result" in d
+        _, _, events = _run_watch(monkeypatch, tmp_path / "t", _structural_script({9}, bad_row=bad))
+        [t] = _kinds(events, "desync_transient")
+        assert t["group_phase"] == "running" and "stage_result" in t
+
+    def test_group_phase_anomaly_payload_carries_context(self, tmp_path):
+        import tools.playwright_smoke as ps
+
+        ctx = ps.RunContext(tmp_path / "rebuild", "rebuild", verbose=False)
+        gate = ps._PersistenceGate()
+        for t in (1.0, 3.0):
+            ps._check_group_phase_consistency(
+                {}, self.GP, {"atlas": {"state": "running", "progress": 67}}, ctx, t, gate)
+        [a] = [json.loads(line) for line in ctx.events_path.read_text().splitlines()
+               if json.loads(line)["kind"] == "anomaly"]
+        assert a["stage_result"] == "completed"
+        assert a["group_finished_at"] == 1760000061.4
+        assert a["journal_run_id"] == "run-7"
+
+    def test_disk_anomaly_payload_carries_context(self, tmp_path):
+        import tools.playwright_smoke as ps
+
+        (tmp_path / "repo" / ".sourceprep").mkdir(parents=True)
+        ctx = ps.RunContext(tmp_path / "rebuild", "rebuild", verbose=False)
+        gp = {"fast_sync": {"phase": "running", "current_stage": "catalogue",
+                            "stage_results": {"structural": "completed"}}}
+        ps._check_disk_consistency(tmp_path / "repo", {}, gp, ctx, 1.0)
+        [a] = [json.loads(line) for line in ctx.events_path.read_text().splitlines()]
+        assert a["subtype"] == "api_complete_disk_missing_manifest"
+        assert a["group_phase"] == "running" and a["stage_result"] == "completed"
+
+    def test_barrier_anomaly_payload_carries_group_phases(self, monkeypatch, tmp_path):
+        rebuild = {"active": True, "reason": "rebuild", "scope": "all"}
+        script = [(dict(s, barrier=rebuild), dom, ())
+                  for s, dom, _ in _structural_script(set(), bad_row={})]
+        _, _, events = _run_watch(monkeypatch, tmp_path, script)
+        [a] = _kinds(events, "anomaly")
+        assert a["groups"]["fast_sync"] == {"phase": "running", "finished_at": None}
+        assert set(a["groups"]) == {"fast_sync", "deep_enrichment", "finalize"}

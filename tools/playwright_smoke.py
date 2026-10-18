@@ -625,6 +625,24 @@ def _group_phase(status: dict[str, Any]) -> dict[str, Any]:
     return {g: status.get(g) or {} for g in GROUPS}
 
 
+def _stage_context(group_phase: dict[str, Any], stage_id: str) -> dict[str, Any]:
+    """H5: what the API said about this stage's group on the poll that
+    raised a desync / anomaly — its stage_results entry, the group's phase
+    and finished_at, and the journal run. Lets triage tell a
+    post-completion flicker (group already completed) from sampling skew
+    without reconstructing the snapshot from daemon logs."""
+    group = STAGE_TO_GROUP.get(stage_id)
+    slot = group_phase.get(group) or {}
+    results = slot.get("stage_results")
+    return {
+        "group": group,
+        "group_phase": slot.get("phase"),
+        "group_finished_at": slot.get("finished_at"),
+        "journal_run_id": slot.get("journal_run_id"),
+        "stage_result": results.get(stage_id) if isinstance(results, dict) else None,
+    }
+
+
 # §9.3 #17 scrutiny #5 — pre-fix this only treated "running" as in-flight,
 # missing pausing/recovering/cancelling/queued/paused. watch_until_idle
 # would then declare "settled" mid-transition and the next iter would race
@@ -696,6 +714,7 @@ def _check_disk_consistency(
             if not (idx_dir / manifest).is_file():
                 ctx.summary.anomaly_count += 1
                 ctx.log(Event(now, "anomaly", {
+                    **_stage_context(group_phase, stage_id),
                     "subtype": "api_complete_disk_missing_manifest",
                     "stage": stage_id,
                     "group": group_name,
@@ -740,6 +759,7 @@ def _check_group_phase_consistency(
             payload: Optional[dict[str, Any]] = None
             if terminal and row and canon_dom_state(row.get("state", "") or "") == "running":
                 payload = {
+                    **_stage_context(group_phase, stage_id),
                     "subtype": "group_completed_but_stage_dom_running",
                     "stage": stage_id,
                     "group": group_name,
@@ -829,6 +849,12 @@ def _check_barrier_ui(
                 "barrier_active_for_s": round(active_for_s, 1),
                 "rebuilding_row_present": row,
                 "banner_present": banner,
+                # H5: the barrier is not per-stage; carry every group's
+                # phase / finished_at instead.
+                "groups": {
+                    g: {"phase": slot.get("phase"), "finished_at": slot.get("finished_at")}
+                    for g, slot in _group_phase(status).items()
+                },
             }
     _gate_anomaly(ctx, gate, "barrier", payload, now)
 
@@ -1174,6 +1200,7 @@ def _gate_desync(
         "api": {"state": api_state, "progress": api_progress},
         "dom": {"state": dom_state_raw, "progress": dom_row.get("progress"),
                 "canon": canon_dom_state(dom_state_raw)},
+        **_stage_context(group_phase, stage_id),  # H5
     }
     step = gate.observe(stage_id, {"stage": stage_id, "subtype": kind}, payload)
     _log_transients(ctx, "desync", step.transients, now)
