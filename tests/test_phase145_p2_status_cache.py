@@ -1,0 +1,163 @@
+"""Phase 145 M1 follow-up P2 — /pipeline/status must not serve a run's past.
+
+SCORECARD_uat_m1_2026-10-18 D1/D5/A2: when a group finished, the dashboard
+applied the completion SSE, then its own completion refresh was served a
+snapshot cached while the group was still running (`_status_cache`, 0.5 s
+running TTL), and the finished row went back to running for up to a poll.
+
+Each cache entry, and each in-flight build, now carries the orchestrator's
+`status_version` read before the build: a cheap token that changes whenever
+one of the project's group runs starts, advances, settles or gets a verdict.
+A request whose version differs neither takes the entry nor joins the build.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+import prep.server as server
+import prep.services.project_helpers as ph
+from prep.api.routers import pipeline as pipeline_router
+from prep.core.project_registry import ProjectRegistry
+from prep.server import app
+from prep.services.pipeline.state_machine import Event, PipelineGroupStateMachine
+from prep.services.pipeline_orchestrator import pipeline_orchestrator
+
+FIN = ["atlas", "rules", "concepts", "audit", "antibodies"]
+
+
+@pytest.fixture()
+def client(tmp_path: Path):
+    reg = ProjectRegistry(db_path=tmp_path / "registry.db")
+    server._registry = reg
+    ph._registry = reg
+    server._project_indexes.clear()
+    server._project_trace_indexes.clear()
+    pipeline_router._reset_status_cache_for_tests()
+    c = TestClient(app)
+    res = c.post("/projects", json={"path": str(tmp_path), "name": "t", "mode": "embedded"})
+    assert res.status_code == 200
+    pid = str(res.json()["data"]["project"]["id"])
+    yield c, pid
+    with pipeline_orchestrator._lock:
+        for key in [k for k in pipeline_orchestrator._runs if k[0] == pid]:
+            del pipeline_orchestrator._runs[key]
+    pipeline_router._reset_status_cache_for_tests()
+
+
+def _register_finalize_run(pid: str) -> PipelineGroupStateMachine:
+    sm = PipelineGroupStateMachine(project_id=pid, group="finalize", stages=list(FIN))
+    assert sm.transition(Event.START)
+    with pipeline_orchestrator._lock:
+        pipeline_orchestrator._runs[(pid, "finalize")] = sm
+    return sm
+
+
+def _finalize(c: TestClient, pid: str) -> dict:
+    res = c.get(f"/projects/{pid}/pipeline/status")
+    assert res.status_code == 200
+    return res.json()["data"]["finalize"]
+
+
+def test_a_snapshot_cached_while_running_is_not_served_after_the_group_completes(
+    client, monkeypatch,
+):
+    # D1: the completion refresh lands inside the running TTL. A long TTL
+    # makes the cache hit deterministic instead of a race against 0.5 s.
+    monkeypatch.setattr(pipeline_router, "_STATUS_CACHE_TTL_RUNNING", 60.0)
+    c, pid = client
+    sm = _register_finalize_run(pid)
+    assert _finalize(c, pid)["phase"] == "running"
+
+    for _ in FIN:
+        assert sm.transition(Event.STAGE_COMPLETED)
+    assert sm.transition(Event.ALL_STAGES_DONE)
+
+    fin = _finalize(c, pid)
+    assert fin["phase"] == "completed"
+    assert fin["stage_results"]["antibodies"] == "completed"
+
+
+def test_a_snapshot_cached_before_a_stage_advance_is_not_served_after_it(client, monkeypatch):
+    # The per-stage refreshes (atlas -> rules, ...) have the same carrier.
+    monkeypatch.setattr(pipeline_router, "_STATUS_CACHE_TTL_RUNNING", 60.0)
+    c, pid = client
+    sm = _register_finalize_run(pid)
+    assert _finalize(c, pid)["current_stage"] == "atlas"
+
+    assert sm.transition(Event.STAGE_COMPLETED)
+
+    fin = _finalize(c, pid)
+    assert fin["current_stage"] == "rules"
+    assert fin["stage_results"]["atlas"] == "completed"
+
+
+def test_a_snapshot_cached_while_idle_is_not_served_after_a_run_starts(client, monkeypatch):
+    # The idle TTL is 3 s: without the version, the first polls of a run
+    # that just started were served the pre-run snapshot.
+    monkeypatch.setattr(pipeline_router, "_STATUS_CACHE_TTL", 60.0)
+    c, pid = client
+    assert _finalize(c, pid) is None
+
+    _register_finalize_run(pid)
+
+    assert _finalize(c, pid)["phase"] == "running"
+
+
+def test_the_cache_still_serves_polls_between_transitions(client, monkeypatch):
+    # The version only moves at transitions; progress inside a stage keeps
+    # hitting the cache (F-57's reason for existing).
+    monkeypatch.setattr(pipeline_router, "_STATUS_CACHE_TTL_RUNNING", 60.0)
+    c, pid = client
+    _register_finalize_run(pid)
+    calls: list[str] = []
+    real_status = pipeline_orchestrator.status
+
+    def _counting_status(project_id: str):
+        calls.append(project_id)
+        return real_status(project_id)
+
+    monkeypatch.setattr(pipeline_orchestrator, "status", _counting_status)
+    _finalize(c, pid)
+    _finalize(c, pid)
+    _finalize(c, pid)
+    assert len(calls) == 1
+
+
+def test_status_version_moves_with_each_run_transition(client):
+    _, pid = client
+    v0 = pipeline_orchestrator.status_version(pid)
+    sm = _register_finalize_run(pid)
+    v1 = pipeline_orchestrator.status_version(pid)
+    assert sm.transition(Event.STAGE_COMPLETED)
+    v2 = pipeline_orchestrator.status_version(pid)
+    assert sm.transition(Event.CANCEL)
+    v3 = pipeline_orchestrator.status_version(pid)
+    assert len({v0, v1, v2, v3}) == 4
+    assert pipeline_orchestrator.status_version(pid) == v3
+
+
+def test_status_version_moves_when_a_verdict_is_written_without_an_event(client):
+    # The skip, cancel and restore paths write stage_results directly
+    # (state_machine.py "Known gaps"), with the index unchanged.
+    _, pid = client
+    sm = _register_finalize_run(pid)
+    before = pipeline_orchestrator.status_version(pid)
+    sm.stage_results["atlas"] = "user_stopped"
+    assert pipeline_orchestrator.status_version(pid) != before
+
+
+def test_status_version_ignores_other_projects(client):
+    _, pid = client
+    before = pipeline_orchestrator.status_version(pid)
+    other = PipelineGroupStateMachine(project_id="someone-else", group="finalize", stages=list(FIN))
+    assert other.transition(Event.START)
+    with pipeline_orchestrator._lock:
+        pipeline_orchestrator._runs[("someone-else", "finalize")] = other
+    try:
+        assert pipeline_orchestrator.status_version(pid) == before
+    finally:
+        with pipeline_orchestrator._lock:
+            del pipeline_orchestrator._runs[("someone-else", "finalize")]

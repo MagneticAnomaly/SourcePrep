@@ -173,5 +173,85 @@ async def test_projects_do_not_share_a_cache_slot() -> None:
                                 timeout=1.0, ttl=60.0) == {"p": "b"}
 
 
+async def test_an_entry_from_another_version_is_not_served_as_fresh() -> None:
+    """Phase 145 P2: an entry built before a run transition is not fresh after it."""
+    await _cached_status("p1", lambda: _immediate({"v": 1}), timeout=1.0, ttl=60.0, version="v1")
+
+    served = await _cached_status(
+        "p1", lambda: _immediate({"v": 2}), timeout=1.0, ttl=60.0, version="v2",
+    )
+
+    assert served == {"v": 2}
+    # And the new entry is fresh for its own version.
+    assert await _cached_status(
+        "p1", lambda: _immediate({"v": 3}), timeout=1.0, ttl=60.0, version="v2",
+    ) == {"v": 2}
+
+
+async def test_a_build_started_before_a_transition_is_not_joined_after_it() -> None:
+    """Phase 145 P2 (D1): the completion refresh must not wait on a build
+    that read the run before it completed, and take its pre-completion result."""
+    release = asyncio.Event()
+
+    async def pre_completion_build():
+        await release.wait()
+        return {"phase": "running"}
+
+    # A poll starts a build while the run is still running, and times out.
+    assert await _cached_status(
+        "p1", pre_completion_build, timeout=0.01, ttl=0.0, version="running",
+    ) is None
+
+    # The run completes; the completion refresh arrives with the new version.
+    served = await _cached_status(
+        "p1", lambda: _immediate({"phase": "completed"}), timeout=1.0, ttl=0.0,
+        version="completed",
+    )
+    assert served == {"phase": "completed"}
+    release.set()
+    await asyncio.sleep(0)
+
+
+async def test_a_superseded_build_landing_late_does_not_replace_the_newer_entry() -> None:
+    release = asyncio.Event()
+
+    async def pre_completion_build():
+        await release.wait()
+        return {"phase": "running"}
+
+    await _cached_status("p1", pre_completion_build, timeout=0.01, ttl=0.0, version="running")
+    await _cached_status(
+        "p1", lambda: _immediate({"phase": "completed"}), timeout=1.0, ttl=0.0,
+        version="completed",
+    )
+
+    release.set()
+    await asyncio.sleep(0.05)
+
+    # The stale-while-refresh fallback serves whatever is cached; it must be
+    # the newer build's result, not the one that started first and landed last.
+    async def never():
+        await asyncio.sleep(5)
+
+    assert await _cached_status(
+        "p1", never, timeout=0.01, ttl=0.0, version="later",
+    ) == {"phase": "completed"}
+
+
+async def test_polls_of_the_same_version_still_share_one_build() -> None:
+    calls = []
+
+    async def slow_build():
+        calls.append(1)
+        await asyncio.sleep(0.2)
+        return {"build": len(calls)}
+
+    for _ in range(5):
+        await _cached_status("p1", slow_build, timeout=0.01, ttl=0.0, version="v1")
+    await asyncio.sleep(0.3)
+
+    assert len(calls) == 1
+
+
 async def _immediate(value):
     return value

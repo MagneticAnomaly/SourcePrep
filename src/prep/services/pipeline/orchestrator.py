@@ -1839,6 +1839,40 @@ class PipelineOrchestrator:
                 if key[0] == project_id
             )
 
+    def status_version(self, project_id: str) -> tuple[Any, ...]:
+        """A token that changes whenever one of the project's group runs moves.
+
+        Phase 145 M1 follow-up P2: /pipeline/status caches its payload
+        (``_cached_status`` in api/routers/pipeline.py) and tags each entry,
+        and each in-flight build, with this token read before the build. A
+        request whose token differs takes neither, so a snapshot read before a
+        run started, advanced, settled or got a verdict is never served after
+        it: the dashboard's completion refresh was served the pre-completion
+        snapshot (SCORECARD_uat_m1_2026-10-18 D1/D5). Progress inside a stage
+        does not move it, so polls between transitions still hit the cache.
+
+        Lock-free, since it runs on the event loop: a torn read of a run that
+        is mid-transition costs one cache miss, never a stale hit, because
+        started_at only moves forward. Never raises: if a run cannot be read
+        the token is constant, which is the TTL-only cache of before.
+        """
+        try:
+            runs = [(key[1], run) for key, run in list(self._runs.items()) if key[0] == project_id]
+            return tuple(sorted(
+                (
+                    group,
+                    run.state.value,
+                    run.current_stage_index,
+                    run.started_at,
+                    run.finished_at,
+                    tuple(sorted(dict(run.stage_results).items())),
+                )
+                for group, run in runs
+            ))
+        except Exception:
+            logger.debug("status_version failed for %s (non-fatal)", project_id, exc_info=True)
+            return ("unversioned",)
+
     def status(self, project_id: str) -> dict[str, Any]:
         """Get pipeline status for a project."""
         from .stages import FINALIZE_STAGES
