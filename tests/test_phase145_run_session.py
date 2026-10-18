@@ -3631,6 +3631,9 @@ class _FakePage:
     def screenshot(self, **kw) -> None:
         return None
 
+    def reload(self, **kw) -> None:
+        self.dom = {}
+
     def locator(self, sel: str) -> _FakeLocator:
         return _FakeLocator(sum(1 for t in self.testids if f'"{t}"' in sel))
 
@@ -4074,7 +4077,8 @@ class TestInvariantObservabilityH4:
         md = render_scorecard(_manifest_with([r]), today="2026-10-18")
         row = next(line for line in md.splitlines() if line.startswith("| Op-1 "))
         assert "clean" in row
-        assert "I16 evaluated 44/52 polls, vacuous 2, transient 1" in row
+        assert ("I16 evaluated 44 of 52 polls (grace/recovery skipped), vacuous 2, "
+                "transient 1") in row
         assert "I13 evaluated" not in row  # shipped: it has a column
 
     def test_scorecard_drops_the_note_once_shipped(self, monkeypatch):
@@ -4224,3 +4228,126 @@ class TestOp5IterationAdvisoryH6:
         import tools.phase145_uat.run_session as rs
 
         assert "_iteration_advisories(" in inspect.getsource(rs.main)
+
+
+def _with_dom(script: list, rows: dict, polls) -> list:
+    """Copy of `script` whose polls in `polls` render `rows` instead."""
+    out = list(script)
+    for i in polls:
+        status, _dom, testids = out[i]
+        out[i] = (status, rows, testids)
+    return out
+
+
+class TestGateReviewFixes:
+    """Fixes from the adversarial review of H1–H6 (2026-10-18)."""
+
+    SETTLE_POLL = 18  # _structural_script: completed from poll 14, settle 8 s later
+    IDLE_LIE = {"structural": {"state": "running", "current": True}}
+
+    def test_one_poll_hit_on_the_settle_poll_is_counted(self, monkeypatch, tmp_path):
+        # Pre-fix the watch returned on the settle poll and the pending
+        # streak vanished: no desync, no transient, an orphaned screenshot.
+        script = _with_dom(_structural_script(set(), bad_row={}), self.IDLE_LIE,
+                           [self.SETTLE_POLL])
+        ok, ctx, events = _run_watch(monkeypatch, tmp_path, script)
+        assert ok is True
+        assert [e["subtype"] for e in _kinds(events, "desync_transient")] == [
+            "dom_claims_running_while_api_idle"]
+
+    def test_disagreement_starting_on_the_settle_poll_still_fails(self, monkeypatch, tmp_path):
+        base = _structural_script(set(), bad_row={})
+        script = _with_dom(base, self.IDLE_LIE, range(self.SETTLE_POLL, len(base)))
+        ok, ctx, events = _run_watch(monkeypatch, tmp_path, script)
+        assert ok is False
+        assert [e["subtype"] for e in _kinds(events, "desync")] == [
+            "dom_claims_running_while_api_idle"]
+
+    def test_watch_timeout_flushes_pending_streaks(self, monkeypatch, tmp_path):
+        # fast_sync never finishes; the last poll before the budget runs out
+        # shows a one-poll lag. It must still be logged.
+        good = {"structural": {"state": "running", "current": True}}
+        bad = {"structural": {"state": "complete", "current": True}}
+        running = _fs_status("running", current="structural")
+        script = [(running, good, ())] * 15 + [(running, bad, ())] + [(running, good, ())] * 5
+        ok, ctx, events = _run_watch(monkeypatch, tmp_path, script, max_seconds=31)
+        assert ok is False  # the timeout itself
+        assert [e["subtype"] for e in _kinds(events, "desync_transient")] == [
+            "api_running_dom_not_running"]
+
+    def test_scheduled_refresh_breaks_a_desync_streak(self, monkeypatch, tmp_path):
+        # One-poll lag on the poll before an Op-3 reload and another on the
+        # first poll after it are two transients, not a 2-poll desync.
+        bad = {"structural": {"state": "complete", "current": True}}
+        script = _with_dom(_structural_script(set(), bad_row={}), bad, [9, 10])
+        script = [(s, d, (*t, "pipeline-panel")) for s, d, t in script]
+        ok, ctx, events = _run_watch(monkeypatch, tmp_path, script, refresh_at_secs=19.0)
+        assert ok is True
+        assert _kinds(events, "desync") == []
+        assert len(_kinds(events, "desync_transient")) == 2
+
+    def test_barrier_grace_restarts_after_a_scheduled_refresh(self, monkeypatch, tmp_path):
+        rebuild = {"active": True, "reason": "rebuild", "scope": "all"}
+        script = []
+        for i, (s, d, _t) in enumerate(_structural_script(set(), bad_row={})):
+            row = () if i in (10, 11, 12) else ("rebuilding-row",)  # remount gap
+            script.append((dict(s, barrier=rebuild), d, (*row, "pipeline-panel")))
+        ok, ctx, events = _run_watch(monkeypatch, tmp_path, script, refresh_at_secs=19.0)
+        assert [e for e in events if e["kind"] == "anomaly"] == []
+
+    def test_barrier_grace_restarts_when_the_reason_changes(self, monkeypatch, tmp_path):
+        reset = {"active": True, "reason": "full_reset", "scope": "all"}
+        rebuild = {"active": True, "reason": "rebuild", "scope": "all"}
+        script = []
+        for i, (s, d, _t) in enumerate(_structural_script(set(), bad_row={})):
+            if i < 10:
+                script.append((dict(s, barrier=reset), d, ()))  # running: banner hidden
+            else:
+                row = () if i in (10, 11, 12) else ("rebuilding-row",)
+                script.append((dict(s, barrier=rebuild), d, row))
+        ok, ctx, events = _run_watch(monkeypatch, tmp_path, script)
+        assert [e for e in events if e["kind"] == "anomaly"] == []
+
+    def test_progress_gap_with_moving_numbers_still_scores(self, tmp_path):
+        import tools.playwright_smoke as ps
+
+        ctx = ps.RunContext(tmp_path / "rebuild", "rebuild", verbose=False)
+        gate = ps._PersistenceGate()
+        fired = [
+            ps._gate_desync(ctx, _FakePage(), gate, "enrichment",
+                            ("progress_gap", f"api={40 + i}% dom={20 + i}%"),
+                            api_state="running", api_progress=40 + i,
+                            dom_row={"state": "running", "progress": 20 + i},
+                            group_phase={}, now=float(i))
+            for i in range(3)
+        ]
+        assert fired == [False, True, False]
+
+    def test_main_prints_the_op5_advisory(self, capsys, tmp_path):
+        import tools.phase145_uat.run_session as rs
+
+        rc = rs.main(["--project-id", "p", "--iterations", "1", "--operations", "Op-5",
+                      "--api-url", "http://127.0.0.1:1", "--out-root", str(tmp_path / "o"),
+                      "--output", str(tmp_path / "s.md")])
+        assert rc == 3  # unreachable daemon, after the advisory
+        assert "NOTE: Op-5 runs 1 iteration" in capsys.readouterr().out
+
+    def test_scorecard_legend_says_desyncs_are_two_poll_gated(self):
+        md = render_scorecard(_manifest_with([]), today="2026-10-18")
+        legend = md.split("## Results")[0]
+        assert "2 consecutive polls" in legend
+
+    def test_scorecard_counter_note_says_what_the_denominator_is(self):
+        r = IterResult(op_id="Op-1", iter_num=1, run_dir="/r", status="pass",
+                       invariants=dict.fromkeys(SHIPPED_INVARIANTS, True),
+                       invariant_counters={
+                           "I16": {"evaluated": 44, "vacuous": 0, "transient": 0, "emitted": 0}},
+                       poll_count=52)
+        md = render_scorecard(_manifest_with([r]), today="2026-10-18")
+        assert "I16 evaluated 44 of 52 polls (grace/recovery skipped)" in md
+
+    def test_iter_result_ignores_unknown_manifest_keys(self):
+        # A manifest written by a newer harness must still load here.
+        r = IterResult.from_json({"op_id": "Op-1", "iter_num": 1, "run_dir": "/r",
+                                  "status": "pass", "from_the_future": 1})
+        assert r.op_id == "Op-1"

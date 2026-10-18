@@ -49,7 +49,7 @@ import signal
 import subprocess
 import sys
 import time
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
@@ -473,7 +473,9 @@ class IterResult:
 
     @classmethod
     def from_json(cls, data: dict[str, Any]) -> "IterResult":
-        return cls(**data)
+        # Ignore keys a newer harness added, so its manifests still resume.
+        known = {f.name for f in fields(cls)}
+        return cls(**{k: v for k, v in data.items() if k in known})
 
 
 @dataclass
@@ -788,9 +790,12 @@ def _unshipped_counter_notes(r: IterResult) -> list[str]:
         c = r.invariant_counters.get(inv_id)
         if inv_id in SHIPPED_INVARIANTS or not c:
             continue
-        polls = f"/{r.poll_count}" if r.poll_count else ""
+        # poll_count includes the startup-grace and reload-recovery polls,
+        # where invariants do not run.
+        polls = (f" of {r.poll_count} polls (grace/recovery skipped)"
+                 if r.poll_count else " polls")
         out.append(
-            f"{inv_id} evaluated {c.get('evaluated', 0)}{polls} polls, "
+            f"{inv_id} evaluated {c.get('evaluated', 0)}{polls}, "
             f"vacuous {c.get('vacuous', 0)}, transient {c.get('transient', 0)}"
         )
     return out
@@ -909,7 +914,10 @@ def render_scorecard(manifest: SessionManifest, *, today: Optional[str] = None) 
     lines += [
         "**Status legend:** `pass` = all invariants held; `FAIL` = at least "
         "one invariant fired OR smoke exited non-zero; `ERR` = subprocess "
-        "crash / missing summary; `skip` = daemon /health unreachable.",
+        "crash / missing summary; `skip` = daemon /health unreachable. "
+        "A desync or anomaly counts only when it holds for 2 consecutive polls "
+        "(harness H1, 2026-10-18; earlier scorecards counted single samples); "
+        "one-poll hits show as `transient …` in Notes.",
         "",
         "## Results",
         "",

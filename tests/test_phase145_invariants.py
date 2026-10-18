@@ -862,13 +862,71 @@ def test_persistence_gate_keeps_counting_when_the_same_rows_change_signature() -
     assert _should_emit_invariant_failure(
         "I1", ev_b, pending=pending, last_emitted=emitted
     )
-    # Identical evidence → suppressed by dedup; a further change re-emits.
+    # Identical evidence → suppressed by dedup. A changed signature after
+    # the emission re-emits only once it has itself held for 2 ticks.
     assert not _should_emit_invariant_failure(
         "I1", ev_b, pending=pending, last_emitted=emitted
+    )
+    assert not _should_emit_invariant_failure(
+        "I1", ev_a, pending=pending, last_emitted=emitted
     )
     assert _should_emit_invariant_failure(
         "I1", ev_a, pending=pending, last_emitted=emitted
     )
+
+
+def test_persistence_gate_does_not_reemit_on_every_detail_change() -> None:
+    # Review of H4: once a streak had emitted, every changed signature on
+    # the same rows emitted again at once — an I15 chip climbing 101%,
+    # 102%, ... flooded one failure (and one screenshot) per poll.
+    from tools.playwright_smoke import _should_emit_invariant_failure
+    pending: dict = {}
+    emitted: dict = {}
+    fired = [
+        _should_emit_invariant_failure(
+            "I15", {"failures": [{"stage_id": "catalogue", "percent_value": 100.0 + i}]},
+            pending=pending, last_emitted=emitted,
+        )
+        for i in range(1, 7)
+    ]
+    assert fired == [False, True, False, False, False, False]
+
+
+def test_persistence_gate_unrelated_failure_ends_the_streak_and_its_dedup() -> None:
+    # A, A (emit), B (unrelated), A, A: the second A streak is a new
+    # incident and emits again.
+    from tools.playwright_smoke import _should_emit_invariant_failure
+    pending: dict = {}
+    emitted: dict = {}
+    a = {"failures": [{"stage_id": "atlas", "row_state": "running"}]}
+    b = {"failures": [{"stage_id": "rules", "row_state": "running"}]}
+    fired = [
+        _should_emit_invariant_failure("I16", ev, pending=pending, last_emitted=emitted)
+        for ev in (a, a, b, a, a)
+    ]
+    assert fired == [False, True, False, False, True]
+
+
+@pytest.mark.parametrize("first,second", [
+    # pausing → paused: the indicator missing across a phase change is two
+    # transition lags, not one persistent failure.
+    ({"group": "deep_enrichment", "phase": "pausing", "marked_count": 0, "marked_stages": []},
+     {"group": "deep_enrichment", "phase": "paused", "marked_count": 0, "marked_stages": []}),
+    # missing then duplicated at two consecutive handoffs: different failures.
+    ({"group": "finalize", "phase": "running", "marked_count": 0, "marked_stages": []},
+     {"group": "finalize", "phase": "running", "marked_count": 2,
+      "marked_stages": ["concepts", "audit"]}),
+])
+def test_persistence_gate_group_keyed_failure_mode_change_restarts(first, second) -> None:
+    # Review of H4: I1/I13 identities were the group alone, so two
+    # different one-tick lags in one group chained into an emission.
+    from tools.playwright_smoke import _should_emit_invariant_failure
+    pending: dict = {}
+    emitted: dict = {}
+    assert not _should_emit_invariant_failure(
+        "I13", {"failures": [first]}, pending=pending, last_emitted=emitted)
+    assert not _should_emit_invariant_failure(
+        "I13", {"failures": [second]}, pending=pending, last_emitted=emitted)
 
 
 def test_persistence_gate_counts_a_lag_rolling_across_rows() -> None:

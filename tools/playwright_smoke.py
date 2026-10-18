@@ -898,13 +898,18 @@ def _queue_snapshot_for(api: Api, pid: str) -> Optional[dict[str, Any]]:
 INVARIANT_PERSISTENCE_TICKS = 2
 
 # Keys of an invariant's `evidence["failures"]` entries that say WHICH row
-# or group failed (I1/I13: group; I2/I14/I15/I16: stage_id; I3: group and
-# downstream_stage). The rest is detail that may change between ticks.
-_FAILURE_IDENTITY_KEYS: tuple[str, ...] = ("group", "stage_id", "downstream_stage")
+# or group failed, and in which group phase (I1/I13: group + phase;
+# I2/I14/I15/I16: stage_id; I3: group + phase + downstream_stage). The
+# rest is detail that may change between ticks.
+_FAILURE_IDENTITY_KEYS: tuple[str, ...] = ("group", "phase", "stage_id", "downstream_stage")
 
 
 def _failure_identities(evidence: Any) -> frozenset[str]:
     """The rows/groups an evidence dict's failures are about (H4).
+
+    I13 adds its failure mode (indicator missing vs duplicated), so two
+    different one-tick lags in one group are two incidents; a phase
+    change (pausing → paused) likewise starts a new one.
 
     Empty for evidence without a `failures` list (desync and anomaly
     evidence): those streaks continue only on an identical signature.
@@ -917,6 +922,8 @@ def _failure_identities(evidence: Any) -> frozenset[str]:
         if not isinstance(f, dict):
             continue
         ident = [(k, str(f[k])) for k in _FAILURE_IDENTITY_KEYS if k in f]
+        if isinstance(f.get("marked_count"), int):
+            ident.append(("mode", "missing" if f["marked_count"] == 0 else "duplicated"))
         if ident:
             out.add(json.dumps(ident))
     return frozenset(out)
@@ -926,28 +933,34 @@ def _should_emit_invariant_failure(
     invariant_id: str,
     evidence: dict[str, Any],
     *,
-    pending: dict[str, tuple[str, int]],
+    pending: dict[str, tuple[str, int, int]],
     last_emitted: dict[str, str],
     persistence: int = INVARIANT_PERSISTENCE_TICKS,
     transients: Optional[list[tuple[str, int]]] = None,
 ) -> bool:
     """Decide whether THIS observation should produce an event.
 
-    Mutates `pending` and `last_emitted` in place. Returns True iff this
-    tick is the first to cross the persistence threshold for the current
-    evidence signature; returns False both during the warm-up ticks
-    (count < persistence) and on identical re-observations after emit.
+    Mutates `pending` and `last_emitted` in place. `pending[id]` is
+    `(signature, streak_ticks, signature_ticks)`: consecutive failing
+    ticks of the streak, and of the current exact signature.
 
     A changed signature continues the streak when it is about the same
-    rows or groups (`_failure_identities` overlap, H4): a failure whose
-    details shift every tick — a multi-row lag rolling from {atlas, rules}
-    to {rules, concepts}, a row whose wrong state changes — used to reset
-    the count to 1 and never emit. Unrelated failures on consecutive
-    ticks (a stage-handoff stair) still restart it.
+    rows or groups in the same mode (`_failure_identities` overlap, H4):
+    a failure whose details shift every tick — a multi-row lag rolling
+    from {atlas, rules} to {rules, concepts}, a row whose wrong state
+    changes — used to reset the count to 1 and never emit. An unrelated
+    failure (no overlap: a stage-handoff stair, a group whose phase or
+    I13 mode changed) ends the streak and starts a new one, which is a
+    new incident for dedup.
 
-    When a new signature replaces a pending one that never reached the
-    threshold, the replaced `(signature, ticks)` is appended to
-    `transients` (if given): that streak ended as a transient.
+    Returns True once per streak, on the first tick it reaches
+    `persistence`; later in the streak only for a new signature that has
+    itself held for `persistence` ticks (a value climbing every tick does
+    not emit every tick). False during warm-up and on re-observations.
+
+    When a new streak replaces one that never reached the threshold, the
+    replaced `(signature, ticks)` is appended to `transients` (if given):
+    that streak ended as a transient.
 
     Evidence is serialised with sort_keys + default=str so the signature
     is stable across runs and dict-iteration order. Any unhashable or
@@ -956,18 +969,22 @@ def _should_emit_invariant_failure(
     a Path or a frozenset.
     """
     sig = json.dumps(evidence, sort_keys=True, default=str)
-    idents = _failure_identities(evidence)
     prev = pending.get(invariant_id)
-    if prev and (prev[0] == sig or idents & _failure_identities(json.loads(prev[0]))):
-        new_count = prev[1] + 1
+    if prev and prev[0] == sig:
+        streak, sig_ticks = prev[1] + 1, prev[2] + 1
+    elif prev and _failure_identities(evidence) & _failure_identities(json.loads(prev[0])):
+        streak, sig_ticks = prev[1] + 1, 1
     else:
-        new_count = 1
-        if prev and prev[1] < persistence and transients is not None:
-            transients.append((prev[0], prev[1]))
-    pending[invariant_id] = (sig, new_count)
-    if new_count < persistence:
+        streak, sig_ticks = 1, 1
+        if prev:
+            last_emitted.pop(invariant_id, None)  # new incident
+            if prev[1] < persistence and transients is not None:
+                transients.append((prev[0], prev[1]))
+    pending[invariant_id] = (sig, streak, sig_ticks)
+    if streak < persistence:
         return False
-    if last_emitted.get(invariant_id) == sig:
+    emitted = last_emitted.get(invariant_id)
+    if emitted is not None and (emitted == sig or sig_ticks < persistence):
         return False
     last_emitted[invariant_id] = sig
     return True
@@ -975,7 +992,7 @@ def _should_emit_invariant_failure(
 
 def _clear_pending_invariant(
     invariant_id: str,
-    pending: dict[str, tuple[str, int]],
+    pending: dict[str, tuple[str, int, int]],
     persistence: int = INVARIANT_PERSISTENCE_TICKS,
 ) -> Optional[tuple[str, int]]:
     """Drop the persistence buffer for an invariant that just passed.
@@ -989,7 +1006,7 @@ def _clear_pending_invariant(
     """
     prev = pending.pop(invariant_id, None)
     if prev is not None and prev[1] < persistence:
-        return prev
+        return prev[0], prev[1]
     return None
 
 
@@ -1017,9 +1034,22 @@ class _PersistenceGate:
     a transient event carries, plus `ticks`.
     """
 
-    pending: dict[str, tuple[str, int]] = field(default_factory=dict)
+    pending: dict[str, tuple[str, int, int]] = field(default_factory=dict)
     last_emitted: dict[str, str] = field(default_factory=dict)
     payloads: dict[str, dict[str, Any]] = field(default_factory=dict)
+
+    def has_sub_threshold(self) -> bool:
+        """A streak is pending that has not reached the threshold yet."""
+        return any(p[1] < INVARIANT_PERSISTENCE_TICKS for p in self.pending.values())
+
+    def flush(self) -> list[dict[str, Any]]:
+        """End every streak — the watch is returning, or a reload broke
+        the observation. Returns the transients; clears all state."""
+        out = [t for t in (self.clear(key) for key in list(self.pending)) if t is not None]
+        self.pending.clear()
+        self.payloads.clear()
+        self.last_emitted.clear()
+        return out
 
     def observe(self, key: str, evidence: dict[str, Any], payload: dict[str, Any]) -> _GateStep:
         replaced: list[tuple[str, int]] = []
@@ -1119,6 +1149,34 @@ def _stage_disagreement(
     return disagreement
 
 
+def _invariant_counters(ctx: "RunContext", invariant_id: str) -> dict[str, int]:
+    return ctx.summary.invariant_counters.setdefault(
+        invariant_id, {"evaluated": 0, "vacuous": 0, "transient": 0, "emitted": 0},
+    )
+
+
+def _flush_gates(
+    ctx: "RunContext",
+    now: float,
+    *,
+    desync_gate: _PersistenceGate,
+    anomaly_gate: _PersistenceGate,
+    invariant_gate: Optional[_PersistenceGate] = None,
+) -> None:
+    """End every pending streak and log the ones below the threshold as
+    transients. Called before watch_until_idle returns (else a one-poll
+    hit on the last poll vanished — review of H1) and, for the desync and
+    anomaly gates only, on a scheduled refresh: a lag before the reload
+    and one after it are two observations, not one 2-poll streak."""
+    _log_transients(ctx, "desync", desync_gate.flush(), now)
+    _log_transients(ctx, "anomaly", anomaly_gate.flush(), now)
+    if invariant_gate is None:
+        return
+    for t in invariant_gate.flush():
+        _invariant_counters(ctx, t["invariant_id"])["transient"] += 1
+        ctx.log(Event(now, "invariant_transient", t))
+
+
 def _gate_invariants(
     ctx: "RunContext",
     page: Page,
@@ -1136,9 +1194,7 @@ def _gate_invariants(
     """
     emitted_any = False
     for r in results:
-        c = ctx.summary.invariant_counters.setdefault(
-            r.invariant_id, {"evaluated": 0, "vacuous": 0, "transient": 0, "emitted": 0},
-        )
+        c = _invariant_counters(ctx, r.invariant_id)
         c["evaluated"] += 1
         if getattr(r, "vacuous", False):
             c["vacuous"] += 1
@@ -1524,6 +1580,12 @@ def watch_until_idle(
     # buffer (pending) and the last EMITTED signature (dedup). See
     # _should_emit_invariant_failure for the full contract.
     invariant_gate = _PersistenceGate()
+    gates = {"desync_gate": desync_gate, "anomaly_gate": anomaly_gate,
+             "invariant_gate": invariant_gate}
+    # Review of H1: a streak still below the threshold when the run settles
+    # gets up to (threshold - 1) more polls to score or clear, so a
+    # disagreement that starts on the settle poll is not dropped.
+    settle_deferrals = 0
     saw_running = False
     idle_since: Optional[float] = None
     next_poll = 0.0
@@ -1564,6 +1626,7 @@ def watch_until_idle(
             _log_unfired_pause(ctx, now_wall, pause_at_secs=pause_at_secs,
                                pause_fired=pause_fired, resume_at_secs=resume_at_secs,
                                resume_fired=resume_fired, elapsed=elapsed)
+            _flush_gates(ctx, now_wall, **gates)
             return False
 
         # Phase 145 T3: scheduled side effects. _advance_scheduled_actions
@@ -1599,6 +1662,10 @@ def watch_until_idle(
                     # re-hydrates (avoids racing React's mount).
                     post_reload_recovery = True
                     barrier_key = None
+                    # Desync / anomaly streaks end here (the invariant gate
+                    # keeps its buffer across the reload, T3 design).
+                    _flush_gates(ctx, now_wall, desync_gate=desync_gate,
+                                 anomaly_gate=anomaly_gate)
                     ctx.snap(page, "after_scheduled_refresh")
             elif action == "update":
                 ctx.log(Event(now_wall, "note", {
@@ -1864,12 +1931,17 @@ def watch_until_idle(
                 if _gate_invariants(ctx, page, invariant_gate, inv_results, now_wall):
                     ok = False
 
-            if saw_running and idle_since and (now_mono - idle_since) >= settle_seconds:
+            settled = bool(saw_running and idle_since and (now_mono - idle_since) >= settle_seconds)
+            if (settled and settle_deferrals < INVARIANT_PERSISTENCE_TICKS - 1
+                    and any(g.has_sub_threshold() for g in gates.values())):
+                settle_deferrals += 1  # one more poll to score or clear it
+            elif settled:
                 ctx.log(Event(now_wall, "note", {"detail": "settled_idle", "elapsed_s": round(elapsed, 1)}))
                 ctx.snap(page, "settled_idle")
                 _log_unfired_pause(ctx, now_wall, pause_at_secs=pause_at_secs,
                                    pause_fired=pause_fired, resume_at_secs=resume_at_secs,
                                    resume_fired=resume_fired, elapsed=elapsed)
+                _flush_gates(ctx, now_wall, **gates)
                 return ok
 
             # If we never saw a running state and it's been >startup_grace_seconds,
@@ -1892,12 +1964,14 @@ def watch_until_idle(
                     }))
                     ctx.summary.error_count += 1
                     ctx.snap(page, "no_activity_unexpected")
+                    _flush_gates(ctx, now_wall, **gates)
                     return False
                 ctx.log(Event(now_wall, "note", {"detail": "no_activity_observed", "elapsed_s": round(elapsed, 1)}))
                 ctx.snap(page, "no_activity")
                 _log_unfired_pause(ctx, now_wall, pause_at_secs=pause_at_secs,
                                    pause_fired=pause_fired, resume_at_secs=resume_at_secs,
                                    resume_fired=resume_fired, elapsed=elapsed)
+                _flush_gates(ctx, now_wall, **gates)
                 return ok
 
         time.sleep(0.25)

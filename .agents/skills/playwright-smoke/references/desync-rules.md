@@ -92,6 +92,17 @@ Once scored, the same (stage, kind) is not re-emitted while it persists.
 When the stage agrees again its dedup signature clears, so a recurrence
 scores again.
 
+Streak boundaries:
+- A poll where the stage's row is not rendered (collapsed group, empty
+  DOM) neither continues nor ends a streak.
+- A scheduled refresh (Op-3) ends every desync and anomaly streak: a lag
+  just before the reload and one just after it are logged as two
+  transients, not scored as one 2-poll desync.
+- When the run settles with a streak still at one poll, the watch polls
+  once more so the streak can score or clear; any streak still below the
+  threshold when the watch returns (settle, timeout, no activity) is
+  logged as a transient rather than dropped.
+
 Each desync / transient payload carries the stage's context from the
 same poll (H5): `group`, `group_phase`, `group_finished_at`,
 `journal_run_id`, `stage_result` (the group's `stage_results` entry).
@@ -112,7 +123,11 @@ gate (`anomaly`, `anomaly_count`) and log one-poll hits as
 
 The barrier checks (H3) follow the panel's design: under a rebuild
 barrier the RebuildingRow replaces the banner; under any other barrier
-the banner hides while a group runs. Nothing is expected until the
+the banner hides while a group runs. Known edge: the panel hides the
+banner on its per-stage running flags, and `structural` has none, so a
+non-rebuild barrier while fast_sync is at structural shows the banner and
+logs `barrier_banner_shown_while_group_running`; Op-1..Op-5 run no
+non-rebuild barrier. Nothing is expected until the
 barrier has been seen for `BARRIER_UI_GRACE_SECONDS` (15 s): the
 dashboard learns the barrier from its 10 s `/pipeline/health` poll. A
 scheduled refresh restarts that window.
@@ -122,7 +137,14 @@ scheduled refresh restarts that window.
 The I1–I16 invariants use the same gate, with one difference: their
 evidence lists failing rows or groups, and a streak continues across a
 changed signature when the failing rows/groups overlap (H4), so a lag
-that rolls across rows still scores. Each invariant's per-poll
+that rolls across rows still scores. Identity is the stage (I2, I14, I15,
+I16), or the group and its phase (I1, I13; I3 adds the downstream stage),
+plus I13's mode (indicator missing vs duplicated): a phase change or a
+different failure mode starts a new streak. A streak emits once when it
+reaches 2 polls; later in the same streak it emits again only for a new
+signature that has itself held for 2 polls, so a value that changes
+every poll does not emit every poll. An unrelated failure ends the
+streak, and a later recurrence is a new incident. Each invariant's per-poll
 `evaluated` / `vacuous` / `transient` / `emitted` counts land in
 `summary.json` `invariant_counters`; a one-poll failure is an
 `invariant_transient` event.
