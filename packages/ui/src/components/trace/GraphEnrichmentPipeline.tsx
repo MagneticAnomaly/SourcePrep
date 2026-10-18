@@ -1028,6 +1028,9 @@ function StageRow({
 
 // ── Main Component ───────────────────────────────────────────
 
+/** Initial value of the panel's previous-project ref: no project has rendered yet. */
+const NOT_YET_RENDERED = Symbol('not yet rendered');
+
 export function GraphEnrichmentPipeline({
   archeology,
   onCancelArcheology,
@@ -1171,7 +1174,12 @@ export function GraphEnrichmentPipeline({
   }>({});
   const wasRebuildingRef = useRef<boolean>(false);
 
-  const prevProjectIdRef = useRef(projectId);
+  // Phase 145 M1 follow-up P3: a mount counts as a project change. The
+  // dashboard remounts every panel on a switch (`<ModularDashboard
+  // key={selectedProjectId}>`), and the new instance's first render still
+  // carries the outgoing project's status props, so seeding this ref with
+  // the incoming id let that render record and snapshot them.
+  const prevProjectIdRef = useRef<string | undefined | typeof NOT_YET_RENDERED>(NOT_YET_RENDERED);
   const projectChangedThisRender = prevProjectIdRef.current !== projectId;
   if (projectChangedThisRender) {
     wasCompleteRef.current = {};
@@ -1792,8 +1800,9 @@ export function GraphEnrichmentPipeline({
     // Finalize miscellaneous (atlas) (Phase 118 U14)
     'Waiting for modules', 'Ready to build',
   ]);
-  // Phase 145 M1 follow-up P3: not on the render where projectId changed.
-  // Its status props still describe the OUTGOING project (the same reason
+  // Phase 145 M1 follow-up P3: not on the render where projectId changed,
+  // a mount included (see prevProjectIdRef). Its status props still
+  // describe the OUTGOING project (the same reason
   // rebuildSnapshotDecision skips it), so recording here refilled the refs
   // cleared above with that project's state and stats, and a rebuild then
   // painted them onto the new project's wiped rows (SourcePrep's "751

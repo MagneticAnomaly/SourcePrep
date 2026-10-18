@@ -9,12 +9,17 @@
  *
  * The panel remembers, per stage, whether it was ever complete and its last
  * good stats line, and restores that line during a rebuild when the live one
- * is a "Not run"-style sentinel (Phase 118 U3/U14). Both refs are cleared on
- * the render where projectId changes, but that render still carries the
- * OUTGOING project's status props (the dashboard resets them from an effect),
- * and the recording loop later in the same render refilled both refs from
- * them. 7b31ad08 fixed the same render for the rebuild snapshot only.
+ * is a "Not run"-style sentinel (Phase 118 U3/U14). The first render for a
+ * new project still carries the OUTGOING project's status props, because the
+ * dashboard resets them from an effect, and the recording loop wrote them
+ * into both refs. In the dashboard that render is a MOUNT:
+ * `<ModularDashboard key={selectedProjectId}>` (App.tsx) remounts every
+ * panel on a switch, so the refs start empty and the id they were created
+ * with is already the new one. An in-place switch (same instance, new
+ * projectId) had the same defect after clearing the refs. Both paths are
+ * pinned. 7b31ad08 fixed the in-place path for the rebuild snapshot only.
  */
+import type { ReactElement } from 'react';
 import { describe, it, expect, afterEach } from 'vitest';
 import { render, screen, cleanup } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
@@ -65,44 +70,56 @@ const powerMateRebuilding: GraphEnrichmentPipelineProps = {
   barrier: { active: true, reason: 'rebuild' },
 };
 
-function switchToPowerMateMidRebuild() {
-  const { rerender } = render(<GraphEnrichmentPipeline {...sourcePrep} />);
-  expect(screen.getByTestId('pipeline-stage-row-clustering')).toHaveTextContent('751 modules');
-  // The switch render: the new id, the outgoing project's props.
-  rerender(<GraphEnrichmentPipeline {...sourcePrep} projectId="powermate" />);
-  // The dashboard's reset effect, then PowerMateReborn's own status.
-  rerender(<GraphEnrichmentPipeline {...powerMateRebuilding} />);
-}
+/** The same rebuild while still in Fast Sync: the deep group has no live run to anchor on. */
+const powerMateRebuildingInFastSync: GraphEnrichmentPipelineProps = {
+  ...powerMateRebuilding,
+  fastSyncPhase: 'running',
+  fastCurrentStage: 'catalogue',
+  augmenting: true,
+  deepEnrichmentPhase: undefined,
+  deepCurrentStage: undefined,
+  groupReasoningRunning: false,
+  groupReasoning: { enabled: true, group_count: 0, analyzed: 0, running: false },
+};
 
-describe('GraphEnrichmentPipeline — P3 project switch', () => {
+type Switch = (outgoing: GraphEnrichmentPipelineProps, incoming: GraphEnrichmentPipelineProps) => void;
+
+/** Render the outgoing project, switch, then render the incoming project's own props. */
+const SWITCHES: [string, Switch][] = [
+  ['a remount (ModularDashboard key, the dashboard path)', (outgoing, incoming) => {
+    render(<GraphEnrichmentPipeline {...outgoing} />).unmount();
+    // The new instance's first render: the new id, the outgoing project's props.
+    const { rerender } = render(<GraphEnrichmentPipeline {...outgoing} projectId={incoming.projectId} />);
+    // The dashboard's reset effects, then the incoming project's own status.
+    rerender(<GraphEnrichmentPipeline {...incoming} />);
+  }],
+  ['an in-place projectId change', (outgoing, incoming) => {
+    const { rerender } = render(<GraphEnrichmentPipeline {...outgoing} />);
+    rerender(<GraphEnrichmentPipeline {...outgoing} projectId={incoming.projectId} />);
+    rerender(<GraphEnrichmentPipeline {...incoming} />);
+  }],
+];
+
+const row = (id: string) => screen.getByTestId(`pipeline-stage-row-${id}`);
+
+describe.each(SWITCHES)('GraphEnrichmentPipeline — P3 project switch by %s', (_name, switchProject) => {
   it("a wiped row does not restore the previous project's stats during a rebuild", () => {
-    switchToPowerMateMidRebuild();
-    expect(screen.getByTestId('pipeline-stage-row-clustering')).not.toHaveTextContent('751');
-    expect(screen.getByTestId('pipeline-stage-row-deep_knowledge')).not.toHaveTextContent('9761');
+    switchProject(sourcePrep, powerMateRebuilding);
+    expect(row('clustering')).not.toHaveTextContent('751');
+    expect(row('deep_knowledge')).not.toHaveTextContent('9761');
   });
 
   it("the previous project's completed rows are not frozen green on the new one", () => {
     // Freeze-green keeps a previously complete row green during a rebuild
-    // while its group has no live run to anchor on: here the rebuild is
-    // still in Fast Sync and this project has no clustering output. Only
-    // SourcePrep's clustering was ever complete.
-    const { rerender } = render(<GraphEnrichmentPipeline {...sourcePrep} />);
-    rerender(<GraphEnrichmentPipeline {...sourcePrep} projectId="powermate" />);
-    rerender(<GraphEnrichmentPipeline
-      {...powerMateRebuilding}
-      fastSyncPhase="running"
-      fastCurrentStage="catalogue"
-      augmenting
-      deepEnrichmentPhase={undefined}
-      deepCurrentStage={undefined}
-      groupReasoningRunning={false}
-      groupReasoning={{ enabled: true, group_count: 0, analyzed: 0, running: false }}
-    />);
-    expect(screen.getByTestId('pipeline-stage-row-clustering')).not.toHaveAttribute('data-stage-state', 'complete');
+    // while its group has no live run to anchor on. This project has no
+    // clustering output; only SourcePrep's clustering was ever complete.
+    switchProject(sourcePrep, powerMateRebuildingInFastSync);
+    expect(row('clustering')).not.toHaveAttribute('data-stage-state', 'complete');
   });
+});
 
-  it('still restores the same project\'s last good stats when a rebuild wipes a row', () => {
-    // The Phase 118 behaviour the fix keeps: PowerMateReborn's own figures.
+describe('GraphEnrichmentPipeline — P3 keeps the same-project restore', () => {
+  it("restores the project's own last good stats when a rebuild wipes a row", () => {
     const own: GraphEnrichmentPipelineProps = {
       ...sourcePrep,
       projectId: 'powermate',
@@ -111,6 +128,21 @@ describe('GraphEnrichmentPipeline — P3 project switch', () => {
     const { rerender } = render(<GraphEnrichmentPipeline {...own} />);
     rerender(<GraphEnrichmentPipeline {...own} />);
     rerender(<GraphEnrichmentPipeline {...powerMateRebuilding} />);
-    expect(screen.getByTestId('pipeline-stage-row-clustering')).toHaveTextContent('6 modules');
+    expect(row('clustering')).toHaveTextContent('6 modules');
+  });
+
+  it('a freshly mounted panel restores from its second render on', () => {
+    // The mount render is skipped (it may carry the outgoing project's
+    // props); any later render with the project's own data records it.
+    const own: GraphEnrichmentPipelineProps = {
+      ...sourcePrep,
+      projectId: 'powermate',
+      modules: { enabled: true, module_count: 6, total_files_clustered: 6, running: false },
+    };
+    const panel = (p: GraphEnrichmentPipelineProps): ReactElement => <GraphEnrichmentPipeline {...p} />;
+    const { rerender } = render(panel(own));
+    rerender(panel({ ...own }));
+    rerender(panel(powerMateRebuilding));
+    expect(row('clustering')).toHaveTextContent('6 modules');
   });
 });
