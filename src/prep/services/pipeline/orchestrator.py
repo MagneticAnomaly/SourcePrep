@@ -288,6 +288,13 @@ def _worker_skip_reason(worker_result: Any) -> str | None:
     return None
 
 
+# Phase 145 P1: the slot error ``_advance_pipeline``'s stuck-slot reset
+# cancels with. ``_on_build_transition`` ignores a FAILED slot that carries
+# it, so the reset is never read as a user stop. It must not contain a
+# user-stop marker ("paused by user" / "cancelled by user").
+_SLOT_RESET_ERROR = "Stuck slot force-reset for a re-dispatch"
+
+
 # The groups in pipeline order. A run that is started continues through every
 # later group (2026-10-16, FINDING_pipeline-stops-at-group-boundaries); the
 # groups remain only as rebuild scopes and display headers.
@@ -2788,8 +2795,16 @@ class PipelineOrchestrator:
         self._advance_pipeline(sm)
         return True
 
-    def _advance_pipeline(self, run: PipelineGroupStateMachine) -> None:
-        """Advance to the next stage in the pipeline, or finish."""
+    def _advance_pipeline(
+        self, run: PipelineGroupStateMachine, continue_pipeline: bool = True,
+    ) -> None:
+        """Advance to the next stage in the pipeline, or finish.
+
+        ``continue_pipeline=False`` finishes a group without starting more
+        work after it (the next group, deepening or coverage re-triggers):
+        ``_pause_group`` passes it when the run's last stage finished during
+        the pause flush (Phase 145 P1).
+        """
         pfl = self._get_file_logger(run.project_id)
         if run.current_stage_index >= len(run.stages):
             # All stages complete — formal transition
@@ -2864,7 +2879,7 @@ class PipelineOrchestrator:
                 # Phase 74: Concept seeding now handled by Stage 13 (CONCEPTS) in Finalize group
             # Phase 48 (P48-F5): After deep enrichment completes in auto mode,
             # check if deepening has converged. If not, re-trigger.
-            if run.group == "deep_enrichment":
+            if run.group == "deep_enrichment" and continue_pipeline:
                 self._maybe_retrigger_deepening(run.project_id, pfl)
 
             # Phase 117: Clear barrier if scope="enrichment" (deep_enrichment boundary)
@@ -2881,7 +2896,7 @@ class PipelineOrchestrator:
             # Continue to finalize, whoever started this run (2026-10-05,
             # 3596543a; one rule since 2026-10-16). run_finalize's own
             # up-to-date gate still no-ops a genuinely fresh finalize.
-            if run.group == "deep_enrichment":
+            if run.group == "deep_enrichment" and continue_pipeline:
                 try:
                     result = self._continue_pipeline(
                         run.project_id, ("finalize",), reason="deep_completed",
@@ -2935,8 +2950,12 @@ class PipelineOrchestrator:
                 if run.project_id in self._explicit_runs:
                     self._explicit_runs.discard(run.project_id)
                     chain_reason = "explicit"
+                # A pause landed as the last stage finished: stop here.
+                if not continue_pipeline:
+                    should_chain = False
+                    chain_reason = "paused"
                 # Phase 26 (S-26.5): Budget throttle — skip chain if budget exhausted
-                if chain_reason != "explicit":
+                if should_chain and chain_reason != "explicit":
                     try:
                         from prep.services.pipeline_budget import budget as _budget
                         if not _budget.check_allowed(run.project_id):
@@ -3012,9 +3031,10 @@ class PipelineOrchestrator:
                 # coverage gap check.  If there are still untraced or
                 # stale files (e.g. Rust engine missed them, or new files
                 # appeared during the run), auto-retrigger fast_sync.
-                self._maybe_retrigger_for_coverage(
-                    run.project_id, "fast_sync", pfl,
-                )
+                if continue_pipeline:
+                    self._maybe_retrigger_for_coverage(
+                        run.project_id, "fast_sync", pfl,
+                    )
             return
 
         stage_str = run.stages[run.current_stage_index]
@@ -3309,11 +3329,16 @@ class PipelineOrchestrator:
         started = self._orchestrator.start(run.project_id, build_type, worker)
 
         if not started:
+            # A reset, not a stop: the stage re-dispatches on the slot under
+            # the scheduler slot, heartbeat timer and journal start it holds
+            # already. The marker keeps _on_build_transition from reading
+            # the cancel as a user stop (Phase 145 P1). If the retry cannot
+            # start either, the RuntimeError fails the stage.
             logger.warning(
                 "Stage %s slot already active for %s — force-resetting stuck slot",
                 stage.value, run.project_id,
             )
-            self._orchestrator.cancel(run.project_id, build_type)
+            self._orchestrator.cancel(run.project_id, build_type, reason=_SLOT_RESET_ERROR)
             time.sleep(0.1)
             started = self._orchestrator.start(run.project_id, build_type, worker)
             if not started:
@@ -3474,6 +3499,20 @@ class PipelineOrchestrator:
         elif new_phase == BuildPhase.FAILED:
             slot = self._orchestrator.status(project_id, build_type)
             error_msg = f"Stage {stage.value} failed: {slot.error}"
+
+            # Phase 145 P1: _advance_pipeline's stuck-slot reset cancelled
+            # the slot to re-dispatch this stage on it at once. That is not
+            # a verdict: record nothing, and keep the scheduler slot,
+            # heartbeat timer and journal row the retried stage runs under.
+            # Before, the cancel's "Cancelled by user" text landed on the
+            # user-stop row below, so S1 said user_stopped (rendered idle)
+            # while the retried worker ran.
+            if slot.error == _SLOT_RESET_ERROR:
+                logger.info(
+                    "Pipeline %s/%s — stage %s slot force-reset; re-dispatching",
+                    project_id, matching_run.group, stage.value,
+                )
+                return
 
             if matching_run.state in (PipelineState.PAUSING, PipelineState.PAUSED, PipelineState.QUEUED):
                 logger.info(
@@ -3647,8 +3686,14 @@ class PipelineOrchestrator:
         if new_phase == BuildPhase.COMPLETED:
             _deferred_resume = pipeline_scheduler.release(project_id, stage, _old_release_node)
 
-        # Advance outside the lock
-        if matching_run and matching_run.is_active and not _abort:
+        # Advance outside the lock, and only while RUNNING. Phase 145 P1:
+        # PAUSING and CANCELLING are active too, but a stop is in flight;
+        # dispatching here started the next stage (or, before PAUSING
+        # recorded completions, the same stage again with a fresh unpaused
+        # token) under the stop, and the worker could outlive PAUSED. Under
+        # PAUSING, STAGE_COMPLETED above has recorded the stage and moved
+        # the index; _pause_group (or _cancel_group) settles the run.
+        if matching_run and matching_run.state == PipelineState.RUNNING and not _abort:
             try:
                 self._advance_pipeline(matching_run)
             except Exception as exc:
@@ -4299,12 +4344,38 @@ class PipelineOrchestrator:
             if next_entry:
                 self._resume_queued_pipeline(next_entry.project_id, next_entry.stage)
 
+        # Phase 145 P1: a worker that returned instead of flushing completed
+        # its stage under PAUSING; _on_build_transition recorded it and
+        # moved the index without dispatching. When that was the run's last
+        # stage there is nothing left to pause: finish the run as completed
+        # (journal, run metadata, models), but start nothing after it, since
+        # a pause asks for no more work. (A caller that pauses only to
+        # resume, such as swap_model, loses the chain here: ROADMAP §9.) A
+        # status read would otherwise settle the PAUSED run COMPLETED
+        # (reconcile_if_settled) with the journal still saying paused.
+        if run.is_paused and run.current_stage is None:
+            try:
+                RecoveryManager.clear_user_pause_marker(project_id, group)
+            except Exception:
+                logger.debug("User pause marker clear failed", exc_info=True)
+            self._advance_pipeline(run, continue_pipeline=False)
+            self._emit_pipeline_status(project_id)
+            logger.info(
+                "Pipeline %s/%s: every stage finished during the pause flush "
+                "— completed, not paused",
+                project_id, group,
+            )
+            return True
+
+        # The run may have moved past the stage it was paused at (above).
+        paused_at = run.current_stage or current_str
+
         # Persist the user's pause intent to disk so it survives daemon
         # restart. Without this marker, hydration in auto mode skips
         # creating a PAUSED state machine and the pipeline auto-resumes
         # past the stage the user explicitly stopped on.
         try:
-            RecoveryManager.write_user_pause_marker(project_id, group, current_str)
+            RecoveryManager.write_user_pause_marker(project_id, group, paused_at)
         except Exception:
             logger.debug("User pause marker write failed", exc_info=True)
 
@@ -4324,7 +4395,7 @@ class PipelineOrchestrator:
         logger.info(
             "Pipeline paused: %s/%s at stage %s (index %d)",
             project_id, group,
-            current_str or "?",
+            paused_at or "?",
             run.current_stage_index,
         )
         return True

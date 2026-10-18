@@ -59,20 +59,20 @@ Ownership (Phase 145, 2026-10-06):
     - "skipped": disabled-by-config skip, index + 1 (orchestrator.py
       ``_skip_stage_disabled_by_config``). Journaled (``stage_skipped``).
     - "skipped": worker-reported skip, written after STAGE_COMPLETED. When
-      that event is accepted (RUNNING or QUEUED) it has already written
-      "completed" and advanced the index; in any other state, PAUSING
-      included, it is rejected and the index stays (orchestrator.py
-      ``_on_build_transition``; Phase 145 M1 (A3)). Journaled
-      (``stage_skipped``).
+      that event is accepted (RUNNING, QUEUED or PAUSING) it has already
+      written "completed" and advanced the index; in any other state
+      (PAUSED, CANCELLING) it is rejected and the index stays
+      (orchestrator.py ``_on_build_transition``; Phase 145 M1 (A3), P1).
+      Journaled (``stage_skipped``).
     - "user_stopped": a user cancel mid-stage, index unchanged. No event:
       the write lands while the cancel path holds the machine in
       CANCELLING, and STAGE_STOPPED → CANCELLED follows in the same
       ``_cancel_group`` call (orchestrator.py ``_on_build_transition``;
       Phase 145 M1 (A2)). A real worker failure that lands while
       CANCELLING is written the same way (M1 final review). The
-      ``_advance_pipeline`` stuck-slot reset also cancels a slot, which
-      writes it while RUNNING until the retried stage's verdict replaces
-      it. Journaled (``stage_stopped``).
+      ``_advance_pipeline`` stuck-slot reset is not a stop: it cancels
+      with its own marker and writes nothing (Phase 145 P1). Journaled
+      (``stage_stopped``).
     - "completed": stages before the resume point, index set to
       ``resume_from`` (orchestrator.py ``_start_group``). Journaled
       (``stage_completed``). The live write sits inside the journal
@@ -213,6 +213,11 @@ _TRANSITIONS: Dict[tuple, PipelineState] = {
     # Pausing
     (PipelineState.RUNNING, Event.PAUSE): PipelineState.PAUSING,
     (PipelineState.PAUSING, Event.STAGE_FLUSHED): PipelineState.PAUSED,
+    # A worker that returns instead of flushing finished its stage: record
+    # it and advance the index, but stay PAUSING. The orchestrator
+    # dispatches nothing under PAUSING; the pause flush settles the run
+    # (Phase 145 P1, ROADMAP §9).
+    (PipelineState.PAUSING, Event.STAGE_COMPLETED): PipelineState.PAUSING,
 
     # Resuming from pause
     (PipelineState.PAUSED, Event.RESUME): PipelineState.RUNNING,

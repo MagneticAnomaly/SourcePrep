@@ -130,19 +130,41 @@ class TestPauseResume:
         assert not sm.is_active
         assert sm.finished_at is not None
 
-    def test_stage_completed_is_rejected_while_pausing(self):
-        """No (PAUSING, STAGE_COMPLETED) rule: the event is rejected, so it
-        writes no "completed" and the index stays; a worker skip written then
-        lands on the still-current stage (module docstring, Known gaps;
-        Phase 145 M1 Task 9 review fix)."""
+    def test_stage_completed_while_pausing_records_and_stays_pausing(self):
+        """(PAUSING, STAGE_COMPLETED) → PAUSING: a worker that returned
+        instead of flushing finished its stage, so the event writes
+        "completed" and advances the index, and the run stays PAUSING for
+        the pause flush to settle (Phase 145 P1). Before, the event was
+        rejected, the index stayed, and the orchestrator re-dispatched the
+        stage."""
         sm = make_sm(["s1", "s2"])
         sm.transition(Event.START)
         sm.transition(Event.PAUSE)
 
-        assert not sm.transition(Event.STAGE_COMPLETED)
+        assert sm.transition(Event.STAGE_COMPLETED)
         assert sm.state == PipelineState.PAUSING
-        assert sm.current_stage_index == 0
-        assert sm.stage_results == {}
+        assert sm.current_stage_index == 1
+        assert sm.stage_results == {"s1": "completed"}
+
+        assert sm.transition(Event.STAGE_FLUSHED)
+        assert sm.state == PipelineState.PAUSED
+        assert sm.current_stage == "s2"
+
+    def test_stage_completed_is_rejected_while_paused_or_cancelling(self):
+        """Only PAUSING gained a STAGE_COMPLETED rule: PAUSED and CANCELLING
+        still reject it, so the index stays."""
+        paused = make_sm(["s1", "s2"])
+        paused.transition(Event.START)
+        paused.transition(Event.PAUSE)
+        paused.transition(Event.STAGE_FLUSHED)
+        assert not paused.transition(Event.STAGE_COMPLETED)
+        assert paused.current_stage_index == 0
+
+        cancelling = make_sm(["s1", "s2"])
+        cancelling.transition(Event.START)
+        cancelling.transition(Event.CANCEL)
+        assert not cancelling.transition(Event.STAGE_COMPLETED)
+        assert cancelling.current_stage_index == 0
 
     def test_resume_from_paused(self):
         sm = make_sm(["s1", "s2", "s3"])
