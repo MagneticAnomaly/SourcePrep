@@ -489,7 +489,10 @@ def api_stage_verdict(
 
     We deliberately refuse to guess. Only these signals produce a verdict:
         1. The stage's group is in `_VERDICT_ELIGIBLE_PHASES` AND it's the
-           current stage → "running"
+           current stage → "running", or "paused" when the group is
+           paused (H2: REFERENCE §7.2 paints that row `paused`, which
+           `_stage_disagreement` accepts; pre-H2 it read "running" and
+           every correct paused row raised a desync)
         2. Same phase set AND it appears earlier than the current stage in
            the group's stage order → "complete" (already done this run)
         3. Same phase set AND it appears later than the current stage →
@@ -539,6 +542,8 @@ def api_stage_verdict(
     if pos < cur_pos:
         return "complete", None
     if pos == cur_pos:
+        if phase == "paused":
+            return "paused", None
         return "running", _progress_from_group(gslot)
     return "pending", None
 
@@ -968,6 +973,11 @@ def _stage_disagreement(
     disagreement: Optional[tuple[str, str]] = None
     if api_state == "running" and dom_canon != "running":
         disagreement = ("api_running_dom_not_running", dom_state_raw)
+    elif api_state == "paused" and dom_state_raw != "paused":
+        # H2: a paused group's current stage renders `paused` (REFERENCE
+        # §7.2), whatever its resolved state. Compared raw: canon folds
+        # `paused` into `pending`.
+        disagreement = ("api_paused_dom_not_paused", dom_state_raw)
     elif api_state == "complete" and dom_canon in {"running", "failed"}:
         # The API says we already finished this stage in the
         # current run, but the DOM still shows work happening.

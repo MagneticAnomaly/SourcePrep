@@ -3841,3 +3841,73 @@ class TestWatchLoopTransientVsPersistentDesyncH1:
         [d] = _kinds(events, "desync")
         assert (d["stage"], d["subtype"]) == ("structural", "api_running_dom_not_running")
         assert d["ticks"] == 2
+
+
+class TestPausedVerdictH2:
+    """H2: the current stage of a paused group has the API verdict
+    `paused`, and a DOM `paused` row agrees with it. Before H2 every
+    correct REFERENCE §7.2 paused row raised api_running_dom_not_running
+    (D6 in SCORECARD_uat_m1_2026-10-18.md)."""
+
+    @staticmethod
+    def _gp(phase: str, current: str = "enrichment") -> dict:
+        return {"fast_sync": {}, "deep_enrichment": {"phase": phase, "current_stage": current,
+                                                     "progress": 100},
+                "finalize": {}}
+
+    def test_paused_groups_current_stage_verdict_is_paused(self):
+        import tools.playwright_smoke as ps
+
+        assert ps.api_stage_verdict({}, "enrichment", self._gp("paused")) == ("paused", None)
+
+    def test_paused_groups_other_stages_keep_positional_verdicts(self):
+        import tools.playwright_smoke as ps
+
+        gp = self._gp("paused", current="clustering")
+        assert ps.api_stage_verdict({}, "enrichment", gp) == ("complete", None)
+        assert ps.api_stage_verdict({}, "deepening", gp) == ("pending", None)
+
+    def test_running_groups_current_stage_is_still_running(self):
+        import tools.playwright_smoke as ps
+
+        assert ps.api_stage_verdict({}, "enrichment", self._gp("running")) == ("running", 100)
+
+    def test_d6_paused_row_agrees_with_paused_verdict(self):
+        # D6 verbatim: amber "Paused · 6 / 6 files" + Resume, the §7.2 render.
+        import tools.playwright_smoke as ps
+
+        state, progress = ps.api_stage_verdict({}, "enrichment", self._gp("paused"))
+        assert ps._stage_disagreement(
+            state, progress, {"state": "paused", "progress": 100}, any_running=True,
+        ) is None
+
+    @pytest.mark.parametrize("dom_state", ["rebuilding", "running", "complete", "idle"])
+    def test_non_paused_row_under_paused_verdict_disagrees(self, dom_state):
+        import tools.playwright_smoke as ps
+
+        d = ps._stage_disagreement("paused", None, {"state": dom_state}, any_running=True)
+        assert d == ("api_paused_dom_not_paused", dom_state)
+
+    def test_paused_row_under_running_verdict_still_disagrees(self):
+        # The resume handoff: API running again, DOM still painting paused.
+        import tools.playwright_smoke as ps
+
+        d = ps._stage_disagreement("running", 40, {"state": "paused", "progress": 40},
+                                   any_running=True)
+        assert d == ("api_running_dom_not_running", "paused")
+
+    def test_op5_pause_window_scores_no_desync(self, monkeypatch, tmp_path):
+        # A paused-for-30 s stage sampled every poll must not score: the
+        # whole Op-5 pause window is one agreeing paused row.
+        paused = {
+            "fast_sync": {"phase": "paused", "current_stage": "structural", "stage_results": {}},
+            "deep_enrichment": {"phase": "idle"}, "finalize": {"phase": "idle"},
+            "barrier": {"active": False},
+        }
+        script = _structural_script(set(), bad_row={}, running_polls=6, done_polls=0)
+        script += [(paused, {"structural": {"state": "paused", "current": True}}, ())] * 10
+        script += _structural_script(set(), bad_row={}, running_polls=2, done_polls=8)
+        ok, ctx, events = _run_watch(monkeypatch, tmp_path, script)
+        assert ok is True
+        assert _kinds(events, "desync") == []
+        assert _kinds(events, "desync_transient") == []
