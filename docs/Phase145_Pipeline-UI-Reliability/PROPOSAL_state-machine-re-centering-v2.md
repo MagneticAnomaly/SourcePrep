@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-> **STATUS: v2.1 — 2026-10-17 — executed on branch `phase145-m1` (from `4505e0b6`: Tasks 1–9 with amendments A1–A13, the review fixes and the docs step), pending Task 10 live verification.** Independently scrutinized ([`SCRUTINY_v2_state-machine-re-centering.md`](SCRUTINY_v2_state-machine-re-centering.md), verdict READY WITH EDITS); amendments A1–A13 below supersede the task text where they differ, and where a done task's code blocks differ from the committed code, the committed code is the reference. Previously: DRAFT v2 — 2026-10-06 — dry-run verified on a scratch export (see "Dry-run verification record" at the end) — awaiting one independent scrutiny pass before execution (corpus rule, README "Working principles"). Supersedes [`PROPOSAL_state-machine-re-centering-v1.md`](PROPOSAL_state-machine-re-centering-v1.md). Written against code at `3596543a`; every code claim below was checked in [`EVIDENCE_2026-10-06_code-reverification.md`](EVIDENCE_2026-10-06_code-reverification.md) (cited as E-numbers). Milestone M1 of [`ROADMAP_state-ownership_2026-10-06.md`](ROADMAP_state-ownership_2026-10-06.md).
+> **STATUS: EXECUTED — merged to `main` 2026-10-18 (fast-forward to `88404699`, local, not pushed); Task 10 live verification done 2026-10-18 — [`SCORECARD_uat_m1_2026-10-18.md`](SCORECARD_uat_m1_2026-10-18.md).** Before that: v2.1, executed on branch `phase145-m1` from `4505e0b6` (Tasks 1–9 with amendments A1–A13, the review fixes and the docs step).
 
 **Goal:** Every dashboard pipeline row resolves its state from the state machine's verdict for that stage (live, or from the journal after a restart) before falling back to artifact-derived cold state, so a stage that ran never reads "Not run", a failed stage renders as failed, a stage that ran and produced nothing where something was required shows a warning, and no group shows two spinners.
 
@@ -2040,6 +2040,15 @@ git commit -m "docs(pipeline): state the state machine's ownership contract in c
 ---
 
 ## Task 10: Verify end to end, then live
+
+> **Executed 2026-10-18.** All six steps were run; the record is in [`SCORECARD_uat_m1_2026-10-18.md`](SCORECARD_uat_m1_2026-10-18.md).
+> - **Steps 1–3:** 0 new suite failures; payload smoke passed.
+> - **Step 4:** I1/I2/I3/I13/I14/I15 held in all five ops. I16 had 0 failures over 199 evaluated polls; this is reconstructed, because passes are not recorded (harness H4). The three 2026-07-22 desyncs are explained, and no unintended M1 regression was found.
+> - **Step 5:** the restart check passed on three projects.
+> - **Follow-ups** (scorecard §Follow-ups):
+>   - **P1:** D7 is M1 rendering the pre-existing ROADMAP §9 backend pair (re-dispatch under PAUSING; the stuck-slot reset recorded as a user stop). The row reads idle while a worker runs after Resume.
+>   - **P2:** a post-completion flicker from a cached pre-completion status snapshot.
+>   - **H1–H6:** harness hardening.
 
 No code. Each step records its output in the PR description.
 

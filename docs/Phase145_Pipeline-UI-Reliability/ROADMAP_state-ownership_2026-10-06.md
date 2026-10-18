@@ -28,7 +28,7 @@ The pipeline's UI drift comes from one cause: the per-group state machine (store
 | vitest + RTL in `packages/ui` | **Shipped** (PR-H/1) | — |
 | Dashboard `tsc` / `npm run build` | **Fixed** `014bd021` (2026-10-09), ahead of M1: six TS2322 `current_stage` errors, broken since `4ac5bc2f` (2026-06-22, the June I3 fix). v2 Task 5 Step 5b is now a skip | `014bd021`; dry-run record in the v2 plan |
 | Corpus truth (this pass) | **Done** today | §4 M0 |
-| S1 re-centering of the dashboard (M1) | **Implemented on branch `phase145-m1`** (2026-10-17), pending live verification (v2 Task 10) and merge. Scope: S1 keeps `"failed"` canonical, detail in `stage_errors`; the journal records user stops and every skip; `/pipeline/status` serves journal `last_runs` and same-snapshot `zero_output_stages`; one resolver (`stageResolver.ts`) for every row, fed by the dashboard reducer; behavioral tests; harness I16; ownership docstring | `PROPOSAL_state-machine-re-centering-v2.md` (scrutinized, amendments A1–A13); REFERENCE §6.6, §7.1 |
+| S1 re-centering of the dashboard (M1) | **Shipped 2026-10-18**: merged to `main` at `88404699` (local), live-verified (`SCORECARD_uat_m1_2026-10-18.md`). Scope: S1 keeps `"failed"` canonical, detail in `stage_errors`; the journal records user stops and every skip; `/pipeline/status` serves journal `last_runs` and same-snapshot `zero_output_stages`; one resolver (`stageResolver.ts`) for every row, fed by the dashboard reducer; behavioral tests; harness I16; ownership docstring | `PROPOSAL_state-machine-re-centering-v2.md` (scrutinized, amendments A1–A13); REFERENCE §6.6, §7.1 |
 | Thread A (concurrency, §2k) | Draft v1, needs diagnostics | `PROPOSAL_thread-A-v1-…` |
 | Threads B/C (barrier, resume detector) | Draft v2, never scrutinized | `PROPOSAL_threads-B-and-C-v2-…` |
 | Rebuild pre-registration hang (§2v) | Draft v1, awaiting sign-off | `PROPOSAL_rebuild-pre-registration-hang-…` |
@@ -88,7 +88,7 @@ The harness/re-centering "T1" collision is why the June work looked shipped in `
 - Wrote [`PROPOSAL_state-machine-re-centering-v2.md`](PROPOSAL_state-machine-re-centering-v2.md); marked v1 superseded.
 - Fixed the README ledger (§2q shipped; new docs indexed) and added cross-phase pointers in Phase 148, Phase 150 and `MASTER_TODO.md`.
 
-### M1 — Dashboard rows resolve from S1/S10 first · **implemented on branch `phase145-m1`, pending live verification and merge**
+### M1 — Dashboard rows resolve from S1/S10 first · **shipped 2026-10-18** (merged to `main` at `88404699`, local; live-verified)
 
 - **Plan:** [`PROPOSAL_state-machine-re-centering-v2.md`](PROPOSAL_state-machine-re-centering-v2.md), Tasks 1–10.
 - **Entry gate:** one independent scrutiny pass on v2 (corpus rule; the June self-scrutiny flagged its own author bias as R14). **Done** 2026-10-17: [`SCRUTINY_v2_state-machine-re-centering.md`](SCRUTINY_v2_state-machine-re-centering.md), READY WITH EDITS; the plan's amendments A1–A13 apply it.
@@ -96,6 +96,12 @@ The harness/re-centering "T1" collision is why the June work looked shipped in `
 - **Closes / narrows:** §2a, §2n, §2l Thread A, §2r, the §9.3 #30 class, and the "same stage, different answer after restart" defect D13.
 - **Exit:** v2 Task 10 — full suites green; payload smoke; UAT SCORECARD on PowerMateReborn with **I16 = 0** and I1/I3 no worse than `SCORECARD_uat_revalidation_2026-07-22.md`; restart check passes.
 - **Size:** planned as 4 PRs with a two-file backend. As executed on the branch: backend five files (`state_machine.py`, `orchestrator.py`, `pipeline_journal.py`, `pipeline_metadata.py`, `api/routers/pipeline.py`); UI one new module (`stageResolver.ts`) and one mechanical codemod in `GraphEnrichmentPipeline.tsx`, with `freezeGreen.ts`, `types.ts` and `index.ts`; dashboard four plumbing files (`useEnrichment.ts`, `enrichmentReducer.ts`, `App.tsx`, `useDashboardPanels.tsx`); harness `invariants.py`, `constants.py`, `run_session.py` and `playwright_smoke.py`.
+
+- **Shipped 2026-10-18.** Task 10 record: [`SCORECARD_uat_m1_2026-10-18.md`](SCORECARD_uat_m1_2026-10-18.md). Results: 0 new suite failures; I1–I15 held in all five UAT ops; I16 had 0 failures over 199 evaluated polls; the restart check passed.
+- **Next, from the live run:**
+  - **P1:** fix the §9 pair (re-dispatch under PAUSING; the stuck-slot reset classified as a user stop). M1 now renders it, as an idle row while a worker runs after Resume.
+  - **P2:** the post-completion flicker. The completion refresh is served a pre-completion snapshot from the 0.5 s status cache.
+  - **H1–H6:** harness hardening (persistence gate on desyncs, a paused API verdict, barrier-UI gating, recorded I16 passes).
 
 ### M1.5 — The Run button tells the truth · **shipped 2026-10-16**
 
