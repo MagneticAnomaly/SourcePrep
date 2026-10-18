@@ -139,6 +139,22 @@ def test_status_version_moves_with_each_run_transition(client):
     assert pipeline_orchestrator.status_version(pid) == v3
 
 
+def test_status_version_does_not_come_back_after_pause_and_resume(client):
+    # RESUME clears finished_at, so state/index/times/verdicts are what they
+    # were before the pause. Without a transition marker in the token, a
+    # build that read the paused run and landed after Resume was served as
+    # fresh for the running run (code review, ABA).
+    _, pid = client
+    sm = _register_finalize_run(pid)
+    running = pipeline_orchestrator.status_version(pid)
+    assert sm.transition(Event.PAUSE)
+    assert sm.transition(Event.STAGE_FLUSHED)
+    paused = pipeline_orchestrator.status_version(pid)
+    assert sm.transition(Event.RESUME)
+    resumed = pipeline_orchestrator.status_version(pid)
+    assert len({running, paused, resumed}) == 3
+
+
 def test_status_version_moves_when_a_verdict_is_written_without_an_event(client):
     # The skip, cancel and restore paths write stage_results directly
     # (state_machine.py "Known gaps"), with the index unchanged.

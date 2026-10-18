@@ -171,8 +171,10 @@ async def _cached_status(
     nor joined, and this request starts its own build. Builds therefore
     stack only once per transition, not once per poll (the 2026-08-26
     freeze). The timeout fallback still serves the newest entry whatever
-    its version: the dashboard's monotonic guard drops it if it is older
-    than what it holds.
+    its version. The dashboard drops it only when it is an older view of a
+    run the dashboard holds (same group and started_at); a pre-start entry
+    (the previous run, or an empty slot) is applied until a fresh build
+    lands, as before this change.
     """
     if ttl is None:
         ttl = _STATUS_CACHE_TTL

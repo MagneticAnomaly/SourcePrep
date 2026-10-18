@@ -1851,6 +1851,11 @@ class PipelineOrchestrator:
         snapshot (SCORECARD_uat_m1_2026-10-18 D1/D5). Progress inside a stage
         does not move it, so polls between transitions still hit the cache.
 
+        The last transition's timestamp is part of it: RESUME clears
+        finished_at, so pause-then-resume otherwise returns the token from
+        before the pause, and a build that read the paused run would be
+        served as fresh for the resumed one.
+
         Lock-free, since it runs on the event loop: a torn read of a run that
         is mid-transition costs one cache miss, never a stale hit, because
         started_at only moves forward. Never raises: if a run cannot be read
@@ -1865,6 +1870,7 @@ class PipelineOrchestrator:
                     run.current_stage_index,
                     run.started_at,
                     run.finished_at,
+                    run.history[-1].timestamp if run.history else None,
                     tuple(sorted(dict(run.stage_results).items())),
                 )
                 for group, run in runs
