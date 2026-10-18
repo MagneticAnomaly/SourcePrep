@@ -1000,9 +1000,20 @@ class WorkerFactory:
             idx.profile_gate = getattr(worker, "profile_gate", None) if is_deep else None
             result = idx.build(progress_callback=cb_to_use)
             logger.info("[%s/%s] Complete", project.name, stage_label)
+            # Phase 145 M1 (review): KnowledgeIndex embeds only LLM outputs
+            # (catalogue, enrichment, modules). With none on disk (no LLM, or
+            # catalogue disabled) it returns status "empty", which is a skip
+            # (A3), not a completion: otherwise zero_output_stages flags both
+            # knowledge stages on every run. A silently empty catalogue is
+            # still flagged on catalogue itself.
+            skip = (
+                {"skipped": True, "reason": "no_documents"}
+                if (result or {}).get("status") == "empty" else {}
+            )
             return {
                 "stage": "deep_knowledge" if is_deep else "knowledge",
                 **(result or {}),
+                **skip,
                 "_stage_timing": {"started_at": _t0, "elapsed": time.time() - _t0},
             }
         return worker

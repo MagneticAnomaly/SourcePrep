@@ -235,3 +235,97 @@ def test_disabled_stage_is_journaled_skipped(pipeline):
     assert "rules" not in executed
     assert fin["stage_results"]["rules"] == "skipped"
     assert _journal_entry(po, project, j).stage_results["rules"] == "skipped"
+
+
+# ── Phase 145 M1 (review): an empty knowledge build is a skip ──
+# KnowledgeIndex embeds only LLM outputs. With none on disk it returns
+# {"count": 0, "status": "empty"}; counted as a completion, every no-LLM run
+# flagged knowledge and deep_knowledge as zero output (a 'warning' row with a
+# Recover panel), the case scrutiny S3 said must not warn.
+
+def _empty_knowledge_index(idx_dir: Path):
+    from prep.core.knowledge import KnowledgeIndex
+    idx_dir.mkdir(parents=True, exist_ok=True)
+    return KnowledgeIndex(idx_dir, embedder=None)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("is_deep", [False, True])
+def test_knowledge_worker_with_no_documents_reports_a_skip(tmp_path: Path, is_deep: bool):
+    from prep.services.pipeline.orchestrator import _worker_skip_reason
+    from prep.services.pipeline.workers import WorkerFactory
+
+    project = SimpleNamespace(id="p", name="p", path=str(tmp_path), mode="embedded", config={})
+    with patch.object(
+        WorkerFactory, "_get_project_and_config", return_value=(project,),
+    ), patch(
+        "prep.services.build_manager.build_manager.get_project_knowledge_index",
+        return_value=_empty_knowledge_index(tmp_path / ".sourceprep"),
+    ):
+        worker = WorkerFactory._knowledge_worker("p", is_deep=is_deep)
+        result = worker(SimpleNamespace(), lambda *a, **k: None)
+    assert result["status"] == "empty"
+    assert result["count"] == 0
+    assert _worker_skip_reason(result) == "no_documents"
+
+
+def test_no_llm_run_flags_neither_knowledge_stage_as_zero_output(pipeline):
+    from prep.api.routers.pipeline import _journal_last_runs, _zero_output_stages
+    from prep.services.pipeline.workers import WorkerFactory
+
+    po, project, j, idx_dir = pipeline
+    project.name = "t"
+    real_create = WorkerFactory.create_worker
+    no_llm = {"catalogue", "enrichment", "clustering"}
+
+    def worker_factory(project_id, stage):
+        if stage.value in ("knowledge", "deep_knowledge"):
+            return real_create(project_id, stage)
+
+        def worker(slot, progress_cb):
+            if stage.value in no_llm:
+                return {"stage": stage.value, "skipped": True, "reason": "no_llm"}
+            return {"ok": True}
+        return worker
+
+    with patch(
+        "prep.services.pipeline.orchestrator.WorkerFactory.create_worker",
+        side_effect=worker_factory,
+    ), patch.object(
+        WorkerFactory, "_get_project_and_config", return_value=(project,),
+    ), patch(
+        "prep.services.build_manager.build_manager.get_project_knowledge_index",
+        return_value=_empty_knowledge_index(idx_dir),
+    ), patch(
+        "prep.services.pipeline.orchestrator.ResumeStrategy.should_skip_stage_freshness",
+        side_effect=_no_freshness_skip,
+    ):
+        assert po.run_fast_sync(project.id)
+        deadline = time.monotonic() + 20.0
+        while time.monotonic() < deadline:
+            status = po.status(project.id)
+            if all(
+                (status.get(g) or {}).get("phase") in ("completed", "failed")
+                for g in ("fast_sync", "deep_enrichment", "finalize")
+            ):
+                break
+            time.sleep(0.1)
+        else:
+            raise AssertionError(f"chain never settled: {po.status(project.id)}")
+
+    assert status["fast_sync"]["stage_results"]["knowledge"] == "skipped"
+    assert status["deep_enrichment"]["stage_results"]["deep_knowledge"] == "skipped"
+    # Every count a no-LLM project has: the graph, and nothing else.
+    stage_data = {
+        "structural": {"stats": 120},
+        "catalogue": {"augmented_nodes": 0},
+        "knowledge": {"chunks_embedded": 0},
+        "enrichment": {"enriched_nodes": 0},
+        "clustering": {"module_count": 0},
+        "deep_knowledge": {"deep_chunks_embedded": 0},
+    }
+    assert _zero_output_stages(status, {}, stage_data) == []
+    # After a restart the journal serves the same verdicts.
+    last = _journal_last_runs(project.id, {}, barrier_active=False, idx_dir=idx_dir)
+    assert last["fast_sync"]["stage_results"]["knowledge"] == "skipped"
+    assert last["deep_enrichment"]["stage_results"]["deep_knowledge"] == "skipped"
+    assert _zero_output_stages({}, last, stage_data) == []
