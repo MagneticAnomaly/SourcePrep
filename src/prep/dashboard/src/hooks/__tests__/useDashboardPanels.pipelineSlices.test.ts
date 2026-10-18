@@ -11,9 +11,11 @@
  * props directly. The live panel would quietly keep resolving rows from cold
  * state.
  *
- * Source pins, like packages/ui statsSafeState.test.ts. Each forwarding pin
- * is skipped until GraphEnrichmentPipeline declares that prop, then fails
- * until useDashboardPanels.tsx forwards it.
+ * Source pins, like packages/ui statsSafeState.test.ts. Each pin asserts
+ * both halves unconditionally: the component declares the prop, and
+ * useDashboardPanels.tsx forwards it. (The pins used to skip until the
+ * component declared the prop; once it did, a moved or reformatted
+ * declaration would have skipped them silently.)
  */
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
@@ -32,11 +34,9 @@ const declares = (src: string, name: string) => new RegExp(`^\\s*${name}\\?:`, '
 
 describe('useDashboardPanels — Phase 145 v2 M1 pipeline slices', () => {
   for (const name of SLICES) {
-    it.skipIf(!declares(COMPONENT, name))(
-      `forwards ${name} to <GraphEnrichmentPipeline> once the component declares it`,
-      () => {
-        expect(PANELS).toContain(`${name}={p.${name}}`)
-      },
-    )
+    it(`<GraphEnrichmentPipeline> declares ${name} and useDashboardPanels forwards it`, () => {
+      expect(declares(COMPONENT, name)).toBe(true)
+      expect(PANELS).toContain(`${name}={p.${name}}`)
+    })
   }
 })

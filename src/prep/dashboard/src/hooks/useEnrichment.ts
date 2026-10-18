@@ -839,6 +839,20 @@ export function useEnrichment(selectedProjectId: string | null, deps: UseEnrichm
     if (finSSE?.phase === 'failed' && prevFinWasActive) {
       dispatch({ type: 'FINALIZE_FAILED' })
     }
+
+    // Phase 145 v2 (M1, review): a slot whose active run leaves status()
+    // arrives as null, which none of the checks above react to. A solo
+    // finalize Regenerate does that whenever no finalize group run is in
+    // memory (after a restart). SSE carries no last_runs, so without a
+    // refresh the rows kept the last poll's: all null if a tick landed
+    // mid-run (cold state), or the pre-run journal verdict if the run beat
+    // the first tick, for up to an idle poll interval. 'cancelling' counts:
+    // a cancel passes through it.
+    const leftActive = (['fast_sync', 'deep_enrichment', 'finalize'] as const).some((g) => {
+      const before = prev?.[g]?.phase ?? ''
+      return (ACTIVE_PHASES.has(before) || before === 'cancelling') && !pipelineEvent[g]
+    })
+    if (leftActive) void refreshStageDataFromPipeline()
   }, [pipelineEvent, selectedProjectId,
     fetchAugmentationStatus, fetchKnowledgeStatus,
     fetchEpistemicStatus, fetchModuleStatus, fetchDeepeningStatus,

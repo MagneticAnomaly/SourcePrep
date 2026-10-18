@@ -10,6 +10,10 @@
  *   - hydrate and poll dispatch all three;
  *   - an SSE event replaces the group runs and leaves the other two alone,
  *     except that it drops a zero-output flag whose verdict it replaces;
+ *   - the poll dispatches the group runs before the durable fields, so a
+ *     fresh zero-output flag survives a re-run SSE never delivered;
+ *   - an SSE event that empties an active slot (a solo Regenerate leaving
+ *     status()) refreshes, since SSE carries no last_runs;
  *   - a body with neither new field (an older daemon) clears them;
  *   - a project switch clears all three, and a late rehydrate or focus
  *     response for the old project (pipeline, augment, epistemic or module
@@ -155,6 +159,39 @@ describe('useEnrichment — Phase 145 v2 M1 group runs', () => {
     rerender({ pid: 'p1', events: { p1: { ...status({ deep_enrichment: rerun }), project_id: 'p1' } } })
     expect(result.current.pipelineGroups.deep_enrichment).toEqual(rerun)
     expect(result.current.zeroOutputStages).toEqual([])
+  })
+
+  it('the poll keeps a fresh zero-output flag for a re-run SSE never delivered', async () => {
+    // PIPELINE_GROUPS drops flags paired with the previous verdicts; run
+    // after PIPELINE_DURABLE it would drop the flags this poll just brought.
+    let body = status({ deep_enrichment: run('deep_enrichment', 'completed', { enrichment: 'completed' }) })
+    const { result } = setup(async () => body)
+    await waitFor(() => expect(result.current.pipelineGroups.deep_enrichment).not.toBeNull())
+
+    body = status({
+      deep_enrichment: { ...run('deep_enrichment', 'completed', { enrichment: 'completed' }), started_at: 5 },
+      zero_output_stages: ['enrichment'],
+    })
+    await act(() => result.current.refreshStageDataFromPipeline())
+    expect(result.current.zeroOutputStages).toEqual(['enrichment'])
+  })
+
+  it('an SSE event that empties an active slot refreshes the durable fields', async () => {
+    // Phase 145 M1 (review): with no finalize group run in memory, a solo
+    // Regenerate leaves status() when it ends, so the finalize slot goes
+    // from the active run to null, not to 'completed' or 'failed'.
+    let body = status()
+    const { result, rerender, client } = setup(async () => body)
+    await waitFor(() => expect(client.getPipelineStatus).toHaveBeenCalledTimes(1))
+
+    const solo = run('atlas', 'running', {})
+    rerender({ pid: 'p1', events: { p1: { ...status({ finalize: solo }), project_id: 'p1' } } })
+    expect(client.getPipelineStatus).toHaveBeenCalledTimes(1)
+
+    body = status({ last_runs: lastRuns })
+    rerender({ pid: 'p1', events: { p1: { ...status(), project_id: 'p1' } } })
+    await waitFor(() => expect(result.current.pipelineLastRuns).toEqual(lastRuns))
+    expect(client.getPipelineStatus).toHaveBeenCalledTimes(2)
   })
 
   // The two refreshes that run outside the mount hydration (which has its
