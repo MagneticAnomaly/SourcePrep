@@ -68,9 +68,11 @@ Ownership (Phase 145, 2026-10-06):
       the write lands while the cancel path holds the machine in
       CANCELLING, and STAGE_STOPPED → CANCELLED follows in the same
       ``_cancel_group`` call (orchestrator.py ``_on_build_transition``;
-      Phase 145 M1 (A2)). ``_advance_pipeline``'s stuck-slot reset also
-      cancels a slot, which writes it while RUNNING until the retried
-      stage's verdict replaces it. Journaled (``stage_stopped``).
+      Phase 145 M1 (A2)). A real worker failure that lands while
+      CANCELLING is written the same way (M1 final review). The
+      ``_advance_pipeline`` stuck-slot reset also cancels a slot, which
+      writes it while RUNNING until the retried stage's verdict replaces
+      it. Journaled (``stage_stopped``).
     - "completed": stages before the resume point, index set to
       ``resume_from`` (orchestrator.py ``_start_group``). Journaled
       (``stage_completed``). The live write sits inside the journal
