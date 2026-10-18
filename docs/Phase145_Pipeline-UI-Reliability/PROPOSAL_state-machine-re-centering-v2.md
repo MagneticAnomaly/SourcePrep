@@ -78,7 +78,7 @@ Where an amendment and a task below disagree, the amendment wins. Line numbers a
   - `resume_paused` opens a journal row for a run that has none (a run hydrated at startup), so its verdicts survive the next restart.
   - An empty knowledge build (no LLM outputs to embed) is a worker skip (`no_documents`), so no-LLM projects no longer flag knowledge and deep_knowledge as zero output on every run.
   - A failure that lands while CANCELLING is the user stop, live and in the journal.
-  - `last_runs` serves a pre-A3 `completed` verdict as `skipped` when the stage still carries the worker-skip signature on disk; deep_knowledge's live verdict is not judged for zero output until its manifest lands.
+  - `last_runs` serves a pre-A3 `completed` verdict as `skipped` when the stage still carries the worker-skip signature on disk, and a pre-review empty knowledge build's when nothing on disk is left to embed (neither knowledge stage has an output file); deep_knowledge's live verdict is not judged for zero output until its manifest lands.
   - UI: collapsed rollups take the per-group rebuild flag (U3); a live paused run's paused stage is painted paused even when complete; a failed structural verdict with no graph reads 'Failed'. Dashboard: a slot going from an active run to null refreshes `last_runs`.
   - Not fixed, documented: a stage that failed past its group's first stage reads as the paused run's current stage after a restart (§2, R10, ROADMAP §9).
 
