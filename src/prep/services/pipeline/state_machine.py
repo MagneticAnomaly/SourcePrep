@@ -77,8 +77,9 @@ Ownership (Phase 145, 2026-10-06):
       ``try``, so a journal failure skips it too.
     - "completed": stages before the resume point of a paused run
       rehydrated at startup, index set to the resume point (recovery.py
-      ``hydrate_paused_runs_from_disk``). Not journaled: hydration opens
-      no journal run.
+      ``hydrate_paused_runs_from_disk``). Hydration opens no journal run;
+      Resume opens one and journals these (orchestrator.py
+      ``_open_journal_for_resumed_run``; Phase 145 M1 review).
     - "restored_from_backup": stage output restored from a snapshot,
       index + 1 (recovery.py ``try_restore_stage_from_backup``). Not
       journaled.

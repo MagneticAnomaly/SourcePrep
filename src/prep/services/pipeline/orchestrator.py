@@ -2176,9 +2176,47 @@ class PipelineOrchestrator:
             run.current_stage or "?",
         )
 
+        # Phase 145 M1 (review): a run hydrated at startup has no journal
+        # row, so none of its verdicts reached the journal and, after a
+        # later restart, last_runs served the group's previous row (often a
+        # failure over stages this run completed).
+        if run.journal_run_id is None:
+            self._open_journal_for_resumed_run(run)
+
         # Re-start the current stage — worker will skip already-done items
         self._advance_pipeline(run)
         return True
+
+    @staticmethod
+    def _open_journal_for_resumed_run(run: PipelineGroupStateMachine) -> None:
+        """Open a journal row for a resumed run that has none.
+
+        Only a run hydrated at startup (``hydrate_paused_runs_from_disk``)
+        reaches Resume without one. Like ``_start_group``'s resume branch,
+        the row records the verdicts of the stages before the current one;
+        once ``journal_run_id`` is set the usual helpers journal the rest,
+        and ``_advance_pipeline`` journals the current stage's start.
+        Non-fatal.
+        """
+        try:
+            from prep.services.pipeline_journal import journal
+
+            run_id = journal.start_run(run.project_id, run.group, list(run.stages))
+            run.journal_run_id = run_id
+            writers = {
+                "completed": journal.stage_completed,
+                "skipped": journal.stage_skipped,
+                "restored_from_backup": journal.stage_restored,
+            }
+            for stage_val in run.stages[:run.current_stage_index]:
+                write = writers.get(run.stage_results.get(stage_val, ""))
+                if write is not None:
+                    write(run_id, stage_val)
+        except Exception:
+            logger.debug(
+                "Journal open for resumed %s/%s failed (non-fatal)",
+                run.project_id, run.group, exc_info=True,
+            )
 
     def force_reset_stale_runs(self, project_id: str, max_age_seconds: float = 600) -> list[str]:
         """Force-reset pipeline runs whose current stage worker has crashed.
