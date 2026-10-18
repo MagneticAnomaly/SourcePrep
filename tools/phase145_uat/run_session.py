@@ -33,7 +33,10 @@ Operation matrix (one-to-one with PROPOSAL §4):
     Op-1  Rebuild All clean       → playwright_smoke --modes rebuild
     Op-2  Incremental Update      → playwright_smoke --modes incremental
     Op-3  Mid-rebuild refresh     → --modes rebuild --refresh-at-secs 30
-    Op-4  Update during Rebuild   → --modes rebuild --update-at-secs 10
+    Op-4  Update during Rebuild   → --modes rebuild --update-at-secs 20
+    Op-5  Pause/resume mid-rebuild → --modes rebuild --pause-at-secs 25
+                                     --resume-at-secs 55 (≥3 iterations: each
+                                     samples one pause point; H6)
 """
 
 from __future__ import annotations
@@ -135,6 +138,26 @@ OPERATIONS: tuple[Operation, ...] = (
 )
 
 OP_BY_ID: dict[str, Operation] = {op.id: op for op in OPERATIONS}
+
+# H6 (SCORECARD_uat_m1_2026-10-18): one Op-5 iteration samples one pause
+# point (wherever the rebuild is at 25 s), so one iteration says little
+# about pause rendering; the M1 session's single Op-5 iteration was its
+# only data point. The default --iterations (3) meets this; a lower
+# explicit value is honoured, and flagged at start and in the scorecard.
+RECOMMENDED_MIN_ITERATIONS: dict[str, int] = {"Op-5": 3}
+
+
+def _iteration_advisories(iterations: int, op_ids: list[str]) -> list[str]:
+    """One line per selected op that runs fewer iterations than it needs."""
+    out: list[str] = []
+    for op_id in op_ids:
+        need = RECOMMENDED_MIN_ITERATIONS.get(op_id)
+        if need is not None and iterations < need:
+            out.append(
+                f"{op_id} runs {iterations} iteration{'s' if iterations != 1 else ''}; "
+                f"≥{need} recommended — each iteration samples one pause point."
+            )
+    return out
 
 # Maps every registered invariant (ALL_INVARIANTS, incl. those without a
 # Results column) to the §-letter finding it primarily targets.
@@ -881,6 +904,8 @@ def render_scorecard(manifest: SessionManifest, *, today: Optional[str] = None) 
             "silently misread as 0%-failing.",
             "",
         ]
+    for advisory in _iteration_advisories(manifest.iterations, planned_op_ids):
+        lines += [f"> **Coverage:** {advisory}", ""]
     lines += [
         "**Status legend:** `pass` = all invariants held; `FAIL` = at least "
         "one invariant fired OR smoke exited non-zero; `ERR` = subprocess "
@@ -1173,10 +1198,11 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--project-id", required=True,
                     help="Target project UUID. HomeColab is the canonical UAT subject.")
     ap.add_argument("--iterations", type=int, default=3,
-                    help="Iterations per operation (default: 3). 4 ops × 3 = 12 rows.")
+                    help="Iterations per operation (default: 3). 5 ops × 3 = 15 rows. "
+                         "Op-5 needs ≥3: each iteration samples one pause point.")
     ap.add_argument("--operations",
                     default=",".join(op.id for op in OPERATIONS),
-                    help="Comma-separated op IDs to run (default: all four).")
+                    help="Comma-separated op IDs to run (default: all five).")
     ap.add_argument("--output", required=True,
                     help="Path to write the SCORECARD markdown document.")
     ap.add_argument("--out-root", default="tests/eval/ui_smoke",
@@ -1252,6 +1278,8 @@ def main(argv: list[str]) -> int:
         )
         print(f"New session {manifest.session_id}", flush=True)
         print(f"manifest → {manifest_path}", flush=True)
+    for advisory in _iteration_advisories(manifest.iterations, list(manifest.operations)):
+        print(f"NOTE: {advisory}", flush=True)
 
     # Initial daemon health probe — fail fast if the daemon isn't even up
     # or its project registry hasn't hydrated. Per-iter probes still run.

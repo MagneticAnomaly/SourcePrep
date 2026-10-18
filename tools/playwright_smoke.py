@@ -1452,15 +1452,19 @@ def watch_until_idle(
     all-barrier). Incremental watches keep the default False: an
     up-to-date project legitimately no-ops.
 
-    Desync rules (all per-stage):
+    Desync rules (all per-stage, `_stage_disagreement`):
         - api says running + dom says not-running → desync
+        - api says paused (paused group's current stage) + dom not paused → desync
         - api says running + dom progress diverges by >5% → desync
-        - api says completed-this-run + dom still running/queued → desync
-        - api group phase is idle AND dom reports running → flagged once as
+        - api says completed-this-run + dom still running/failed → desync
+        - api group phase is idle AND dom reports running →
           "dom_claims_running_while_api_idle" (catches Phase 96D symptom 2/4)
 
-    Each (stage, desync_kind) pair is emitted at most once per transition —
-    repeating the same disagreement every 2s adds noise without information.
+    H1: a disagreement scores (desync event, FAIL) only when the same
+    (stage, kind) holds for 2 consecutive polls; a one-poll hit is a
+    non-failing `desync_transient`. Once scored it is not re-emitted while
+    it persists; it clears when the stage agrees again. The group-phase
+    and barrier anomalies and the §8 invariants use the same gate.
 
     Phase 145 T3 — scheduled mid-run side effects (Op-3 / Op-4):
         - refresh_at_secs: once `elapsed >= N`, call `page.reload()` once,

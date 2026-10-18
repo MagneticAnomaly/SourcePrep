@@ -4182,3 +4182,45 @@ class TestPayloadContextH5:
         [a] = _kinds(events, "anomaly")
         assert a["groups"]["fast_sync"] == {"phase": "running", "finished_at": None}
         assert set(a["groups"]) == {"fast_sync", "deep_enrichment", "finalize"}
+
+
+class TestOp5IterationAdvisoryH6:
+    """H6: one Op-5 iteration samples one pause point, so a session with
+    fewer than RECOMMENDED_MIN_ITERATIONS Op-5 iterations says so at
+    start and in the scorecard header. The default --iterations (3) meets
+    it; an explicit lower value is still honoured."""
+
+    def test_op5_recommends_at_least_three_iterations(self):
+        import tools.phase145_uat.run_session as rs
+
+        assert rs.RECOMMENDED_MIN_ITERATIONS["Op-5"] >= 3
+
+    def test_default_iterations_meet_every_recommendation(self):
+        import tools.phase145_uat.run_session as rs
+
+        assert rs._iteration_advisories(3, [op.id for op in OPERATIONS]) == []
+
+    def test_low_iteration_count_with_op5_is_advised(self):
+        import tools.phase145_uat.run_session as rs
+
+        [note] = rs._iteration_advisories(1, ["Op-1", "Op-5"])
+        assert "Op-5" in note and "1 iteration" in note and "≥3" in note
+
+    def test_low_iteration_count_without_op5_is_not_advised(self):
+        import tools.phase145_uat.run_session as rs
+
+        assert rs._iteration_advisories(1, ["Op-1", "Op-2"]) == []
+
+    def test_scorecard_header_carries_the_advisory(self):
+        m = _manifest_with([])
+        m.iterations = 1
+        md = render_scorecard(m, today="2026-10-18")
+        header = md.split("## Results")[0]
+        assert "Op-5" in header and "≥3" in header
+
+    def test_main_prints_the_advisory_at_session_start(self):
+        import inspect
+
+        import tools.phase145_uat.run_session as rs
+
+        assert "_iteration_advisories(" in inspect.getsource(rs.main)
