@@ -740,29 +740,89 @@ def _check_group_phase_consistency(
             _gate_anomaly(ctx, gate, f"group_phase:{stage_id}", payload, now)
 
 
-def _check_barrier_ui(status: dict[str, Any], page: Page, ctx: "RunContext", now: float) -> None:
-    """Phase 118 extra scrutiny: when the API reports a barrier is active,
-    the panel should expose a barrier indicator. We intentionally don't
-    fail loudly here because barrier-indicator visibility may be hidden
-    by panel state — log as anomaly if API says barrier active but the
-    indicator isn't in the DOM at all.
+# H3: the dashboard reads the barrier from its 10 s /pipeline/health poll,
+# so for up to ~10 s after the API reports one the panel shows neither the
+# RebuildingRow nor the banner. 15 s covers that poll, one 2 s status poll
+# and margin; measured from the first poll that saw this barrier.
+BARRIER_UI_GRACE_SECONDS: float = 15.0
+
+
+def _barrier_ui_verdict(
+    barrier: dict[str, Any],
+    group_phase: dict[str, Any],
+    *,
+    rebuilding_row_present: bool,
+    banner_present: bool,
+    active_for_s: float,
+) -> Optional[str]:
+    """What the panel must show for an active barrier, by reason (H3).
+
+    Mirrors the panel's design:
+      - reason `rebuild`: the sticky RebuildingRow (`rebuilding-row`)
+        shows and the banner hides (`rebuildScope`, `BarrierIndicator`
+        with `pipelineActive || isRebuilding`).
+      - any other reason: the banner (`pipeline-barrier-indicator`) hides
+        while a group runs and shows when no group is active. A paused /
+        queued / transitional group expects neither: the panel's
+        per-stage running flags decide, and they are not the API phase.
+
+    Returns the disagreement subtype, or None. Nothing is expected inside
+    BARRIER_UI_GRACE_SECONDS of the barrier first being seen.
+    """
+    if not barrier.get("active") or active_for_s < BARRIER_UI_GRACE_SECONDS:
+        return None
+    if barrier.get("reason") == "rebuild":
+        return None if rebuilding_row_present else "rebuild_barrier_but_rebuilding_row_absent"
+    phases = {(slot or {}).get("phase") for slot in group_phase.values()}
+    if "running" in phases:
+        return "barrier_banner_shown_while_group_running" if banner_present else None
+    if phases <= _NON_RUNNING_PHASES | {None}:
+        return None if banner_present else "barrier_active_but_indicator_absent"
+    return None
+
+
+def _testid_present(page: Page, testid: str) -> bool:
+    try:
+        return page.locator(f'[data-testid="{testid}"]').count() > 0
+    except Exception:
+        return False
+
+
+def _check_barrier_ui(
+    status: dict[str, Any],
+    page: Page,
+    ctx: "RunContext",
+    now: float,
+    *,
+    active_for_s: float,
+    gate: "_PersistenceGate",
+) -> None:
+    """Phase 118 extra scrutiny: an active API barrier must be visible in
+    the panel the way the panel's design shows it (`_barrier_ui_verdict`,
+    H3). Logged as an anomaly, never failing; scored through `gate` like
+    the other anomaly checks.
 
     Judges the poll's own `status` snapshot (it used to fetch a second
     one, so the barrier and the DOM scrape described different moments).
     """
     bar = status.get("barrier") or {}
-    if not bar.get("active"):
-        return
-    try:
-        present = page.locator('[data-testid="pipeline-barrier-indicator"]').count() > 0
-    except Exception:
-        present = False
-    if not present:
-        ctx.summary.anomaly_count += 1
-        ctx.log(Event(now, "anomaly", {
-            "subtype": "barrier_active_but_indicator_absent",
-            "api_barrier": bar,
-        }))
+    payload: Optional[dict[str, Any]] = None
+    if bar.get("active"):
+        row = _testid_present(page, "rebuilding-row")
+        banner = _testid_present(page, "pipeline-barrier-indicator")
+        subtype = _barrier_ui_verdict(
+            bar, _group_phase(status), rebuilding_row_present=row,
+            banner_present=banner, active_for_s=active_for_s,
+        )
+        if subtype is not None:
+            payload = {
+                "subtype": subtype,
+                "api_barrier": bar,
+                "barrier_active_for_s": round(active_for_s, 1),
+                "rebuilding_row_present": row,
+                "banner_present": banner,
+            }
+    _gate_anomaly(ctx, gate, "barrier", payload, now)
 
 
 def _queue_snapshot_for(api: Api, pid: str) -> Optional[dict[str, Any]]:
@@ -1335,6 +1395,11 @@ def watch_until_idle(
     # agrees again clears it.
     desync_gate = _PersistenceGate()
     anomaly_gate = _PersistenceGate()
+    # H3: when the current barrier (reason, scope) was first seen, for the
+    # barrier check's grace window. Reset by a scheduled refresh: the
+    # remounted dashboard has to learn the barrier again.
+    barrier_key: Optional[tuple[Any, Any]] = None
+    barrier_since = 0.0
     # Phase 145 T2: invariant emission state.
     #   - `pending_invariant_failure`: (invariant_id → (sig, consecutive_count))
     #     accumulating during the persistence warm-up window.
@@ -1418,6 +1483,7 @@ def watch_until_idle(
                     # in the recovery block below as soon as the panel
                     # re-hydrates (avoids racing React's mount).
                     post_reload_recovery = True
+                    barrier_key = None
                     ctx.snap(page, "after_scheduled_refresh")
             elif action == "update":
                 ctx.log(Event(now_wall, "note", {
@@ -1598,7 +1664,14 @@ def watch_until_idle(
             )
             if repo_path is not None:
                 _check_disk_consistency(repo_path, api_stages, group_phase_for_extras, ctx, now_wall)
-            _check_barrier_ui(status, page, ctx, now_wall)
+            bar = status.get("barrier") or {}
+            bar_key = (bar.get("reason"), bar.get("scope")) if bar.get("active") else None
+            if bar_key != barrier_key:
+                barrier_key, barrier_since = bar_key, now_mono
+            _check_barrier_ui(
+                status, page, ctx, now_wall,
+                active_for_s=now_mono - barrier_since, gate=anomaly_gate,
+            )
             if running:
                 saw_running = True
                 idle_since = None

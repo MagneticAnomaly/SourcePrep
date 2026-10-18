@@ -3911,3 +3911,83 @@ class TestPausedVerdictH2:
         assert ok is True
         assert _kinds(events, "desync") == []
         assert _kinds(events, "desync_transient") == []
+
+
+class TestBarrierUiByReasonH3:
+    """H3: the barrier check follows the panel's design
+    (BarrierIndicator.tsx, GraphEnrichmentPipeline.tsx). A rebuild barrier
+    shows the sticky RebuildingRow and hides the banner; any other
+    barrier shows the banner unless a group is running. The dashboard
+    learns the barrier from its 10 s /pipeline/health poll, so nothing is
+    expected until the barrier has been active for longer than that.
+    Pre-H3 the check wanted the banner under every barrier and fired on
+    every rebuild poll (A1, 204 events)."""
+
+    REBUILD = {"active": True, "reason": "rebuild", "scope": "all"}
+    RESET = {"active": True, "reason": "full_reset", "scope": "all"}
+    RUNNING = {"fast_sync": {"phase": "running"}, "deep_enrichment": {"phase": "idle"},
+               "finalize": {"phase": "idle"}}
+    IDLE = {"fast_sync": {"phase": "completed"}, "deep_enrichment": {"phase": "idle"},
+            "finalize": {"phase": "idle"}}
+
+    def _v(self, barrier, gp, *, row=False, banner=False, age=60.0):
+        import tools.playwright_smoke as ps
+
+        return ps._barrier_ui_verdict(barrier, gp, rebuilding_row_present=row,
+                                      banner_present=banner, active_for_s=age)
+
+    def test_grace_outlasts_the_dashboard_health_poll(self):
+        import tools.playwright_smoke as ps
+
+        assert ps.BARRIER_UI_GRACE_SECONDS > 10
+
+    def test_inactive_barrier_expects_nothing(self):
+        assert self._v({"active": False}, self.RUNNING) is None
+
+    def test_a1_rebuild_barrier_with_rebuilding_row_and_no_banner_agrees(self):
+        assert self._v(self.REBUILD, self.RUNNING, row=True, banner=False) is None
+
+    def test_rebuild_barrier_without_rebuilding_row_disagrees_after_grace(self):
+        assert self._v(self.REBUILD, self.RUNNING, row=False) == (
+            "rebuild_barrier_but_rebuilding_row_absent")
+
+    def test_rebuild_barrier_without_rebuilding_row_inside_grace_agrees(self):
+        assert self._v(self.REBUILD, self.RUNNING, row=False, age=9.0) is None
+
+    def test_other_barrier_banner_hidden_while_a_group_runs_agrees(self):
+        assert self._v(self.RESET, self.RUNNING, banner=False) is None
+
+    def test_other_barrier_banner_shown_while_a_group_runs_disagrees(self):
+        assert self._v(self.RESET, self.RUNNING, banner=True) == (
+            "barrier_banner_shown_while_group_running")
+
+    def test_other_barrier_with_nothing_running_needs_the_banner(self):
+        assert self._v(self.RESET, self.IDLE, banner=True) is None
+        assert self._v(self.RESET, self.IDLE, banner=False) == (
+            "barrier_active_but_indicator_absent")
+
+    def test_other_barrier_while_paused_expects_nothing(self):
+        # A paused group runs no worker; the panel's per-stage running flags
+        # drop, so either banner state is defensible.
+        paused = {**self.IDLE, "fast_sync": {"phase": "paused"}}
+        assert self._v(self.RESET, paused, banner=False) is None
+        assert self._v(self.RESET, paused, banner=True) is None
+
+    def test_rebuild_run_with_rebuilding_row_logs_no_barrier_anomaly(self, monkeypatch, tmp_path):
+        script = [(dict(s, barrier=self.REBUILD), dom, ("rebuilding-row",))
+                  for s, dom, _ in _structural_script(set(), bad_row={})]
+        ok, ctx, events = _run_watch(monkeypatch, tmp_path, script)
+        assert ok is True
+        assert [e for e in events if e["kind"].startswith("anomaly")] == []
+
+    def test_rebuild_run_missing_rebuilding_row_scores_one_anomaly(self, monkeypatch, tmp_path):
+        script = [(dict(s, barrier=self.REBUILD), dom, ())
+                  for s, dom, _ in _structural_script(set(), bad_row={})]
+        ok, ctx, events = _run_watch(monkeypatch, tmp_path, script)
+        anomalies = _kinds(events, "anomaly")
+        assert [a["subtype"] for a in anomalies] == ["rebuild_barrier_but_rebuilding_row_absent"]
+        assert ctx.summary.anomaly_count == 1
+        # Not before the barrier has been up for the grace window.
+        import tools.playwright_smoke as ps
+
+        assert anomalies[0]["barrier_active_for_s"] >= ps.BARRIER_UI_GRACE_SECONDS
