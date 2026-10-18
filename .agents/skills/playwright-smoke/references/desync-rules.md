@@ -1,18 +1,24 @@
 # Desync Canonicalisation Rules
 
-Both API state and DOM state are normalised to a four-state canon before
-diffing: `pending`, `running`, `complete`, `failed`. The harness only flags
-disagreements that survive canonicalisation.
+Both API state and DOM state are normalised before diffing. The DOM side
+folds into a four-state canon (`pending`, `running`, `complete`,
+`failed`); the API side adds `paused` for a paused group's current stage.
+The harness only flags disagreements that survive canonicalisation, and
+only scores the ones that persist (see "Scoring").
 
 ## DOM → canon
 
-Source: `DOM_STATE_TO_CANON` in `tools/playwright_smoke.py`.
+Source: `DOM_STATE_TO_CANON` in `tools/phase145_uat/constants.py`
+(re-imported by `tools/playwright_smoke.py` and the invariants).
 
 | `data-stage-state` | Canon |
 |---|---|
 | `running` | `running` |
 | `rerunning` | `running` |
+| `rebuilding` | `running` |
 | `queued` | `pending` |
+| `waiting` | `pending` |
+| `idle` | `pending` |
 | `not_built` | `pending` |
 | `disabled` | `pending` |
 | `paused` | `pending` |
@@ -26,18 +32,24 @@ Rationale: `paused` and `disabled` are intentional non-running states from
 the user's perspective, so we treat them as "not actively progressing"
 which is closest to `pending`. `stale`/`warning` mean a stage has output
 but it may be out of date — still `complete` at the state-machine level.
+`rebuilding` is the running variant under a rebuild barrier
+(`resolveStageState`, `stageResolver.ts`). The paused rule below compares
+the raw `paused` state, since canon folds it into `pending`.
 
-## API → canon
+## API → verdict
 
 The harness does **not** read per-stage status directly. It computes a
-verdict from the group phase + the group's `current_stage`:
+verdict from the group phase + the group's `current_stage`, and only when
+the phase is `running` or `paused` (`_VERDICT_ELIGIBLE_PHASES`: their
+`current_stage` is stable; `pausing`/`cancelling`/`recovering` are not):
 
-1. Group phase is `running` and `current_stage == this stage` → `running`
-   (with optional progress %).
-2. Group phase is `running` and this stage is **earlier** in `STAGE_ORDER`
-   than `current_stage` → `complete` (already done in this run).
-3. Group phase is `running` and this stage is **later** than
-   `current_stage` → `pending` (this run hasn't reached it).
+1. This stage is `current_stage` → `running` (with optional progress %),
+   or `paused` when the group is `paused` (H2: REFERENCE §7.2 paints the
+   paused stage's row `paused` whatever its resolved state).
+2. This stage is **earlier** in `STAGE_ORDER` than `current_stage` →
+   `complete` (already done in this run).
+3. This stage is **later** than `current_stage` → `pending` (this run
+   hasn't reached it).
 4. Anything else → **no verdict** (None). The harness refuses to compare
    against ambiguous API state — this is by design and avoids the
    "panel may legitimately show last-known state between runs" false
@@ -47,11 +59,70 @@ Source: `api_stage_verdict()` in `tools/playwright_smoke.py`.
 
 ## Disagreement kinds
 
+Source: `_stage_disagreement()` in `tools/playwright_smoke.py`.
+
 | Kind | Trigger |
 |---|---|
-| `api_running_dom_not_running` | API verdict = `running`, DOM canon ≠ `running` |
+| `api_running_dom_not_running` | API verdict = `running`, DOM canon ≠ `running` (a `paused` row after Resume counts) |
+| `api_paused_dom_not_paused` | API verdict = `paused`, DOM state ≠ `paused` (a spinner, or any other state, on the paused stage) |
 | `api_complete_dom_still_running` | API verdict = `complete`, DOM canon ∈ {`running`, `failed`} |
 | `progress_gap` | Both running, but `abs(api_pct - dom_pct) > 5` |
 | `dom_claims_running_while_api_idle` | No group is running, but DOM canon = `running` for some stage |
 
-Each `(stage_id, kind)` pair fires at most once per transition.
+## Scoring (H1, SCORECARD_uat_m1_2026-10-18)
+
+A disagreement is sampled once per 2 s status poll. It scores — a
+`desync` event, `desync_count`, iteration FAIL — only when the same stage
+shows the same kind on **2 consecutive polls**
+(`INVARIANT_PERSISTENCE_TICKS`, the gate the §8 invariants use). The
+first poll of a streak takes the `desync_seen_<stage>_<kind>` screenshot;
+the scoring poll takes `desync_<stage>_<kind>`.
+
+A streak that ends after one poll — the stage agrees again, or a
+different kind replaces it — is logged as a non-failing
+`desync_transient` event (with `ticks` and the first screenshot's name)
+and counted in `summary.json` `desync_transient_count`. That absorbs
+sampling skew at stage handoffs (the API sample is up to 0.5 s older than
+the DOM, from the status cache) and keeps the post-completion flicker
+(the dashboard's completion refresh served a pre-completion cached
+snapshot) countable without failing the iteration. A disagreement that
+outlasts one poll is beyond either mechanism and still fails.
+
+Once scored, the same (stage, kind) is not re-emitted while it persists.
+When the stage agrees again its dedup signature clears, so a recurrence
+scores again.
+
+Each desync / transient payload carries the stage's context from the
+same poll (H5): `group`, `group_phase`, `group_finished_at`,
+`journal_run_id`, `stage_result` (the group's `stage_results` entry).
+
+## Anomalies (non-failing)
+
+Anomalies never fail an iteration; they score through the same 2-poll
+gate (`anomaly`, `anomaly_count`) and log one-poll hits as
+`anomaly_transient` (`anomaly_transient_count`).
+
+| Subtype | Trigger |
+|---|---|
+| `group_completed_but_stage_dom_running` | Group phase is terminal (completed/failed/cancelled) and a row in it renders running |
+| `api_complete_disk_missing_manifest` | A running/paused group reports a stage completed/skipped but its manifest is missing on disk (not gated: disk, not DOM) |
+| `rebuild_barrier_but_rebuilding_row_absent` | Barrier `reason=rebuild` but no `[data-testid="rebuilding-row"]` |
+| `barrier_banner_shown_while_group_running` | Any other barrier reason, a group phase is `running`, and `[data-testid="pipeline-barrier-indicator"]` shows |
+| `barrier_active_but_indicator_absent` | Any other barrier reason, no group active, and the banner is absent |
+
+The barrier checks (H3) follow the panel's design: under a rebuild
+barrier the RebuildingRow replaces the banner; under any other barrier
+the banner hides while a group runs. Nothing is expected until the
+barrier has been seen for `BARRIER_UI_GRACE_SECONDS` (15 s): the
+dashboard learns the barrier from its 10 s `/pipeline/health` poll. A
+scheduled refresh restarts that window.
+
+## Invariants (§8)
+
+The I1–I16 invariants use the same gate, with one difference: their
+evidence lists failing rows or groups, and a streak continues across a
+changed signature when the failing rows/groups overlap (H4), so a lag
+that rolls across rows still scores. Each invariant's per-poll
+`evaluated` / `vacuous` / `transient` / `emitted` counts land in
+`summary.json` `invariant_counters`; a one-poll failure is an
+`invariant_transient` event.
