@@ -120,12 +120,12 @@ The only comparator is Op-2 (incremental, 1 iter, same project): pre-M1 harness 
 
 Product (none is an unintended M1 regression; ordered by user impact):
 1. **P1 — D7 / ROADMAP §9 backend pair, now visible under M1.** First, do not call `_advance_pipeline` after a completion while the run is PAUSING (`orchestrator.py:3651`); this removes the ghost worker under PAUSED. Second, the stuck-slot reset (`:3311-3318`) must not be classified as a user stop in the FAILED branch (`:3496-3523`).
-2. **P2 — post-completion flicker (D1, D5, A2).** Pop `_status_cache[project_id]` when a group reaches a terminal state, as the M1 restore path already does, or let the completion refresh bypass the cache. Also add a client monotonic guard in `useEnrichment.ts` / `enrichmentReducer.ts`: drop an active payload for a `journal_run_id` already stored as terminal, or one whose `current_stage_index` is lower.
+2. **P2 — post-completion flicker (D1, D5, A2).** Pop `_status_cache[project_id]` when a group reaches a terminal state, as the M1 restore path already does, or let the completion refresh bypass the cache. Also add a client monotonic guard in `useEnrichment.ts` / `enrichmentReducer.ts`: drop an active payload for a `journal_run_id` already stored as terminal, or one whose `current_stage_index` is lower. *Fixed 2026-10-18. A pop alone would leave the in-flight carrier: a build that read the run before completion can be joined by the refresh, or land after the pop. So entries and builds are tagged with `status_version` instead. The client guard keys runs on `group` + `started_at`, since `journal_run_id` is null until the journal row opens. See ROADMAP M1.*
 3. **P3 — minor UI and untriaged.**
    - The RebuildingRow label falls back to "stage 1/15: Structural Graph" while paused and after completion, until the 10 s health poll clears the barrier.
    - The sidebar queue card goes stale.
    - A wiped row keeps its frozen last-good stats ("6 / 6 files").
-   - After the Op-3 reload, rows showed figures that are not PowerMateReborn's ("751 segments · 2191 files", "751 modules", "9761 chunks" in screenshots 009/011). This is possibly a cross-project leak; baseline unknown.
+   - After the Op-3 reload, rows showed figures that are not PowerMateReborn's ("751 segments · 2191 files", "751 modules", "9761 chunks" in screenshots 009/011). This is possibly a cross-project leak; baseline unknown. *Triaged 2026-10-18: a real cross-project leak, client-side and pre-existing (present at `4505e0b6`). The figures are SourcePrep's, which the reload had auto-selected before the harness re-selected PowerMateReborn. 009's atlas was App's `/atlas` payload, reset only after the 250 ms hydration debounce. 011's rows were the panel's last-good stats, refilled from SourcePrep's props on the switch render. Both fixed; see ROADMAP M1.*
    - The cause of the extra D3/D4 lag is unestablished.
 
 Harness:

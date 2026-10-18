@@ -100,7 +100,8 @@ The harness/re-centering "T1" collision is why the June work looked shipped in `
 - **Shipped 2026-10-18.** Task 10 record: [`SCORECARD_uat_m1_2026-10-18.md`](SCORECARD_uat_m1_2026-10-18.md). Results: 0 new suite failures; I1–I15 held in all five UAT ops; I16 had 0 failures over 199 evaluated polls; the restart check passed.
 - **Next, from the live run:**
   - **P1:** fix the §9 pair (re-dispatch under PAUSING; the stuck-slot reset classified as a user stop). M1 now renders it, as an idle row while a worker runs after Resume.
-  - **P2:** the post-completion flicker. The completion refresh is served a pre-completion snapshot from the 0.5 s status cache.
+  - **P2:** the post-completion flicker. The completion refresh is served a pre-completion snapshot from the 0.5 s status cache. **Fixed 2026-10-18** (local, not pushed): the cache is keyed to `status_version` (`f53ce0ee`), and the reducer drops a body older than the runs it holds (`56e0bc5d`). REFERENCE §7.1 "Stale bodies".
+  - **P3, cross-project stats:** after the Op-3 reload, SourcePrep's atlas, module and deep-knowledge figures were painted on PowerMateReborn. Two client carriers, both present at `4505e0b6`. **Fixed 2026-10-18** (local, not pushed): the panel records nothing on the project-switch render (`c502a6f7`), and App's atlas, activity and provenance payloads are project-scoped (`fba9692b`). REFERENCE §7.1 "Project switch". The other P3 items are open.
   - **H1–H6:** harness hardening (persistence gate on desyncs, a paused API verdict, barrier-UI gating, recorded I16 passes).
 
 ### M1.5 — The Run button tells the truth · **shipped 2026-10-16**
