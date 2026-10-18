@@ -154,8 +154,9 @@ INV_TO_FINDING: dict[str, str] = {
 # The invariants with a Results column and a trend line: those REFERENCE §8
 # (docs/Phase145_Pipeline-UI-Reliability/REFERENCE_canonical-pipeline-
 # behavior.md) marks shipped. I16 runs too and its failures still reach the
-# Notes and "Mapped to findings" sections; it gets a column once §8 marks it
-# shipped (after its first live run, v2 Task 10).
+# Notes and "Mapped to findings" sections, and its per-poll counters
+# (evaluated / vacuous / transient, H4) get a Notes line on every row; it
+# gets a column once §8 marks it shipped.
 SHIPPED_INVARIANTS: tuple[str, ...] = ("I1", "I2", "I3", "I13", "I14", "I15")
 
 
@@ -439,6 +440,13 @@ class IterResult:
     started_at: str = ""
     ended_at: str = ""
     notes: str = ""
+    # H4 (SCORECARD_uat_m1_2026-10-18): summary.json's per-invariant
+    # {evaluated, vacuous, transient, emitted} and successful poll count.
+    invariant_counters: dict[str, dict[str, int]] = field(default_factory=dict)
+    poll_count: int = 0
+    # H1/H4: one-poll hits that did not score, per event family
+    # ("desync" / "anomaly" by subtype, "invariant" by invariant id).
+    transients: dict[str, dict[str, int]] = field(default_factory=dict)
 
     @classmethod
     def from_json(cls, data: dict[str, Any]) -> "IterResult":
@@ -585,6 +593,15 @@ def _summarise_event_kind(
     return f"{kind_label}×{count} {details}{suffix}"
 
 
+# H1/H4: non-failing one-poll events → (IterResult.transients family, the
+# event field that names what flickered).
+_TRANSIENT_KINDS: dict[str, tuple[str, str]] = {
+    "desync_transient": ("desync", "subtype"),
+    "anomaly_transient": ("anomaly", "subtype"),
+    "invariant_transient": ("invariant", "invariant_id"),
+}
+
+
 def parse_iter_result(op: Operation, iter_num: int, run_dir: Path) -> IterResult:
     """Read playwright_smoke's per-mode summary + events into an IterResult.
 
@@ -632,6 +649,7 @@ def parse_iter_result(op: Operation, iter_num: int, run_dir: Path) -> IterResult
     # in the events.jsonl that reviewers don't open.
     error_events: list[dict[str, Any]] = []
     desync_events: list[dict[str, Any]] = []
+    transients: dict[str, dict[str, int]] = {}
     if events_path.is_file():
         with events_path.open() as f:
             for line in f:
@@ -656,6 +674,11 @@ def parse_iter_result(op: Operation, iter_num: int, run_dir: Path) -> IterResult
                     error_events.append(ev)
                 elif kind == "desync":
                     desync_events.append(ev)
+                elif kind in _TRANSIENT_KINDS:
+                    family, key_field = _TRANSIENT_KINDS[kind]
+                    key = str(ev.get(key_field) or "?")
+                    per = transients.setdefault(family, {})
+                    per[key] = per.get(key, 0) + 1
 
     inv_status = {
         inv_id: (inv_id not in invariants_seen)
@@ -703,6 +726,9 @@ def parse_iter_result(op: Operation, iter_num: int, run_dir: Path) -> IterResult
         started_at=_ts_from_epoch(summary.get("started_at")),
         ended_at=_ts_from_epoch(summary.get("ended_at")),
         notes=raw_evidence_note,
+        invariant_counters=dict(summary.get("invariant_counters") or {}),
+        poll_count=int(summary.get("poll_count") or 0),
+        transients=transients,
     )
 
 
@@ -713,6 +739,38 @@ def _summarise_failures(failures: list[dict[str, Any]]) -> str:
     if not failures:
         return ""
     return "; ".join(f"{f['invariant_id']} ×{f['count']}" for f in failures)
+
+
+def _transient_notes(r: IterResult) -> list[str]:
+    """One-poll hits that did not score (H1), e.g. "transient desync×3
+    (api_running_dom_not_running×2, dom_claims_running_while_api_idle×1)".
+    Shown on passing rows too: the P2-class flicker stays countable."""
+    out: list[str] = []
+    for family in ("desync", "anomaly", "invariant"):
+        counts = r.transients.get(family) or {}
+        if not counts:
+            continue
+        ranked = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+        detail = ", ".join(f"{k}×{n}" for k, n in ranked)
+        out.append(f"transient {family}×{sum(counts.values())} ({detail})")
+    return out
+
+
+def _unshipped_counter_notes(r: IterResult) -> list[str]:
+    """H4: a Notes line per registered invariant that has no Results
+    column yet (I16 until REFERENCE §8 marks it shipped), so its passes
+    are visible: "I16 evaluated 44/52 polls, vacuous 0, transient 1"."""
+    out: list[str] = []
+    for inv_id in INV_TO_FINDING:
+        c = r.invariant_counters.get(inv_id)
+        if inv_id in SHIPPED_INVARIANTS or not c:
+            continue
+        polls = f"/{r.poll_count}" if r.poll_count else ""
+        out.append(
+            f"{inv_id} evaluated {c.get('evaluated', 0)}{polls} polls, "
+            f"vacuous {c.get('vacuous', 0)}, transient {c.get('transient', 0)}"
+        )
+    return out
 
 
 def _inv_glyph(passed: bool) -> str:
@@ -846,9 +904,12 @@ def render_scorecard(manifest: SessionManifest, *, today: Optional[str] = None) 
         notes_raw = r.notes or _summarise_failures(r.failures) or (
             "clean" if r.status == "pass" else ""
         )
+        notes_cell = " · ".join(
+            p for p in [notes_raw, *_transient_notes(r), *_unshipped_counter_notes(r)] if p
+        )
         lines.append(
             f"| {_md_cell(r.op_id)} {_md_cell(op_label)} | {r.iter_num} | "
-            f"{_status_label(r.status)} | {inv_cols} | {_md_cell(notes_raw)} |"
+            f"{_status_label(r.status)} | {inv_cols} | {_md_cell(notes_cell)} |"
         )
 
     lines += ["", "## Rolled-up trends", ""]

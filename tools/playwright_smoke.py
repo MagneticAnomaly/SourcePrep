@@ -119,6 +119,12 @@ class ModeSummary:
     desync_transient_count: int = 0
     anomaly_transient_count: int = 0
     invariant_failure_count: int = 0   # Phase 145 T2: I1/I2/I3/I13 violations
+    # H4: {invariant_id: {evaluated, vacuous, transient, emitted}} — how
+    # many polls each invariant ran on, compared nothing on, failed on
+    # below the persistence threshold, and emitted a failure on. Makes a
+    # real pass distinguishable from a vacuous one in the artifacts.
+    invariant_counters: dict[str, dict[str, int]] = field(default_factory=dict)
+    poll_count: int = 0   # successful /pipeline/status polls
     error_count: int = 0
     stages_seen: list[str] = field(default_factory=list)
     trigger_reason: str = ""
@@ -136,6 +142,8 @@ class ModeSummary:
             "desync_transient_count": self.desync_transient_count,
             "anomaly_transient_count": self.anomaly_transient_count,
             "invariant_failure_count": self.invariant_failure_count,
+            "invariant_counters": self.invariant_counters,
+            "poll_count": self.poll_count,
             "error_count": self.error_count,
             "stages_seen": self.stages_seen,
             "trigger_reason": self.trigger_reason,
@@ -863,6 +871,30 @@ def _queue_snapshot_for(api: Api, pid: str) -> Optional[dict[str, Any]]:
 # (PERSISTENCE - 1) × poll_interval seconds (4s at defaults).
 INVARIANT_PERSISTENCE_TICKS = 2
 
+# Keys of an invariant's `evidence["failures"]` entries that say WHICH row
+# or group failed (I1/I13: group; I2/I14/I15/I16: stage_id; I3: group and
+# downstream_stage). The rest is detail that may change between ticks.
+_FAILURE_IDENTITY_KEYS: tuple[str, ...] = ("group", "stage_id", "downstream_stage")
+
+
+def _failure_identities(evidence: Any) -> frozenset[str]:
+    """The rows/groups an evidence dict's failures are about (H4).
+
+    Empty for evidence without a `failures` list (desync and anomaly
+    evidence): those streaks continue only on an identical signature.
+    """
+    failures = evidence.get("failures") if isinstance(evidence, dict) else None
+    if not isinstance(failures, list):
+        return frozenset()
+    out = set()
+    for f in failures:
+        if not isinstance(f, dict):
+            continue
+        ident = [(k, str(f[k])) for k in _FAILURE_IDENTITY_KEYS if k in f]
+        if ident:
+            out.add(json.dumps(ident))
+    return frozenset(out)
+
 
 def _should_emit_invariant_failure(
     invariant_id: str,
@@ -880,6 +912,13 @@ def _should_emit_invariant_failure(
     evidence signature; returns False both during the warm-up ticks
     (count < persistence) and on identical re-observations after emit.
 
+    A changed signature continues the streak when it is about the same
+    rows or groups (`_failure_identities` overlap, H4): a failure whose
+    details shift every tick — a multi-row lag rolling from {atlas, rules}
+    to {rules, concepts}, a row whose wrong state changes — used to reset
+    the count to 1 and never emit. Unrelated failures on consecutive
+    ticks (a stage-handoff stair) still restart it.
+
     When a new signature replaces a pending one that never reached the
     threshold, the replaced `(signature, ticks)` is appended to
     `transients` (if given): that streak ended as a transient.
@@ -891,8 +930,9 @@ def _should_emit_invariant_failure(
     a Path or a frozenset.
     """
     sig = json.dumps(evidence, sort_keys=True, default=str)
+    idents = _failure_identities(evidence)
     prev = pending.get(invariant_id)
-    if prev and prev[0] == sig:
+    if prev and (prev[0] == sig or idents & _failure_identities(json.loads(prev[0]))):
         new_count = prev[1] + 1
     else:
         new_count = 1
@@ -1051,6 +1091,55 @@ def _stage_disagreement(
     if api_state is None and not any_running and dom_canon == "running":
         disagreement = ("dom_claims_running_while_api_idle", dom_state_raw)
     return disagreement
+
+
+def _gate_invariants(
+    ctx: "RunContext",
+    page: Page,
+    gate: _PersistenceGate,
+    results: list[Any],
+    now: float,
+) -> bool:
+    """Count and gate one poll's §8 invariant results (H4).
+
+    Every result bumps its invariant's `evaluated` counter (and `vacuous`
+    when it compared nothing). A failure emits `invariant_failure` once
+    it holds for 2 polls; a failing streak that ends sooner — the
+    invariant passes, or an unrelated failure replaces it — is logged as
+    `invariant_transient`. Returns True iff a failure was emitted.
+    """
+    emitted_any = False
+    for r in results:
+        c = ctx.summary.invariant_counters.setdefault(
+            r.invariant_id, {"evaluated": 0, "vacuous": 0, "transient": 0, "emitted": 0},
+        )
+        c["evaluated"] += 1
+        if getattr(r, "vacuous", False):
+            c["vacuous"] += 1
+        step: Optional[_GateStep] = None
+        if r.passed:
+            cleared = gate.clear(r.invariant_id)
+            transients = [cleared] if cleared is not None else []
+        else:
+            payload = {"invariant_id": r.invariant_id, "label": r.label, "evidence": r.evidence}
+            step = gate.observe(r.invariant_id, r.evidence, payload)
+            transients = step.transients
+        for t in transients:
+            c["transient"] += 1
+            ctx.log(Event(now, "invariant_transient", t))
+        if step is None or not step.emit:
+            continue
+        c["emitted"] += 1
+        ctx.summary.invariant_failure_count += 1
+        ctx.log(Event(now, "invariant_failure", {
+            "invariant_id": r.invariant_id,
+            "label": r.label,
+            "evidence": r.evidence,
+            "ticks": step.ticks,
+        }))
+        ctx.snap(page, f"invariant_{r.invariant_id}_FAIL")
+        emitted_any = True
+    return emitted_any
 
 
 def _gate_desync(
@@ -1400,15 +1489,10 @@ def watch_until_idle(
     # remounted dashboard has to learn the barrier again.
     barrier_key: Optional[tuple[Any, Any]] = None
     barrier_since = 0.0
-    # Phase 145 T2: invariant emission state.
-    #   - `pending_invariant_failure`: (invariant_id → (sig, consecutive_count))
-    #     accumulating during the persistence warm-up window.
-    #   - `last_invariant_sig`:        (invariant_id → sig) of the last
-    #     EMITTED failure, used to suppress identical re-fires after
-    #     persistence has been reached.
-    # See _should_emit_invariant_failure for the full contract.
-    pending_invariant_failure: dict[str, tuple[str, int]] = {}
-    last_invariant_sig: dict[str, str] = {}
+    # Phase 145 T2: invariant emission state — a per-invariant persistence
+    # buffer (pending) and the last EMITTED signature (dedup). See
+    # _should_emit_invariant_failure for the full contract.
+    invariant_gate = _PersistenceGate()
     saw_running = False
     idle_since: Optional[float] = None
     next_poll = 0.0
@@ -1652,6 +1736,7 @@ def watch_until_idle(
             )
             if pause_fired:
                 polls_since_pause += 1
+            ctx.summary.poll_count += 1
 
             # Phase 118 extra scrutiny — non-blocking anomaly checks. Run
             # AFTER the canonical desync detector (below) so it remains
@@ -1714,22 +1799,26 @@ def watch_until_idle(
 
             # Phase 145 T2: §8 invariant checks. Run on every API-poll tick
             # (~2s cadence — same loop as the desync detector) AFTER the
-            # per-stage desync loop so this block sees the same `status` /
-            # DOM snapshot. Gated on the same startup_grace_seconds
-            # threshold as desyncs so the panel has time to hydrate before
-            # we assert against an empty DOM. Only failures are emitted —
-            # passes would generate ~4 invariants × 30 polls/min = ~7k
-            # lines on an hour-long run with zero information value.
-            # Two-layer suppression on emission:
-            #   1. Persistence gate: same evidence-signature must persist
-            #      across INVARIANT_PERSISTENCE_TICKS consecutive polls
-            #      before firing (absorbs SSE/DOM commit-lag races during
-            #      pause→resume and recovering windows).
+            # per-stage desync loop, against the same `status` snapshot.
+            # The DOM is NOT the same snapshot: every invariant re-scrapes
+            # it (`invariants._scrape_rows`), after the desync loop and its
+            # screenshots, so a row can move between the desync scrape and
+            # the invariant scrapes (H5, SCORECARD_uat_m1_2026-10-18).
+            # Gated on the same startup_grace_seconds threshold as desyncs
+            # so the panel has time to hydrate before we assert against an
+            # empty DOM. Passes are not logged as events (~7k lines/hour);
+            # they are counted per invariant in summary.json (H4).
+            # Two-layer suppression on emission (_gate_invariants):
+            #   1. Persistence gate: the failure must persist across
+            #      INVARIANT_PERSISTENCE_TICKS consecutive polls before
+            #      firing (absorbs SSE/DOM commit-lag races during
+            #      pause→resume and recovering windows); a shorter streak
+            #      is logged as `invariant_transient`.
             #   2. Dedup: once emitted, identical re-observations are
             #      suppressed until the evidence-signature changes.
             # Phase 145 T3: also gated on `not post_reload_recovery` so
             # the empty-DOM tick that follows a scheduled refresh does
-            # NOT call _clear_pending_invariant on a real bug whose
+            # NOT clear the pending buffer of a real bug whose
             # persistence buffer was mid-accumulation.
             if elapsed > startup_grace_seconds and not post_reload_recovery:
                 try:
@@ -1741,27 +1830,7 @@ def watch_until_idle(
                     }))
                     ctx.summary.error_count += 1
                     inv_results = []
-                for inv_result in inv_results:
-                    if inv_result.passed:
-                        _clear_pending_invariant(
-                            inv_result.invariant_id,
-                            pending_invariant_failure,
-                        )
-                        continue
-                    if not _should_emit_invariant_failure(
-                        inv_result.invariant_id,
-                        inv_result.evidence,
-                        pending=pending_invariant_failure,
-                        last_emitted=last_invariant_sig,
-                    ):
-                        continue
-                    ctx.summary.invariant_failure_count += 1
-                    ctx.log(Event(now_wall, "invariant_failure", {
-                        "invariant_id": inv_result.invariant_id,
-                        "label": inv_result.label,
-                        "evidence": inv_result.evidence,
-                    }))
-                    ctx.snap(page, f"invariant_{inv_result.invariant_id}_FAIL")
+                if _gate_invariants(ctx, page, invariant_gate, inv_results, now_wall):
                     ok = False
 
             if saw_running and idle_since and (now_mono - idle_since) >= settle_seconds:

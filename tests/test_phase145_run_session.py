@@ -3991,3 +3991,117 @@ class TestBarrierUiByReasonH3:
         import tools.playwright_smoke as ps
 
         assert anomalies[0]["barrier_active_for_s"] >= ps.BARRIER_UI_GRACE_SECONDS
+
+
+class TestInvariantObservabilityH4:
+    """H4: I16 (and every invariant) is observable from the artifacts:
+    per-invariant evaluated / vacuous / transient / emitted counters in
+    summary.json, an `invariant_transient` event when a failing streak
+    ends below the threshold, and a scorecard Notes line for invariants
+    without a Results column."""
+
+    def test_summary_counts_every_invariant_per_poll(self, monkeypatch, tmp_path):
+        ok, ctx, events = _run_watch(monkeypatch, tmp_path, _structural_script(set(), bad_row={}))
+        s = ctx.summary.to_json()
+        counters = s["invariant_counters"]
+        assert set(counters) == {"I1", "I2", "I3", "I13", "I14", "I15", "I16"}
+        polls_after_grace = sum(1 for e in events if e["kind"] == "queue") - 8  # polls at 0..14 s
+        assert s["poll_count"] == sum(1 for e in events if e["kind"] == "queue")
+        for inv_id, c in counters.items():
+            assert c["evaluated"] == polls_after_grace, inv_id
+            assert c["transient"] == 0 and c["emitted"] == 0, inv_id
+        # I16 compares nothing while fast_sync runs (no verdicts yet) and
+        # one row once it completes.
+        assert 0 < counters["I16"]["vacuous"] < counters["I16"]["evaluated"]
+
+    def test_one_poll_invariant_failure_is_an_invariant_transient(self, monkeypatch, tmp_path):
+        no_indicator = {"state": "running", "current": False}  # I13 for one poll
+        ok, ctx, events = _run_watch(monkeypatch, tmp_path,
+                                     _structural_script({9}, bad_row=no_indicator))
+        assert ok is True
+        [t] = _kinds(events, "invariant_transient")
+        assert t["invariant_id"] == "I13" and t["ticks"] == 1
+        assert ctx.summary.invariant_counters["I13"]["transient"] == 1
+        assert _kinds(events, "invariant_failure") == []
+
+    def test_persistent_invariant_failure_still_emits(self, monkeypatch, tmp_path):
+        no_indicator = {"state": "running", "current": False}
+        ok, ctx, events = _run_watch(monkeypatch, tmp_path,
+                                     _structural_script({9, 10, 11}, bad_row=no_indicator))
+        assert ok is False
+        assert [e["invariant_id"] for e in _kinds(events, "invariant_failure")] == ["I13"]
+        assert ctx.summary.invariant_counters["I13"]["emitted"] == 1
+
+    def _summary(self, **extra):
+        base = {"mode": "rebuild", "started_at": 1.0, "ended_at": 2.0, "pass": True,
+                "desync_count": 0, "anomaly_count": 0, "invariant_failure_count": 0,
+                "error_count": 0, "stages_seen": [], "trigger_reason": "", "notes": []}
+        base.update(extra)
+        return base
+
+    def test_parse_iter_result_carries_counters_and_transients(self, tmp_path):
+        counters = {"I16": {"evaluated": 44, "vacuous": 0, "transient": 1, "emitted": 0}}
+        run_dir = _write_smoke_output(
+            tmp_path, mode="rebuild",
+            summary=self._summary(invariant_counters=counters, poll_count=52),
+            events=[
+                {"ts": 1.0, "kind": "desync_transient", "stage": "atlas",
+                 "subtype": "dom_claims_running_while_api_idle", "ticks": 1},
+                {"ts": 2.0, "kind": "desync_transient", "stage": "audit",
+                 "subtype": "api_running_dom_not_running", "ticks": 1},
+                {"ts": 3.0, "kind": "anomaly_transient",
+                 "subtype": "group_completed_but_stage_dom_running", "ticks": 1},
+                {"ts": 4.0, "kind": "invariant_transient", "invariant_id": "I16", "ticks": 1},
+            ],
+        )
+        r = parse_iter_result(_op("Op-1"), 1, run_dir)
+        assert r.status == "pass"
+        assert r.invariant_counters == counters
+        assert r.poll_count == 52
+        assert r.transients == {
+            "desync": {"dom_claims_running_while_api_idle": 1, "api_running_dom_not_running": 1},
+            "anomaly": {"group_completed_but_stage_dom_running": 1},
+            "invariant": {"I16": 1},
+        }
+
+    def test_scorecard_notes_unshipped_invariant_counters(self):
+        r = IterResult(op_id="Op-1", iter_num=1, run_dir="/r", status="pass",
+                       invariants=dict.fromkeys(SHIPPED_INVARIANTS, True),
+                       invariant_counters={
+                           "I13": {"evaluated": 44, "vacuous": 3, "transient": 0, "emitted": 0},
+                           "I16": {"evaluated": 44, "vacuous": 2, "transient": 1, "emitted": 0}},
+                       poll_count=52)
+        md = render_scorecard(_manifest_with([r]), today="2026-10-18")
+        row = next(line for line in md.splitlines() if line.startswith("| Op-1 "))
+        assert "clean" in row
+        assert "I16 evaluated 44/52 polls, vacuous 2, transient 1" in row
+        assert "I13 evaluated" not in row  # shipped: it has a column
+
+    def test_scorecard_drops_the_note_once_shipped(self, monkeypatch):
+        import tools.phase145_uat.run_session as rs
+
+        monkeypatch.setattr(rs, "SHIPPED_INVARIANTS", (*rs.SHIPPED_INVARIANTS, "I16"))
+        r = IterResult(op_id="Op-1", iter_num=1, run_dir="/r", status="pass",
+                       invariants=dict.fromkeys(rs.SHIPPED_INVARIANTS, True),
+                       invariant_counters={
+                           "I16": {"evaluated": 44, "vacuous": 0, "transient": 0, "emitted": 0}},
+                       poll_count=52)
+        md = rs.render_scorecard(_manifest_with([r]), today="2026-10-18")
+        assert "I16 evaluated" not in md
+
+    def test_scorecard_counts_transients_on_passing_rows(self):
+        r = IterResult(op_id="Op-4", iter_num=1, run_dir="/r", status="pass",
+                       invariants=dict.fromkeys(SHIPPED_INVARIANTS, True),
+                       transients={"desync": {"api_running_dom_not_running": 2,
+                                              "dom_claims_running_while_api_idle": 1}})
+        md = render_scorecard(_manifest_with([r]), today="2026-10-18")
+        row = next(line for line in md.splitlines() if line.startswith("| Op-4 "))
+        assert "| pass |" in row
+        assert ("transient desync×3 (api_running_dom_not_running×2, "
+                "dom_claims_running_while_api_idle×1)") in row
+
+    def test_old_manifest_rows_still_load(self):
+        r = IterResult.from_json({"op_id": "Op-1", "iter_num": 1, "run_dir": "/r",
+                                  "status": "pass", "invariants": {}, "failures": [],
+                                  "started_at": "", "ended_at": "", "notes": ""})
+        assert r.invariant_counters == {} and r.transients == {} and r.poll_count == 0
