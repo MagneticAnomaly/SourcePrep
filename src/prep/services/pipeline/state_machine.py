@@ -82,6 +82,11 @@ Ownership (Phase 145, 2026-10-06):
     - "restored_from_backup": stage output restored from a snapshot,
       index + 1 (recovery.py ``try_restore_stage_from_backup``). Not
       journaled.
+    - "restored_from_backup": the Recover panel restored a stage after its
+      run ended, index unchanged (``record_restored_from_backup``, called
+      by orchestrator.py ``record_stage_restored`` for
+      ``POST /pipeline/stages/{id}/restore``; Phase 145 M1 review). Takes
+      the lock; no event, no history. Journaled (``stage_restored``).
 
     RECOVERING and CRASH_DETECTED / RECOVERY_* have no callers.
 """
@@ -400,6 +405,23 @@ class PipelineGroupStateMachine:
             Event.ALL_STAGES_DONE,
             detail="reconciled: paused with all stages complete",
         )
+
+    def record_restored_from_backup(self, stage: str) -> bool:
+        """Mark ``stage`` ``"restored_from_backup"`` in a run that has ended.
+
+        Phase 145 M1 (review): the Recover panel restores a stage's files
+        after its run ended, and rows resolve from the verdict before the
+        files, so the old verdict (often "failed") must give way. Drops the
+        stage's failure detail. Under the lock, but no event and no history
+        (module docstring, Known gaps). Returns False, writing nothing, for
+        a run that is not terminal or does not cover ``stage``.
+        """
+        with self._lock:
+            if self.state not in TERMINAL_STATES or stage not in self.stages:
+                return False
+            self.stage_results[stage] = "restored_from_backup"
+            self.stage_errors.pop(stage, None)
+            return True
 
     def can_transition(self, event: Event) -> bool:
         """Check if a transition is valid without performing it."""

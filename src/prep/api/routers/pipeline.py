@@ -1949,6 +1949,10 @@ async def restore_stage_from_snapshot(
     listed in STAGE_OUTPUT_FILE); does NOT touch other stages. The reset
     barrier is NOT consulted — the assumption is that the user is
     deliberately overriding a broken/stub state via the Recover UI.
+
+    The stage's verdict becomes ``"restored_from_backup"`` in the ended
+    run that holds it and in its journal row
+    (``PipelineOrchestrator.record_stage_restored``).
     """
     from prep.services.pipeline.stages import StageId, STAGE_OUTPUT_FILE, stage_manifest_name
     from prep.services.project_helpers import require_project
@@ -2015,6 +2019,21 @@ async def restore_stage_from_snapshot(
             dst = idx_dir / f
             shutil.copy2(src, dst)
             restored_files.append(f)
+
+    # Phase 145 M1 (review): the stage's verdict says "restored_from_backup"
+    # from now on, live and in the journal, or a failed verdict keeps the
+    # row red over the restored files (record_stage_restored). The status
+    # cache is dropped so the panel's refresh right after this sees it.
+    try:
+        from prep.services.pipeline_orchestrator import pipeline_orchestrator
+        pipeline_orchestrator.record_stage_restored(project_id, sid)
+    except Exception:
+        logger.debug(
+            "recording the restore verdict failed for %s/%s (non-fatal)",
+            project_id, stage_id, exc_info=True,
+        )
+    with _status_cache_lock:
+        _status_cache.pop(project_id, None)
 
     return ok({
         "restored": True,

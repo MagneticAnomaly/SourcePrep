@@ -1957,6 +1957,68 @@ class PipelineOrchestrator:
             **self._get_branch_info(project_id),
         }
 
+    def record_stage_restored(self, project_id: str, stage: StageId) -> bool:
+        """Record that the Recover panel restored ``stage`` from a snapshot.
+
+        Phase 145 M1 (review): ``POST /pipeline/stages/{id}/restore`` only
+        copies the stage's files, and rows resolve from the stage's verdict
+        before its files (REFERENCE §7.1). A failed stage kept rendering
+        'error' over the restored output, and kept offering Recover, until
+        its group ran again; after a restart the journal served the same
+        failure. The stage's verdict becomes ``"restored_from_backup"``
+        (REFERENCE §1.1), which the dashboard renders complete:
+
+        - in each ended in-memory run that covers it: the group's slot and,
+          for a finalize stage, its solo Regenerate run (keyed by the stage
+          id), so ``status()``'s overlay agrees whichever finished last;
+        - in the latest journal row of each of those keys, if that row
+          finished and its key holds no active or paused run: the rows
+          ``last_runs`` serves.
+
+        An active or paused run is left alone; it decides the stage itself.
+        Emits ``pipeline_status`` when an in-memory run changed. Returns
+        whether any verdict was written. Journal errors are non-fatal.
+        """
+        from .stages import ENRICH_STAGES, FAST_SYNC_STAGES, FINALIZE_STAGES
+
+        if stage in FAST_SYNC_STAGES:
+            keys = ["fast_sync"]
+        elif stage in ENRICH_STAGES:
+            keys = ["deep_enrichment"]
+        elif stage in FINALIZE_STAGES:
+            keys = ["finalize", stage.value]
+        else:
+            return False
+        with self._lock:
+            runs = {key: self._runs.get((project_id, key)) for key in keys}
+
+        live_changed = False
+        for run in runs.values():
+            if run is not None and run.record_restored_from_backup(stage.value):
+                live_changed = True
+
+        journal_changed = False
+        try:
+            from prep.services.pipeline_journal import journal
+
+            for key, run in runs.items():
+                if run is not None and not run.is_terminal:
+                    continue
+                entry = journal.get_latest_run(project_id, key)
+                if entry is None or entry.status not in ("completed", "failed", "cancelled"):
+                    continue
+                journal.stage_restored(entry.run_id, stage.value)
+                journal_changed = True
+        except Exception:
+            logger.debug(
+                "Journal restore write failed for %s/%s (non-fatal)",
+                project_id, stage.value, exc_info=True,
+            )
+
+        if live_changed:
+            self._emit_pipeline_status(project_id)
+        return live_changed or journal_changed
+
     def cancel_fast_sync(self, project_id: str) -> bool:
         """Cancel the Fast Sync group."""
         return self._cancel_group(project_id, "fast_sync")

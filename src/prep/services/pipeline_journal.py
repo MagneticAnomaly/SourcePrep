@@ -348,8 +348,9 @@ class PipelineJournal:
         "Cancelled by user"; live S1 records ``"user_stopped"`` and the
         journal must agree, or after a restart it reports a failure the user
         never had. Only the stage verdict is written: status, error,
-        finished_at and the heartbeat belong to ``run_cancelled`` /
-        ``run_paused``, which the stop path calls next.
+        finished_at and the heartbeat belong to ``run_cancelled``, which a
+        user cancel calls next in ``_cancel_group``. The stuck-slot reset in
+        ``_advance_pipeline`` calls neither (ROADMAP §9).
         """
         conn = self._require_conn()
         with self._lock:
@@ -366,6 +367,32 @@ class PipelineJournal:
                 )
                 conn.commit()
         logger.debug("Journal: stage stopped by user %s/%s", run_id, stage)
+
+    def stage_restored(self, run_id: str, stage: str) -> None:
+        """Record that ``stage``'s output was restored from a snapshot after
+        the run ended (the Recover panel).
+
+        Phase 145 M1 (review): live S1 records ``"restored_from_backup"``
+        for the restore, and after a restart ``/pipeline/status`` serves
+        this row's verdicts, so the journal must agree or the restored
+        stage reads as its old (failed) verdict again. Only the stage
+        verdict is written: the run had already ended.
+        """
+        conn = self._require_conn()
+        with self._lock:
+            row = conn.execute(
+                "SELECT stage_results FROM pipeline_runs WHERE run_id = ?",
+                (run_id,),
+            ).fetchone()
+            if row:
+                results = json.loads(row["stage_results"] or "{}")
+                results[stage] = "restored_from_backup"
+                conn.execute(
+                    "UPDATE pipeline_runs SET stage_results = ? WHERE run_id = ?",
+                    (json.dumps(results), run_id),
+                )
+                conn.commit()
+        logger.debug("Journal: stage restored from backup %s/%s", run_id, stage)
 
     def run_completed(self, run_id: str) -> None:
         """Record that the entire run finished successfully."""
