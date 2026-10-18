@@ -93,8 +93,11 @@ def _no_freshness_skip(pid, stage, inc, pfl=None):
 
 
 def _ok_workers(project_id, stage):
+    # A real success return carries _stage_timing, so the stage's manifest
+    # gets finished_at. Without it a completed stage with no output carries
+    # the legacy worker-skip signature and last_runs serves it as skipped.
     def worker(slot, progress_cb):
-        return {"ok": True}
+        return {"ok": True, "_stage_timing": {"started_at": time.time(), "elapsed": 0.0}}
     return worker
 
 
