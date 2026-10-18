@@ -131,7 +131,7 @@ export function groupRunViewsFrom(
       // Phase 145 M1 (A6, S6): status() surfaces a solo finalize-stage run
       // (run_single_stage, keyed by its stage id) through the finalize slot.
       // Its current stage anchors nothing about the other finalize rows, so
-      // it contributes verdicts only and those rows keep their state.
+      // it contributes verdicts only; those rows resolve from cold state.
       if (run.group !== key) return { stageResults, source: 'live' };
       return {
         phase: run.phase,

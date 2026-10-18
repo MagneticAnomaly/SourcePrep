@@ -131,10 +131,10 @@ class TestPauseResume:
         assert sm.finished_at is not None
 
     def test_stage_completed_is_rejected_while_pausing(self):
-        """No (PAUSING, STAGE_COMPLETED) rule: a stage that finishes during a
-        pause writes no "completed" and keeps its index, so a worker skip
-        written then is not overwriting anything (module docstring, Known
-        gaps; Phase 145 M1 Task 9 review fix)."""
+        """No (PAUSING, STAGE_COMPLETED) rule: the event is rejected, so it
+        writes no "completed" and the index stays; a worker skip written then
+        lands on the still-current stage (module docstring, Known gaps;
+        Phase 145 M1 Task 9 review fix)."""
         sm = make_sm(["s1", "s2"])
         sm.transition(Event.START)
         sm.transition(Event.PAUSE)
