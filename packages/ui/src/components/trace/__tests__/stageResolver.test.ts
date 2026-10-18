@@ -10,6 +10,7 @@ import {
   groupKeyForStage,
   groupRunViewsFrom,
   hasTerminalVerdict,
+  livePausedStage,
   normalizeVerdict,
   positionalAnchor,
   resolveStageState,
@@ -388,5 +389,16 @@ describe('helpers', () => {
       noLegacy,
     ).finalize;
     expect(positionalAnchor(solo)).toBeUndefined();
+  });
+
+  it('livePausedStage is the paused stage of a live PAUSED run only', () => {
+    // M1 review: the panel paints that row paused whatever its cold state.
+    expect(livePausedStage(live('paused', 'catalogue'))).toBe('catalogue');
+    expect(livePausedStage(live('paused', 'augment'))).toBe('catalogue');
+    for (const phase of ['queued', 'running', 'pausing', 'cancelling', 'completed']) {
+      expect(livePausedStage(live(phase, 'catalogue'))).toBeUndefined();
+    }
+    expect(livePausedStage({ ...journal({}), phase: 'paused', currentStage: 'atlas' })).toBeUndefined();
+    expect(livePausedStage({})).toBeUndefined();
   });
 });

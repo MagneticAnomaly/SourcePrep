@@ -14,7 +14,7 @@ import { isPipelineRebuilding, computeOverallRebuildPercent, rebuildScope, type 
 import { RebuildingRow } from './RebuildingRow';
 import { ProvenanceChip } from './ProvenanceChip';
 import { shouldApplyFreezeGreen } from './freezeGreen';
-import { groupKeyForStage, groupRunViewsFrom, hasTerminalVerdict, positionalAnchor, resolveStageState } from './stageResolver';
+import { groupKeyForStage, groupRunViewsFrom, hasTerminalVerdict, livePausedStage, positionalAnchor, resolveStageState } from './stageResolver';
 import { rebuildSnapshotDecision } from './rebuildSnapshot';
 import { HealthBadge } from '../pipeline/HealthBadge';
 import type { AugmentationStatus, DeepAnalysisRunStatus, EpistemicStatus, ModuleStatus, DeepeningStatus, KnowledgeEmbeddingStatus, InferredEdgesStatus, AtlasStatus, StageProvenance, RulesStatus, ConceptsStatus, AuditPipelineStatus, AntibodiesStatus, BarrierStatus, PipelineHealth, RebuildScope, StageRebuildProvenance, ArcheologyStatus, PipelineGroupRuns, PipelineLastRuns } from '../../types';
@@ -764,10 +764,12 @@ function ChevronButton({ collapsed, onClick }: { collapsed: boolean; onClick?: (
 }
 
 function CondensedGroupRow({
+  group,
   rollup,
   isRebuilding = false,
   groupRebuildPercent = 0,
 }: {
+  group: 'fast_sync' | 'deep_enrichment' | 'finalize';
   rollup: GroupRollup;
   isRebuilding?: boolean;
   groupRebuildPercent?: number;
@@ -784,7 +786,11 @@ function CondensedGroupRow({
   const IconComponent = s.icon;
   const isRunning = rollup.state === 'running';
   return (
-    <div className="flex items-center gap-3 py-0.5 px-1 ml-1">
+    <div
+      data-testid={`pipeline-group-rollup-${group}`}
+      data-rollup-state={rollup.state}
+      className="flex items-center gap-3 py-0.5 px-1 ml-1"
+    >
       <div className={cn('w-8 h-8 rounded-full border flex items-center justify-center shrink-0', s.bg, s.border, s.text)}>
         <IconComponent className={cn('w-4 h-4', isRunning && 'animate-spin')} />
       </div>
@@ -1269,6 +1275,9 @@ export function GraphEnrichmentPipeline({
     const safeState = resolveRow('structural', structuralState);
     if (safeState === 'not_built') return 'Not run';
     if (safeState === 'disabled') return 'Disabled';
+    // Phase 145 v2 (M1): a failed verdict with no graph left reads 'Failed',
+    // as the other rows do, not '0 nodes · 0 edges' next to a red badge.
+    if (safeState === 'error' && trace.counts.nodes === 0) return 'Failed';
     if ((safeState === 'running' || safeState === 'rebuilding')) return trace.counts.nodes > 0
       ? `${trace.counts.nodes.toLocaleString()} nodes · ${trace.counts.edges.toLocaleString()} edges`
       : 'Building...';
@@ -1905,11 +1914,19 @@ export function GraphEnrichmentPipeline({
   // backend's paused flag can survive daemon restarts or partial resets, so we
   // need a frontend invariant: if every stage is complete or disabled, there
   // is nothing to resume, regardless of what `fastPaused` says.
-  const isGroupSettled = (stages: EnrichmentStage[]) =>
-    stages.every(s => s.state === 'complete' || s.state === 'disabled');
-  const fastSettled = isGroupSettled(fastStages);
-  const deepSettled = isGroupSettled(deepStages);
-  const finalizeSettled = isGroupSettled(finalizeStages);
+  //
+  // Phase 145 v2 (M1, review): a live PAUSED run names its paused stage
+  // (livePausedStage). That row is paused whatever its cold state, so it
+  // does not count as settled: status() already moves a PAUSED run with
+  // nothing left to COMPLETED (reconcile_if_settled).
+  const fastLivePaused = livePausedStage(groupViews.fast_sync);
+  const deepLivePaused = livePausedStage(groupViews.deep_enrichment);
+  const finalizeLivePaused = livePausedStage(groupViews.finalize);
+  const isGroupSettled = (stages: EnrichmentStage[], livePaused: string | undefined) =>
+    stages.every(s => s.id !== livePaused && (s.state === 'complete' || s.state === 'disabled'));
+  const fastSettled = isGroupSettled(fastStages, fastLivePaused);
+  const deepSettled = isGroupSettled(deepStages, deepLivePaused);
+  const finalizeSettled = isGroupSettled(finalizeStages, finalizeLivePaused);
   const effectiveFastPaused = fastPaused && !fastSettled;
   const effectiveDeepPaused = deepPaused && !deepSettled;
   const effectiveFinalizePaused = finalizePaused && !finalizeSettled;
@@ -2003,7 +2020,9 @@ export function GraphEnrichmentPipeline({
   // Deep-scoped rebuild ('enrichment') leaves fast's live run in place; a
   // stuck Fast-scoped barrier ('sync', which clears only when fast
   // completes) leaves deep's journal row served; finalize runs inside a
-  // rebuild's barrier only for a full one ('all').
+  // rebuild's barrier only for a full one ('all'). A collapsed group's
+  // CondensedGroupRow takes the same flag, so an out-of-scope group draws
+  // no rebuild bar under its rollup either.
   const fastRowsRebuilding = isRebuilding && activeRebuildScope !== 'enrichment';
   const deepRowsRebuilding = isRebuilding && activeRebuildScope !== 'sync';
   const finalizeRowsRebuilding = isRebuilding && activeRebuildScope === 'all';
@@ -2128,8 +2147,9 @@ export function GraphEnrichmentPipeline({
       </div>
       {fastCollapsed ? (
         <CondensedGroupRow
+          group="fast_sync"
           rollup={computeGroupRollup(fastStages)}
-          isRebuilding={isRebuilding}
+          isRebuilding={fastRowsRebuilding}
           groupRebuildPercent={fastRebuildPercent}
         />
       ) : (
@@ -2140,7 +2160,12 @@ export function GraphEnrichmentPipeline({
             // be rendered as paused — otherwise a stale backend fastPausedStage
             // (e.g. persisted across a daemon restart) paints a finished stage
             // orange with a misleading "Paused · 0 issues found" label.
-            const isStagePaused = fastPausedStage
+            // Phase 145 v2 (M1, review): a live PAUSED run's own paused stage
+            // is exact, so it is painted paused even when complete (an
+            // incremental run's paused catalogue keeps its prior coverage).
+            const isStagePaused = fastLivePaused
+              ? !!(effectiveFastPaused && !fastRunning && stage.id === fastLivePaused)
+              : fastPausedStage
               ? !!(effectiveFastPaused && !fastRunning && stage.id === fastPausedStage &&
                 stage.state !== 'complete' && stage.state !== 'disabled')
               : !!(effectiveFastPaused && !fastRunning && stage.state !== 'complete' && stage.state !== 'disabled' &&
@@ -2200,16 +2225,20 @@ export function GraphEnrichmentPipeline({
       </div>
       {deepCollapsed ? (
         <CondensedGroupRow
+          group="deep_enrichment"
           rollup={computeGroupRollup(deepStages)}
-          isRebuilding={isRebuilding}
+          isRebuilding={deepRowsRebuilding}
           groupRebuildPercent={deepRebuildPercent}
         />
       ) : (
         <div className="flex flex-col gap-0.5 ml-1">
           {deepStages.map((stage, idx) => {
             // Use explicit backend stage ID if available; fall back to heuristic.
-            // Never mark an already-complete or disabled stage as paused.
-            const isStagePaused = deepPausedStage
+            // Never mark an already-complete or disabled stage as paused,
+            // except a live PAUSED run's own paused stage (see fast above).
+            const isStagePaused = deepLivePaused
+              ? !!(effectiveDeepPaused && !deepRunning && stage.id === deepLivePaused)
+              : deepPausedStage
               ? !!(effectiveDeepPaused && !deepRunning && stage.id === deepPausedStage &&
                 stage.state !== 'complete' && stage.state !== 'disabled')
               : !!(effectiveDeepPaused && !deepRunning && stage.state !== 'complete' && stage.state !== 'disabled' &&
@@ -2269,15 +2298,19 @@ export function GraphEnrichmentPipeline({
       </div>
       {finalizeCollapsed ? (
         <CondensedGroupRow
+          group="finalize"
           rollup={computeGroupRollup(finalizeStages)}
-          isRebuilding={isRebuilding}
+          isRebuilding={finalizeRowsRebuilding}
           groupRebuildPercent={finalizeRebuildPercent}
         />
       ) : (
         <div className="flex flex-col gap-0.5 ml-1">
           {finalizeStages.map((stage, idx) => {
-            // Never mark an already-complete or disabled stage as paused.
-            const isStagePaused = finalizePausedStage
+            // Never mark an already-complete or disabled stage as paused,
+            // except a live PAUSED run's own paused stage (see fast above).
+            const isStagePaused = finalizeLivePaused
+              ? !!(effectiveFinalizePaused && !finalizeRunning && stage.id === finalizeLivePaused)
+              : finalizePausedStage
               ? !!(effectiveFinalizePaused && !finalizeRunning && stage.id === finalizePausedStage &&
                 stage.state !== 'complete' && stage.state !== 'disabled')
               : !!(effectiveFinalizePaused && !finalizeRunning && stage.state !== 'complete' && stage.state !== 'disabled' &&

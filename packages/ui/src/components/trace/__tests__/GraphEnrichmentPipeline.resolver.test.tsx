@@ -19,7 +19,9 @@
  *    failed fast verdict is not part of the rebuild: the fast rows do not
  *    take that branch, and only the deep current stage is indicated. The
  *    same holds for deep rows under a stuck Fast-scoped barrier and for
- *    finalize rows under any barrier but a full rebuild's.
+ *    finalize rows under any barrier but a full rebuild's. A collapsed
+ *    group's rollup follows the same scope (M1 review), and a failed deep
+ *    verdict inside a Deep-scoped rebuild keeps A8's branch.
  *
  * These render the real component (no resolver mock), so they pin the
  * wiring as well as the resolver. Each case also passes the legacy phase /
@@ -185,8 +187,8 @@ describe('GraphEnrichmentPipeline — rows resolve from S1 (Phase 145 v2 M1)', (
     expect(stateOf('structural')).toBe('complete');
     expect(stateOf('inferred_edges')).toBe('complete');
     // The anchor keeps its cold state ('stale'), which StageRow paints paused.
-    // data-stage-state reads 'paused' for any resolved state but complete or
-    // disabled (isStagePaused excludes those two), so it cannot tell 'stale'
+    // data-stage-state reads 'paused' for a live paused run's paused stage
+    // whatever its resolved state (verdicts V6), so it cannot tell 'stale'
     // from, say, 'not_built'. The stats line (derived from the resolved
     // state) pins the cold state: the prior run's coverage, not 'Not run'.
     expect(stateOf('catalogue')).toBe('paused');
@@ -359,4 +361,106 @@ describe('GraphEnrichmentPipeline — rows resolve from S1 (Phase 145 v2 M1)', (
       expect(rules.querySelector('.bg-success')).toBeNull();
     },
   );
+
+  // The Deep-scoped rebuild of the U3 case above, as a reusable fixture.
+  const deepScoped: Partial<GraphEnrichmentPipelineProps> = {
+    barrier: { active: true, reason: 'rebuild', scope: 'enrichment' },
+    fastSyncPhase: 'failed',
+    deepEnrichmentPhase: 'running',
+    deepCurrentStage: 'clustering',
+    epistemic: { enabled: true, enriched_nodes: 40, avg_confidence: 0.9, running: false },
+    clusterRunning: true,
+    pipelineGroups: {
+      ...noGroups,
+      fast_sync: {
+        ...run('fast_sync', 'failed', 'validation', {
+          structural: 'completed', inferred_edges: 'completed', catalogue: 'completed', validation: 'failed',
+        }),
+        error: 'boom',
+        stage_errors: { validation: 'boom' },
+      },
+      deep_enrichment: run('deep_enrichment', 'running', 'clustering', {
+        enrichment: 'completed', group_reasoning: 'completed',
+      }),
+    },
+  };
+
+  it('U3: collapsed, a group outside the rebuild scope draws no rebuild bar under its rollup', () => {
+    render(<GraphEnrichmentPipeline {...base} {...deepScoped} fastCollapsed deepCollapsed />);
+    const fast = screen.getByTestId('pipeline-group-rollup-fast_sync');
+    expect(fast).toHaveAttribute('data-rollup-state', 'error');
+    expect(fast.querySelector('.bg-orange-500')).toBeNull();
+    expect(fast.querySelector('.bg-success')).toBeNull();
+    // The rebuild's own group keeps its bar.
+    const deep = screen.getByTestId('pipeline-group-rollup-deep_enrichment');
+    expect(deep.querySelector('.bg-success')).not.toBeNull();
+  });
+
+  it('U3: collapsed, deep under a stuck Fast-scoped rebuild draws no rebuild bar', () => {
+    render(
+      <GraphEnrichmentPipeline
+        {...base}
+        deepCollapsed
+        barrier={{ active: true, reason: 'rebuild', scope: 'sync' }}
+        pipelineLastRuns={{
+          ...noLastRuns,
+          deep_enrichment: {
+            source: 'journal', run_id: 'r3', status: 'failed', finished_at: 2,
+            stage_results: { clustering: 'failed' }, error: 'boom',
+          },
+        }}
+      />,
+    );
+    const deep = screen.getByTestId('pipeline-group-rollup-deep_enrichment');
+    expect(deep).toHaveAttribute('data-rollup-state', 'error');
+    expect(deep.querySelector('.bg-success')).toBeNull();
+  });
+
+  it.each(['sync', 'enrichment'] as const)(
+    'U3: collapsed, finalize under a %s-scoped rebuild draws no rebuild bar',
+    (scope) => {
+      render(
+        <GraphEnrichmentPipeline
+          {...base}
+          finalizeCollapsed
+          barrier={{ active: true, reason: 'rebuild', scope }}
+          pipelineGroups={{
+            ...noGroups,
+            finalize: run('finalize', 'failed', 'rules', { atlas: 'completed', rules: 'failed' }),
+          }}
+        />,
+      );
+      const fin = screen.getByTestId('pipeline-group-rollup-finalize');
+      expect(fin).toHaveAttribute('data-rollup-state', 'error');
+      expect(fin.querySelector('.bg-success')).toBeNull();
+    },
+  );
+
+  it('U3: inside a Deep-scoped rebuild a failed deep verdict keeps A8\'s rebuild branch', () => {
+    // The rebuild's deep run failed at clustering and its barrier is stuck.
+    render(
+      <GraphEnrichmentPipeline
+        {...base}
+        barrier={{ active: true, reason: 'rebuild', scope: 'enrichment' }}
+        deepEnrichmentPhase="failed"
+        epistemic={{ enabled: true, enriched_nodes: 40, avg_confidence: 0.9, running: false }}
+        pipelineGroups={{
+          ...noGroups,
+          deep_enrichment: {
+            ...run('deep_enrichment', 'failed', 'clustering', {
+              enrichment: 'completed', group_reasoning: 'completed', clustering: 'failed',
+            }),
+            error: 'boom',
+            stage_errors: { clustering: 'boom' },
+          },
+        }}
+      />,
+    );
+    const clustering = row('clustering');
+    expect(stateOf('clustering')).toBe('error');
+    expect(within(clustering).getByTestId('current-stage-indicator')).toBeInTheDocument();
+    const failedFill = clustering.querySelector<HTMLElement>('.bg-red-500');
+    expect(failedFill?.style.width).toBe('100%');
+    expect(clustering.querySelector('.bg-success')).not.toBeNull();
+  });
 });

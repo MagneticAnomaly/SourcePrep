@@ -113,6 +113,18 @@ export function positionalAnchor(group: GroupRunView): string | undefined {
   return group.currentStage;
 }
 
+/**
+ * The stage a live PAUSED run is paused at, by name, else undefined.
+ * Phase 145 M1 (review): the panel paints this row paused even when its
+ * cold state is complete. An incremental run's paused stage usually still
+ * holds the prior run's data (catalogue coverage, knowledge chunks), and
+ * excluding complete rows there left the group with no paused row at all.
+ */
+export function livePausedStage(group: GroupRunView): string | undefined {
+  if (group.phase !== 'paused') return undefined;
+  return normalizeFastStage(positionalAnchor(group));
+}
+
 export function groupRunViewsFrom(
   live: PipelineGroupRuns | undefined,
   lastRuns: PipelineLastRuns | undefined,
