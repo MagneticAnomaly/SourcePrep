@@ -303,8 +303,8 @@ class ActiveProjectGuard(TransitionGuard):
 class PipelineGroupStateMachine:
     """State machine for a single pipeline group run.
 
-    Thread-safe.  Mutations go through ``transition()``, except the direct
-    writes under "Known gaps" (module docstring), which bypass ``_lock`` and ``history``.
+    Thread-safe.  State mutations go through ``transition()``, except the direct writes
+    under "Known gaps" (module docstring), which bypass ``_lock`` and ``history``.
     """
     project_id: str
     group: str  # "fast_sync" | "deep_enrichment" | "finalize", or a stage id for solo runs

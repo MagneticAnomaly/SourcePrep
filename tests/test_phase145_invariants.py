@@ -480,7 +480,7 @@ def test_I3_fires_on_paused_phase(page: Page) -> None:
 
 
 def test_I3_skips_a_solo_finalize_stage_run(page: Page) -> None:
-    # A6: rows after a solo Regenerate's stage keep their state.
+    # A6: rows after a solo Regenerate's stage resolve from cold state.
     page.set_content(
         _html(
             _row("atlas", "complete"),

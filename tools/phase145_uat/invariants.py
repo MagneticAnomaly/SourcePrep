@@ -329,7 +329,7 @@ def I3_downstream_not_complete(page: Page, api: dict[str, Any]) -> InvariantResu
         if slot.get("phase") not in ACTIVE_PIPELINE_PHASES:
             continue
         # Phase 145 M1 (A6): a solo finalize-stage run (group = its stage
-        # id) anchors no positional rule, so its downstream rows keep state.
+        # id) anchors no positional rule: its downstream rows resolve from cold state.
         if slot.get("group") not in (None, group):
             continue
         current = slot.get("current_stage") or slot.get("stage")

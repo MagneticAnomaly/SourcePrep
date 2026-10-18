@@ -253,7 +253,7 @@ describe('step 2 — positional rules (live runs only)', () => {
     // run_single_stage registers a solo Regenerate under its stage id, and
     // status() surfaces it through the finalize slot while it is active or
     // paused. Its current stage says nothing about the other finalize rows:
-    // no anchoring, no downstream not_built, so every row keeps its state.
+    // no anchoring, no downstream not_built, so every row keeps its cold state.
     const viewOf = (soloRun: PipelineGroupRun): GroupRunView =>
       groupRunViewsFrom({ fast_sync: null, deep_enrichment: null, finalize: soloRun }, undefined, noLegacy)
         .finalize;

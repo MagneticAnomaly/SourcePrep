@@ -50,7 +50,7 @@ Where an amendment and a task below disagree, the amendment wins. Line numbers a
 - **A6 (S6) · Task 4 `groupRunViewsFrom`.** A run whose `group` differs from its slot key (a solo finalize-stage run surfaced through the `finalize` slot) contributes **verdicts only**: no positional rules. While it is active or paused `status()` puts only that run in the slot, so the other finalize rows get no verdict from it and resolve from cold state.
   - Update the resolver test "solo finalize runs anchor by stage name" to match.
   - Rewrite R8: solo verdicts are served only while the solo run is active or paused, so a failed solo Regenerate disappears once it ends. Accepted for M1. (Superseded by the M1 review fix U1: a finished solo run's verdict is served when it is newer than finalize's; see R8.)
-  - Harness I3 anchors on the same slot, so it must skip a slot whose `group` differs from its key, or it reports the rows A6 keeps as violations during a solo Regenerate (Task 8 Step 3b).
+  - Harness I3 anchors on the same slot, so it must skip a slot whose `group` differs from its key, or it reports as violations the rows A6 leaves to cold state during a solo Regenerate (Task 8 Step 3b).
 
 - **A7 (S7) · §2 and risk register.** A PAUSED live run anchors positional rules, and restart hydration pauses by default, so rows downstream of the paused stage render `not_built` even with prior data. This is consistent with harness I3 (paused counts as active).
   - Add a §2 row and risk **R10**.
@@ -1945,7 +1945,7 @@ Update the module docstring's invariant map (it lists I13–I15 near `:46`) with
 
 ```python
         # Phase 145 M1 (A6): a solo finalize-stage run (group = its stage
-        # id) anchors no positional rule, so its downstream rows keep state.
+        # id) anchors no positional rule: its downstream rows resolve from cold state.
         if slot.get("group") not in (None, group):
             continue
 ```
@@ -1954,7 +1954,7 @@ Append to `tests/test_phase145_invariants.py`, after the I3 cases:
 
 ```python
 def test_I3_skips_a_solo_finalize_stage_run(page: Page) -> None:
-    # A6: rows after a solo Regenerate's stage keep their state.
+    # A6: rows after a solo Regenerate's stage resolve from cold state.
     page.set_content(
         _html(
             _row("atlas", "complete"),
@@ -2107,7 +2107,7 @@ Mark this proposal **executed** (with commit SHAs), update README §2a/§2n/§2r
 
 ## Scrutiny prompts (for the independent pass)
 
-1. Is there any reachable state in which a live run's `stage_results` holds a verdict for its **current** stage? (The resolver lets the verdict win.) **Answered: yes, and two paths outlast a brief window** (the scrutiny's condensed answer named only the brief ones: freshness and disabled skips, restore, `user_stopped` while CANCELLING). `_advance_pipeline`'s stuck-slot reset leaves `user_stopped` on the retried stage of a RUNNING run, so its row renders `idle` while it runs (pre-existing write, ROADMAP §9). A worker skip reported while PAUSING writes `"skipped"` on the still-current stage, which `_on_build_transition` re-dispatches at once with the verdict set (ROADMAP §9), and Resume again unless it is the run's last stage (REFERENCE §1.1), so it renders `complete` while it re-runs (the verdict since M1 1c, the re-dispatch pre-existing).
+1. Is there any reachable state in which a live run's `stage_results` holds a verdict for its **current** stage? (The resolver lets the verdict win.) **Answered: yes, and two paths outlast a brief window** (the scrutiny's condensed answer named only the brief ones: freshness and disabled skips, restore, `user_stopped` while CANCELLING). `_advance_pipeline`'s stuck-slot reset leaves `user_stopped` on the retried stage of a RUNNING run, so its row renders `idle` while it runs (pre-existing write, ROADMAP §9). A worker skip reported while PAUSING writes `"skipped"` on the still-current stage, which `_on_build_transition` re-dispatches at once with the verdict set (ROADMAP §9), and Resume again unless a skip on the run's last stage has settled the run (REFERENCE §1.1), so it renders `complete` while it re-runs (the verdict since M1 1c, the re-dispatch pre-existing).
 2. Does any consumer outside the dashboard (MCP tools, CLI, `playwright_smoke.py`, the docs-site demos) read `stage_results` values or the removed `"failed: …"` prefix?
 3. Is `_ZERO_OUTPUT_DEFECT_COUNT_KEYS` complete and correct, especially `knowledge` for projects with a deliberately empty knowledge scope? (ROADMAP DEC-2.)
 4. With `last_runs` suppressed under a barrier, can a stuck barrier (§2v) make the panel look *worse* than today after a restart? (Today it shows cold state in the same situation; confirm the parity.) **Answered by A9:** the scrutiny confirmed parity, and `last_runs` no longer suppresses everything under a barrier: with nothing running it keeps the `failed` verdicts (`pipeline.py:769–774` at `7a8f6157`), so a stuck barrier shows the failure that explains it, as `error` (through StageRow's `error && isRebuilding` branch for rows in a rebuild barrier's scope, A8); the other rows keep their cold state, as before.
