@@ -136,7 +136,9 @@ def _overlay_newer_solo_verdicts(
     (U15 deleted the stage's files) still read completed until a restart.
     A terminal solo run that finished after the group run replaces the
     verdict for its stage; its failure detail replaces ``stage_errors``,
-    and any other verdict drops the old detail. Read-side only, on copies:
+    and any other verdict drops the old detail. When several such solo
+    runs cover one stage, the one that finished last wins (a tie keeps the
+    first seen). Read-side only, on copies:
     the group run's own record and phase are unchanged. A group run that
     is not terminal is returned as is.
     """
