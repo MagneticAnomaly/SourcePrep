@@ -130,8 +130,10 @@ OPERATIONS: tuple[Operation, ...] = (
     # observed (the pause-coverage gap in the original matrix; the
     # pipeline-testing skill's P1-P6 stays the manual/backend companion).
     # Pause at 25s (after the 20s deaf-detector window, same rationale as
-    # Op-4; defers further until a group is actually running). Resume at
-    # 55s → ≥30s of paused-state rendering ≈ 15 polls under the shipped
+    # Op-4; defers further until a group is actually running). Resume 30s
+    # after the pause POST returns (playwright_smoke._deferred_resume_at:
+    # the route can block 30s on the worker flush) → ≥30s of paused-state
+    # rendering ≈ 15 polls under the shipped
     # invariants (paused is in ACTIVE_PIPELINE_PHASES, so I1/I3/I13 stay
     # armed and I13 asserts the current-stage indicator on paused rows).
     Operation("Op-5", "Pause/resume mid-rebuild", "rebuild",   ("--pause-at-secs", "25", "--resume-at-secs", "55")),

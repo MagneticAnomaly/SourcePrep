@@ -1365,6 +1365,19 @@ def _advance_pause_actions(
     return new_pause, new_resume, actions
 
 
+def _deferred_resume_at(
+    resume_at_secs: Optional[float],
+    pause_at_secs: Optional[float],
+    pause_returned_at: float,
+) -> Optional[float]:
+    """Op-5: the resume time once the pause POST has returned — the
+    planned paused window (resume_at - pause_at) measured from the return,
+    never earlier than scheduled. None when either time is unset."""
+    if resume_at_secs is None or pause_at_secs is None:
+        return resume_at_secs
+    return max(resume_at_secs, pause_returned_at + (resume_at_secs - pause_at_secs))
+
+
 def _log_pause_action_failure(
     ctx: "RunContext",
     now_wall: float,
@@ -1747,6 +1760,10 @@ def watch_until_idle(
                 }))
                 ctx.snap(page, "before_scheduled_pause")
                 polls_since_pause = 0
+                # A pause changes the expected row state: no desync or
+                # anomaly streak continues across it (live re-run finding).
+                _flush_gates(ctx, now_wall, desync_gate=desync_gate,
+                             anomaly_gate=anomaly_gate)
                 try:
                     api.pause(pid, group)
                 except Exception as e:
@@ -1768,6 +1785,20 @@ def watch_until_idle(
                 else:
                     paused_group = group
                     ctx.snap(page, "after_scheduled_pause")
+                if pause_fired:
+                    # The route blocks up to 30 s on the worker flush, and
+                    # the loop cannot poll meanwhile. Start the planned
+                    # paused window (resume_at - pause_at) when it returns,
+                    # or an overdue resume fires one poll after the pause
+                    # lands and the paused state is barely observed.
+                    resume_at_secs = _deferred_resume_at(
+                        resume_at_secs, pause_at_secs, time.monotonic() - t0_mono,
+                    )
+                    if resume_at_secs is not None:
+                        ctx.log(Event(time.time(), "note", {
+                            "detail": "scheduled_resume_deferred",
+                            "resume_at_s": round(resume_at_secs, 1),
+                        }))
             elif action == "resume":
                 group = paused_group or pause_target_group or "fast_sync"
                 ctx.log(Event(now_wall, "note", {
@@ -1777,6 +1808,8 @@ def watch_until_idle(
                     "scheduled_at_s": resume_at_secs,
                 }))
                 ctx.snap(page, "before_scheduled_resume")
+                _flush_gates(ctx, now_wall, desync_gate=desync_gate,
+                             anomaly_gate=anomaly_gate)
                 try:
                     api.resume(pid, group)
                 except Exception as e:

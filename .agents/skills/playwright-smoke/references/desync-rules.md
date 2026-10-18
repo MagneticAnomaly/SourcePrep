@@ -95,9 +95,12 @@ scores again.
 Streak boundaries:
 - A poll where the stage's row is not rendered (collapsed group, empty
   DOM) neither continues nor ends a streak.
-- A scheduled refresh (Op-3) ends every desync and anomaly streak: a lag
-  just before the reload and one just after it are logged as two
-  transients, not scored as one 2-poll desync.
+- A scheduled refresh (Op-3), pause or resume (Op-5) ends every desync
+  and anomaly streak: the expected state changes across it, so a lag just
+  before it and one just after it are logged as two transients, not
+  scored as one 2-poll desync. (Found live: a one-poll unpainted pause
+  and a stale `paused` API sample after Resume chained into a scored
+  `api_paused_dom_not_paused`.)
 - When the run settles with a streak still at one poll, the watch polls
   once more so the streak can score or clear; any streak still below the
   threshold when the watch returns (settle, timeout, no activity) is

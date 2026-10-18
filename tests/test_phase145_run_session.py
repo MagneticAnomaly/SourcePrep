@@ -3646,6 +3646,9 @@ class _FakeApi:
         self.page = page
         self.script = script
         self.i = 0
+        self.clock: "_FakeClock | None" = None
+        self.pause_blocks_s = 0.0  # the real pause route waits up to 30 s on the flush
+        self.calls: list = []
 
     def status(self, pid: str) -> dict:
         status, dom, testids = self.script[min(self.i, len(self.script) - 1)]
@@ -3655,6 +3658,16 @@ class _FakeApi:
         return status
 
     def queue(self) -> dict:
+        return {}
+
+    def pause(self, pid: str, group: str) -> dict:
+        self.calls.append(("pause", group))
+        if self.clock is not None:
+            self.clock.sleep(self.pause_blocks_s)
+        return {}
+
+    def resume(self, pid: str, group: str) -> dict:
+        self.calls.append(("resume", group))
         return {}
 
 
@@ -3693,6 +3706,8 @@ def _run_watch(monkeypatch, tmp_path, script, **kw):
     monkeypatch.setattr(ps, "time", clock)
     page = _FakePage()
     api = _FakeApi(page, script)
+    api.clock = clock
+    api.pause_blocks_s = kw.pop("pause_blocks_s", 0.0)
     ctx = ps.RunContext(tmp_path / "rebuild", "rebuild", verbose=False)
     ok = ps.watch_until_idle(api, page, "pid", ctx, max_seconds=kw.pop("max_seconds", 120), **kw)
     events = [json.loads(line) for line in ctx.events_path.read_text().splitlines()]
@@ -4351,3 +4366,77 @@ class TestGateReviewFixes:
         r = IterResult.from_json({"op_id": "Op-1", "iter_num": 1, "run_dir": "/r",
                                   "status": "pass", "from_the_future": 1})
         assert r.op_id == "Op-1"
+
+
+def _de_status(phase: str, current: str = "group_reasoning") -> dict:
+    return {
+        "fast_sync": {"phase": "completed", "stage_results": {}},
+        "deep_enrichment": {"phase": phase, "current_stage": current, "stage_results": {}},
+        "finalize": {"phase": "idle"},
+        "barrier": {"active": False},
+    }
+
+
+class TestOp5LiveRunFixes:
+    """Found by the live re-run on the final H1–H6 harness (Op-5,
+    run_20261018T191344Z): the pause POST blocked the loop 30.6 s (the
+    route waits up to 30 s on the worker flush), so the overdue resume
+    fired one poll after the pause landed. The one paused poll (panel not
+    yet painting paused) and the first post-resume poll (stale paused API
+    sample) chained into a scored api_paused_dom_not_paused."""
+
+    RUNNING = {"group_reasoning": {"state": "rebuilding", "current": True}}
+    PAUSED = {"group_reasoning": {"state": "paused", "current": True}}
+
+    def _script(self, *, lag_last_paused: bool) -> list:
+        # Polls are 2 s apart. Pause fires at 25 s (between polls 12 and 13),
+        # resume at 55 s (between polls 27 and 28).
+        s = [(_de_status("running"), self.RUNNING, ())] * 13
+        s += [(_de_status("paused"), self.PAUSED, ())] * 14            # polls 13-26
+        s += [(_de_status("paused"),
+               self.RUNNING if lag_last_paused else self.PAUSED, ())]  # poll 27
+        s += [(_de_status("paused"), self.RUNNING, ())]                 # 28: stale API sample
+        s += [(_de_status("running"), self.RUNNING, ())] * 4
+        done = {"fast_sync": {"phase": "completed"}, "deep_enrichment": {"phase": "completed"},
+                "finalize": {"phase": "idle"}, "barrier": {"active": False}}
+        s += [(done, {"group_reasoning": {"state": "complete"}}, ())] * 8
+        return s
+
+    def test_a_desync_streak_does_not_straddle_a_resume(self, monkeypatch, tmp_path):
+        ok, ctx, events = _run_watch(monkeypatch, tmp_path, self._script(lag_last_paused=True),
+                                     pause_at_secs=25.0, resume_at_secs=55.0)
+        assert [n["detail"] for n in _kinds(events, "note")
+                if n["detail"].endswith("_fired")] == [
+            "scheduled_pause_fired", "scheduled_resume_fired"]
+        assert _kinds(events, "desync") == []
+        assert [t["subtype"] for t in _kinds(events, "desync_transient")] == [
+            "api_paused_dom_not_paused", "api_paused_dom_not_paused"]
+        assert ok is True
+
+    def test_a_paused_row_that_never_paints_still_fails(self, monkeypatch, tmp_path):
+        # The rule is not weakened: a paused stage that keeps spinning for
+        # the pause window scores.
+        s = self._script(lag_last_paused=True)
+        s = [(st, self.RUNNING if st["deep_enrichment"]["phase"] == "paused" else d, t)
+             for st, d, t in s]
+        ok, ctx, events = _run_watch(monkeypatch, tmp_path, s,
+                                     pause_at_secs=25.0, resume_at_secs=55.0)
+        assert ok is False
+        assert [d["subtype"] for d in _kinds(events, "desync")] == ["api_paused_dom_not_paused"]
+
+    def test_resume_waits_the_planned_window_after_a_slow_pause(self, monkeypatch, tmp_path):
+        # The pause POST blocks 30 s: the planned 30 s paused window starts
+        # when it returns, so the resume lands about 30 s later, not at once.
+        s = [(_de_status("running"), self.RUNNING, ())] * 13
+        s += [(_de_status("paused"), self.PAUSED, ())] * 30
+        s += [(_de_status("running"), self.RUNNING, ())] * 4
+        done = {"fast_sync": {"phase": "completed"}, "deep_enrichment": {"phase": "completed"},
+                "finalize": {"phase": "idle"}, "barrier": {"active": False}}
+        s += [(done, {"group_reasoning": {"state": "complete"}}, ())] * 8
+        ok, ctx, events = _run_watch(monkeypatch, tmp_path, s, max_seconds=300,
+                                     pause_at_secs=25.0, resume_at_secs=55.0,
+                                     pause_blocks_s=30.0)
+        notes = {n["detail"]: n for n in _kinds(events, "note")}
+        pause_done = 25.0 + 30.0
+        assert notes["scheduled_resume_fired"]["elapsed_s"] >= pause_done + 30.0 - 0.5
+        assert notes["scheduled_resume_deferred"]["resume_at_s"] >= pause_done + 30.0 - 0.5
