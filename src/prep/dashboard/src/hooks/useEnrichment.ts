@@ -64,11 +64,15 @@ function _groupRuns(ps: PipelineGroupRuns): PipelineGroupRuns {
  * Pure helper that dispatches every slice derived from a PipelineStatus
  * response. Extracted so the on-mount hydration and the external
  * `rehydrate()` callback share one source of truth.
+ *
+ * Phase 145 M1 follow-up P2: as one PIPELINE_SNAPSHOT, which the reducer
+ * drops whole if the body is older than the group runs it holds.
  */
 function _hydratePipelineStatus(
   ps: PipelineStatus,
   dispatch: React.Dispatch<EnrichmentAction>,
 ): void {
+  const actions: EnrichmentAction[] = []
   // "Active" includes transient states (queued between stages, pausing,
   // recovering). During these phases the pipeline is still doing
   // something — dropping all running flags would cause the UI to
@@ -87,14 +91,14 @@ function _hydratePipelineStatus(
   const activeFinalizeStage = finActive
     ? finalizeStageIds.find(id => _isStageActive(stages[id]))
     : undefined
-  dispatch({
+  actions.push({
     type: 'FINALIZE_RUNNING',
     running: finActive,
     currentStage: finActive
       ? ps.finalize?.current_stage ?? activeFinalizeStage ?? undefined
       : undefined,
   })
-  dispatch({
+  actions.push({
     type: 'SYNC_RUNNING',
     // Phase 118 F-NEW-6: gate per-stage `running` flags on the GROUP being
     // active. Without this gate, a stale per-stage `running:true` (because
@@ -129,27 +133,27 @@ function _hydratePipelineStatus(
     finalizePhase: ps.finalize?.phase ?? undefined,
   })
   // Phase 145 v2 (M1): raw group runs + durable fields for the row resolver.
-  dispatch({ type: 'PIPELINE_GROUPS', payload: _groupRuns(ps) })
-  dispatch({ type: 'PIPELINE_DURABLE', lastRuns: ps.last_runs, zeroOutputStages: ps.zero_output_stages ?? [] })
+  actions.push({ type: 'PIPELINE_GROUPS', payload: _groupRuns(ps) })
+  actions.push({ type: 'PIPELINE_DURABLE', lastRuns: ps.last_runs, zeroOutputStages: ps.zero_output_stages ?? [] })
   if (ps.stages?.inferred_edges) {
-    dispatch({ type: 'INFERRED_EDGES_STATUS', payload: ps.stages.inferred_edges })
+    actions.push({ type: 'INFERRED_EDGES_STATUS', payload: ps.stages.inferred_edges })
   }
   if (ps.stages?.atlas) {
-    dispatch({ type: 'ATLAS_STATUS', payload: ps.stages.atlas })
+    actions.push({ type: 'ATLAS_STATUS', payload: ps.stages.atlas })
   }
   if (ps.stages?.group_reasoning) {
-    dispatch({ type: 'GROUP_REASONING_STATUS', payload: ps.stages.group_reasoning })
+    actions.push({ type: 'GROUP_REASONING_STATUS', payload: ps.stages.group_reasoning })
   }
   if (ps.stages?.deepening) {
-    dispatch({ type: 'DEEPENING_STATUS', payload: ps.stages.deepening })
+    actions.push({ type: 'DEEPENING_STATUS', payload: ps.stages.deepening })
   }
   if (ps.stages?.knowledge) {
-    dispatch({ type: 'KNOWLEDGE_STATUS', payload: ps.stages.knowledge as KnowledgeEmbeddingStatus })
+    actions.push({ type: 'KNOWLEDGE_STATUS', payload: ps.stages.knowledge as KnowledgeEmbeddingStatus })
   }
   if (ps.stages?.deep_knowledge) {
-    dispatch({ type: 'DEEP_KNOWLEDGE_STATUS', payload: ps.stages.deep_knowledge as KnowledgeEmbeddingStatus })
+    actions.push({ type: 'DEEP_KNOWLEDGE_STATUS', payload: ps.stages.deep_knowledge as KnowledgeEmbeddingStatus })
   }
-  dispatch({
+  actions.push({
     type: 'FINALIZE_STATUSES',
     rules: ps.stages?.rules as any,
     concepts: ps.stages?.concepts as any,
@@ -159,7 +163,7 @@ function _hydratePipelineStatus(
   // Plan 2026-09-08: archeology snapshot block lives at the top level of
   // the /pipeline/status response (not under `stages` — addendum A3/C2).
   if (ps.archeology) {
-    dispatch({ type: 'ARCHEOLOGY_STATUS', payload: ps.archeology })
+    actions.push({ type: 'ARCHEOLOGY_STATUS', payload: ps.archeology })
   }
   const fastIsPaused = ps.fast_sync?.phase === 'paused' || ps.fast_sync?.phase === 'pausing'
     || (ps.fast_sync?.phase === 'failed' && (ps.fast_sync?.error || '').includes('Paused by user'))
@@ -168,7 +172,7 @@ function _hydratePipelineStatus(
   const fin = ps.finalize
   const finalizeIsPaused = fin?.phase === 'paused' || fin?.phase === 'pausing'
     || (fin?.phase === 'failed' && (fin?.error || '').includes('Paused by user'))
-  dispatch({
+  actions.push({
     type: 'SYNC_PAUSED',
     fastPaused: fastIsPaused,
     deepPaused: deepIsPaused,
@@ -177,6 +181,7 @@ function _hydratePipelineStatus(
     deepPausedStage: deepIsPaused ? ps.deep_enrichment?.current_stage ?? undefined : undefined,
     finalizePausedStage: finalizeIsPaused ? fin?.current_stage ?? undefined : undefined,
   })
+  dispatch({ type: 'PIPELINE_SNAPSHOT', groups: _groupRuns(ps), actions })
 }
 
 
@@ -267,6 +272,10 @@ export function useEnrichment(selectedProjectId: string | null, deps: UseEnrichm
       const ps = await api.getPipelineStatus(pid)
       // F-77: Guard against project switch during the in-flight fetch.
       if (latestProjectIdRef.current !== pid) return
+      // Phase 145 M1 follow-up P2: everything below lands as one
+      // PIPELINE_SNAPSHOT, dropped whole if this body is older than the
+      // group runs held (the completion refresh served a cached body).
+      const actions: EnrichmentAction[] = []
 
       // F-86b: Re-dispatch SYNC_RUNNING from polling too, not just SSE.
       // The SSE pipeline_status event only fires on phase transitions
@@ -284,7 +293,7 @@ export function useEnrichment(selectedProjectId: string | null, deps: UseEnrichm
       // Per-stage authoritative signal — rescues stages when SSE is delayed
       // or the group-level current_stage is null between stage transitions.
       // Phase 118 F-NEW-6: gate per-stage `running` on group active.
-      dispatch({
+      actions.push({
         type: 'SYNC_RUNNING',
         inferredEdgesRunning: fastActivePoll && (_isStageActive(pollStages.inferred_edges) || fastStage === 'inferred_edges'),
         augmenting: fastActivePoll && (_isStageActive(pollStages.catalogue) || fastStage === 'augment' || fastStage === 'catalogue'),
@@ -310,8 +319,8 @@ export function useEnrichment(selectedProjectId: string | null, deps: UseEnrichm
       // after PIPELINE_DURABLE it would test this poll's fresh list against
       // the previous poll's verdicts and drop flags computed from this one's
       // (enrichmentReducer.pipelineGroups.test.ts, "the poll re-adds").
-      dispatch({ type: 'PIPELINE_GROUPS', payload: _groupRuns(ps) })
-      dispatch({ type: 'PIPELINE_DURABLE', lastRuns: ps.last_runs, zeroOutputStages: ps.zero_output_stages ?? [] })
+      actions.push({ type: 'PIPELINE_GROUPS', payload: _groupRuns(ps) })
+      actions.push({ type: 'PIPELINE_DURABLE', lastRuns: ps.last_runs, zeroOutputStages: ps.zero_output_stages ?? [] })
 
       // Finalize group running — poll path previously didn't dispatch this.
       // Phase 118 F-NEW-6: gate per-stage fallback on group active.
@@ -319,7 +328,7 @@ export function useEnrichment(selectedProjectId: string | null, deps: UseEnrichm
       const activeFin = finActivePoll
         ? finalizeIds.find(id => _isStageActive(pollStages[id]))
         : undefined
-      dispatch({
+      actions.push({
         type: 'FINALIZE_RUNNING',
         running: finActivePoll,
         currentStage: finActivePoll
@@ -328,27 +337,27 @@ export function useEnrichment(selectedProjectId: string | null, deps: UseEnrichm
       })
 
       if (ps.stages?.inferred_edges) {
-        dispatch({ type: 'INFERRED_EDGES_STATUS', payload: ps.stages.inferred_edges })
+        actions.push({ type: 'INFERRED_EDGES_STATUS', payload: ps.stages.inferred_edges })
       }
       if (ps.stages?.atlas) {
-        dispatch({ type: 'ATLAS_STATUS', payload: ps.stages.atlas })
+        actions.push({ type: 'ATLAS_STATUS', payload: ps.stages.atlas })
       }
       if (ps.stages?.group_reasoning) {
-        dispatch({ type: 'GROUP_REASONING_STATUS', payload: ps.stages.group_reasoning })
+        actions.push({ type: 'GROUP_REASONING_STATUS', payload: ps.stages.group_reasoning })
       }
       if (ps.stages?.deepening) {
-        dispatch({ type: 'DEEPENING_STATUS', payload: ps.stages.deepening })
+        actions.push({ type: 'DEEPENING_STATUS', payload: ps.stages.deepening })
       }
       if (ps.stages?.knowledge) {
-        dispatch({ type: 'KNOWLEDGE_STATUS', payload: ps.stages.knowledge as KnowledgeEmbeddingStatus })
+        actions.push({ type: 'KNOWLEDGE_STATUS', payload: ps.stages.knowledge as KnowledgeEmbeddingStatus })
       }
       if (ps.stages?.deep_knowledge) {
-        dispatch({ type: 'DEEP_KNOWLEDGE_STATUS', payload: ps.stages.deep_knowledge as KnowledgeEmbeddingStatus })
+        actions.push({ type: 'DEEP_KNOWLEDGE_STATUS', payload: ps.stages.deep_knowledge as KnowledgeEmbeddingStatus })
       }
       // Merge catalogue slot_progress (with baseline) into augmentation status
       const cat = ps.stages?.catalogue as Record<string, any> | undefined
       if (cat && (cat.progress_current != null || cat.progress_baseline != null)) {
-        dispatch({ type: 'AUGMENTATION_PROGRESS', payload: {
+        actions.push({ type: 'AUGMENTATION_PROGRESS', payload: {
           progress_current: cat.progress_current ?? 0,
           progress_total: cat.progress_total ?? 0,
           progress_baseline: cat.progress_baseline ?? 0,
@@ -357,20 +366,21 @@ export function useEnrichment(selectedProjectId: string | null, deps: UseEnrichm
       // Merge enrichment slot_progress (with baseline) into epistemic status
       const enr = ps.stages?.enrichment as Record<string, any> | undefined
       if (enr && (enr.progress_current != null || enr.progress_baseline != null)) {
-        dispatch({ type: 'EPISTEMIC_PROGRESS', payload: {
+        actions.push({ type: 'EPISTEMIC_PROGRESS', payload: {
           progress_current: enr.progress_current ?? 0,
           progress_total: enr.progress_total ?? 0,
           progress_baseline: enr.progress_baseline ?? 0,
         }})
       }
       // Phase 96: hydrate finalize stage statuses
-      dispatch({
+      actions.push({
         type: 'FINALIZE_STATUSES',
         rules: ps.stages?.rules as any,
         concepts: ps.stages?.concepts as any,
         audit: ps.stages?.audit as any,
         antibodies: ps.stages?.antibodies as any,
       })
+      dispatch({ type: 'PIPELINE_SNAPSHOT', groups: _groupRuns(ps), actions })
     } catch { /* silent */ }
   }, [api, selectedProjectId])
 
@@ -670,13 +680,18 @@ export function useEnrichment(selectedProjectId: string | null, deps: UseEnrichm
     const fastActive = ACTIVE_PHASES.has(fast?.phase ?? '')
     const deepActive = ACTIVE_PHASES.has(deep?.phase ?? '')
 
+    // Phase 145 M1 follow-up P2: the event's state lands as one
+    // PIPELINE_SNAPSHOT, dropped whole if a poll already brought a newer view
+    // of a run in it. The transition checks below compare SSE events only.
+    const actions: EnrichmentAction[] = []
+
     // Sync running flags from current pipeline state.
     // SSE envelope from orchestrator.status() carries per-stage slot phase
     // (BuildSlot.to_dict().phase) — prefer that authoritative signal when the
     // group-level current_stage lags or is null between transitions.
     const sseStages = (pipelineEvent.stages ?? {}) as Record<string, unknown>
     // Phase 118 F-NEW-6: gate per-stage `running` on group active.
-    dispatch({
+    actions.push({
       type: 'SYNC_RUNNING',
       inferredEdgesRunning: fastActive && (_isStageActive(sseStages.inferred_edges) || fast?.current_stage === 'inferred_edges'),
       augmenting: fastActive && (_isStageActive(sseStages.catalogue) || fast?.current_stage === 'augment' || fast?.current_stage === 'catalogue'),
@@ -697,7 +712,7 @@ export function useEnrichment(selectedProjectId: string | null, deps: UseEnrichm
       finalizePhase: pipelineEvent.finalize?.phase ?? undefined,
     })
     // Phase 145 v2 (M1): live group runs only — SSE carries no last_runs.
-    dispatch({ type: 'PIPELINE_GROUPS', payload: _groupRuns(pipelineEvent) })
+    actions.push({ type: 'PIPELINE_GROUPS', payload: _groupRuns(pipelineEvent) })
 
     // Sync paused flags — check 'paused' (state machine), 'pausing'
     // (intermediate — worker flushing), and legacy 'failed' + error
@@ -709,7 +724,7 @@ export function useEnrichment(selectedProjectId: string | null, deps: UseEnrichm
     const finSSE = pipelineEvent.finalize
     const finalizeIsPausedSSE = finSSE?.phase === 'paused' || finSSE?.phase === 'pausing'
       || (finSSE?.phase === 'failed' && (finSSE?.error || '').includes('Paused by user'))
-    dispatch({
+    actions.push({
       type: 'SYNC_PAUSED',
       fastPaused: fastIsPausedSSE,
       deepPaused: deepIsPausedSSE,
@@ -735,13 +750,15 @@ export function useEnrichment(selectedProjectId: string | null, deps: UseEnrichm
     const activeFinStage = finalizePhaseActive
       ? finalizeIds.find(id => _isStageActive(sseStages[id]))
       : undefined
-    dispatch({
+    actions.push({
       type: 'FINALIZE_RUNNING',
       running: finalizePhaseActive,
       currentStage: finalizePhaseActive
         ? finSSE?.current_stage ?? activeFinStage ?? undefined
         : undefined,
     })
+
+    dispatch({ type: 'PIPELINE_SNAPSHOT', groups: _groupRuns(pipelineEvent), actions })
 
     // ── Detect transitions for status refresh ──
 

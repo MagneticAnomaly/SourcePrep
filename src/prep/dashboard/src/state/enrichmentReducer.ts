@@ -158,6 +158,10 @@ export type EnrichmentAction =
   // Phase 145 v2 (M1): journal last runs + zero-output list (hydrate and poll
   // only — a separate action so an SSE event cannot wipe them)
   | { type: 'PIPELINE_DURABLE'; lastRuns: PipelineLastRuns | undefined; zeroOutputStages: string[] }
+  // Phase 145 M1 follow-up P2: everything one /pipeline/status body or SSE
+  // event derives, applied in order unless a group run in it is older than
+  // the one held (isStaleGroupRun), in which case none of it is
+  | { type: 'PIPELINE_SNAPSHOT'; groups: PipelineGroupRuns; actions: EnrichmentAction[] }
   // Manual stage start (optimistic UI feedback)
   | { type: 'STAGE_STARTED'; stage: StageName }
   // Manual stage failure (revert optimistic flag)
@@ -198,8 +202,43 @@ function verdictKey(groups: PipelineGroupRuns, stageId: string): string | undefi
   return undefined
 }
 
+/** S1 TERMINAL_STATES. Only RESET leaves them, and RESET clears started_at. */
+const TERMINAL_PHASES: ReadonlySet<string> = new Set(['completed', 'failed', 'cancelled'])
+
+type GroupRun = PipelineGroupRuns['finalize']
+
+/**
+ * Phase 145 M1 follow-up P2: true when `incoming` is an older view of the
+ * run `held` describes. Within one run (same group and started_at; a new run
+ * is a new state machine with a new started_at, even after a restart),
+ * terminal states are absorbing and current_stage_index never decreases. So
+ * a non-terminal phase after a terminal one, or a lower index, can only come
+ * from a snapshot taken earlier: a cached /pipeline/status body
+ * (SCORECARD_uat_m1_2026-10-18 D1/D5), or an SSE event a poll overtook.
+ * Nothing is ordered across runs: the finalize slot legitimately goes back
+ * to an older group run after a solo Regenerate ends (A6).
+ */
+export function isStaleGroupRun(held: GroupRun | undefined, incoming: GroupRun | undefined): boolean {
+  if (!held || !incoming) return false
+  if (held.group !== incoming.group || held.started_at == null || held.started_at !== incoming.started_at) {
+    return false
+  }
+  if (TERMINAL_PHASES.has(incoming.phase)) return false
+  return TERMINAL_PHASES.has(held.phase) || incoming.current_stage_index < held.current_stage_index
+}
+
+function isStaleSnapshot(held: PipelineGroupRuns, incoming: PipelineGroupRuns): boolean {
+  return isStaleGroupRun(held.fast_sync, incoming.fast_sync)
+    || isStaleGroupRun(held.deep_enrichment, incoming.deep_enrichment)
+    || isStaleGroupRun(held.finalize, incoming.finalize)
+}
+
 export function enrichmentReducer(state: EnrichmentState, action: EnrichmentAction): EnrichmentState {
   switch (action.type) {
+    case 'PIPELINE_SNAPSHOT':
+      if (isStaleSnapshot(state.pipelineGroups, action.groups)) return state
+      return action.actions.reduce(enrichmentReducer, state)
+
     // ── Status updates ──
     case 'INFERRED_EDGES_STATUS':
       return { ...state, inferredEdgesStatus: action.payload }
