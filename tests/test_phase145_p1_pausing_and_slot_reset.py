@@ -16,6 +16,11 @@
 Together they were D7: after Pause → Resume, the Deep Reasoning row read
 idle while its retried worker ran.
 
+3. The P1 follow-up (ROADMAP §9): a system pause-then-resume (``swap_model``,
+   ``hot_scope_reload``, the LLM mode switch) lost the chain when the flush
+   finished the group's last stage. Section 1 also covers the follow-up's
+   late Cancel, accepted after the pause landed but before it recorded itself.
+
 Real ``PipelineOrchestrator`` + ``BuildOrchestrator`` + ``PipelineJournal``
 on a temp DB; only the workers and the freshness check are stubbed, and the
 workers block on ``threading.Event``.
@@ -133,19 +138,25 @@ def _wait_phase(po, pid, group, phases, timeout=10.0):
 
 
 def _pause_while_blocked_on(
-    po, project, monkeypatch, block_stage, group="finalize", start=None,
+    po, project, monkeypatch, block_stage, group="finalize", start=None, pause=None,
+    dispatches=None,
 ):
     """Start ``group`` (finalize unless ``start`` starts another), pause it
     while ``block_stage``'s worker runs, and let that worker return normally
     while the run is PAUSING (it finished its last batch before it looked at
     its token).
 
+    ``pause`` is the call that pauses (a user's ``_pause_group`` unless
+    given, such as ``swap_model``, which pauses and resumes). ``dispatches``
+    is the list to record dispatched stages in, if the caller needs it
+    before this returns.
+
     Returns ``(dispatches, seen, pause_result)``: every stage dispatched, in
     order; the run as it stood once the completion was handled, still under
-    PAUSING; and what ``_pause_group`` returned.
+    PAUSING; and what ``pause`` returned.
     """
     pid = project.id
-    dispatches: list[str] = []
+    dispatches = [] if dispatches is None else dispatches
     gate = _Gate()
     _use_workers(monkeypatch, _recording(
         dispatches, lambda stage, n: gate if (stage, n) == (block_stage, 1) else None,
@@ -174,7 +185,7 @@ def _pause_while_blocked_on(
     monkeypatch.setattr(po._orchestrator, "pause", pause_then_return)
     assert (start or (lambda: po.run_finalize(pid)))()
     assert gate.started.wait(timeout=5), f"{block_stage} worker never started"
-    result = po._pause_group(pid, group)
+    result = (pause or (lambda: po._pause_group(pid, group)))()
     return dispatches, seen, result
 
 
@@ -292,6 +303,7 @@ def test_last_stage_settle_survives_a_status_read_during_the_pause(
 
 FAST = [s.value for s in FAST_SYNC_STAGES]
 DEEP = [s.value for s in DEEP_ENRICHMENT_STAGES]
+PIPELINE_GROUPS = ["fast_sync", "deep_enrichment", "finalize"]
 
 
 def _no_post_deep_side_work(po, monkeypatch):
@@ -406,6 +418,38 @@ def test_cancel_during_the_pause_flush_is_not_overwritten_by_the_pause(
     assert gate.started.wait(timeout=5)
     paused = po.pause_finalize(pid)
 
+    assert not paused
+    assert po.status(pid)["finalize"]["phase"] == "cancelled"
+    assert RecoveryManager.read_user_pause_marker(pid, "finalize") is None
+    assert j.get_run(po._runs[(pid, "finalize")].journal_run_id).status == "cancelled"
+
+
+def test_cancel_just_after_the_pause_lands_is_not_overwritten_by_the_pause(
+    pipeline, monkeypatch,
+):
+    """The same overwrite, one step later: a Cancel accepted after
+    STAGE_FLUSHED, while the pause had not yet recorded itself. (PAUSED,
+    CANCEL) → CANCELLED, and ``_cancel_group`` journaled ``run_cancelled``
+    and cleared the marker; the pause then wrote the marker and journaled
+    ``run_paused`` all the same, so a restart hydrated the cancelled run as
+    paused. The pause records itself only on a run that is still PAUSED."""
+    po, project, j = pipeline
+    pid = project.id
+    real_is_held_by = pipeline_scheduler.is_held_by
+    cancelled: list[bool] = []
+
+    def is_held_by_after_a_cancel(project_id):
+        # _pause_group's first call once STAGE_FLUSHED has landed: the
+        # user's Cancel is accepted here.
+        run = po._runs.get((project_id, "finalize"))
+        if not cancelled and run is not None and run.is_paused:
+            cancelled.append(po._cancel_group(project_id, "finalize"))
+        return real_is_held_by(project_id)
+
+    monkeypatch.setattr(pipeline_scheduler, "is_held_by", is_held_by_after_a_cancel)
+    _, _, paused = _pause_while_blocked_on(po, project, monkeypatch, "atlas")
+
+    assert cancelled == [True]
     assert not paused
     assert po.status(pid)["finalize"]["phase"] == "cancelled"
     assert RecoveryManager.read_user_pause_marker(pid, "finalize") is None
@@ -558,3 +602,161 @@ def test_superseded_worker_exit_does_not_touch_the_retried_stage(
         ghost_release.set()
         concepts_gate.release.set()
     _assert_finalize_completes(po, j, pid, concepts_gate, dispatches)
+
+
+# ── 3. A system pause-then-resume keeps the chain ────────────────────
+
+
+def _no_post_completion_side_work(po, monkeypatch):
+    """As ``_no_post_deep_side_work``; also fast_sync's completion, which
+    schedules a coverage re-check that would outlive the test."""
+    _no_post_deep_side_work(po, monkeypatch)
+    monkeypatch.setattr(po, "_maybe_retrigger_for_coverage", lambda *a, **k: None)
+
+
+def _dispatches_when_the_pause_returns(po, monkeypatch, dispatches) -> list[list[str]]:
+    """Record the stages dispatched by the time each ``_pause_group`` call
+    returns: the caller's change (an LLM config, a scope) is not in yet."""
+    real = po._pause_group
+    at_return: list[list[str]] = []
+
+    def pause_group(*args, **kwargs):
+        result = real(*args, **kwargs)
+        at_return.append(list(dispatches))
+        return result
+
+    monkeypatch.setattr(po, "_pause_group", pause_group)
+    return at_return
+
+
+def _assert_ran_to_finalize(po, j, pid, groups):
+    """Every group in ``groups`` completed, journaled completed, and left no
+    pause marker behind; finalize is the last of them."""
+    fin = _wait_phase(po, pid, "finalize", ("completed",), timeout=20)
+    assert fin["stage_results"] == ALL_COMPLETED
+    # The run reads COMPLETED before its completion handler, on the last
+    # worker's thread, has journaled it.
+    for slot in po._orchestrator.all_slots():
+        if slot.thread is not None:
+            slot.thread.join(timeout=5)
+    st = po.status(pid)
+    for group in groups:
+        assert st[group]["phase"] == "completed", group
+        assert j.get_run(po._runs[(pid, group)].journal_run_id).status == "completed", group
+    for group in ("fast_sync", "deep_enrichment", "finalize"):
+        assert RecoveryManager.read_user_pause_marker(pid, group) is None, group
+
+
+@pytest.mark.parametrize(
+    "group, rebuild",
+    [("fast_sync", False), ("fast_sync", True), ("deep_enrichment", False)],
+    ids=["fast_sync", "fast_sync-in-rebuild-all", "deep_enrichment"],
+)
+def test_model_swap_as_the_groups_last_stage_ends_continues_the_pipeline(
+    pipeline, monkeypatch, group, rebuild,
+):
+    """ROADMAP §9 (found in P1): ``swap_model`` pauses a group and resumes
+    it so the stage's worker re-reads the LLM config. When the stage the
+    flush waited on was the group's last, the pause completed the run with
+    nothing chained, as a user's Pause does, and the resume found nothing
+    paused: the next group never started (inside a Rebuild All it was
+    parked and waited for the user's Resume). A pause its caller resumes
+    continues the pipeline, the next group parked at its first stage until
+    the resume, so none of its stages runs before the caller's change."""
+    po, project, j = pipeline
+    pid = project.id
+    _no_post_completion_side_work(po, monkeypatch)
+    if rebuild:
+        assert write_reset_barrier(pid, "rebuild", "all")
+    stages = FAST if group == "fast_sync" else DEEP
+    start = po.run_fast_sync if group == "fast_sync" else po.run_deep_enrichment
+    dispatches: list[str] = []
+    at_pause_return = _dispatches_when_the_pause_returns(po, monkeypatch, dispatches)
+
+    _, seen, swap = _pause_while_blocked_on(
+        po, project, monkeypatch, stages[-1], group=group,
+        start=lambda: start(pid, force_from_start=rebuild),
+        pause=lambda: po.swap_model(pid, group), dispatches=dispatches,
+    )
+
+    assert seen["state"] == "pausing"
+    assert seen["dispatches"] == stages
+    assert at_pause_return == [stages]
+    assert swap == {"swapped": True, "paused_at_stage": stages[-1], "resumed": True}
+    after = DEEP + FINALIZE if group == "fast_sync" else FINALIZE
+    groups = PIPELINE_GROUPS[PIPELINE_GROUPS.index(group):]
+    _assert_ran_to_finalize(po, j, pid, groups)
+    assert dispatches == stages + after
+    assert read_reset_barrier(pid) is None
+
+
+def test_model_swap_mid_group_resumes_the_same_group(pipeline, monkeypatch):
+    """The usual case is unchanged: the pause lands at the next stage and
+    the swap resumes the same group there."""
+    po, project, j = pipeline
+    pid = project.id
+    dispatches, _, swap = _pause_while_blocked_on(
+        po, project, monkeypatch, "atlas", pause=lambda: po.swap_model(pid, "finalize"),
+    )
+
+    assert swap == {"swapped": True, "paused_at_stage": "atlas", "resumed": True}
+    _assert_ran_to_finalize(po, j, pid, ["finalize"])
+    assert dispatches == FINALIZE
+
+
+def test_hot_scope_reload_as_fast_syncs_last_stage_ends_rebuilds_the_trace_first(
+    pipeline, monkeypatch,
+):
+    """``hot_scope_reload`` pauses, rebuilds the trace graph with the new
+    scope, then resumes. When fast_sync's last stage finished during the
+    flush, deep enrichment now runs after the rebuild instead of never."""
+    po, project, j = pipeline
+    pid = project.id
+    _no_post_completion_side_work(po, monkeypatch)
+
+    dispatches, _, reload = _pause_while_blocked_on(
+        po, project, monkeypatch, "knowledge", group="fast_sync",
+        start=lambda: po.run_fast_sync(pid),
+        pause=lambda: po.hot_scope_reload(pid),
+    )
+
+    assert reload["reloaded"] and reload["group"] == "fast_sync"
+    _assert_ran_to_finalize(po, j, pid, PIPELINE_GROUPS)
+    # The reload's own trace rebuild ran before any deep enrichment stage.
+    assert dispatches == FAST + ["structural"] + DEEP + FINALIZE
+
+
+def test_llm_mode_switch_as_fast_syncs_last_stage_ends_continues_the_pipeline(
+    pipeline, monkeypatch,
+):
+    """The LLM mode switch pauses the active groups, writes the new config,
+    then resumes them; like ``swap_model`` it lost the chain."""
+    import prep.server as server
+    import prep.services.pipeline_orchestrator as po_shim
+    from prep.api.routers import llm as llm_router
+
+    po, project, j = pipeline
+    pid = project.id
+    _no_post_completion_side_work(po, monkeypatch)
+    monkeypatch.setattr(po_shim, "pipeline_orchestrator", po)
+    monkeypatch.setattr(
+        "prep.services.project_helpers.get_registry",
+        lambda: SimpleNamespace(list_projects=lambda: [project]),
+    )
+    saved: list[dict] = []
+    monkeypatch.setattr(server, "_load_ui_config", lambda: {"llm_config": {}})
+    monkeypatch.setattr(server, "_save_ui_config", saved.append)
+    dispatches: list[str] = []
+    at_pause_return = _dispatches_when_the_pause_returns(po, monkeypatch, dispatches)
+
+    _pause_while_blocked_on(
+        po, project, monkeypatch, "knowledge", group="fast_sync",
+        start=lambda: po.run_fast_sync(pid),
+        pause=lambda: llm_router.mode_switch(llm_router.ModeSwitchRequest(mode="mapped")),
+        dispatches=dispatches,
+    )
+
+    assert at_pause_return == [FAST]
+    assert saved and saved[0]["llm_config"]["assignment_mode"] == "mapped"
+    _assert_ran_to_finalize(po, j, pid, PIPELINE_GROUPS)
+    assert dispatches == FAST + DEEP + FINALIZE
