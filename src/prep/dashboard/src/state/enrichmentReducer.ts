@@ -211,20 +211,32 @@ type GroupRun = PipelineGroupRuns['finalize']
  * Phase 145 M1 follow-up P2: true when `incoming` is an older view of the
  * run `held` describes. Within one run (same group and started_at; a new run
  * is a new state machine with a new started_at, even after a restart),
- * terminal states are absorbing and current_stage_index never decreases. So
- * a non-terminal phase after a terminal one, or a lower index, can only come
- * from a snapshot taken earlier: a cached /pipeline/status body
- * (SCORECARD_uat_m1_2026-10-18 D1/D5), or an SSE event a poll overtook.
- * Nothing is ordered across runs: the finalize slot legitimately goes back
- * to an older group run after a solo Regenerate ends (A6).
+ * terminal states are absorbing, and neither current_stage_index nor
+ * transition_seq (S1's accepted transitions, served since the P2 review)
+ * ever decreases. So a non-terminal phase after a terminal one, a lower
+ * index or a lower transition_seq can only come from a snapshot taken
+ * earlier: a cached /pipeline/status body (SCORECARD_uat_m1_2026-10-18
+ * D1/D5), the 2 s timeout fallback, or an SSE event a poll overtook. The
+ * transition_seq covers a run that changes phase at one index: a paused
+ * body in flight before a resume, or a running one before the pause.
+ *
+ * Across runs, only a run of the same group is ordered: the daemon holds one
+ * run per (project, group) and every start makes a new one with a later
+ * started_at, so an earlier started_at is an older run's body (assuming the
+ * daemon's wall clock does not step back across runs). The finalize slot
+ * legitimately goes back to an older group run after a solo Regenerate ends
+ * (A6): the solo run's group is its stage id, so that is not ordered.
  */
 export function isStaleGroupRun(held: GroupRun | undefined, incoming: GroupRun | undefined): boolean {
-  if (!held || !incoming) return false
-  if (held.group !== incoming.group || held.started_at == null || held.started_at !== incoming.started_at) {
-    return false
-  }
+  if (!held || !incoming || held.group !== incoming.group) return false
+  if (held.started_at == null || incoming.started_at == null) return false
+  if (incoming.started_at !== held.started_at) return incoming.started_at < held.started_at
   if (TERMINAL_PHASES.has(incoming.phase)) return false
-  return TERMINAL_PHASES.has(held.phase) || incoming.current_stage_index < held.current_stage_index
+  if (TERMINAL_PHASES.has(held.phase) || incoming.current_stage_index < held.current_stage_index) {
+    return true
+  }
+  return held.transition_seq != null && incoming.transition_seq != null
+    && incoming.transition_seq < held.transition_seq
 }
 
 function isStaleSnapshot(held: PipelineGroupRuns, incoming: PipelineGroupRuns): boolean {

@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 
 /**
  * State fetched for one project, readable only while that project is selected.
@@ -13,7 +13,11 @@ import { useCallback, useState } from 'react'
  * effect to wait for. A late response for the previous project stays hidden.
  *
  * The setter takes the project the value belongs to, not the current one:
- * pass the id the fetch was made for.
+ * pass the id the fetch was made for. A value for any project other than
+ * the selected one is dropped, so a late response for the previous project
+ * cannot evict the current project's value either (P3 review: the
+ * completion and trace-action refetches of atlas and provenance carry no
+ * abort signal).
  */
 export function useProjectScopedState<T>(
   projectId: string | null,
@@ -22,7 +26,11 @@ export function useProjectScopedState<T>(
     projectId: null,
     value: null,
   })
+  // The selection as of the latest render, read by the stable setter.
+  const selected = useRef(projectId)
+  selected.current = projectId
   const set = useCallback((forProjectId: string | null, value: T | null) => {
+    if (forProjectId !== selected.current) return
     setEntry({ projectId: forProjectId, value })
   }, [])
   return [entry.projectId === projectId ? entry.value : null, set]

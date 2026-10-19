@@ -165,23 +165,31 @@ function _hydratePipelineStatus(
   if (ps.archeology) {
     actions.push({ type: 'ARCHEOLOGY_STATUS', payload: ps.archeology })
   }
-  const fastIsPaused = ps.fast_sync?.phase === 'paused' || ps.fast_sync?.phase === 'pausing'
-    || (ps.fast_sync?.phase === 'failed' && (ps.fast_sync?.error || '').includes('Paused by user'))
-  const deepIsPaused = ps.deep_enrichment?.phase === 'paused' || ps.deep_enrichment?.phase === 'pausing'
-    || (ps.deep_enrichment?.phase === 'failed' && (ps.deep_enrichment?.error || '').includes('Paused by user'))
-  const fin = ps.finalize
-  const finalizeIsPaused = fin?.phase === 'paused' || fin?.phase === 'pausing'
-    || (fin?.phase === 'failed' && (fin?.error || '').includes('Paused by user'))
-  actions.push({
+  actions.push(_syncPausedAction(ps))
+  dispatch({ type: 'PIPELINE_SNAPSHOT', groups: _groupRuns(ps), actions })
+}
+
+/** A group run reads paused while PAUSED or PAUSING (worker flushing), or
+ * for the build orchestrator's legacy FAILED "Paused by user". */
+function _groupIsPaused(run: PipelineGroupRuns['finalize'] | undefined): boolean {
+  return run?.phase === 'paused' || run?.phase === 'pausing'
+    || (run?.phase === 'failed' && (run?.error || '').includes('Paused by user'))
+}
+
+/** The paused flags a status body or SSE event derives. */
+function _syncPausedAction(ps: PipelineGroupRuns): EnrichmentAction {
+  const fastIsPaused = _groupIsPaused(ps.fast_sync)
+  const deepIsPaused = _groupIsPaused(ps.deep_enrichment)
+  const finalizeIsPaused = _groupIsPaused(ps.finalize)
+  return {
     type: 'SYNC_PAUSED',
     fastPaused: fastIsPaused,
     deepPaused: deepIsPaused,
-    finalizePaused: finalizeIsPaused || false,
+    finalizePaused: finalizeIsPaused,
     fastPausedStage: fastIsPaused ? ps.fast_sync?.current_stage ?? undefined : undefined,
     deepPausedStage: deepIsPaused ? ps.deep_enrichment?.current_stage ?? undefined : undefined,
-    finalizePausedStage: finalizeIsPaused ? fin?.current_stage ?? undefined : undefined,
-  })
-  dispatch({ type: 'PIPELINE_SNAPSHOT', groups: _groupRuns(ps), actions })
+    finalizePausedStage: finalizeIsPaused ? ps.finalize?.current_stage ?? undefined : undefined,
+  }
 }
 
 
@@ -380,6 +388,9 @@ export function useEnrichment(selectedProjectId: string | null, deps: UseEnrichm
         audit: ps.stages?.audit as any,
         antibodies: ps.stages?.antibodies as any,
       })
+      // Phase 145 P1 review: the paused flags too, so a poll corrects one
+      // that the SSE stream or an optimistic pause left behind.
+      actions.push(_syncPausedAction(ps))
       dispatch({ type: 'PIPELINE_SNAPSHOT', groups: _groupRuns(ps), actions })
     } catch { /* silent */ }
   }, [api, selectedProjectId])
@@ -468,7 +479,13 @@ export function useEnrichment(selectedProjectId: string | null, deps: UseEnrichm
   const handlePausePipeline = useCallback(async (group: 'fast_sync' | 'deep_enrichment' | 'finalize') => {
     if (!selectedProjectId) return
     try {
-      await api.pausePipeline(selectedProjectId, group)
+      const res = await api.pausePipeline(selectedProjectId, group)
+      // Phase 145 P1 review: the route waits out the worker flush, and a
+      // stage that finished during it can settle the run COMPLETED (in a
+      // rebuild, with the next group parked). Its SSE frames already said
+      // so; marking the group paused now would overwrite them with a paused
+      // flag over a finished run.
+      if (res?.paused === false) return
       // Optimistic UI update — don't wait for next poll cycle
       dispatch({
         type: 'SYNC_PAUSED',
@@ -717,22 +734,8 @@ export function useEnrichment(selectedProjectId: string | null, deps: UseEnrichm
     // Sync paused flags — check 'paused' (state machine), 'pausing'
     // (intermediate — worker flushing), and legacy 'failed' + error
     // (build_orchestrator layer emits FAILED with "Paused by user").
-    const fastIsPausedSSE = fast?.phase === 'paused' || fast?.phase === 'pausing'
-      || (fast?.phase === 'failed' && (fast?.error || '').includes('Paused by user'))
-    const deepIsPausedSSE = deep?.phase === 'paused' || deep?.phase === 'pausing'
-      || (deep?.phase === 'failed' && (deep?.error || '').includes('Paused by user'))
     const finSSE = pipelineEvent.finalize
-    const finalizeIsPausedSSE = finSSE?.phase === 'paused' || finSSE?.phase === 'pausing'
-      || (finSSE?.phase === 'failed' && (finSSE?.error || '').includes('Paused by user'))
-    actions.push({
-      type: 'SYNC_PAUSED',
-      fastPaused: fastIsPausedSSE,
-      deepPaused: deepIsPausedSSE,
-      finalizePaused: finalizeIsPausedSSE || false,
-      fastPausedStage: fastIsPausedSSE ? fast?.current_stage ?? undefined : undefined,
-      deepPausedStage: deepIsPausedSSE ? deep?.current_stage ?? undefined : undefined,
-      finalizePausedStage: finalizeIsPausedSSE ? finSSE?.current_stage ?? undefined : undefined,
-    })
+    actions.push(_syncPausedAction(pipelineEvent))
 
     // F-58: detect finalize running state and current stage so the
     // GraphEnrichmentPipeline can show a spinner + "Running..." on the

@@ -1145,6 +1145,12 @@ export interface PipelineGroupRun {
   stage_results: Record<string, string>;
   /** Phase 145 v2 (M1): failure detail per stage (stage_results keeps "failed"). Absent on older daemons. */
   stage_errors?: Record<string, string>;
+  /**
+   * Phase 145 P2 review: S1's count of accepted transitions in this run (1 at
+   * START). Never decreases within a run, so it orders two bodies of the run
+   * that share an index (pause, resume). Absent on older daemons.
+   */
+  transition_seq?: number;
   is_queued?: boolean;
 }
 
@@ -1153,6 +1159,20 @@ export interface PipelineGroupRun {
  * Picked from PipelineStatus so the two declarations cannot drift.
  */
 export type PipelineGroupRuns = Pick<PipelineStatus, 'fast_sync' | 'deep_enrichment' | 'finalize'>;
+
+/**
+ * POST /pipeline/pause. Phase 145 P1 review: the route waits out the worker
+ * flush, and a stage that finished during it can settle the run COMPLETED
+ * (in a rebuild, with the next group parked PAUSED). `paused` is false then;
+ * `phase` is the group's phase after the pause and `paused_group` the
+ * project's paused group, if any. Older daemons send only `paused: true`.
+ */
+export interface PipelinePauseResult {
+  paused: boolean;
+  group: string;
+  phase?: PipelineGroupRun['phase'] | null;
+  paused_group?: string | null;
+}
 
 /**
  * Phase 145 v2 (M1): the newest journal run (store S10) of any status for a group

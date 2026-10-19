@@ -139,6 +139,46 @@ describe('enrichmentReducer — P2 stale snapshot guard', () => {
   })
 })
 
+describe('enrichmentReducer — P2 review: same index, older transition', () => {
+  // A run changes phase at the same index (pause, resume), so the index
+  // cannot order those bodies; transition_seq (S1's accepted transitions
+  // this run) can.
+  const at = (phase: PipelineGroupRun['phase'], seq: number) => finalize(phase, 2, { transition_seq: seq })
+
+  it('drops a paused body that was in flight before the resume', () => {
+    let s = apply(snapshot(at('running', 1)), snapshot(at('pausing', 2)), snapshot(at('paused', 3)))
+    s = enrichmentReducer(s, snapshot(at('running', 4)))  // resumed
+    expect(enrichmentReducer(s, snapshot(at('paused', 3)))).toBe(s)
+    expect(s.pipelineGroups.finalize?.phase).toBe('running')
+  })
+
+  it('drops a running body that was in flight before the pause landed', () => {
+    const s = apply(snapshot(at('running', 1)), snapshot(at('paused', 3)))
+    const after = enrichmentReducer(s, snapshot(at('running', 1)))
+    expect(after).toBe(s)
+    expect(after.finalizeRunning).toBe(false)
+  })
+
+  it('applies pause, resume and completion in order', () => {
+    let s = apply(snapshot(at('running', 1)))
+    s = enrichmentReducer(s, snapshot(at('pausing', 2)))
+    s = enrichmentReducer(s, snapshot(at('paused', 3)))
+    expect(s.pipelineGroups.finalize?.phase).toBe('paused')
+    s = enrichmentReducer(s, snapshot(at('running', 4)))
+    expect(s.pipelineGroups.finalize?.phase).toBe('running')
+    s = enrichmentReducer(s, snapshot(finalize('completed', 5, { transition_seq: 9 })))
+    expect(s.pipelineGroups.finalize?.phase).toBe('completed')
+  })
+
+  it('drops an older run of the same group over a newer one', () => {
+    // REFERENCE §7.1: the 2 s timeout fallback can serve the previous run.
+    const rerun = finalize('running', 0, { started_at: 300 })
+    const s = apply(snapshot(finalize('completed', 5)), snapshot(rerun))
+    expect(enrichmentReducer(s, snapshot(finalize('completed', 5)))).toBe(s)
+    expect(s.pipelineGroups.finalize).toEqual(rerun)
+  })
+})
+
 describe('isStaleGroupRun', () => {
   it('needs the same run to call anything stale', () => {
     expect(isStaleGroupRun(finalize('completed', 5), finalize('running', 0, { started_at: 101 }))).toBe(false)
@@ -146,6 +186,22 @@ describe('isStaleGroupRun', () => {
     expect(isStaleGroupRun(finalize('completed', 5, { started_at: null }), finalize('running', 0, { started_at: null }))).toBe(false)
     expect(isStaleGroupRun(null, finalize('running', 0))).toBe(false)
     expect(isStaleGroupRun(finalize('completed', 5), null)).toBe(false)
+  })
+
+  it('orders bodies of one run by transition_seq only when both carry it', () => {
+    const paused = finalize('paused', 2, { transition_seq: 3 })
+    expect(isStaleGroupRun(paused, finalize('running', 2, { transition_seq: 1 }))).toBe(true)
+    expect(isStaleGroupRun(paused, finalize('running', 2, { transition_seq: 4 }))).toBe(false)
+    expect(isStaleGroupRun(paused, finalize('running', 2))).toBe(false)  // an older daemon
+    expect(isStaleGroupRun(finalize('paused', 2), finalize('running', 2, { transition_seq: 1 }))).toBe(false)
+  })
+
+  it('calls an older run of the same group stale, not one of another group', () => {
+    const rerun = finalize('running', 0, { started_at: 300 })
+    expect(isStaleGroupRun(rerun, finalize('completed', 5))).toBe(true)
+    expect(isStaleGroupRun(rerun, finalize('running', 3))).toBe(true)
+    // The finalize slot goes back to the group run after a solo run (A6).
+    expect(isStaleGroupRun(finalize('running', 0, { group: 'atlas', started_at: 300 }), finalize('completed', 5))).toBe(false)
   })
 
   it('does not order two terminal views of a run', () => {
