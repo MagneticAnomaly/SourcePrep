@@ -73,30 +73,43 @@ Source: `_stage_disagreement()` in `tools/playwright_smoke.py`.
 
 A disagreement is sampled once per 2 s status poll. It scores — a
 `desync` event, `desync_count`, iteration FAIL — only when the same stage
-shows the same kind on **2 consecutive polls**
-(`INVARIANT_PERSISTENCE_TICKS`, the gate the §8 invariants use). The
-first poll of a streak takes the `desync_seen_<stage>_<kind>` screenshot;
-the scoring poll takes `desync_<stage>_<kind>`.
+disagrees on **2 consecutive polls** (`INVARIANT_PERSISTENCE_TICKS`, the
+gate the §8 invariants use), whatever the kind: the streak is the
+stage's, so a stage that alternates kinds every poll (DOM idle, then a
+progress gap) still scores (P1 review; it used to restart the streak on
+every kind change and never score). The first poll of a streak takes the
+`desync_seen_<stage>_<kind>` screenshot; the scoring poll takes
+`desync_<stage>_<kind>`.
 
-A streak that ends after one poll — the stage agrees again, or a
-different kind replaces it — is logged as a non-failing
-`desync_transient` event (with `ticks` and the first screenshot's name)
-and counted in `summary.json` `desync_transient_count`. That absorbs
-sampling skew at stage handoffs (the API sample is up to 0.5 s older than
-the DOM, from the status cache) and keeps the post-completion flicker
-(the dashboard's completion refresh served a pre-completion cached
-snapshot) countable without failing the iteration. A disagreement that
-outlasts one poll is beyond either mechanism and still fails.
+A streak that ends after one poll (the stage agrees again) is logged as a
+non-failing `desync_transient` event (with `ticks` and the first
+screenshot's name) and counted in `summary.json`
+`desync_transient_count`. That absorbs sampling skew at stage handoffs:
+the DOM and the API sample land up to a poll apart, so a row can lag a
+handoff the API already reports (D2–D4, each on its own stage). A
+disagreement that outlasts one poll is beyond it and still fails.
 
-Once scored, the same (stage, kind) is not re-emitted while it persists.
-When the stage agrees again its dedup signature clears, so a recurrence
-scores again.
+Since P2 (`f53ce0ee`, `56e0bc5d`, 2026-10-18) the status cache never
+serves or joins a body from before a run's last transition (its
+`status_version`), except through its 2 s timeout fallback, and the
+dashboard drops a status body or SSE event older than the run it holds.
+So the post-completion flicker (D1/D5: the completion refresh served a
+pre-completion cached body) and an API sample from the cache older than
+a transition are no longer expected mechanisms. On a post-P2 daemon,
+triage a post-completion flicker transient (`api_complete_dom_still_running`
+or `group_completed_but_stage_dom_running` right after a group completes)
+as a possible P2 recurrence, not as the known flicker.
+
+Once scored, a stage's streak is not re-emitted while it persists; a new
+kind that itself holds for 2 polls is a new desync. When the stage
+agrees again its dedup signature clears, so a recurrence scores again.
 
 Streak boundaries:
 - A poll where the stage's row is not rendered (collapsed group, empty
   DOM) neither continues nor ends a streak.
 - A scheduled refresh (Op-3), pause or resume (Op-5) ends every desync
-  and anomaly streak: the expected state changes across it, so a lag just
+  and anomaly streak (a pause twice: when its POST is sent and when it
+  returns, since it runs in the background while polling goes on): the expected state changes across it, so a lag just
   before it and one just after it are logged as two transients, not
   scored as one 2-poll desync. (Found live: a one-poll unpainted pause
   and a stale `paused` API sample after Resume chained into a scored
@@ -120,7 +133,8 @@ gate (`anomaly`, `anomaly_count`) and log one-poll hits as
 |---|---|
 | `group_completed_but_stage_dom_running` | Group phase is terminal (completed/failed/cancelled) and a row in it renders running |
 | `api_complete_disk_missing_manifest` | A running/paused group reports a stage completed/skipped but its manifest is missing on disk (not gated: disk, not DOM) |
-| `rebuild_barrier_but_rebuilding_row_absent` | Barrier `reason=rebuild` but no `[data-testid="rebuilding-row"]` |
+| `rebuild_barrier_without_active_run` | Barrier `reason=rebuild` and no group running, paused or in between (every phase idle or terminal): the orphaned barrier a Pause that settled a Rebuild All between groups left behind (P1 review). Checked before the row |
+| `rebuild_barrier_but_rebuilding_row_absent` | Barrier `reason=rebuild`, a group active or paused, but no `[data-testid="rebuilding-row"]` |
 | `barrier_banner_shown_while_group_running` | Any other barrier reason, a group phase is `running`, and `[data-testid="pipeline-barrier-indicator"]` shows |
 | `barrier_active_but_indicator_absent` | Any other barrier reason, no group active, and the banner is absent |
 

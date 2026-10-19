@@ -34,7 +34,9 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import threading
 import time
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -125,6 +127,15 @@ class ModeSummary:
     # real pass distinguishable from a vacuous one in the artifacts.
     invariant_counters: dict[str, dict[str, int]] = field(default_factory=dict)
     poll_count: int = 0   # successful /pipeline/status polls
+    # Op-5 (P1 review): whether this watch scheduled a pause, and on how
+    # many polls between the pause and the resume a group was PAUSED or
+    # PAUSING. A pause that settles the run (its last stage finished in the
+    # flush) leaves paused_poll_count 0: no paused window was observed, and
+    # run_session neither calls the iteration clean nor counts it as a
+    # pause sample.
+    pause_scheduled: bool = False
+    paused_poll_count: int = 0
+    pausing_poll_count: int = 0
     error_count: int = 0
     stages_seen: list[str] = field(default_factory=list)
     trigger_reason: str = ""
@@ -144,6 +155,9 @@ class ModeSummary:
             "invariant_failure_count": self.invariant_failure_count,
             "invariant_counters": self.invariant_counters,
             "poll_count": self.poll_count,
+            "pause_scheduled": self.pause_scheduled,
+            "paused_poll_count": self.paused_poll_count,
+            "pausing_poll_count": self.pausing_poll_count,
             "error_count": self.error_count,
             "stages_seen": self.stages_seen,
             "trigger_reason": self.trigger_reason,
@@ -200,6 +214,10 @@ class Api:
     def __init__(self, base_url: str) -> None:
         self.base = base_url.rstrip("/")
         self.http = httpx.Client(base_url=self.base, timeout=30)
+        # The scheduled pause POST runs on a background thread while the
+        # watch loop keeps polling (P1 review); it gets its own client so
+        # the two threads share no connection pool.
+        self._pause_http = httpx.Client(base_url=self.base, timeout=30)
 
     def _unwrap(self, r: httpx.Response) -> Any:
         r.raise_for_status()
@@ -251,7 +269,7 @@ class Api:
         30s of worker-flush wait plus checkpoint creation before it
         returns (orchestrator._pause_group), so the 30s client default
         times out on pauses that actually succeed server-side."""
-        return self._unwrap(self.http.post(
+        return self._unwrap(self._pause_http.post(
             f"/projects/{pid}/pipeline/pause", json={"group": group},
             timeout=self._HEAVY_POST_TIMEOUT_S,
         ))
@@ -794,14 +812,22 @@ def _barrier_ui_verdict(
         queued / transitional group expects neither: the panel's
         per-stage running flags decide, and they are not the API phase.
 
+    A rebuild barrier also needs a rebuild: some group running, paused or
+    in between (P1 review). With every group idle or terminal the panel
+    shows the RebuildingRow over nothing to watch or resume, the orphaned
+    barrier a pause that settled a Rebuild All between groups left behind
+    (`rebuild_barrier_without_active_run`, whatever the DOM shows).
+
     Returns the disagreement subtype, or None. Nothing is expected inside
     BARRIER_UI_GRACE_SECONDS of the barrier first being seen.
     """
     if not barrier.get("active") or active_for_s < BARRIER_UI_GRACE_SECONDS:
         return None
-    if barrier.get("reason") == "rebuild":
-        return None if rebuilding_row_present else "rebuild_barrier_but_rebuilding_row_absent"
     phases = {(slot or {}).get("phase") for slot in group_phase.values()}
+    if barrier.get("reason") == "rebuild":
+        if phases <= _NON_RUNNING_PHASES | {None}:
+            return "rebuild_barrier_without_active_run"
+        return None if rebuilding_row_present else "rebuild_barrier_but_rebuilding_row_absent"
     if "running" in phases:
         return "barrier_banner_shown_while_group_running" if banner_present else None
     if phases <= _NON_RUNNING_PHASES | {None}:
@@ -911,8 +937,10 @@ def _failure_identities(evidence: Any) -> frozenset[str]:
     different one-tick lags in one group are two incidents; a phase
     change (pausing → paused) likewise starts a new one.
 
-    Empty for evidence without a `failures` list (desync and anomaly
-    evidence): those streaks continue only on an identical signature.
+    Empty for evidence without a `failures` list (anomaly evidence):
+    those streaks continue only on an identical signature. Desync
+    evidence carries its stage as the one failure (`_gate_desync`), so a
+    stage's streak survives a change of subtype.
     """
     failures = evidence.get("failures") if isinstance(evidence, dict) else None
     if not isinstance(failures, list):
@@ -1258,7 +1286,12 @@ def _gate_desync(
                 "canon": canon_dom_state(dom_state_raw)},
         **_stage_context(group_phase, stage_id),  # H5
     }
-    step = gate.observe(stage_id, {"stage": stage_id, "subtype": kind}, payload)
+    # The streak is the stage's (P1 review): a stage that disagrees on
+    # consecutive polls scores even when the kind of disagreement changes
+    # every poll (DOM idle, then a progress gap, ...). The subtype stays in
+    # the signature, so a new kind held for 2 polls is a new desync.
+    evidence = {"stage": stage_id, "subtype": kind, "failures": [{"stage_id": stage_id}]}
+    step = gate.observe(stage_id, evidence, payload)
     _log_transients(ctx, "desync", step.transients, now)
     if step.ticks == 1:
         shot = ctx.snap(page, f"desync_seen_{stage_id}_{kind}")
@@ -1323,6 +1356,7 @@ def _advance_pause_actions(
     resume_fired: bool,
     pause_target_available: bool,
     polls_since_pause: int = 1,
+    pause_pending: bool = False,
 ) -> tuple[bool, bool, list[str]]:
     """Op-5 scheduler — decide whether the pause / resume side effect
     fires on this tick. Pure function; sibling of
@@ -1344,6 +1378,8 @@ def _advance_pause_actions(
         invariant evaluations) of the paused state — the iter proved
         nothing about paused rendering (2026-07-22 refute pass).
         Resume does not need a running target (the group is paused).
+        Nor does it fire while the pause POST is still running
+        (`pause_pending`: the POST runs in the background, P1 review).
       - Both are at-most-once per watch. None threshold = never fire.
     """
     actions: list[str] = []
@@ -1358,11 +1394,33 @@ def _advance_pause_actions(
     if (resume_at_secs is not None
             and not resume_fired
             and pause_fired          # pre-tick value: never same-tick as pause
+            and not pause_pending
             and polls_since_pause >= 1
             and elapsed >= resume_at_secs):
         new_resume = True
         actions.append("resume")
     return new_pause, new_resume, actions
+
+
+_BACKGROUND_LOCK = threading.Lock()
+_BACKGROUND_EXECUTOR: Optional[ThreadPoolExecutor] = None
+
+
+def _start_background_call(fn: Any) -> Future[Any]:
+    """Run `fn` on the harness's background thread; returns its future.
+
+    Op-5's pause POST goes here (P1 review): the route blocks up to 30 s on
+    the worker flush, and while it ran inline the watch loop took no polls,
+    so the PAUSING window, where P1 moved the index and blocks dispatch,
+    was never observed or checked. One worker: there is one pause at a time.
+    """
+    global _BACKGROUND_EXECUTOR
+    with _BACKGROUND_LOCK:
+        if _BACKGROUND_EXECUTOR is None:
+            _BACKGROUND_EXECUTOR = ThreadPoolExecutor(
+                max_workers=1, thread_name_prefix="smoke-pause",
+            )
+        return _BACKGROUND_EXECUTOR.submit(fn)
 
 
 def _deferred_resume_at(
@@ -1425,6 +1483,28 @@ def _log_pause_action_failure(
     }))
     ctx.summary.error_count += 1
     return "error"
+
+
+def _settle_pause_post(
+    ctx: "RunContext",
+    page: Page,
+    post: Future[Any],
+    group: str,
+    now_wall: float,
+) -> str:
+    """Log how the scheduled pause POST ended, once it has returned.
+
+    Returns "paused" (2xx), or `_log_pause_action_failure`'s class
+    ("rejected" | "transport" | "error"). A POST still running is an
+    error (`result(timeout=0)` raises); callers wait for it first.
+    """
+    try:
+        post.result(timeout=0)
+    except Exception as e:
+        return _log_pause_action_failure(ctx, now_wall, "pause", group, e)
+    ctx.log(Event(now_wall, "note", {"detail": "scheduled_pause_returned", "group": group}))
+    ctx.snap(page, "after_scheduled_pause")
+    return "paused"
 
 
 def _log_unfired_pause(
@@ -1624,6 +1704,25 @@ def watch_until_idle(
     pause_target_group: Optional[str] = None
     paused_group: Optional[str] = None
     polls_since_pause = 0
+    # P1 review: the pause POST runs in the background (it blocks up to
+    # 30 s on the worker flush) so polling, and the checks, go on through
+    # PAUSING. Once it returns, the next poll checks that the pause left a
+    # group paused: a stage that finished during the flush can settle the
+    # run COMPLETED instead (with, inside a rebuild, the next group parked).
+    pause_post: Optional[Future[Any]] = None
+    pause_post_group: Optional[str] = None
+    pause_check_pending = False
+    ctx.summary.pause_scheduled = ctx.summary.pause_scheduled or pause_at_secs is not None
+
+    def _drain_pause_post() -> None:
+        """Before returning: wait out a pause POST still running, and log it."""
+        if pause_post is None:
+            return
+        try:
+            pause_post.result(timeout=Api._HEAVY_POST_TIMEOUT_S)
+        except Exception:
+            pass  # logged below
+        _settle_pause_post(ctx, page, pause_post, pause_post_group or "fast_sync", time.time())
 
     while True:
         # B3: now_mono drives all elapsed math (next_poll, idle_since,
@@ -1636,6 +1735,7 @@ def watch_until_idle(
             ctx.log(Event(now_wall, "error", {"detail": "watch_until_idle timeout", "elapsed_s": round(elapsed, 1)}))
             ctx.summary.error_count += 1
             ctx.snap(page, "timeout")
+            _drain_pause_post()
             _log_unfired_pause(ctx, now_wall, pause_at_secs=pause_at_secs,
                                pause_fired=pause_fired, resume_at_secs=resume_at_secs,
                                resume_fired=resume_fired, elapsed=elapsed)
@@ -1736,6 +1836,43 @@ def watch_until_idle(
                 else:
                     ctx.snap(page, "after_scheduled_update")
 
+        # Op-5: the background pause POST has returned.
+        if pause_post is not None and pause_post.done():
+            outcome = _settle_pause_post(ctx, page, pause_post, pause_post_group or "fast_sync", now_wall)
+            group = pause_post_group or "fast_sync"
+            pause_post, pause_post_group = None, None
+            if outcome == "rejected":
+                # The group finished in the observation→post race;
+                # no pause happened. Un-latch so the scheduler
+                # retries against the next running group — or the
+                # never-fired note surfaces at exit. A rejected
+                # pause must never silently count as coverage.
+                pause_fired = False
+            else:
+                # On transport/timeout/error the synchronous pause route
+                # may still have completed server-side after the client
+                # gave up. Remember the target so the resume aims at the
+                # right group — a resume against a not-paused group is
+                # just a rejected note.
+                paused_group = group
+                pause_check_pending = outcome == "paused"
+                # The paused window is observed from here: the resume needs
+                # a poll after it, and no streak continues across it.
+                polls_since_pause = 0
+                _flush_gates(ctx, now_wall, desync_gate=desync_gate,
+                             anomaly_gate=anomaly_gate)
+                # Start the planned paused window (resume_at - pause_at) when
+                # the POST returns, or an overdue resume fires one poll after
+                # the pause lands and the paused state is barely observed.
+                resume_at_secs = _deferred_resume_at(
+                    resume_at_secs, pause_at_secs, time.monotonic() - t0_mono,
+                )
+                if resume_at_secs is not None:
+                    ctx.log(Event(time.time(), "note", {
+                        "detail": "scheduled_resume_deferred",
+                        "resume_at_s": round(resume_at_secs, 1),
+                    }))
+
         # Op-5: pause/resume scheduled side effects. Separate pure
         # scheduler so _advance_scheduled_actions' pinned 3-tuple
         # contract stays untouched. pause_target_group is the previous
@@ -1748,6 +1885,7 @@ def watch_until_idle(
             resume_fired=resume_fired,
             pause_target_available=pause_target_group is not None,
             polls_since_pause=polls_since_pause,
+            pause_pending=pause_post is not None,
         )
         for action in pause_actions:
             if action == "pause":
@@ -1764,41 +1902,10 @@ def watch_until_idle(
                 # anomaly streak continues across it (live re-run finding).
                 _flush_gates(ctx, now_wall, desync_gate=desync_gate,
                              anomaly_gate=anomaly_gate)
-                try:
-                    api.pause(pid, group)
-                except Exception as e:
-                    cls = _log_pause_action_failure(ctx, now_wall, "pause", group, e)
-                    if cls == "rejected":
-                        # The group finished in the observation→post race;
-                        # no pause happened. Un-latch so the scheduler
-                        # retries against the next running group — or the
-                        # never-fired note surfaces at exit. A rejected
-                        # pause must never silently count as coverage.
-                        pause_fired = False
-                    else:
-                        # Transport/timeout/error: the synchronous pause
-                        # route may still have completed server-side after
-                        # the client gave up. Remember the target so the
-                        # resume aims at the right group — a resume against
-                        # a not-paused group is just a rejected note.
-                        paused_group = group
-                else:
-                    paused_group = group
-                    ctx.snap(page, "after_scheduled_pause")
-                if pause_fired:
-                    # The route blocks up to 30 s on the worker flush, and
-                    # the loop cannot poll meanwhile. Start the planned
-                    # paused window (resume_at - pause_at) when it returns,
-                    # or an overdue resume fires one poll after the pause
-                    # lands and the paused state is barely observed.
-                    resume_at_secs = _deferred_resume_at(
-                        resume_at_secs, pause_at_secs, time.monotonic() - t0_mono,
-                    )
-                    if resume_at_secs is not None:
-                        ctx.log(Event(time.time(), "note", {
-                            "detail": "scheduled_resume_deferred",
-                            "resume_at_s": round(resume_at_secs, 1),
-                        }))
+                # In the background: polling goes on while the route waits
+                # out the worker flush (resolved above once it returns).
+                pause_post = _start_background_call(lambda g=group: api.pause(pid, g))
+                pause_post_group = group
             elif action == "resume":
                 group = paused_group or pause_target_group or "fast_sync"
                 ctx.log(Event(now_wall, "note", {
@@ -1868,6 +1975,28 @@ def watch_until_idle(
             if pause_fired:
                 polls_since_pause += 1
             ctx.summary.poll_count += 1
+            phases_now = {g: slot.get("phase") for g, slot in _group_phase(status).items()}
+            if pause_fired and not resume_fired:
+                if "paused" in phases_now.values():
+                    ctx.summary.paused_poll_count += 1
+                if "pausing" in phases_now.values():
+                    ctx.summary.pausing_poll_count += 1
+            if pause_check_pending:
+                # P1: a stage that finished during the flush settles the
+                # run COMPLETED, not paused; inside a rebuild the next group
+                # is parked PAUSED instead, and the resume must target it.
+                pause_check_pending = False
+                target_phase = phases_now.get(paused_group or "")
+                if target_phase not in ("paused", "pausing"):
+                    parked = next((g for g, ph in phases_now.items() if ph == "paused"), None)
+                    ctx.log(Event(now_wall, "note", {
+                        "detail": "scheduled_pause_settled",
+                        "group": paused_group,
+                        "phase": target_phase,
+                        "paused_group": parked,
+                    }))
+                    if parked is not None:
+                        paused_group = parked
 
             # Phase 118 extra scrutiny — non-blocking anomaly checks. Run
             # AFTER the canonical desync detector (below) so it remains
@@ -1971,6 +2100,7 @@ def watch_until_idle(
             elif settled:
                 ctx.log(Event(now_wall, "note", {"detail": "settled_idle", "elapsed_s": round(elapsed, 1)}))
                 ctx.snap(page, "settled_idle")
+                _drain_pause_post()
                 _log_unfired_pause(ctx, now_wall, pause_at_secs=pause_at_secs,
                                    pause_fired=pause_fired, resume_at_secs=resume_at_secs,
                                    resume_fired=resume_fired, elapsed=elapsed)
@@ -1997,10 +2127,12 @@ def watch_until_idle(
                     }))
                     ctx.summary.error_count += 1
                     ctx.snap(page, "no_activity_unexpected")
+                    _drain_pause_post()
                     _flush_gates(ctx, now_wall, **gates)
                     return False
                 ctx.log(Event(now_wall, "note", {"detail": "no_activity_observed", "elapsed_s": round(elapsed, 1)}))
                 ctx.snap(page, "no_activity")
+                _drain_pause_post()
                 _log_unfired_pause(ctx, now_wall, pause_at_secs=pause_at_secs,
                                    pause_fired=pause_fired, resume_at_secs=resume_at_secs,
                                    resume_fired=resume_fired, elapsed=elapsed)

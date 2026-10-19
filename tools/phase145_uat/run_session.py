@@ -149,6 +149,28 @@ OP_BY_ID: dict[str, Operation] = {op.id: op for op in OPERATIONS}
 RECOMMENDED_MIN_ITERATIONS: dict[str, int] = {"Op-5": 3}
 
 
+def _pause_sample_advisories(manifest: SessionManifest) -> list[str]:
+    """P1 review: an iteration whose pause observed no paused window (the
+    pause settled the run, or never fired) samples no pause point, so it
+    does not count toward RECOMMENDED_MIN_ITERATIONS. One line per op whose
+    recorded iterations fall short that way. Rows from an older harness
+    (paused_polls None) count."""
+    out: list[str] = []
+    for op_id in list(manifest.operations) or [op.id for op in OPERATIONS]:
+        need = RECOMMENDED_MIN_ITERATIONS.get(op_id)
+        rows = [r for r in manifest.completed if r.op_id == op_id]
+        if need is None or not rows:
+            continue
+        samples = sum(1 for r in rows if r.paused_polls is None or r.paused_polls > 0)
+        if samples < need and samples < len(rows):
+            out.append(
+                f"{op_id} observed a paused window in {samples} of {len(rows)} recorded "
+                f"iteration{'s' if len(rows) != 1 else ''}; ≥{need} recommended — an "
+                f"iteration whose pause settled the run (or never fired) samples no pause point."
+            )
+    return out
+
+
 def _iteration_advisories(iterations: int, op_ids: list[str]) -> list[str]:
     """One line per selected op that runs fewer iterations than it needs."""
     out: list[str] = []
@@ -472,6 +494,10 @@ class IterResult:
     # H1/H4: one-poll hits that did not score, per event family
     # ("desync" / "anomaly" by subtype, "invariant" by invariant id).
     transients: dict[str, dict[str, int]] = field(default_factory=dict)
+    # P1 review: for an op that scheduled a pause, the polls on which a
+    # group was PAUSED (summary.json paused_poll_count); 0 means no paused
+    # window was observed. None: no pause scheduled, or an older harness.
+    paused_polls: Optional[int] = None
 
     @classmethod
     def from_json(cls, data: dict[str, Any]) -> "IterResult":
@@ -620,6 +646,31 @@ def _summarise_event_kind(
     return f"{kind_label}×{count} {details}{suffix}"
 
 
+# P1 review: the Op-5 notes that mean the iteration may not have observed
+# a paused window. Surfaced in Notes so the row is not called clean.
+_PAUSE_GAP_DETAILS: tuple[str, ...] = (
+    "scheduled_pause_settled",
+    "scheduled_pause_never_fired",
+    "scheduled_resume_never_fired",
+    "scheduled_pause_rejected",
+    "scheduled_resume_rejected",
+)
+
+
+def _pause_note(details: list[str], paused_polls: Optional[int]) -> str:
+    """'no paused window observed (scheduled_pause_settled)', or '' when
+    the pause was observed and nothing went amiss."""
+    counts: dict[str, int] = {}
+    for d in details:
+        counts[d] = counts.get(d, 0) + 1
+    listed = ", ".join(d if n == 1 else f"{d}×{n}" for d, n in counts.items())
+    if paused_polls == 0 or (paused_polls is None and counts):
+        return "no paused window observed" + (f" ({listed})" if listed else "")
+    if counts:
+        return f"paused window {paused_polls} polls ({listed})"
+    return ""
+
+
 # H1/H4: non-failing one-poll events → (IterResult.transients family, the
 # event field that names what flickered).
 _TRANSIENT_KINDS: dict[str, tuple[str, str]] = {
@@ -676,6 +727,8 @@ def parse_iter_result(op: Operation, iter_num: int, run_dir: Path) -> IterResult
     # in the events.jsonl that reviewers don't open.
     error_events: list[dict[str, Any]] = []
     desync_events: list[dict[str, Any]] = []
+    anomaly_events: list[dict[str, Any]] = []
+    pause_details: list[str] = []
     transients: dict[str, dict[str, int]] = {}
     if events_path.is_file():
         with events_path.open() as f:
@@ -701,6 +754,10 @@ def parse_iter_result(op: Operation, iter_num: int, run_dir: Path) -> IterResult
                     error_events.append(ev)
                 elif kind == "desync":
                     desync_events.append(ev)
+                elif kind == "anomaly":
+                    anomaly_events.append(ev)
+                elif kind == "note" and ev.get("detail") in _PAUSE_GAP_DETAILS:
+                    pause_details.append(str(ev["detail"]))
                 elif kind in _TRANSIENT_KINDS:
                     family, key_field = _TRANSIENT_KINDS[kind]
                     key = str(ev.get(key_field) or "?")
@@ -743,6 +800,17 @@ def parse_iter_result(op: Operation, iter_num: int, run_dir: Path) -> IterResult
         if parts:
             raw_evidence_note = _clip_notes("; ".join(parts))
 
+    # P1 review: scored anomalies (never failing) and a pause that observed
+    # no paused window reach the Notes too, so such a row is not "clean".
+    paused_polls: Optional[int] = None
+    if summary.get("pause_scheduled"):
+        paused_polls = int(summary.get("paused_poll_count") or 0)
+    extra_notes = [
+        _summarise_event_kind(anomaly_events, "anomaly", "subtype") if anomaly_events else "",
+        _pause_note(pause_details, paused_polls),
+    ]
+    notes = _clip_notes("; ".join(p for p in [raw_evidence_note, *extra_notes] if p))
+
     return IterResult(
         op_id=op.id,
         iter_num=iter_num,
@@ -752,10 +820,11 @@ def parse_iter_result(op: Operation, iter_num: int, run_dir: Path) -> IterResult
         failures=failures,
         started_at=_ts_from_epoch(summary.get("started_at")),
         ended_at=_ts_from_epoch(summary.get("ended_at")),
-        notes=raw_evidence_note,
+        notes=notes,
         invariant_counters=dict(summary.get("invariant_counters") or {}),
         poll_count=int(summary.get("poll_count") or 0),
         transients=transients,
+        paused_polls=paused_polls,
     )
 
 
@@ -912,6 +981,8 @@ def render_scorecard(manifest: SessionManifest, *, today: Optional[str] = None) 
             "",
         ]
     for advisory in _iteration_advisories(manifest.iterations, planned_op_ids):
+        lines += [f"> **Coverage:** {advisory}", ""]
+    for advisory in _pause_sample_advisories(manifest):
         lines += [f"> **Coverage:** {advisory}", ""]
     lines += [
         "**Status legend:** `pass` = all invariants held; `FAIL` = at least "

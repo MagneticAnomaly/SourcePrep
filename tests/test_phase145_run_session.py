@@ -3230,10 +3230,11 @@ class TestPauseResumeScheduledActions:
             def json(self):
                 return {"success": True, "data": {}}
 
-        monkeypatch.setattr(
-            api.http, "post",
-            lambda url, **kw: (calls.append((url, kw)), FakeResp())[1],
-        )
+        record = lambda url, **kw: (calls.append((url, kw)), FakeResp())[1]  # noqa: E731
+        monkeypatch.setattr(api.http, "post", record)
+        # The pause POST has its own client: it runs on the background
+        # thread while the watch loop polls on api.http (P1 review).
+        monkeypatch.setattr(api._pause_http, "post", record)
         api.pause("pid1", "deep_enrichment")
         api.resume("pid1", "deep_enrichment")
 
@@ -3410,10 +3411,9 @@ class TestPauseOpScrutinyFixes:
             def json(self):
                 return {"success": True, "data": {}}
 
-        monkeypatch.setattr(
-            api.http, "post",
-            lambda url, **kw: (calls.append(kw), FakeResp())[1],
-        )
+        record = lambda url, **kw: (calls.append(kw), FakeResp())[1]  # noqa: E731
+        monkeypatch.setattr(api.http, "post", record)
+        monkeypatch.setattr(api._pause_http, "post", record)
         api.pause("p", "fast_sync")
         api.resume("p", "fast_sync")
         assert calls[0].get("timeout") == ps.Api._HEAVY_POST_TIMEOUT_S
@@ -3661,9 +3661,9 @@ class _FakeApi:
         return {}
 
     def pause(self, pid: str, group: str) -> dict:
+        # Runs as a background call (_FakeBackgroundCall): it returns
+        # pause_blocks_s of fake time after it was started.
         self.calls.append(("pause", group))
-        if self.clock is not None:
-            self.clock.sleep(self.pause_blocks_s)
         return {}
 
     def resume(self, pid: str, group: str) -> dict:
@@ -3699,6 +3699,45 @@ def _structural_script(bad_polls: set, *, bad_row: dict, running_polls: int = 14
     return script
 
 
+class _FakeBackgroundCall:
+    """playwright_smoke._start_background_call on the fake clock: done
+    `blocks_s` of fake time after it was started; `fn` runs when its result
+    is first read, so the call order stays deterministic."""
+
+    def __init__(self, clock: _FakeClock, fn, blocks_s: float) -> None:
+        self._clock, self._fn = clock, fn
+        self._ready_at = clock.t + blocks_s
+        self._ran = False
+        self._result = None
+        self._exc: BaseException | None = None
+
+    def done(self) -> bool:
+        return self._clock.t >= self._ready_at
+
+    def result(self, timeout=None):
+        if not self._ran:
+            self._ran = True
+            try:
+                self._result = self._fn()
+            except Exception as e:  # noqa: BLE001 — re-raised like a Future
+                self._exc = e
+        if self._exc is not None:
+            raise self._exc
+        return self._result
+
+
+def _rebuild_barrier_script(testids: tuple) -> list:
+    """`_structural_script` under a rebuild barrier (scope sync) that clears
+    when fast_sync completes, with `testids` on the page while it is up."""
+    rebuild = {"active": True, "reason": "rebuild", "scope": "sync"}
+    out = []
+    for s, dom, _ in _structural_script(set(), bad_row={}):
+        up = s["fast_sync"]["phase"] == "running"
+        out.append((dict(s, barrier=rebuild if up else {"active": False}), dom,
+                    testids if up else ()))
+    return out
+
+
 def _run_watch(monkeypatch, tmp_path, script, **kw):
     import tools.playwright_smoke as ps
 
@@ -3708,6 +3747,11 @@ def _run_watch(monkeypatch, tmp_path, script, **kw):
     api = _FakeApi(page, script)
     api.clock = clock
     api.pause_blocks_s = kw.pop("pause_blocks_s", 0.0)
+    monkeypatch.setattr(ps, "_start_background_call",
+                        lambda fn: _FakeBackgroundCall(clock, fn, api.pause_blocks_s))
+    api_hook = kw.pop("api_hook", None)
+    if api_hook is not None:
+        api_hook(api)
     ctx = ps.RunContext(tmp_path / "rebuild", "rebuild", verbose=False)
     ok = ps.watch_until_idle(api, page, "pid", ctx, max_seconds=kw.pop("max_seconds", 120), **kw)
     events = [json.loads(line) for line in ctx.events_path.read_text().splitlines()]
@@ -3795,17 +3839,35 @@ class TestDesyncPersistenceGateH1:
         assert emitted == [False, True, False, False, True]
         assert ctx.summary.desync_count == 2
 
-    def test_subtype_change_on_single_polls_is_two_transients(self, tmp_path):
-        # D3/D4 shape at one stage: each subtype is seen for one poll only.
+    def test_one_poll_disagreements_on_different_stages_are_transients(self, tmp_path):
+        # D3/D4 shape: a handoff lag on two stages in one tick, one poll each.
         import tools.playwright_smoke as ps
 
         ctx, gate = self._ctx(tmp_path), ps._PersistenceGate()
-        a = ("api_running_dom_not_running", "not_built")
-        b = ("progress_gap", "api=40% dom=20%")
-        for i, x in enumerate([a, b, None]):
-            assert self._tick(ctx, gate, x, api_state="running", now=float(i)) is False
+        d3 = ("api_complete_dom_still_running", "rebuilding")
+        d4 = ("api_running_dom_not_running", "not_built")
+        assert self._tick(ctx, gate, d3, stage="concepts", api_state="complete", now=1.0) is False
+        assert self._tick(ctx, gate, d4, stage="audit", api_state="running", now=1.0) is False
+        assert self._tick(ctx, gate, None, stage="concepts", now=3.0) is False
+        assert self._tick(ctx, gate, None, stage="audit", now=3.0) is False
         assert ctx.summary.desync_count == 0
-        assert [t["subtype"] for t in self._events(ctx, "desync_transient")] == [a[0], b[0]]
+        assert [t["stage"] for t in self._events(ctx, "desync_transient")] == ["concepts", "audit"]
+
+    def test_a_stage_disagreeing_every_poll_scores_when_the_subtype_alternates(self, tmp_path):
+        # P1 review: the streak was keyed on (stage, subtype), so a stage
+        # alternating DOM idle / progress gap for 10 polls scored nothing
+        # (9 transients). The streak is the stage's now; a subtype change
+        # is not a new incident, and the score is not repeated every poll.
+        import tools.playwright_smoke as ps
+
+        ctx, gate = self._ctx(tmp_path), ps._PersistenceGate()
+        idle = ("api_running_dom_not_running", "idle")
+        gap = ("progress_gap", "api=40% dom=20%")
+        fired = [self._tick(ctx, gate, idle if i % 2 == 0 else gap, api_state="running",
+                            now=float(i)) for i in range(10)]
+        assert fired == [False, True] + [False] * 8
+        assert ctx.summary.desync_count == 1
+        assert ctx.summary.desync_transient_count == 0
 
     def test_group_phase_anomaly_single_poll_is_transient(self, tmp_path):
         # A2 (companion of D1/D5): finalize completed, atlas row spins for one poll.
@@ -3992,15 +4054,31 @@ class TestBarrierUiByReasonH3:
         assert self._v(self.RESET, paused, banner=True) is None
 
     def test_rebuild_run_with_rebuilding_row_logs_no_barrier_anomaly(self, monkeypatch, tmp_path):
-        script = [(dict(s, barrier=self.REBUILD), dom, ("rebuilding-row",))
-                  for s, dom, _ in _structural_script(set(), bad_row={})]
+        script = _rebuild_barrier_script(("rebuilding-row",))
         ok, ctx, events = _run_watch(monkeypatch, tmp_path, script)
         assert ok is True
         assert [e for e in events if e["kind"].startswith("anomaly")] == []
 
+    def test_rebuild_barrier_with_nothing_running_or_paused_disagrees(self):
+        # P1 review: a Pause that settled a Rebuild All between groups left
+        # the barrier up with no run; the RebuildingRow showing is the bug.
+        assert self._v(self.REBUILD, self.IDLE, row=True) == "rebuild_barrier_without_active_run"
+        assert self._v(self.REBUILD, self.IDLE, row=False) == "rebuild_barrier_without_active_run"
+        assert self._v(self.REBUILD, self.IDLE, row=True, age=9.0) is None
+
+    def test_rebuild_barrier_over_a_paused_group_agrees(self):
+        paused = {**self.IDLE, "deep_enrichment": {"phase": "paused"}}
+        assert self._v(self.REBUILD, paused, row=True) is None
+
+    def test_orphaned_rebuild_barrier_scores_an_anomaly(self, monkeypatch, tmp_path):
+        script = [(dict(s, barrier=self.REBUILD), dom, ("rebuilding-row",))
+                  for s, dom, _ in _structural_script(set(), bad_row={}, done_polls=12)]
+        ok, ctx, events = _run_watch(monkeypatch, tmp_path, script)
+        assert [a["subtype"] for a in _kinds(events, "anomaly")] == [
+            "rebuild_barrier_without_active_run"]
+
     def test_rebuild_run_missing_rebuilding_row_scores_one_anomaly(self, monkeypatch, tmp_path):
-        script = [(dict(s, barrier=self.REBUILD), dom, ())
-                  for s, dom, _ in _structural_script(set(), bad_row={})]
+        script = _rebuild_barrier_script(())
         ok, ctx, events = _run_watch(monkeypatch, tmp_path, script)
         anomalies = _kinds(events, "anomaly")
         assert [a["subtype"] for a in anomalies] == ["rebuild_barrier_but_rebuilding_row_absent"]
@@ -4194,9 +4272,7 @@ class TestPayloadContextH5:
         assert a["group_phase"] == "running" and a["stage_result"] == "completed"
 
     def test_barrier_anomaly_payload_carries_group_phases(self, monkeypatch, tmp_path):
-        rebuild = {"active": True, "reason": "rebuild", "scope": "all"}
-        script = [(dict(s, barrier=rebuild), dom, ())
-                  for s, dom, _ in _structural_script(set(), bad_row={})]
+        script = _rebuild_barrier_script(())
         _, _, events = _run_watch(monkeypatch, tmp_path, script)
         [a] = _kinds(events, "anomaly")
         assert a["groups"]["fast_sync"] == {"phase": "running", "finished_at": None}
@@ -4306,7 +4382,8 @@ class TestGateReviewFixes:
         script = []
         for i, (s, d, _t) in enumerate(_structural_script(set(), bad_row={})):
             row = () if i in (10, 11, 12) else ("rebuilding-row",)  # remount gap
-            script.append((dict(s, barrier=rebuild), d, (*row, "pipeline-panel")))
+            bar = rebuild if s["fast_sync"]["phase"] == "running" else {"active": False}
+            script.append((dict(s, barrier=bar), d, (*row, "pipeline-panel")))
         ok, ctx, events = _run_watch(monkeypatch, tmp_path, script, refresh_at_secs=19.0)
         assert [e for e in events if e["kind"] == "anomaly"] == []
 
@@ -4319,7 +4396,8 @@ class TestGateReviewFixes:
                 script.append((dict(s, barrier=reset), d, ()))  # running: banner hidden
             else:
                 row = () if i in (10, 11, 12) else ("rebuilding-row",)
-                script.append((dict(s, barrier=rebuild), d, row))
+                bar = rebuild if s["fast_sync"]["phase"] == "running" else {"active": False}
+                script.append((dict(s, barrier=bar), d, row))
         ok, ctx, events = _run_watch(monkeypatch, tmp_path, script)
         assert [e for e in events if e["kind"] == "anomaly"] == []
 
@@ -4440,3 +4518,188 @@ class TestOp5LiveRunFixes:
         pause_done = 25.0 + 30.0
         assert notes["scheduled_resume_fired"]["elapsed_s"] >= pause_done + 30.0 - 0.5
         assert notes["scheduled_resume_deferred"]["resume_at_s"] >= pause_done + 30.0 - 0.5
+
+
+class TestPauseObservedP1Review:
+    """P1 review: under P1 a Pause can settle the group COMPLETED (its last
+    stage finished during the flush), and the harness scored that as a
+    clean Op-5 pass: the 200 counted as a pause that fired, the
+    resume-never-fired note never reached the scorecard, and the iteration
+    counted as a pause sample. The pause POST also blocked the loop, so
+    PAUSING was never polled."""
+
+    REBUILD = {"active": True, "reason": "rebuild", "scope": "all"}
+    RUNNING = {"knowledge": {"state": "rebuilding", "current": True}}
+
+    def _running(self) -> dict:
+        return {
+            "fast_sync": {"phase": "running", "current_stage": "knowledge", "stage_results": {}},
+            "deep_enrichment": {"phase": "idle"}, "finalize": {"phase": "idle"},
+            "barrier": self.REBUILD,
+        }
+
+    def _settled(self, deep: dict) -> dict:
+        return {
+            "fast_sync": {"phase": "completed", "current_stage": None,
+                          "stage_results": {"knowledge": "completed"}, "finished_at": 60.0},
+            "deep_enrichment": deep, "finalize": {"phase": "idle"},
+            "barrier": self.REBUILD,
+        }
+
+    def test_a_pause_that_settles_the_run_is_noted_and_observes_no_paused_window(
+        self, monkeypatch, tmp_path,
+    ):
+        # The pre-fix product: fast_sync completes, nothing chained, the
+        # scope=all barrier stays up with no run.
+        s = [(self._running(), self.RUNNING, ("rebuilding-row",))] * 13
+        s += [(self._settled({"phase": "idle"}), {"knowledge": {"state": "complete"}},
+               ("rebuilding-row",))] * 20
+        ok, ctx, events = _run_watch(monkeypatch, tmp_path, s, max_seconds=200,
+                                     pause_at_secs=25.0, resume_at_secs=55.0)
+        notes = {n["detail"]: n for n in _kinds(events, "note")}
+        assert notes["scheduled_pause_settled"]["group"] == "fast_sync"
+        assert notes["scheduled_pause_settled"]["phase"] == "completed"
+        assert notes["scheduled_pause_settled"]["paused_group"] is None
+        assert ctx.summary.pause_scheduled is True
+        assert ctx.summary.paused_poll_count == 0
+        assert [a["subtype"] for a in _kinds(events, "anomaly")] == [
+            "rebuild_barrier_without_active_run"]
+
+    def test_a_pause_parked_in_the_next_group_is_a_paused_window_and_resumed_there(
+        self, monkeypatch, tmp_path,
+    ):
+        # The fixed product: the rebuild's next group starts parked.
+        parked = {"phase": "paused", "current_stage": "enrichment", "stage_results": {}}
+        paused_rows = {"knowledge": {"state": "complete"},
+                       "enrichment": {"state": "paused", "current": True}}
+        s = [(self._running(), self.RUNNING, ("rebuilding-row",))] * 13
+        s += [(self._settled(parked), paused_rows, ("rebuilding-row",))] * 20
+        s += [(self._settled({"phase": "completed", "stage_results": {}}),
+               {"knowledge": {"state": "complete"}}, ())] * 8
+        captured: dict = {}
+        ok, ctx, events = _run_watch(monkeypatch, tmp_path, s, max_seconds=200,
+                                     pause_at_secs=25.0, resume_at_secs=55.0,
+                                     api_hook=lambda api: captured.setdefault("api", api))
+        [settled] = [n for n in _kinds(events, "note") if n["detail"] == "scheduled_pause_settled"]
+        assert settled["paused_group"] == "deep_enrichment"
+        assert ctx.summary.paused_poll_count > 0
+        assert captured["api"].calls == [("pause", "fast_sync"), ("resume", "deep_enrichment")]
+
+    def test_polling_continues_while_the_pause_post_waits_out_the_flush(
+        self, monkeypatch, tmp_path,
+    ):
+        pausing = dict(self._running(), barrier={"active": False})
+        pausing["fast_sync"] = dict(pausing["fast_sync"], phase="pausing")
+        paused = dict(pausing, fast_sync=dict(pausing["fast_sync"], phase="paused"))
+        s = [(dict(self._running(), barrier={"active": False}), self.RUNNING, ())] * 13
+        s += [(pausing, {"knowledge": {"state": "paused", "current": True}}, ())] * 10
+        s += [(paused, {"knowledge": {"state": "paused", "current": True}}, ())] * 40
+        ok, ctx, events = _run_watch(monkeypatch, tmp_path, s, max_seconds=200,
+                                     pause_at_secs=25.0, resume_at_secs=55.0,
+                                     pause_blocks_s=20.0)
+        fired = next(n for n in _kinds(events, "note") if n["detail"] == "scheduled_pause_fired")
+        returned = next(n for n in _kinds(events, "note")
+                        if n["detail"] == "scheduled_pause_returned")
+        polls_while_pending = [q for q in _kinds(events, "queue")
+                               if fired["ts"] < q["ts"] < returned["ts"]]
+        assert len(polls_while_pending) >= 9  # a poll every 2 s through the 20 s flush
+        assert ctx.summary.pausing_poll_count >= 9
+        assert ctx.summary.paused_poll_count > 0
+        assert not any(n["detail"] == "scheduled_pause_settled" for n in _kinds(events, "note"))
+
+    def test_resume_never_fires_while_the_pause_post_is_pending(self):
+        import tools.playwright_smoke as ps
+
+        _, resumed, actions = ps._advance_pause_actions(
+            80.0, pause_at_secs=25.0, resume_at_secs=55.0, pause_fired=True,
+            resume_fired=False, pause_target_available=False, polls_since_pause=5,
+            pause_pending=True,
+        )
+        assert actions == [] and resumed is False
+
+    def test_summary_carries_the_paused_window(self):
+        import tools.playwright_smoke as ps
+
+        s = ps.ModeSummary(mode="rebuild", started_at=1.0)
+        assert {"pause_scheduled", "paused_poll_count", "pausing_poll_count"} <= set(s.to_json())
+
+    # ── run_session ──
+
+    def _summary(self, **extra):
+        base = {"mode": "rebuild", "started_at": 1.0, "ended_at": 2.0, "pass": True,
+                "desync_count": 0, "anomaly_count": 0, "invariant_failure_count": 0,
+                "error_count": 0, "stages_seen": [], "trigger_reason": "", "notes": []}
+        base.update(extra)
+        return base
+
+    @pytest.mark.parametrize("detail", [
+        "scheduled_pause_settled", "scheduled_pause_never_fired",
+        "scheduled_resume_never_fired", "scheduled_pause_rejected", "scheduled_resume_rejected",
+    ])
+    def test_parse_iter_result_notes_a_pause_without_a_paused_window(self, tmp_path, detail):
+        run_dir = _write_smoke_output(
+            tmp_path, mode="rebuild",
+            summary=self._summary(pause_scheduled=True, paused_poll_count=0),
+            events=[{"ts": 1.0, "kind": "note", "detail": detail}],
+        )
+        r = parse_iter_result(_op("Op-5"), 1, run_dir)
+        assert r.status == "pass"
+        assert "no paused window observed" in r.notes
+        assert detail in r.notes
+        assert r.paused_polls == 0
+
+    def test_parse_iter_result_keeps_a_paused_iteration_clean(self, tmp_path):
+        run_dir = _write_smoke_output(
+            tmp_path, mode="rebuild",
+            summary=self._summary(pause_scheduled=True, paused_poll_count=14),
+            events=[{"ts": 1.0, "kind": "note", "detail": "scheduled_pause_returned"}],
+        )
+        r = parse_iter_result(_op("Op-5"), 1, run_dir)
+        assert r.notes == ""
+        assert r.paused_polls == 14
+
+    def test_parse_iter_result_notes_scored_anomalies(self, tmp_path):
+        run_dir = _write_smoke_output(
+            tmp_path, mode="rebuild", summary=self._summary(anomaly_count=1),
+            events=[{"ts": 1.0, "kind": "anomaly",
+                     "subtype": "rebuild_barrier_without_active_run"}],
+        )
+        r = parse_iter_result(_op("Op-1"), 1, run_dir)
+        assert r.status == "pass"
+        assert "anomaly×1 'rebuild_barrier_without_active_run'" in r.notes
+
+    def test_scorecard_does_not_call_a_pause_without_a_paused_window_clean(self):
+        r = IterResult(op_id="Op-5", iter_num=1, run_dir="/r", status="pass",
+                       invariants=dict.fromkeys(SHIPPED_INVARIANTS, True),
+                       notes="no paused window observed (scheduled_pause_settled)",
+                       paused_polls=0)
+        md = render_scorecard(_manifest_with([r]), today="2026-10-18")
+        row = next(line for line in md.splitlines() if line.startswith("| Op-5 "))
+        assert "clean" not in row
+        assert "no paused window observed" in row
+
+    def test_an_iteration_without_a_paused_window_is_not_a_pause_sample(self):
+        import tools.phase145_uat.run_session as rs
+
+        rows = [IterResult(op_id="Op-5", iter_num=i, run_dir="/r", status="pass",
+                           invariants=dict.fromkeys(SHIPPED_INVARIANTS, True),
+                           paused_polls=polls)
+                for i, polls in enumerate([12, 0, 9], start=1)]
+        m = _manifest_with(rows)
+        m.iterations = 3
+        m.operations = ["Op-5"]
+        [note] = rs._pause_sample_advisories(m)
+        assert "Op-5" in note and "2 of 3" in note and "≥3" in note
+        md = rs.render_scorecard(m, today="2026-10-18")
+        assert "2 of 3" in md.split("## Results")[0]
+
+    def test_older_rows_without_the_count_still_count_as_samples(self):
+        import tools.phase145_uat.run_session as rs
+
+        rows = [IterResult(op_id="Op-5", iter_num=i, run_dir="/r", status="pass",
+                           invariants=dict.fromkeys(SHIPPED_INVARIANTS, True))
+                for i in (1, 2, 3)]
+        m = _manifest_with(rows)
+        m.iterations = 3
+        m.operations = ["Op-5"]
+        assert rs._pause_sample_advisories(m) == []

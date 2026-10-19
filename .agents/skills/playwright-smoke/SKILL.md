@@ -94,7 +94,7 @@ The harness only flags **confident** disagreements (it deliberately does not gue
 | `progress_gap` | API and DOM both say running, but progress numbers differ by >5% | Two different progress sources (manifest vs in-memory) |
 | `dom_claims_running_while_api_idle` | No group is running per API; DOM claims something is | The 96D symptom — UI is showing a stale pre-restart state |
 
-A disagreement **scores only when it holds for 2 consecutive polls** (the invariants' persistence gate); a one-poll hit is a non-failing `desync_transient` (sampling skew, the post-completion flicker). Once scored, the same (stage, kind) is not re-emitted while it persists; it clears when the stage agrees again, so a recurrence scores again. The first poll of a streak takes the `desync_seen_*` screenshot. See [references/desync-rules.md](references/desync-rules.md) "Scoring".
+A disagreement **scores only when its stage disagrees on 2 consecutive polls**, whatever the kind (the invariants' persistence gate); a one-poll hit is a non-failing `desync_transient` (sampling skew at a handoff). Since P2 the status cache serves no pre-transition body (except its 2 s timeout fallback), so on a post-P2 daemon a post-completion flicker transient is a possible P2 recurrence, not the known flicker. Once scored, the stage's streak is not re-emitted while it persists (a new kind held for 2 polls is a new desync); it clears when the stage agrees again, so a recurrence scores again. The first poll of a streak takes the `desync_seen_*` screenshot. See [references/desync-rules.md](references/desync-rules.md) "Scoring".
 
 ## 5. Phase 114 hooks (what to verify when touching panel/barrier code)
 
