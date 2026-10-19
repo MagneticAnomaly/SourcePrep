@@ -841,3 +841,113 @@ def test_a_chain_that_only_parks_is_not_budget_throttled(pipeline, monkeypatch):
     assert paused
     deep = po.status(pid)["deep_enrichment"]
     assert deep is not None and deep["phase"] == "paused"
+
+
+# ── 4. P1 review, third round: a cancelled hydrated run stays cancelled ──
+
+
+def _hydrate_cancel_and_restart(po, project, monkeypatch, group, detected, at_stage):
+    """Restart, check ``group`` hydrated PAUSED at ``at_stage`` with no
+    journal row of its own, cancel it, and restart again."""
+    pid = project.id
+    _restart(po, project, monkeypatch, detected)
+    hydrated = po.status(pid)[group]
+    assert hydrated is not None and hydrated["phase"] == "paused"
+    assert hydrated["current_stage"] == at_stage
+    assert po._runs[(pid, group)].journal_run_id is None  # hydration opens no row
+
+    assert po._cancel_group(pid, group)
+    # A rebuild's cancel reverts it and drops the project's runs (F-84).
+    after = po.status(pid)[group]
+    assert after is None or after["phase"] == "cancelled"
+    assert RecoveryManager.read_user_pause_marker(pid, group) is None
+    _restart(po, project, monkeypatch, detected)
+
+
+def test_a_cancelled_parked_finalize_stays_cancelled_after_a_restart(
+    pipeline, monkeypatch,
+):
+    """P1 review, third round (important): hydration opens no journal row,
+    so cancelling a finalize hydrated at startup journaled nothing and the
+    park's row stayed paused. Finalize hydrates on that row (the U23
+    backstop) since parked runs survive a restart, so the next restart
+    brought the cancelled finalize back PAUSED. Cancel now closes the
+    group's paused row for a run that has none of its own."""
+    po, project, j = pipeline
+    pid = project.id
+    _no_post_deep_side_work(po, monkeypatch)
+    assert write_reset_barrier(pid, "rebuild", "all")
+    _, _, paused = _pause_while_blocked_on(
+        po, project, monkeypatch, "deep_knowledge", group="deep_enrichment",
+        start=lambda: po.run_deep_enrichment(pid, force_from_start=True),
+    )
+    assert paused
+    parked_row = po._runs[(pid, "finalize")].journal_run_id
+    assert j.get_run(parked_row).status == "paused"
+
+    _hydrate_cancel_and_restart(
+        po, project, monkeypatch, "finalize",
+        detected={FAST[0]: len(FAST), DEEP[0]: len(DEEP), FINALIZE[0]: 0},
+        at_stage=FINALIZE[0],
+    )
+
+    assert po.status(pid)["finalize"] is None, "the cancelled finalize came back"
+    assert RecoveryManager.read_user_pause_marker(pid, "finalize") is None
+    assert j.get_run(parked_row).status == "cancelled"
+
+
+def test_a_cancelled_paused_finalize_stays_cancelled_after_a_restart(
+    pipeline, monkeypatch,
+):
+    """The same through a user pause, no rebuild: concepts completes under
+    PAUSING, so the run is PAUSED at audit. The row's current_stage still
+    names concepts (the journal moves it when a stage starts), so the
+    resurrected run sat at concepts, and Resume re-ran an LLM stage of a
+    run the user had cancelled."""
+    po, project, j = pipeline
+    pid = project.id
+    _, _, paused = _pause_while_blocked_on(po, project, monkeypatch, "concepts")
+    assert paused
+    assert po.status(pid)["finalize"]["current_stage"] == "audit"
+    row = po._runs[(pid, "finalize")].journal_run_id
+    assert j.get_run(row).status == "paused"
+
+    _hydrate_cancel_and_restart(
+        po, project, monkeypatch, "finalize",
+        detected={FAST[0]: len(FAST), DEEP[0]: len(DEEP), FINALIZE[0]: FINALIZE.index("audit")},
+        at_stage="audit",
+    )
+
+    assert po.status(pid)["finalize"] is None, "the cancelled finalize came back"
+    assert RecoveryManager.read_user_pause_marker(pid, "finalize") is None
+    assert j.get_run(row).status == "cancelled"
+
+
+def test_a_cancelled_paused_deep_enrichment_stays_cancelled_after_a_restart(
+    pipeline, monkeypatch,
+):
+    """Deep enrichment has the same hole. Partial state on disk hydrates it
+    anyway, so the detector reports none here: only the pause's journal
+    row can bring the cancelled run back."""
+    po, project, j = pipeline
+    pid = project.id
+    _no_post_deep_side_work(po, monkeypatch)
+    _, _, paused = _pause_while_blocked_on(
+        po, project, monkeypatch, DEEP[1], group="deep_enrichment",
+        start=lambda: po.run_deep_enrichment(pid),
+    )
+    assert paused
+    assert po.status(pid)["deep_enrichment"]["phase"] == "paused"
+    row = po._runs[(pid, "deep_enrichment")].journal_run_id
+    assert j.get_run(row).status == "paused"
+
+    # The detector's 0 wins over the marker's later stage (marker rule).
+    _hydrate_cancel_and_restart(
+        po, project, monkeypatch, "deep_enrichment",
+        detected={FAST[0]: len(FAST), DEEP[0]: 0, FINALIZE[0]: 0},
+        at_stage=DEEP[0],
+    )
+
+    assert po.status(pid)["deep_enrichment"] is None, "the cancelled run came back"
+    assert RecoveryManager.read_user_pause_marker(pid, "deep_enrichment") is None
+    assert j.get_run(row).status == "cancelled"

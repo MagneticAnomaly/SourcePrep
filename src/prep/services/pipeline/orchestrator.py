@@ -4028,6 +4028,14 @@ class PipelineOrchestrator:
                 journal.run_cancelled(run.journal_run_id)
             except Exception:
                 logger.debug("Journal cancel write failed", exc_info=True)
+        else:
+            # Phase 145 P1 review: a run hydrated at startup has no row of
+            # its own, so nothing was journaled and the row of the pause it
+            # was hydrated from (a park's, or the user's) stayed paused.
+            # The U23 backstop rebuilt a marker from it on the next
+            # restart, and the cancelled run came back PAUSED (finalize
+            # too, since it hydrates on a recorded pause).
+            self._close_paused_journal_row(project_id, group, None)
 
         # Phase 89 WS2: Release scheduler lock so other projects can proceed.
         # The _on_build_transition FAILED handler may also release, so check
@@ -4414,19 +4422,31 @@ class PipelineOrchestrator:
     ) -> None:
         """Retire the pause of a run a rebuild drops (F-87b): clear its
         pause marker, and close its journal row as cancelled when it is the
-        paused one. A run hydrated at startup has no row of its own; its
-        group's latest row, if paused, is the one the U23 backstop would
-        read. Non-fatal."""
+        paused one. Non-fatal."""
         try:
             RecoveryManager.clear_user_pause_marker(project_id, group)
         except Exception:
             logger.debug("User pause marker clear failed", exc_info=True)
-        if not run.is_paused:
-            return
+        if run.is_paused:
+            PipelineOrchestrator._close_paused_journal_row(
+                project_id, group, run.journal_run_id,
+            )
+
+    @staticmethod
+    def _close_paused_journal_row(
+        project_id: str, group: str, run_id: str | None,
+    ) -> None:
+        """Close as cancelled the journal row that records a discarded
+        run's pause, so the U23 backstop cannot rebuild a pause marker from
+        it on the next restart and hydrate the run PAUSED again.
+
+        ``run_id`` is the run's own row. A run hydrated at startup has none
+        (``None``); its group's latest row, if paused, is the one the
+        backstop would read. A row that is not paused is left alone.
+        Non-fatal."""
         try:
             from prep.services.pipeline_journal import journal
 
-            run_id = run.journal_run_id
             if run_id is None:
                 latest = journal.get_latest_run(project_id, group)
                 if latest is not None and latest.status == "paused":
@@ -4436,7 +4456,9 @@ class PipelineOrchestrator:
                 if entry is not None and entry.status == "paused":
                     journal.run_cancelled(run_id)
         except Exception:
-            logger.debug("Journal close for dropped %s/%s failed", project_id, group, exc_info=True)
+            logger.debug(
+                "Journal close for discarded %s/%s failed", project_id, group, exc_info=True,
+            )
 
     def _revert_rebuild_to_backup(self, project_id: str) -> None:
         """Restore a project's pipeline data from the most recent backup.
