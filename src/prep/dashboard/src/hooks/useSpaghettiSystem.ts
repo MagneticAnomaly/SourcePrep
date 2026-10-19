@@ -1,6 +1,7 @@
-import { useState, useCallback, useEffect } from 'react'
+import { useCallback, useEffect } from 'react'
 import { useApiClient } from '@prep/ui'
 import type { SpaghettiFileScore } from '@prep/ui'
+import { useProjectBoundState } from './useProjectBoundState'
 
 export interface UseSpaghettiSystemReturn {
   spaghettiFiles: SpaghettiFileScore[]
@@ -13,15 +14,18 @@ export interface UseSpaghettiSystemReturn {
 
 export function useSpaghettiSystem(
   selectedProjectId: string | null,
-  options?: { signal?: AbortSignal; isHydrating?: boolean }
+  options?: { signal?: AbortSignal; isHydrating?: boolean; visibleProjectId?: string | null }
 ): UseSpaghettiSystemReturn {
   const api = useApiClient()
 
-  const [files, setFiles] = useState<SpaghettiFileScore[]>([])
-  const [fileCount, setFileCount] = useState(0)
-  const [scoredCount, setScoredCount] = useState(0)
-  const [severityCounts, setSeverityCounts] = useState<Record<string, number>>({})
-  const [loading, setLoading] = useState(false)
+  // Phase 145 P3: bound to the project they were fetched for, and hidden
+  // while another project is selected (useProjectBoundState).
+  const visible = options?.visibleProjectId
+  const [files, setFiles] = useProjectBoundState<SpaghettiFileScore[]>(selectedProjectId, [], visible)
+  const [fileCount, setFileCount] = useProjectBoundState(selectedProjectId, 0, visible)
+  const [scoredCount, setScoredCount] = useProjectBoundState(selectedProjectId, 0, visible)
+  const [severityCounts, setSeverityCounts] = useProjectBoundState<Record<string, number>>(selectedProjectId, {}, visible)
+  const [loading, setLoading] = useProjectBoundState(selectedProjectId, false, visible)
 
   const fetchScores = useCallback((projectId: string, refresh = false, signal?: AbortSignal) => {
     setLoading(true)
@@ -41,7 +45,8 @@ export function useSpaghettiSystem(
         setSeverityCounts({})
       })
       .finally(() => { if (!signal?.aborted) setLoading(false) })
-  }, [api])
+    // The setters are bound to the current project: recreate with them.
+  }, [api, setFiles, setFileCount, setScoredCount, setSeverityCounts, setLoading])
 
   // Hydrate on project change
   useEffect(() => {

@@ -1,6 +1,7 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useEffect, useCallback } from 'react';
 import type { ConceptItem, ConceptQuestionItem, ConceptStats } from '@prep/ui';
 import { useStageRegenerate } from './useStageRegenerate';
+import { useProjectBoundState } from './useProjectBoundState';
 
 export interface UseConceptSystemReturn {
   concepts: ConceptItem[];
@@ -20,13 +21,16 @@ export interface UseConceptSystemReturn {
 
 export function useConceptSystem(
   projectId: string | null,
-  opts: { signal?: AbortSignal } = {},
+  opts: { signal?: AbortSignal; visibleProjectId?: string | null } = {},
 ): UseConceptSystemReturn {
-  const [concepts, setConcepts] = useState<ConceptItem[]>([]);
-  const [questions, setQuestions] = useState<ConceptQuestionItem[]>([]);
-  const [stats, setStats] = useState<ConceptStats | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  // Phase 145 P3: bound to the project they were fetched for, and hidden
+  // while another project is selected (useProjectBoundState).
+  const visible = opts.visibleProjectId;
+  const [concepts, setConcepts] = useProjectBoundState<ConceptItem[]>(projectId, [], visible);
+  const [questions, setQuestions] = useProjectBoundState<ConceptQuestionItem[]>(projectId, [], visible);
+  const [stats, setStats] = useProjectBoundState<ConceptStats | null>(projectId, null, visible);
+  const [loading, setLoading] = useProjectBoundState(projectId, false, visible);
+  const [error, setError] = useProjectBoundState<string | null>(projectId, null, visible);
 
   const fetchConcepts = useCallback(async () => {
     if (!projectId) return;
@@ -95,6 +99,7 @@ export function useConceptSystem(
     projectId,
     stageId: 'concepts',
     onComplete: fetchConcepts,
+    visibleProjectId: visible,
   });
 
   const handleApprove = useCallback(async (id: string) => {

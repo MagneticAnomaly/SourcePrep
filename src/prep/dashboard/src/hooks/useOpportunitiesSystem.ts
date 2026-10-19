@@ -1,4 +1,5 @@
 import { useState, useCallback, useEffect, useRef } from 'react'
+import { useProjectBoundState } from './useProjectBoundState'
 import { useApiClient } from '@prep/ui'
 import type { AgentStatus as AgentStatusType } from '@prep/ui'
 
@@ -65,15 +66,19 @@ export interface UseOpportunitiesSystemReturn {
 
 export function useOpportunitiesSystem(
   selectedProjectId: string | null,
-  options?: { signal?: AbortSignal; isHydrating?: boolean }
+  options?: { signal?: AbortSignal; isHydrating?: boolean; visibleProjectId?: string | null }
 ): UseOpportunitiesSystemReturn {
   const api = useApiClient()
 
-  const [items, setItems] = useState<OpportunityItem[]>([])
-  const [summary, setSummary] = useState<OpportunitiesSummary | null>(null)
-  const [loading, setLoading] = useState(false)
-  const [refreshing, setRefreshing] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  // Phase 145 P3: the project's data is bound to the project it was fetched
+  // for, and hidden while another project is selected (useProjectBoundState).
+  // The filters below are view state the project switch resets.
+  const visible = options?.visibleProjectId
+  const [items, setItems] = useProjectBoundState<OpportunityItem[]>(selectedProjectId, [], visible)
+  const [summary, setSummary] = useProjectBoundState<OpportunitiesSummary | null>(selectedProjectId, null, visible)
+  const [loading, setLoading] = useProjectBoundState(selectedProjectId, false, visible)
+  const [refreshing, setRefreshing] = useProjectBoundState(selectedProjectId, false, visible)
+  const [error, setError] = useProjectBoundState<string | null>(selectedProjectId, null, visible)
 
   // Filters
   const [categoryFilter, setCategoryFilter] = useState<string | null>(null)
@@ -82,7 +87,7 @@ export function useOpportunitiesSystem(
   const [showDismissed, setShowDismissed] = useState(false)
 
   // Phase 66: Pi agent status from pipeline status API
-  const [agentStatus, setAgentStatus] = useState<AgentStatusType | null>(null)
+  const [agentStatus, setAgentStatus] = useProjectBoundState<AgentStatusType | null>(selectedProjectId, null, visible)
   const agentPollRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const isHydratingRef = useRef(options?.isHydrating)
   isHydratingRef.current = options?.isHydrating

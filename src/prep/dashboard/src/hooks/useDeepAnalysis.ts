@@ -5,6 +5,7 @@ import {
   type DeepAnalysisRunStatus,
   type TokenBudgetData,
 } from '@prep/ui'
+import { useProjectBoundState } from './useProjectBoundState'
 
 interface UseDeepAnalysisOptions {
   onError?: (msg: string, variant?: 'error' | 'warning' | 'info' | 'success') => void
@@ -40,10 +41,14 @@ export function useDeepAnalysis(selectedProjectId: string | null, { onError, pro
     priority: 'lowest_confidence',
   }
   const [deepAnalysisSchedule, setDeepAnalysisSchedule] = useState<DeepAnalysisSchedule>(DEFAULT_SCHEDULE)
-  const [deepAnalysisStatus, setDeepAnalysisStatus] = useState<DeepAnalysisRunStatus>({})
-  const [deepAnalysisRunning, setDeepAnalysisRunning] = useState(false)
-  const [budgetUsage, setBudgetUsage] = useState<TokenBudgetData | null>(null)
-  const [tokenUsageData, setTokenUsageData] = useState<Record<string, { prompt_tokens: number; completion_tokens: number; total_tokens: number }> | null>(null)
+  // Phase 145 P3: run status, budget and token usage are bound to the
+  // project they were fetched for (useProjectBoundState): no render after a
+  // switch shows the previous project's, and its late responses and run
+  // poll are dropped. The schedule is per-project config (F-56 below).
+  const [deepAnalysisStatus, setDeepAnalysisStatus] = useProjectBoundState<DeepAnalysisRunStatus>(selectedProjectId, {})
+  const [deepAnalysisRunning, setDeepAnalysisRunning] = useProjectBoundState(selectedProjectId, false)
+  const [budgetUsage, setBudgetUsage] = useProjectBoundState<TokenBudgetData | null>(selectedProjectId, null)
+  const [tokenUsageData, setTokenUsageData] = useProjectBoundState<Record<string, { prompt_tokens: number; completion_tokens: number; total_tokens: number }> | null>(selectedProjectId, null)
 
   // ── Load saved settings (per-project, fall back to global) ───
   //

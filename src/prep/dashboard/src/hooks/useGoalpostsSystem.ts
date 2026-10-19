@@ -1,6 +1,7 @@
-import { useState, useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 import { useApiClient } from '@prep/ui'
 import type { GoalpostsResponse } from '@prep/ui'
+import { useProjectBoundState } from './useProjectBoundState'
 
 export interface UseGoalpostsSystemReturn {
   state: GoalpostsResponse | null
@@ -13,11 +14,13 @@ export interface UseGoalpostsSystemReturn {
 
 export function useGoalpostsSystem(
   selectedProjectId: string | null,
-  options?: { signal?: AbortSignal; isHydrating?: boolean }
+  options?: { signal?: AbortSignal; isHydrating?: boolean; visibleProjectId?: string | null }
 ): UseGoalpostsSystemReturn {
   const api = useApiClient()
 
-  const [state, setState] = useState<GoalpostsResponse | null>(null)
+  // Phase 145 P3: bound to the project it was fetched for, and hidden
+  // while another project is selected (useProjectBoundState).
+  const [state, setState] = useProjectBoundState<GoalpostsResponse | null>(selectedProjectId, null, options?.visibleProjectId)
   const pollRef = useRef<NodeJS.Timeout | null>(null)
   const isHydratingRef = useRef(options?.isHydrating)
   isHydratingRef.current = options?.isHydrating

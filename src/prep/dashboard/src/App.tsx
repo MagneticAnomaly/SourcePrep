@@ -385,25 +385,28 @@ function App() {
   })
 
   // ── Audit system (Phase 43) ────────────────────────────────
-  const audit = useAuditSystem(hydration.hydratedProjectId, { signal: hydration.signal, isHydrating: hydration.isHydrating })
+  // Phase 145 P3: these hooks fetch for the debounced hydrated id, but their
+  // panels render the raw selection. visibleProjectId hides a hook's data
+  // while it still belongs to the previous project (useProjectBoundState).
+  const audit = useAuditSystem(hydration.hydratedProjectId, { signal: hydration.signal, isHydrating: hydration.isHydrating, visibleProjectId: selectedProjectId })
 
   // ── Spaghetti Finder (Phase 52) ─────────────────────────────
-  const spaghetti = useSpaghettiSystem(hydration.hydratedProjectId, { signal: hydration.signal })
+  const spaghetti = useSpaghettiSystem(hydration.hydratedProjectId, { signal: hydration.signal, visibleProjectId: selectedProjectId })
 
   // ── Goalposts (Phase 57) ────────────────────────────────────
-  const goalposts = useGoalpostsSystem(hydration.hydratedProjectId, { signal: hydration.signal, isHydrating: hydration.isHydrating })
+  const goalposts = useGoalpostsSystem(hydration.hydratedProjectId, { signal: hydration.signal, isHydrating: hydration.isHydrating, visibleProjectId: selectedProjectId })
 
   // ── Roadmap (Phase 59) ──────────────────────────────────────
-  const roadmap = useRoadmapSystem(hydration.hydratedProjectId, { signal: hydration.signal, isHydrating: hydration.isHydrating })
+  const roadmap = useRoadmapSystem(hydration.hydratedProjectId, { signal: hydration.signal, isHydrating: hydration.isHydrating, visibleProjectId: selectedProjectId })
 
   // ── Opportunities (Phase 63) ───────────────────────────────
-  const opportunities = useOpportunitiesSystem(hydration.hydratedProjectId, { signal: hydration.signal, isHydrating: hydration.isHydrating })
+  const opportunities = useOpportunitiesSystem(hydration.hydratedProjectId, { signal: hydration.signal, isHydrating: hydration.isHydrating, visibleProjectId: selectedProjectId })
 
   // ── Architecture Diagram (Phase 71) ────────────────────────
-  const architecture = useArchitectureSystem(hydration.hydratedProjectId, { signal: hydration.signal })
+  const architecture = useArchitectureSystem(hydration.hydratedProjectId, { signal: hydration.signal, visibleProjectId: selectedProjectId })
 
   // ── Concepts (Phase 74) ────────────────────────────────────
-  const concepts = useConceptSystem(hydration.hydratedProjectId, { signal: hydration.signal })
+  const concepts = useConceptSystem(hydration.hydratedProjectId, { signal: hydration.signal, visibleProjectId: selectedProjectId })
 
   // ── Event Stream ───────────────────────────────────────────
   const eventsUrl = import.meta.env.DEV
