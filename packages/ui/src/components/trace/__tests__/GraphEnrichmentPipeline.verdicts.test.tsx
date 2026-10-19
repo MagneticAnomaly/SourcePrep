@@ -195,13 +195,17 @@ describe('GraphEnrichmentPipeline — Task 6 review pins (Phase 145 v2 M1)', () 
   it("V3: a rebuild does not restore a failed row's 'Failed' text as its last good stats", () => {
     const seeded = { seeded: true, count: 12 };
     const wiped = { seeded: false, count: 0 };
-    const { rerender } = render(
+    const seededPanel = () => (
       <GraphEnrichmentPipeline
         {...base}
         conceptsStatus={seeded}
         pipelineGroups={{ ...noGroups, finalize: run('finalize', 'completed', null, allCompleted(FIN)) }}
-      />,
+      />
     );
+    // Rendered twice: the panel records nothing on its mount render, which in
+    // the dashboard carries the outgoing project's props (P3, projectSwitch test).
+    const { rerender } = render(seededPanel());
+    rerender(seededPanel());
     expect(row('concepts')).toHaveTextContent('12 concepts');
 
     rerender(

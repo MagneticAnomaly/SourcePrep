@@ -50,6 +50,7 @@ import { useSearchContext } from './hooks/useSearchContext'
 import { useFileSystem } from './hooks/useFileSystem'
 import { useProjectManager } from './hooks/useProjectManager'
 import { useHydrationController } from './hooks/useHydrationController'
+import { useProjectScopedState } from './hooks/useProjectScopedState'
 import { useDashboardPanels } from './hooks/useDashboardPanels'
 import { useAuditSystem } from './hooks/useAuditSystem'
 import { useSpaghettiSystem } from './hooks/useSpaghettiSystem'
@@ -509,20 +510,24 @@ function App() {
   })
 
   // ── Atlas (Phase 29) ─────────────────────────────────────────
-  const [atlasStatus, setAtlasStatus] = useState<AtlasStatus | null>(null)
-  const [activityData, setActivityData] = useState<ActivityHeatmapData | null>(null)
+  // Phase 145 M1 follow-up P3: project-scoped, so none of these payloads is
+  // read for the next project during the hydration debounce (the project-
+  // change effect below resets them only once hydratedProjectId catches up).
+  const [atlasStatus, setAtlasStatus] = useProjectScopedState<AtlasStatus>(selectedProjectId)
+  const [activityData, setActivityData] = useProjectScopedState<ActivityHeatmapData>(selectedProjectId)
 
   // ── Pipeline Provenance (Phase 49) ──────────────────────────
-  const [pipelineProvenance, setPipelineProvenance] = useState<PipelineProvenance | null>(null)
+  const [pipelineProvenance, setPipelineProvenance] = useProjectScopedState<PipelineProvenance>(selectedProjectId)
 
   const fetchProvenance = useCallback(async (signal?: AbortSignal) => {
     if (!selectedProjectId || signal?.aborted) return
+    const pid = selectedProjectId
     try {
-      const data = await api.getPipelineProvenance(selectedProjectId)
+      const data = await api.getPipelineProvenance(pid)
       if (signal?.aborted) return
-      setPipelineProvenance(data)
+      setPipelineProvenance(pid, data)
     } catch { /* Provenance not available yet */ }
-  }, [api, selectedProjectId])
+  }, [api, selectedProjectId, setPipelineProvenance])
 
   // ── Trace system (hook) ───────────────────────────────────────
   const {
@@ -554,7 +559,7 @@ function App() {
     refreshFileTree: fetchFileTree,
     clearIncludedPaths,
     resetEnrichment,
-    resetAtlas: () => setAtlasStatus(null),
+    resetAtlas: () => setAtlasStatus(selectedProjectId, null),
     rehydrateEnrichment,
     fetchProvenance,
     pausePipeline: handlePausePipeline,
@@ -564,12 +569,13 @@ function App() {
 
   const fetchAtlas = useCallback(async (signal?: AbortSignal) => {
     if (!selectedProjectId || signal?.aborted) return
+    const pid = selectedProjectId
     try {
-      const data = await api.getAtlas(selectedProjectId)
+      const data = await api.getAtlas(pid)
       if (signal?.aborted) return  // Don't update state if project switched
-      setAtlasStatus(data)
+      setAtlasStatus(pid, data)
     } catch { /* Atlas not available yet */ }
-  }, [api, selectedProjectId])
+  }, [api, selectedProjectId, setAtlasStatus])
 
 
   // ── Settings v2: Project autosave wiring ────────────────────
@@ -915,15 +921,15 @@ function App() {
     if (!pid) return
     const signal = hydration.signal
     // Reset stale data immediately to prevent cross-project contamination
-    setAtlasStatus(null)
-    setActivityData(null)
-    setPipelineProvenance(null)
+    setAtlasStatus(pid, null)
+    setActivityData(pid, null)
+    setPipelineProvenance(pid, null)
     void refreshWatchStatus(pid)
     void fetchDeepAnalysisStatus()
     void fetchAtlas(signal)
     void fetchProvenance(signal)
     api.getProjectActivity(pid, 12)
-      .then((data) => { if (!signal.aborted) setActivityData(data) })
+      .then((data) => { if (!signal.aborted) setActivityData(pid, data) })
       .catch(() => { })
   }, [hydration.hydratedProjectId]) // eslint-disable-line react-hooks/exhaustive-deps
 

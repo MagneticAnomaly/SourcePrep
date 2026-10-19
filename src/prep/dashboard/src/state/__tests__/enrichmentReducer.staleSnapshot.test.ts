@@ -1,0 +1,158 @@
+/**
+ * Phase 145 M1 follow-up P2 — a status body older than the runs held is dropped.
+ *
+ * SCORECARD_uat_m1_2026-10-18 D1/D5/A2: the completion SSE marked finalize
+ * completed, then the completion refresh was served a /pipeline/status body
+ * cached while atlas was still running, and the reducer applied it: the
+ * finished rows went back to running for up to a poll.
+ *
+ * Everything one status body or SSE event derives now arrives as one
+ * PIPELINE_SNAPSHOT, applied only if no group run in it is older than the
+ * one held. For one run (same group and started_at), S1 terminal states are
+ * absorbing and current_stage_index never decreases, so a non-terminal phase
+ * after a terminal one, or a lower index, can only be an earlier snapshot.
+ */
+import { describe, it, expect } from 'vitest'
+import type { PipelineGroupRun, PipelineGroupRuns } from '@prep/ui'
+import {
+  enrichmentReducer,
+  initialEnrichmentState,
+  isStaleGroupRun,
+  type EnrichmentAction,
+  type EnrichmentState,
+} from '../enrichmentReducer'
+
+const FIN_STAGES = ['atlas', 'rules', 'concepts', 'audit', 'antibodies']
+
+function finalize(
+  phase: PipelineGroupRun['phase'], index: number, extra: Partial<PipelineGroupRun> = {},
+): PipelineGroupRun {
+  const settled = phase === 'completed' || phase === 'failed' || phase === 'cancelled'
+  return {
+    project_id: 'p', group: 'finalize', phase,
+    current_stage: settled ? null : FIN_STAGES[index] ?? null,
+    current_stage_index: index, total_stages: 5, started_at: 100,
+    finished_at: settled ? 200 : null, error: null,
+    stage_results: Object.fromEntries(FIN_STAGES.slice(0, index).map((s) => [s, 'completed'])),
+    ...extra,
+  }
+}
+
+const groups = (fin: PipelineGroupRun | null): PipelineGroupRuns => ({
+  fast_sync: null, deep_enrichment: null, finalize: fin,
+})
+
+/** What a status body for `fin` derives, as useEnrichment dispatches it. */
+function snapshot(fin: PipelineGroupRun | null): EnrichmentAction {
+  const active = fin != null && ['running', 'queued', 'pausing', 'recovering'].includes(fin.phase)
+  return {
+    type: 'PIPELINE_SNAPSHOT',
+    groups: groups(fin),
+    actions: [
+      { type: 'FINALIZE_RUNNING', running: active, currentStage: active ? fin?.current_stage ?? undefined : undefined },
+      { type: 'PIPELINE_GROUPS', payload: groups(fin) },
+      { type: 'ATLAS_STATUS', payload: { exists: true, progress_current: active ? 2 : 3, progress_total: 3 } as never },
+    ],
+  }
+}
+
+function apply(...actions: EnrichmentAction[]): EnrichmentState {
+  return actions.reduce(enrichmentReducer, initialEnrichmentState)
+}
+
+describe('enrichmentReducer — P2 stale snapshot guard', () => {
+  it('applies every action of a fresh snapshot, in order', () => {
+    const s = apply(snapshot(finalize('running', 0)))
+    expect(s.pipelineGroups.finalize?.phase).toBe('running')
+    expect(s.finalizeRunning).toBe(true)
+    expect(s.finalizeCurrentStage).toBe('atlas')
+    expect(s.atlasStatus?.progress_current).toBe(2)
+  })
+
+  it('drops a running body for a run already held completed (D1)', () => {
+    const completed = apply(snapshot(finalize('running', 0)), snapshot(finalize('completed', 5)))
+    const s = enrichmentReducer(completed, snapshot(finalize('running', 0)))
+    expect(s).toBe(completed)
+    expect(s.pipelineGroups.finalize?.phase).toBe('completed')
+    expect(s.finalizeRunning).toBe(false)
+    expect(s.atlasStatus?.progress_current).toBe(3)
+  })
+
+  it.each(['failed', 'cancelled'] as const)('drops a non-terminal body for a run held %s', (terminal) => {
+    const held = apply(snapshot(finalize(terminal, 2)))
+    for (const phase of ['running', 'pausing', 'paused', 'cancelling', 'queued'] as const) {
+      expect(enrichmentReducer(held, snapshot(finalize(phase, 2)))).toBe(held)
+    }
+  })
+
+  it('drops a body whose stage index went backwards for the same run', () => {
+    const atRules = apply(snapshot(finalize('running', 1)))
+    expect(enrichmentReducer(atRules, snapshot(finalize('running', 0)))).toBe(atRules)
+  })
+
+  it('drops the whole body when only one group in it is stale', () => {
+    const fastRun: PipelineGroupRun = { ...finalize('running', 2), group: 'fast_sync', started_at: 50 }
+    const held = apply({
+      type: 'PIPELINE_SNAPSHOT',
+      groups: { fast_sync: fastRun, deep_enrichment: null, finalize: finalize('completed', 5) },
+      actions: [{ type: 'PIPELINE_GROUPS', payload: { fast_sync: fastRun, deep_enrichment: null, finalize: finalize('completed', 5) } }],
+    })
+    const later = { ...fastRun, current_stage_index: 3, current_stage: 'audit' }
+    const stale: EnrichmentAction = {
+      type: 'PIPELINE_SNAPSHOT',
+      groups: { fast_sync: later, deep_enrichment: null, finalize: finalize('running', 4) },
+      actions: [{ type: 'PIPELINE_GROUPS', payload: { fast_sync: later, deep_enrichment: null, finalize: finalize('running', 4) } }],
+    }
+    expect(enrichmentReducer(held, stale)).toBe(held)
+  })
+
+  it('applies a new run of the group, whatever its index', () => {
+    const completed = apply(snapshot(finalize('completed', 5)))
+    const rerun = finalize('running', 0, { started_at: 300 })
+    const s = enrichmentReducer(completed, snapshot(rerun))
+    expect(s.pipelineGroups.finalize).toEqual(rerun)
+    expect(s.finalizeRunning).toBe(true)
+  })
+
+  it('applies pause, resume and completion of the same run', () => {
+    let s = apply(snapshot(finalize('running', 2)))
+    s = enrichmentReducer(s, snapshot(finalize('paused', 2)))
+    expect(s.pipelineGroups.finalize?.phase).toBe('paused')
+    s = enrichmentReducer(s, snapshot(finalize('running', 2)))
+    expect(s.pipelineGroups.finalize?.phase).toBe('running')
+    s = enrichmentReducer(s, snapshot(finalize('completed', 5)))
+    expect(s.pipelineGroups.finalize?.phase).toBe('completed')
+  })
+
+  it('applies a body that empties the slot, or fills an empty one', () => {
+    const held = apply(snapshot(finalize('completed', 5)))
+    expect(enrichmentReducer(held, snapshot(null)).pipelineGroups.finalize).toBeNull()
+    expect(apply(snapshot(finalize('running', 3))).pipelineGroups.finalize?.phase).toBe('running')
+  })
+
+  it('applies a solo finalize-stage run in the slot after the group run', () => {
+    // A6: status() surfaces a solo Regenerate through the finalize slot; it is
+    // a different run (group = stage id), not an older view of the group run.
+    const held = apply(snapshot(finalize('completed', 5)))
+    const solo = finalize('running', 0, { group: 'atlas', started_at: 50 })
+    expect(enrichmentReducer(held, snapshot(solo)).pipelineGroups.finalize).toEqual(solo)
+  })
+})
+
+describe('isStaleGroupRun', () => {
+  it('needs the same run to call anything stale', () => {
+    expect(isStaleGroupRun(finalize('completed', 5), finalize('running', 0, { started_at: 101 }))).toBe(false)
+    expect(isStaleGroupRun(finalize('completed', 5), finalize('running', 0, { group: 'atlas' }))).toBe(false)
+    expect(isStaleGroupRun(finalize('completed', 5, { started_at: null }), finalize('running', 0, { started_at: null }))).toBe(false)
+    expect(isStaleGroupRun(null, finalize('running', 0))).toBe(false)
+    expect(isStaleGroupRun(finalize('completed', 5), null)).toBe(false)
+  })
+
+  it('does not order two terminal views of a run', () => {
+    expect(isStaleGroupRun(finalize('completed', 5), finalize('failed', 3))).toBe(false)
+  })
+
+  it('does not call a terminal body stale against an active one', () => {
+    expect(isStaleGroupRun(finalize('running', 4), finalize('failed', 2))).toBe(false)
+  })
+})

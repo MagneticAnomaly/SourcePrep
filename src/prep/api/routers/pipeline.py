@@ -24,6 +24,7 @@ Exposes the 15-stage pipeline orchestrator via HTTP endpoints.
 from __future__ import annotations
 
 import asyncio
+import itertools
 import logging
 import shutil
 from concurrent.futures import ThreadPoolExecutor
@@ -64,8 +65,12 @@ _status_executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="pipelin
 import threading as _threading
 import time as _time
 
-_status_cache: dict[str, tuple[float, dict]] = {}
+# (published_at, payload, version, seq). Phase 145 P2: `version` is the
+# orchestrator's status_version read before the build and `seq` orders
+# builds, so a superseded build that lands late cannot replace a newer entry.
+_status_cache: dict[str, tuple[float, dict, Any, int]] = {}
 _status_cache_lock = _threading.Lock()
+_status_build_seq = itertools.count(1)
 _STATUS_CACHE_TTL = 3.0  # seconds (idle)
 # Phase 118 G1: when any group is running, the dashboard's poll-driven
 # UI lags behind the API by up to one TTL window, producing user-visible
@@ -87,7 +92,11 @@ _STATUS_CACHE_TTL_RUNNING = 0.5
 # 20-minute-old snapshot while the run had moved on two stages.  Holding
 # the task (rather than a flag) makes the dedup hold across timeouts, and
 # caching from the task itself means a slow build's result still lands.
-_status_tasks: dict[str, asyncio.Future] = {}
+#
+# Phase 145 P2: the task is held with the version and seq it was started
+# under; a request for another version starts its own build instead of
+# joining one that read the runs before they moved.
+_status_tasks: dict[str, tuple[asyncio.Future, Any, int]] = {}
 _STATUS_STALE_TTL = 30.0  # serve stale cache for up to 30s if a refresh is in-flight
 
 
@@ -102,7 +111,14 @@ def _consume_task_exception(task: asyncio.Future) -> None:
         task.exception()
 
 
-async def _run_and_cache(project_id: str, builder: Any) -> Any:
+def _release_status_slot(project_id: str, seq: int) -> None:
+    """Drop this build's in-flight slot unless a newer build replaced it. Caller holds the lock."""
+    held = _status_tasks.get(project_id)
+    if held is not None and held[2] == seq:
+        del _status_tasks[project_id]
+
+
+async def _run_and_cache(project_id: str, builder: Any, version: Any, seq: int) -> Any:
     """Await one status build and publish it to the cache.
 
     Raises whatever the build raised, after releasing this project's slot.
@@ -116,13 +132,16 @@ async def _run_and_cache(project_id: str, builder: Any) -> Any:
     except Exception:
         logger.debug("pipeline status build failed for %s", project_id, exc_info=True)
         with _status_cache_lock:
-            _status_tasks.pop(project_id, None)
+            _release_status_slot(project_id, seq)
         raise
     # Publish before releasing the slot so a poll arriving in between takes
-    # the fresh entry instead of starting a duplicate build.
+    # the fresh entry instead of starting a duplicate build. A build that
+    # started before the cached one (Phase 145 P2) leaves it in place.
     with _status_cache_lock:
-        _status_cache[project_id] = (_time.time(), result)
-        _status_tasks.pop(project_id, None)
+        cached = _status_cache.get(project_id)
+        if cached is None or cached[3] < seq:
+            _status_cache[project_id] = (_time.time(), result, version, seq)
+        _release_status_slot(project_id, seq)
     return result
 
 
@@ -131,6 +150,7 @@ async def _cached_status(
     builder: Any,
     timeout: float = 2.0,
     ttl: float | None = None,
+    version: Any = None,
 ) -> Any:
     """Stale-while-refresh wrapper around a status builder.
 
@@ -144,19 +164,38 @@ async def _cached_status(
     while the build continues in the background; whenever it lands it is
     cached, so the next poll sees fresh data.  Returns None only when
     there is nothing cached and the build did not finish in time.
+
+    Phase 145 P2: `version` is the state the payload must reflect (the
+    endpoint passes ``pipeline_orchestrator.status_version``). An entry or
+    in-flight build tagged with another version is neither served as fresh
+    nor joined, and this request starts its own build. Builds therefore
+    stack only once per transition, not once per poll (the 2026-08-26
+    freeze). The timeout fallback still serves the newest entry whatever
+    its version. The dashboard drops it only when it is an older view of a
+    run the dashboard holds (same group and started_at); a pre-start entry
+    (the previous run, or an empty slot) is applied until a fresh build
+    lands, as before this change.
     """
     if ttl is None:
         ttl = _STATUS_CACHE_TTL
 
     with _status_cache_lock:
         cached = _status_cache.get(project_id)
-        if cached is not None and (_time.time() - cached[0]) < ttl:
+        if (
+            cached is not None
+            and cached[2] == version
+            and (_time.time() - cached[0]) < ttl
+        ):
             return cached[1]
-        task = _status_tasks.get(project_id)
-        if task is None or task.done():
-            task = asyncio.ensure_future(_run_and_cache(project_id, builder))
+        held = _status_tasks.get(project_id)
+        task: asyncio.Future[Any]
+        if held is None or held[0].done() or held[1] != version:
+            seq = next(_status_build_seq)
+            task = asyncio.ensure_future(_run_and_cache(project_id, builder, version, seq))
             task.add_done_callback(_consume_task_exception)
-            _status_tasks[project_id] = task
+            _status_tasks[project_id] = (task, version, seq)
+        else:
+            task = held[0]
 
     try:
         result = await asyncio.wait_for(asyncio.shield(task), timeout=timeout)
@@ -192,7 +231,7 @@ def _reset_status_cache_for_tests() -> None:
     """Drop cached payloads and cancel in-flight builds. Test helper only."""
     with _status_cache_lock:
         _status_cache.clear()
-        tasks = list(_status_tasks.values())
+        tasks = [held[0] for held in _status_tasks.values()]
         _status_tasks.clear()
     for t in tasks:
         if not t.done():
@@ -1587,12 +1626,19 @@ async def pipeline_status(project_id: str) -> dict[str, Any]:
         )
     effective_ttl = _STATUS_CACHE_TTL_RUNNING if running else _STATUS_CACHE_TTL
 
+    # Phase 145 M1 follow-up P2: read before the build starts, so an entry
+    # is never older than its tag. A payload built before a group run
+    # started, advanced or settled is not served after it, whatever the TTL.
+    from prep.services.pipeline_orchestrator import pipeline_orchestrator
+    version = pipeline_orchestrator.status_version(project_id)
+
     loop = asyncio.get_running_loop()
     result = await _cached_status(
         project_id,
         lambda: loop.run_in_executor(_status_executor, _build_status),
         timeout=2.0,
         ttl=effective_ttl,
+        version=version,
     )
     if result is not None:
         return result
