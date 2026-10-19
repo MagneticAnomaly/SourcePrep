@@ -1296,6 +1296,15 @@ class EpistemicEnricher(HoldAwareMixin, Worker):
                     )
                     if progress_callback:
                         progress_callback("epistemic_enrichment", existing_count + done + failed, total_file_count, existing_count)
+                # A tier's batch loop stops on the token and returns
+                # normally; the check above runs only before the next tier.
+                # A pause in the last tier would otherwise return a partial
+                # stage as finished, which the orchestrator records as
+                # completed under PAUSING, so Resume skips it (Phase 145 P1
+                # review). Already flushed by the tier checkpoint.
+                if cancel_token and cancel_token.is_cancelled:
+                    logger.info("Batched epistemic enrichment paused/cancelled in its last tier — partial results flushed")
+                    cancel_token.raise_if_cancelled()
             else:
                 concurrency = _get_llm_concurrency("deep")
 
