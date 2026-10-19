@@ -1,0 +1,217 @@
+{
+  "session_id": "2026-10-19T025504Z",
+  "project_id": "6955793f-d824-4e1c-8cb6-417a08bd6669",
+  "iterations": 3,
+  "operations": [
+    "Op-5"
+  ],
+  "api_url": "http://localhost:8400",
+  "dashboard_url": "http://localhost:5274",
+  "out_root": "tests/eval/ui_smoke",
+  "completed": [
+    {
+      "op_id": "Op-5",
+      "iter_num": 1,
+      "run_dir": "tests/eval/ui_smoke/run_20261019T025521Z",
+      "status": "pass",
+      "invariants": {
+        "I1": true,
+        "I2": true,
+        "I3": true,
+        "I13": true,
+        "I14": true,
+        "I15": true
+      },
+      "failures": [],
+      "started_at": "2026-10-19T02:55:21.939539+00:00",
+      "ended_at": "2026-10-19T02:57:50.714620+00:00",
+      "notes": "",
+      "invariant_counters": {
+        "I1": {
+          "evaluated": 62,
+          "vacuous": 5,
+          "transient": 0,
+          "emitted": 0
+        },
+        "I2": {
+          "evaluated": 62,
+          "vacuous": 19,
+          "transient": 0,
+          "emitted": 0
+        },
+        "I3": {
+          "evaluated": 62,
+          "vacuous": 6,
+          "transient": 0,
+          "emitted": 0
+        },
+        "I13": {
+          "evaluated": 62,
+          "vacuous": 5,
+          "transient": 0,
+          "emitted": 0
+        },
+        "I14": {
+          "evaluated": 62,
+          "vacuous": 0,
+          "transient": 0,
+          "emitted": 0
+        },
+        "I15": {
+          "evaluated": 62,
+          "vacuous": 0,
+          "transient": 0,
+          "emitted": 0
+        },
+        "I16": {
+          "evaluated": 62,
+          "vacuous": 0,
+          "transient": 0,
+          "emitted": 0
+        }
+      },
+      "poll_count": 70,
+      "transients": {
+        "desync": {
+          "api_running_dom_not_running": 1
+        }
+      },
+      "paused_polls": 14
+    },
+    {
+      "op_id": "Op-5",
+      "iter_num": 2,
+      "run_dir": "tests/eval/ui_smoke/run_20261019T025819Z",
+      "status": "pass",
+      "invariants": {
+        "I1": true,
+        "I2": true,
+        "I3": true,
+        "I13": true,
+        "I14": true,
+        "I15": true
+      },
+      "failures": [],
+      "started_at": "2026-10-19T02:58:19.581224+00:00",
+      "ended_at": "2026-10-19T03:00:37.872912+00:00",
+      "notes": "",
+      "invariant_counters": {
+        "I1": {
+          "evaluated": 57,
+          "vacuous": 5,
+          "transient": 0,
+          "emitted": 0
+        },
+        "I2": {
+          "evaluated": 57,
+          "vacuous": 19,
+          "transient": 0,
+          "emitted": 0
+        },
+        "I3": {
+          "evaluated": 57,
+          "vacuous": 6,
+          "transient": 0,
+          "emitted": 0
+        },
+        "I13": {
+          "evaluated": 57,
+          "vacuous": 5,
+          "transient": 0,
+          "emitted": 0
+        },
+        "I14": {
+          "evaluated": 57,
+          "vacuous": 0,
+          "transient": 0,
+          "emitted": 0
+        },
+        "I15": {
+          "evaluated": 57,
+          "vacuous": 0,
+          "transient": 0,
+          "emitted": 0
+        },
+        "I16": {
+          "evaluated": 57,
+          "vacuous": 0,
+          "transient": 0,
+          "emitted": 0
+        }
+      },
+      "poll_count": 65,
+      "transients": {},
+      "paused_polls": 14
+    },
+    {
+      "op_id": "Op-5",
+      "iter_num": 3,
+      "run_dir": "tests/eval/ui_smoke/run_20261019T030107Z",
+      "status": "pass",
+      "invariants": {
+        "I1": true,
+        "I2": true,
+        "I3": true,
+        "I13": true,
+        "I14": true,
+        "I15": true
+      },
+      "failures": [],
+      "started_at": "2026-10-19T03:01:07.737428+00:00",
+      "ended_at": "2026-10-19T03:04:19.842825+00:00",
+      "notes": "",
+      "invariant_counters": {
+        "I1": {
+          "evaluated": 82,
+          "vacuous": 5,
+          "transient": 0,
+          "emitted": 0
+        },
+        "I2": {
+          "evaluated": 82,
+          "vacuous": 19,
+          "transient": 0,
+          "emitted": 0
+        },
+        "I3": {
+          "evaluated": 82,
+          "vacuous": 6,
+          "transient": 0,
+          "emitted": 0
+        },
+        "I13": {
+          "evaluated": 82,
+          "vacuous": 5,
+          "transient": 0,
+          "emitted": 0
+        },
+        "I14": {
+          "evaluated": 82,
+          "vacuous": 0,
+          "transient": 0,
+          "emitted": 0
+        },
+        "I15": {
+          "evaluated": 82,
+          "vacuous": 0,
+          "transient": 0,
+          "emitted": 0
+        },
+        "I16": {
+          "evaluated": 82,
+          "vacuous": 0,
+          "transient": 0,
+          "emitted": 0
+        }
+      },
+      "poll_count": 90,
+      "transients": {
+        "desync": {
+          "api_complete_dom_still_running": 1,
+          "api_running_dom_not_running": 1
+        }
+      },
+      "paused_polls": 14
+    }
+  ]
+}
