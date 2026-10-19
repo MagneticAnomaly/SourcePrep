@@ -33,7 +33,10 @@ Operation matrix (one-to-one with PROPOSAL §4):
     Op-1  Rebuild All clean       → playwright_smoke --modes rebuild
     Op-2  Incremental Update      → playwright_smoke --modes incremental
     Op-3  Mid-rebuild refresh     → --modes rebuild --refresh-at-secs 30
-    Op-4  Update during Rebuild   → --modes rebuild --update-at-secs 10
+    Op-4  Update during Rebuild   → --modes rebuild --update-at-secs 20
+    Op-5  Pause/resume mid-rebuild → --modes rebuild --pause-at-secs 25
+                                     --resume-at-secs 55 (≥3 iterations: each
+                                     samples one pause point; H6)
 """
 
 from __future__ import annotations
@@ -46,7 +49,7 @@ import signal
 import subprocess
 import sys
 import time
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
@@ -127,14 +130,36 @@ OPERATIONS: tuple[Operation, ...] = (
     # observed (the pause-coverage gap in the original matrix; the
     # pipeline-testing skill's P1-P6 stays the manual/backend companion).
     # Pause at 25s (after the 20s deaf-detector window, same rationale as
-    # Op-4; defers further until a group is actually running). Resume at
-    # 55s → ≥30s of paused-state rendering ≈ 15 polls under the shipped
+    # Op-4; defers further until a group is actually running). Resume 30s
+    # after the pause POST returns (playwright_smoke._deferred_resume_at:
+    # the route can block 30s on the worker flush) → ≥30s of paused-state
+    # rendering ≈ 15 polls under the shipped
     # invariants (paused is in ACTIVE_PIPELINE_PHASES, so I1/I3/I13 stay
     # armed and I13 asserts the current-stage indicator on paused rows).
     Operation("Op-5", "Pause/resume mid-rebuild", "rebuild",   ("--pause-at-secs", "25", "--resume-at-secs", "55")),
 )
 
 OP_BY_ID: dict[str, Operation] = {op.id: op for op in OPERATIONS}
+
+# H6 (SCORECARD_uat_m1_2026-10-18): one Op-5 iteration samples one pause
+# point (wherever the rebuild is at 25 s), so one iteration says little
+# about pause rendering; the M1 session's single Op-5 iteration was its
+# only data point. The default --iterations (3) meets this; a lower
+# explicit value is honoured, and flagged at start and in the scorecard.
+RECOMMENDED_MIN_ITERATIONS: dict[str, int] = {"Op-5": 3}
+
+
+def _iteration_advisories(iterations: int, op_ids: list[str]) -> list[str]:
+    """One line per selected op that runs fewer iterations than it needs."""
+    out: list[str] = []
+    for op_id in op_ids:
+        need = RECOMMENDED_MIN_ITERATIONS.get(op_id)
+        if need is not None and iterations < need:
+            out.append(
+                f"{op_id} runs {iterations} iteration{'s' if iterations != 1 else ''}; "
+                f"≥{need} recommended — each iteration samples one pause point."
+            )
+    return out
 
 # Maps every registered invariant (ALL_INVARIANTS, incl. those without a
 # Results column) to the §-letter finding it primarily targets.
@@ -154,8 +179,9 @@ INV_TO_FINDING: dict[str, str] = {
 # The invariants with a Results column and a trend line: those REFERENCE §8
 # (docs/Phase145_Pipeline-UI-Reliability/REFERENCE_canonical-pipeline-
 # behavior.md) marks shipped. I16 runs too and its failures still reach the
-# Notes and "Mapped to findings" sections; it gets a column once §8 marks it
-# shipped (after its first live run, v2 Task 10).
+# Notes and "Mapped to findings" sections, and its per-poll counters
+# (evaluated / vacuous / transient, H4) get a Notes line on every row; it
+# gets a column once §8 marks it shipped.
 SHIPPED_INVARIANTS: tuple[str, ...] = ("I1", "I2", "I3", "I13", "I14", "I15")
 
 
@@ -439,10 +465,19 @@ class IterResult:
     started_at: str = ""
     ended_at: str = ""
     notes: str = ""
+    # H4 (SCORECARD_uat_m1_2026-10-18): summary.json's per-invariant
+    # {evaluated, vacuous, transient, emitted} and successful poll count.
+    invariant_counters: dict[str, dict[str, int]] = field(default_factory=dict)
+    poll_count: int = 0
+    # H1/H4: one-poll hits that did not score, per event family
+    # ("desync" / "anomaly" by subtype, "invariant" by invariant id).
+    transients: dict[str, dict[str, int]] = field(default_factory=dict)
 
     @classmethod
     def from_json(cls, data: dict[str, Any]) -> "IterResult":
-        return cls(**data)
+        # Ignore keys a newer harness added, so its manifests still resume.
+        known = {f.name for f in fields(cls)}
+        return cls(**{k: v for k, v in data.items() if k in known})
 
 
 @dataclass
@@ -585,6 +620,15 @@ def _summarise_event_kind(
     return f"{kind_label}×{count} {details}{suffix}"
 
 
+# H1/H4: non-failing one-poll events → (IterResult.transients family, the
+# event field that names what flickered).
+_TRANSIENT_KINDS: dict[str, tuple[str, str]] = {
+    "desync_transient": ("desync", "subtype"),
+    "anomaly_transient": ("anomaly", "subtype"),
+    "invariant_transient": ("invariant", "invariant_id"),
+}
+
+
 def parse_iter_result(op: Operation, iter_num: int, run_dir: Path) -> IterResult:
     """Read playwright_smoke's per-mode summary + events into an IterResult.
 
@@ -632,6 +676,7 @@ def parse_iter_result(op: Operation, iter_num: int, run_dir: Path) -> IterResult
     # in the events.jsonl that reviewers don't open.
     error_events: list[dict[str, Any]] = []
     desync_events: list[dict[str, Any]] = []
+    transients: dict[str, dict[str, int]] = {}
     if events_path.is_file():
         with events_path.open() as f:
             for line in f:
@@ -656,6 +701,11 @@ def parse_iter_result(op: Operation, iter_num: int, run_dir: Path) -> IterResult
                     error_events.append(ev)
                 elif kind == "desync":
                     desync_events.append(ev)
+                elif kind in _TRANSIENT_KINDS:
+                    family, key_field = _TRANSIENT_KINDS[kind]
+                    key = str(ev.get(key_field) or "?")
+                    per = transients.setdefault(family, {})
+                    per[key] = per.get(key, 0) + 1
 
     inv_status = {
         inv_id: (inv_id not in invariants_seen)
@@ -703,6 +753,9 @@ def parse_iter_result(op: Operation, iter_num: int, run_dir: Path) -> IterResult
         started_at=_ts_from_epoch(summary.get("started_at")),
         ended_at=_ts_from_epoch(summary.get("ended_at")),
         notes=raw_evidence_note,
+        invariant_counters=dict(summary.get("invariant_counters") or {}),
+        poll_count=int(summary.get("poll_count") or 0),
+        transients=transients,
     )
 
 
@@ -713,6 +766,41 @@ def _summarise_failures(failures: list[dict[str, Any]]) -> str:
     if not failures:
         return ""
     return "; ".join(f"{f['invariant_id']} ×{f['count']}" for f in failures)
+
+
+def _transient_notes(r: IterResult) -> list[str]:
+    """One-poll hits that did not score (H1), e.g. "transient desync×3
+    (api_running_dom_not_running×2, dom_claims_running_while_api_idle×1)".
+    Shown on passing rows too: the P2-class flicker stays countable."""
+    out: list[str] = []
+    for family in ("desync", "anomaly", "invariant"):
+        counts = r.transients.get(family) or {}
+        if not counts:
+            continue
+        ranked = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+        detail = ", ".join(f"{k}×{n}" for k, n in ranked)
+        out.append(f"transient {family}×{sum(counts.values())} ({detail})")
+    return out
+
+
+def _unshipped_counter_notes(r: IterResult) -> list[str]:
+    """H4: a Notes line per registered invariant that has no Results
+    column yet (I16 until REFERENCE §8 marks it shipped), so its passes
+    are visible: "I16 evaluated 44/52 polls, vacuous 0, transient 1"."""
+    out: list[str] = []
+    for inv_id in INV_TO_FINDING:
+        c = r.invariant_counters.get(inv_id)
+        if inv_id in SHIPPED_INVARIANTS or not c:
+            continue
+        # poll_count includes the startup-grace and reload-recovery polls,
+        # where invariants do not run.
+        polls = (f" of {r.poll_count} polls (grace/recovery skipped)"
+                 if r.poll_count else " polls")
+        out.append(
+            f"{inv_id} evaluated {c.get('evaluated', 0)}{polls}, "
+            f"vacuous {c.get('vacuous', 0)}, transient {c.get('transient', 0)}"
+        )
+    return out
 
 
 def _inv_glyph(passed: bool) -> str:
@@ -823,10 +911,15 @@ def render_scorecard(manifest: SessionManifest, *, today: Optional[str] = None) 
             "silently misread as 0%-failing.",
             "",
         ]
+    for advisory in _iteration_advisories(manifest.iterations, planned_op_ids):
+        lines += [f"> **Coverage:** {advisory}", ""]
     lines += [
         "**Status legend:** `pass` = all invariants held; `FAIL` = at least "
         "one invariant fired OR smoke exited non-zero; `ERR` = subprocess "
-        "crash / missing summary; `skip` = daemon /health unreachable.",
+        "crash / missing summary; `skip` = daemon /health unreachable. "
+        "A desync or anomaly counts only when it holds for 2 consecutive polls "
+        "(harness H1, 2026-10-18; earlier scorecards counted single samples); "
+        "one-poll hits show as `transient …` in Notes.",
         "",
         "## Results",
         "",
@@ -846,9 +939,12 @@ def render_scorecard(manifest: SessionManifest, *, today: Optional[str] = None) 
         notes_raw = r.notes or _summarise_failures(r.failures) or (
             "clean" if r.status == "pass" else ""
         )
+        notes_cell = " · ".join(
+            p for p in [notes_raw, *_transient_notes(r), *_unshipped_counter_notes(r)] if p
+        )
         lines.append(
             f"| {_md_cell(r.op_id)} {_md_cell(op_label)} | {r.iter_num} | "
-            f"{_status_label(r.status)} | {inv_cols} | {_md_cell(notes_raw)} |"
+            f"{_status_label(r.status)} | {inv_cols} | {_md_cell(notes_cell)} |"
         )
 
     lines += ["", "## Rolled-up trends", ""]
@@ -1112,10 +1208,11 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--project-id", required=True,
                     help="Target project UUID. HomeColab is the canonical UAT subject.")
     ap.add_argument("--iterations", type=int, default=3,
-                    help="Iterations per operation (default: 3). 4 ops × 3 = 12 rows.")
+                    help="Iterations per operation (default: 3). 5 ops × 3 = 15 rows. "
+                         "Op-5 needs ≥3: each iteration samples one pause point.")
     ap.add_argument("--operations",
                     default=",".join(op.id for op in OPERATIONS),
-                    help="Comma-separated op IDs to run (default: all four).")
+                    help="Comma-separated op IDs to run (default: all five).")
     ap.add_argument("--output", required=True,
                     help="Path to write the SCORECARD markdown document.")
     ap.add_argument("--out-root", default="tests/eval/ui_smoke",
@@ -1191,6 +1288,8 @@ def main(argv: list[str]) -> int:
         )
         print(f"New session {manifest.session_id}", flush=True)
         print(f"manifest → {manifest_path}", flush=True)
+    for advisory in _iteration_advisories(manifest.iterations, list(manifest.operations)):
+        print(f"NOTE: {advisory}", flush=True)
 
     # Initial daemon health probe — fail fast if the daemon isn't even up
     # or its project registry hasn't hydrated. Per-iter probes still run.

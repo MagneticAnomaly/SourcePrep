@@ -75,8 +75,8 @@ Always use the project venv (this repo's `.venv/bin/python` — see auto-memory)
 
 Outputs land in `tests/eval/ui_smoke/run_<UTC-timestamp>/<mode>/`:
 
-- `summary.json` — pass/fail, duration, stages observed, desync count, error count
-- `events.jsonl` — one event per line: `stage-start`, `stage-end`, `desync`, `error`, `note`
+- `summary.json` — pass/fail, duration, stages observed, desync / anomaly counts and their one-poll `*_transient_count`s, per-invariant `invariant_counters` (evaluated / vacuous / transient / emitted), `poll_count`, error count
+- `events.jsonl` — one event per line: `stage-start`, `stage-end`, `desync`, `desync_transient`, `anomaly`, `anomaly_transient`, `invariant_failure`, `invariant_transient`, `error`, `note`
 - `*.png` — screenshots tagged by event (e.g. `desync_clustering_progress_gap.png`)
 - Top-level `report.md` summarises all modes for the run
 
@@ -89,11 +89,12 @@ The harness only flags **confident** disagreements (it deliberately does not gue
 | Kind | Meaning | Likely cause |
 |---|---|---|
 | `api_running_dom_not_running` | API says stage X is running; DOM shows pending/complete/failed | Stale dashboard state, missed SSE/poll, or the panel was hidden when the event fired |
+| `api_paused_dom_not_paused` | API says stage X is the paused stage of a paused group; DOM shows anything but `paused` | Pause not rendered: spinner kept, or the row resolved past the paused paint |
 | `api_complete_dom_still_running` | API says stage X finished this run; DOM still spinning | Reducer/hook didn't consume the completion event |
 | `progress_gap` | API and DOM both say running, but progress numbers differ by >5% | Two different progress sources (manifest vs in-memory) |
 | `dom_claims_running_while_api_idle` | No group is running per API; DOM claims something is | The 96D symptom — UI is showing a stale pre-restart state |
 
-Each (stage, kind) pair is logged **at most once per transition**. Same disagreement re-detected 2s later is suppressed; the screenshot you have is the one you need.
+A disagreement **scores only when it holds for 2 consecutive polls** (the invariants' persistence gate); a one-poll hit is a non-failing `desync_transient` (sampling skew, the post-completion flicker). Once scored, the same (stage, kind) is not re-emitted while it persists; it clears when the stage agrees again, so a recurrence scores again. The first poll of a streak takes the `desync_seen_*` screenshot. See [references/desync-rules.md](references/desync-rules.md) "Scoring".
 
 ## 5. Phase 114 hooks (what to verify when touching panel/barrier code)
 
@@ -126,7 +127,7 @@ The screenshot is the ground truth — it is what the user would have seen at th
 **Common false positives:**
 
 - Desync within the first 15s (`startup_grace_seconds`). Already filtered by the harness, but if you tightened the grace window and now see noise here, restore it.
-- `dom_claims_running_while_api_idle` flagged immediately after a `complete` transition — could be a 1-tick lag rather than a real bug. Check the next event.
+- One-poll lags (e.g. `dom_claims_running_while_api_idle` just after a `complete` transition) are already logged as `desync_transient`, not `desync`. Count them; a scored `desync` lasted at least 2 polls.
 - `progress_gap` between Deep Enrichment manifest count and in-memory count when the manifest is being written piecewise. Tolerate up to 5%; harness already does.
 
 If a desync survives those filters, it is real — open a ticket.
