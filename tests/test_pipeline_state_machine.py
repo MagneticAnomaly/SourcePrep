@@ -824,3 +824,59 @@ class TestTransitionSeq:
         sm.transition(Event.RESET)
         sm.transition(Event.START)
         assert sm.transition_seq == 1
+
+
+# ── Phase 145 P1 review, second round: settle_pause, from_states ────
+
+class TestSettlePause:
+    """settle_pause picks the settling event and fires it under one hold of
+    the lock: a completion of the last stage cannot land in between."""
+
+    def test_no_stage_left_settles_completed(self):
+        sm = make_sm(["s1"])
+        sm.transition(Event.START)
+        sm.transition(Event.PAUSE)
+        sm.transition(Event.STAGE_COMPLETED)
+        assert sm.settle_pause() == Event.ALL_STAGES_DONE
+        assert sm.state == PipelineState.COMPLETED
+
+    def test_a_stage_left_settles_paused_there(self):
+        sm = make_sm(["s1", "s2"])
+        sm.transition(Event.START)
+        sm.transition(Event.PAUSE)
+        sm.transition(Event.STAGE_COMPLETED)
+        assert sm.settle_pause() == Event.STAGE_FLUSHED
+        assert sm.state == PipelineState.PAUSED
+        assert sm.current_stage == "s2"
+
+    def test_a_run_that_is_not_pausing_is_left_alone(self):
+        sm = make_sm(["s1"])
+        sm.transition(Event.START)
+        sm.transition(Event.PAUSE)
+        sm.transition(Event.CANCEL)
+        sm.transition(Event.STAGE_STOPPED)
+        seq = sm.transition_seq
+        assert sm.settle_pause() is None
+        assert sm.state == PipelineState.CANCELLED
+        assert sm.transition_seq == seq
+
+
+class TestTransitionFromStates:
+    def test_rejected_outside_the_given_states(self):
+        sm = make_sm(["s1"])
+        sm.transition(Event.START)
+        sm.transition(Event.PAUSE)
+        sm.transition(Event.STAGE_COMPLETED)
+        # (PAUSING, ALL_STAGES_DONE) has a rule, but not from these states.
+        assert not sm.transition(
+            Event.ALL_STAGES_DONE,
+            from_states=(PipelineState.RUNNING, PipelineState.QUEUED),
+        )
+        assert sm.state == PipelineState.PAUSING
+
+    def test_accepted_inside_them(self):
+        sm = make_sm(["s1"])
+        sm.transition(Event.START)
+        sm.transition(Event.STAGE_COMPLETED)
+        assert sm.transition(Event.ALL_STAGES_DONE, from_states=(PipelineState.RUNNING,))
+        assert sm.state == PipelineState.COMPLETED

@@ -25,9 +25,10 @@ Valid transitions::
       │             │  └──────── (advance to next stage)
       │             ↓
       │         PAUSING ──→ PAUSED ──→ RUNNING (resume)
+      │             │  │          │
+      │             │  │          ├──→ CANCELLED (cancel)
+      │             │  │          └──→ COMPLETED (reconcile: every stage done)
       │             │  └──────→ COMPLETED (last stage finished in the flush)
-      │             │           │
-      │             │           └──→ CANCELLING → CANCELLED
       │             ↓
       │         CANCELLING ──→ CANCELLED
       │
@@ -101,6 +102,7 @@ import enum
 import logging
 import threading
 import time
+from collections.abc import Collection
 from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Dict, List, Optional, Set
 
@@ -448,120 +450,168 @@ class PipelineGroupStateMachine:
         """Check if a transition is valid without performing it."""
         return (self.state, event) in _TRANSITIONS
 
-    def transition(self, event: Event, detail: Optional[str] = None, **kwargs) -> bool:
+    def transition(
+        self,
+        event: Event,
+        detail: str | None = None,
+        *,
+        from_states: Collection[PipelineState] | None = None,
+        **kwargs: Any,
+    ) -> bool:
         """Attempt a state transition.
 
         Returns True if the transition succeeded, False if rejected.
-        Thread-safe.
+        ``from_states``, when given, also rejects it unless the run is in
+        one of them, checked under the same hold of the lock as the
+        transition. Thread-safe.
         """
         with self._lock:
-            key = (self.state, event)
-            target = _TRANSITIONS.get(key)
-
-            if target is None:
+            if from_states is not None and self.state not in from_states:
                 logger.debug(
-                    "Rejected transition: %s + %s (no rule) [%s/%s]",
-                    self.state.value, event.value, self.project_id, self.group,
+                    "Rejected transition: %s + %s (not from %s) [%s/%s]",
+                    self.state.value, event.value,
+                    sorted(s.value for s in from_states), self.project_id, self.group,
                 )
                 return False
+            record = self._transition_locked(event, detail, **kwargs)
+        if record is None:
+            return False
+        self._notify_transition(record)
+        return True
 
-            # Run guards
-            for guard in self._guards:
-                reason = guard.check(self, event, **kwargs)
-                if reason:
-                    logger.info(
-                        "Guard blocked %s + %s: %s [%s/%s]",
-                        self.state.value, event.value, reason,
-                        self.project_id, self.group,
-                    )
-                    return False
+    def settle_pause(self, detail: str | None = None) -> Event | None:
+        """Settle a PAUSING run: ``ALL_STAGES_DONE`` (→ COMPLETED) when no
+        stage is left, ``STAGE_FLUSHED`` (→ PAUSED) otherwise.
 
-            # Perform transition
-            old_state = self.state
-            self.state = target
-            self.transition_seq = 1 if event == Event.START else self.transition_seq + 1
+        Phase 145 P1 review: the choice and the transition happen under one
+        hold of the lock, so a ``STAGE_COMPLETED`` for the last stage cannot
+        land between them and leave a PAUSED run whose stages are all done
+        (a status read then reconciles it COMPLETED without the completion
+        bookkeeping). Returns the event that fired, or None when the run is
+        no longer PAUSING (a cancel or a stage failure overtook the pause).
+        """
+        with self._lock:
+            if self.state != PipelineState.PAUSING:
+                return None
+            event = Event.ALL_STAGES_DONE if self.current_stage is None else Event.STAGE_FLUSHED
+            record = self._transition_locked(event, detail)
+        if record is None:
+            return None
+        self._notify_transition(record)
+        return event
 
-            # Side effects based on event
-            now = time.time()
+    def _transition_locked(
+        self, event: Event, detail: str | None = None, **kwargs: Any,
+    ) -> TransitionRecord | None:
+        """``transition``'s body; the caller holds ``_lock``. Returns the
+        record of the transition, or None when it was rejected."""
+        key = (self.state, event)
+        target = _TRANSITIONS.get(key)
 
-            if event == Event.START:
-                self.started_at = now
-                self.finished_at = None
-                self.error = None
-                self.stage_results = {}
-                self.stage_errors = {}
-
-            elif event == Event.STAGE_COMPLETED:
-                stage = self.current_stage
-                if stage:
-                    self.stage_results[stage] = "completed"
-                self.current_stage_index += 1
-
-            elif event == Event.ALL_STAGES_DONE:
-                self.finished_at = now
-
-            elif event == Event.STAGE_FLUSHED:
-                self.finished_at = now
-
-            elif event == Event.STAGE_FAILED:
-                stage = self.current_stage
-                if stage:
-                    self.stage_results[stage] = "failed"
-                    self.stage_errors[stage] = detail or f"Stage {stage} failed"
-                self.error = detail or f"Stage {stage} failed"
-                self.finished_at = now
-
-            elif event in (Event.CANCEL, Event.STAGE_STOPPED):
-                if target in TERMINAL_STATES:
-                    self.error = detail or "Cancelled by user"
-                    self.finished_at = now
-
-            elif event == Event.RESUME:
-                self.finished_at = None
-                self.error = None
-
-            elif event == Event.RECOVERY_FAILED:
-                self.error = detail or "Crash recovery failed"
-                self.finished_at = now
-
-            elif event == Event.RESET:
-                self.current_stage_index = 0
-                self.started_at = None
-                self.finished_at = None
-                self.error = None
-                self.stage_results = {}
-                self.stage_errors = {}
-                self.journal_run_id = None
-
-            # Record history
-            record = TransitionRecord(
-                timestamp=now,
-                from_state=old_state,
-                to_state=target,
-                event=event,
-                stage_index=self.current_stage_index,
-                detail=detail,
+        if target is None:
+            logger.debug(
+                "Rejected transition: %s + %s (no rule) [%s/%s]",
+                self.state.value, event.value, self.project_id, self.group,
             )
-            self.history.append(record)
-            if len(self.history) > self._max_history:
-                self.history = self.history[-self._max_history:]
+            return None
 
-            logger.info(
-                "Pipeline %s/%s: %s → %s (event=%s, stage_idx=%d%s)",
-                self.project_id, self.group,
-                old_state.value, target.value, event.value,
-                self.current_stage_index,
-                f", detail={detail}" if detail else "",
-            )
+        # Run guards
+        for guard in self._guards:
+            reason = guard.check(self, event, **kwargs)
+            if reason:
+                logger.info(
+                    "Guard blocked %s + %s: %s [%s/%s]",
+                    self.state.value, event.value, reason,
+                    self.project_id, self.group,
+                )
+                return None
 
-        # Callback outside lock
+        # Perform transition
+        old_state = self.state
+        self.state = target
+        self.transition_seq = 1 if event == Event.START else self.transition_seq + 1
+
+        # Side effects based on event
+        now = time.time()
+
+        if event == Event.START:
+            self.started_at = now
+            self.finished_at = None
+            self.error = None
+            self.stage_results = {}
+            self.stage_errors = {}
+
+        elif event == Event.STAGE_COMPLETED:
+            stage = self.current_stage
+            if stage:
+                self.stage_results[stage] = "completed"
+            self.current_stage_index += 1
+
+        elif event == Event.ALL_STAGES_DONE:
+            self.finished_at = now
+
+        elif event == Event.STAGE_FLUSHED:
+            self.finished_at = now
+
+        elif event == Event.STAGE_FAILED:
+            stage = self.current_stage
+            if stage:
+                self.stage_results[stage] = "failed"
+                self.stage_errors[stage] = detail or f"Stage {stage} failed"
+            self.error = detail or f"Stage {stage} failed"
+            self.finished_at = now
+
+        elif event in (Event.CANCEL, Event.STAGE_STOPPED):
+            if target in TERMINAL_STATES:
+                self.error = detail or "Cancelled by user"
+                self.finished_at = now
+
+        elif event == Event.RESUME:
+            self.finished_at = None
+            self.error = None
+
+        elif event == Event.RECOVERY_FAILED:
+            self.error = detail or "Crash recovery failed"
+            self.finished_at = now
+
+        elif event == Event.RESET:
+            self.current_stage_index = 0
+            self.started_at = None
+            self.finished_at = None
+            self.error = None
+            self.stage_results = {}
+            self.stage_errors = {}
+            self.journal_run_id = None
+
+        # Record history
+        record = TransitionRecord(
+            timestamp=now,
+            from_state=old_state,
+            to_state=target,
+            event=event,
+            stage_index=self.current_stage_index,
+            detail=detail,
+        )
+        self.history.append(record)
+        if len(self.history) > self._max_history:
+            self.history = self.history[-self._max_history:]
+
+        logger.info(
+            "Pipeline %s/%s: %s → %s (event=%s, stage_idx=%d%s)",
+            self.project_id, self.group,
+            old_state.value, target.value, event.value,
+            self.current_stage_index,
+            f", detail={detail}" if detail else "",
+        )
+        return record
+
+    def _notify_transition(self, record: TransitionRecord) -> None:
+        """Run the transition callback, outside the lock."""
         if self._on_transition:
             try:
                 self._on_transition(record)
             except Exception:
                 logger.debug("Transition callback failed", exc_info=True)
-
-        return True
 
     def to_dict(self) -> Dict[str, Any]:
         """Serialize for API responses (backward-compatible with PipelineRun.to_dict)."""
