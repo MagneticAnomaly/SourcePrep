@@ -20,7 +20,7 @@ import tempfile
 import threading
 import time
 from collections import defaultdict, deque
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed, wait
 from datetime import datetime, timezone
 from pathlib import Path
 from prep.core.context_config import PipelineTask, compute_optimal_settings
@@ -962,35 +962,68 @@ class EpistemicEnricher(HoldAwareMixin, Worker):
                 logger.warning("Batched epistemic code failed for %d items: %s", len(items), e)
                 return []
 
-        # Dispatch code batches (sequentially for concurrency=1 to avoid thread accumulation)
-        _cancelled = False
+        def _iter_batch_results(batches, call_batch, kind):
+            """Yield ``(items, results)`` per batch: in order for concurrency 1
+            (avoids thread accumulation), as they complete otherwise.
 
-        def _iter_epi_code_results():
-            if _concurrency <= 1 or len(code_batches) <= 1:
-                for batch_items in code_batches:
+            The iterator owns the stop on a pause or cancel. Sequentially it
+            calls no batch once the token is set. Concurrently it cancels the
+            batches not yet started and yields those already in flight: the
+            pool waits for them anyway, so their LLM calls are not wasted.
+            Before, the consumer's ``break`` closed the generator inside the
+            ``with`` block, whose ``shutdown(wait=True)`` ran every submitted
+            batch and dropped the results (Phase 145 P1 review)."""
+            if _concurrency <= 1 or len(batches) <= 1:
+                for batch_items in batches:
+                    if cancel_token and cancel_token.is_cancelled:
+                        return
                     try:
-                        yield batch_items, _call_code_batch(batch_items)
+                        yield batch_items, call_batch(batch_items)
                     except HoldPausedError:
                         # Phase 127: bubble up so run() can checkpoint.
                         raise
                     except Exception as e:
-                        logger.warning("Code batch failed: %s", e)
+                        logger.warning("%s batch failed: %s", kind, e)
                         yield batch_items, []
-            else:
-                with ThreadPoolExecutor(max_workers=min(_concurrency, len(code_batches))) as pool:
-                    fmap = {pool.submit(_call_code_batch, items): items for items in code_batches}
-                    for future in as_completed(fmap):
+                return
+            not_run = object()
+
+            def call_unless_stopped(items):
+                # A worker thread that frees up after the stop still takes a
+                # queued batch before the shutdown below can cancel it: it
+                # makes no LLM call then.
+                if cancel_token and cancel_token.is_cancelled:
+                    return not_run
+                return call_batch(items)
+
+            with ThreadPoolExecutor(max_workers=min(_concurrency, len(batches))) as pool:
+                fmap = {pool.submit(call_unless_stopped, items): items for items in batches}
+                pending = set(fmap)
+                stopping = False
+                while pending:
+                    # Wake at least every 0.5 s to look at the token, so a
+                    # pause cancels the queued batches promptly.
+                    finished, pending = wait(pending, timeout=0.5, return_when=FIRST_COMPLETED)
+                    if not stopping and cancel_token and cancel_token.is_cancelled:
+                        stopping = True
+                        pool.shutdown(wait=False, cancel_futures=True)
+                    for future in finished:
+                        if future.cancelled():
+                            continue
                         batch_items = fmap[future]
+                        if future.exception() is None and future.result() is not_run:
+                            continue
                         try:
                             yield batch_items, future.result()
                         except HoldPausedError:
                             # Phase 127: bubble up so run() can checkpoint.
                             raise
                         except Exception as e:
-                            logger.warning("Code batch future failed: %s", e)
+                            logger.warning("%s batch future failed: %s", kind, e)
                             yield batch_items, []
 
-        for items, results_list in _iter_epi_code_results():
+        # Dispatch code batches
+        for items, results_list in _iter_batch_results(code_batches, _call_code_batch, "Code"):
 
             for idx, item in enumerate(items):
                 nid = item["_node_id"]
@@ -1031,13 +1064,10 @@ class EpistemicEnricher(HoldAwareMixin, Worker):
             except Exception as ce:
                 logger.warning("Intra-tier code-batch checkpoint failed: %s", ce)
 
-            # Cooperative cancel check after each completed batch
-            if cancel_token and cancel_token.is_cancelled:
-                logger.info("Epistemic code batch cancelled after %d done, %d failed — returning early", done, failed)
-                _cancelled = True
-                break
-
-        if _cancelled:
+        # Cooperative cancel check: the iterator stopped dispatching once the
+        # token was set (and yielded the batches already in flight).
+        if cancel_token and cancel_token.is_cancelled:
+            logger.info("Epistemic code batches stopped after %d done, %d failed — returning early", done, failed)
             return done, failed
 
         # Pre-build all doc batch payloads
@@ -1110,33 +1140,8 @@ class EpistemicEnricher(HoldAwareMixin, Worker):
                 logger.warning("Batched epistemic doc failed for %d items: %s", len(items), e)
                 return []
 
-        # Dispatch doc batches (sequentially for concurrency=1 to avoid thread accumulation)
-        def _iter_epi_doc_results():
-            if _concurrency <= 1 or len(doc_batches) <= 1:
-                for batch_items in doc_batches:
-                    try:
-                        yield batch_items, _call_doc_batch(batch_items)
-                    except HoldPausedError:
-                        # Phase 127: bubble up so run() can checkpoint.
-                        raise
-                    except Exception as e:
-                        logger.warning("Doc batch failed: %s", e)
-                        yield batch_items, []
-            else:
-                with ThreadPoolExecutor(max_workers=min(_concurrency, len(doc_batches))) as pool:
-                    fmap = {pool.submit(_call_doc_batch, items): items for items in doc_batches}
-                    for future in as_completed(fmap):
-                        batch_items = fmap[future]
-                        try:
-                            yield batch_items, future.result()
-                        except HoldPausedError:
-                            # Phase 127: bubble up so run() can checkpoint.
-                            raise
-                        except Exception as e:
-                            logger.warning("Doc batch future failed: %s", e)
-                            yield batch_items, []
-
-        for items, results_list in _iter_epi_doc_results():
+        # Dispatch doc batches
+        for items, results_list in _iter_batch_results(doc_batches, _call_doc_batch, "Doc"):
 
             for idx, item in enumerate(items):
                 nid = item["_node_id"]
@@ -1176,10 +1181,8 @@ class EpistemicEnricher(HoldAwareMixin, Worker):
             except Exception as ce:
                 logger.warning("Intra-tier doc-batch checkpoint failed: %s", ce)
 
-            # Cooperative cancel check after each completed batch
-            if cancel_token and cancel_token.is_cancelled:
-                logger.info("Epistemic doc batch cancelled after %d done, %d failed — returning early", done, failed)
-                break
+        if cancel_token and cancel_token.is_cancelled:
+            logger.info("Epistemic doc batches stopped after %d done, %d failed — returning early", done, failed)
 
         return done, failed
 
@@ -1271,6 +1274,7 @@ class EpistemicEnricher(HoldAwareMixin, Worker):
                     "BATCHED epistemic enrichment: %d files in %d tiers, code_batch_size=%d, doc_batch_size=%d (%s profile)",
                     total_work, len(tiers), code_batch_size, doc_batch_size, self._batch_profile.name.value,
                 )
+                last_tier_finished = True
                 for tier_idx, tier in enumerate(tiers):
                     # Cooperative cancellation check between tiers
                     if cancel_token and cancel_token.is_cancelled:
@@ -1288,6 +1292,8 @@ class EpistemicEnricher(HoldAwareMixin, Worker):
                     )
                     done += tier_done
                     failed += tier_failed
+                    # Every node of the tier got a verdict (enriched or failed).
+                    last_tier_finished = tier_done + tier_failed >= len(tier)
                     # Write checkpoint after each tier
                     self._write_epistemic(enriched)
                     logger.info(
@@ -1301,8 +1307,12 @@ class EpistemicEnricher(HoldAwareMixin, Worker):
                 # A pause in the last tier would otherwise return a partial
                 # stage as finished, which the orchestrator records as
                 # completed under PAUSING, so Resume skips it (Phase 145 P1
-                # review). Already flushed by the tier checkpoint.
-                if cancel_token and cancel_token.is_cancelled:
+                # review). The tier checkpoint above flushed what the tier
+                # finished, the batches in flight at the stop included. A
+                # pause that landed once the last tier had finished stopped
+                # nothing: the stage is complete, so it returns, and an
+                # incremental Resume does not re-enrich every modified file.
+                if cancel_token and cancel_token.is_cancelled and not last_tier_finished:
                     logger.info("Batched epistemic enrichment paused/cancelled in its last tier — partial results flushed")
                     cancel_token.raise_if_cancelled()
             else:
