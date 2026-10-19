@@ -154,14 +154,20 @@ def _pause_sample_advisories(manifest: SessionManifest) -> list[str]:
     pause settled the run, or never fired) samples no pause point, so it
     does not count toward RECOMMENDED_MIN_ITERATIONS. One line per op whose
     recorded iterations fall short that way. Rows from an older harness
-    (paused_polls None) count."""
+    (paused_polls None) count; ERR and skip rows do not."""
     out: list[str] = []
     for op_id in list(manifest.operations) or [op.id for op in OPERATIONS]:
         need = RECOMMENDED_MIN_ITERATIONS.get(op_id)
         rows = [r for r in manifest.completed if r.op_id == op_id]
         if need is None or not rows:
             continue
-        samples = sum(1 for r in rows if r.paused_polls is None or r.paused_polls > 0)
+        # An ERR or skip row ran no smoke (missing summary, daemon down), so
+        # it sampled nothing whatever its paused_polls (P1 review, second
+        # round: three ERR rows read as three samples).
+        samples = sum(
+            1 for r in rows
+            if r.status in ("pass", "fail") and (r.paused_polls is None or r.paused_polls > 0)
+        )
         if samples < need and samples < len(rows):
             out.append(
                 f"{op_id} observed a paused window in {samples} of {len(rows)} recorded "
@@ -657,6 +663,17 @@ _PAUSE_GAP_DETAILS: tuple[str, ...] = (
 )
 
 
+def _pause_detail(ev: dict[str, Any]) -> str:
+    """A pause-gap note as Notes lists it. A settle names the group it
+    settled and the group parked instead ("none" when nothing was), which
+    tells the expected finalize settle from a rebuild that parked nothing
+    (P1 review, second round)."""
+    detail = str(ev["detail"])
+    if detail == "scheduled_pause_settled" and ev.get("group"):
+        return f"{detail} {ev['group']}→{ev.get('paused_group') or 'none'}"
+    return detail
+
+
 def _pause_note(details: list[str], paused_polls: Optional[int]) -> str:
     """'no paused window observed (scheduled_pause_settled)', or '' when
     the pause was observed and nothing went amiss."""
@@ -757,7 +774,7 @@ def parse_iter_result(op: Operation, iter_num: int, run_dir: Path) -> IterResult
                 elif kind == "anomaly":
                     anomaly_events.append(ev)
                 elif kind == "note" and ev.get("detail") in _PAUSE_GAP_DETAILS:
-                    pause_details.append(str(ev["detail"]))
+                    pause_details.append(_pause_detail(ev))
                 elif kind in _TRANSIENT_KINDS:
                     family, key_field = _TRANSIENT_KINDS[kind]
                     key = str(ev.get(key_field) or "?")
@@ -809,7 +826,12 @@ def parse_iter_result(op: Operation, iter_num: int, run_dir: Path) -> IterResult
         _summarise_event_kind(anomaly_events, "anomaly", "subtype") if anomaly_events else "",
         _pause_note(pause_details, paused_polls),
     ]
-    notes = _clip_notes("; ".join(p for p in [raw_evidence_note, *extra_notes] if p))
+    # The failure summary leads: with anomaly or pause notes present,
+    # render_scorecard's `r.notes or _summarise_failures(...)` otherwise
+    # dropped it, and a FAIL row read as caused by never-failing notes, I16
+    # (which has no column) unnamed (P1 review, second round).
+    lead = raw_evidence_note or _summarise_failures(failures)
+    notes = _clip_notes("; ".join(p for p in [lead, *extra_notes] if p))
 
     return IterResult(
         op_id=op.id,
@@ -1007,9 +1029,13 @@ def render_scorecard(manifest: SessionManifest, *, today: Optional[str] = None) 
         inv_cols = " | ".join(
             _inv_glyph(r.invariants.get(k, True)) for k in SHIPPED_INVARIANTS
         )
-        notes_raw = r.notes or _summarise_failures(r.failures) or (
+        failure_summary = _summarise_failures(r.failures)
+        notes_raw = r.notes or failure_summary or (
             "clean" if r.status == "pass" else ""
         )
+        # A row an older harness recorded may carry notes without it.
+        if failure_summary and failure_summary not in notes_raw:
+            notes_raw = f"{failure_summary}; {notes_raw}"
         notes_cell = " · ".join(
             p for p in [notes_raw, *_transient_notes(r), *_unshipped_counter_notes(r)] if p
         )

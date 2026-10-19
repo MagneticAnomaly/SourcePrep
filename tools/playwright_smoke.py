@@ -670,6 +670,10 @@ def _stage_context(group_phase: dict[str, Any], stage_id: str) -> dict[str, Any]
 # Mirrored here instead of imported to keep playwright_smoke.py free of
 # cross-package imports from tools/phase145_uat/ — drift is pinned by
 # TestHarnessPhaseSetsMatchCanonical in tests/test_phase145_run_session.py.
+# P1 review, second round: how many polls the pause check waits out a
+# stale PAUSING body for, after the pause POST returned, before it decides.
+_PAUSE_CHECK_MAX_POLLS: int = 5
+
 _NON_RUNNING_PHASES: frozenset[str] = frozenset({
     "idle", "completed", "cancelled", "failed",
 })
@@ -814,9 +818,13 @@ def _barrier_ui_verdict(
 
     A rebuild barrier also needs a rebuild: some group running, paused or
     in between (P1 review). With every group idle or terminal the panel
-    shows the RebuildingRow over nothing to watch or resume, the orphaned
-    barrier a pause that settled a Rebuild All between groups left behind
-    (`rebuild_barrier_without_active_run`, whatever the DOM shows).
+    shows the RebuildingRow over nothing to watch or resume, whatever the
+    DOM shows. Two causes, told apart by subtype (P1 review, second round):
+    a group that failed or was cancelled leaves its rebuild barrier up by
+    design (REFERENCE §6.2, Thread B / M3; also a barrier an earlier
+    iteration's failed run left), `rebuild_barrier_after_failed_run`; with
+    none, the orphan a pause that settled a Rebuild All between groups
+    without parking the next one leaves, `rebuild_barrier_without_active_run`.
 
     Returns the disagreement subtype, or None. Nothing is expected inside
     BARRIER_UI_GRACE_SECONDS of the barrier first being seen.
@@ -826,6 +834,8 @@ def _barrier_ui_verdict(
     phases = {(slot or {}).get("phase") for slot in group_phase.values()}
     if barrier.get("reason") == "rebuild":
         if phases <= _NON_RUNNING_PHASES | {None}:
+            if phases & {"failed", "cancelled"}:
+                return "rebuild_barrier_after_failed_run"
             return "rebuild_barrier_without_active_run"
         return None if rebuilding_row_present else "rebuild_barrier_but_rebuilding_row_absent"
     if "running" in phases:
@@ -1491,20 +1501,60 @@ def _settle_pause_post(
     post: Future[Any],
     group: str,
     now_wall: float,
-) -> str:
+) -> tuple[str, dict[str, Any] | None]:
     """Log how the scheduled pause POST ended, once it has returned.
 
-    Returns "paused" (2xx), or `_log_pause_action_failure`'s class
-    ("rejected" | "transport" | "error"). A POST still running is an
-    error (`result(timeout=0)` raises); callers wait for it first.
+    Returns `(outcome, data)`: "paused" (2xx) with the route's body, or
+    `_log_pause_action_failure`'s class ("rejected" | "transport" |
+    "error") and None. A POST still running is an error
+    (`result(timeout=0)` raises); callers wait for it first.
+
+    Since the P1 review the route reports what the pause left: `paused`
+    (False when the flush settled the run COMPLETED), the group's `phase`
+    and the project's `paused_group`. An older daemon's body has no
+    `paused` field.
     """
     try:
-        post.result(timeout=0)
+        data = post.result(timeout=0)
     except Exception as e:
-        return _log_pause_action_failure(ctx, now_wall, "pause", group, e)
+        return _log_pause_action_failure(ctx, now_wall, "pause", group, e), None
     ctx.log(Event(now_wall, "note", {"detail": "scheduled_pause_returned", "group": group}))
     ctx.snap(page, "after_scheduled_pause")
-    return "paused"
+    return "paused", data if isinstance(data, dict) else None
+
+
+def _rebuild_not_parked(group: str | None, parked: str | None, barrier: dict[str, Any]) -> bool:
+    """A pause settled fast_sync or deep enrichment inside a Rebuild All and
+    parked nothing: the scope=all barrier clears only at finalize, so it is
+    left up with no group running or paused (REFERENCE §6.1; the defect the
+    P1 review fixed). The product parks the next group instead."""
+    return (
+        group in ("fast_sync", "deep_enrichment")
+        and parked is None
+        and bool(barrier.get("active"))
+        and barrier.get("reason") == "rebuild"
+        and (barrier.get("scope") or "all") == "all"
+    )
+
+
+def _log_pause_settled(
+    ctx: RunContext,
+    now_wall: float,
+    *,
+    group: str | None,
+    phase: str | None,
+    parked: str | None,
+    source: str,
+) -> None:
+    """The scheduled pause left `group` unpaused (it settled COMPLETED);
+    `parked` is the group paused instead, if any."""
+    ctx.log(Event(now_wall, "note", {
+        "detail": "scheduled_pause_settled",
+        "group": group,
+        "phase": phase,
+        "paused_group": parked,
+        "source": source,
+    }))
 
 
 def _log_unfired_pause(
@@ -1724,6 +1774,13 @@ def watch_until_idle(
             pass  # logged below
         _settle_pause_post(ctx, page, pause_post, pause_post_group or "fast_sync", time.time())
 
+    # P1 review, second round: a settle the route reported, checked against
+    # the next poll's barrier (`_rebuild_not_parked`).
+    settled_check: tuple[str, str | None] | None = None
+    # Polls the fallback check (a body without `paused`) has waited out a
+    # stale PAUSING body for.
+    pause_check_polls = 0
+
     while True:
         # B3: now_mono drives all elapsed math (next_poll, idle_since,
         # max_seconds gate). now_wall is what we hand to Event(...) so
@@ -1838,7 +1895,9 @@ def watch_until_idle(
 
         # Op-5: the background pause POST has returned.
         if pause_post is not None and pause_post.done():
-            outcome = _settle_pause_post(ctx, page, pause_post, pause_post_group or "fast_sync", now_wall)
+            outcome, pause_data = _settle_pause_post(
+                ctx, page, pause_post, pause_post_group or "fast_sync", now_wall,
+            )
             group = pause_post_group or "fast_sync"
             pause_post, pause_post_group = None, None
             if outcome == "rejected":
@@ -1855,7 +1914,20 @@ def watch_until_idle(
                 # right group — a resume against a not-paused group is
                 # just a rejected note.
                 paused_group = group
-                pause_check_pending = outcome == "paused"
+                reported = outcome == "paused" and pause_data is not None and "paused" in pause_data
+                if reported and pause_data.get("paused") is False:
+                    # P1 review, second round: the route reports the settle.
+                    # A poll check could read a stale PAUSING body (the
+                    # status cache's 2 s timeout fallback) and call it fine.
+                    parked = pause_data.get("paused_group")
+                    _log_pause_settled(ctx, now_wall, group=group, phase=pause_data.get("phase"),
+                                       parked=parked, source="pause_response")
+                    if parked:
+                        paused_group = parked
+                    settled_check = (group, parked)
+                # A body without the field (an older daemon): the next poll checks.
+                pause_check_pending = outcome == "paused" and not reported
+                pause_check_polls = 0
                 # The paused window is observed from here: the resume needs
                 # a poll after it, and no streak continues across it.
                 polls_since_pause = 0
@@ -1981,22 +2053,40 @@ def watch_until_idle(
                     ctx.summary.paused_poll_count += 1
                 if "pausing" in phases_now.values():
                     ctx.summary.pausing_poll_count += 1
+            barrier_now = status.get("barrier") or {}
             if pause_check_pending:
                 # P1: a stage that finished during the flush settles the
                 # run COMPLETED, not paused; inside a rebuild the next group
                 # is parked PAUSED instead, and the resume must target it.
-                pause_check_pending = False
+                # Fallback for a pause body without `paused`. After a 2xx
+                # the run has settled, so only a stale body says PAUSING:
+                # wait for a fresh one (bounded) rather than take it.
                 target_phase = phases_now.get(paused_group or "")
-                if target_phase not in ("paused", "pausing"):
-                    parked = next((g for g, ph in phases_now.items() if ph == "paused"), None)
-                    ctx.log(Event(now_wall, "note", {
-                        "detail": "scheduled_pause_settled",
-                        "group": paused_group,
-                        "phase": target_phase,
+                pause_check_polls += 1
+                if target_phase != "pausing" or pause_check_polls >= _PAUSE_CHECK_MAX_POLLS:
+                    pause_check_pending = False
+                    if target_phase not in ("paused", "pausing"):
+                        parked = next((g for g, ph in phases_now.items() if ph == "paused"), None)
+                        _log_pause_settled(ctx, now_wall, group=paused_group, phase=target_phase,
+                                           parked=parked, source="status_poll")
+                        settled_check = (paused_group or "", parked)
+                        if parked is not None:
+                            paused_group = parked
+            if settled_check is not None:
+                settled_group, parked = settled_check
+                settled_check = None
+                if _rebuild_not_parked(settled_group, parked, barrier_now):
+                    # A §6.1 violation, not a missed sample: the row FAILs
+                    # (ok, so the summary's pass carries it into the Notes).
+                    ok = False
+                    ctx.log(Event(now_wall, "error", {
+                        "where": "scheduled_pause",
+                        "detail": "pause_settled_rebuild_not_parked",
+                        "group": settled_group,
                         "paused_group": parked,
+                        "barrier": {k: barrier_now.get(k) for k in ("active", "reason", "scope")},
                     }))
-                    if parked is not None:
-                        paused_group = parked
+                    ctx.summary.error_count += 1
 
             # Phase 118 extra scrutiny — non-blocking anomaly checks. Run
             # AFTER the canonical desync detector (below) so it remains

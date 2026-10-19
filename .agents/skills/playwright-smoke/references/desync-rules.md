@@ -123,6 +123,12 @@ Each desync / transient payload carries the stage's context from the
 same poll (H5): `group`, `group_phase`, `group_finished_at`,
 `journal_run_id`, `stage_result` (the group's `stage_results` entry).
 
+## Op-5 pause errors (failing)
+
+| Detail | Trigger |
+|---|---|
+| `pause_settled_rebuild_not_parked` | The scheduled pause settled `fast_sync` or `deep_enrichment` (the pause route's `paused: false`, or, from an older daemon, the next poll) with no group parked PAUSED while a `reason=rebuild`, `scope=all` barrier is up: a REFERENCE §6.1 violation (the exact P1 regression), so the iteration FAILs instead of reading as a missed pause sample. A finalize settle, or one outside a Rebuild All, chains nothing by design and is only the `scheduled_pause_settled` note |
+
 ## Anomalies (non-failing)
 
 Anomalies never fail an iteration; they score through the same 2-poll
@@ -133,7 +139,8 @@ gate (`anomaly`, `anomaly_count`) and log one-poll hits as
 |---|---|
 | `group_completed_but_stage_dom_running` | Group phase is terminal (completed/failed/cancelled) and a row in it renders running |
 | `api_complete_disk_missing_manifest` | A running/paused group reports a stage completed/skipped but its manifest is missing on disk (not gated: disk, not DOM) |
-| `rebuild_barrier_without_active_run` | Barrier `reason=rebuild` and no group running, paused or in between (every phase idle or terminal): the orphaned barrier a Pause that settled a Rebuild All between groups left behind (P1 review). Checked before the row |
+| `rebuild_barrier_after_failed_run` | Barrier `reason=rebuild`, no group running, paused or in between, and a group `failed` or `cancelled`: STAGE_FAILED leaves the reset barrier up by design (REFERENCE §6.2, Thread B / M3, FINDING_reset-barrier-stuck-on-failed-finalize), and a barrier an earlier iteration's failed run left scores here on later ops too. Known product behavior, not a pause regression. Checked before the row |
+| `rebuild_barrier_without_active_run` | Barrier `reason=rebuild` and no group running, paused or in between, none failed or cancelled (every phase idle or completed): the orphan a Pause that settled a Rebuild All between groups without parking the next one leaves (P1 review). On Op-5 that settle is also the error `pause_settled_rebuild_not_parked` below. Checked before the row |
 | `rebuild_barrier_but_rebuilding_row_absent` | Barrier `reason=rebuild`, a group active or paused, but no `[data-testid="rebuilding-row"]` |
 | `barrier_banner_shown_while_group_running` | Any other barrier reason, a group phase is `running`, and `[data-testid="pipeline-barrier-indicator"]` shows |
 | `barrier_active_but_indicator_absent` | Any other barrier reason, no group active, and the banner is absent |
