@@ -25,6 +25,7 @@ Valid transitions::
       │             │  └──────── (advance to next stage)
       │             ↓
       │         PAUSING ──→ PAUSED ──→ RUNNING (resume)
+      │             │  └──────→ COMPLETED (last stage finished in the flush)
       │             │           │
       │             │           └──→ CANCELLING → CANCELLED
       │             ↓
@@ -218,6 +219,11 @@ _TRANSITIONS: Dict[tuple, PipelineState] = {
     # dispatches nothing under PAUSING; the pause flush settles the run
     # (Phase 145 P1, ROADMAP §9).
     (PipelineState.PAUSING, Event.STAGE_COMPLETED): PipelineState.PAUSING,
+    # ...and when that was the run's last stage there is nothing left to
+    # pause: _pause_group settles the run COMPLETED straight from PAUSING,
+    # so no reader ever sees a PAUSED run whose stages are all done and
+    # reconciles it without the completion bookkeeping (P1 review).
+    (PipelineState.PAUSING, Event.ALL_STAGES_DONE): PipelineState.COMPLETED,
 
     # Resuming from pause
     (PipelineState.PAUSED, Event.RESUME): PipelineState.RUNNING,
@@ -339,6 +345,13 @@ class PipelineGroupStateMachine:
 
     # Journal integration
     journal_run_id: Optional[str] = None
+
+    # Accepted transitions so far in this run (START resets it to 1). With
+    # current_stage_index, which never decreases within a run either, it
+    # orders two snapshots of one run that share a phase-changing index:
+    # the dashboard drops a status body or SSE event whose run is behind
+    # the one it holds (Phase 145 M1 follow-up P2 review).
+    transition_seq: int = 0
 
     # Transition history (bounded)
     history: List[TransitionRecord] = field(default_factory=list)
@@ -466,6 +479,7 @@ class PipelineGroupStateMachine:
             # Perform transition
             old_state = self.state
             self.state = target
+            self.transition_seq = 1 if event == Event.START else self.transition_seq + 1
 
             # Side effects based on event
             now = time.time()
@@ -565,6 +579,7 @@ class PipelineGroupStateMachine:
                 "stage_results": dict(self.stage_results),
                 "stage_errors": dict(self.stage_errors),
                 "journal_run_id": self.journal_run_id,
+                "transition_seq": self.transition_seq,
                 "is_active": self.is_active,
                 "is_paused": self.is_paused,
                 "is_queued": self.is_queued,

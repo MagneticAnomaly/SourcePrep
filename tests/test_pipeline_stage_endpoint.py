@@ -148,6 +148,48 @@ def test_pause_accepts_solo_finalize_group(client, tmp_path):
     assert args[1] == "atlas"
 
 
+def _settle_finalize(po, last_event):
+    """A ``_pause_group`` stand-in that leaves the finalize run as the
+    flush would: PAUSED at its next stage, or (``ALL_STAGES_DONE``) settled
+    COMPLETED because the flush finished the last stage (Phase 145 P1)."""
+    from prep.services.pipeline.state_machine import Event, PipelineGroupStateMachine
+
+    def pause_group(project_id, group):
+        sm = PipelineGroupStateMachine(project_id=project_id, group=group, stages=["atlas"])
+        assert sm.transition(Event.START)
+        assert sm.transition(Event.PAUSE)
+        if last_event == Event.ALL_STAGES_DONE:
+            assert sm.transition(Event.STAGE_COMPLETED)
+        assert sm.transition(last_event)
+        with po._lock:
+            po._runs[(project_id, group)] = sm
+        return True
+    return pause_group
+
+
+@pytest.mark.parametrize("last_event_name,expected", [
+    ("STAGE_FLUSHED", {"paused": True, "phase": "paused", "paused_group": "finalize"}),
+    ("ALL_STAGES_DONE", {"paused": False, "phase": "completed", "paused_group": None}),
+])
+def test_pause_reports_whether_the_run_is_paused(client, tmp_path, last_event_name, expected):
+    """P1 review: the route waits out the flush, and a stage that finished
+    during it settles the run COMPLETED. `paused` was True regardless, and
+    the dashboard marked the group paused over the finished run (Resume
+    shown, Run hidden, Resume answering 409)."""
+    from prep.services.pipeline.state_machine import Event
+    from prep.services.pipeline_orchestrator import pipeline_orchestrator as po
+
+    pid = _add_embedded_project(client, tmp_path)
+    try:
+        with patch.object(po, "_pause_group", side_effect=_settle_finalize(po, Event[last_event_name])):
+            res = client.post(f"/projects/{pid}/pipeline/pause", json={"group": "finalize"})
+    finally:
+        with po._lock:
+            po._runs.pop((pid, "finalize"), None)
+    assert res.status_code == 200
+    assert res.json()["data"] == {"group": "finalize", **expected}
+
+
 def test_cancel_unknown_group_returns_400(client, tmp_path):
     """Groups not in the allow-list must return 400 INVALID_GROUP."""
     pid = _add_embedded_project(client, tmp_path)

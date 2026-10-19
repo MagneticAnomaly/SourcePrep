@@ -150,6 +150,21 @@ class TestPauseResume:
         assert sm.state == PipelineState.PAUSED
         assert sm.current_stage == "s2"
 
+    def test_all_stages_done_while_pausing_completes_the_run(self):
+        """(PAUSING, ALL_STAGES_DONE) → COMPLETED: when the stage that
+        completed under PAUSING was the last, _pause_group settles the run
+        from PAUSING, so no reader sees a PAUSED run whose stages are all
+        done (P1 review)."""
+        sm = make_sm(["s1"])
+        sm.transition(Event.START)
+        sm.transition(Event.PAUSE)
+        assert sm.transition(Event.STAGE_COMPLETED)
+        assert sm.current_stage is None
+
+        assert sm.transition(Event.ALL_STAGES_DONE)
+        assert sm.state == PipelineState.COMPLETED
+        assert sm.finished_at is not None
+
     def test_stage_completed_is_rejected_while_paused_or_cancelling(self):
         """Only PAUSING gained a STAGE_COMPLETED rule: PAUSED and CANCELLING
         still reject it, so the index stays."""
@@ -777,3 +792,35 @@ class TestStageErrors:
         d = sm.to_dict()
         assert d["stage_results"] == {"structural": "failed"}
         assert d["stage_errors"] == {"structural": "x"}
+
+
+# ── Phase 145 P2 review: transition_seq ─────────────────────────────
+
+class TestTransitionSeq:
+    """A per-run count of accepted transitions, served in to_dict: the
+    dashboard orders two bodies of one run that share an index by it."""
+
+    def test_counts_accepted_transitions_from_start(self):
+        sm = make_sm(["s1", "s2"])
+        assert sm.to_dict()["transition_seq"] == 0
+        sm.transition(Event.START)
+        assert sm.transition_seq == 1
+        sm.transition(Event.PAUSE)
+        sm.transition(Event.STAGE_FLUSHED)
+        sm.transition(Event.RESUME)
+        assert sm.to_dict()["transition_seq"] == 4
+
+    def test_a_rejected_transition_does_not_count(self):
+        sm = make_sm(["s1", "s2"])
+        sm.transition(Event.START)
+        assert not sm.transition(Event.RESUME)
+        assert sm.transition_seq == 1
+
+    def test_start_restarts_the_count(self):
+        sm = make_sm(["s1"])
+        sm.transition(Event.START)
+        sm.transition(Event.CANCEL)
+        sm.transition(Event.STAGE_STOPPED)
+        sm.transition(Event.RESET)
+        sm.transition(Event.START)
+        assert sm.transition_seq == 1

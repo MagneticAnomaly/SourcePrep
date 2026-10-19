@@ -1819,7 +1819,13 @@ def pipeline_pause(project_id: str, req: PauseRequest) -> dict[str, Any]:
             message=f"{req.group} is not currently running",
         )
 
-    return ok({"paused": True, "group": req.group})
+    # Phase 145 P1 review: the route waits out the worker flush, and a stage
+    # that finished during it can settle the run COMPLETED (in a rebuild,
+    # with the next group parked). `paused` is False then, so the dashboard
+    # does not mark the group paused over a finished run; `paused_group`
+    # names the group that is paused, if any.
+    outcome = pipeline_orchestrator.pause_outcome(project_id, req.group)
+    return ok({"group": req.group, **outcome})
 
 
 @router.post("/projects/{project_id}/pipeline/resume")

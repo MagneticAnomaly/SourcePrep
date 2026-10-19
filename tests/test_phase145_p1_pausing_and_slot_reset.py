@@ -33,10 +33,18 @@ import pytest
 from prep.services import pipeline_journal as pj_mod
 from prep.services.build_orchestrator import BuildOrchestrator, BuildPhase, BuildType
 from prep.services.cancellation import PipelinePausedError
-from prep.services.pipeline.recovery import RecoveryManager
+from prep.services.pipeline.recovery import (
+    RecoveryManager,
+    read_reset_barrier,
+    write_reset_barrier,
+)
 from prep.services.pipeline.resume import ResumeStrategy
 from prep.services.pipeline.scheduler import pipeline_scheduler
-from prep.services.pipeline.stages import FINALIZE_STAGES
+from prep.services.pipeline.stages import (
+    DEEP_ENRICHMENT_STAGES,
+    FAST_SYNC_STAGES,
+    FINALIZE_STAGES,
+)
 from prep.services.pipeline.workers import WorkerFactory
 from prep.services.pipeline_journal import PipelineJournal
 from prep.services.pipeline_orchestrator import PipelineOrchestrator
@@ -124,14 +132,17 @@ def _wait_phase(po, pid, group, phases, timeout=10.0):
 # ── 1. A completion under PAUSING dispatches nothing ─────────────────
 
 
-def _pause_while_blocked_on(po, project, monkeypatch, block_stage):
-    """Run finalize, pause it while ``block_stage``'s worker runs, and let
-    that worker return normally while the run is PAUSING (it finished its
-    last batch before it looked at its token).
+def _pause_while_blocked_on(
+    po, project, monkeypatch, block_stage, group="finalize", start=None,
+):
+    """Start ``group`` (finalize unless ``start`` starts another), pause it
+    while ``block_stage``'s worker runs, and let that worker return normally
+    while the run is PAUSING (it finished its last batch before it looked at
+    its token).
 
     Returns ``(dispatches, seen, pause_result)``: every stage dispatched, in
     order; the run as it stood once the completion was handled, still under
-    PAUSING; and what ``pause_finalize`` returned.
+    PAUSING; and what ``_pause_group`` returned.
     """
     pid = project.id
     dispatches: list[str] = []
@@ -151,7 +162,7 @@ def _pause_while_blocked_on(po, project, monkeypatch, block_stage):
         worker_thread = po._orchestrator.status(project_id, build_type).thread
         gate.release.set()
         worker_thread.join(timeout=5)
-        run = po._runs[(project_id, "finalize")]
+        run = po._runs[(project_id, group)]
         seen.update(
             state=run.state.value,
             current_stage=run.current_stage,
@@ -161,9 +172,9 @@ def _pause_while_blocked_on(po, project, monkeypatch, block_stage):
         return ok
 
     monkeypatch.setattr(po._orchestrator, "pause", pause_then_return)
-    assert po.run_finalize(pid)
+    assert (start or (lambda: po.run_finalize(pid)))()
     assert gate.started.wait(timeout=5), f"{block_stage} worker never started"
-    result = po.pause_finalize(pid)
+    result = po._pause_group(pid, group)
     return dispatches, seen, result
 
 
@@ -244,6 +255,161 @@ def test_last_stage_completing_under_pausing_settles_the_run_completed(
     assert entry.status == "completed"
     assert entry.stage_results == ALL_COMPLETED
     assert RecoveryManager.read_user_pause_marker(pid, "finalize") is None
+
+
+def test_last_stage_settle_survives_a_status_read_during_the_pause(
+    pipeline, monkeypatch,
+):
+    """P1 review: the settle checked the label (``run.is_paused``) after
+    STAGE_FLUSHED, so a status read in between (the SSE bridge, a
+    /pipeline/status build, /queue) ran ``reconcile_if_settled`` on the
+    PAUSED-but-done run and moved it to COMPLETED with no bookkeeping. The
+    pause branch then wrote the pause marker at the last stage and journaled
+    ``run_paused``, and a restart hydrated the run PAUSED at antibodies. The
+    run now settles from PAUSING, before any PAUSED state a reader can see.
+    """
+    po, project, j = pipeline
+    pid = project.id
+    real_is_held_by = pipeline_scheduler.is_held_by
+
+    def is_held_by_and_read_status(project_id):
+        # Any status reader that runs while the pause is settling.
+        po.status(project_id)
+        return real_is_held_by(project_id)
+
+    monkeypatch.setattr(pipeline_scheduler, "is_held_by", is_held_by_and_read_status)
+    dispatches, _, paused = _pause_while_blocked_on(po, project, monkeypatch, "antibodies")
+
+    assert paused
+    fin = po.status(pid)["finalize"]
+    assert fin["phase"] == "completed"
+    assert fin["stage_results"] == ALL_COMPLETED
+    assert dispatches == FINALIZE
+    entry = j.get_run(po._runs[(pid, "finalize")].journal_run_id)
+    assert entry.status == "completed"
+    assert RecoveryManager.read_user_pause_marker(pid, "finalize") is None
+
+
+FAST = [s.value for s in FAST_SYNC_STAGES]
+DEEP = [s.value for s in DEEP_ENRICHMENT_STAGES]
+
+
+def _no_post_deep_side_work(po, monkeypatch):
+    """Deep enrichment's completion builds the code index and may re-trigger
+    deepening; neither is part of what these tests pin."""
+    monkeypatch.setattr(po, "_trigger_code_index_build", lambda *a, **k: None)
+    monkeypatch.setattr(po, "_maybe_retrigger_deepening", lambda *a, **k: None)
+
+
+def test_rebuild_all_paused_as_fast_syncs_last_stage_ends_parks_deep_enrichment(
+    pipeline, monkeypatch,
+):
+    """P1 review (important): pausing a Rebuild All while fast_sync's last
+    stage returned normally completed fast_sync with nothing chained. The
+    scope=all rebuild barrier clears only at finalize, so it stayed up with
+    no group running and none paused: the panel kept its rebuilding row,
+    Resume answered 409, and a later Run treated deep enrichment's old
+    outputs as current. The pause now carries over the group boundary: the
+    rebuild's next group starts parked, PAUSED at its first stage, and
+    Resume continues the rebuild."""
+    po, project, j = pipeline
+    pid = project.id
+    _no_post_deep_side_work(po, monkeypatch)
+    assert write_reset_barrier(pid, "rebuild", "all")
+
+    dispatches, seen, paused = _pause_while_blocked_on(
+        po, project, monkeypatch, "knowledge", group="fast_sync",
+        start=lambda: po.run_fast_sync(pid, force_from_start=True),
+    )
+
+    assert seen["state"] == "pausing"
+    assert seen["dispatches"] == FAST
+    assert paused
+    st = po.status(pid)
+    assert st["fast_sync"]["phase"] == "completed"
+    deep = st["deep_enrichment"]
+    assert deep is not None, "the rebuild's next group was not parked"
+    assert deep["phase"] == "paused"
+    assert deep["current_stage"] == DEEP[0]
+    assert deep["stage_results"] == {}
+    assert dispatches == FAST  # nothing of deep enrichment ran
+    assert not po._orchestrator.is_any_active(pid)
+
+    # The rebuild is still in flight, paused, and survives a restart there.
+    assert read_reset_barrier(pid)["scope"] == "all"
+    assert RecoveryManager.read_user_pause_marker(pid, "fast_sync") is None
+    assert RecoveryManager.read_user_pause_marker(pid, "deep_enrichment")["stage"] == DEEP[0]
+    assert j.get_run(po._runs[(pid, "fast_sync")].journal_run_id).status == "completed"
+    assert j.get_run(po._runs[(pid, "deep_enrichment")].journal_run_id).status == "paused"
+
+    # Resume continues the rebuild through finalize, which clears the barrier.
+    _use_workers(monkeypatch, _recording(dispatches))
+    assert po.resume_paused(pid, "deep_enrichment")
+    _wait_phase(po, pid, "finalize", ("completed",), timeout=20)
+    assert dispatches == FAST + DEEP + FINALIZE
+    assert read_reset_barrier(pid) is None
+
+
+def test_plain_run_paused_as_fast_syncs_last_stage_ends_chains_nothing(
+    pipeline, monkeypatch,
+):
+    """Without a rebuild barrier past fast_sync, the pause still completes
+    fast_sync with nothing chained: no group is left paused, and the next
+    Run starts deep enrichment."""
+    po, project, j = pipeline
+    pid = project.id
+    _no_post_deep_side_work(po, monkeypatch)
+
+    dispatches, _, paused = _pause_while_blocked_on(
+        po, project, monkeypatch, "knowledge", group="fast_sync",
+        start=lambda: po.run_fast_sync(pid),
+    )
+
+    assert paused
+    st = po.status(pid)
+    assert st["fast_sync"]["phase"] == "completed"
+    assert st["deep_enrichment"] is None
+    assert dispatches == FAST
+    assert read_reset_barrier(pid) is None
+    assert RecoveryManager.read_user_pause_marker(pid, "fast_sync") is None
+    assert RecoveryManager.read_user_pause_marker(pid, "deep_enrichment") is None
+
+
+def test_cancel_during_the_pause_flush_is_not_overwritten_by_the_pause(
+    pipeline, monkeypatch,
+):
+    """ROADMAP §9 (found in P1): a Cancel during the flush wait finished the
+    run CANCELLED, then the pause carried on, wrote the pause marker again
+    and journaled ``run_paused`` over ``cancelled``, so a restart hydrated
+    the cancelled run as paused. A pause whose STAGE_FLUSHED is rejected
+    did not land and records nothing."""
+    po, project, j = pipeline
+    pid = project.id
+    gate = _Gate()
+    dispatches: list[str] = []
+    _use_workers(monkeypatch, _recording(
+        dispatches, lambda stage, n: gate if (stage, n) == ("rules", 1) else None,
+    ))
+    real_pause = po._orchestrator.pause
+
+    def pause_then_cancel(project_id, build_type):
+        ok = real_pause(project_id, build_type)
+        # The user cancels while the pause waits for the worker to flush.
+        cancel = threading.Thread(target=po._cancel_group, args=(project_id, "finalize"))
+        cancel.start()
+        gate.release.set()
+        cancel.join(timeout=10)
+        return ok
+
+    monkeypatch.setattr(po._orchestrator, "pause", pause_then_cancel)
+    assert po.run_finalize(pid)
+    assert gate.started.wait(timeout=5)
+    paused = po.pause_finalize(pid)
+
+    assert not paused
+    assert po.status(pid)["finalize"]["phase"] == "cancelled"
+    assert RecoveryManager.read_user_pause_marker(pid, "finalize") is None
+    assert j.get_run(po._runs[(pid, "finalize")].journal_run_id).status == "cancelled"
 
 
 # ── 2. The stuck-slot reset is a reset, not a user stop ──────────────
