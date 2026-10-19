@@ -169,6 +169,20 @@ function _hydratePipelineStatus(
   dispatch({ type: 'PIPELINE_SNAPSHOT', groups: _groupRuns(ps), actions })
 }
 
+/**
+ * The group runs a pause or resume POST answered with, as a snapshot: the
+ * reducer drops it if it is older than the runs held, and applies the runs
+ * and the paused flags they derive otherwise (P1 review, second round).
+ */
+function _groupRunsSnapshot(ps: PipelineGroupRuns): EnrichmentAction {
+  const groups = _groupRuns(ps)
+  return {
+    type: 'PIPELINE_SNAPSHOT',
+    groups,
+    actions: [{ type: 'PIPELINE_GROUPS', payload: groups }, _syncPausedAction(groups)],
+  }
+}
+
 /** A group run reads paused while PAUSED or PAUSING (worker flushing), or
  * for the build orchestrator's legacy FAILED "Paused by user". */
 function _groupIsPaused(run: PipelineGroupRuns['finalize'] | undefined): boolean {
@@ -478,49 +492,57 @@ export function useEnrichment(selectedProjectId: string | null, deps: UseEnrichm
 
   const handlePausePipeline = useCallback(async (group: 'fast_sync' | 'deep_enrichment' | 'finalize') => {
     if (!selectedProjectId) return
+    const pid = selectedProjectId
     try {
-      const res = await api.pausePipeline(selectedProjectId, group)
-      // Phase 145 P1 review: the route waits out the worker flush, and a
-      // stage that finished during it can settle the run COMPLETED (in a
-      // rebuild, with the next group parked). Its SSE frames already said
-      // so; marking the group paused now would overwrite them with a paused
-      // flag over a finished run.
-      if (res?.paused === false) return
-      // Optimistic UI update — don't wait for next poll cycle
-      dispatch({
-        type: 'SYNC_PAUSED',
-        fastPaused: group === 'fast_sync' ? true : state.fastPaused,
-        deepPaused: group === 'deep_enrichment' ? true : state.deepPaused,
-        finalizePaused: group === 'finalize' ? true : state.finalizePaused,
-        // We don't know the exact stage client-side at pause time;
-        // the SSE event will fill it in when the backend confirms.
-        fastPausedStage: group === 'fast_sync' ? undefined : state.fastPausedStage,
-        deepPausedStage: group === 'deep_enrichment' ? undefined : state.deepPausedStage,
-        finalizePausedStage: group === 'finalize' ? undefined : state.finalizePausedStage,
-      })
+      const res = await api.pausePipeline(pid, group)
+      if (latestProjectIdRef.current !== pid) return
+      // Phase 145 P1 review: the route waits out the worker flush (up to
+      // 30 s), and a stage that finished during it can settle the run
+      // COMPLETED (in a rebuild, with the next group parked). Second round:
+      // the route answers with the group runs read after the settle, applied
+      // as a snapshot, so the reducer orders it against polls and SSE frames
+      // by transition_seq, and the paused flags come from the runs, not from
+      // the state captured at click time.
+      if (res?.groups) {
+        dispatch(_groupRunsSnapshot(res.groups))
+        return
+      }
+      // A daemon that sends no group runs: the named groups only.
+      if (res?.paused === false) {
+        dispatch({ type: 'SET_GROUP_PAUSED', group, paused: false })
+        if (res.paused_group === 'fast_sync' || res.paused_group === 'deep_enrichment' || res.paused_group === 'finalize') {
+          dispatch({ type: 'SET_GROUP_PAUSED', group: res.paused_group, paused: true })
+        }
+        return
+      }
+      // We don't know the exact stage client-side at pause time; the SSE
+      // event or the next poll fills it in.
+      dispatch({ type: 'SET_GROUP_PAUSED', group, paused: true })
     } catch (e) {
       onErrorRef.current(e instanceof Error ? e.message : 'Couldn\u2019t pause pipeline.', 'warning')
     }
-  }, [api, selectedProjectId, state.fastPaused, state.deepPaused, state.finalizePaused])
+  }, [api, selectedProjectId])
 
   const handleResumePipeline = useCallback(async (group: 'fast_sync' | 'deep_enrichment' | 'finalize') => {
     if (!selectedProjectId) return
+    const pid = selectedProjectId
     try {
-      await api.resumePipeline(selectedProjectId, group)
-      // Optimistic UI update
-      dispatch({
-        type: 'SYNC_PAUSED',
-        fastPaused: group === 'fast_sync' ? false : state.fastPaused,
-        deepPaused: group === 'deep_enrichment' ? false : state.deepPaused,
-        finalizePaused: group === 'finalize' ? false : state.finalizePaused,
-        fastPausedStage: group === 'fast_sync' ? undefined : state.fastPausedStage,
-        deepPausedStage: group === 'deep_enrichment' ? undefined : state.deepPausedStage,
-        finalizePausedStage: group === 'finalize' ? undefined : state.finalizePausedStage,
-      })
+      const res = await api.resumePipeline(pid, group)
+      if (latestProjectIdRef.current !== pid) return
+      // P1 review, second round: a bare optimistic flag carried no ordering,
+      // so a poll body read before the resume (PAUSED, same transition_seq
+      // as the held body) set the paused flag back over the running run and
+      // a click answered 409 NOT_PAUSED. The group runs read after RESUME
+      // have a later transition_seq, so that body is dropped as stale.
+      if (res?.groups) {
+        dispatch(_groupRunsSnapshot(res.groups))
+        return
+      }
+      dispatch({ type: 'SET_GROUP_PAUSED', group, paused: false })
     } catch (e) {
       onErrorRef.current(e instanceof Error ? e.message : 'Couldn\u2019t resume pipeline.', 'warning')
     }
-  }, [api, selectedProjectId, state.fastPaused, state.deepPaused, state.finalizePaused])
+  }, [api, selectedProjectId])
 
   const handleSwapModel = useCallback(async (group?: 'fast_sync' | 'deep_enrichment') => {
     if (!selectedProjectId) return

@@ -152,6 +152,10 @@ export type EnrichmentAction =
   | { type: 'SYNC_RUNNING'; inferredEdgesRunning: boolean; augmenting: boolean; validating: boolean; epistemicRunning: boolean; groupReasoningRunning: boolean; clusterRunning: boolean; atlasRunning: boolean; deepeningRunning: boolean; fastKnowledgeBuilding: boolean; deepKnowledgeBuilding: boolean; fastCurrentStage?: string; deepCurrentStage?: string; fastSyncPhase?: string; deepEnrichmentPhase?: string; finalizePhase?: string }
   // Sync paused flags (from pipeline phase: paused | pausing | legacy failed)
   | { type: 'SYNC_PAUSED'; fastPaused: boolean; deepPaused: boolean; finalizePaused: boolean; fastPausedStage?: string; deepPausedStage?: string; finalizePausedStage?: string }
+  // Phase 145 P1 review (second round): one group's paused flag, for a pause
+  // or resume POST answered by a daemon that sends no group runs. Leaves the
+  // other groups' flags alone (SYNC_PAUSED rewrites all three).
+  | { type: 'SET_GROUP_PAUSED'; group: 'fast_sync' | 'deep_enrichment' | 'finalize'; paused: boolean; stage?: string }
   // Phase 145 v2 (M1): raw S1 group runs (hydrate, poll and SSE); drops any
   // zero-output flag whose verdict it replaces
   | { type: 'PIPELINE_GROUPS'; payload: PipelineGroupRuns }
@@ -221,22 +225,35 @@ type GroupRun = PipelineGroupRuns['finalize']
  * body in flight before a resume, or a running one before the pause.
  *
  * Across runs, only a run of the same group is ordered: the daemon holds one
- * run per (project, group) and every start makes a new one with a later
- * started_at, so an earlier started_at is an older run's body (assuming the
- * daemon's wall clock does not step back across runs). The finalize slot
+ * run per (project, group) and every start makes a new one. A daemon that
+ * serves run_ordinal and boot_id orders them by the ordinal, within one
+ * daemon process only: across a restart nothing is ordered. An older daemon's
+ * runs are ordered by started_at, which assumes its wall clock never steps
+ * back between runs; when it did, every body of the newer run read as stale
+ * and nothing undid it (P1 review, second round). The finalize slot
  * legitimately goes back to an older group run after a solo Regenerate ends
  * (A6): the solo run's group is its stage id, so that is not ordered.
  */
 export function isStaleGroupRun(held: GroupRun | undefined, incoming: GroupRun | undefined): boolean {
   if (!held || !incoming || held.group !== incoming.group) return false
   if (held.started_at == null || incoming.started_at == null) return false
-  if (incoming.started_at !== held.started_at) return incoming.started_at < held.started_at
+  if (incoming.started_at !== held.started_at) return isOlderRun(held, incoming)
   if (TERMINAL_PHASES.has(incoming.phase)) return false
   if (TERMINAL_PHASES.has(held.phase) || incoming.current_stage_index < held.current_stage_index) {
     return true
   }
   return held.transition_seq != null && incoming.transition_seq != null
     && incoming.transition_seq < held.transition_seq
+}
+
+/** True when `incoming` is a run of `held`'s group that started before it. */
+function isOlderRun(held: NonNullable<GroupRun>, incoming: NonNullable<GroupRun>): boolean {
+  if (held.boot_id != null || incoming.boot_id != null) {
+    return held.boot_id === incoming.boot_id
+      && held.run_ordinal != null && incoming.run_ordinal != null
+      && incoming.run_ordinal < held.run_ordinal
+  }
+  return (incoming.started_at ?? 0) < (held.started_at ?? 0)
 }
 
 function isStaleSnapshot(held: PipelineGroupRuns, incoming: PipelineGroupRuns): boolean {
@@ -338,6 +355,16 @@ export function enrichmentReducer(state: EnrichmentState, action: EnrichmentActi
         deepPausedStage: action.deepPausedStage,
         finalizePausedStage: action.finalizePausedStage,
       }
+
+    case 'SET_GROUP_PAUSED': {
+      const stage = action.paused ? action.stage : undefined
+      switch (action.group) {
+        case 'fast_sync': return { ...state, fastPaused: action.paused, fastPausedStage: stage }
+        case 'deep_enrichment': return { ...state, deepPaused: action.paused, deepPausedStage: stage }
+        case 'finalize': return { ...state, finalizePaused: action.paused, finalizePausedStage: stage }
+        default: return state
+      }
+    }
 
     // ── Optimistic stage start ──
     case 'STAGE_STARTED':

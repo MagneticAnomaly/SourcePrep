@@ -199,7 +199,44 @@ def test_pause_reports_whether_the_run_is_paused(client, tmp_path, last_event_na
         with po._lock:
             po._runs.pop((pid, "finalize"), None)
     assert res.status_code == 200
-    assert res.json()["data"] == {"group": "finalize", **expected}
+    data = res.json()["data"]
+    groups = data.pop("groups")
+    assert data == {"group": "finalize", **expected}
+    # The group runs as /pipeline/status serves them, read after the pause
+    # (P1 review, second round): the dashboard orders them by transition_seq.
+    assert set(groups) == {"fast_sync", "deep_enrichment", "finalize"}
+    assert groups["finalize"]["phase"] == expected["phase"]
+    assert groups["finalize"]["transition_seq"] >= 3
+
+
+def test_resume_reports_the_group_runs_it_left(client, tmp_path):
+    """P1 review, second round: an optimistic Resume carried no ordering, so
+    a poll body read before it (PAUSED) set the paused flag back over the
+    running run. The route answers with the group runs read after RESUME."""
+    from prep.services.pipeline.state_machine import Event
+    from prep.services.pipeline_orchestrator import pipeline_orchestrator as po
+
+    pid = _add_embedded_project(client, tmp_path)
+
+    def resume(project_id, group):
+        run = po._runs[(project_id, group)]
+        assert run.transition(Event.RESUME)
+        return True
+
+    try:
+        _settle_finalize(po, Event.STAGE_FLUSHED)(pid, "finalize")
+        paused_seq = po._runs[(pid, "finalize")].transition_seq
+        with patch.object(po, "resume_paused", side_effect=resume):
+            res = client.post(f"/projects/{pid}/pipeline/resume", json={"group": "finalize"})
+    finally:
+        with po._lock:
+            po._runs.pop((pid, "finalize"), None)
+    assert res.status_code == 200
+    data = res.json()["data"]
+    assert data["resumed"] is True
+    fin = data["groups"]["finalize"]
+    assert fin["phase"] == "running"
+    assert fin["transition_seq"] > paused_seq
 
 
 def test_cancel_unknown_group_returns_400(client, tmp_path):

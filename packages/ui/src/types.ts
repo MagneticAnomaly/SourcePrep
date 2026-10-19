@@ -1151,6 +1151,14 @@ export interface PipelineGroupRun {
    * that share an index (pause, resume). Absent on older daemons.
    */
   transition_seq?: number;
+  /**
+   * Phase 145 P1 review (second round): the run's place among every run the
+   * daemon process started, and that process's id. Two runs of one group are
+   * ordered by run_ordinal when both carry the same boot_id, not by the wall
+   * clock (started_at). Absent on older daemons.
+   */
+  run_ordinal?: number;
+  boot_id?: string;
   is_queued?: boolean;
 }
 
@@ -1172,6 +1180,19 @@ export interface PipelinePauseResult {
   group: string;
   phase?: PipelineGroupRun['phase'] | null;
   paused_group?: string | null;
+  /**
+   * The three group runs read after the pause (P1 review, second round), as
+   * /pipeline/status serves them: the dashboard applies them as a snapshot
+   * ordered by transition_seq. Absent on older daemons.
+   */
+  groups?: PipelineGroupRuns;
+}
+
+/** POST /pipeline/resume. `groups` as in PipelinePauseResult, read after RESUME. */
+export interface PipelineResumeResult {
+  resumed: boolean;
+  group: string;
+  groups?: PipelineGroupRuns;
 }
 
 /**

@@ -99,14 +99,24 @@ Ownership (Phase 145, 2026-10-06):
 from __future__ import annotations
 
 import enum
+import itertools
 import logging
 import threading
 import time
+import uuid
 from collections.abc import Collection
 from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Dict, List, Optional, Set
 
 logger = logging.getLogger(__name__)
+
+# Phase 145 P1 review (second round): which daemon process issued a run's
+# ``run_ordinal``, and the process-wide count it comes from. The dashboard
+# orders two runs of one group by the ordinal when both carry this process's
+# id, instead of by ``started_at``: a wall clock that steps back between two
+# runs made every body of the newer one read as stale.
+BOOT_ID = uuid.uuid4().hex[:12]
+_RUN_ORDINALS = itertools.count(1)
 
 
 # ── Stage Snapshot ──────────────────────────────────────────────
@@ -355,6 +365,11 @@ class PipelineGroupStateMachine:
     # the one it holds (Phase 145 M1 follow-up P2 review).
     transition_seq: int = 0
 
+    # This run's place among every run this daemon process started (START
+    # sets it from a process-wide count; 0 before START), with the process's
+    # BOOT_ID. Orders two runs of one group without the wall clock.
+    run_ordinal: int = 0
+
     # Transition history (bounded)
     history: List[TransitionRecord] = field(default_factory=list)
     _max_history: int = 100
@@ -530,6 +545,8 @@ class PipelineGroupStateMachine:
         old_state = self.state
         self.state = target
         self.transition_seq = 1 if event == Event.START else self.transition_seq + 1
+        if event == Event.START:
+            self.run_ordinal = next(_RUN_ORDINALS)
 
         # Side effects based on event
         now = time.time()
@@ -630,6 +647,8 @@ class PipelineGroupStateMachine:
                 "stage_errors": dict(self.stage_errors),
                 "journal_run_id": self.journal_run_id,
                 "transition_seq": self.transition_seq,
+                "run_ordinal": self.run_ordinal,
+                "boot_id": BOOT_ID,
                 "is_active": self.is_active,
                 "is_paused": self.is_paused,
                 "is_queued": self.is_queued,

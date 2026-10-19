@@ -1825,7 +1825,22 @@ def pipeline_pause(project_id: str, req: PauseRequest) -> dict[str, Any]:
     # does not mark the group paused over a finished run; `paused_group`
     # names the group that is paused, if any.
     outcome = pipeline_orchestrator.pause_outcome(project_id, req.group)
-    return ok({"group": req.group, **outcome})
+    return ok({"group": req.group, **outcome, "groups": _group_runs(project_id)})
+
+
+def _group_runs(project_id: str) -> dict[str, Any]:
+    """The project's three S1 group runs, as /pipeline/status serves them.
+
+    Phase 145 P1 review (second round): the pause and resume routes answer
+    with them, read after the action, so the dashboard's optimistic paused
+    flags carry the runs' ``transition_seq``: a poll body read before the
+    action is then older than what the dashboard holds and is dropped,
+    instead of setting the paused flag back over a resumed run.
+    """
+    from prep.services.pipeline_orchestrator import pipeline_orchestrator
+
+    status = pipeline_orchestrator.status(project_id)
+    return {group: status.get(group) for group in _LAST_RUN_GROUPS}
 
 
 @router.post("/projects/{project_id}/pipeline/resume")
@@ -1849,7 +1864,7 @@ def pipeline_resume_group(project_id: str, req: ResumeGroupRequest) -> dict[str,
             message=f"{req.group} is not in a paused state",
         )
 
-    return ok({"resumed": True, "group": req.group})
+    return ok({"resumed": True, "group": req.group, "groups": _group_runs(project_id)})
 
 
 @router.post("/projects/{project_id}/pipeline/swap-model")

@@ -880,3 +880,32 @@ class TestTransitionFromStates:
         sm.transition(Event.STAGE_COMPLETED)
         assert sm.transition(Event.ALL_STAGES_DONE, from_states=(PipelineState.RUNNING,))
         assert sm.state == PipelineState.COMPLETED
+
+
+class TestRunOrdinal:
+    """A daemon-issued order of runs, served with the process's boot id, so
+    the dashboard orders two runs of one group without the wall clock (P1
+    review, second round: a clock stepping back made every body of the newer
+    run read as stale)."""
+
+    def test_each_start_takes_a_later_ordinal(self):
+        from prep.services.pipeline.state_machine import BOOT_ID
+
+        first, second = make_sm(["s1"]), make_sm(["s1"])
+        assert first.to_dict()["run_ordinal"] == 0
+        first.transition(Event.START)
+        second.transition(Event.START)
+        assert 0 < first.run_ordinal < second.run_ordinal
+        d = second.to_dict()
+        assert d["run_ordinal"] == second.run_ordinal
+        assert d["boot_id"] == BOOT_ID
+
+    def test_a_restart_of_the_machine_is_a_new_run(self):
+        sm = make_sm(["s1"])
+        sm.transition(Event.START)
+        before = sm.run_ordinal
+        sm.transition(Event.CANCEL)
+        sm.transition(Event.STAGE_STOPPED)
+        sm.transition(Event.RESET)
+        sm.transition(Event.START)
+        assert sm.run_ordinal > before
