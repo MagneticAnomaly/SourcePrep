@@ -2026,6 +2026,14 @@ def watch_until_idle(
                 ctx.summary.error_count += 1
                 time.sleep(poll_interval)
                 continue
+            # Phase 145 P2 tidy-up: the daemon served its newest cached body
+            # because the build for the current state overran the wait, and
+            # that body predates a run transition. The dashboard drops it, so
+            # scoring it against the DOM would report the DOM as wrong for
+            # being newer. Not a poll sample.
+            if status.get("snapshot_superseded"):
+                ctx.log(Event(now_wall, "note", {"detail": "status_superseded"}))
+                continue
 
             # Multi-project safe queue observation. Tolerates other projects;
             # only logs the slice belonging to the project under test.

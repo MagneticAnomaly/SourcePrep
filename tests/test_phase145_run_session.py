@@ -3927,6 +3927,27 @@ class TestWatchLoopTransientVsPersistentDesyncH1:
         assert d["ticks"] == 2
 
 
+class TestSupersededStatusBodies:
+    """P2 tidy-up: when the daemon's status build overruns the request's wait
+    it serves its newest cached body, marked `snapshot_superseded` when that
+    body predates a run transition. The dashboard drops such a body, so the
+    DOM is ahead of it: scoring it reported the DOM as wrong."""
+
+    def test_a_superseded_body_is_not_scored(self, monkeypatch, tmp_path):
+        script = _structural_script(set(), bad_row={})
+        stale = dict(_fs_status("running", current="structural"), snapshot_superseded=True)
+        moved_on = {"structural": {"state": "complete"}}
+        for i in (9, 10, 11):
+            script[i] = (stale, moved_on, ())
+        ok, ctx, events = _run_watch(monkeypatch, tmp_path, script)
+        assert ok is True
+        assert ctx.summary.desync_count == 0
+        assert _kinds(events, "desync") == []
+        assert _kinds(events, "desync_transient") == []
+        notes = [e for e in _kinds(events, "note") if e.get("detail") == "status_superseded"]
+        assert len(notes) == 3
+
+
 class TestPausedVerdictH2:
     """H2: the current stage of a paused group has the API verdict
     `paused`, and a DOM `paused` row agrees with it. Before H2 every
