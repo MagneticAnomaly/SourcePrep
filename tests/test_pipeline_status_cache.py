@@ -189,8 +189,9 @@ async def test_an_entry_from_another_version_is_not_served_as_fresh() -> None:
 
 
 async def test_a_build_started_before_a_transition_is_not_joined_after_it() -> None:
-    """Phase 145 P2 (D1): the completion refresh must not wait on a build
-    that read the run before it completed, and take its pre-completion result."""
+    """Phase 145 P2 (D1): the completion refresh must not take the result of
+    a build that read the run before it completed. It waits for that build to
+    finish (one build per project at a time) and gets its own."""
     release = asyncio.Event()
 
     async def pre_completion_build():
@@ -203,16 +204,16 @@ async def test_a_build_started_before_a_transition_is_not_joined_after_it() -> N
     ) is None
 
     # The run completes; the completion refresh arrives with the new version.
-    served = await _cached_status(
+    refresh = asyncio.ensure_future(_cached_status(
         "p1", lambda: _immediate({"phase": "completed"}), timeout=1.0, ttl=0.0,
         version="completed",
-    )
-    assert served == {"phase": "completed"}
+    ))
+    await asyncio.sleep(0.02)
     release.set()
-    await asyncio.sleep(0)
+    assert await refresh == {"phase": "completed"}
 
 
-async def test_a_superseded_build_landing_late_does_not_replace_the_newer_entry() -> None:
+async def test_a_superseded_build_does_not_replace_the_newer_entry() -> None:
     release = asyncio.Event()
 
     async def pre_completion_build():
@@ -220,22 +221,117 @@ async def test_a_superseded_build_landing_late_does_not_replace_the_newer_entry(
         return {"phase": "running"}
 
     await _cached_status("p1", pre_completion_build, timeout=0.01, ttl=0.0, version="running")
-    await _cached_status(
+    refresh = asyncio.ensure_future(_cached_status(
         "p1", lambda: _immediate({"phase": "completed"}), timeout=1.0, ttl=0.0,
         version="completed",
-    )
-
+    ))
     release.set()
-    await asyncio.sleep(0.05)
+    await refresh
 
     # The stale-while-refresh fallback serves whatever is cached; it must be
-    # the newer build's result, not the one that started first and landed last.
+    # the newer build's result, not the one that started first.
     async def never():
         await asyncio.sleep(5)
 
     assert await _cached_status(
         "p1", never, timeout=0.01, ttl=0.0, version="later",
     ) == {"phase": "completed"}
+
+
+async def test_builds_for_a_project_never_overlap() -> None:
+    """Phase 145 P2 tidy-up: a transition while a build runs queues one build
+    behind it; more transitions join that one instead of stacking builds on
+    the shared 4-thread status executor (the 2026-08-26 freeze, per
+    transition instead of per poll)."""
+    release = asyncio.Event()
+    running = 0
+    peak = 0
+    calls = 0
+
+    async def build():
+        nonlocal running, peak, calls
+        calls += 1
+        running += 1
+        peak = max(peak, running)
+        await release.wait()
+        running -= 1
+        return {"build": calls}
+
+    for version in ("v1", "v2", "v3", "v4"):
+        await _cached_status("p1", build, timeout=0.01, ttl=0.0, version=version)
+    assert calls == 1
+    release.set()
+    await asyncio.sleep(0.05)
+
+    assert (calls, peak) == (2, 1)
+
+
+async def test_a_queued_build_reads_the_state_when_it_starts() -> None:
+    # A build queued behind another must tag its entry with the version it
+    # read when it actually started, so the entry is never older than its tag.
+    release = asyncio.Event()
+    state = {"version": "v2"}
+
+    async def slow():
+        await release.wait()
+        return {"build": "first"}
+
+    await _cached_status("p1", slow, timeout=0.01, ttl=0.0, version="v1")
+    queued = asyncio.ensure_future(_cached_status(
+        "p1", lambda: _immediate({"build": "second"}), timeout=1.0, ttl=60.0,
+        version="v2", version_fn=lambda: state["version"],
+    ))
+    await asyncio.sleep(0)
+    state["version"] = "v3"
+    release.set()
+    assert await queued == {"build": "second"}
+
+    # Fresh for v3, the version it read; not for v2.
+    assert await _cached_status(
+        "p1", lambda: _immediate({"build": "third"}), timeout=1.0, ttl=60.0, version="v3",
+    ) == {"build": "second"}
+
+
+async def test_a_fallback_from_another_version_is_marked_superseded() -> None:
+    """Phase 145 P2 tidy-up: on a timeout the newest entry is still served,
+    but one built for an older version is marked, so the dashboard can drop
+    it. The client guard only orders views of runs it holds, so a pre-start
+    body (an empty slot) got through."""
+    await _cached_status("p1", lambda: _immediate({"v": 1}), timeout=1.0, ttl=60.0, version="v1")
+
+    async def never():
+        await asyncio.sleep(5)
+
+    def mark(payload):
+        return {**payload, "superseded": True}
+
+    assert await _cached_status(
+        "p1", never, timeout=0.01, ttl=0.0, version="v2", on_superseded=mark,
+    ) == {"v": 1, "superseded": True}
+
+
+async def test_a_fallback_for_the_same_version_is_not_marked() -> None:
+    await _cached_status("p1", lambda: _immediate({"v": 1}), timeout=1.0, ttl=60.0, version="v1")
+
+    async def never():
+        await asyncio.sleep(5)
+
+    assert await _cached_status(
+        "p1", never, timeout=0.01, ttl=0.0, version="v1",
+        on_superseded=lambda p: {**p, "superseded": True},
+    ) == {"v": 1}
+
+
+async def test_a_failed_build_falls_back_marked_when_the_entry_is_older() -> None:
+    await _cached_status("p1", lambda: _immediate({"v": 1}), timeout=1.0, ttl=60.0, version="v1")
+
+    async def boom():
+        raise RuntimeError("disk gone")
+
+    assert await _cached_status(
+        "p1", boom, timeout=1.0, ttl=0.0, version="v2",
+        on_superseded=lambda p: {**p, "superseded": True},
+    ) == {"v": 1, "superseded": True}
 
 
 async def test_polls_of_the_same_version_still_share_one_build() -> None:

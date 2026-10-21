@@ -261,3 +261,72 @@ def test_the_last_stage_completing_under_pausing_is_served_completed(
     fin = _finalize(c, pid)
     assert fin["phase"] == "completed"
     assert fin["stage_results"] == dict.fromkeys(FIN, "completed")
+
+
+def test_a_fallback_body_from_before_a_transition_says_it_is_superseded(client, monkeypatch):
+    # P2 tidy-up: when the build for the new state overruns the request's
+    # wait, the newest cached body is still served, marked, so the dashboard
+    # drops it instead of applying a view from before the transition.
+    import time
+
+    monkeypatch.setattr(pipeline_router, "_STATUS_CACHE_TTL_RUNNING", 60.0)
+    monkeypatch.setattr(pipeline_router, "_STATUS_BUILD_TIMEOUT", 0.05)
+    c, pid = client
+    sm = _register_finalize_run(pid)
+    first = c.get(f"/projects/{pid}/pipeline/status").json()["data"]
+    assert first["finalize"]["current_stage"] == "atlas"
+    assert "snapshot_superseded" not in first
+
+    assert sm.transition(Event.STAGE_COMPLETED)
+    real_status = pipeline_orchestrator.status
+
+    def slow_status(project_id: str):
+        time.sleep(0.4)
+        return real_status(project_id)
+
+    monkeypatch.setattr(pipeline_orchestrator, "status", slow_status)
+    fallback = c.get(f"/projects/{pid}/pipeline/status").json()["data"]
+    assert fallback["snapshot_superseded"] is True
+    assert fallback["finalize"]["current_stage"] == "atlas"
+
+    # A build that finishes inside the wait is served unmarked. (This client
+    # runs each request on its own event loop, so the slow build above died
+    # with its request; in the daemon it would land and be served. Landing is
+    # covered by test_timed_out_build_still_populates_the_cache_when_it_finishes.)
+    monkeypatch.setattr(pipeline_orchestrator, "status", real_status)
+    monkeypatch.setattr(pipeline_router, "_STATUS_BUILD_TIMEOUT", 2.0)
+    with pipeline_router._status_cache_lock:
+        pipeline_router._status_tasks.pop(pid, None)
+    fresh = c.get(f"/projects/{pid}/pipeline/status").json()["data"]
+    assert "snapshot_superseded" not in fresh
+    assert fresh["finalize"]["current_stage"] == "rules"
+
+
+def test_the_entry_is_tagged_with_the_version_read_before_its_snapshot(client, monkeypatch):
+    # Pins the order the cache depends on: read after the S1 snapshot, a tag
+    # could claim a newer state than the payload it labels, and that payload
+    # would be served as fresh for it.
+    c, pid = client
+    _register_finalize_run(pid)
+    tokens: list[tuple[int, object]] = []
+    real_version = pipeline_orchestrator.status_version
+    real_status = pipeline_orchestrator.status
+    tokens_at_snapshot: list[int] = []
+
+    def counting_version(project_id: str):
+        token = (len(tokens), real_version(project_id))
+        tokens.append(token)
+        return token
+
+    def recording_status(project_id: str):
+        tokens_at_snapshot.append(len(tokens))
+        return real_status(project_id)
+
+    monkeypatch.setattr(pipeline_orchestrator, "status_version", counting_version)
+    monkeypatch.setattr(pipeline_orchestrator, "status", recording_status)
+    c.get(f"/projects/{pid}/pipeline/status")
+
+    assert tokens_at_snapshot, "no build ran"
+    with pipeline_router._status_cache_lock:
+        tag = pipeline_router._status_cache[pid][2]
+    assert tag == tokens[tokens_at_snapshot[0] - 1]

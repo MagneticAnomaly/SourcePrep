@@ -27,7 +27,9 @@ import asyncio
 import itertools
 import logging
 import shutil
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeGuard
 
@@ -93,11 +95,30 @@ _STATUS_CACHE_TTL_RUNNING = 0.5
 # the task (rather than a flag) makes the dedup hold across timeouts, and
 # caching from the task itself means a slow build's result still lands.
 #
-# Phase 145 P2: the task is held with the version and seq it was started
-# under; a request for another version starts its own build instead of
-# joining one that read the runs before they moved.
-_status_tasks: dict[str, tuple[asyncio.Future, Any, int]] = {}
+# Phase 145 P2: a build carries the version it read before it ran; a
+# request for another version does not take its result. Since the P2 tidy-up
+# such a request queues ONE build behind the running one instead of starting
+# a second at once, and later requests join that queued build, which reads
+# the state only when it starts. So a project has at most one build running
+# and one waiting, however many transitions land during a slow build.
+_NOT_STARTED = object()
+
+
+@dataclass
+class _StatusBuild:
+    seq: int
+    #: status_version read when the build started; _NOT_STARTED while queued.
+    version: Any
+    #: The build this one waits for, if any.
+    after: asyncio.Future | None
+    task: asyncio.Future | None = None
+
+
+# The newest build per project: the running one, or the one queued behind it.
+_status_tasks: dict[str, _StatusBuild] = {}
 _STATUS_STALE_TTL = 30.0  # serve stale cache for up to 30s if a refresh is in-flight
+# How long a request waits for a build before serving the stale entry.
+_STATUS_BUILD_TIMEOUT = 2.0
 
 
 def _consume_task_exception(task: asyncio.Future) -> None:
@@ -114,12 +135,18 @@ def _consume_task_exception(task: asyncio.Future) -> None:
 def _release_status_slot(project_id: str, seq: int) -> None:
     """Drop this build's in-flight slot unless a newer build replaced it. Caller holds the lock."""
     held = _status_tasks.get(project_id)
-    if held is not None and held[2] == seq:
+    if held is not None and held.seq == seq:
         del _status_tasks[project_id]
 
 
-async def _run_and_cache(project_id: str, builder: Any, version: Any, seq: int) -> Any:
+async def _run_and_cache(
+    project_id: str, builder: Any, build: _StatusBuild, version_fn: Callable[[], Any],
+) -> Any:
     """Await one status build and publish it to the cache.
+
+    Waits first for the build it is queued behind, so a project never has
+    two builds on the executor; then reads the version it will be tagged
+    with, so an entry is never older than its tag.
 
     Raises whatever the build raised, after releasing this project's slot.
     The exception has to reach a waiting caller: swallowing it here is what
@@ -127,21 +154,25 @@ async def _run_and_cache(project_id: str, builder: Any, version: Any, seq: int) 
     "still building" stub.  An orphaned task's exception is retrieved by
     ``_consume_task_exception`` instead.
     """
+    if build.after is not None:
+        await asyncio.wait({build.after})
+    with _status_cache_lock:
+        build.version = version_fn()
     try:
         result = await builder()
     except Exception:
         logger.debug("pipeline status build failed for %s", project_id, exc_info=True)
         with _status_cache_lock:
-            _release_status_slot(project_id, seq)
+            _release_status_slot(project_id, build.seq)
         raise
     # Publish before releasing the slot so a poll arriving in between takes
     # the fresh entry instead of starting a duplicate build. A build that
     # started before the cached one (Phase 145 P2) leaves it in place.
     with _status_cache_lock:
         cached = _status_cache.get(project_id)
-        if cached is None or cached[3] < seq:
-            _status_cache[project_id] = (_time.time(), result, version, seq)
-        _release_status_slot(project_id, seq)
+        if cached is None or cached[3] < build.seq:
+            _status_cache[project_id] = (_time.time(), result, build.version, build.seq)
+        _release_status_slot(project_id, build.seq)
     return result
 
 
@@ -151,6 +182,8 @@ async def _cached_status(
     timeout: float = 2.0,
     ttl: float | None = None,
     version: Any = None,
+    version_fn: Callable[[], Any] | None = None,
+    on_superseded: Callable[[Any], Any] | None = None,
 ) -> Any:
     """Stale-while-refresh wrapper around a status builder.
 
@@ -166,18 +199,27 @@ async def _cached_status(
     there is nothing cached and the build did not finish in time.
 
     Phase 145 P2: `version` is the state the payload must reflect (the
-    endpoint passes ``pipeline_orchestrator.status_version``). An entry or
-    in-flight build tagged with another version is neither served as fresh
-    nor joined, and this request starts its own build. Builds therefore
-    stack only once per transition, not once per poll (the 2026-08-26
-    freeze). The timeout fallback still serves the newest entry whatever
-    its version. The dashboard drops it only when it is an older view of a
-    run the dashboard holds (same group and started_at); a pre-start entry
-    (the previous run, or an empty slot) is applied until a fresh build
-    lands, as before this change.
+    endpoint passes ``pipeline_orchestrator.status_version``); `version_fn`
+    reads it again when a queued build starts (defaults to `version`). An
+    entry or running build tagged with another version is neither served
+    as fresh nor joined. Such a request queues one build behind the running
+    one, or joins the one already queued, so a project never has more than
+    one build running and one waiting (the 2026-08-26 freeze, per transition
+    instead of per poll).
+
+    The fallbacks (timeout, failed build) still serve the newest entry. One
+    built for another version goes through `on_superseded` first; the
+    endpoint marks it ``snapshot_superseded`` so the dashboard can drop it.
+    The dashboard's own guard only orders views of runs it holds, so a body
+    from before a run started (an empty slot) got through unmarked.
     """
     if ttl is None:
         ttl = _STATUS_CACHE_TTL
+
+    def _fallback(entry: tuple[float, dict, Any, int]) -> Any:
+        if on_superseded is not None and entry[2] != version:
+            return on_superseded(entry[1])
+        return entry[1]
 
     with _status_cache_lock:
         cached = _status_cache.get(project_id)
@@ -187,15 +229,28 @@ async def _cached_status(
             and (_time.time() - cached[0]) < ttl
         ):
             return cached[1]
-        held = _status_tasks.get(project_id)
+        active = _status_tasks.get(project_id)
+        if active is not None and (active.task is None or active.task.done()):
+            active = None
         task: asyncio.Future[Any]
-        if held is None or held[0].done() or held[1] != version:
-            seq = next(_status_build_seq)
-            task = asyncio.ensure_future(_run_and_cache(project_id, builder, version, seq))
-            task.add_done_callback(_consume_task_exception)
-            _status_tasks[project_id] = (task, version, seq)
+        if active is not None and active.task is not None and (
+            active.version is _NOT_STARTED or active.version == version
+        ):
+            # Same state, or queued and not yet read: it reads after us.
+            task = active.task
         else:
-            task = held[0]
+            build = _StatusBuild(
+                seq=next(_status_build_seq),
+                version=_NOT_STARTED,
+                after=active.task if active is not None else None,
+            )
+            build.task = asyncio.ensure_future(_run_and_cache(
+                project_id, builder, build,
+                version_fn if version_fn is not None else (lambda: version),
+            ))
+            build.task.add_done_callback(_consume_task_exception)
+            _status_tasks[project_id] = build
+            task = build.task
 
     try:
         result = await asyncio.wait_for(asyncio.shield(task), timeout=timeout)
@@ -216,7 +271,7 @@ async def _cached_status(
         with _status_cache_lock:
             stale = _status_cache.get(project_id)
         if stale is not None:
-            return stale[1]
+            return _fallback(stale)
         raise
 
     if result is not None:
@@ -224,14 +279,28 @@ async def _cached_status(
 
     with _status_cache_lock:
         stale = _status_cache.get(project_id)
-    return stale[1] if stale is not None else None
+    return _fallback(stale) if stale is not None else None
+
+
+def _mark_superseded(payload: Any) -> Any:
+    """A copy of a cached /pipeline/status body, marked as built for an older state.
+
+    Phase 145 P2 tidy-up: served when the build for the current state overran
+    the request's wait. The dashboard drops a marked body once it holds any
+    group run (useEnrichment), and the UAT harness does not score it.
+    """
+    if isinstance(payload, dict) and isinstance(payload.get("data"), dict):
+        return {**payload, "data": {**payload["data"], "snapshot_superseded": True}}
+    return payload
 
 
 def _reset_status_cache_for_tests() -> None:
     """Drop cached payloads and cancel in-flight builds. Test helper only."""
     with _status_cache_lock:
         _status_cache.clear()
-        tasks = [held[0] for held in _status_tasks.values()]
+        tasks = [
+            t for held in _status_tasks.values() for t in (held.task, held.after) if t is not None
+        ]
         _status_tasks.clear()
     for t in tasks:
         if not t.done():
@@ -1636,9 +1705,11 @@ async def pipeline_status(project_id: str) -> dict[str, Any]:
     result = await _cached_status(
         project_id,
         lambda: loop.run_in_executor(_status_executor, _build_status),
-        timeout=2.0,
+        timeout=_STATUS_BUILD_TIMEOUT,
         ttl=effective_ttl,
         version=version,
+        version_fn=lambda: pipeline_orchestrator.status_version(project_id),
+        on_superseded=_mark_superseded,
     )
     if result is not None:
         return result
