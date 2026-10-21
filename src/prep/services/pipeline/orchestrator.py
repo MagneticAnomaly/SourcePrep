@@ -1573,7 +1573,7 @@ class PipelineOrchestrator:
             paused_stage = run.current_stage
 
         # Pause → flush partial results
-        paused = self._pause_group(project_id, group)
+        paused = self.system_pause(project_id, group)
         if not paused:
             return {"swapped": False, "reason": "pause_failed"}
 
@@ -1582,8 +1582,9 @@ class PipelineOrchestrator:
             project_id, group, paused_stage,
         )
 
-        # Resume from the same stage — worker re-reads LLM config at start
-        resumed = self.resume_paused(project_id, group)
+        # Resume from the same stage — worker re-reads LLM config at start.
+        # (Or the next group, if the paused stage was this group's last.)
+        resumed = self.system_resume(project_id, group)
         return {
             "swapped": resumed,
             "paused_at_stage": paused_stage,
@@ -1629,7 +1630,7 @@ class PipelineOrchestrator:
         )
 
         # Step 1: Pause the running stage
-        paused = self._pause_group(project_id, active_group)
+        paused = self.system_pause(project_id, active_group)
         if not paused:
             return {"reloaded": False, "reason": "pause_failed"}
 
@@ -1656,11 +1657,12 @@ class PipelineOrchestrator:
         except Exception as e:
             logger.error("Hot scope reload: trace rebuild failed: %s — resuming with old data", e)
             # Resume anyway — better to continue with stale data than stay paused
-            self.resume_paused(project_id, active_group)
+            self.system_resume(project_id, active_group)
             return {"reloaded": False, "reason": f"rebuild_failed: {e}"}
 
-        # Step 3: Resume the paused stage
-        resumed = self.resume_paused(project_id, active_group)
+        # Step 3: Resume the paused stage (or the next group, if the paused
+        # stage was this group's last)
+        resumed = self.system_resume(project_id, active_group)
 
         return {
             "reloaded": resumed,
@@ -2209,6 +2211,31 @@ class PipelineOrchestrator:
             "phase": phase,
             "paused_group": paused_group,
         }
+
+    def system_pause(self, project_id: str, group: str) -> bool:
+        """Pause ``group`` for a change its stages read, to be resumed with
+        ``system_resume`` once the change is in.
+
+        The daemon's own pause-then-resume: ``swap_model`` and the LLM mode
+        switch change the LLM config, ``hot_scope_reload`` the trace scope.
+        It lands like a user's Pause, except when the flush finished the
+        group's last stage: a user's Pause then ends the pipeline there, and
+        this one continues it into the next group, parked at its first stage
+        until ``system_resume`` (Phase 145 P1 follow-up; ROADMAP §9).
+        """
+        return self._pause_group(project_id, group, resuming=True)
+
+    def system_resume(self, project_id: str, group: str) -> bool:
+        """Resume what ``system_pause(project_id, group)`` left paused:
+        ``group``, or, when the pause flush finished ``group``'s last stage,
+        the group the pipeline continued into. False when nothing is paused
+        (the pipeline had nothing left to run) or the resume was refused.
+        No other group of the project can have been paused while ``group``
+        ran (F-64, ``_start_group``), so a paused one is the one the pause
+        parked.
+        """
+        target = self.pause_outcome(project_id, group)["paused_group"] or group
+        return self.resume_paused(project_id, target)
 
     def resume_paused(self, project_id: str, group: str) -> bool:
         """Resume a paused pipeline group from the stage it was paused at.
@@ -3019,9 +3046,12 @@ class PipelineOrchestrator:
         ``continue_pipeline=False`` finishes a group without starting more
         work after it (the next group, deepening or coverage re-triggers):
         ``_pause_group`` passes it when the run's last stage finished during
-        the pause flush (Phase 145 P1). With ``park_next`` as well, the next
-        group still starts but lands PAUSED at its first stage
-        (``_parked_starts``): a rebuild whose barrier clears past this group.
+        a user's pause flush (Phase 145 P1). ``park_next`` makes the next
+        group, when one starts, land PAUSED at its first stage
+        (``_parked_starts``). With ``continue_pipeline=False`` it still
+        starts that group: a rebuild whose barrier clears past this group.
+        With ``continue_pipeline`` left on, everything else continues as
+        usual: a system pause (``system_pause``) that found the run finished.
         """
         pfl = self._get_file_logger(run.project_id)
         logger.info(
@@ -3113,7 +3143,7 @@ class PipelineOrchestrator:
         # up-to-date gate still no-ops a genuinely fresh finalize.
         if run.group == "deep_enrichment" and (continue_pipeline or park_next):
             try:
-                with self._parked_starts(run.project_id, park=not continue_pipeline):
+                with self._parked_starts(run.project_id, park=park_next):
                     result = self._continue_pipeline(
                         run.project_id, ("finalize",),
                         reason="deep_completed" if continue_pipeline else "paused",
@@ -3227,7 +3257,7 @@ class PipelineOrchestrator:
                     run.project_id, chain_reason, _chain_force,
                 )
                 try:
-                    with self._parked_starts(run.project_id, park=not continue_pipeline):
+                    with self._parked_starts(run.project_id, park=park_next):
                         result = self._continue_pipeline(
                             run.project_id, ("deep_enrichment", "finalize"),
                             force_from_start=_chain_force, reason=chain_reason,
@@ -4582,13 +4612,20 @@ class PipelineOrchestrator:
         except Exception:
             logger.debug("SSE emit after revert failed (non-fatal)", exc_info=True)
 
-    def _pause_group(self, project_id: str, group: str) -> bool:
+    def _pause_group(self, project_id: str, group: str, resuming: bool = False) -> bool:
         """Pause a running group using state machine events.
 
         RUNNING → PAUSING → PAUSED (proper first-class state).
         The current stage's worker cooperatively flushes partial results
         before stopping.  ``resume_paused()`` restarts from the paused
         stage — incremental workers skip already-done items.
+
+        ``resuming`` marks a system pause (``system_pause``): the caller
+        changes something and resumes right after, so a pause that finds the
+        run finished continues the pipeline instead of ending it there.
+
+        False when the group was not running, or a cancel or a failure ended
+        the run before the pause recorded itself.
 
         **Important**: We wait for the worker to actually finish flushing
         before transitioning to PAUSED.  Without this, the checkpoint
@@ -4677,18 +4714,23 @@ class PipelineOrchestrator:
         # moved the index without dispatching. When that was the run's last
         # stage there is nothing left to pause: finish the run as completed
         # (journal, run metadata, models, scheduler slot), but start nothing
-        # after it, since a pause asks for no more work. (A caller that
-        # pauses only to resume, such as swap_model, loses the chain here:
-        # ROADMAP §9.) Settled straight from PAUSING (P1 review): through
-        # PAUSED, a status read in between reconciled the PAUSED-but-done run
-        # COMPLETED (reconcile_if_settled) without that bookkeeping, and this
-        # call then recorded a pause at the last stage. The choice and the
-        # transition are one step, so a completion that lands in between can
-        # neither leave a PAUSED run whose stages are all done nor let a
-        # cancel in the marker and barrier I/O below be journaled completed.
-        # Inside a rebuild whose barrier clears past this group, the next
-        # group starts parked at its first stage, so the rebuild stays
-        # resumable (_parked_starts).
+        # after it, since a pause asks for no more work. Settled straight
+        # from PAUSING (P1 review): through PAUSED, a status read in between
+        # reconciled the PAUSED-but-done run COMPLETED (reconcile_if_settled)
+        # without that bookkeeping, and this call then recorded a pause at
+        # the last stage. The choice and the transition are one step, so a
+        # completion that lands in between can neither leave a PAUSED run
+        # whose stages are all done nor let a cancel in the marker and
+        # barrier I/O below be journaled completed. Inside a rebuild whose
+        # barrier clears past this group, the next group starts parked at
+        # its first stage, so the rebuild stays resumable (_parked_starts).
+        #
+        # A system pause (resuming) asked for no stop, only for a moment to
+        # change something: the run completes and continues as it would
+        # have without the pause, except that the group it continues into
+        # starts parked, so none of its stages runs before the caller's
+        # change; system_resume then resumes that group. Ending the pipeline
+        # here left their resume nothing to resume (P1 follow-up; ROADMAP §9).
         settled = run.settle_pause()
         if settled == Event.ALL_STAGES_DONE:
             try:
@@ -4696,8 +4738,8 @@ class PipelineOrchestrator:
             except Exception:
                 logger.debug("User pause marker clear failed", exc_info=True)
             self._finish_completed_run(
-                run, continue_pipeline=False,
-                park_next=self._rebuild_continues_past(project_id, group),
+                run, continue_pipeline=resuming,
+                park_next=resuming or self._rebuild_continues_past(project_id, group),
             )
             self._emit_pipeline_status(project_id)
             logger.info(
@@ -4735,27 +4777,43 @@ class PipelineOrchestrator:
         # The run may have moved past the stage it was paused at (above).
         paused_at = run.current_stage or current_str
 
-        # Persist the user's pause intent to disk so it survives daemon
-        # restart. Without this marker, hydration in auto mode skips
-        # creating a PAUSED state machine and the pipeline auto-resumes
-        # past the stage the user explicitly stopped on.
-        try:
-            RecoveryManager.write_user_pause_marker(project_id, group, paused_at)
-        except Exception:
-            logger.debug("User pause marker write failed", exc_info=True)
+        # Record the pause only on a run that is still PAUSED, under the lock
+        # _cancel_group transitions under. A Cancel accepted since
+        # STAGE_FLUSHED has journaled run_cancelled and cleared the marker,
+        # and writing them again made a restart hydrate the cancelled run as
+        # paused (P1 follow-up; ROADMAP §9). Either the cancel transitioned
+        # first and nothing is written here, or its writes follow these.
+        with self._lock:
+            recorded = run.is_paused
+            if recorded:
+                # Persist the user's pause intent to disk so it survives
+                # daemon restart. Without this marker, hydration in auto mode
+                # skips creating a PAUSED state machine and the pipeline
+                # auto-resumes past the stage the user explicitly stopped on.
+                try:
+                    RecoveryManager.write_user_pause_marker(project_id, group, paused_at)
+                except Exception:
+                    logger.debug("User pause marker write failed", exc_info=True)
+
+                # Journal: record pause (distinct from cancel — Phase 118 U23)
+                if run.journal_run_id:
+                    try:
+                        from prep.services.pipeline_journal import journal
+                        journal.run_paused(run.journal_run_id)
+                    except Exception:
+                        logger.debug("Journal pause write failed", exc_info=True)
+        if not recorded:
+            logger.info(
+                "Pipeline %s/%s: the run left PAUSED before the pause recorded "
+                "itself — the run is %s",
+                project_id, group, run.state.value,
+            )
+            return False
 
         # Emit SSE so the frontend sees the PAUSED state immediately
         # (the build_orchestrator's FAILED event only triggers pipeline_status
         # with phase="pausing" — this emits the final "paused" phase).
         self._emit_pipeline_status(project_id)
-
-        # Journal: record pause (distinct from cancel — Phase 118 U23)
-        if run.journal_run_id:
-            try:
-                from prep.services.pipeline_journal import journal
-                journal.run_paused(run.journal_run_id)
-            except Exception:
-                logger.debug("Journal pause write failed", exc_info=True)
 
         logger.info(
             "Pipeline paused: %s/%s at stage %s (index %d)",

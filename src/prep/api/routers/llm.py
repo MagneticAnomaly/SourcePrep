@@ -433,17 +433,19 @@ def mode_switch(req: ModeSwitchRequest) -> Dict[str, Any]:
         for project in registry.list_projects():
             status = pipeline_orchestrator.status(project.id)
 
-            # Pause fast_sync if active
+            # Pause fast_sync if active. A system pause: if the flush
+            # finishes the group, the pipeline continues into the next group,
+            # parked until the resume below (Phase 145 P1 follow-up).
             fast = status.get("fast_sync")
             if fast and fast.get("is_active"):
-                pipeline_orchestrator.pause_fast_sync(project.id)
+                pipeline_orchestrator.system_pause(project.id, "fast_sync")
                 paused_groups.append({"project_id": project.id, "group": "fast_sync"})
                 logger.info("Mode switch: paused fast_sync for %s", project.id)
 
             # Pause deep_enrichment if active
             deep = status.get("deep_enrichment")
             if deep and deep.get("is_active"):
-                pipeline_orchestrator.pause_deep_enrichment(project.id)
+                pipeline_orchestrator.system_pause(project.id, "deep_enrichment")
                 paused_groups.append({"project_id": project.id, "group": "deep_enrichment"})
                 logger.info("Mode switch: paused deep_enrichment for %s", project.id)
     except Exception as e:
@@ -543,8 +545,9 @@ def mode_switch(req: ModeSwitchRequest) -> Dict[str, Any]:
                             next_task, acq_err,
                         )
 
-            # Resume the paused group
-            pipeline_orchestrator.resume_paused(pg["project_id"], pg["group"])
+            # Resume the paused group (or the group the pipeline continued
+            # into, if the pause flush finished this one)
+            pipeline_orchestrator.system_resume(pg["project_id"], pg["group"])
             resumed.append(pg)
             logger.info("Mode switch: resumed %s/%s", pg["project_id"], pg["group"])
         except Exception as e:
