@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useRef } from 'react'
+import { useState, useCallback, useEffect, useRef, type SetStateAction } from 'react'
 import {
   useApiClient,
   type DeepAnalysisSchedule,
@@ -12,20 +12,17 @@ interface UseDeepAnalysisOptions {
   /** F-56: per-project config so the schedule is scoped to the selected project. */
   projectConfig?: any
   setProjectConfig?: (config: any) => void
-  setConfigDirty?: (dirty: boolean) => void
 }
 
 /** Manages deep analysis schedule, run/cancel actions, status polling, and auto-save to backend. */
-export function useDeepAnalysis(selectedProjectId: string | null, { onError, projectConfig, setProjectConfig, setConfigDirty }: UseDeepAnalysisOptions = {}) {
+export function useDeepAnalysis(selectedProjectId: string | null, { onError, projectConfig, setProjectConfig }: UseDeepAnalysisOptions = {}) {
   const api = useApiClient()
   const onErrorRef = useRef(onError)
   onErrorRef.current = onError
-  const projectConfigRef = useRef(projectConfig)
-  projectConfigRef.current = projectConfig
   const setProjectConfigRef = useRef(setProjectConfig)
   setProjectConfigRef.current = setProjectConfig
-  const setConfigDirtyRef = useRef(setConfigDirty)
-  setConfigDirtyRef.current = setConfigDirty
+  const selectedProjectIdRef = useRef(selectedProjectId)
+  selectedProjectIdRef.current = selectedProjectId
 
   // ── State ───────────────────────────────────────────────────
   const DEFAULT_SCHEDULE: DeepAnalysisSchedule = {
@@ -40,7 +37,15 @@ export function useDeepAnalysis(selectedProjectId: string | null, { onError, pro
     budget_max_items: 100,
     priority: 'lowest_confidence',
   }
-  const [deepAnalysisSchedule, setDeepAnalysisSchedule] = useState<DeepAnalysisSchedule>(DEFAULT_SCHEDULE)
+  // The hook's own loads and resets go through setScheduleState; the
+  // exported setDeepAnalysisSchedule is the user's edit, which alone is
+  // saved (autosave below).
+  const [deepAnalysisSchedule, setScheduleState] = useState<DeepAnalysisSchedule>(DEFAULT_SCHEDULE)
+  const pendingEditRef = useRef<{ projectId: string | null } | null>(null)
+  const setDeepAnalysisSchedule = useCallback((next: SetStateAction<DeepAnalysisSchedule>) => {
+    pendingEditRef.current = { projectId: selectedProjectIdRef.current }
+    setScheduleState(next)
+  }, [])
   // Phase 145 P3: run status, budget and token usage are bound to the
   // project they were fetched for (useProjectBoundState): no render after a
   // switch shows the previous project's, and its late responses and run
@@ -49,6 +54,18 @@ export function useDeepAnalysis(selectedProjectId: string | null, { onError, pro
   const [deepAnalysisRunning, setDeepAnalysisRunning] = useProjectBoundState(selectedProjectId, false)
   const [budgetUsage, setBudgetUsage] = useProjectBoundState<TokenBudgetData | null>(selectedProjectId, null)
   const [tokenUsageData, setTokenUsageData] = useProjectBoundState<Record<string, { prompt_tokens: number; completion_tokens: number; total_tokens: number }> | null>(selectedProjectId, null)
+
+  // ── Reset per-project state on project switch ───────────────
+  // Declared before the load below so it runs first: run after it, it reset
+  // the schedule the load had just set whenever the project's config was
+  // already in hand (on mount, and on the switch render).
+  useEffect(() => {
+    setDeepAnalysisStatus({})
+    setDeepAnalysisRunning(false)
+    setBudgetUsage(null)
+    setTokenUsageData(null)
+    setScheduleState(DEFAULT_SCHEDULE)
+  }, [selectedProjectId])
 
   // ── Load saved settings (per-project, fall back to global) ───
   //
@@ -71,12 +88,10 @@ export function useDeepAnalysis(selectedProjectId: string | null, { onError, pro
     const projSched = (projectConfig as any)?.deep_analysis_schedule
     if (projSched && typeof projSched === 'object') {
       // F-56 cycle guard: only update when values actually differ. A fresh
-      // object ref from projectConfig (triggered by our own autosave writing
-      // back) must NOT produce a fresh deepAnalysisSchedule ref, or the
-      // autosave effect below re-fires → setConfigDirty(true) → infinite
-      // "Saving…" blink.
+      // object ref from projectConfig (our own autosave writes the edited
+      // schedule back into it) must not produce a fresh schedule ref.
       const merged = { ...DEFAULT_SCHEDULE, ...projSched }
-      setDeepAnalysisSchedule((prev) =>
+      setScheduleState((prev) =>
         JSON.stringify(prev) === JSON.stringify(merged) ? prev : merged,
       )
       return
@@ -90,27 +105,18 @@ export function useDeepAnalysis(selectedProjectId: string | null, { onError, pro
       if (cancelled) return
       const saved = cfg?.deep_analysis
       if (saved && typeof saved === 'object') {
-        setDeepAnalysisSchedule((prev) => {
+        setScheduleState((prev) => {
           const merged = { ...prev, ...saved }
           return JSON.stringify(prev) === JSON.stringify(merged) ? prev : merged
         })
       }
       const pcMode = (pcResult?.value?.deep_enrichment || {}).mode
       if (pcMode === 'manual' || pcMode === 'auto' || pcMode === 'scheduled') {
-        setDeepAnalysisSchedule((prev) => prev.mode !== pcMode ? { ...prev, mode: pcMode } : prev)
+        setScheduleState((prev) => prev.mode !== pcMode ? { ...prev, mode: pcMode } : prev)
       }
     }).catch(() => { /* silent — use defaults */ })
     return () => { cancelled = true }
   }, [api, selectedProjectId, projectConfig])
-
-  // ── Reset per-project state on project switch ───────────────
-  useEffect(() => {
-    setDeepAnalysisStatus({})
-    setDeepAnalysisRunning(false)
-    setBudgetUsage(null)
-    setTokenUsageData(null)
-    setDeepAnalysisSchedule(DEFAULT_SCHEDULE)
-  }, [selectedProjectId])
 
   // ── Handlers ────────────────────────────────────────────────
 
@@ -180,52 +186,65 @@ export function useDeepAnalysis(selectedProjectId: string | null, { onError, pro
   }, [api, selectedProjectId])
 
   // ── Auto-save schedule to backend ───────────────────────────
-  const deepAnalysisInitialMount = useRef(true)
-  useEffect(() => {
-    if (deepAnalysisInitialMount.current) {
-      deepAnalysisInitialMount.current = false
-      return
-    }
-    const timeout = setTimeout(() => {
-      // F-56: persist schedule to the SELECTED PROJECT'S config first.
-      // Was previously only saved to the global ui_config + pipeline_config
-      // which all projects shared.
-      const pid = selectedProjectId
-      const pCfg = projectConfigRef.current
-      if (pid && pCfg) {
-        const newProjectConfig: any = {
-          ...pCfg,
-          deep_analysis_schedule: deepAnalysisSchedule,
-        }
-        setProjectConfigRef.current?.(newProjectConfig)
-        setConfigDirtyRef.current?.(true)
-        // Diff-only update — sending the full snapshot leaked stale `active`
-        // across project switches and re-promoted deactivated projects.
-        api.updateProject(pid, { config: { deep_analysis_schedule: deepAnalysisSchedule as unknown as Record<string, unknown> } }).catch(() => { /* silent */ })
+  //
+  // Phase 145 P3 tidy-up: only a user edit is saved, and to the project it
+  // was made on. This effect used to fire on every change of the schedule,
+  // the hook's own loads and resets included: mounting a project re-saved
+  // its schedule, a switch wrote the defaults to the next project while its
+  // config loaded, and each save set configDirty, which armed App's
+  // whole-config autosave with whatever config was loaded (useProjectManager's
+  // DEFAULT_CONFIG during a slow switch: globs, trace and auto_rebuild
+  // overwritten). The schedule is not a field handleSaveConfig sends, so the
+  // diff-only write below is the whole save.
+  const persistSchedule = useCallback((pid: string | null, schedule: DeepAnalysisSchedule) => {
+    // F-56: persist schedule to the project's config first; the global
+    // ui_config + pipeline_config below are what every project shared.
+    if (pid) {
+      if (pid === selectedProjectIdRef.current) {
+        setProjectConfigRef.current?.((prev: any) => ({ ...prev, deep_analysis_schedule: schedule }))
       }
-      // Save full schedule to global config (ui_config) — kept as a default
-      // for new projects.
-      api.updateGlobalConfig({ deep_analysis: deepAnalysisSchedule }).catch(() => {})
-      // Sync to pipeline_config so the daemon-side auto-trigger paths
-      // (api/routers/settings.py:308/332) still see a sane default for
-      // any project that lacks its own deep_analysis_schedule.
-      api.updatePipelineConfig({
-        deep_enrichment_mode: deepAnalysisSchedule.mode,
-        schedule_frequency: deepAnalysisSchedule.frequency,
-        schedule_day_of_week: deepAnalysisSchedule.day_of_week,
-        schedule_hour: deepAnalysisSchedule.hour,
-        schedule_threshold_enabled: deepAnalysisSchedule.schedule_threshold_enabled,
-        schedule_time_enabled: deepAnalysisSchedule.schedule_time_enabled,
-        threshold_percent: deepAnalysisSchedule.threshold_percent,
-        budget_enabled: deepAnalysisSchedule.budget_enabled,
-        budget_max_tokens: deepAnalysisSchedule.budget_max_tokens,
-        budget_max_minutes: deepAnalysisSchedule.budget_max_minutes,
-        budget_max_items: deepAnalysisSchedule.budget_max_items,
-        priority: deepAnalysisSchedule.priority,
-      }).catch(() => {})
-    }, 500)
-    return () => clearTimeout(timeout)
-  }, [api, deepAnalysisSchedule, selectedProjectId])
+      // Diff-only update — sending the full snapshot leaked stale `active`
+      // across project switches and re-promoted deactivated projects.
+      api.updateProject(pid, { config: { deep_analysis_schedule: schedule as unknown as Record<string, unknown> } }).catch(() => { /* silent */ })
+    }
+    // Save full schedule to global config (ui_config) — kept as a default
+    // for new projects.
+    api.updateGlobalConfig({ deep_analysis: schedule }).catch(() => {})
+    // Sync to pipeline_config so the daemon-side auto-trigger paths
+    // (api/routers/settings.py:308/332) still see a sane default for
+    // any project that lacks its own deep_analysis_schedule.
+    api.updatePipelineConfig({
+      deep_enrichment_mode: schedule.mode,
+      schedule_frequency: schedule.frequency,
+      schedule_day_of_week: schedule.day_of_week,
+      schedule_hour: schedule.hour,
+      schedule_threshold_enabled: schedule.schedule_threshold_enabled,
+      schedule_time_enabled: schedule.schedule_time_enabled,
+      threshold_percent: schedule.threshold_percent,
+      budget_enabled: schedule.budget_enabled,
+      budget_max_tokens: schedule.budget_max_tokens,
+      budget_max_minutes: schedule.budget_max_minutes,
+      budget_max_items: schedule.budget_max_items,
+      priority: schedule.priority,
+    }).catch(() => {})
+  }, [api])
+
+  useEffect(() => {
+    const edit = pendingEditRef.current
+    if (!edit) return
+    const schedule = deepAnalysisSchedule
+    const save = () => {
+      if (pendingEditRef.current === edit) pendingEditRef.current = null
+      persistSchedule(edit.projectId, schedule)
+    }
+    const timeout = setTimeout(save, 500)
+    return () => {
+      clearTimeout(timeout)
+      // A project switch inside the debounce: save the edit to its own
+      // project now, before the switch's reset replaces the schedule.
+      if (pendingEditRef.current === edit && selectedProjectIdRef.current !== edit.projectId) save()
+    }
+  }, [deepAnalysisSchedule, selectedProjectId, persistSchedule])
 
   return {
     deepAnalysisSchedule,

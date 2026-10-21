@@ -381,7 +381,6 @@ function App() {
     // F-56: per-project deep analysis schedule scoping.
     projectConfig,
     setProjectConfig,
-    setConfigDirty,
   })
 
   // ── Audit system (Phase 43) ────────────────────────────────
@@ -822,7 +821,10 @@ function App() {
           // Arm auto-save regardless of whether the backend had a saved llm_config —
           // fresh installs start with llm_config: null but still need the dirty baseline set.
           setTimeout(() => markLLMConfigClean(), 100)
-          if (globalCfg.deep_analysis) setDeepAnalysisSchedule((prev) => ({ ...prev, ...globalCfg.deep_analysis } as any))
+          // The deep-analysis schedule is useDeepAnalysis's to load: the
+          // project's own, else this global default. Merging the global one
+          // in here went through the user-edit setter, so it overrode the
+          // selected project's schedule and saved the result to it.
           if (globalCfg.ui_preferences) {
             const prefs = globalCfg.ui_preferences
             if (prefs.mode) setUiMode(prefs.mode)
