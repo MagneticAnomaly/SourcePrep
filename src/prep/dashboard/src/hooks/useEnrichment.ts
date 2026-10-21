@@ -166,7 +166,7 @@ function _hydratePipelineStatus(
     actions.push({ type: 'ARCHEOLOGY_STATUS', payload: ps.archeology })
   }
   actions.push(_syncPausedAction(ps))
-  dispatch({ type: 'PIPELINE_SNAPSHOT', groups: _groupRuns(ps), actions })
+  dispatch({ type: 'PIPELINE_SNAPSHOT', groups: _groupRuns(ps), actions, superseded: ps.snapshot_superseded === true })
 }
 
 /**
@@ -405,7 +405,7 @@ export function useEnrichment(selectedProjectId: string | null, deps: UseEnrichm
       // Phase 145 P1 review: the paused flags too, so a poll corrects one
       // that the SSE stream or an optimistic pause left behind.
       actions.push(_syncPausedAction(ps))
-      dispatch({ type: 'PIPELINE_SNAPSHOT', groups: _groupRuns(ps), actions })
+      dispatch({ type: 'PIPELINE_SNAPSHOT', groups: _groupRuns(ps), actions, superseded: ps.snapshot_superseded === true })
     } catch { /* silent */ }
   }, [api, selectedProjectId])
 

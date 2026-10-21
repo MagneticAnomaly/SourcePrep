@@ -165,7 +165,7 @@ export type EnrichmentAction =
   // Phase 145 M1 follow-up P2: everything one /pipeline/status body or SSE
   // event derives, applied in order unless a group run in it is older than
   // the one held (isStaleGroupRun), in which case none of it is
-  | { type: 'PIPELINE_SNAPSHOT'; groups: PipelineGroupRuns; actions: EnrichmentAction[] }
+  | { type: 'PIPELINE_SNAPSHOT'; groups: PipelineGroupRuns; actions: EnrichmentAction[]; superseded?: boolean }
   // Manual stage start (optimistic UI feedback)
   | { type: 'STAGE_STARTED'; stage: StageName }
   // Manual stage failure (revert optimistic flag)
@@ -256,6 +256,10 @@ function isOlderRun(held: NonNullable<GroupRun>, incoming: NonNullable<GroupRun>
   return (incoming.started_at ?? 0) < (held.started_at ?? 0)
 }
 
+function holdsAnyRun(groups: PipelineGroupRuns): boolean {
+  return groups.fast_sync != null || groups.deep_enrichment != null || groups.finalize != null
+}
+
 function isStaleSnapshot(held: PipelineGroupRuns, incoming: PipelineGroupRuns): boolean {
   return isStaleGroupRun(held.fast_sync, incoming.fast_sync)
     || isStaleGroupRun(held.deep_enrichment, incoming.deep_enrichment)
@@ -265,6 +269,11 @@ function isStaleSnapshot(held: PipelineGroupRuns, incoming: PipelineGroupRuns): 
 export function enrichmentReducer(state: EnrichmentState, action: EnrichmentAction): EnrichmentState {
   switch (action.type) {
     case 'PIPELINE_SNAPSHOT':
+      // P2 tidy-up: a body the daemon marked superseded predates a run
+      // transition. The run-order guard cannot see that a body with an empty
+      // slot predates the run held there; while nothing is held it is the
+      // best there is.
+      if (action.superseded && holdsAnyRun(state.pipelineGroups)) return state
       if (isStaleSnapshot(state.pipelineGroups, action.groups)) return state
       return action.actions.reduce(enrichmentReducer, state)
 

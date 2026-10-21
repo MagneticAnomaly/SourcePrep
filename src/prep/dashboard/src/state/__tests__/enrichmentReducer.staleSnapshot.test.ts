@@ -257,3 +257,25 @@ describe('enrichmentReducer — SET_GROUP_PAUSED', () => {
     expect([s.deepPaused, s.deepPausedStage]).toEqual([false, undefined])
   })
 })
+
+describe('enrichmentReducer — bodies the daemon marked superseded (P2 tidy-up)', () => {
+  // /pipeline/status serves its newest cached body when the build for the
+  // current state overruns the wait, marked snapshot_superseded when that
+  // body predates a transition. The run-order guard cannot see that a body
+  // with an empty slot predates the run held in it.
+  const superseded = (fin: PipelineGroupRun | null): EnrichmentAction => ({
+    ...(snapshot(fin) as Extract<EnrichmentAction, { type: 'PIPELINE_SNAPSHOT' }>),
+    superseded: true,
+  })
+
+  it('drops a superseded body once it holds a run', () => {
+    const held = apply(snapshot(finalize('running', 0)))
+    expect(enrichmentReducer(held, superseded(null))).toBe(held)
+    expect(enrichmentReducer(held, superseded(finalize('running', 1)))).toBe(held)
+  })
+
+  it('applies a superseded body while it holds nothing, as the best it has', () => {
+    const s = apply(superseded(finalize('running', 0)))
+    expect(s.pipelineGroups.finalize?.phase).toBe('running')
+  })
+})

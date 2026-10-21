@@ -129,3 +129,28 @@ describe('useEnrichment — P2 stale status bodies', () => {
     expect(result.current.finalizeRunning).toBe(false)
   })
 })
+
+describe('useEnrichment — P2 tidy-up: bodies the daemon marked superseded', () => {
+  it('a superseded poll body does not empty a slot SSE has filled', async () => {
+    // Before the run: an empty finalize slot.
+    const preStart: PipelineStatus = { ...status(finalize('running', 0), 1), finalize: null, any_running: false }
+    let body: PipelineStatus = preStart
+    const { result, rerender } = setup(async () => body)
+    await waitFor(() => expect(result.current.pipelineGroups.finalize).toBeNull())
+
+    // The run starts; SSE says so before the next build can land.
+    rerender({ events: sse(status(finalize('running', 0), 1)) })
+    expect(result.current.pipelineGroups.finalize?.phase).toBe('running')
+
+    // The poll's build overran its wait: the daemon served the pre-start body, marked.
+    body = { ...preStart, snapshot_superseded: true }
+    await act(() => result.current.refreshStageDataFromPipeline())
+    expect(result.current.pipelineGroups.finalize?.phase).toBe('running')
+    expect(result.current.finalizeRunning).toBe(true)
+
+    // An unmarked body with an empty slot is the slot really emptying.
+    body = preStart
+    await act(() => result.current.refreshStageDataFromPipeline())
+    expect(result.current.pipelineGroups.finalize).toBeNull()
+  })
+})
