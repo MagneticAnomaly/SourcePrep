@@ -154,3 +154,43 @@ describe('useEnrichment — P2 tidy-up: bodies the daemon marked superseded', ()
     expect(result.current.pipelineGroups.finalize).toBeNull()
   })
 })
+
+describe('useEnrichment — completion side effects survive a dropped SSE event', () => {
+  it('the completion SSE after a dropped one still fires FINALIZE_COMPLETED and onFinalizeCompleted', async () => {
+    // A poll overtakes the SSE stream; the SSE event emitted before the
+    // completion is dropped as stale. The transition checks compare SSE
+    // events with each other, so the completion event that follows must
+    // still run the completion refreshes and callbacks.
+    let body = status(finalize('running', 3), 3)
+    const onFinalizeCompleted = vi.fn()
+    const never = () => new Promise(() => {})
+    const client = {
+      getAugmentStatus: vi.fn(never), getEpistemicStatus: vi.fn(never),
+      getModuleStatus: vi.fn(never), getDeepeningStatus: vi.fn(never),
+      getKnowledgeStatus: vi.fn(never),
+      getPipelineStatus: vi.fn(async () => body),
+    }
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <ApiClientProvider client={client as unknown as ApiClient}>{children}</ApiClientProvider>
+    )
+    const { result, rerender } = renderHook(
+      ({ events }: Props) => useEnrichment('p1', {
+        onError: () => {}, pipelineEvents: events, enrichmentPanelVisible: false, onFinalizeCompleted,
+      }),
+      { wrapper, initialProps: {} as Props },
+    )
+    await waitFor(() => expect(result.current.pipelineGroups.finalize?.phase).toBe('running'))
+    rerender({ events: sse(status(finalize('running', 3), 3)) })
+
+    body = status(finalize('completed', 5), 3)
+    await act(() => result.current.refreshStageDataFromPipeline())
+    rerender({ events: sse(status(finalize('running', 4), 3)) }) // dropped: older than the poll
+    expect(onFinalizeCompleted).not.toHaveBeenCalled()
+
+    const pollsBefore = client.getPipelineStatus.mock.calls.length
+    rerender({ events: sse(status(finalize('completed', 5), 3)) })
+    expect(onFinalizeCompleted).toHaveBeenCalledTimes(1)
+    expect(client.getPipelineStatus.mock.calls.length).toBe(pollsBefore + 1) // the completion refresh
+    expect(result.current.finalizeRunning).toBe(false)
+  })
+})
