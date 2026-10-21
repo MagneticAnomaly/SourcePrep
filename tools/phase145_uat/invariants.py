@@ -116,6 +116,10 @@ class InvariantResult:
     label: str
     passed: bool
     evidence: dict[str, Any] = field(default_factory=dict)
+    # H4 (SCORECARD_uat_m1_2026-10-18): True when the invariant had nothing
+    # to compare this poll (no rendered row or group in its scope), so its
+    # pass says nothing. The harness counts these per invariant.
+    vacuous: bool = False
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -123,6 +127,7 @@ class InvariantResult:
             "label": self.label,
             "passed": self.passed,
             "evidence": self.evidence,
+            "vacuous": self.vacuous,
         }
 
 
@@ -229,10 +234,12 @@ def I1_one_running_row_per_group(page: Page, api: dict[str, Any]) -> InvariantRe
     """
     label = "at most one running row per active group"
     failures = []
+    compared = 0
     by_group = _rows_by_group(_scrape_rows(page))
     for group, slot in _group_phases(api).items():
         if slot.get("phase") not in ACTIVE_PIPELINE_PHASES:
             continue
+        compared += len(by_group[group])
         running = [r for r in by_group[group] if r["state"] in RUNNING_DOM_STATES]
         if len(running) > 1:
             failures.append({
@@ -243,7 +250,8 @@ def I1_one_running_row_per_group(page: Page, api: dict[str, Any]) -> InvariantRe
                 "running_states": {r["stage_id"]: r["state"] for r in running},
             })
     return InvariantResult(
-        "I1", label, not failures, {"failures": failures} if failures else {}
+        "I1", label, not failures, {"failures": failures} if failures else {},
+        vacuous=compared == 0,
     )
 
 
@@ -268,15 +276,14 @@ def I2_running_row_has_no_stale_chip(page: Page, api: dict[str, Any]) -> Invaria
     with the chip present to exercise the failing path regardless.
     """
     label = "no running row shows a prior-run timestamp chip"
-    bad = [
-        r for r in _scrape_rows(page)
-        if r["state"] in RUNNING_DOM_STATES and r["has_last_run_chip"]
-    ]
+    running = [r for r in _scrape_rows(page) if r["state"] in RUNNING_DOM_STATES]
+    bad = [r for r in running if r["has_last_run_chip"]]
     return InvariantResult(
         "I2",
         label,
         not bad,
         {"failures": [{"stage_id": r["stage_id"], "state": r["state"]} for r in bad]} if bad else {},
+        vacuous=not running,
     )
 
 
@@ -324,6 +331,7 @@ def I3_downstream_not_complete(page: Page, api: dict[str, Any]) -> InvariantResu
     """
     label = "no row downstream of current_stage shows complete"
     failures = []
+    compared = 0
     rows_by_id = {r["stage_id"]: r for r in _scrape_rows(page)}
     for group, slot in _group_phases(api).items():
         if slot.get("phase") not in ACTIVE_PIPELINE_PHASES:
@@ -344,6 +352,7 @@ def I3_downstream_not_complete(page: Page, api: dict[str, Any]) -> InvariantResu
             row = rows_by_id.get(stage_id)
             if row is None:
                 continue
+            compared += 1
             if row["state"] in COMPLETE_DOM_STATES:
                 failures.append({
                     "group": group,
@@ -355,7 +364,8 @@ def I3_downstream_not_complete(page: Page, api: dict[str, Any]) -> InvariantResu
                     "downstream_state": row["state"],
                 })
     return InvariantResult(
-        "I3", label, not failures, {"failures": failures} if failures else {}
+        "I3", label, not failures, {"failures": failures} if failures else {},
+        vacuous=compared == 0,
     )
 
 
@@ -396,6 +406,7 @@ def I13_current_stage_decoration_exists(page: Page, api: dict[str, Any]) -> Inva
     """
     label = "exactly one current-stage indicator per group with an active stage"
     failures = []
+    compared = 0
     by_group = _rows_by_group(_scrape_rows(page))
     for group, slot in _group_phases(api).items():
         phase = slot.get("phase")
@@ -407,6 +418,7 @@ def I13_current_stage_decoration_exists(page: Page, api: dict[str, Any]) -> Inva
             # No rows means no indicator to find — skip rather than emit a
             # guaranteed-zero failure that would noise out the report.
             continue
+        compared += 1
         marked = [r for r in group_rows if r["has_current_stage_indicator"]]
         if len(marked) != 1:
             failures.append({
@@ -416,7 +428,8 @@ def I13_current_stage_decoration_exists(page: Page, api: dict[str, Any]) -> Inva
                 "marked_stages": [r["stage_id"] for r in marked],
             })
     return InvariantResult(
-        "I13", label, not failures, {"failures": failures} if failures else {}
+        "I13", label, not failures, {"failures": failures} if failures else {},
+        vacuous=compared == 0,
     )
 
 
@@ -482,13 +495,15 @@ def I14_no_not_run_text_against_completed_stage(
     label = "no row says 'Not run' against an API-completed stage_results entry"
     stage_results = _flat_stage_results(api)
     if not stage_results:
-        return InvariantResult("I14", label, True, {})
+        return InvariantResult("I14", label, True, {}, vacuous=True)
     failures = []
+    compared = 0
     for row in _scrape_rows(page):
         sid = row["stage_id"]
         status = stage_results.get(sid)
         if status != "completed":
             continue
+        compared += 1
         text = row.get("text", "") or ""
         hit = next((m for m in _NOT_RUN_TEXT_MARKERS if m in text), None)
         if hit:
@@ -500,7 +515,8 @@ def I14_no_not_run_text_against_completed_stage(
                 "row_text_excerpt": text[:200],
             })
     return InvariantResult(
-        "I14", label, not failures, {"failures": failures} if failures else {}
+        "I14", label, not failures, {"failures": failures} if failures else {},
+        vacuous=compared == 0,
     )
 
 
@@ -538,8 +554,10 @@ def I15_no_percent_chip_exceeds_100(
     """
     label = "no percent chip in any pipeline-stage-row exceeds 100%"
     failures = []
+    compared = 0
     for row in _scrape_rows(page):
         for val in row.get("percent_values", []) or []:
+            compared += 1
             if val > _PERCENT_CHIP_CEILING:
                 failures.append({
                     "stage_id": row["stage_id"],
@@ -548,7 +566,8 @@ def I15_no_percent_chip_exceeds_100(
                     "row_text_excerpt": (row.get("text", "") or "")[:200],
                 })
     return InvariantResult(
-        "I15", label, not failures, {"failures": failures} if failures else {}
+        "I15", label, not failures, {"failures": failures} if failures else {},
+        vacuous=compared == 0,
     )
 
 
@@ -586,12 +605,13 @@ def I16_row_state_matches_terminal_verdict(
     label = "row state agrees with the stage's terminal verdict"
     verdicts = _flat_stage_results(api)
     if not verdicts:
-        return InvariantResult("I16", label, True, {})
+        return InvariantResult("I16", label, True, {}, vacuous=True)
     paused_groups = {
         g for g, slot in _group_phases(api).items()
         if slot.get("phase") in PAUSED_PIPELINE_PHASES
     }
     failures = []
+    compared = 0
     for row in _scrape_rows(page):
         sid = row["stage_id"]
         if STAGE_TO_GROUP.get(sid) in paused_groups and row["state"] == "paused":
@@ -603,6 +623,7 @@ def I16_row_state_matches_terminal_verdict(
         expected = _VERDICT_TO_CANON.get(verdict)
         if expected is None:
             continue
+        compared += 1
         actual = DOM_STATE_TO_CANON.get(row["state"], "unknown")
         if actual != expected:
             failures.append({
@@ -613,7 +634,8 @@ def I16_row_state_matches_terminal_verdict(
                 "actual_canon": actual,
             })
     return InvariantResult(
-        "I16", label, not failures, {"failures": failures} if failures else {}
+        "I16", label, not failures, {"failures": failures} if failures else {},
+        vacuous=compared == 0,
     )
 
 

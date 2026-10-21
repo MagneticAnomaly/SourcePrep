@@ -109,6 +109,8 @@ export type {
   // Used by docs-site demos.tsx + AdvancedLLMSettings component
   ModelSlotType,
   AdvancedLLMSettings as AdvancedLLMSettingsValue,
+  PipelinePauseResult,
+  PipelineResumeResult,
 } from './types';
 
 // Components - Status

@@ -19,7 +19,7 @@ import type {
   SearchResponse,
   WatchActionResponse,
 } from './types';
-import type { LLMStatus, LicenseStatus, Project, ProjectSummary, ProjectStatus, TraceCoverage, TraceCoverageSummary, TraceStatus, WatchStatus, GlobalConfig, ModelStatusResult, ModelReadinessStatus, AugmentationStatus, DeepAnalysisRunStatus, LLMSlotsStatus, EpistemicStatus, ModuleStatus, DeepeningStatus, KnowledgeEmbeddingStatus, GraphEngineStatus, PipelineStatus, CrashedPipelineRun, AssignmentMode, LLMAssignmentBlock, ScopeRecord, ScopesListResponse, SyncStatus, ArcheologyPreflight, ArcheologyAuthorizeArgs, ArcheologySnapshot } from '../types';
+import type { LLMStatus, LicenseStatus, Project, ProjectSummary, ProjectStatus, TraceCoverage, TraceCoverageSummary, TraceStatus, WatchStatus, GlobalConfig, ModelStatusResult, ModelReadinessStatus, AugmentationStatus, DeepAnalysisRunStatus, LLMSlotsStatus, EpistemicStatus, ModuleStatus, DeepeningStatus, KnowledgeEmbeddingStatus, GraphEngineStatus, PipelineStatus, PipelinePauseResult, PipelineResumeResult, CrashedPipelineRun, AssignmentMode, LLMAssignmentBlock, ScopeRecord, ScopesListResponse, SyncStatus, ArcheologyPreflight, ArcheologyAuthorizeArgs, ArcheologySnapshot } from '../types';
 
 export interface FileTreeNode {
   name: string;
@@ -236,8 +236,8 @@ export interface ApiClient {
   getLastRebuildDuration(projectId: string): Promise<{ sync: number | null; enrichment: number | null; all: number | null }>;
   getPipelineStatus(projectId: string): Promise<PipelineStatus>;
   cancelPipeline(projectId: string, group: string): Promise<{ cancelled: boolean; group: string }>;
-  pausePipeline(projectId: string, group: string): Promise<{ paused: boolean; group: string }>;
-  resumePipeline(projectId: string, group: string): Promise<{ resumed: boolean; group: string }>;
+  pausePipeline(projectId: string, group: string): Promise<PipelinePauseResult>;
+  resumePipeline(projectId: string, group: string): Promise<PipelineResumeResult>;
   swapPipelineModel(projectId: string, group: string): Promise<{ swapped: boolean; paused_at_stage: string; resumed: boolean }>;
   getPipelineBudget(projectId: string): Promise<{ tokens_used: number; max_tokens: number; window_minutes: number; remaining: number; window_resets_in: number }>;
 
@@ -1420,15 +1420,15 @@ export class PrepApiClient implements ApiClient {
     });
   }
 
-  async pausePipeline(projectId: string, group: string): Promise<{ paused: boolean; group: string }> {
-    return this.requestEnvelope<{ paused: boolean; group: string }>(`/projects/${projectId}/pipeline/pause`, {
+  async pausePipeline(projectId: string, group: string): Promise<PipelinePauseResult> {
+    return this.requestEnvelope<PipelinePauseResult>(`/projects/${projectId}/pipeline/pause`, {
       method: 'POST',
       body: { group },
     });
   }
 
-  async resumePipeline(projectId: string, group: string): Promise<{ resumed: boolean; group: string }> {
-    return this.requestEnvelope<{ resumed: boolean; group: string }>(`/projects/${projectId}/pipeline/resume`, {
+  async resumePipeline(projectId: string, group: string): Promise<PipelineResumeResult> {
+    return this.requestEnvelope<PipelineResumeResult>(`/projects/${projectId}/pipeline/resume`, {
       method: 'POST',
       body: { group },
     });

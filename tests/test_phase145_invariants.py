@@ -845,35 +845,142 @@ def test_persistence_gate_resets_on_pass() -> None:
     )
 
 
-def test_persistence_gate_evidence_change_restarts_counter() -> None:
-    # If the failure mode changes signature between ticks (e.g. a
-    # different set of running stages joined the I1 violation), the
-    # counter must reset — the new signature gets its own warm-up
-    # window, and the old emitted-signature is independent.
+def test_persistence_gate_keeps_counting_when_the_same_rows_change_signature() -> None:
+    # H4 gate hole (SCORECARD_uat_m1_2026-10-18): the count used to reset
+    # whenever the evidence signature changed, so a failure on the same
+    # group whose details shift every tick (another running stage joins
+    # the I1 violation) never reached 2 ticks and never emitted.
     from tools.playwright_smoke import _should_emit_invariant_failure
     pending: dict = {}
     emitted: dict = {}
     ev_a = {"failures": [{"group": "fast_sync", "running_stages": ["a", "b"]}]}
     ev_b = {"failures": [{"group": "fast_sync", "running_stages": ["a", "b", "c"]}]}
-    # ev_a tick 1 — warm-up
     assert not _should_emit_invariant_failure(
         "I1", ev_a, pending=pending, last_emitted=emitted
     )
-    # ev_b tick 1 (different sig) — counter reset, warm-up again
-    assert not _should_emit_invariant_failure(
-        "I1", ev_b, pending=pending, last_emitted=emitted
-    )
-    # ev_b tick 2 — emit
+    # Same group still failing → second consecutive tick → emit.
     assert _should_emit_invariant_failure(
         "I1", ev_b, pending=pending, last_emitted=emitted
     )
-    # ev_a is no longer pending; if it reappears, it needs its own warm-up
+    # Identical evidence → suppressed by dedup. A changed signature after
+    # the emission re-emits only once it has itself held for 2 ticks.
+    assert not _should_emit_invariant_failure(
+        "I1", ev_b, pending=pending, last_emitted=emitted
+    )
     assert not _should_emit_invariant_failure(
         "I1", ev_a, pending=pending, last_emitted=emitted
     )
     assert _should_emit_invariant_failure(
         "I1", ev_a, pending=pending, last_emitted=emitted
     )
+
+
+def test_persistence_gate_does_not_reemit_on_every_detail_change() -> None:
+    # Review of H4: once a streak had emitted, every changed signature on
+    # the same rows emitted again at once — an I15 chip climbing 101%,
+    # 102%, ... flooded one failure (and one screenshot) per poll.
+    from tools.playwright_smoke import _should_emit_invariant_failure
+    pending: dict = {}
+    emitted: dict = {}
+    fired = [
+        _should_emit_invariant_failure(
+            "I15", {"failures": [{"stage_id": "catalogue", "percent_value": 100.0 + i}]},
+            pending=pending, last_emitted=emitted,
+        )
+        for i in range(1, 7)
+    ]
+    assert fired == [False, True, False, False, False, False]
+
+
+def test_persistence_gate_unrelated_failure_ends_the_streak_and_its_dedup() -> None:
+    # A, A (emit), B (unrelated), A, A: the second A streak is a new
+    # incident and emits again.
+    from tools.playwright_smoke import _should_emit_invariant_failure
+    pending: dict = {}
+    emitted: dict = {}
+    a = {"failures": [{"stage_id": "atlas", "row_state": "running"}]}
+    b = {"failures": [{"stage_id": "rules", "row_state": "running"}]}
+    fired = [
+        _should_emit_invariant_failure("I16", ev, pending=pending, last_emitted=emitted)
+        for ev in (a, a, b, a, a)
+    ]
+    assert fired == [False, True, False, False, True]
+
+
+@pytest.mark.parametrize("first,second", [
+    # pausing → paused: the indicator missing across a phase change is two
+    # transition lags, not one persistent failure.
+    ({"group": "deep_enrichment", "phase": "pausing", "marked_count": 0, "marked_stages": []},
+     {"group": "deep_enrichment", "phase": "paused", "marked_count": 0, "marked_stages": []}),
+    # missing then duplicated at two consecutive handoffs: different failures.
+    ({"group": "finalize", "phase": "running", "marked_count": 0, "marked_stages": []},
+     {"group": "finalize", "phase": "running", "marked_count": 2,
+      "marked_stages": ["concepts", "audit"]}),
+])
+def test_persistence_gate_group_keyed_failure_mode_change_restarts(first, second) -> None:
+    # Review of H4: I1/I13 identities were the group alone, so two
+    # different one-tick lags in one group chained into an emission.
+    from tools.playwright_smoke import _should_emit_invariant_failure
+    pending: dict = {}
+    emitted: dict = {}
+    assert not _should_emit_invariant_failure(
+        "I13", {"failures": [first]}, pending=pending, last_emitted=emitted)
+    assert not _should_emit_invariant_failure(
+        "I13", {"failures": [second]}, pending=pending, last_emitted=emitted)
+
+
+def test_persistence_gate_counts_a_lag_rolling_across_rows() -> None:
+    # A multi-row lag whose signature shifts every tick: {atlas, rules}
+    # then {rules, concepts}. rules is wrong on both ticks → emit.
+    from tools.playwright_smoke import _should_emit_invariant_failure
+    pending: dict = {}
+    emitted: dict = {}
+    t1 = {"failures": [{"stage_id": "atlas", "row_state": "running"},
+                       {"stage_id": "rules", "row_state": "not_built"}]}
+    t2 = {"failures": [{"stage_id": "rules", "row_state": "running"},
+                       {"stage_id": "concepts", "row_state": "not_built"}]}
+    assert not _should_emit_invariant_failure("I16", t1, pending=pending, last_emitted=emitted)
+    assert _should_emit_invariant_failure("I16", t2, pending=pending, last_emitted=emitted)
+
+
+def test_persistence_gate_restarts_when_failing_rows_do_not_overlap() -> None:
+    # Two unrelated one-tick lags on consecutive polls (a stage handoff
+    # stair: atlas lags, then rules) are two transients, not one 2-tick
+    # failure. The replaced streak is reported as a transient.
+    from tools.playwright_smoke import _should_emit_invariant_failure
+    pending: dict = {}
+    emitted: dict = {}
+    transients: list = []
+    ev_a = {"failures": [{"stage_id": "atlas", "row_state": "running"}]}
+    ev_b = {"failures": [{"stage_id": "rules", "row_state": "running"}]}
+    assert not _should_emit_invariant_failure(
+        "I16", ev_a, pending=pending, last_emitted=emitted, transients=transients
+    )
+    assert not _should_emit_invariant_failure(
+        "I16", ev_b, pending=pending, last_emitted=emitted, transients=transients
+    )
+    assert len(transients) == 1 and transients[0][1] == 1
+    assert "atlas" in transients[0][0]
+    assert _should_emit_invariant_failure(
+        "I16", ev_b, pending=pending, last_emitted=emitted, transients=transients
+    )
+
+
+def test_clear_pending_reports_only_sub_threshold_streaks() -> None:
+    from tools.playwright_smoke import (
+        _clear_pending_invariant,
+        _should_emit_invariant_failure,
+    )
+    pending: dict = {}
+    emitted: dict = {}
+    ev = {"failures": [{"group": "fast_sync", "marked_count": 0}]}
+    _should_emit_invariant_failure("I13", ev, pending=pending, last_emitted=emitted)
+    dropped = _clear_pending_invariant("I13", pending)
+    assert dropped is not None and dropped[1] == 1
+    _should_emit_invariant_failure("I13", ev, pending=pending, last_emitted=emitted)
+    _should_emit_invariant_failure("I13", ev, pending=pending, last_emitted=emitted)
+    assert _clear_pending_invariant("I13", pending) is None  # it emitted: not a transient
+    assert _clear_pending_invariant("I13", pending) is None  # nothing pending
 
 
 def test_persistence_gate_evidence_sort_stability() -> None:
@@ -1205,3 +1312,63 @@ def test_I16_checks_a_paused_row_from_another_group_than_the_paused_one(page: Pa
 def test_I16_passes_without_stage_results(page: Page) -> None:
     page.set_content(_html(_row("structural", "complete")))
     assert I16_row_state_matches_terminal_verdict(page, _idle_api()).passed
+
+
+# ── H4: a vacuous pass is distinguishable from a real one ─────────
+
+
+@pytest.mark.parametrize("fn", ALL_INVARIANTS, ids=lambda f: f.__name__.split("_", 1)[0])
+def test_every_invariant_reports_vacuous_with_nothing_to_compare(page: Page, fn) -> None:
+    # H4 (SCORECARD_uat_m1_2026-10-18): "a vacuous pass returns the same
+    # thing as a real one". An empty panel against an idle API compares
+    # nothing, for every invariant.
+    page.set_content(_html())
+    r = fn(page, _idle_api())
+    assert r.passed
+    assert r.vacuous is True
+    assert r.to_json()["vacuous"] is True
+
+
+_RUNNING_FS = {"fast_sync": {"phase": "running", "current_stage": "structural"},
+               "deep_enrichment": {"phase": "idle"}, "finalize": {"phase": "idle"}}
+
+_NON_VACUOUS_PASSES = {
+    "I1": (_html(_row("structural", "running", current=True)), _RUNNING_FS),
+    "I2": (_html(_row("structural", "running", current=True)), _RUNNING_FS),
+    "I3": (_html(_row("structural", "running", current=True),
+                 _row("inferred_edges", "not_built")), _RUNNING_FS),
+    "I13": (_html(_row("structural", "running", current=True)), _RUNNING_FS),
+    "I14": (_html(_row("deep_knowledge", "complete", secondary_text="Done · 1024 chunks")),
+            _api_with_stage_results("deep_enrichment", {"deep_knowledge": "completed"})),
+    "I15": (_html(_row("catalogue", "complete", secondary_text="55% coverage")), _idle_api()),
+    "I16": (_html(_row("antibodies", "complete")),
+            {"finalize": {"phase": "completed", "stage_results": {"antibodies": "completed"}}}),
+}
+
+
+@pytest.mark.parametrize("fn", ALL_INVARIANTS, ids=lambda f: f.__name__.split("_", 1)[0])
+def test_every_invariant_reports_a_real_pass_as_not_vacuous(page: Page, fn) -> None:
+    html, api = _NON_VACUOUS_PASSES[fn.__name__.split("_", 1)[0]]
+    page.set_content(html)
+    r = fn(page, api)
+    assert r.passed
+    assert r.vacuous is False
+
+
+def test_I16_is_vacuous_when_every_verdict_row_is_exempt(page: Page) -> None:
+    # Verdicts exist, but the only row is a skipped stage and the paused
+    # stage of a paused group: nothing was compared.
+    page.set_content(_html(_row("concepts", "not_built"), _row("clustering", "paused")))
+    api = {
+        "deep_enrichment": {"phase": "paused", "stage_results": {"clustering": "completed"}},
+        "finalize": {"phase": "completed", "stage_results": {"concepts": "skipped"}},
+    }
+    r = I16_row_state_matches_terminal_verdict(page, api)
+    assert r.passed and r.vacuous is True
+
+
+def test_failing_result_is_never_vacuous(page: Page) -> None:
+    page.set_content(_html(_row("antibodies", "not_built")))
+    api = {"finalize": {"phase": "completed", "stage_results": {"antibodies": "completed"}}}
+    r = I16_row_state_matches_terminal_verdict(page, api)
+    assert not r.passed and r.vacuous is False

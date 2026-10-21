@@ -5,6 +5,7 @@ import type {
   HealthResponse,
   VendorScanResult,
 } from './client';
+import type { PipelinePauseResult, PipelineResumeResult } from '../types';
 
 const MOCK_PROJECT = {
   id: 'proj_mock_001',
@@ -558,11 +559,11 @@ export class MockApiClient implements ApiClient {
     return { cancelled: true, group: 'all' };
   }
 
-  async pausePipeline(_projectId: string, _group: string): Promise<{ paused: boolean; group: string }> {
+  async pausePipeline(_projectId: string, _group: string): Promise<PipelinePauseResult> {
     return { paused: true, group: _group };
   }
 
-  async resumePipeline(_projectId: string, _group: string): Promise<{ resumed: boolean; group: string }> {
+  async resumePipeline(_projectId: string, _group: string): Promise<PipelineResumeResult> {
     return { resumed: true, group: _group };
   }
 

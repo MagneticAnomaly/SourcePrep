@@ -34,7 +34,9 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import threading
 import time
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -114,7 +116,26 @@ class ModeSummary:
     pass_: bool = False
     desync_count: int = 0
     anomaly_count: int = 0   # Phase 118: softer mismatches, e.g. polling-grace hits
+    # H1 (SCORECARD_uat_m1_2026-10-18): one-poll hits that never reached
+    # the 2-poll persistence gate. Logged and counted, never failing.
+    desync_transient_count: int = 0
+    anomaly_transient_count: int = 0
     invariant_failure_count: int = 0   # Phase 145 T2: I1/I2/I3/I13 violations
+    # H4: {invariant_id: {evaluated, vacuous, transient, emitted}} — how
+    # many polls each invariant ran on, compared nothing on, failed on
+    # below the persistence threshold, and emitted a failure on. Makes a
+    # real pass distinguishable from a vacuous one in the artifacts.
+    invariant_counters: dict[str, dict[str, int]] = field(default_factory=dict)
+    poll_count: int = 0   # successful /pipeline/status polls
+    # Op-5 (P1 review): whether this watch scheduled a pause, and on how
+    # many polls between the pause and the resume a group was PAUSED or
+    # PAUSING. A pause that settles the run (its last stage finished in the
+    # flush) leaves paused_poll_count 0: no paused window was observed, and
+    # run_session neither calls the iteration clean nor counts it as a
+    # pause sample.
+    pause_scheduled: bool = False
+    paused_poll_count: int = 0
+    pausing_poll_count: int = 0
     error_count: int = 0
     stages_seen: list[str] = field(default_factory=list)
     trigger_reason: str = ""
@@ -129,7 +150,14 @@ class ModeSummary:
             "pass": self.pass_,
             "desync_count": self.desync_count,
             "anomaly_count": self.anomaly_count,
+            "desync_transient_count": self.desync_transient_count,
+            "anomaly_transient_count": self.anomaly_transient_count,
             "invariant_failure_count": self.invariant_failure_count,
+            "invariant_counters": self.invariant_counters,
+            "poll_count": self.poll_count,
+            "pause_scheduled": self.pause_scheduled,
+            "paused_poll_count": self.paused_poll_count,
+            "pausing_poll_count": self.pausing_poll_count,
             "error_count": self.error_count,
             "stages_seen": self.stages_seen,
             "trigger_reason": self.trigger_reason,
@@ -186,6 +214,10 @@ class Api:
     def __init__(self, base_url: str) -> None:
         self.base = base_url.rstrip("/")
         self.http = httpx.Client(base_url=self.base, timeout=30)
+        # The scheduled pause POST runs on a background thread while the
+        # watch loop keeps polling (P1 review); it gets its own client so
+        # the two threads share no connection pool.
+        self._pause_http = httpx.Client(base_url=self.base, timeout=30)
 
     def _unwrap(self, r: httpx.Response) -> Any:
         r.raise_for_status()
@@ -237,7 +269,7 @@ class Api:
         30s of worker-flush wait plus checkpoint creation before it
         returns (orchestrator._pause_group), so the 30s client default
         times out on pauses that actually succeed server-side."""
-        return self._unwrap(self.http.post(
+        return self._unwrap(self._pause_http.post(
             f"/projects/{pid}/pipeline/pause", json={"group": group},
             timeout=self._HEAVY_POST_TIMEOUT_S,
         ))
@@ -483,7 +515,10 @@ def api_stage_verdict(
 
     We deliberately refuse to guess. Only these signals produce a verdict:
         1. The stage's group is in `_VERDICT_ELIGIBLE_PHASES` AND it's the
-           current stage → "running"
+           current stage → "running", or "paused" when the group is
+           paused (H2: REFERENCE §7.2 paints that row `paused`, which
+           `_stage_disagreement` accepts; pre-H2 it read "running" and
+           every correct paused row raised a desync)
         2. Same phase set AND it appears earlier than the current stage in
            the group's stage order → "complete" (already done this run)
         3. Same phase set AND it appears later than the current stage →
@@ -533,6 +568,8 @@ def api_stage_verdict(
     if pos < cur_pos:
         return "complete", None
     if pos == cur_pos:
+        if phase == "paused":
+            return "paused", None
         return "running", _progress_from_group(gslot)
     return "pending", None
 
@@ -606,6 +643,24 @@ def _group_phase(status: dict[str, Any]) -> dict[str, Any]:
     return {g: status.get(g) or {} for g in GROUPS}
 
 
+def _stage_context(group_phase: dict[str, Any], stage_id: str) -> dict[str, Any]:
+    """H5: what the API said about this stage's group on the poll that
+    raised a desync / anomaly — its stage_results entry, the group's phase
+    and finished_at, and the journal run. Lets triage tell a
+    post-completion flicker (group already completed) from sampling skew
+    without reconstructing the snapshot from daemon logs."""
+    group = STAGE_TO_GROUP.get(stage_id)
+    slot = group_phase.get(group) or {}
+    results = slot.get("stage_results")
+    return {
+        "group": group,
+        "group_phase": slot.get("phase"),
+        "group_finished_at": slot.get("finished_at"),
+        "journal_run_id": slot.get("journal_run_id"),
+        "stage_result": results.get(stage_id) if isinstance(results, dict) else None,
+    }
+
+
 # §9.3 #17 scrutiny #5 — pre-fix this only treated "running" as in-flight,
 # missing pausing/recovering/cancelling/queued/paused. watch_until_idle
 # would then declare "settled" mid-transition and the next iter would race
@@ -615,6 +670,10 @@ def _group_phase(status: dict[str, Any]) -> dict[str, Any]:
 # Mirrored here instead of imported to keep playwright_smoke.py free of
 # cross-package imports from tools/phase145_uat/ — drift is pinned by
 # TestHarnessPhaseSetsMatchCanonical in tests/test_phase145_run_session.py.
+# P1 review, second round: how many polls the pause check waits out a
+# stale PAUSING body for, after the pause POST returned, before it decides.
+_PAUSE_CHECK_MAX_POLLS: int = 5
+
 _NON_RUNNING_PHASES: frozenset[str] = frozenset({
     "idle", "completed", "cancelled", "failed",
 })
@@ -677,6 +736,7 @@ def _check_disk_consistency(
             if not (idx_dir / manifest).is_file():
                 ctx.summary.anomaly_count += 1
                 ctx.log(Event(now, "anomaly", {
+                    **_stage_context(group_phase, stage_id),
                     "subtype": "api_complete_disk_missing_manifest",
                     "stage": stage_id,
                     "group": group_name,
@@ -690,11 +750,16 @@ def _check_group_phase_consistency(
     dom: dict[str, dict[str, Any]],
     ctx: "RunContext",
     now: float,
+    gate: "_PersistenceGate",
 ) -> None:
     """Phase 118 extra scrutiny: if a group's API phase is terminal for
     this run, no stage row in that group should be DOM-rendered as
     `running`. Catches stale-spinner-after-group-finish bugs (the
     F-NEW-4 family).
+
+    H1: scored through `gate` per (group, stage): a hit counts once it
+    holds for 2 polls; a one-poll hit (A2, the companion of the P2
+    post-completion flicker) is logged as `anomaly_transient`.
 
     §9.3 second-pass audit: pre-fix only fired on `completed`, missing
     the same bug class for `failed` and `cancelled`. The canonical
@@ -708,48 +773,126 @@ def _check_group_phase_consistency(
     # (which catches drift in the run_session.py _TERMINAL_PHASES superset).
     canonical_terminal = {"completed", "failed", "cancelled"}
     for group_name, gslot in group_phase.items():
-        if not gslot or gslot.get("phase") not in canonical_terminal:
-            continue
+        terminal = bool(gslot) and gslot.get("phase") in canonical_terminal
         for stage_id, g in STAGE_ORDER:
             if g != group_name:
                 continue
             row = dom.get(stage_id)
-            if not row:
-                continue
-            if canon_dom_state(row.get("state", "") or "") == "running":
-                ctx.summary.anomaly_count += 1
-                ctx.log(Event(now, "anomaly", {
+            payload: Optional[dict[str, Any]] = None
+            if terminal and row and canon_dom_state(row.get("state", "") or "") == "running":
+                payload = {
+                    **_stage_context(group_phase, stage_id),
                     "subtype": "group_completed_but_stage_dom_running",
                     "stage": stage_id,
                     "group": group_name,
                     "dom": {"state": row.get("state"), "progress": row.get("progress")},
-                }))
+                }
+            _gate_anomaly(ctx, gate, f"group_phase:{stage_id}", payload, now)
 
 
-def _check_barrier_ui(api: Api, pid: str, page: Page, ctx: "RunContext", now: float) -> None:
-    """Phase 118 extra scrutiny: when the API reports a barrier is active,
-    the panel should expose a barrier indicator. We intentionally don't
-    fail loudly here because barrier-indicator visibility may be hidden
-    by panel state — log as anomaly if API says barrier active but the
-    indicator isn't in the DOM at all.
+# H3: the dashboard reads the barrier from its 10 s /pipeline/health poll,
+# so for up to ~10 s after the API reports one the panel shows neither the
+# RebuildingRow nor the banner. 15 s covers that poll, one 2 s status poll
+# and margin; measured from the first poll that saw this barrier.
+BARRIER_UI_GRACE_SECONDS: float = 15.0
+
+
+def _barrier_ui_verdict(
+    barrier: dict[str, Any],
+    group_phase: dict[str, Any],
+    *,
+    rebuilding_row_present: bool,
+    banner_present: bool,
+    active_for_s: float,
+) -> Optional[str]:
+    """What the panel must show for an active barrier, by reason (H3).
+
+    Mirrors the panel's design:
+      - reason `rebuild`: the sticky RebuildingRow (`rebuilding-row`)
+        shows and the banner hides (`rebuildScope`, `BarrierIndicator`
+        with `pipelineActive || isRebuilding`).
+      - any other reason: the banner (`pipeline-barrier-indicator`) hides
+        while a group runs and shows when no group is active. A paused /
+        queued / transitional group expects neither: the panel's
+        per-stage running flags decide, and they are not the API phase.
+
+    A rebuild barrier also needs a rebuild: some group running, paused or
+    in between (P1 review). With every group idle or terminal the panel
+    shows the RebuildingRow over nothing to watch or resume, whatever the
+    DOM shows. Two causes, told apart by subtype (P1 review, second round):
+    a group that failed or was cancelled leaves its rebuild barrier up by
+    design (REFERENCE §6.2, Thread B / M3; also a barrier an earlier
+    iteration's failed run left), `rebuild_barrier_after_failed_run`; with
+    none, the orphan a pause that settled a Rebuild All between groups
+    without parking the next one leaves, `rebuild_barrier_without_active_run`.
+
+    Returns the disagreement subtype, or None. Nothing is expected inside
+    BARRIER_UI_GRACE_SECONDS of the barrier first being seen.
     """
+    if not barrier.get("active") or active_for_s < BARRIER_UI_GRACE_SECONDS:
+        return None
+    phases = {(slot or {}).get("phase") for slot in group_phase.values()}
+    if barrier.get("reason") == "rebuild":
+        if phases <= _NON_RUNNING_PHASES | {None}:
+            if phases & {"failed", "cancelled"}:
+                return "rebuild_barrier_after_failed_run"
+            return "rebuild_barrier_without_active_run"
+        return None if rebuilding_row_present else "rebuild_barrier_but_rebuilding_row_absent"
+    if "running" in phases:
+        return "barrier_banner_shown_while_group_running" if banner_present else None
+    if phases <= _NON_RUNNING_PHASES | {None}:
+        return None if banner_present else "barrier_active_but_indicator_absent"
+    return None
+
+
+def _testid_present(page: Page, testid: str) -> bool:
     try:
-        st = api.status(pid)
+        return page.locator(f'[data-testid="{testid}"]').count() > 0
     except Exception:
-        return
-    bar = st.get("barrier") or {}
-    if not bar.get("active"):
-        return
-    try:
-        present = page.locator('[data-testid="pipeline-barrier-indicator"]').count() > 0
-    except Exception:
-        present = False
-    if not present:
-        ctx.summary.anomaly_count += 1
-        ctx.log(Event(now, "anomaly", {
-            "subtype": "barrier_active_but_indicator_absent",
-            "api_barrier": bar,
-        }))
+        return False
+
+
+def _check_barrier_ui(
+    status: dict[str, Any],
+    page: Page,
+    ctx: "RunContext",
+    now: float,
+    *,
+    active_for_s: float,
+    gate: "_PersistenceGate",
+) -> None:
+    """Phase 118 extra scrutiny: an active API barrier must be visible in
+    the panel the way the panel's design shows it (`_barrier_ui_verdict`,
+    H3). Logged as an anomaly, never failing; scored through `gate` like
+    the other anomaly checks.
+
+    Judges the poll's own `status` snapshot (it used to fetch a second
+    one, so the barrier and the DOM scrape described different moments).
+    """
+    bar = status.get("barrier") or {}
+    payload: Optional[dict[str, Any]] = None
+    if bar.get("active"):
+        row = _testid_present(page, "rebuilding-row")
+        banner = _testid_present(page, "pipeline-barrier-indicator")
+        subtype = _barrier_ui_verdict(
+            bar, _group_phase(status), rebuilding_row_present=row,
+            banner_present=banner, active_for_s=active_for_s,
+        )
+        if subtype is not None:
+            payload = {
+                "subtype": subtype,
+                "api_barrier": bar,
+                "barrier_active_for_s": round(active_for_s, 1),
+                "rebuilding_row_present": row,
+                "banner_present": banner,
+                # H5: the barrier is not per-stage; carry every group's
+                # phase / finished_at instead.
+                "groups": {
+                    g: {"phase": slot.get("phase"), "finished_at": slot.get("finished_at")}
+                    for g, slot in _group_phase(status).items()
+                },
+            }
+    _gate_anomaly(ctx, gate, "barrier", payload, now)
 
 
 def _queue_snapshot_for(api: Api, pid: str) -> Optional[dict[str, Any]]:
@@ -790,21 +933,72 @@ def _queue_snapshot_for(api: Api, pid: str) -> Optional[dict[str, Any]]:
 # (PERSISTENCE - 1) × poll_interval seconds (4s at defaults).
 INVARIANT_PERSISTENCE_TICKS = 2
 
+# Keys of an invariant's `evidence["failures"]` entries that say WHICH row
+# or group failed, and in which group phase (I1/I13: group + phase;
+# I2/I14/I15/I16: stage_id; I3: group + phase + downstream_stage). The
+# rest is detail that may change between ticks.
+_FAILURE_IDENTITY_KEYS: tuple[str, ...] = ("group", "phase", "stage_id", "downstream_stage")
+
+
+def _failure_identities(evidence: Any) -> frozenset[str]:
+    """The rows/groups an evidence dict's failures are about (H4).
+
+    I13 adds its failure mode (indicator missing vs duplicated), so two
+    different one-tick lags in one group are two incidents; a phase
+    change (pausing → paused) likewise starts a new one.
+
+    Empty for evidence without a `failures` list (anomaly evidence):
+    those streaks continue only on an identical signature. Desync
+    evidence carries its stage as the one failure (`_gate_desync`), so a
+    stage's streak survives a change of subtype.
+    """
+    failures = evidence.get("failures") if isinstance(evidence, dict) else None
+    if not isinstance(failures, list):
+        return frozenset()
+    out = set()
+    for f in failures:
+        if not isinstance(f, dict):
+            continue
+        ident = [(k, str(f[k])) for k in _FAILURE_IDENTITY_KEYS if k in f]
+        if isinstance(f.get("marked_count"), int):
+            ident.append(("mode", "missing" if f["marked_count"] == 0 else "duplicated"))
+        if ident:
+            out.add(json.dumps(ident))
+    return frozenset(out)
+
 
 def _should_emit_invariant_failure(
     invariant_id: str,
     evidence: dict[str, Any],
     *,
-    pending: dict[str, tuple[str, int]],
+    pending: dict[str, tuple[str, int, int]],
     last_emitted: dict[str, str],
     persistence: int = INVARIANT_PERSISTENCE_TICKS,
+    transients: Optional[list[tuple[str, int]]] = None,
 ) -> bool:
     """Decide whether THIS observation should produce an event.
 
-    Mutates `pending` and `last_emitted` in place. Returns True iff this
-    tick is the first to cross the persistence threshold for the current
-    evidence signature; returns False both during the warm-up ticks
-    (count < persistence) and on identical re-observations after emit.
+    Mutates `pending` and `last_emitted` in place. `pending[id]` is
+    `(signature, streak_ticks, signature_ticks)`: consecutive failing
+    ticks of the streak, and of the current exact signature.
+
+    A changed signature continues the streak when it is about the same
+    rows or groups in the same mode (`_failure_identities` overlap, H4):
+    a failure whose details shift every tick — a multi-row lag rolling
+    from {atlas, rules} to {rules, concepts}, a row whose wrong state
+    changes — used to reset the count to 1 and never emit. An unrelated
+    failure (no overlap: a stage-handoff stair, a group whose phase or
+    I13 mode changed) ends the streak and starts a new one, which is a
+    new incident for dedup.
+
+    Returns True once per streak, on the first tick it reaches
+    `persistence`; later in the streak only for a new signature that has
+    itself held for `persistence` ticks (a value climbing every tick does
+    not emit every tick). False during warm-up and on re-observations.
+
+    When a new streak replaces one that never reached the threshold, the
+    replaced `(signature, ticks)` is appended to `transients` (if given):
+    that streak ended as a transient.
 
     Evidence is serialised with sort_keys + default=str so the signature
     is stable across runs and dict-iteration order. Any unhashable or
@@ -814,11 +1008,21 @@ def _should_emit_invariant_failure(
     """
     sig = json.dumps(evidence, sort_keys=True, default=str)
     prev = pending.get(invariant_id)
-    new_count = prev[1] + 1 if (prev and prev[0] == sig) else 1
-    pending[invariant_id] = (sig, new_count)
-    if new_count < persistence:
+    if prev and prev[0] == sig:
+        streak, sig_ticks = prev[1] + 1, prev[2] + 1
+    elif prev and _failure_identities(evidence) & _failure_identities(json.loads(prev[0])):
+        streak, sig_ticks = prev[1] + 1, 1
+    else:
+        streak, sig_ticks = 1, 1
+        if prev:
+            last_emitted.pop(invariant_id, None)  # new incident
+            if prev[1] < persistence and transients is not None:
+                transients.append((prev[0], prev[1]))
+    pending[invariant_id] = (sig, streak, sig_ticks)
+    if streak < persistence:
         return False
-    if last_emitted.get(invariant_id) == sig:
+    emitted = last_emitted.get(invariant_id)
+    if emitted is not None and (emitted == sig or sig_ticks < persistence):
         return False
     last_emitted[invariant_id] = sig
     return True
@@ -826,17 +1030,289 @@ def _should_emit_invariant_failure(
 
 def _clear_pending_invariant(
     invariant_id: str,
-    pending: dict[str, tuple[str, int]],
-) -> None:
+    pending: dict[str, tuple[str, int, int]],
+    persistence: int = INVARIANT_PERSISTENCE_TICKS,
+) -> Optional[tuple[str, int]]:
     """Drop the persistence buffer for an invariant that just passed.
 
     A pass between failures resets the consecutive-tick counter — the
-    next failure starts a fresh persistence countdown. Without this an
-    intermittent bug that flickered pass/fail/pass/fail would never
-    accumulate to PERSISTENCE consecutive failing ticks and would stay
-    silent.
+    next failure starts a fresh persistence countdown, so a flicker
+    (fail/pass/fail) never adds up to PERSISTENCE consecutive ticks.
+
+    Returns the dropped `(signature, ticks)` when the streak ended below
+    the threshold (a transient), else None.
     """
-    pending.pop(invariant_id, None)
+    prev = pending.pop(invariant_id, None)
+    if prev is not None and prev[1] < persistence:
+        return prev[0], prev[1]
+    return None
+
+
+@dataclass
+class _GateStep:
+    emit: bool        # this observation crossed the threshold: log the failure
+    ticks: int        # consecutive polls the current streak has failed
+    transients: list[dict[str, Any]]  # payloads of streaks this one replaced
+
+
+@dataclass
+class _PersistenceGate:
+    """The 2-poll persistence + dedup gate, keyed per check.
+
+    H1 (SCORECARD_uat_m1_2026-10-18): desyncs, the group-phase and
+    barrier anomalies and the §8 invariants all score through this gate,
+    built on `_should_emit_invariant_failure` / `_clear_pending_invariant`.
+    A disagreement scores once it holds for INVARIANT_PERSISTENCE_TICKS
+    consecutive polls; a streak that ends sooner (the check passes, or a
+    different signature replaces it) is returned as a transient so the
+    caller can log it without failing. A pass also clears the dedup
+    signature, so a disagreement that recurs after clearing scores again.
+
+    `payloads` holds the latest payload of each pending streak; it is what
+    a transient event carries, plus `ticks`.
+    """
+
+    pending: dict[str, tuple[str, int, int]] = field(default_factory=dict)
+    last_emitted: dict[str, str] = field(default_factory=dict)
+    payloads: dict[str, dict[str, Any]] = field(default_factory=dict)
+
+    def has_sub_threshold(self) -> bool:
+        """A streak is pending that has not reached the threshold yet."""
+        return any(p[1] < INVARIANT_PERSISTENCE_TICKS for p in self.pending.values())
+
+    def flush(self) -> list[dict[str, Any]]:
+        """End every streak — the watch is returning, or a reload broke
+        the observation. Returns the transients; clears all state."""
+        out = [t for t in (self.clear(key) for key in list(self.pending)) if t is not None]
+        self.pending.clear()
+        self.payloads.clear()
+        self.last_emitted.clear()
+        return out
+
+    def observe(self, key: str, evidence: dict[str, Any], payload: dict[str, Any]) -> _GateStep:
+        replaced: list[tuple[str, int]] = []
+        prev_payload = self.payloads.get(key)
+        emit = _should_emit_invariant_failure(
+            key, evidence, pending=self.pending, last_emitted=self.last_emitted,
+            transients=replaced,
+        )
+        self.payloads[key] = payload
+        transients = [
+            {**prev_payload, "ticks": ticks}
+            for _sig, ticks in replaced if prev_payload is not None
+        ]
+        return _GateStep(emit=emit, ticks=self.pending[key][1], transients=transients)
+
+    def clear(self, key: str) -> Optional[dict[str, Any]]:
+        dropped = _clear_pending_invariant(key, self.pending)
+        payload = self.payloads.pop(key, None)
+        self.last_emitted.pop(key, None)
+        if dropped is None or payload is None:
+            return None
+        return {**payload, "ticks": dropped[1]}
+
+
+def _log_transients(
+    ctx: "RunContext", kind: str, transients: list[dict[str, Any]], now: float,
+) -> None:
+    """Log `<kind>_transient` events (desync / anomaly) and count them."""
+    for t in transients:
+        if kind == "desync":
+            ctx.summary.desync_transient_count += 1
+        else:
+            ctx.summary.anomaly_transient_count += 1
+        ctx.log(Event(now, f"{kind}_transient", t))
+
+
+def _gate_anomaly(
+    ctx: "RunContext",
+    gate: _PersistenceGate,
+    key: str,
+    payload: Optional[dict[str, Any]],
+    now: float,
+) -> None:
+    """Feed one anomaly check's per-poll result through the gate.
+
+    `payload` None means the check agreed this poll. A hit scores (anomaly
+    event, anomaly_count) once it holds for 2 polls; shorter hits are
+    logged as `anomaly_transient`.
+    """
+    if payload is None:
+        t = gate.clear(key)
+        if t is not None:
+            _log_transients(ctx, "anomaly", [t], now)
+        return
+    evidence = {k: payload.get(k) for k in ("subtype", "group", "stage")}
+    step = gate.observe(key, evidence, payload)
+    _log_transients(ctx, "anomaly", step.transients, now)
+    if step.emit:
+        ctx.summary.anomaly_count += 1
+        ctx.log(Event(now, "anomaly", {**payload, "ticks": step.ticks}))
+
+
+def _stage_disagreement(
+    api_state: Optional[str],
+    api_progress: Optional[int],
+    dom_row: dict[str, Any],
+    *,
+    any_running: bool,
+) -> Optional[tuple[str, str]]:
+    """The per-stage desync rule for one poll: `(subtype, detail)` or None.
+
+    See desync-rules.md (.claude/skills/playwright-smoke/references/).
+    """
+    dom_state_raw = dom_row.get("state", "") or ""
+    dom_canon = canon_dom_state(dom_state_raw)
+
+    disagreement: Optional[tuple[str, str]] = None
+    if api_state == "running" and dom_canon != "running":
+        disagreement = ("api_running_dom_not_running", dom_state_raw)
+    elif api_state == "paused" and dom_state_raw != "paused":
+        # H2: a paused group's current stage renders `paused` (REFERENCE
+        # §7.2), whatever its resolved state. Compared raw: canon folds
+        # `paused` into `pending`.
+        disagreement = ("api_paused_dom_not_paused", dom_state_raw)
+    elif api_state == "complete" and dom_canon in {"running", "failed"}:
+        # The API says we already finished this stage in the
+        # current run, but the DOM still shows work happening.
+        disagreement = ("api_complete_dom_still_running", dom_state_raw)
+    elif api_state == "running" and api_progress is not None:
+        dom_progress = dom_row.get("progress")
+        if isinstance(dom_progress, (int, float)) and abs(api_progress - int(dom_progress)) > 5:
+            disagreement = ("progress_gap", f"api={api_progress}% dom={int(dom_progress)}%")
+
+    # Idle lie: API has no running group, DOM claims running.
+    if api_state is None and not any_running and dom_canon == "running":
+        disagreement = ("dom_claims_running_while_api_idle", dom_state_raw)
+    return disagreement
+
+
+def _invariant_counters(ctx: "RunContext", invariant_id: str) -> dict[str, int]:
+    return ctx.summary.invariant_counters.setdefault(
+        invariant_id, {"evaluated": 0, "vacuous": 0, "transient": 0, "emitted": 0},
+    )
+
+
+def _flush_gates(
+    ctx: "RunContext",
+    now: float,
+    *,
+    desync_gate: _PersistenceGate,
+    anomaly_gate: _PersistenceGate,
+    invariant_gate: Optional[_PersistenceGate] = None,
+) -> None:
+    """End every pending streak and log the ones below the threshold as
+    transients. Called before watch_until_idle returns (else a one-poll
+    hit on the last poll vanished — review of H1) and, for the desync and
+    anomaly gates only, on a scheduled refresh: a lag before the reload
+    and one after it are two observations, not one 2-poll streak."""
+    _log_transients(ctx, "desync", desync_gate.flush(), now)
+    _log_transients(ctx, "anomaly", anomaly_gate.flush(), now)
+    if invariant_gate is None:
+        return
+    for t in invariant_gate.flush():
+        _invariant_counters(ctx, t["invariant_id"])["transient"] += 1
+        ctx.log(Event(now, "invariant_transient", t))
+
+
+def _gate_invariants(
+    ctx: "RunContext",
+    page: Page,
+    gate: _PersistenceGate,
+    results: list[Any],
+    now: float,
+) -> bool:
+    """Count and gate one poll's §8 invariant results (H4).
+
+    Every result bumps its invariant's `evaluated` counter (and `vacuous`
+    when it compared nothing). A failure emits `invariant_failure` once
+    it holds for 2 polls; a failing streak that ends sooner — the
+    invariant passes, or an unrelated failure replaces it — is logged as
+    `invariant_transient`. Returns True iff a failure was emitted.
+    """
+    emitted_any = False
+    for r in results:
+        c = _invariant_counters(ctx, r.invariant_id)
+        c["evaluated"] += 1
+        if getattr(r, "vacuous", False):
+            c["vacuous"] += 1
+        step: Optional[_GateStep] = None
+        if r.passed:
+            cleared = gate.clear(r.invariant_id)
+            transients = [cleared] if cleared is not None else []
+        else:
+            payload = {"invariant_id": r.invariant_id, "label": r.label, "evidence": r.evidence}
+            step = gate.observe(r.invariant_id, r.evidence, payload)
+            transients = step.transients
+        for t in transients:
+            c["transient"] += 1
+            ctx.log(Event(now, "invariant_transient", t))
+        if step is None or not step.emit:
+            continue
+        c["emitted"] += 1
+        ctx.summary.invariant_failure_count += 1
+        ctx.log(Event(now, "invariant_failure", {
+            "invariant_id": r.invariant_id,
+            "label": r.label,
+            "evidence": r.evidence,
+            "ticks": step.ticks,
+        }))
+        ctx.snap(page, f"invariant_{r.invariant_id}_FAIL")
+        emitted_any = True
+    return emitted_any
+
+
+def _gate_desync(
+    ctx: "RunContext",
+    page: Page,
+    gate: _PersistenceGate,
+    stage_id: str,
+    disagreement: Optional[tuple[str, str]],
+    *,
+    api_state: Optional[str],
+    api_progress: Optional[int],
+    dom_row: dict[str, Any],
+    group_phase: dict[str, Any],
+    now: float,
+) -> bool:
+    """Feed one stage's per-poll disagreement through the gate.
+
+    Returns True iff a failing `desync` was emitted this poll. The first
+    poll of a streak takes the screenshot (the moment triage needs, even
+    when the streak turns out transient); the scoring poll takes another.
+    """
+    if disagreement is None:
+        t = gate.clear(stage_id)
+        if t is not None:
+            _log_transients(ctx, "desync", [t], now)
+        return False
+    kind = disagreement[0]
+    dom_state_raw = dom_row.get("state", "") or ""
+    payload: dict[str, Any] = {
+        "stage": stage_id,
+        "subtype": kind,
+        "api": {"state": api_state, "progress": api_progress},
+        "dom": {"state": dom_state_raw, "progress": dom_row.get("progress"),
+                "canon": canon_dom_state(dom_state_raw)},
+        **_stage_context(group_phase, stage_id),  # H5
+    }
+    # The streak is the stage's (P1 review): a stage that disagrees on
+    # consecutive polls scores even when the kind of disagreement changes
+    # every poll (DOM idle, then a progress gap, ...). The subtype stays in
+    # the signature, so a new kind held for 2 polls is a new desync.
+    evidence = {"stage": stage_id, "subtype": kind, "failures": [{"stage_id": stage_id}]}
+    step = gate.observe(stage_id, evidence, payload)
+    _log_transients(ctx, "desync", step.transients, now)
+    if step.ticks == 1:
+        shot = ctx.snap(page, f"desync_seen_{stage_id}_{kind}")
+        if shot is not None:
+            payload["screenshot"] = shot.name
+    if not step.emit:
+        return False
+    ctx.summary.desync_count += 1
+    ctx.log(Event(now, "desync", {**payload, "ticks": step.ticks}))
+    ctx.snap(page, f"desync_{stage_id}_{kind}")
+    return True
 
 
 # Phase 145 T3 — scheduled side-effect scheduler. Extracted to a pure
@@ -890,6 +1366,7 @@ def _advance_pause_actions(
     resume_fired: bool,
     pause_target_available: bool,
     polls_since_pause: int = 1,
+    pause_pending: bool = False,
 ) -> tuple[bool, bool, list[str]]:
     """Op-5 scheduler — decide whether the pause / resume side effect
     fires on this tick. Pure function; sibling of
@@ -911,6 +1388,8 @@ def _advance_pause_actions(
         invariant evaluations) of the paused state — the iter proved
         nothing about paused rendering (2026-07-22 refute pass).
         Resume does not need a running target (the group is paused).
+        Nor does it fire while the pause POST is still running
+        (`pause_pending`: the POST runs in the background, P1 review).
       - Both are at-most-once per watch. None threshold = never fire.
     """
     actions: list[str] = []
@@ -925,11 +1404,46 @@ def _advance_pause_actions(
     if (resume_at_secs is not None
             and not resume_fired
             and pause_fired          # pre-tick value: never same-tick as pause
+            and not pause_pending
             and polls_since_pause >= 1
             and elapsed >= resume_at_secs):
         new_resume = True
         actions.append("resume")
     return new_pause, new_resume, actions
+
+
+_BACKGROUND_LOCK = threading.Lock()
+_BACKGROUND_EXECUTOR: Optional[ThreadPoolExecutor] = None
+
+
+def _start_background_call(fn: Any) -> Future[Any]:
+    """Run `fn` on the harness's background thread; returns its future.
+
+    Op-5's pause POST goes here (P1 review): the route blocks up to 30 s on
+    the worker flush, and while it ran inline the watch loop took no polls,
+    so the PAUSING window, where P1 moved the index and blocks dispatch,
+    was never observed or checked. One worker: there is one pause at a time.
+    """
+    global _BACKGROUND_EXECUTOR
+    with _BACKGROUND_LOCK:
+        if _BACKGROUND_EXECUTOR is None:
+            _BACKGROUND_EXECUTOR = ThreadPoolExecutor(
+                max_workers=1, thread_name_prefix="smoke-pause",
+            )
+        return _BACKGROUND_EXECUTOR.submit(fn)
+
+
+def _deferred_resume_at(
+    resume_at_secs: Optional[float],
+    pause_at_secs: Optional[float],
+    pause_returned_at: float,
+) -> Optional[float]:
+    """Op-5: the resume time once the pause POST has returned — the
+    planned paused window (resume_at - pause_at) measured from the return,
+    never earlier than scheduled. None when either time is unset."""
+    if resume_at_secs is None or pause_at_secs is None:
+        return resume_at_secs
+    return max(resume_at_secs, pause_returned_at + (resume_at_secs - pause_at_secs))
 
 
 def _log_pause_action_failure(
@@ -979,6 +1493,68 @@ def _log_pause_action_failure(
     }))
     ctx.summary.error_count += 1
     return "error"
+
+
+def _settle_pause_post(
+    ctx: "RunContext",
+    page: Page,
+    post: Future[Any],
+    group: str,
+    now_wall: float,
+) -> tuple[str, dict[str, Any] | None]:
+    """Log how the scheduled pause POST ended, once it has returned.
+
+    Returns `(outcome, data)`: "paused" (2xx) with the route's body, or
+    `_log_pause_action_failure`'s class ("rejected" | "transport" |
+    "error") and None. A POST still running is an error
+    (`result(timeout=0)` raises); callers wait for it first.
+
+    Since the P1 review the route reports what the pause left: `paused`
+    (False when the flush settled the run COMPLETED), the group's `phase`
+    and the project's `paused_group`. An older daemon's body has no
+    `paused` field.
+    """
+    try:
+        data = post.result(timeout=0)
+    except Exception as e:
+        return _log_pause_action_failure(ctx, now_wall, "pause", group, e), None
+    ctx.log(Event(now_wall, "note", {"detail": "scheduled_pause_returned", "group": group}))
+    ctx.snap(page, "after_scheduled_pause")
+    return "paused", data if isinstance(data, dict) else None
+
+
+def _rebuild_not_parked(group: str | None, parked: str | None, barrier: dict[str, Any]) -> bool:
+    """A pause settled fast_sync or deep enrichment inside a Rebuild All and
+    parked nothing: the scope=all barrier clears only at finalize, so it is
+    left up with no group running or paused (REFERENCE §6.1; the defect the
+    P1 review fixed). The product parks the next group instead."""
+    return (
+        group in ("fast_sync", "deep_enrichment")
+        and parked is None
+        and bool(barrier.get("active"))
+        and barrier.get("reason") == "rebuild"
+        and (barrier.get("scope") or "all") == "all"
+    )
+
+
+def _log_pause_settled(
+    ctx: RunContext,
+    now_wall: float,
+    *,
+    group: str | None,
+    phase: str | None,
+    parked: str | None,
+    source: str,
+) -> None:
+    """The scheduled pause left `group` unpaused (it settled COMPLETED);
+    `parked` is the group paused instead, if any."""
+    ctx.log(Event(now_wall, "note", {
+        "detail": "scheduled_pause_settled",
+        "group": group,
+        "phase": phase,
+        "paused_group": parked,
+        "source": source,
+    }))
 
 
 def _log_unfired_pause(
@@ -1075,15 +1651,19 @@ def watch_until_idle(
     all-barrier). Incremental watches keep the default False: an
     up-to-date project legitimately no-ops.
 
-    Desync rules (all per-stage):
+    Desync rules (all per-stage, `_stage_disagreement`):
         - api says running + dom says not-running → desync
+        - api says paused (paused group's current stage) + dom not paused → desync
         - api says running + dom progress diverges by >5% → desync
-        - api says completed-this-run + dom still running/queued → desync
-        - api group phase is idle AND dom reports running → flagged once as
+        - api says completed-this-run + dom still running/failed → desync
+        - api group phase is idle AND dom reports running →
           "dom_claims_running_while_api_idle" (catches Phase 96D symptom 2/4)
 
-    Each (stage, desync_kind) pair is emitted at most once per transition —
-    repeating the same disagreement every 2s adds noise without information.
+    H1: a disagreement scores (desync event, FAIL) only when the same
+    (stage, kind) holds for 2 consecutive polls; a one-poll hit is a
+    non-failing `desync_transient`. Once scored it is not re-emitted while
+    it persists; it clears when the stage agrees again. The group-phase
+    and barrier anomalies and the §8 invariants use the same gate.
 
     Phase 145 T3 — scheduled mid-run side effects (Op-3 / Op-4):
         - refresh_at_secs: once `elapsed >= N`, call `page.reload()` once,
@@ -1128,16 +1708,27 @@ def watch_until_idle(
     # log readers can correlate against daemon logs / wall-clock UTC.
     t0_mono = time.monotonic()
     last_api_verdict: dict[str, Optional[str]] = {}
-    last_desync_sig: dict[str, tuple[str, str]] = {}
-    # Phase 145 T2: invariant emission state.
-    #   - `pending_invariant_failure`: (invariant_id → (sig, consecutive_count))
-    #     accumulating during the persistence warm-up window.
-    #   - `last_invariant_sig`:        (invariant_id → sig) of the last
-    #     EMITTED failure, used to suppress identical re-fires after
-    #     persistence has been reached.
-    # See _should_emit_invariant_failure for the full contract.
-    pending_invariant_failure: dict[str, tuple[str, int]] = {}
-    last_invariant_sig: dict[str, str] = {}
+    # H1: per-stage desyncs and the group-phase anomaly score only after
+    # 2 consecutive polls (same gate as the invariants, below). The desync
+    # gate's `last_emitted` is the old `last_desync_sig`; a stage that
+    # agrees again clears it.
+    desync_gate = _PersistenceGate()
+    anomaly_gate = _PersistenceGate()
+    # H3: when the current barrier (reason, scope) was first seen, for the
+    # barrier check's grace window. Reset by a scheduled refresh: the
+    # remounted dashboard has to learn the barrier again.
+    barrier_key: Optional[tuple[Any, Any]] = None
+    barrier_since = 0.0
+    # Phase 145 T2: invariant emission state — a per-invariant persistence
+    # buffer (pending) and the last EMITTED signature (dedup). See
+    # _should_emit_invariant_failure for the full contract.
+    invariant_gate = _PersistenceGate()
+    gates = {"desync_gate": desync_gate, "anomaly_gate": anomaly_gate,
+             "invariant_gate": invariant_gate}
+    # Review of H1: a streak still below the threshold when the run settles
+    # gets up to (threshold - 1) more polls to score or clear, so a
+    # disagreement that starts on the settle poll is not dropped.
+    settle_deferrals = 0
     saw_running = False
     idle_since: Optional[float] = None
     next_poll = 0.0
@@ -1163,6 +1754,32 @@ def watch_until_idle(
     pause_target_group: Optional[str] = None
     paused_group: Optional[str] = None
     polls_since_pause = 0
+    # P1 review: the pause POST runs in the background (it blocks up to
+    # 30 s on the worker flush) so polling, and the checks, go on through
+    # PAUSING. Once it returns, the next poll checks that the pause left a
+    # group paused: a stage that finished during the flush can settle the
+    # run COMPLETED instead (with, inside a rebuild, the next group parked).
+    pause_post: Optional[Future[Any]] = None
+    pause_post_group: Optional[str] = None
+    pause_check_pending = False
+    ctx.summary.pause_scheduled = ctx.summary.pause_scheduled or pause_at_secs is not None
+
+    def _drain_pause_post() -> None:
+        """Before returning: wait out a pause POST still running, and log it."""
+        if pause_post is None:
+            return
+        try:
+            pause_post.result(timeout=Api._HEAVY_POST_TIMEOUT_S)
+        except Exception:
+            pass  # logged below
+        _settle_pause_post(ctx, page, pause_post, pause_post_group or "fast_sync", time.time())
+
+    # P1 review, second round: a settle the route reported, checked against
+    # the next poll's barrier (`_rebuild_not_parked`).
+    settled_check: tuple[str, str | None] | None = None
+    # Polls the fallback check (a body without `paused`) has waited out a
+    # stale PAUSING body for.
+    pause_check_polls = 0
 
     while True:
         # B3: now_mono drives all elapsed math (next_poll, idle_since,
@@ -1175,9 +1792,11 @@ def watch_until_idle(
             ctx.log(Event(now_wall, "error", {"detail": "watch_until_idle timeout", "elapsed_s": round(elapsed, 1)}))
             ctx.summary.error_count += 1
             ctx.snap(page, "timeout")
+            _drain_pause_post()
             _log_unfired_pause(ctx, now_wall, pause_at_secs=pause_at_secs,
                                pause_fired=pause_fired, resume_at_secs=resume_at_secs,
                                resume_fired=resume_fired, elapsed=elapsed)
+            _flush_gates(ctx, now_wall, **gates)
             return False
 
         # Phase 145 T3: scheduled side effects. _advance_scheduled_actions
@@ -1212,6 +1831,11 @@ def watch_until_idle(
                     # in the recovery block below as soon as the panel
                     # re-hydrates (avoids racing React's mount).
                     post_reload_recovery = True
+                    barrier_key = None
+                    # Desync / anomaly streaks end here (the invariant gate
+                    # keeps its buffer across the reload, T3 design).
+                    _flush_gates(ctx, now_wall, desync_gate=desync_gate,
+                                 anomaly_gate=anomaly_gate)
                     ctx.snap(page, "after_scheduled_refresh")
             elif action == "update":
                 ctx.log(Event(now_wall, "note", {
@@ -1269,6 +1893,58 @@ def watch_until_idle(
                 else:
                     ctx.snap(page, "after_scheduled_update")
 
+        # Op-5: the background pause POST has returned.
+        if pause_post is not None and pause_post.done():
+            outcome, pause_data = _settle_pause_post(
+                ctx, page, pause_post, pause_post_group or "fast_sync", now_wall,
+            )
+            group = pause_post_group or "fast_sync"
+            pause_post, pause_post_group = None, None
+            if outcome == "rejected":
+                # The group finished in the observation→post race;
+                # no pause happened. Un-latch so the scheduler
+                # retries against the next running group — or the
+                # never-fired note surfaces at exit. A rejected
+                # pause must never silently count as coverage.
+                pause_fired = False
+            else:
+                # On transport/timeout/error the synchronous pause route
+                # may still have completed server-side after the client
+                # gave up. Remember the target so the resume aims at the
+                # right group — a resume against a not-paused group is
+                # just a rejected note.
+                paused_group = group
+                reported = outcome == "paused" and pause_data is not None and "paused" in pause_data
+                if reported and pause_data.get("paused") is False:
+                    # P1 review, second round: the route reports the settle.
+                    # A poll check could read a stale PAUSING body (the
+                    # status cache's 2 s timeout fallback) and call it fine.
+                    parked = pause_data.get("paused_group")
+                    _log_pause_settled(ctx, now_wall, group=group, phase=pause_data.get("phase"),
+                                       parked=parked, source="pause_response")
+                    if parked:
+                        paused_group = parked
+                    settled_check = (group, parked)
+                # A body without the field (an older daemon): the next poll checks.
+                pause_check_pending = outcome == "paused" and not reported
+                pause_check_polls = 0
+                # The paused window is observed from here: the resume needs
+                # a poll after it, and no streak continues across it.
+                polls_since_pause = 0
+                _flush_gates(ctx, now_wall, desync_gate=desync_gate,
+                             anomaly_gate=anomaly_gate)
+                # Start the planned paused window (resume_at - pause_at) when
+                # the POST returns, or an overdue resume fires one poll after
+                # the pause lands and the paused state is barely observed.
+                resume_at_secs = _deferred_resume_at(
+                    resume_at_secs, pause_at_secs, time.monotonic() - t0_mono,
+                )
+                if resume_at_secs is not None:
+                    ctx.log(Event(time.time(), "note", {
+                        "detail": "scheduled_resume_deferred",
+                        "resume_at_s": round(resume_at_secs, 1),
+                    }))
+
         # Op-5: pause/resume scheduled side effects. Separate pure
         # scheduler so _advance_scheduled_actions' pinned 3-tuple
         # contract stays untouched. pause_target_group is the previous
@@ -1281,6 +1957,7 @@ def watch_until_idle(
             resume_fired=resume_fired,
             pause_target_available=pause_target_group is not None,
             polls_since_pause=polls_since_pause,
+            pause_pending=pause_post is not None,
         )
         for action in pause_actions:
             if action == "pause":
@@ -1293,27 +1970,14 @@ def watch_until_idle(
                 }))
                 ctx.snap(page, "before_scheduled_pause")
                 polls_since_pause = 0
-                try:
-                    api.pause(pid, group)
-                except Exception as e:
-                    cls = _log_pause_action_failure(ctx, now_wall, "pause", group, e)
-                    if cls == "rejected":
-                        # The group finished in the observation→post race;
-                        # no pause happened. Un-latch so the scheduler
-                        # retries against the next running group — or the
-                        # never-fired note surfaces at exit. A rejected
-                        # pause must never silently count as coverage.
-                        pause_fired = False
-                    else:
-                        # Transport/timeout/error: the synchronous pause
-                        # route may still have completed server-side after
-                        # the client gave up. Remember the target so the
-                        # resume aims at the right group — a resume against
-                        # a not-paused group is just a rejected note.
-                        paused_group = group
-                else:
-                    paused_group = group
-                    ctx.snap(page, "after_scheduled_pause")
+                # A pause changes the expected row state: no desync or
+                # anomaly streak continues across it (live re-run finding).
+                _flush_gates(ctx, now_wall, desync_gate=desync_gate,
+                             anomaly_gate=anomaly_gate)
+                # In the background: polling goes on while the route waits
+                # out the worker flush (resolved above once it returns).
+                pause_post = _start_background_call(lambda g=group: api.pause(pid, g))
+                pause_post_group = group
             elif action == "resume":
                 group = paused_group or pause_target_group or "fast_sync"
                 ctx.log(Event(now_wall, "note", {
@@ -1323,6 +1987,8 @@ def watch_until_idle(
                     "scheduled_at_s": resume_at_secs,
                 }))
                 ctx.snap(page, "before_scheduled_resume")
+                _flush_gates(ctx, now_wall, desync_gate=desync_gate,
+                             anomaly_gate=anomaly_gate)
                 try:
                     api.resume(pid, group)
                 except Exception as e:
@@ -1380,6 +2046,47 @@ def watch_until_idle(
             )
             if pause_fired:
                 polls_since_pause += 1
+            ctx.summary.poll_count += 1
+            phases_now = {g: slot.get("phase") for g, slot in _group_phase(status).items()}
+            if pause_fired and not resume_fired:
+                if "paused" in phases_now.values():
+                    ctx.summary.paused_poll_count += 1
+                if "pausing" in phases_now.values():
+                    ctx.summary.pausing_poll_count += 1
+            barrier_now = status.get("barrier") or {}
+            if pause_check_pending:
+                # P1: a stage that finished during the flush settles the
+                # run COMPLETED, not paused; inside a rebuild the next group
+                # is parked PAUSED instead, and the resume must target it.
+                # Fallback for a pause body without `paused`. After a 2xx
+                # the run has settled, so only a stale body says PAUSING:
+                # wait for a fresh one (bounded) rather than take it.
+                target_phase = phases_now.get(paused_group or "")
+                pause_check_polls += 1
+                if target_phase != "pausing" or pause_check_polls >= _PAUSE_CHECK_MAX_POLLS:
+                    pause_check_pending = False
+                    if target_phase not in ("paused", "pausing"):
+                        parked = next((g for g, ph in phases_now.items() if ph == "paused"), None)
+                        _log_pause_settled(ctx, now_wall, group=paused_group, phase=target_phase,
+                                           parked=parked, source="status_poll")
+                        settled_check = (paused_group or "", parked)
+                        if parked is not None:
+                            paused_group = parked
+            if settled_check is not None:
+                settled_group, parked = settled_check
+                settled_check = None
+                if _rebuild_not_parked(settled_group, parked, barrier_now):
+                    # A §6.1 violation, not a missed sample: the row FAILs
+                    # (ok, so the summary's pass carries it into the Notes).
+                    ok = False
+                    ctx.log(Event(now_wall, "error", {
+                        "where": "scheduled_pause",
+                        "detail": "pause_settled_rebuild_not_parked",
+                        "group": settled_group,
+                        "paused_group": parked,
+                        "barrier": {k: barrier_now.get(k) for k in ("active", "reason", "scope")},
+                    }))
+                    ctx.summary.error_count += 1
 
             # Phase 118 extra scrutiny — non-blocking anomaly checks. Run
             # AFTER the canonical desync detector (below) so it remains
@@ -1387,10 +2094,19 @@ def watch_until_idle(
             # changing existing pass criteria.
             api_stages = status.get("stages") or {}
             group_phase_for_extras = _group_phase(status)
-            _check_group_phase_consistency(api_stages, group_phase_for_extras, dom, ctx, now_wall)
+            _check_group_phase_consistency(
+                api_stages, group_phase_for_extras, dom, ctx, now_wall, anomaly_gate,
+            )
             if repo_path is not None:
                 _check_disk_consistency(repo_path, api_stages, group_phase_for_extras, ctx, now_wall)
-            _check_barrier_ui(api, pid, page, ctx, now_wall)
+            bar = status.get("barrier") or {}
+            bar_key = (bar.get("reason"), bar.get("scope")) if bar.get("active") else None
+            if bar_key != barrier_key:
+                barrier_key, barrier_since = bar_key, now_mono
+            _check_barrier_ui(
+                status, page, ctx, now_wall,
+                active_for_s=now_mono - barrier_since, gate=anomaly_gate,
+            )
             if running:
                 saw_running = True
                 idle_since = None
@@ -1415,65 +2131,44 @@ def watch_until_idle(
                         ctx.snap(page, f"{group}_{stage_id}_{api_state}")
                     last_api_verdict[stage_id] = api_state
 
-                # Dedupe desync emission: only on signature change.
                 dom_row = dom.get(stage_id)
                 if dom_row is None or elapsed <= startup_grace_seconds:
                     continue
 
-                dom_state_raw = dom_row.get("state", "") or ""
-                dom_canon = canon_dom_state(dom_state_raw)
-
-                disagreement: Optional[tuple[str, str]] = None
-                if api_state == "running" and dom_canon != "running":
-                    disagreement = ("api_running_dom_not_running", dom_state_raw)
-                elif api_state == "complete" and dom_canon in {"running", "failed"}:
-                    # The API says we already finished this stage in the
-                    # current run, but the DOM still shows work happening.
-                    disagreement = ("api_complete_dom_still_running", dom_state_raw)
-                elif api_state == "running" and api_progress is not None:
-                    dom_progress = dom_row.get("progress")
-                    if isinstance(dom_progress, (int, float)) and abs(api_progress - int(dom_progress)) > 5:
-                        disagreement = ("progress_gap", f"api={api_progress}% dom={int(dom_progress)}%")
-
-                # Idle lie: API has no running group, DOM claims running.
-                if api_state is None and not running and dom_canon == "running":
-                    disagreement = ("dom_claims_running_while_api_idle", dom_state_raw)
-
-                if disagreement is None:
-                    continue
-
-                prev_sig = last_desync_sig.get(stage_id)
-                if prev_sig == disagreement:
-                    continue  # same disagreement we already logged
-                last_desync_sig[stage_id] = disagreement
-                ctx.summary.desync_count += 1
-                ctx.log(Event(now_wall, "desync", {
-                    "stage": stage_id,
-                    "subtype": disagreement[0],
-                    "api": {"state": api_state, "progress": api_progress},
-                    "dom": {"state": dom_state_raw, "progress": dom_row.get("progress"), "canon": dom_canon},
-                }))
-                ctx.snap(page, f"desync_{stage_id}_{disagreement[0]}")
-                ok = False
+                # H1: scored through the 2-poll gate; a one-poll hit is a
+                # non-failing desync_transient.
+                disagreement = _stage_disagreement(
+                    api_state, api_progress, dom_row, any_running=running,
+                )
+                if _gate_desync(
+                    ctx, page, desync_gate, stage_id, disagreement,
+                    api_state=api_state, api_progress=api_progress,
+                    dom_row=dom_row, group_phase=group_phase, now=now_wall,
+                ):
+                    ok = False
 
             # Phase 145 T2: §8 invariant checks. Run on every API-poll tick
             # (~2s cadence — same loop as the desync detector) AFTER the
-            # per-stage desync loop so this block sees the same `status` /
-            # DOM snapshot. Gated on the same startup_grace_seconds
-            # threshold as desyncs so the panel has time to hydrate before
-            # we assert against an empty DOM. Only failures are emitted —
-            # passes would generate ~4 invariants × 30 polls/min = ~7k
-            # lines on an hour-long run with zero information value.
-            # Two-layer suppression on emission:
-            #   1. Persistence gate: same evidence-signature must persist
-            #      across INVARIANT_PERSISTENCE_TICKS consecutive polls
-            #      before firing (absorbs SSE/DOM commit-lag races during
-            #      pause→resume and recovering windows).
+            # per-stage desync loop, against the same `status` snapshot.
+            # The DOM is NOT the same snapshot: every invariant re-scrapes
+            # it (`invariants._scrape_rows`), after the desync loop and its
+            # screenshots, so a row can move between the desync scrape and
+            # the invariant scrapes (H5, SCORECARD_uat_m1_2026-10-18).
+            # Gated on the same startup_grace_seconds threshold as desyncs
+            # so the panel has time to hydrate before we assert against an
+            # empty DOM. Passes are not logged as events (~7k lines/hour);
+            # they are counted per invariant in summary.json (H4).
+            # Two-layer suppression on emission (_gate_invariants):
+            #   1. Persistence gate: the failure must persist across
+            #      INVARIANT_PERSISTENCE_TICKS consecutive polls before
+            #      firing (absorbs SSE/DOM commit-lag races during
+            #      pause→resume and recovering windows); a shorter streak
+            #      is logged as `invariant_transient`.
             #   2. Dedup: once emitted, identical re-observations are
             #      suppressed until the evidence-signature changes.
             # Phase 145 T3: also gated on `not post_reload_recovery` so
             # the empty-DOM tick that follows a scheduled refresh does
-            # NOT call _clear_pending_invariant on a real bug whose
+            # NOT clear the pending buffer of a real bug whose
             # persistence buffer was mid-accumulation.
             if elapsed > startup_grace_seconds and not post_reload_recovery:
                 try:
@@ -1485,35 +2180,21 @@ def watch_until_idle(
                     }))
                     ctx.summary.error_count += 1
                     inv_results = []
-                for inv_result in inv_results:
-                    if inv_result.passed:
-                        _clear_pending_invariant(
-                            inv_result.invariant_id,
-                            pending_invariant_failure,
-                        )
-                        continue
-                    if not _should_emit_invariant_failure(
-                        inv_result.invariant_id,
-                        inv_result.evidence,
-                        pending=pending_invariant_failure,
-                        last_emitted=last_invariant_sig,
-                    ):
-                        continue
-                    ctx.summary.invariant_failure_count += 1
-                    ctx.log(Event(now_wall, "invariant_failure", {
-                        "invariant_id": inv_result.invariant_id,
-                        "label": inv_result.label,
-                        "evidence": inv_result.evidence,
-                    }))
-                    ctx.snap(page, f"invariant_{inv_result.invariant_id}_FAIL")
+                if _gate_invariants(ctx, page, invariant_gate, inv_results, now_wall):
                     ok = False
 
-            if saw_running and idle_since and (now_mono - idle_since) >= settle_seconds:
+            settled = bool(saw_running and idle_since and (now_mono - idle_since) >= settle_seconds)
+            if (settled and settle_deferrals < INVARIANT_PERSISTENCE_TICKS - 1
+                    and any(g.has_sub_threshold() for g in gates.values())):
+                settle_deferrals += 1  # one more poll to score or clear it
+            elif settled:
                 ctx.log(Event(now_wall, "note", {"detail": "settled_idle", "elapsed_s": round(elapsed, 1)}))
                 ctx.snap(page, "settled_idle")
+                _drain_pause_post()
                 _log_unfired_pause(ctx, now_wall, pause_at_secs=pause_at_secs,
                                    pause_fired=pause_fired, resume_at_secs=resume_at_secs,
                                    resume_fired=resume_fired, elapsed=elapsed)
+                _flush_gates(ctx, now_wall, **gates)
                 return ok
 
             # If we never saw a running state and it's been >startup_grace_seconds,
@@ -1536,12 +2217,16 @@ def watch_until_idle(
                     }))
                     ctx.summary.error_count += 1
                     ctx.snap(page, "no_activity_unexpected")
+                    _drain_pause_post()
+                    _flush_gates(ctx, now_wall, **gates)
                     return False
                 ctx.log(Event(now_wall, "note", {"detail": "no_activity_observed", "elapsed_s": round(elapsed, 1)}))
                 ctx.snap(page, "no_activity")
+                _drain_pause_post()
                 _log_unfired_pause(ctx, now_wall, pause_at_secs=pause_at_secs,
                                    pause_fired=pause_fired, resume_at_secs=resume_at_secs,
                                    resume_fired=resume_fired, elapsed=elapsed)
+                _flush_gates(ctx, now_wall, **gates)
                 return ok
 
         time.sleep(0.25)

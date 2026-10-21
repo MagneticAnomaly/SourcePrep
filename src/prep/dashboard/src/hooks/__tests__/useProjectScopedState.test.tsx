@@ -49,6 +49,20 @@ describe('useProjectScopedState', () => {
     expect(result.current[0]).toBeNull()
   })
 
+  it('a late value for the previous project does not evict the current one', () => {
+    // P3 review: onDeepCompleted / onFastCompleted / the trace actions fetch
+    // atlas and provenance with no signal. A response for the outgoing
+    // project that landed after the incoming one's replaced the single
+    // entry, and the incoming project read null until it hydrated again.
+    const { result, rerender } = setup('sourceprep')
+    rerender({ pid: 'powermate' })
+    act(() => result.current[1]('powermate', { files: 51 }))
+    act(() => result.current[1]('sourceprep', { files: 2191 }))
+    expect(result.current[0]).toEqual({ files: 51 })
+    rerender({ pid: 'powermate' })
+    expect(result.current[0]).toEqual({ files: 51 })
+  })
+
   it('reads the new project\'s value once it is set, and clears with null', () => {
     const { result, rerender } = setup('sourceprep')
     act(() => result.current[1]('sourceprep', { files: 2191 }))

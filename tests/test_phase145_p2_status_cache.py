@@ -177,3 +177,87 @@ def test_status_version_ignores_other_projects(client):
     finally:
         with pipeline_orchestrator._lock:
             del pipeline_orchestrator._runs[("someone-else", "finalize")]
+
+
+def test_a_snapshot_cached_before_the_journal_row_opens_is_not_served_after_it(
+    client, monkeypatch,
+):
+    # P2 review: _start_group registers the STARTed run, then sets
+    # journal_run_id after journal.start_run, outside the lock. A build in
+    # between cached journal_run_id None under the post-START token, and
+    # polls with that token kept getting it until the TTL ran out.
+    monkeypatch.setattr(pipeline_router, "_STATUS_CACHE_TTL_RUNNING", 60.0)
+    c, pid = client
+    sm = _register_finalize_run(pid)
+    assert _finalize(c, pid)["journal_run_id"] is None
+
+    sm.journal_run_id = "run-p2-review"
+
+    assert _finalize(c, pid)["journal_run_id"] == "run-p2-review"
+
+
+def test_status_version_moves_when_a_run_error_is_set(client):
+    _, pid = client
+    sm = _register_finalize_run(pid)
+    before = pipeline_orchestrator.status_version(pid)
+    sm.error = "Stage atlas failed: boom"
+    assert pipeline_orchestrator.status_version(pid) != before
+
+
+# ── P1's transitions under PAUSING (P2 review) ──────────────────────
+
+
+def _pausing_at(c: TestClient, pid: str, stage_index: int) -> PipelineGroupStateMachine:
+    """A finalize run PAUSING at ``stage_index``, with a body cached there."""
+    sm = _register_finalize_run(pid)
+    for _ in range(stage_index):
+        assert sm.transition(Event.STAGE_COMPLETED)
+    assert sm.transition(Event.PAUSE)
+    fin = _finalize(c, pid)
+    assert fin["phase"] == "pausing"
+    assert fin["current_stage"] == FIN[stage_index]
+    return sm
+
+
+def test_a_completion_under_pausing_is_served_past_a_body_cached_while_pausing(
+    client, monkeypatch,
+):
+    # P1: a worker that returns while its run is PAUSING completes the stage
+    # and moves the index with nothing dispatched; the pause flush then
+    # settles the run PAUSED at the next stage.
+    monkeypatch.setattr(pipeline_router, "_STATUS_CACHE_TTL_RUNNING", 60.0)
+    c, pid = client
+    sm = _pausing_at(c, pid, 1)
+
+    assert sm.transition(Event.STAGE_COMPLETED)
+    fin = _finalize(c, pid)
+    assert fin["phase"] == "pausing"
+    assert fin["current_stage"] == FIN[2]
+    assert fin["stage_results"][FIN[1]] == "completed"
+
+    assert sm.transition(Event.STAGE_FLUSHED)
+    fin = _finalize(c, pid)
+    assert fin["phase"] == "paused"
+    assert fin["current_stage"] == FIN[2]
+
+
+@pytest.mark.parametrize("settle", [Event.ALL_STAGES_DONE, Event.STAGE_FLUSHED], ids=[
+    "pause-flush-settles-from-pausing",   # _pause_group, P1 review
+    "status-reconciles-a-paused-run",     # reconcile_if_settled in the build
+])
+def test_the_last_stage_completing_under_pausing_is_served_completed(
+    client, monkeypatch, settle,
+):
+    monkeypatch.setattr(pipeline_router, "_STATUS_CACHE_TTL_RUNNING", 60.0)
+    c, pid = client
+    sm = _pausing_at(c, pid, len(FIN) - 1)
+
+    assert sm.transition(Event.STAGE_COMPLETED)
+    fin = _finalize(c, pid)
+    assert fin["current_stage"] is None
+    assert fin["stage_results"][FIN[-1]] == "completed"
+
+    assert sm.transition(settle)
+    fin = _finalize(c, pid)
+    assert fin["phase"] == "completed"
+    assert fin["stage_results"] == dict.fromkeys(FIN, "completed")
