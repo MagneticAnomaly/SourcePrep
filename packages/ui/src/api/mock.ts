@@ -127,6 +127,14 @@ export class MockApiClient implements ApiClient {
     return { started: false, clusters: 0, token_ceiling: 0, estimated_input_tokens: 0 };
   }
 
+  async getArcheologySnapshot(): Promise<any> {
+    return { dossiers: [], protocols: [], audit: null, manifest: {}, stale: false };
+  }
+
+  async discardArcheology(): Promise<any> {
+    return { removed: [] };
+  }
+
   async search(): Promise<any> {
     return {
       results: [

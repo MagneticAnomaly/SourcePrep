@@ -553,6 +553,23 @@ def _get_llm_client_for_slot(slot: str):
                 )
             return large_client
 
+    # Archeology coordinator slot honors `inherit_from_worker` (default True).
+    # The coordinator pass (protocol synthesis + red-team) inherits the
+    # subsystem worker's endpoint/model unless explicitly overridden —
+    # mirrors the coordinator→large pattern.  Unlike coordinator, this
+    # returns None when the worker is unconfigured rather than raising:
+    # the archeology router turns a None client into ARCHEOLOGY_NO_MODEL,
+    # which the pre-flight UI can present as a fixable gate.
+    if slot in ("frontier_archeology_coordinator", "frontier_archeology_coordinator_model"):
+        inherit = slot_cfg.get("inherit_from_worker", True)
+        unconfigured = (
+            not slot_cfg
+            or not slot_cfg.get("endpoint_id")
+            or not slot_cfg.get("model")
+        )
+        if inherit or unconfigured:
+            return _get_llm_client_for_slot("frontier_archeology")
+
     # A slot is functional when it has both endpoint_id and model configured.
     # The explicit 'enabled' flag is a UI toggle that may be stale from
     # migration or hydration race conditions — don't gate on it alone.
@@ -612,6 +629,10 @@ def _get_llm_client_for_slot(slot: str):
         "large": "large", "large_model": "large",
         "code": "code", "code_model": "code",
         "coordinator": "coordinator", "coordinator_model": "coordinator",
+        "frontier_archeology": "frontier_archeology",
+        "frontier_archeology_model": "frontier_archeology",
+        "frontier_archeology_coordinator": "frontier_archeology_coordinator",
+        "frontier_archeology_coordinator_model": "frontier_archeology_coordinator",
     }
     client._model_slot = _CANONICAL_SLOT.get(slot, slot_key)
     return client
@@ -783,9 +804,20 @@ def _get_model_identity_for_task(task_id: str) -> tuple | None:
 
     # Structured: resolve to slot, then to endpoint+model
     slot = TASK_TO_SLOT.get(task_id, "small")
-    SLOT_MAP = {"small": "small_model", "large": "large_model", "code": "code_model"}
+    SLOT_MAP = {
+        "small": "small_model", "large": "large_model", "code": "code_model",
+        "coordinator": "coordinator_model",
+        "frontier_archeology": "frontier_archeology_model",
+        "frontier_archeology_coordinator": "frontier_archeology_coordinator_model",
+    }
     slot_key = SLOT_MAP.get(slot, slot)
     slot_cfg = llm_cfg.get(slot_key) or {}
+    # Archeology coordinator inherits the worker identity by default — same
+    # rule as _get_llm_client_for_slot's inherit_from_worker branch.
+    if slot == "frontier_archeology_coordinator" and (
+        slot_cfg.get("inherit_from_worker", True) or not slot_cfg.get("enabled")
+    ):
+        slot_cfg = llm_cfg.get("frontier_archeology_model") or {}
     if not slot_cfg.get("enabled"):
         if slot in _SLOT_FALLBACK_TO_SMALL:
             slot_cfg = llm_cfg.get("small_model") or {}

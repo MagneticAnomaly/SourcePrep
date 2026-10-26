@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { FileText, Settings, AlertCircle, AlertTriangle, X, GitBranch } from 'lucide-react'
-import type { AdvancedConfig, AtlasStatus, ActivityHeatmapData, UserRole, PipelineProvenance, AssignmentMode, LLMConfig, DaemonCodeFreshness } from '@prep/ui'
+import type { AdvancedConfig, AtlasStatus, ActivityHeatmapData, UserRole, PipelineProvenance, DaemonCodeFreshness } from '@prep/ui'
 import {
   // API
   useApiClient,
@@ -260,7 +260,7 @@ function App() {
     setSelectedProjectId, refreshProjects, refreshStatus,
     handleAddProject, handleArchiveProject, handleUnarchiveProject, handleDeleteProject, handleBuild,
     handleSaveConfig, handleProjectConfigChange, handleDetectStack,
-    handleToggleActive, handleSetAutoBuild, handleSetPriority,
+    handleToggleActive, handleSetAutoBuild, handleSetPriority, handleSetPipelineMode,
     gateState, vendorScan,
     handleGate1FixFirst, handleGate1ForceExclude, handleGate1Continue,
     setProjectConfig, setConfigDirty,
@@ -307,6 +307,25 @@ function App() {
   } = useArcheologyPreflight(opsProjectId, {
     onError: (msg, variant) => showToast(msg, variant),
   })
+
+  // Selected-project archeology controls for the pipeline panel. Rerun
+  // re-enters the same pre-flight consent flow (openPreflight accepts a
+  // target override — the measured project is what authorize posts
+  // against, so consent still cannot cross projects).
+  const handleCancelArcheology = useCallback(() => {
+    if (!selectedProjectId) return
+    void api.cancelPipeline(selectedProjectId, 'archeology')
+  }, [api, selectedProjectId])
+
+  const handleDiscardArcheology = useCallback(() => {
+    if (!selectedProjectId) return
+    void api.discardArcheology(selectedProjectId)
+  }, [api, selectedProjectId])
+
+  const handleRerunArcheology = useCallback(() => {
+    if (!selectedProjectId) return
+    void openPreflight(selectedProjectId)
+  }, [openPreflight, selectedProjectId])
 
   // ── Hydration controller (Phase 70) ────────────────────────
   // Coordinates project-switch: debounces ID, manages AbortController,
@@ -600,8 +619,8 @@ function App() {
     llmSlotsStatus,
     handleLLMConfigChange, handleAddEndpoint, handleEditEndpoint, handleDeleteEndpoint,
     handleTestEndpoint, handleFetchModels, handleFetchCloudModels, handleTestModel, handleClearTestResult,
-    handleDownloadModel, handleModeSwitch,
-    markLLMConfigClean, flushPendingSave,
+    handleDownloadModel,
+    markLLMConfigClean,
     fetchLLMSlotsStatus,
   } = useLLMConfig({
     // Intentionally no onDirty: LLM has its own useDebouncedAutoSave + flushPendingSave.
@@ -616,16 +635,6 @@ function App() {
       for (const w of warnings) showToast(w, 'warning', 7000)
     },
   })
-
-  // Apply mode switch: flush any pending debounced slot save first so the
-  // mode-switch sees the latest config, then switch modes.
-  const handleModeApply = useCallback(
-    async (mode: AssignmentMode, blocks?: LLMConfig['assignment_blocks']) => {
-      await flushPendingSave()
-      await handleModeSwitch(mode, blocks)
-    },
-    [flushPendingSave, handleModeSwitch]
-  )
 
   // ── Theme effect ───────────────────────────────────────────
   useEffect(() => {
@@ -1051,12 +1060,17 @@ function App() {
       // Phase 117: scoped rebuild + stop handlers
       triggerRebuild,
       stopRebuild,
+      // Plan 2026-09-08 (O6): archeology waves inside the pipeline panel —
+      // status from /pipeline/status, controls bound to the selected project.
+      archeologyStatus,
+      onCancelArcheology: handleCancelArcheology,
+      onDiscardArcheology: handleDiscardArcheology,
+      onRerunArcheology: handleRerunArcheology,
     },
     llm: {
       llmConfig, llmSlotsStatus,
       handleLLMConfigChange, handleAddEndpoint, handleEditEndpoint, handleDeleteEndpoint,
       handleTestEndpoint, handleFetchModels, handleFetchCloudModels, handleTestModel, handleClearTestResult, handleDownloadModel,
-      handleModeApply,
       availableModels, modelDetails, loadingModels, testingSlot, testResults,
       cloudModels, loadingCloudModels,
       maxActiveProjects, onMaxActiveProjectsChange: handleMaxActiveProjectsChange,
@@ -1356,6 +1370,7 @@ function App() {
                 onSetActive={(active) => handleToggleActive(projectId, active, !isPro)}
                 onSetAutoBuild={(enabled) => handleSetAutoBuild(projectId, enabled)}
                 onSetPriority={(level) => handleSetPriority(projectId, level)}
+                onSetPipelineMode={(mode) => { void handleSetPipelineMode(projectId, mode) }}
                 onArchive={() => { handleArchiveProject(projectId).catch(() => {}) }}
                 onUnarchive={() => { handleUnarchiveProject(projectId).catch(() => {}) }}
                 onDelete={(purge) => handleDeleteProject(projectId, purge)}
@@ -1420,12 +1435,11 @@ function App() {
                       ).then(() => showToast('MCP prompt snippet copied', 'success'))
                         .catch(() => showToast('Copy failed', 'error'))
                     } : undefined}
-                    /* The pre-flight modal is built and wired (Task 11) — but from the
-                       operations panel, which binds to opsProjectId. This badge reports
-                       archeologyStatus for the SELECTED project, so handing it that
-                       opener would launch a run on a different project than the badge
-                       describes. Re-run needs its own selected-project-bound opener. */
-                    onRerun={undefined}
+                    /* Re-run re-enters the same pre-flight consent flow, targeted at
+                       the SELECTED project via openPreflight's override. The measured
+                       project is recorded at measure time, so authorize always posts
+                       against the project the estimate described. */
+                    onRerun={selectedProjectId ? handleRerunArcheology : undefined}
                   />
                   {selectedProjectId && pipelineEvents?.[selectedProjectId]?.branch && (
                     <div className="flex items-center gap-1.5 px-2 py-1 text-xs font-medium rounded-md bg-stone-100 dark:bg-stone-800/80 text-stone-600 dark:text-stone-300 border border-stone-200 dark:border-stone-700">

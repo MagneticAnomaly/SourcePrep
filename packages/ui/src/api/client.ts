@@ -119,6 +119,14 @@ export interface ApiClient {
     projectId: string,
     args: ArcheologyAuthorizeArgs,
   ): Promise<{ started: boolean; clusters: number; token_ceiling: number; estimated_input_tokens: number }>;
+  /** The blueprint store, for the Subsystem Blueprints panel. */
+  getArcheologySnapshot(
+    projectId: string,
+    includeNarrative?: boolean,
+  ): Promise<ArcheologySnapshot>;
+  /** The only path that removes the four output files — they survive every
+   *  pipeline reset scope precisely so nothing else can take them (B3). */
+  discardArcheology(projectId: string): Promise<{ removed: string[] }>;
 
   // Search & context
   search(projectId: string, request: SearchRequest): Promise<SearchResponse>;

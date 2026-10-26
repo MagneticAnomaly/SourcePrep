@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import type { ActivityStatus, PriorityLevel, ProjectSummary } from '../../types';
+import type { ActivityStatus, PipelineMode, PriorityLevel, ProjectSummary } from '../../types';
 import { cn } from '../../lib/utils';
 import { Button } from '../primitives/Button';
 import { Checkbox } from '../primitives/Checkbox';
@@ -13,6 +13,7 @@ export interface ProjectOperationsSectionsProps {
   onSetActive(active: boolean): void;
   onSetAutoBuild(enabled: boolean): void;
   onSetPriority(level: PriorityLevel): void;
+  onSetPipelineMode?(mode: PipelineMode): void;
   /** Rendered only on the Free tier; on paid tiers archiving is a one-way trip. */
   onArchive(): void;
   onUnarchive(): void;
@@ -20,6 +21,19 @@ export interface ProjectOperationsSectionsProps {
   onDelete(purge: boolean): void;
   onLaunchArcheologyPreflight?(): void;
 }
+
+const PIPELINE_MODES: Array<{ mode: PipelineMode; label: string; hint: string }> = [
+  {
+    mode: 'production',
+    label: 'Production',
+    hint: 'The standard index + 15-stage enrichment pipeline.',
+  },
+  {
+    mode: 'reverse_engineer',
+    label: 'Reverse-engineer',
+    hint: 'Archeology profile — subsystem blueprints and protocol boundaries. Auto-run is disabled.',
+  },
+];
 
 const PRIORITIES: Array<{ level: PriorityLevel; label: string; hint: string }> = [
   { level: 'none', label: 'Standard', hint: 'Fair-share scheduling.' },
@@ -140,6 +154,7 @@ export function ProjectOperationsSections({
   onSetActive,
   onSetAutoBuild,
   onSetPriority,
+  onSetPipelineMode,
   onArchive,
   onUnarchive,
   onDelete,
@@ -179,6 +194,7 @@ export function ProjectOperationsSections({
   const autoBuild = project.auto_rebuild_enabled ?? false;
   const pipelineMode = project.pipeline_mode ?? 'production';
   const priorityHeadingId = `${uid}-priority`;
+  const pipelineModeHeadingId = `${uid}-pipeline-mode`;
 
   const closeConfirm = () => {
     setConfirming(null);
@@ -250,6 +266,43 @@ export function ProjectOperationsSections({
           })}
         </div>
       </Section>
+
+      {/*
+        Rendered only when a setter is supplied — same optional-prop pattern as
+        the archeology launcher below. Switching to reverse_engineer disables
+        auto-run server-side (crud.py flips auto_rebuild.enabled off), which is
+        also why the auto-build toggle above reads pipelineMode for its disabled
+        state rather than waiting for a refresh.
+      */}
+      {onSetPipelineMode && (
+        <Section id={pipelineModeHeadingId} title="Pipeline profile">
+          <div role="radiogroup" aria-labelledby={pipelineModeHeadingId} className="flex flex-col gap-2">
+            {PIPELINE_MODES.map(({ mode, label, hint }) => {
+              const hintId = `${uid}-pipeline-mode-${mode}-desc`;
+              return (
+                <label key={mode} className="flex items-start gap-2 cursor-pointer">
+                  <input
+                    type="radio"
+                    name={`${uid}-pipeline-mode-group`}
+                    aria-label={label}
+                    aria-describedby={hintId}
+                    checked={pipelineMode === mode}
+                    onChange={() => onSetPipelineMode(mode)}
+                    disabled={archived}
+                    className="mt-1 accent-primary"
+                  />
+                  <span className="min-w-0">
+                    <span className="block text-sm text-text">{label}</span>
+                    <span id={hintId} className="block text-xs text-text-muted">
+                      {hint}
+                    </span>
+                  </span>
+                </label>
+              );
+            })}
+          </div>
+        </Section>
+      )}
 
       {/*
         Rendered only when a launcher is supplied, so `packages/ui` consumers

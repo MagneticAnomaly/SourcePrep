@@ -93,6 +93,30 @@ const TASK_TOKEN_HEURISTICS: Record<PrepTaskId, TaskTokenEstimate> = {
     multiplier: () => 1,
     description: () => `~600 tokens per trace request`,
   },
+  'archeology.subsystem': {
+    volume: 'Extreme',
+    tokensPerUnit: 50_000,
+    unitLabel: 'subsystem',
+    multiplier: (f) => Math.max(1, Math.ceil(f / 15)),
+    description: (f) => {
+      const subs = Math.max(1, Math.ceil(f / 15));
+      return `~${fmt(50_000 * subs)} tokens (${subs} subsystems × ~50k tok/subsystem)`;
+    },
+  },
+  'archeology.protocol': {
+    volume: 'Medium',
+    tokensPerUnit: 30_000,
+    unitLabel: 'synthesis',
+    multiplier: () => 1,
+    description: () => `~30k tokens (1 cross-boundary synthesis)`,
+  },
+  'archeology.redteam': {
+    volume: 'Low',
+    tokensPerUnit: 20_000,
+    unitLabel: 'adjudication',
+    multiplier: () => 1,
+    description: () => `~20k tokens (1 reflexion adjudication)`,
+  },
 };
 
 function fmt(n: number): string {

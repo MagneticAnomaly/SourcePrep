@@ -728,11 +728,15 @@ export type PrepTaskId =
   | 'deepening'
   | 'search_intent'
   | 'audit'
-  | 'augmentation';
+  | 'augmentation'
+  | 'archeology.subsystem'
+  | 'archeology.protocol'
+  | 'archeology.redteam';
 
 export const ALL_TASK_IDS: PrepTaskId[] = [
   'inferred_edges', 'catalogue', 'enrichment', 'group_reasoning', 'clustering',
   'atlas', 'deepening', 'search_intent', 'audit', 'augmentation',
+  'archeology.subsystem', 'archeology.protocol', 'archeology.redteam',
 ];
 
 export const TASK_LABELS: Record<PrepTaskId, string> = {
@@ -746,6 +750,9 @@ export const TASK_LABELS: Record<PrepTaskId, string> = {
   search_intent: 'Search Preprocessing',
   audit: 'Automated Audits',
   augmentation: 'Trace Augmentation',
+  'archeology.subsystem': 'Subsystem Archeologist',
+  'archeology.protocol': 'Archeology Coordinator',
+  'archeology.redteam': 'Archeology Red-Team',
 };
 
 export const TASK_TAGS: Record<PrepTaskId, string> = {
@@ -759,6 +766,9 @@ export const TASK_TAGS: Record<PrepTaskId, string> = {
   atlas: 'Reasoning (optional)',
   deepening: 'Reasoning (optional)',
   audit: 'Reasoning (optional)',
+  'archeology.subsystem': 'Frontier (recommended)',
+  'archeology.protocol': 'Frontier (recommended)',
+  'archeology.redteam': 'Frontier (recommended)',
 };
 
 export type CloudPreference = 'local-preferred' | 'cloud-preferred' | 'neutral';
@@ -774,6 +784,9 @@ export const TASK_CLOUD_PREF: Record<PrepTaskId, CloudPreference> = {
   atlas: 'cloud-preferred',
   deepening: 'cloud-preferred',
   audit: 'cloud-preferred',
+  'archeology.subsystem': 'cloud-preferred',
+  'archeology.protocol': 'cloud-preferred',
+  'archeology.redteam': 'cloud-preferred',
 };
 
 /**
@@ -898,6 +911,16 @@ export interface LLMConfig {
    * the swarm orchestrator falls back to `large_model` for planning/synthesis.
    */
   coordinator_model?: LLMSlotConfig & { inherit_from_large?: boolean };
+  /**
+   * Deep Codebase Archeology worker slot (`archeology.subsystem` task).
+   * Requires a large-context model — pre-flight refuses to launch without it.
+   */
+  frontier_archeology_model?: LLMSlotConfig;
+  /**
+   * Archeology coordinator slot (`archeology.protocol` + `archeology.redteam`).
+   * When unset (or `inherit_from_worker`), falls back to `frontier_archeology_model`.
+   */
+  frontier_archeology_coordinator_model?: LLMSlotConfig & { inherit_from_worker?: boolean };
   /** Advanced overrides — see {@link AdvancedLLMSettings}. */
   advanced?: AdvancedLLMSettings;
   saved_endpoints: SavedEndpoint[];
@@ -910,7 +933,14 @@ export interface LLMConfig {
 /**
  * Model slot type for UI
  */
-export type ModelSlotType = 'embedding' | 'small' | 'large' | 'code' | 'coordinator';
+export type ModelSlotType =
+  | 'embedding'
+  | 'small'
+  | 'large'
+  | 'code'
+  | 'coordinator'
+  | 'frontier_archeology'
+  | 'frontier_archeology_coordinator';
 
 /**
  * HuggingFace download status
@@ -1669,7 +1699,8 @@ export interface RunningTask {
   project_name: string;
   group: string;
   stage: string;
-  model_slot?: 'small' | 'large' | 'code' | 'coordinator' | null;
+  model_slot?: 'small' | 'large' | 'code' | 'coordinator'
+    | 'frontier_archeology' | 'frontier_archeology_coordinator' | null;
   /** How many parallel LLM calls this stage makes (from scheduler budget) */
   concurrent_workers?: number;
   /** Which compute node this project is running on (e.g. "cloud:default_ollama") */
@@ -1722,6 +1753,8 @@ export interface LLMSlotsStatus {
   large_model: LLMSlotStatus;
   code_model: LLMSlotStatus;
   coordinator_model?: LLMSlotStatus;
+  frontier_archeology_model?: LLMSlotStatus;
+  frontier_archeology_coordinator_model?: LLMSlotStatus;
   assignment_blocks?: LLMBlockStatus[];
 }
 

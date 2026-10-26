@@ -6,9 +6,7 @@ import type {
   LLMConfig,
   ModelSlotType,
   SavedEndpoint,
-  PrepTaskId,
 } from '../../types';
-import { applyPreset } from '../../lib/llm-presets';
 
 const meta: Meta<typeof AIModelsSettings> = {
   title: 'Dashboard/LLM/AIModelsSettings',
@@ -171,110 +169,82 @@ export const Default: Story = {
 };
 
 /**
- * Phase 44: Mapped mode with pre-populated assignment blocks.
- * Demonstrates the Local Standard preset applied from the baseConfig.
+ * Legacy mapped-mode configs migrate to the tiered picker on load —
+ * the migration notice explains that blocks were replaced by the slot cards.
  */
-export const MappedMode: Story = {
+export const MigratedFromMapped: Story = {
   render: () => {
-    const initialBlocks = applyPreset('local-standard', baseConfig);
     const [config, setConfig] = useState<LLMConfig>({
       ...baseConfig,
       assignment_mode: 'mapped',
-      assignment_blocks: initialBlocks,
+      assignment_blocks: [
+        { id: 'block-1', endpoint_id: 'gpu-ollama', model: 'qwen3:8b', tasks: ['enrichment', 'clustering'] },
+      ],
     });
-    const [availableModels, setAvailableModels] = useState<Record<string, string[]>>({
-      'local-ollama': ['nomic-embed-text', 'qwen3:4b', 'qwen3:1.7b', 'gemma3:4b'],
-      'gpu-ollama': ['qwen3:8b', 'qwen3:14b', 'qwen3:30b', 'qwen3-coder:30b'],
-      openai: ['gpt-4.1-mini', 'gpt-4.1-nano', 'gpt-4.1'],
-    });
-    const [loadingModels, setLoadingModels] = useState<Record<string, boolean>>({});
-    const [blockTestResults, setBlockTestResults] = useState<Record<string, EndpointTestResult>>({});
-    const [blockTesting, setBlockTesting] = useState<string | null>(null);
-
-    let blockCounter = 100;
-
     return (
       <AIModelsSettings
         config={config}
         onConfigChange={setConfig}
-        availableModels={availableModels}
-        loadingModels={loadingModels}
+        availableModels={{
+          'local-ollama': ['nomic-embed-text', 'qwen3:4b'],
+          'gpu-ollama': ['qwen3:8b', 'qwen3:14b', 'qwen3-coder:30b'],
+          openai: ['gpt-4.1-mini', 'gpt-4.1'],
+        }}
         onAddEndpoint={() => {}}
         onEditEndpoint={() => {}}
         onDeleteEndpoint={() => {}}
         onTestEndpoint={async () => ({ success: true, message: 'Connected.' })}
-        onFetchModels={async (endpointId) => {
-          setLoadingModels((prev) => ({ ...prev, [endpointId]: true }));
-          await sleep(300);
-          const models: Record<string, string[]> = {
-            'local-ollama': ['nomic-embed-text', 'qwen3:4b', 'qwen3:1.7b', 'gemma3:4b'],
-            'gpu-ollama': ['qwen3:8b', 'qwen3:14b', 'qwen3:30b', 'qwen3-coder:30b'],
-            openai: ['gpt-4.1-mini', 'gpt-4.1-nano', 'gpt-4.1'],
-          };
-          setAvailableModels((prev) => ({ ...prev, [endpointId]: models[endpointId] || [] }));
-          setLoadingModels((prev) => ({ ...prev, [endpointId]: false }));
-          return models[endpointId] || [];
-        }}
+        onFetchModels={async () => []}
         onTestModel={async () => ({ success: true, message: 'Test succeeded.' })}
         onHFDownload={() => {}}
-        // Phase 44: Mapped mode handlers
-        onAssignmentBlockAdd={() => {
-          setConfig((prev) => ({
-            ...prev,
-            assignment_blocks: [
-              ...(prev.assignment_blocks || []),
-              { id: `block-${++blockCounter}`, endpoint_id: '', model: '', tasks: [] as PrepTaskId[] },
-            ],
-          }));
+      />
+    );
+  },
+};
+
+/**
+ * Tier 4 configured: the frontier archeology slots with an explicit
+ * coordinator and a sub-200k context-window warning on the worker.
+ */
+export const ArcheologyConfigured: Story = {
+  render: () => {
+    const [config, setConfig] = useState<LLMConfig>({
+      ...baseConfig,
+      frontier_archeology_model: {
+        enabled: true,
+        endpoint_id: 'gpu-ollama',
+        model: 'qwen3:14b',
+      },
+      frontier_archeology_coordinator_model: {
+        enabled: true,
+        endpoint_id: 'gpu-ollama',
+        model: 'qwen3:8b',
+        inherit_from_worker: false,
+      },
+    });
+    return (
+      <AIModelsSettings
+        config={config}
+        onConfigChange={setConfig}
+        availableModels={{
+          'local-ollama': ['nomic-embed-text', 'qwen3:4b'],
+          'gpu-ollama': ['qwen3:8b', 'qwen3:14b', 'qwen3:30b', 'qwen3-coder:30b'],
+          openai: ['gpt-4.1-mini', 'gpt-4.1'],
         }}
-        onAssignmentBlockDelete={(blockId) => {
-          setConfig((prev) => ({
-            ...prev,
-            assignment_blocks: (prev.assignment_blocks || []).filter((b) => b.id !== blockId),
-          }));
+        modelDetails={{
+          'gpu-ollama': [
+            { name: 'qwen3:14b', context_tokens: 128_000 },
+            { name: 'qwen3:8b', context_tokens: 128_000 },
+            { name: 'qwen3:30b', context_tokens: 262_144 },
+          ],
         }}
-        onAssignmentBlockEndpointChange={(blockId, endpointId) => {
-          setConfig((prev) => ({
-            ...prev,
-            assignment_blocks: (prev.assignment_blocks || []).map((b) =>
-              b.id === blockId ? { ...b, endpoint_id: endpointId, model: '' } : b
-            ),
-          }));
-        }}
-        onAssignmentBlockModelChange={(blockId, model) => {
-          setConfig((prev) => ({
-            ...prev,
-            assignment_blocks: (prev.assignment_blocks || []).map((b) =>
-              b.id === blockId ? { ...b, model } : b
-            ),
-          }));
-        }}
-        onAssignmentBlockAddTask={(blockId, taskId) => {
-          setConfig((prev) => ({
-            ...prev,
-            assignment_blocks: (prev.assignment_blocks || []).map((b) =>
-              b.id === blockId ? { ...b, tasks: [...b.tasks, taskId] } : b
-            ),
-          }));
-        }}
-        onAssignmentBlockRemoveTask={(blockId, taskId) => {
-          setConfig((prev) => ({
-            ...prev,
-            assignment_blocks: (prev.assignment_blocks || []).map((b) =>
-              b.id === blockId ? { ...b, tasks: b.tasks.filter((t) => t !== taskId) } : b
-            ),
-          }));
-        }}
-        onAssignmentBlockTest={async (blockId) => {
-          setBlockTesting(blockId);
-          await sleep(400);
-          const result: EndpointTestResult = { success: true, message: 'Model responded successfully' };
-          setBlockTestResults((prev) => ({ ...prev, [blockId]: result }));
-          setBlockTesting(null);
-          return result;
-        }}
-        assignmentBlockTestResults={blockTestResults}
-        assignmentBlockTesting={blockTesting}
+        onAddEndpoint={() => {}}
+        onEditEndpoint={() => {}}
+        onDeleteEndpoint={() => {}}
+        onTestEndpoint={async () => ({ success: true, message: 'Connected.' })}
+        onFetchModels={async () => []}
+        onTestModel={async () => ({ success: true, message: 'Test succeeded.' })}
+        onHFDownload={() => {}}
       />
     );
   },

@@ -82,6 +82,7 @@ export type {
   ArcheologyClusterStatus,
   ArcheologyPreflight,
   ArcheologyAuthorizeArgs,
+  ArcheologySnapshot,
   CrashedPipelineRun,
   RulesStatus,
   ConceptsStatus,

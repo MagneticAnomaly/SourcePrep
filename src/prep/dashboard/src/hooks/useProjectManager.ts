@@ -654,6 +654,44 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
     }
   }, [api, refreshProjects]);
 
+  /**
+   * Pipeline profile picker (Plan 2026-09-08 O6): 'production' runs the
+   * standard 15-stage pipeline; 'reverse_engineer' selects the archeology
+   * profile — file watchers refuse it and the backend force-disables
+   * auto_rebuild, which the optimistic update mirrors.
+   */
+  const handleSetPipelineMode = useCallback(async (projectId: string, mode: PipelineMode) => {
+    const applyMode = (config: ProjectConfig | undefined): ProjectConfig => ({
+      ...(config || {}),
+      pipeline_mode: mode,
+      ...(mode === 'reverse_engineer'
+        ? { auto_rebuild: { ...(config?.auto_rebuild ?? {}), enabled: false } }
+        : {}),
+    } as ProjectConfig);
+
+    setProjects(prev => prev.map(p => {
+      if (p.id === projectId) {
+        return { ...p, config: applyMode(p.config) };
+      }
+      return p;
+    }));
+
+    if (projectId === selectedProject?.id) {
+      setProjectConfig(prev => applyMode(prev));
+    }
+
+    try {
+      const { project } = await api.getProject(projectId);
+      await api.updateProject(projectId, {
+        config: applyMode(project.config as ProjectConfig | undefined),
+      });
+      refreshProjects();
+    } catch (e) {
+      refreshProjects();
+      onErrorRef.current(e instanceof Error ? e.message : 'Couldn\u2019t update the pipeline profile. Please try again.', 'warning');
+    }
+  }, [api, refreshProjects, selectedProject?.id]);
+
   const handleToggleStar = useCallback(async (projectId: string, isStarred: boolean) => {
     setProjects(prev => prev.map(p => {
       if (p.id === projectId) {
@@ -858,6 +896,7 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
     handleDetectStack,
     handleToggleActive,
     handleSetAutoBuild,
+    handleSetPipelineMode,
     handleToggleStar,
     handleCyclePriority,
     handleSetPriority,

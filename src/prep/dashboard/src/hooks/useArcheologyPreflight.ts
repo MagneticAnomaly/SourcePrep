@@ -51,15 +51,16 @@ export function useArcheologyPreflight(
    * A failed measure closes the modal rather than leaving it spinning — there
    * is nothing to consent to without an estimate.
    */
-  const openPreflight = useCallback(async () => {
-    if (!projectId) return
+  const openPreflight = useCallback(async (overrideProjectId?: string) => {
+    const target = overrideProjectId ?? projectId
+    if (!target) return
     const token = ++requestRef.current
-    measuredRef.current = projectId
+    measuredRef.current = target
     setPreflight(null)
     setPreflightOpen(true)
     setPreflightLoading(true)
     try {
-      const data = await api.getArcheologyPreflight(projectId)
+      const data = await api.getArcheologyPreflight(target)
       if (requestRef.current !== token) return
       setPreflight(data)
       setPreflightLoading(false)

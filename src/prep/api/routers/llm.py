@@ -1086,6 +1086,17 @@ def _build_llm_slots_sync() -> Dict[str, Any]:
             if bool((llm_cfg.get("coordinator_model") or {}).get("inherit_from_large", True))
             else _check_slot("coordinator_model")
         ),
+        "frontier_archeology_model": _check_slot("frontier_archeology_model"),
+        # Same inherit pattern as coordinator→large: the archeology
+        # coordinator defaults to the subsystem worker's assignment.
+        "frontier_archeology_coordinator_model": (
+            {"configured": False, "status": "inheriting"}
+            if bool(
+                (llm_cfg.get("frontier_archeology_coordinator_model") or {})
+                .get("inherit_from_worker", True)
+            )
+            else _check_slot("frontier_archeology_coordinator_model")
+        ),
     }
     if block_statuses is not None:
         result["assignment_blocks"] = block_statuses

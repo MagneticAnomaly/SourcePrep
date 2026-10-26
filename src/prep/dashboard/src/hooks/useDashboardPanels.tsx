@@ -2,6 +2,7 @@ import { useMemo, useState, useCallback, useEffect } from 'react'
 import { useApiClient, useScopes } from '@prep/ui'
 import type { ScopeRecord } from '@prep/ui'
 import { usePipelineHealth } from './usePipelineHealth'
+import { useArcheologySnapshot } from './useArcheologySnapshot'
 import type { UseGoalpostsSystemReturn } from './useGoalpostsSystem'
 import type { UseRoadmapSystemReturn } from './useRoadmapSystem'
 import { FileText } from 'lucide-react'
@@ -76,6 +77,7 @@ import {
   ConceptsDetail,
   PanelLoading,
   GitignoreHygieneModal,
+  SubsystemBlueprintsPanel,
 } from '@prep/ui'
 import type { VendorScanResult } from '@prep/ui'
 import type { GateState } from './useProjectManager'
@@ -245,6 +247,12 @@ export interface PanelEnrichmentProps {
   triggerRebuild: (scope: import('@prep/ui').RebuildScope) => Promise<void>;
   /** Phase 117: stop the in-flight rebuild. */
   stopRebuild: () => Promise<void>;
+  /** Plan 2026-09-08 (O6): archeology run status — its own block on
+   *  /pipeline/status, never folded into a pipeline stage. */
+  archeologyStatus?: import('@prep/ui').ArcheologyStatus;
+  onCancelArcheology?: () => void;
+  onDiscardArcheology?: () => void;
+  onRerunArcheology?: () => void;
 }
 
 export interface PanelLLMProps {
@@ -256,7 +264,7 @@ export interface PanelLLMProps {
   handleDeleteEndpoint: (id: string) => void
   handleTestEndpoint: (ep: SavedEndpoint) => Promise<any>
   handleFetchModels: (endpointId: string) => Promise<any>
-  handleTestModel: (slot: 'embedding' | 'small' | 'large' | 'code' | 'coordinator') => Promise<any>
+  handleTestModel: (slot: 'embedding' | 'small' | 'large' | 'code' | 'coordinator' | 'frontier_archeology' | 'frontier_archeology_coordinator') => Promise<any>
   handleClearTestResult: (slot: string) => void
   handleDownloadModel: (slot: 'embedding') => Promise<void>
   availableModels: Record<string, string[]>
@@ -266,7 +274,7 @@ export interface PanelLLMProps {
   cloudModels: Record<string, string[]>
   loadingCloudModels: Record<string, boolean>
   handleFetchCloudModels: (endpointId: string) => Promise<string[]>
-  testingSlot: 'small' | 'embedding' | 'large' | 'code' | 'coordinator' | null
+  testingSlot: 'small' | 'embedding' | 'large' | 'code' | 'coordinator' | 'frontier_archeology' | 'frontier_archeology_coordinator' | null
   testResults: Record<string, EndpointTestResult>
   // Compute settings (Phase 45)
   maxActiveProjects?: number | 'infinite'
@@ -278,7 +286,6 @@ export interface PanelLLMProps {
   onComputeNodeUpdate?: (nodeId: string, updates: Partial<import('@prep/ui').ComputeNode>) => void
   onComputeNodeDelete?: (nodeId: string) => void
   onEndpointNodeChange?: (endpointId: string, nodeId: string | null) => void
-  handleModeApply?: (mode: import('@prep/ui').AssignmentMode, blocks?: import('@prep/ui').LLMConfig['assignment_blocks']) => Promise<void>
 }
 
 export interface PanelDeepAnalysisProps {
@@ -388,6 +395,14 @@ export function useDashboardPanels(props: DashboardPanelsProps) {
   const { health, refetch: refetchHealth, clearBarrier } = usePipelineHealth(
     p.selectedProjectId,
     p.tracePipelinePanelVisible ?? true,
+  )
+
+  // Plan 2026-09-08 (O6): the archeology snapshot feeding the
+  // subsystem-blueprints panel. Refetches on project change and when the
+  // status block reports a completed snapshot.
+  const archeologySnapshot = useArcheologySnapshot(
+    p.selectedProjectId,
+    p.archeologyStatus?.snapshot_complete,
   )
 
   const handleStageRestored = useCallback((_stageId: string, _snapshotId: string) => {
@@ -714,62 +729,6 @@ export function useDashboardPanels(props: DashboardPanelsProps) {
       onComputeNodeUpdate={p.onComputeNodeUpdate}
       onComputeNodeDelete={p.onComputeNodeDelete}
       onEndpointNodeChange={p.onEndpointNodeChange}
-      onModeApply={p.handleModeApply}
-      onAssignmentBlockAdd={() => {
-        p.handleLLMConfigChange({
-          ...p.llmConfig,
-          assignment_blocks: [
-            ...(p.llmConfig.assignment_blocks || []),
-            { id: `block-${Date.now()}`, endpoint_id: '', model: '', tasks: [] },
-          ],
-        });
-      }}
-      onAssignmentBlockDelete={(blockId) => {
-        p.handleLLMConfigChange({
-          ...p.llmConfig,
-          assignment_blocks: (p.llmConfig.assignment_blocks || []).filter((b) => b.id !== blockId),
-        });
-      }}
-      onAssignmentBlockEndpointChange={(blockId, endpointId) => {
-        p.handleLLMConfigChange({
-          ...p.llmConfig,
-          assignment_blocks: (p.llmConfig.assignment_blocks || []).map((b) =>
-            b.id === blockId ? { ...b, endpoint_id: endpointId, model: '' } : b
-          ),
-        });
-      }}
-      onAssignmentBlockModelChange={(blockId, model) => {
-        p.handleLLMConfigChange({
-          ...p.llmConfig,
-          assignment_blocks: (p.llmConfig.assignment_blocks || []).map((b) =>
-            b.id === blockId ? { ...b, model } : b
-          ),
-        });
-      }}
-      onAssignmentBlockAddTask={(blockId, taskId) => {
-        p.handleLLMConfigChange({
-          ...p.llmConfig,
-          assignment_blocks: (p.llmConfig.assignment_blocks || []).map((b) =>
-            b.id === blockId ? { ...b, tasks: [...b.tasks, taskId] } : b
-          ),
-        });
-      }}
-      onAssignmentBlockRemoveTask={(blockId, taskId) => {
-        p.handleLLMConfigChange({
-          ...p.llmConfig,
-          assignment_blocks: (p.llmConfig.assignment_blocks || []).map((b) =>
-            b.id === blockId ? { ...b, tasks: b.tasks.filter((t) => t !== taskId) } : b
-          ),
-        });
-      }}
-      onAssignmentBlockTest={async (blockId) => {
-        // Simplified testing for mapped blocks using existing handleTestEndpoint logic
-        const block = p.llmConfig.assignment_blocks?.find(b => b.id === blockId);
-        if (!block) return { success: false, message: 'Block not found' };
-        const ep = p.llmConfig.saved_endpoints?.find(e => e.id === block.endpoint_id);
-        if (!ep) return { success: false, message: 'Endpoint not found' };
-        return p.handleTestEndpoint(ep);
-      }}
       baseUrl={apiClient.baseUrl}
     />
   )
@@ -1172,6 +1131,20 @@ export function useDashboardPanels(props: DashboardPanelsProps) {
           onStageRestored={handleStageRestored}
           onRebuild={(scope) => { void p.triggerRebuild(scope); }}
           onStopRebuild={() => { void p.stopRebuild(); }}
+          archeology={p.archeologyStatus}
+          onCancelArcheology={p.onCancelArcheology}
+          onDiscardArcheology={p.onDiscardArcheology}
+          onRerunArcheology={p.onRerunArcheology}
+        />
+      </div>
+    ),
+    'subsystem-blueprints': (
+      <div className="h-full overflow-y-auto">
+        <SubsystemBlueprintsPanel
+          snapshot={archeologySnapshot.snapshot}
+          loading={archeologySnapshot.loading}
+          onRunArcheology={p.onRerunArcheology}
+          className="h-full"
         />
       </div>
     ),
@@ -1431,7 +1404,8 @@ export function useDashboardPanels(props: DashboardPanelsProps) {
     ),
   }), [p, excludedPaths, handleToggleExclude, archProps,
       conceptsProps.concepts, conceptsProps.questions, conceptsProps.stats,
-      conceptsProps.loading, conceptsProps.initializing, conceptsProps.error])
+      conceptsProps.loading, conceptsProps.initializing, conceptsProps.error,
+      archeologySnapshot])
 
   const dynamicPanelDefs = useMemo(() =>
     [...p.pinnedPaths].map((path) => ({
@@ -1600,7 +1574,14 @@ export function useDashboardPanels(props: DashboardPanelsProps) {
         onRefresh={conceptsProps.handleRefresh}
       />
     ),
-  }), [p, excludedPaths, handleToggleExclude, agentOpsData, archProps, conceptsProps.concepts, conceptsProps.questions, conceptsProps.stats, conceptsProps.loading])
+    'subsystem-blueprints': (
+      <SubsystemBlueprintsPanel
+        snapshot={archeologySnapshot.snapshot}
+        loading={archeologySnapshot.loading}
+        onRunArcheology={p.onRerunArcheology}
+      />
+    ),
+  }), [p, excludedPaths, handleToggleExclude, agentOpsData, archProps, conceptsProps.concepts, conceptsProps.questions, conceptsProps.stats, conceptsProps.loading, archeologySnapshot])
 
   return { panelContent, panelDetails, allPanelDefs, PINNED_PREFIX }
 }
