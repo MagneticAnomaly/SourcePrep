@@ -93,8 +93,10 @@ export function useStageRegenerate(
 ): UseStageRegenerateReturn {
   const { projectId, stageId, onComplete, visibleProjectId } = opts;
   // Phase 145 P3: a run started for one project does not show as running,
-  // or failed, on the next one (useProjectBoundState).
-  const [regenerating, setRegenerating] = useProjectBoundState(projectId, false, visibleProjectId);
+  // or failed, on the next one (useProjectBoundState). The finally clears
+  // the flag with the reset, not the setter: a run that ends while another
+  // project is shown would otherwise read as running on returning to it.
+  const [regenerating, setRegenerating, resetRegenerating] = useProjectBoundState(projectId, false, visibleProjectId);
   const [error, setError] = useProjectBoundState<string | null>(projectId, null, visibleProjectId);
 
   const runStage = useCallback(async () => {
@@ -122,9 +124,9 @@ export function useStageRegenerate(
     } catch (e) {
       setError((e as Error).message);
     } finally {
-      setRegenerating(false);
+      resetRegenerating();
     }
-  }, [projectId, stageId, onComplete, setRegenerating, setError]);
+  }, [projectId, stageId, onComplete, setRegenerating, resetRegenerating, setError]);
 
   return { regenerating, error, runStage };
 }
