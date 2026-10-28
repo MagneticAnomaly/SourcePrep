@@ -435,17 +435,22 @@ def mode_switch(req: ModeSwitchRequest) -> Dict[str, Any]:
 
             # Pause fast_sync if active. A system pause: if the flush
             # finishes the group, the pipeline continues into the next group,
-            # parked until the resume below (Phase 145 P1 follow-up).
+            # parked until the resume below (Phase 145 P1 follow-up). Only a
+            # group the pause took is listed for that resume: a refused one
+            # (a user's Pause in flight, say) is the user's, and resuming it
+            # undid their pause (P1 follow-up review).
             fast = status.get("fast_sync")
-            if fast and fast.get("is_active"):
-                pipeline_orchestrator.system_pause(project.id, "fast_sync")
+            if fast and fast.get("is_active") and pipeline_orchestrator.system_pause(
+                project.id, "fast_sync",
+            ):
                 paused_groups.append({"project_id": project.id, "group": "fast_sync"})
                 logger.info("Mode switch: paused fast_sync for %s", project.id)
 
             # Pause deep_enrichment if active
             deep = status.get("deep_enrichment")
-            if deep and deep.get("is_active"):
-                pipeline_orchestrator.system_pause(project.id, "deep_enrichment")
+            if deep and deep.get("is_active") and pipeline_orchestrator.system_pause(
+                project.id, "deep_enrichment",
+            ):
                 paused_groups.append({"project_id": project.id, "group": "deep_enrichment"})
                 logger.info("Mode switch: paused deep_enrichment for %s", project.id)
     except Exception as e:
@@ -546,10 +551,12 @@ def mode_switch(req: ModeSwitchRequest) -> Dict[str, Any]:
                         )
 
             # Resume the paused group (or the group the pipeline continued
-            # into, if the pause flush finished this one)
-            pipeline_orchestrator.system_resume(pg["project_id"], pg["group"])
-            resumed.append(pg)
-            logger.info("Mode switch: resumed %s/%s", pg["project_id"], pg["group"])
+            # into, if the pause flush finished this one). False when the
+            # pause left nothing paused, or the run it left was resumed,
+            # cancelled or dropped since: nothing was resumed then.
+            if pipeline_orchestrator.system_resume(pg["project_id"], pg["group"]):
+                resumed.append(pg)
+                logger.info("Mode switch: resumed %s/%s", pg["project_id"], pg["group"])
         except Exception as e:
             logger.warning(
                 "Mode switch: failed to resume %s/%s: %s",

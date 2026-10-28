@@ -1162,7 +1162,28 @@ def test_llm_mode_switch_as_fast_syncs_last_stage_ends_continues_the_pipeline(
     assert dispatches == FAST + DEEP + FINALIZE
 
 
-@pytest.mark.parametrize("caller", ["swap_model", "hot_scope_reload"])
+def _route_the_mode_switch_here(po, project, monkeypatch, save=lambda cfg: None):
+    """Point the LLM mode switch at this orchestrator and project; ``save``
+    stands in for its config write."""
+    import prep.server as server
+    import prep.services.pipeline_orchestrator as po_shim
+
+    monkeypatch.setattr(po_shim, "pipeline_orchestrator", po)
+    monkeypatch.setattr(
+        "prep.services.project_helpers.get_registry",
+        lambda: SimpleNamespace(list_projects=lambda: [project]),
+    )
+    monkeypatch.setattr(server, "_load_ui_config", lambda: {"llm_config": {}})
+    monkeypatch.setattr(server, "_save_ui_config", save)
+
+
+def _mode_switch():
+    from prep.api.routers import llm as llm_router
+
+    return llm_router.mode_switch(llm_router.ModeSwitchRequest(mode="mapped"))["data"]
+
+
+@pytest.mark.parametrize("caller", ["swap_model", "hot_scope_reload", "mode_switch"])
 def test_a_system_pause_resumes_no_hydrated_group_it_did_not_pause(
     pipeline, monkeypatch, caller,
 ):
@@ -1181,10 +1202,12 @@ def test_a_system_pause_resumes_no_hydrated_group_it_did_not_pause(
     st = po.status(pid)
     assert st["fast_sync"]["phase"] == "paused"
     assert st["deep_enrichment"]["phase"] == "paused"
+    _route_the_mode_switch_here(po, project, monkeypatch)
 
     pause = {
         "swap_model": lambda: po.swap_model(pid, "fast_sync"),
         "hot_scope_reload": lambda: po.hot_scope_reload(pid),
+        "mode_switch": _mode_switch,
     }[caller]
     dispatches, seen, result = _pause_while_blocked_on(
         po, project, monkeypatch, FAST[-1], group="fast_sync",
@@ -1194,10 +1217,73 @@ def test_a_system_pause_resumes_no_hydrated_group_it_did_not_pause(
     assert seen["state"] == "pausing"
     if caller == "swap_model":
         assert result == {"swapped": False, "paused_at_stage": FAST[-1], "resumed": False}
-    else:
+    elif caller == "hot_scope_reload":
         assert not result["reloaded"] and result["group"] == "fast_sync"
+    else:
+        # The switch paused fast_sync, and resumed nothing.
+        assert result["paused_groups"] == [{"project_id": pid, "group": "fast_sync"}]
+        assert result["resumed_groups"] == []
     st = po.status(pid)
     assert st["fast_sync"]["phase"] == "completed"
     assert st["deep_enrichment"]["phase"] == "paused"
     assert st["deep_enrichment"]["current_stage"] == DEEP[2]
     assert not set(DEEP) & set(dispatches), "a stage of the hydrated deep run ran"
+
+
+def test_llm_mode_switch_resumes_nothing_its_refused_pause_did_not_pause(
+    pipeline, monkeypatch,
+):
+    """P1 follow-up review: the mode switch listed every active group as
+    paused whether ``system_pause`` took it or not, and reported each one as
+    resumed. A user's Pause in flight (PAUSING) refuses the system pause;
+    here it then settles deep enrichment's last stage inside a Rebuild All
+    and parks finalize for the user's Resume, and the switch's resume
+    resumed the parked finalize. The switch now resumes and reports only
+    what its own pause took."""
+    po, project, j = pipeline
+    pid = project.id
+    _no_post_completion_side_work(po, monkeypatch)
+    assert write_reset_barrier(pid, "rebuild", "all")
+    users_pause: list[threading.Thread] = []
+    user_paused: list[bool] = []
+    switch_saved = threading.Event()
+
+    def save(cfg):
+        # The user's pause settles while the switch writes its config.
+        switch_saved.set()
+        users_pause[0].join(timeout=10)
+
+    _route_the_mode_switch_here(po, project, monkeypatch, save=save)
+
+    def users_pause_then_the_switch():
+        releases_the_worker = po._orchestrator.pause
+        pausing = threading.Event()
+
+        def pause_once_the_switch_saved(project_id, build_type):
+            pausing.set()  # _pause_group is PAUSING
+            assert switch_saved.wait(timeout=10)
+            return releases_the_worker(project_id, build_type)
+
+        monkeypatch.setattr(po._orchestrator, "pause", pause_once_the_switch_saved)
+        users_pause.append(threading.Thread(
+            target=lambda: user_paused.append(po._pause_group(pid, "deep_enrichment")),
+        ))
+        users_pause[0].start()
+        assert pausing.wait(timeout=5)
+        return _mode_switch()
+
+    dispatches, _, switched = _pause_while_blocked_on(
+        po, project, monkeypatch, DEEP[-1], group="deep_enrichment",
+        start=lambda: po.run_deep_enrichment(pid, force_from_start=True),
+        pause=users_pause_then_the_switch,
+    )
+
+    assert user_paused == [True]
+    assert switched["paused_groups"] == []
+    assert switched["resumed_groups"] == []
+    st = po.status(pid)
+    assert st["deep_enrichment"]["phase"] == "completed"
+    assert st["finalize"]["phase"] == "paused"
+    assert st["finalize"]["current_stage"] == FINALIZE[0]
+    assert dispatches == DEEP, "the switch resumed the finalize the user's pause parked"
+    assert RecoveryManager.read_user_pause_marker(pid, "finalize")["stage"] == FINALIZE[0]
