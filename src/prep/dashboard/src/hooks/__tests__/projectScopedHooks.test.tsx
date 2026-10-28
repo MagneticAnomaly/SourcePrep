@@ -384,6 +384,54 @@ describe('useTraceSystem — project switch', () => {
     expect(h.fns.getTraceCoverage.mock.calls).toEqual([[pid], [pid]])
   })
 
+  // Review (dash-8): when every trace-status attempt failed (the daemon busy,
+  // about 6 s), the hydration set projectLoading=false with exists=false:
+  // GraphEnrichmentPipeline's "Initialize Trace Graph" hero, with a Build
+  // button, for a project that has a graph. Nothing asked again for an idle
+  // project, so it stayed until a re-switch.
+  function failFor(h: ReturnType<typeof setupTrace>, pid: string) {
+    const answer = h.fns.getTraceStatus.getMockImplementation()!
+    h.fns.getTraceStatus.mockImplementation(async (p: string) => {
+      if (p === pid) throw new Error('timed out')
+      return answer(p)
+    })
+    return () => h.fns.getTraceStatus.mockImplementation(answer)
+  }
+  const askedFor = (h: ReturnType<typeof setupTrace>, pid: string) =>
+    h.fns.getTraceStatus.mock.calls.filter(([p]) => p === pid).length
+
+  it('a trace status that keeps failing reads as loading, and is asked for again', async () => {
+    const h = setupTrace()
+    await tick(10)
+    const recover = failFor(h, B)
+    h.rerender({ pid: B, events: {} })
+    const from = h.renders.length
+    await tick(7000)
+    expect(askedFor(h, B)).toBe(3)
+    expect(h.result.current.projectLoading).toBe(true)
+    recover()
+    await tick(5000)
+    expect(askedFor(h, B)).toBe(4)
+    expect(h.result.current.projectLoading).toBe(false)
+    expect(h.result.current.traceStatus).toMatchObject({ exists: true, counts: COUNTS[B] })
+    expect(h.renders.slice(from).filter((r) => !r.loading && !r.exists)).toEqual([])
+  })
+
+  it.each([
+    ['the project changes', (h: ReturnType<typeof setupTrace>) => h.rerender({ pid: A, events: {} })],
+    ['the hook unmounts', (h: ReturnType<typeof setupTrace>) => h.unmount()],
+  ])('the trace-status retries stop when %s', async (_, leave) => {
+    const h = setupTrace()
+    await tick(10)
+    failFor(h, B)
+    h.rerender({ pid: B, events: {} })
+    await tick(7000)
+    expect(askedFor(h, B)).toBe(3)
+    leave(h)
+    await tick(120_000)
+    expect(askedFor(h, B)).toBe(3)
+  })
+
   it('functional updates still apply on the current project', async () => {
     const h = setupTrace()
     await tick(10)

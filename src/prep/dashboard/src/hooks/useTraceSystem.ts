@@ -174,11 +174,14 @@ export function useTraceSystem(selectedProjectId: string | null, deps: UseTraceS
     if (!selectedProjectId) { setProjectLoading(false); return }
     const signal = deps.signal
     let unmounted = false
+    // The wait before the next attempt; the cleanup cancels it.
+    let retryTimer: ReturnType<typeof setTimeout> | undefined
+    const wait = (ms: number) => new Promise<void>((r) => { retryTimer = setTimeout(r, ms) })
 
     // Hydrate trace status with retry — daemon may be busy with pipeline work.
     const hydrateTrace = async (pid: string) => {
       const delays = [2000, 4000] // retry after 2s, then 4s
-      for (let attempt = 0; attempt <= delays.length; attempt++) {
+      for (let attempt = 0; ; attempt++) {
         if (signal?.aborted || unmounted) return
         try {
           const data = await api.getTraceStatus(pid)
@@ -261,29 +264,25 @@ export function useTraceSystem(selectedProjectId: string | null, deps: UseTraceS
           } catch { /* pipeline status is supplementary — don't retry */ }
           return // success
         } catch {
-          if (attempt < delays.length && !signal?.aborted && !unmounted) {
-            await new Promise(r => setTimeout(r, delays[attempt]))
-          }
+          if (signal?.aborted || unmounted) return
+          // Phase 60D: the daemon is under heavy load. Until it answers, the
+          // project's trace status is unknown, not "no graph": projectLoading
+          // stays true (the panel's loading state), since exists=false would
+          // show the "Initialize Trace Graph" hero. Phase 145 review (dash-8):
+          // after the third failure it did show it, with a Build button, for
+          // a project that has a graph, and nothing asked again. Past the
+          // quick retries the attempts back off from 5 s to every 30 s,
+          // until one succeeds or the project changes.
+          await wait(attempt < delays.length
+            ? delays[attempt]
+            : Math.min(5000 * 2 ** (attempt - delays.length), 30_000))
         }
-      }
-      // Phase 60D: All retry attempts failed (daemon under heavy load).
-      // DON'T reset exists=false — that shows the misleading "Initialize
-      // Trace Graph" hero.  Keep projectLoading=true so the user sees
-      // a loading spinner instead.  The next polling cycle will retry.
-      if (!signal?.aborted && !unmounted) {
-        // Only reset if we've never successfully loaded trace data.
-        // This prevents flashing "Initialize" when daemon is just slow.
-        setTraceStatus(prev => {
-          if (prev.exists) return prev  // Keep known-good state
-          return { enabled: false, exists: false, building: false, counts: { nodes: 0, edges: 0 } }
-        })
-        setProjectLoading(false)
       }
     }
 
     void hydrateTrace(selectedProjectId)
 
-    return () => { unmounted = true }
+    return () => { unmounted = true; clearTimeout(retryTimer) }
   }, [api, selectedProjectId])
 
   // ── Fetch functions ─────────────────────────────────────────
