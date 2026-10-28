@@ -1503,9 +1503,12 @@ export interface PipelineStatus {
    */
   zero_output_stages?: string[];
   /**
-   * Phase 145 P2 tidy-up: this is the newest cached body, served because the
-   * build for the current state overran the request's wait, and it was built
-   * before a group run moved. The dashboard drops it once it holds any run.
+   * Phase 145 P2 tidy-up: this body does not show the current state. It is the
+   * newest cached body, served because the build for the current state overran
+   * the request's wait, and it was built before a group run moved; or (review)
+   * a build the state moved under while it ran, or the "still building" stub,
+   * which reflects no state. The dashboard drops it once it holds a group run,
+   * a last run or a zero-output flag, and applies it while it holds none.
    * Absent on a fresh body and on older daemons.
    */
   snapshot_superseded?: boolean;

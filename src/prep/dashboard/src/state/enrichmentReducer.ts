@@ -164,7 +164,8 @@ export type EnrichmentAction =
   | { type: 'PIPELINE_DURABLE'; lastRuns: PipelineLastRuns | undefined; zeroOutputStages: string[] }
   // Phase 145 M1 follow-up P2: everything one /pipeline/status body or SSE
   // event derives, applied in order unless a group run in it is older than
-  // the one held (isStaleGroupRun), in which case none of it is
+  // the one held (isStaleGroupRun), or the daemon marked the body superseded
+  // and pipeline data is held (holdsPipelineData), in which case none of it is
   | { type: 'PIPELINE_SNAPSHOT'; groups: PipelineGroupRuns; actions: EnrichmentAction[]; superseded?: boolean }
   // Manual stage start (optimistic UI feedback)
   | { type: 'STAGE_STARTED'; stage: StageName }
@@ -281,11 +282,13 @@ function isStaleSnapshot(held: PipelineGroupRuns, incoming: PipelineGroupRuns): 
 export function enrichmentReducer(state: EnrichmentState, action: EnrichmentAction): EnrichmentState {
   switch (action.type) {
     case 'PIPELINE_SNAPSHOT':
-      // P2 tidy-up: a body the daemon marked superseded predates a run
-      // transition. The run-order guard cannot see that a body with an empty
-      // slot predates the run held there; while nothing is held it is the
-      // best there is. Review: the daemon's "still building" stub (every slot
-      // null) is marked too, so last runs and zero-output flags count as held.
+      // P2 tidy-up: a body the daemon marked superseded does not show the
+      // current state: a fallback built before a run transition, a build the
+      // state moved under (review) or the "still building" stub, every slot
+      // null (review). The run-order guard cannot see that a body with an
+      // empty slot predates the run held there, so it is dropped once a group
+      // run, a last run or a zero-output flag is held (the stub wiped the last
+      // two); while nothing is held it is the best there is.
       if (action.superseded && holdsPipelineData(state)) return state
       if (isStaleSnapshot(state.pipelineGroups, action.groups)) return state
       return action.actions.reduce(enrichmentReducer, state)

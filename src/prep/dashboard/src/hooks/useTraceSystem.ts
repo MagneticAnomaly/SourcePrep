@@ -225,12 +225,13 @@ export function useTraceSystem(selectedProjectId: string | null, deps: UseTraceS
           // Pipeline status — runs AFTER trace status so its `building`
           // flag takes precedence (Phase 24 + Phase 25 crash recovery).
           //
-          // Phase 145 review: a body marked snapshot_superseded predates a
-          // run transition. On an idle project an old "fast_sync running"
-          // body set building, and nothing cleared it (no SSE comes for an
-          // idle project), so the 8 s coverage scan poll ran on. Ask once
-          // more after the daemon's build has had its 2 s; apply only an
-          // unmarked answer.
+          // Phase 145 review: a body marked snapshot_superseded does not show
+          // the current state (a fallback or a build from before a run
+          // transition, or the "still building" stub). On an idle project an
+          // old "fast_sync running" body set building, and nothing cleared it
+          // (no SSE comes for an idle project), so the 8 s coverage scan poll
+          // ran on. Ask once more after the daemon's build has had its 2 s;
+          // apply only an unmarked answer.
           try {
             let ps = await api.getPipelineStatus(pid)
             if (signal?.aborted || unmounted) return

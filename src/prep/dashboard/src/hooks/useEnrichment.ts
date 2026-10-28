@@ -66,7 +66,9 @@ function _groupRuns(ps: PipelineGroupRuns): PipelineGroupRuns {
  * `rehydrate()` callback share one source of truth.
  *
  * Phase 145 M1 follow-up P2: as one PIPELINE_SNAPSHOT, which the reducer
- * drops whole if the body is older than the group runs it holds.
+ * drops whole if the body is older than the group runs it holds, or if the
+ * daemon marked it superseded and the reducer holds a group run, a last run
+ * or a zero-output flag.
  */
 function _hydratePipelineStatus(
   ps: PipelineStatus,
@@ -296,7 +298,8 @@ export function useEnrichment(selectedProjectId: string | null, deps: UseEnrichm
       if (latestProjectIdRef.current !== pid) return
       // Phase 145 M1 follow-up P2: everything below lands as one
       // PIPELINE_SNAPSHOT, dropped whole if this body is older than the
-      // group runs held (the completion refresh served a cached body).
+      // group runs held (the completion refresh served a cached body), or
+      // marked superseded while a group run, last run or zero-output flag is.
       const actions: EnrichmentAction[] = []
 
       // F-86b: Re-dispatch SYNC_RUNNING from polling too, not just SSE.
