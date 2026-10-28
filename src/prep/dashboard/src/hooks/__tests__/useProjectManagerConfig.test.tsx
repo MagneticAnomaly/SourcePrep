@@ -527,9 +527,9 @@ describe('useProjectManager — a toggle writes only what it changes', () => {
   // landed inside that read, and the toggle's write put the config from
   // before the edit back over it.
   it.each<[string, (pm: PM) => unknown, Record<string, unknown>]>([
-    ['auto-run', (pm) => pm.handleSetAutoBuild('A', false), { auto_rebuild: { enabled: false, debounce_ms: 1111 } }],
+    ['auto-run', (pm) => pm.handleSetAutoBuild('A', false), { auto_rebuild: { enabled: false } }],
     ['pipeline profile', (pm) => pm.handleSetPipelineMode('A', 'reverse_engineer'),
-      { pipeline_mode: 'reverse_engineer', auto_rebuild: { enabled: false, debounce_ms: 1111 } }],
+      { pipeline_mode: 'reverse_engineer', auto_rebuild: { enabled: false } }],
     // The star is the boost level, and is written with it: crud.py reads a
     // bare is_starred=true as boost for the scheduler but stores no level.
     ['star', (pm) => pm.handleToggleStar('A', true), { is_starred: true, priority_level: 'boost' }],
@@ -547,6 +547,26 @@ describe('useProjectManager — a toggle writes only what it changes', () => {
     expect(store.A).toMatchObject({ ...diff, include_globs: ['edited/**'] })
     expect(writes).toContainEqual(['A', diff])
     expect(onError).not.toHaveBeenCalled()
+  })
+
+  // auto_rebuild went whole, from the project list for a project not
+  // selected: an ops-panel toggle on A right after leaving A with a
+  // debounce edit (before the list was refreshed) put the old debounce
+  // back. crud.py deep-merges auto_rebuild since Phase 145.
+  it.each<[string, (pm: PM) => unknown]>([
+    ['auto-run', (pm) => pm.handleSetAutoBuild('A', false)],
+    ['pipeline profile', (pm) => pm.handleSetPipelineMode('A', 'reverse_engineer')],
+  ])('the %s toggle on a project just left keeps its debounce edit', async (_, toggle) => {
+    const { h, client, store } = await mount()
+    landPutsAfter(client, 300)
+    const cfg = h.result.current.pm.projectConfig
+    act(() => h.result.current.pm.handleProjectConfigChange({ ...cfg, auto_rebuild: { ...cfg.auto_rebuild, debounce_ms: 9999 } }))
+    await settle(100)
+    act(() => h.result.current.pm.setSelectedProjectId('B'))
+    await settle(100)
+    act(() => { void toggle(h.result.current.pm) })
+    await settle(2000)
+    expect(store.A.auto_rebuild).toEqual({ enabled: false, debounce_ms: 9999 })
   })
 })
 

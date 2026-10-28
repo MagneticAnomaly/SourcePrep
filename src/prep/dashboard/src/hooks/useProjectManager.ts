@@ -164,8 +164,6 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
   configLoadedForRef.current = configLoadedFor
   const projectConfigRef = useRef(projectConfig)
   projectConfigRef.current = projectConfig
-  const projectsRef = useRef(projects)
-  projectsRef.current = projects
   // The project whose config load failed every attempt (the toast says so):
   // its settings pages offer a Retry (retryConfigLoad), which re-runs the
   // load. App selects with the bare setter, so re-selecting the selected
@@ -756,16 +754,6 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
     return before
   }, [])
 
-  // The project's auto_rebuild as known here, for a toggle that writes it
-  // (dash-6): its loaded config while it is the selection (a pending edit of
-  // debounce_ms included), else the project list's. Sent whole: crud.py
-  // replaced auto_rebuild until Phase 145, and dropped what was left out.
-  const knownAutoRebuild = useCallback((projectId: string): Partial<ProjectConfig['auto_rebuild']> => (
-    (projectId === selectedProjectIdRef.current && configLoadedForRef.current === projectId
-      ? projectConfigRef.current.auto_rebuild
-      : projectsRef.current.find((p) => p.id === projectId)?.config?.auto_rebuild) ?? {}
-  ), [])
-
   const handleToggleActive = useCallback(async (projectId: string, active: boolean, touch: boolean = false) => {
     // Optimistic UI update: immediately update the project summary activity_status so the toggle is responsive
     setProjects(prev => prev.map(p => {
@@ -818,13 +806,13 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
    * Optimistic local update + api.updateProject, then refreshProjects
    * because the server can reject or rewrite the value.
    *
-   * Phase 145 review (dash-6): it writes auto_rebuild alone. It read the
-   * whole config and wrote it back, so a Settings edit saved while the read
-   * was out was put back to its old value. The star and priority toggles and
-   * the pipeline profile below did the same.
+   * Phase 145 review (dash-6): it writes auto_rebuild.enabled alone, which
+   * crud.py merges into the stored auto_rebuild. It read the whole config
+   * and wrote it back, so a Settings edit saved while the read was out was
+   * put back to its old value. The star and priority toggles and the
+   * pipeline profile below did the same.
    */
   const handleSetAutoBuild = useCallback(async (projectId: string, enabled: boolean) => {
-    const autoRebuild = { ...knownAutoRebuild(projectId), enabled }
     setProjects(prev => prev.map(p => {
       if (p.id === projectId) {
         return {
@@ -844,7 +832,7 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
     }));
 
     try {
-      await trackConfigWrite(projectId, api.updateProject(projectId, { config: { auto_rebuild: autoRebuild } }));
+      await trackConfigWrite(projectId, api.updateProject(projectId, { config: { auto_rebuild: { enabled } } }));
       refreshProjects();
     } catch (e) {
       if (before) {
@@ -855,7 +843,7 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
       refreshProjects();
       onErrorRef.current(e instanceof Error ? e.message : 'Couldn\u2019t update auto-build setting. Please try again.', 'warning');
     }
-  }, [api, refreshProjects, patchLoadedConfig, knownAutoRebuild, trackConfigWrite]);
+  }, [api, refreshProjects, patchLoadedConfig, trackConfigWrite]);
 
   /**
    * Pipeline profile picker (Plan 2026-09-08 O6): 'production' runs the
@@ -872,12 +860,11 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
         : {}),
     } as ProjectConfig);
     // What the write sends: the profile, and auto-run off with it for
-    // reverse_engineer (crud.py turns it off as well).
+    // reverse_engineer (crud.py turns it off as well, and merges the
+    // rest of auto_rebuild).
     const diff: Partial<ProjectConfig> = {
       pipeline_mode: mode,
-      ...(mode === 'reverse_engineer'
-        ? { auto_rebuild: { ...knownAutoRebuild(projectId), enabled: false } }
-        : {}),
+      ...(mode === 'reverse_engineer' ? { auto_rebuild: { enabled: false } } : {}),
     };
 
     setProjects(prev => prev.map(p => {
@@ -907,7 +894,7 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
       refreshProjects();
       onErrorRef.current(e instanceof Error ? e.message : 'Couldn\u2019t update the pipeline profile. Please try again.', 'warning');
     }
-  }, [api, refreshProjects, patchLoadedConfig, knownAutoRebuild, trackConfigWrite]);
+  }, [api, refreshProjects, patchLoadedConfig, trackConfigWrite]);
 
   /**
    * Set a named priority level directly — what the panel's radios call, and
