@@ -4547,8 +4547,8 @@ class PipelineOrchestrator:
         heartbeat thread beating, until a restart's sweep marked it crashed
         and the dashboard offered to resume a run the rebuild had discarded.
         Only a running row is closed here and only a paused one there, so
-        whichever of the drop and the pause comes last, the row is closed
-        once. Non-fatal."""
+        whichever of F-87b's drop and the pause comes last, the row is
+        closed once. Non-fatal."""
         if not run.journal_run_id:
             return
         try:
