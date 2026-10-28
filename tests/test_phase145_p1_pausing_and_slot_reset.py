@@ -134,6 +134,18 @@ def _wait_phase(po, pid, group, phases, timeout=10.0):
     raise AssertionError(f"{group} never reached {phases}: {po.status(pid)}")
 
 
+def _wait_completed(po, pid, group, timeout=10.0):
+    """Wait for ``group`` to complete and for its completion handler, and
+    return its status. The run reads COMPLETED before the handler, on the
+    last worker's thread, has journaled it, cleared a barrier or chained, so
+    an assertion on that bookkeeping right after the phase raced it."""
+    _wait_phase(po, pid, group, ("completed",), timeout)
+    for slot in po._orchestrator.all_slots():
+        if slot.thread is not None:
+            slot.thread.join(timeout=5)
+    return po.status(pid)[group]
+
+
 # ── 1. A completion under PAUSING dispatches nothing ─────────────────
 
 
@@ -233,7 +245,7 @@ def test_resume_after_a_completion_under_pausing_continues_at_the_next_stage(
 
     _use_workers(monkeypatch, _recording(dispatches))
     assert po.resume_paused(pid, "finalize")
-    fin = _wait_phase(po, pid, "finalize", ("completed",))
+    fin = _wait_completed(po, pid, "finalize")
 
     assert dispatches == FINALIZE
     assert fin["stage_results"] == ALL_COMPLETED
@@ -359,7 +371,7 @@ def test_rebuild_all_paused_as_fast_syncs_last_stage_ends_parks_deep_enrichment(
     # Resume continues the rebuild through finalize, which clears the barrier.
     _use_workers(monkeypatch, _recording(dispatches))
     assert po.resume_paused(pid, "deep_enrichment")
-    _wait_phase(po, pid, "finalize", ("completed",), timeout=20)
+    _wait_completed(po, pid, "finalize", timeout=20)
     assert dispatches == FAST + DEEP + FINALIZE
     assert read_reset_barrier(pid) is None
 
@@ -525,7 +537,7 @@ def _assert_concepts_still_running(po, j, pid):
 
 def _assert_finalize_completes(po, j, pid, concepts_gate, dispatches):
     concepts_gate.release.set()
-    fin = _wait_phase(po, pid, "finalize", ("completed",))
+    fin = _wait_completed(po, pid, "finalize")
     assert dispatches == FINALIZE
     assert fin["stage_results"] == ALL_COMPLETED
     entry = j.get_run(po._runs[(pid, "finalize")].journal_run_id)
@@ -685,7 +697,7 @@ def test_finalize_parked_by_a_rebuild_all_pause_survives_a_restart(
     )
     _use_workers(monkeypatch, _recording(dispatches))
     assert po.resume_paused(pid, "finalize")
-    fin = _wait_phase(po, pid, "finalize", ("completed",), timeout=20)
+    fin = _wait_completed(po, pid, "finalize", timeout=20)
     assert dispatches == DEEP + FINALIZE
     assert wiped == FINALIZE
     assert fin["stage_results"] == ALL_COMPLETED
@@ -1025,13 +1037,8 @@ def _dispatches_when_the_pause_returns(po, monkeypatch, dispatches) -> list[list
 def _assert_ran_to_finalize(po, j, pid, groups):
     """Every group in ``groups`` completed, journaled completed, and left no
     pause marker behind; finalize is the last of them."""
-    fin = _wait_phase(po, pid, "finalize", ("completed",), timeout=20)
+    fin = _wait_completed(po, pid, "finalize", timeout=20)
     assert fin["stage_results"] == ALL_COMPLETED
-    # The run reads COMPLETED before its completion handler, on the last
-    # worker's thread, has journaled it.
-    for slot in po._orchestrator.all_slots():
-        if slot.thread is not None:
-            slot.thread.join(timeout=5)
     st = po.status(pid)
     for group in groups:
         assert st[group]["phase"] == "completed", group
