@@ -405,6 +405,63 @@ describe('useProjectManager — the toggles change the selected project\'s own c
   })
 })
 
+describe('useProjectManager — a toggle whose write fails puts the loaded config back', () => {
+  // Phase 145 review: since the toggles change the loaded config (dash-1),
+  // one whose write failed or was refused left its value there; only the
+  // project list was refreshed. A refused auto-run toggle on a
+  // reverse_engineer project kept Auto on, and every Settings save after it
+  // sent auto-run on and was refused too, so no edit was saved.
+  const SET = {
+    ...CONFIGS,
+    A: { ...CONFIGS.A, active: true, pipeline_mode: 'production', is_starred: false, priority_level: 'none' },
+  }
+
+  it('a refused auto-run toggle on a reverse_engineer project leaves auto-run off, and the next edit is saved', async () => {
+    const configs = {
+      ...CONFIGS,
+      A: { ...CONFIGS.A, pipeline_mode: 'reverse_engineer', auto_rebuild: { enabled: false, debounce_ms: 1111 } },
+    }
+    const { h, store, onError } = await mount({}, configs)
+    act(() => { void h.result.current.pm.handleSetAutoBuild('A', true) })
+    await settle(100)
+    expect(onError).toHaveBeenCalledTimes(1)
+    expect(h.result.current.pm.projectConfig.auto_rebuild.enabled).toBe(false)
+    editGlobs(h, ['edited/**'])
+    await settle(1000)
+    expect(store.A).toMatchObject({ include_globs: ['edited/**'], auto_rebuild: { enabled: false } })
+    expect(onError).toHaveBeenCalledTimes(1)
+  })
+
+  it.each<[string, (pm: PM) => unknown, Partial<ProjectConfig>]>([
+    ['Serve over MCP', (pm) => pm.handleToggleActive('A', false), { active: true }],
+    ['auto-run', (pm) => pm.handleSetAutoBuild('A', false), { auto_rebuild: { enabled: true, debounce_ms: 1111 } }],
+    ['pipeline profile', (pm) => pm.handleSetPipelineMode('A', 'reverse_engineer'),
+      { pipeline_mode: 'production', auto_rebuild: { enabled: true, debounce_ms: 1111 } }],
+    ['star', (pm) => pm.handleToggleStar('A', true), { is_starred: false, priority_level: 'none' }],
+    ['priority cycle', (pm) => pm.handleCyclePriority('A'), { is_starred: false, priority_level: 'none' }],
+    ['priority', (pm) => pm.handleSetPriority('A', 'exclusive'), { is_starred: false, priority_level: 'none' }],
+  ])('a %s toggle whose write fails, then a Settings edit', async (_, toggle, before) => {
+    const { h, client, store, onError } = await mount({}, SET)
+    vi.mocked(client.updateProject).mockRejectedValueOnce(new Error('Network error'))
+    act(() => { void toggle(h.result.current.pm) })
+    await settle(100)
+    expect(onError).toHaveBeenCalledTimes(1)
+    expect(h.result.current.pm.projectConfig).toMatchObject(before)
+    editGlobs(h, ['edited/**'])
+    await settle(1000)
+    expect(store.A).toMatchObject({ ...before, include_globs: ['edited/**'] })
+  })
+
+  it('a failed take of exclusive by another project gives the selected one its exclusive back', async () => {
+    const configs = { ...SET, A: { ...SET.A, is_starred: true, priority_level: 'exclusive' } }
+    const { h, client } = await mount({}, configs)
+    vi.mocked(client.updateProject).mockRejectedValueOnce(new Error('Network error'))
+    act(() => { void h.result.current.pm.handleSetPriority('B', 'exclusive') })
+    await settle(100)
+    expect(h.result.current.pm.projectConfig).toMatchObject({ is_starred: true, priority_level: 'exclusive' })
+  })
+})
+
 describe('useProjectManager — a config load waits for every write made before its answer', () => {
   // Phase 145 review: the load read its count of the project's writes after
   // waiting for the writes in flight, so one made during that wait was in

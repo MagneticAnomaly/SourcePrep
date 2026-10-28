@@ -742,9 +742,18 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
   // config kept auto-run on, and the next Settings edit saved it back on.
   // The placeholder shown while the config loads is not the project's to
   // change; the load, waiting for the toggle's write, shows it.
+  //
+  // It returns the config it patched (as of the last render), null if it
+  // patched none, for the toggle to undo its patch when the write fails or
+  // is refused: a refused auto-run toggle (on a reverse_engineer project,
+  // crud.py) left Auto on in the loaded config, and every Settings save
+  // after it sent auto-run on and was refused too. The undo puts back only
+  // a value the config still holds from the toggle.
   const patchLoadedConfig = useCallback((projectId: string | null, patch: (prev: ProjectConfig) => ProjectConfig) => {
-    if (!projectId || projectId !== selectedProjectIdRef.current || configLoadedForRef.current !== projectId) return
+    if (!projectId || projectId !== selectedProjectIdRef.current || configLoadedForRef.current !== projectId) return null
+    const before = projectConfigRef.current
     setProjectConfig(patch)
+    return before
   }, [])
 
   // The project's auto_rebuild as known here, for a toggle that writes it
@@ -772,7 +781,7 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
       return p;
     }));
 
-    patchLoadedConfig(projectId, prev => ({ ...prev, active }));
+    const before = patchLoadedConfig(projectId, prev => ({ ...prev, active }));
 
     try {
       // F-69: When deactivating, cancel running pipelines FIRST (fire-and-forget).
@@ -796,6 +805,7 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
       }
     } catch (e) {
       // Revert on error
+      if (before) patchLoadedConfig(projectId, prev => (prev.active === active ? { ...prev, active: before.active } : prev));
       refreshProjects();
       onErrorRef.current(e instanceof Error ? e.message : 'Couldn\u2019t update project status. Please try again.', 'warning');
     }
@@ -828,7 +838,7 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
       return p;
     }));
 
-    patchLoadedConfig(projectId, prev => ({
+    const before = patchLoadedConfig(projectId, prev => ({
       ...prev,
       auto_rebuild: { ...prev.auto_rebuild, enabled },
     }));
@@ -837,6 +847,11 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
       await trackConfigWrite(projectId, api.updateProject(projectId, { config: { auto_rebuild: autoRebuild } }));
       refreshProjects();
     } catch (e) {
+      if (before) {
+        patchLoadedConfig(projectId, prev => (prev.auto_rebuild.enabled === enabled
+          ? { ...prev, auto_rebuild: { ...prev.auto_rebuild, enabled: before.auto_rebuild.enabled } }
+          : prev));
+      }
       refreshProjects();
       onErrorRef.current(e instanceof Error ? e.message : 'Couldn\u2019t update auto-build setting. Please try again.', 'warning');
     }
@@ -872,12 +887,23 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
       return p;
     }));
 
-    patchLoadedConfig(projectId, applyMode);
+    const before = patchLoadedConfig(projectId, applyMode);
 
     try {
       await trackConfigWrite(projectId, api.updateProject(projectId, { config: diff }));
       refreshProjects();
     } catch (e) {
+      if (before) {
+        patchLoadedConfig(projectId, prev => (prev.pipeline_mode === mode
+          ? {
+            ...prev,
+            pipeline_mode: before.pipeline_mode,
+            ...(mode === 'reverse_engineer'
+              ? { auto_rebuild: { ...prev.auto_rebuild, enabled: before.auto_rebuild.enabled } }
+              : {}),
+          }
+          : prev));
+      }
       refreshProjects();
       onErrorRef.current(e instanceof Error ? e.message : 'Couldn\u2019t update the pipeline profile. Please try again.', 'warning');
     }
@@ -929,13 +955,12 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
       return p;
     }));
 
-    patchLoadedConfig(projectId, prev => ({ ...prev, is_starred: next !== 'none', priority_level: next }));
-    if (next === 'exclusive' && projectId !== selectedProjectIdRef.current) {
-      // We just took the exclusive lock from the currently selected project.
-      patchLoadedConfig(selectedProjectIdRef.current, prev => (prev.priority_level === 'exclusive'
-        ? { ...prev, is_starred: false, priority_level: 'none' }
-        : prev));
-    }
+    const before = patchLoadedConfig(projectId, prev => ({ ...prev, is_starred: next !== 'none', priority_level: next }));
+    // We just took the exclusive lock from the currently selected project.
+    const held = next === 'exclusive' && projectId !== selectedProjectIdRef.current ? selectedProjectIdRef.current : null
+    const heldBefore = patchLoadedConfig(held, prev => (prev.priority_level === 'exclusive'
+      ? { ...prev, is_starred: false, priority_level: 'none' }
+      : prev))
 
     try {
       await trackConfigWrite(projectId, api.updateProject(projectId, {
@@ -944,6 +969,16 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
       }));
       refreshProjects();
     } catch (e) {
+      if (before) {
+        patchLoadedConfig(projectId, prev => (prev.priority_level === next
+          ? { ...prev, is_starred: before.is_starred, priority_level: before.priority_level }
+          : prev));
+      }
+      if (heldBefore?.priority_level === 'exclusive') {
+        patchLoadedConfig(held, prev => (prev.priority_level === 'none'
+          ? { ...prev, is_starred: heldBefore.is_starred, priority_level: 'exclusive' }
+          : prev));
+      }
       refreshProjects();
       onErrorRef.current(e instanceof Error ? e.message : 'Couldn\u2019t update priority. Please try again.', 'warning');
     }
