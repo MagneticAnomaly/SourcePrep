@@ -306,7 +306,10 @@ describe('P3 — an in-flight flag after returning to its project', () => {
     expect(h.result.current.regenerating).toBe(false)
   })
 
-  it("useStageRegenerate: the previous project's run ending does not clear the next project's", async () => {
+  // A guard, not a regression test: it passes on the setter too. It pins the
+  // reset's rule that it never writes another project's entry, so A's run
+  // ending cannot clear B's own run. The regression test is the one above.
+  it("useStageRegenerate (guard): a run ending on A leaves B's own run running", async () => {
     const h = renderHook(
       ({ pid, visible }: Props) => useStageRegenerate({ projectId: pid, stageId: 'concepts', visibleProjectId: visible }),
       { initialProps: { pid: A, visible: A } as Props },

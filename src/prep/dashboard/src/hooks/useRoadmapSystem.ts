@@ -223,8 +223,9 @@ export function useRoadmapSystem(
 
   const [velocityData, setVelocityData] = useProjectBoundState<VelocityResponse | null>(selectedProjectId, null, visible)
   const [sprintSuggestion, setSprintSuggestion] = useProjectBoundState<SprintSuggestion | null>(selectedProjectId, null, visible)
-  // Phase 145 P3: cleared with the reset (useProjectBoundState): a suggestion
-  // that resolves after a switch left the flag set for the return.
+  // Phase 145 P3: handleSuggestSprint's finally clears the flag with the
+  // reset, not the setter, so a suggestion that resolves while another
+  // project is shown does not read as loading on returning to it.
   const [loadingSprint, setLoadingSprint, resetLoadingSprint] = useProjectBoundState(selectedProjectId, false, visible)
 
   // Fetch velocity whenever project changes
