@@ -432,7 +432,7 @@ describe('useProjectManager — a pending autosave belongs to its project', () =
     expect(onError).not.toHaveBeenCalled()
   })
 
-  it('a pending edit is dropped when the delete is sent, not when it answers', async () => {
+  it('a pending edit is not saved while the delete is in flight', async () => {
     // The delete takes a second: the debounce, 400 ms in, saved the edit to
     // the project being deleted.
     const { h, client, store, writes, onError } = await mount()
@@ -445,5 +445,62 @@ describe('useProjectManager — a pending autosave belongs to its project', () =
     await settle(2000)
     expect(writes).toEqual([])
     expect(onError).not.toHaveBeenCalled()
+  })
+
+  /** The delete is refused after a second, as the daemon refuses a building project (409). */
+  const refuseDelete = (client: ApiClient) =>
+    vi.mocked(client.deleteProject).mockImplementation(() => new Promise((_, reject) => {
+      setTimeout(() => reject(new Error('Project is building.')), 1000)
+    }))
+
+  it('a refused delete saves the pending edit it held back', async () => {
+    // The edit was dropped when the delete was sent: the project stayed,
+    // showing an edit that was neither saved nor pending.
+    const { h, client, store, writes, onError } = await mount()
+    refuseDelete(client)
+    editGlobs(h, ['edited/**'])
+    await settle(100)
+    act(() => { void h.result.current.pm.handleDeleteProject('A') })
+    await settle(800)
+    expect(writes).toEqual([])
+    await settle(1000)
+    expect(onError).toHaveBeenCalledWith('Project is building.', 'error')
+    expect(writes).toEqual([['A', expect.objectContaining({ include_globs: ['edited/**'] })]])
+    expect(store.A.include_globs).toEqual(['edited/**'])
+    expect(h.result.current.pm.projectConfig.include_globs).toEqual(['edited/**'])
+    expect(h.result.current.pm.configDirty).toBe(false)
+  })
+
+  it('a refused delete saves its project\'s edit after a switch and an edit of the next project', async () => {
+    // Leaving the project flushes its edit; while its delete is in flight
+    // the flush holds it back, and the next project's edit takes the slot.
+    const { h, client, store, writes } = await mount()
+    refuseDelete(client)
+    editGlobs(h, ['edited/**'])
+    await settle(100)
+    act(() => { void h.result.current.pm.handleDeleteProject('A') })
+    act(() => h.result.current.pm.setSelectedProjectId('B'))
+    await settle(100)
+    editGlobs(h, ['b-edited/**'])
+    await settle(600)
+    expect(writes).toEqual([['B', expect.objectContaining({ include_globs: ['b-edited/**'] })]])
+    await settle(1000)
+    expect(writes.map(([id]) => id)).toEqual(['B', 'A'])
+    expect(store.A.include_globs).toEqual(['edited/**'])
+    expect(store.B.include_globs).toEqual(['b-edited/**'])
+  })
+
+  it('a delete that succeeds after a switch saves nothing to its project', async () => {
+    const { h, client, store, writes } = await mount()
+    vi.mocked(client.deleteProject).mockImplementation((id: string) => new Promise((resolve) => {
+      setTimeout(() => { delete store[id]; resolve({} as never) }, 1000)
+    }))
+    editGlobs(h, ['edited/**'])
+    await settle(100)
+    act(() => { void h.result.current.pm.handleDeleteProject('A') })
+    act(() => h.result.current.pm.setSelectedProjectId('B'))
+    await settle(2000)
+    expect(writes).toEqual([])
+    expect(store.A).toBeUndefined()
   })
 })

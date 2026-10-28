@@ -168,6 +168,13 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
   // flag, which a switch did not clear: the edit was lost, or the debounce
   // wrote the placeholder to the next project when its config was slow.
   const pendingSaveRef = useRef<{ projectId: string; config: ProjectConfig } | null>(null)
+  // Projects whose delete is in flight, each with the pending edit it holds
+  // back (null for none). Saved meanwhile, the edit would be written to a
+  // project being deleted; dropped when the delete was sent, a refused (409)
+  // or lost delete left the project showing an edit that was neither saved
+  // nor pending. handleSaveConfig holds such a project's edit here instead
+  // of saving it; the delete drops it once it succeeded, and saves it if not.
+  const deletingRef = useRef(new Map<string, ProjectConfig | null>())
   // Bumped by every edit; App's debounce restarts on it, so a burst of edits
   // (typing into a number field) saves once, after the last. configDirty
   // stays true across the burst and handleSaveConfig is stable, so without
@@ -432,25 +439,6 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
     }
   }, [api, refreshProjects])
 
-  const handleDeleteProject = useCallback(async (projectId: string, purge: boolean = false) => {
-    // A pending edit of the project being deleted has nowhere to go: dropped
-    // before the request, since App's debounce or leaving the project
-    // (handleSaveConfig below) would save it while the delete is in flight.
-    if (pendingSaveRef.current?.projectId === projectId) {
-      pendingSaveRef.current = null
-      setConfigDirty(false)
-    }
-    try {
-      await api.deleteProject(projectId, purge)
-      setProjects((prev) => prev.filter((p) => p.id !== projectId))
-      setSelectedProjectId((prev) => prev === projectId ? null : prev)
-      // Re-fetch to ensure list is synchronized with backend
-      await refreshProjects()
-    } catch (e) {
-      onErrorRef.current(e instanceof Error ? e.message : 'Couldn\u2019t delete project.', 'error')
-    }
-  }, [api, refreshProjects])
-
   const fireBuild = useCallback(async () => {
     if (!selectedProjectId) return
     const paths = [...(includedPathsRef.current ?? [])]
@@ -589,13 +577,8 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
     )
   }, [selectedProjectId, vendorScan])
 
-  /** Saves the pending edit to the project it was made on (pendingSaveRef). */
-  const handleSaveConfig = useCallback(async () => {
-    const pending = pendingSaveRef.current
-    pendingSaveRef.current = null
-    setConfigDirty(false)
-    if (!pending) return
-    const { projectId, config } = pending
+  /** Saves a config edit to its project. */
+  const saveConfig = useCallback(async (projectId: string, config: ProjectConfig) => {
     try {
       // `active` is owned exclusively by handleToggleActive's dedicated
       // write path. Including it here re-promoted deactivated projects to
@@ -627,10 +610,49 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
     }
   }, [api, refreshProjects])
 
+  /** Saves the pending edit to the project it was made on (pendingSaveRef). */
+  const handleSaveConfig = useCallback(async () => {
+    const pending = pendingSaveRef.current
+    pendingSaveRef.current = null
+    setConfigDirty(false)
+    if (!pending) return
+    const { projectId, config } = pending
+    // Its project's delete is in flight: held for the delete to settle.
+    if (deletingRef.current.has(projectId)) {
+      deletingRef.current.set(projectId, config)
+      return
+    }
+    await saveConfig(projectId, config)
+  }, [saveConfig])
+
   // Leaving a project (a switch, a deselect, unmount) saves its pending edit
   // now: the same switch cancels App's debounce, and the next project's
   // placeholder is no place to save it.
   useEffect(() => () => { void handleSaveConfig() }, [selectedProjectId, handleSaveConfig])
+
+  // The project's pending edit waits for the answer (deletingRef).
+  const handleDeleteProject = useCallback(async (projectId: string, purge: boolean = false) => {
+    deletingRef.current.set(projectId, null)
+    try {
+      await api.deleteProject(projectId, purge)
+      deletingRef.current.delete(projectId)
+      if (pendingSaveRef.current?.projectId === projectId) {
+        pendingSaveRef.current = null
+        setConfigDirty(false)
+      }
+      setProjects((prev) => prev.filter((p) => p.id !== projectId))
+      setSelectedProjectId((prev) => prev === projectId ? null : prev)
+      // Re-fetch to ensure list is synchronized with backend
+      await refreshProjects()
+    } catch (e) {
+      const held = deletingRef.current.get(projectId)
+      deletingRef.current.delete(projectId)
+      onErrorRef.current(e instanceof Error ? e.message : 'Couldn\u2019t delete project.', 'error')
+      // The project stays, so the edit it held back is saved now. (One made
+      // since and still pending is saved as any other, by App's debounce.)
+      if (held) void saveConfig(projectId, held)
+    }
+  }, [api, refreshProjects, saveConfig])
 
   // An edit needs the selected project's own config under it: the
   // placeholder shown while that loads is not the project's to save.
