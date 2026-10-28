@@ -10,7 +10,9 @@
  * A Run click turns trace on for a project that has it off with a one-field
  * diff write, and nothing else: it used to mark the config dirty too, which
  * armed App's whole-config autosave (DEFAULT_CONFIG over the project while
- * its config was still loading).
+ * its config was still loading). While the config loads it still sends the
+ * diff (Phase 145 review, dash-5), registered with useProjectManager's write
+ * tracking so the load shows it, and leaves the placeholder alone.
  */
 import type { ReactNode } from 'react'
 import { describe, it, expect, vi, afterEach } from 'vitest'
@@ -112,18 +114,25 @@ describe('useTraceSystem run paths', () => {
     expect(runPipelineAll).toHaveBeenCalledWith('p1')
   })
 
-  it('a Run click while the project\'s config is still loading writes no config', async () => {
-    // DEFAULT_CONFIG's trace.enabled=false is the placeholder's, not the project's.
+  it('a Run click while the project\'s config is still loading sends the diff, and leaves the placeholder alone', async () => {
+    // DEFAULT_CONFIG's trace.enabled=false is the placeholder's, not the
+    // project's: the diff is safe without it (crud.py deep-merges trace),
+    // editing the placeholder is not. It used to send nothing, and trace
+    // stayed off.
     const runPipelineAll = vi.fn(async () => ({ started: true, group: 'all' }))
     const updateProject = vi.fn(async () => ({}))
+    const trackConfigWrite = vi.fn()
     const { result, deps } = setup({ runPipelineAll, updateProject }, {
       projectConfig: { trace: { enabled: false } } as unknown as ProjectConfig,
       configLoadedFor: null,
+      trackConfigWrite,
     })
 
     await act(async () => { await result.current.handleRunAll() })
 
-    expect(updateProject).not.toHaveBeenCalled()
+    expect(updateProject).toHaveBeenCalledTimes(1)
+    expect(updateProject).toHaveBeenCalledWith('p1', { config: { trace: { enabled: true } } })
+    expect(trackConfigWrite).toHaveBeenCalledWith('p1', updateProject.mock.results[0].value)
     expect(deps.setProjectConfig).not.toHaveBeenCalled()
     expect(deps.setConfigDirty).not.toHaveBeenCalled()
     expect(runPipelineAll).toHaveBeenCalledWith('p1')

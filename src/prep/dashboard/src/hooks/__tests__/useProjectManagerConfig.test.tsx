@@ -132,6 +132,7 @@ function useAppOrder(onError: (msg: string) => void) {
     setProjectConfig: pm.setProjectConfig as (c: ProjectConfig) => void,
     setConfigDirty: pm.setConfigDirty,
     configLoadedFor: pm.configLoadedFor,
+    trackConfigWrite: pm.trackConfigWrite,
     resetDeepAnalysisStatus: () => {},
     refreshStatus: () => {},
     onResetSearch: () => {},
@@ -325,6 +326,13 @@ describe('useProjectManager — config load in App\'s hook order', () => {
     expect(app).toContain(
       '}, [configDirty, configEditRev, selectedProjectId, configLoadedFor, handleSaveConfig])',
     )
+  })
+
+  it('App hands useTraceSystem the config-write tracking', () => {
+    const app = readFileSync(resolve(__dirname, '../../App.tsx'), 'utf-8')
+    const call = app.match(/useTraceSystem\(selectedProjectId, \{([\s\S]*?)\n {2}\}\)/)
+    expect(call).not.toBeNull()
+    expect(call![1]).toMatch(/\btrackConfigWrite\b/)
   })
 
   it('App hands useProjectManager no hydration signal', () => {
@@ -582,6 +590,29 @@ describe('useProjectManager — a pending autosave belongs to its project', () =
     expect(store.A).toEqual({ ...CONFIGS.A, trace: { enabled: true } })
     expect(h.result.current.pm.projectConfig.trace.enabled).toBe(true)
     expect(h.result.current.pm.configDirty).toBe(false)
+  })
+
+  it('a Run click while the config loads turns trace on, and the loaded config shows it', async () => {
+    // Phase 145 review (dash-5): the Run click wrote nothing until the
+    // config had loaded, and nothing wrote it after: trace stayed off, and
+    // Build Trace was refused (409 TRACE_DISABLED) without a word. The
+    // diff needs no loaded config (crud.py deep-merges trace), but the load
+    // already out must not land trace off as loaded and clean.
+    const configs = { ...CONFIGS, B: { ...CONFIGS.B, trace: { enabled: false } } }
+    const { h, writes, store } = await mount({ B: 800 }, configs)
+    act(() => h.result.current.pm.setSelectedProjectId('B'))
+    await settle(300)
+    expect(h.result.current.pm.configLoadedFor).toBeNull()
+    await act(async () => { await h.result.current.trace.handleRunAll() })
+    expect(writes).toEqual([['B', { trace: { enabled: true } }]])
+    expect(h.result.current.pm.projectConfig.trace.enabled).toBe(false)
+    await settle(2000)
+    expect(store.B.trace).toEqual({ enabled: true })
+    expect(h.result.current.pm.configLoadedFor).toBe('B')
+    expect(h.result.current.pm.projectConfig.trace.enabled).toBe(true)
+    editGlobs(h, ['edited/**'])
+    await settle(1000)
+    expect(store.B).toMatchObject({ include_globs: ['edited/**'], trace: { enabled: true } })
   })
 
   it('a Run click then a switch to a slow project writes nothing to that project', async () => {

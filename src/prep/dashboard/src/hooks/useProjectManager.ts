@@ -1084,5 +1084,6 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
     // Internal setters needed by other hooks (e.g. useTraceSystem needs setProjectConfig)
     setProjectConfig,
     setConfigDirty: markConfigDirty,
+    trackConfigWrite,
   }
 }

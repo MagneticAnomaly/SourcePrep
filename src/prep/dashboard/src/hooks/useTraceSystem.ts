@@ -44,6 +44,10 @@ export interface UseTraceSystemDeps {
    *  null while the selection's config loads. Required: ensureTraceEnabled
    *  never turns trace on until it names the selection. */
   configLoadedFor: string | null
+  /** useProjectManager's trackConfigWrite: registers a config write to a
+   *  project, so the project's config load waits for it (and loads again
+   *  when it started while the load's GET was out). */
+  trackConfigWrite?: (projectId: string, write: Promise<unknown>) => unknown
   resetDeepAnalysisStatus: () => void
   refreshStatus: (projectId: string) => void
   onResetSearch: () => void
@@ -126,6 +130,8 @@ export function useTraceSystem(selectedProjectId: string | null, deps: UseTraceS
   fetchProvenanceRef.current = deps.fetchProvenance
   const pausePipelineRef = useRef(deps.pausePipeline)
   pausePipelineRef.current = deps.pausePipeline
+  const trackConfigWriteRef = useRef(deps.trackConfigWrite)
+  trackConfigWriteRef.current = deps.trackConfigWrite
 
   // ── State ───────────────────────────────────────────────────
   /** True while the initial hydration API calls are in-flight after a project switch.
@@ -372,14 +378,23 @@ export function useTraceSystem(selectedProjectId: string | null, deps: UseTraceS
   // marking it dirty: that armed App's whole-config autosave, which wrote
   // DEFAULT_CONFIG over the project when its config had not loaded. While it
   // loads, the placeholder's trace.enabled=false says nothing about the
-  // project, so the flag is left alone.
+  // project, so the placeholder is left alone, but the diff is still sent:
+  // crud.py deep-merges trace, so it needs no loaded config. Phase 145
+  // review (dash-5): a Run click in that window sent nothing, trace stayed
+  // off, and Build Trace was refused (409 TRACE_DISABLED) without a word.
+  // The write is registered with useProjectManager's write tracking, so the
+  // load already out cannot show trace off as loaded and clean.
   const ensureTraceEnabled = useCallback(() => {
-    if (!selectedProjectId || deps.configLoadedFor !== selectedProjectId) return
-    if (deps.projectConfig?.trace?.enabled) return
-    const trace = { ...deps.projectConfig?.trace, enabled: true }
-    deps.setProjectConfig({ ...deps.projectConfig, trace })
+    if (!selectedProjectId) return
+    const loaded = deps.configLoadedFor === selectedProjectId
+    if (loaded && deps.projectConfig?.trace?.enabled) return
     // Diff-only update — see handleEnableTrace.
-    api.updateProject(selectedProjectId, { config: { trace } }).catch(() => { })
+    const write = api.updateProject(selectedProjectId, { config: { trace: { enabled: true } } })
+    trackConfigWriteRef.current?.(selectedProjectId, write)
+    write.catch(() => { })
+    if (loaded) {
+      deps.setProjectConfig({ ...deps.projectConfig, trace: { ...deps.projectConfig?.trace, enabled: true } })
+    }
   }, [api, selectedProjectId, deps.configLoadedFor, deps.projectConfig, deps.setProjectConfig])
 
   const handleRunFastSync = useCallback(async () => {
