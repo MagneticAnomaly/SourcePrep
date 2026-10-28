@@ -12,7 +12,9 @@
  * it. Settings then showed DEFAULT_CONFIG for every project, and a Run click
  * (ensureTraceEnabled saw the placeholder's trace.enabled=false) marked the
  * config dirty, so the autosave wrote DEFAULT_CONFIG over the project.
- * These tests render without StrictMode.
+ * These tests render without StrictMode and still pass the controller's
+ * signal in as App did, so a hook that read it again fails them; App itself
+ * no longer passes it (pinned below).
  *
  * A pending autosave was a bare configDirty flag that a switch did not clear,
  * and the debounce saved whatever config was loaded to whatever was selected:
@@ -29,11 +31,13 @@
  * `cleanup` is called by hand: vitest.config.ts sets `globals: false`.
  */
 import type { ReactNode } from 'react'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { useEffect, useRef, useState } from 'react'
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
 import { renderHook, act, cleanup } from '@testing-library/react'
 import { ApiClientProvider, type ApiClient, type ProjectConfig, type ProjectListItem } from '@prep/ui'
-import { useProjectManager } from '../useProjectManager'
+import { useProjectManager, type UseProjectManagerDeps } from '../useProjectManager'
 import { useHydrationController } from '../useHydrationController'
 import { useTraceSystem } from '../useTraceSystem'
 import { useDeepAnalysis } from '../useDeepAnalysis'
@@ -94,10 +98,21 @@ function makeServer(delays: Record<string, number> = {}, configs: Record<string,
 }
 
 function useAppOrder(onError: (msg: string) => void) {
-  // App.tsx: this ref is filled in after useHydrationController runs.
+  // App.tsx: these refs are filled in after useHydrationController runs.
+  // App no longer hands useProjectManager the controller's signal (its deps
+  // have no `signal`), but this composition still does, as App did before
+  // the fix: a hook that went back to reading it would get the signal the
+  // controller aborts during the switch render, and every test below that
+  // waits for a config to load would fail.
+  const hydrationSignalRef = useRef<AbortSignal | undefined>(undefined)
   const hydrationIsHydratingRef = useRef(false)
-  const pm = useProjectManager({ onError, isHydrating: hydrationIsHydratingRef.current })
+  const pm = useProjectManager({
+    onError,
+    signal: hydrationSignalRef.current,
+    isHydrating: hydrationIsHydratingRef.current,
+  } as UseProjectManagerDeps)
   const hydration = useHydrationController(pm.selectedProjectId)
+  hydrationSignalRef.current = hydration.signal
   hydrationIsHydratingRef.current = hydration.isHydrating
   const trace = useTraceSystem(pm.selectedProjectId, {
     projectConfig: pm.projectConfig,
@@ -205,6 +220,13 @@ describe('useProjectManager — config load in App\'s hook order', () => {
     await settle(1000)
     expect(writes).toEqual([])
     expect(store.A).toEqual(CONFIGS.A)
+  })
+
+  it('App hands useProjectManager no hydration signal', () => {
+    const app = readFileSync(resolve(__dirname, '../../App.tsx'), 'utf-8')
+    const call = app.match(/useProjectManager\(\{([\s\S]*?)\n {2}\}\)/)
+    expect(call).not.toBeNull()
+    expect(call![1]).not.toMatch(/\bsignal\b/)
   })
 })
 
