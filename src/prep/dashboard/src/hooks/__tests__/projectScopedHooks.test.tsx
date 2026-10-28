@@ -35,6 +35,7 @@ import { useDeepAnalysis } from '../useDeepAnalysis'
 import { useAtlasLens } from '../useAtlasLens'
 import { useStageRegenerate } from '../useStageRegenerate'
 import { useTraceSystem, type UseTraceSystemDeps } from '../useTraceSystem'
+import { useFileSystem } from '../useFileSystem'
 
 const A = 'proj-A'
 const B = 'proj-B'
@@ -252,10 +253,15 @@ describe('useTraceSystem — project switch', () => {
   type Events = Record<string, unknown>
   type TraceProps = { pid: string; events: Events }
 
-  function setupTrace(coverageDelayMs: Record<string, number> = {}) {
+  function setupTrace(
+    coverageDelayMs: Record<string, number> = {},
+    status: Record<string, { enabled?: boolean; exists?: boolean }> = {},
+  ) {
     vi.useFakeTimers()
-    const fns: Record<string, unknown> = {
-      getTraceStatus: vi.fn(async (pid: string) => ({ enabled: true, exists: true, building: false, counts: COUNTS[pid] })),
+    const fns: Record<string, ReturnType<typeof vi.fn>> = {
+      getTraceStatus: vi.fn(async (pid: string) => ({
+        enabled: true, exists: true, building: false, counts: COUNTS[pid], ...status[pid],
+      })),
       getTraceCoverageSummary: vi.fn(async (pid: string) => ({ summary: { pid }, building: false })),
       getTraceCoverage: vi.fn((pid: string) => new Promise((r) => setTimeout(() => r({
         summary: { pid }, untraced: [], stale: [], traced: [], excluded: [], building: false,
@@ -288,7 +294,7 @@ describe('useTraceSystem — project switch', () => {
       },
       { wrapper: traceWrapper, initialProps: { pid: A, events: {} } as TraceProps },
     )
-    return { ...hook, renders }
+    return { ...hook, renders, fns }
   }
   const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
   const shows = (r: ReturnType<typeof useTraceSystem>) => [
@@ -352,6 +358,81 @@ describe('useTraceSystem — project switch', () => {
     expect(h.renders.filter((r) => !r.loading && !r.exists)).toEqual([])
   })
 
+  // Review (dash-4): fetchTraceCoverage reads traceStatus.exists, but its
+  // deps did not list it. Made on the render that changes project (or the
+  // first one), where the bound traceStatus reads as its initial
+  // exists=false, it kept that while trace.enabled stayed false: on a
+  // trace-off project with a graph, Graph Scope's Refresh and an exclude
+  // pattern edit fetched nothing.
+  it.each([
+    ['on the first project', A, false],
+    ['after a switch', B, true],
+  ])('a trace-off project with a graph refetches its coverage, %s', async (_, pid, switched) => {
+    const off = { enabled: false, exists: true }
+    const h = setupTrace({}, { [A]: off, [B]: off })
+    await tick(10)
+    if (switched) {
+      h.rerender({ pid: B, events: {} })
+      await tick(10)
+    }
+    expect(h.result.current.traceStatus).toMatchObject(off)
+    h.fns.getTraceCoverage.mockClear()
+    act(() => h.result.current.fetchTraceCoverage())
+    await tick(10)
+    expect(h.fns.getTraceCoverage.mock.calls).toEqual([[pid]])
+    act(() => h.result.current.handleAddExcludePattern('vendor/**'))
+    await tick(10)
+    expect(h.fns.getTraceCoverage.mock.calls).toEqual([[pid], [pid]])
+  })
+
+  // Review (dash-8): when every trace-status attempt failed (the daemon busy,
+  // about 6 s), the hydration set projectLoading=false with exists=false:
+  // GraphEnrichmentPipeline's "Initialize Trace Graph" hero, with a Build
+  // button, for a project that has a graph. Nothing asked again for an idle
+  // project, so it stayed until a re-switch.
+  function failFor(h: ReturnType<typeof setupTrace>, pid: string) {
+    const answer = h.fns.getTraceStatus.getMockImplementation()!
+    h.fns.getTraceStatus.mockImplementation(async (p: string) => {
+      if (p === pid) throw new Error('timed out')
+      return answer(p)
+    })
+    return () => h.fns.getTraceStatus.mockImplementation(answer)
+  }
+  const askedFor = (h: ReturnType<typeof setupTrace>, pid: string) =>
+    h.fns.getTraceStatus.mock.calls.filter(([p]) => p === pid).length
+
+  it('a trace status that keeps failing reads as loading, and is asked for again', async () => {
+    const h = setupTrace()
+    await tick(10)
+    const recover = failFor(h, B)
+    h.rerender({ pid: B, events: {} })
+    const from = h.renders.length
+    await tick(7000)
+    expect(askedFor(h, B)).toBe(3)
+    expect(h.result.current.projectLoading).toBe(true)
+    recover()
+    await tick(5000)
+    expect(askedFor(h, B)).toBe(4)
+    expect(h.result.current.projectLoading).toBe(false)
+    expect(h.result.current.traceStatus).toMatchObject({ exists: true, counts: COUNTS[B] })
+    expect(h.renders.slice(from).filter((r) => !r.loading && !r.exists)).toEqual([])
+  })
+
+  it.each([
+    ['the project changes', (h: ReturnType<typeof setupTrace>) => h.rerender({ pid: A, events: {} })],
+    ['the hook unmounts', (h: ReturnType<typeof setupTrace>) => h.unmount()],
+  ])('the trace-status retries stop when %s', async (_, leave) => {
+    const h = setupTrace()
+    await tick(10)
+    failFor(h, B)
+    h.rerender({ pid: B, events: {} })
+    await tick(7000)
+    expect(askedFor(h, B)).toBe(3)
+    leave(h)
+    await tick(120_000)
+    expect(askedFor(h, B)).toBe(3)
+  })
+
   it('functional updates still apply on the current project', async () => {
     const h = setupTrace()
     await tick(10)
@@ -359,6 +440,148 @@ describe('useTraceSystem — project switch', () => {
     await tick(10)
     await act(async () => { await h.result.current.handleRunFastSync() })
     expect(h.result.current.traceStatus).toMatchObject({ enabled: true, building: true, counts: COUNTS[B] })
+  })
+})
+
+describe('useFileSystem with useTraceSystem — the file tree after a switch', () => {
+  // Review (dash-2): useTraceSystem's completion handlers refresh the file
+  // tree at +2 s (fast_sync, index_build) and +5/+15 s (deep_enrichment) for
+  // the project they ran on, and fetchFileTree wrote whatever came back. A
+  // switch inside that window put A's tree in B's FolderTree, and Knowledge
+  // Scope toggles on it then saved A's paths as B's focus areas. App passes
+  // fs.fetchFileTree as refreshFileTree, as composed here.
+  afterEach(() => { vi.useRealTimers() })
+
+  type TreeProps = { pid: string; events: Record<string, unknown>; indexTask?: { status: string; task_id: string } }
+
+  function setupTree(filesDelayMs: Record<string, number> = {}) {
+    vi.useFakeTimers()
+    const fns: Record<string, ReturnType<typeof vi.fn>> = {
+      getProjectFiles: vi.fn((pid: string) => new Promise((resolve) => setTimeout(
+        () => resolve({ tree: [{ name: `${pid}-root`, type: 'folder' }] }), filesDelayMs[pid] ?? 0,
+      ))),
+      getTraceStatus: vi.fn(async () => ({ enabled: true, exists: true, building: false, counts: { nodes: 1, edges: 1 } })),
+      getIncludedPaths: vi.fn(async () => ({ included_paths: [] })),
+      getPathWeights: vi.fn(async () => ({ path_weights: {} })),
+    }
+    const treeClient = new Proxy(fns, {
+      get(target, key: string) {
+        if (!(key in target)) target[key] = vi.fn(async () => ({}))
+        return target[key]
+      },
+    }) as unknown as ApiClient
+    const traceDeps: Omit<UseTraceSystemDeps, 'configLoadedFor' | 'findActiveTask'> = {
+      projectConfig: { trace: { enabled: true } } as unknown as ProjectConfig,
+      setProjectConfig: vi.fn(), setConfigDirty: vi.fn(), resetDeepAnalysisStatus: vi.fn(),
+      refreshStatus: vi.fn(), onResetSearch: vi.fn(), onError: vi.fn(),
+    }
+    const layoutApiRef = { current: null }
+    const treeWrapper = ({ children }: { children: ReactNode }) => (
+      <ApiClientProvider client={treeClient}>{children}</ApiClientProvider>
+    )
+    const hook = renderHook(
+      ({ pid, events, indexTask }: TreeProps) => {
+        const fs = useFileSystem(pid, { layoutApiRef })
+        const trace = useTraceSystem(pid, {
+          ...traceDeps,
+          configLoadedFor: pid,
+          pipelineEvents: events as UseTraceSystemDeps['pipelineEvents'],
+          findActiveTask: (type) => (type === 'index_build' ? indexTask : undefined),
+          refreshFileTree: fs.fetchFileTree,
+        })
+        return { fs, trace }
+      },
+      { wrapper: treeWrapper, initialProps: { pid: A, events: {} } as TreeProps },
+    )
+    return { ...hook, fns }
+  }
+  const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+  const roots = (h: ReturnType<typeof setupTree>) => h.result.current.fs.fileTree.map((n) => n.name)
+  const group = (name: string, phase: string) => ({ [A]: { project_id: A, [name]: { phase } } })
+
+  it.each([
+    ['fast_sync completes', 'fast_sync', 2500],
+    ['deep_enrichment completes', 'deep_enrichment', 16_000],
+  ])("A's refresh after %s does not land in B's tree", async (_, name, wait) => {
+    const h = setupTree()
+    await tick(10)
+    expect(roots(h)).toEqual([`${A}-root`])
+    h.rerender({ pid: A, events: group(name, 'running') })
+    await tick(10)
+    h.rerender({ pid: A, events: group(name, 'completed') })
+    await tick(100)
+    h.rerender({ pid: B, events: group(name, 'completed') })
+    await tick(10)
+    expect(roots(h)).toEqual([`${B}-root`])
+    await tick(wait)
+    expect(roots(h)).toEqual([`${B}-root`])
+    expect(h.fns.getProjectFiles.mock.calls.slice(-1)).toEqual([[B]])
+  })
+
+  it("A's refresh after its index build does not land in B's tree", async () => {
+    const h = setupTree()
+    await tick(10)
+    h.rerender({ pid: A, events: {}, indexTask: { status: 'running', task_id: 't' } })
+    await tick(10)
+    h.rerender({ pid: A, events: {}, indexTask: { status: 'completed', task_id: 't' } })
+    await tick(100)
+    h.rerender({ pid: B, events: {}, indexTask: { status: 'completed', task_id: 't' } })
+    await tick(2500)
+    expect(roots(h)).toEqual([`${B}-root`])
+    expect(h.fns.getProjectFiles.mock.calls.slice(-1)).toEqual([[B]])
+  })
+
+  it("a fetch for the previous project, answered after the switch, is dropped", async () => {
+    // useProjectManager's build polls call fetchFileTree with their
+    // project, after a switch as well.
+    const h = setupTree({ [A]: 1000 })
+    await tick(1100)
+    act(() => { void h.result.current.fs.fetchFileTree(A) })
+    await tick(100)
+    h.rerender({ pid: B, events: {} })
+    await tick(10)
+    expect(roots(h)).toEqual([`${B}-root`])
+    await tick(1000)
+    expect(roots(h)).toEqual([`${B}-root`])
+  })
+
+  it("a failed fetch for the previous project does not empty the next one's tree", async () => {
+    const h = setupTree()
+    await tick(10)
+    let fail!: () => void
+    h.fns.getProjectFiles.mockImplementationOnce(() => new Promise((_, reject) => { fail = () => reject(new Error('timed out')) }))
+    act(() => { void h.result.current.fs.fetchFileTree(A) })
+    h.rerender({ pid: B, events: {} })
+    await tick(10)
+    expect(roots(h)).toEqual([`${B}-root`])
+    await act(async () => { fail() })
+    await tick(10)
+    expect(roots(h)).toEqual([`${B}-root`])
+  })
+
+  it("a folder expand for the previous project, answered after the switch, puts nothing in the next one's tree", async () => {
+    // Both projects have a `shared/` folder. The expand merged A's children
+    // into B's, and resolved with them, for FolderTree to merge as well; it
+    // is refused instead, as [] would show B's folder loaded and empty.
+    const h = setupTree()
+    h.fns.getProjectFiles.mockImplementation((pid: string, path?: string) => new Promise((resolve) => setTimeout(
+      () => resolve({ tree: path ? [{ name: `${pid}-child`, type: 'file' }] : [{ name: 'shared', type: 'folder', has_children: true }] }),
+      path ? 500 : 0,
+    )))
+    await tick(10)
+    let expand!: Promise<string>
+    act(() => {
+      expand = h.result.current.fs.handleLoadChildren('shared').then(
+        (children) => `resolved ${JSON.stringify(children)}`, () => 'refused',
+      )
+    })
+    await tick(100)
+    h.rerender({ pid: B, events: {} })
+    await tick(10)
+    expect(h.result.current.fs.fileTree).toEqual([{ name: 'shared', type: 'folder', has_children: true }])
+    await tick(500)
+    expect(h.result.current.fs.fileTree).toEqual([{ name: 'shared', type: 'folder', has_children: true }])
+    await expect(expand).resolves.toBe('refused')
   })
 })
 
