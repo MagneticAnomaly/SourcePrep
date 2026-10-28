@@ -65,8 +65,14 @@ describe('handleSaveConfig', () => {
       await result.current.refreshProjects()
     })
     await waitFor(() => expect(result.current.selectedProjectId).toBe('p1'))
+    await waitFor(() => expect(result.current.configLoadedFor).toBe('p1'))
     expect(result.current.projectSummaries[0].auto_rebuild_enabled).toBe(false)
 
+    // The toggle is an edit (onProjectChange), then App's debounced save.
+    act(() => {
+      const cfg = result.current.projectConfig
+      result.current.handleProjectConfigChange({ ...cfg, auto_rebuild: { ...cfg.auto_rebuild, enabled: true } })
+    })
     await act(async () => {
       await result.current.handleSaveConfig()
     })

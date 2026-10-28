@@ -11,11 +11,17 @@ interface UseDeepAnalysisOptions {
   onError?: (msg: string, variant?: 'error' | 'warning' | 'info' | 'success') => void
   /** F-56: per-project config so the schedule is scoped to the selected project. */
   projectConfig?: any
+  /** The project projectConfig holds the server config of (useProjectManager's
+   *  configLoadedFor); null while the selection's config loads. Until it
+   *  names the selected project, that project's schedule is neither read
+   *  nor editable. Required: a caller that passed projectConfig without it
+   *  never read or edited one. */
+  configLoadedFor: string | null
   setProjectConfig?: (config: any) => void
 }
 
 /** Manages deep analysis schedule, run/cancel actions, status polling, and auto-save to backend. */
-export function useDeepAnalysis(selectedProjectId: string | null, { onError, projectConfig, setProjectConfig }: UseDeepAnalysisOptions = {}) {
+export function useDeepAnalysis(selectedProjectId: string | null, { onError, projectConfig, configLoadedFor, setProjectConfig }: UseDeepAnalysisOptions = { configLoadedFor: null }) {
   const api = useApiClient()
   const onErrorRef = useRef(onError)
   onErrorRef.current = onError
@@ -23,6 +29,8 @@ export function useDeepAnalysis(selectedProjectId: string | null, { onError, pro
   setProjectConfigRef.current = setProjectConfig
   const selectedProjectIdRef = useRef(selectedProjectId)
   selectedProjectIdRef.current = selectedProjectId
+  const configLoadedForRef = useRef(configLoadedFor)
+  configLoadedForRef.current = configLoadedFor
 
   // ── State ───────────────────────────────────────────────────
   const DEFAULT_SCHEDULE: DeepAnalysisSchedule = {
@@ -42,8 +50,14 @@ export function useDeepAnalysis(selectedProjectId: string | null, { onError, pro
   // saved (autosave below).
   const [deepAnalysisSchedule, setScheduleState] = useState<DeepAnalysisSchedule>(DEFAULT_SCHEDULE)
   const pendingEditRef = useRef<{ projectId: string | null } | null>(null)
+  // While the selected project's config loads, the schedule on screen is a
+  // placeholder, and the edit is saved whole: it wrote the defaults (or the
+  // global, i.e. the last-edited project's schedule) plus the edit over the
+  // project's own.
   const setDeepAnalysisSchedule = useCallback((next: SetStateAction<DeepAnalysisSchedule>) => {
-    pendingEditRef.current = { projectId: selectedProjectIdRef.current }
+    const pid = selectedProjectIdRef.current
+    if (pid !== null && configLoadedForRef.current !== pid) return
+    pendingEditRef.current = { projectId: pid }
     setScheduleState(next)
   }, [])
   // Phase 145 P3: run status, budget and token usage are bound to the
@@ -84,8 +98,18 @@ export function useDeepAnalysis(selectedProjectId: string | null, { onError, pro
   //     (the global write below in the auto-save effect is kept as a default
   //     for new projects + so the daemon-side auto-trigger logic in
   //     api/routers/settings.py:308/332 still has a sane fallback).
+  //
+  // The project's own schedule is read only from a config loaded for the
+  // selected project. On the switch render App's projectConfig is still the
+  // previous project's (useProjectManager resets it in an effect), so the
+  // load took the previous project's schedule for the next one: the schedule
+  // panels showed it while the next config loaded, and an edit saved it there.
+  // Nor is the global default loaded in that window: every edit writes it, so
+  // it is the last-edited project's schedule. It stands in only for a
+  // project whose loaded config has no schedule (or with none selected).
   useEffect(() => {
-    const projSched = (projectConfig as any)?.deep_analysis_schedule
+    if (selectedProjectId !== null && configLoadedFor !== selectedProjectId) return
+    const projSched = selectedProjectId !== null ? (projectConfig as any)?.deep_analysis_schedule : undefined
     if (projSched && typeof projSched === 'object') {
       // F-56 cycle guard: only update when values actually differ. A fresh
       // object ref from projectConfig (our own autosave writes the edited
@@ -116,7 +140,7 @@ export function useDeepAnalysis(selectedProjectId: string | null, { onError, pro
       }
     }).catch(() => { /* silent — use defaults */ })
     return () => { cancelled = true }
-  }, [api, selectedProjectId, projectConfig])
+  }, [api, selectedProjectId, projectConfig, configLoadedFor])
 
   // ── Handlers ────────────────────────────────────────────────
 

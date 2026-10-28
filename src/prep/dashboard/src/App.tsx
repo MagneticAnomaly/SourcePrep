@@ -239,9 +239,10 @@ function App() {
   // ── Project manager (hook — SM-1 Phase C1) ─────────────────
   // Owns: projects, selectedProjectId, projectStatuses, buildingProjects,
   // transientCompleteProjects, projectConfig, configDirty, and related actions.
-  // Signal/isHydrating refs — populated by useHydrationController below,
-  // but available to useProjectManager's effects which run after all hooks.
-  const hydrationSignalRef = useRef<AbortSignal | undefined>(undefined)
+  // isHydrating ref — populated by useHydrationController below, but
+  // available to useProjectManager's effects which run after all hooks.
+  // (Not the controller's signal: the controller replaces it, aborting the
+  // old one, during the switch render, after this hook has read it.)
   const hydrationIsHydratingRef = useRef(false)
 
   const project = useProjectManager({
@@ -250,16 +251,15 @@ function App() {
     refreshWatchStatus: async (pid) => { await watchHookPlaceholder.current?.refreshWatchStatus?.(pid) },
     fetchFileTree: async (pid) => { await fetchFileTreeRef.current?.(pid) },
     includedPaths: includedPathsRef.current,
-    signal: hydrationSignalRef.current,
     isHydrating: hydrationIsHydratingRef.current,
   })
   // (includedPathsRef.current is updated below after useFileSystem runs)
   const {
     selectedProjectId, selectedProject, projectStatus, projectStatusUnreachable, projectSummaries,
-    projectConfig, configDirty, transientCompleteProjects,
+    projectConfig, configLoadedFor, configLoadFailed, configDirty, configEditRev, transientCompleteProjects,
     setSelectedProjectId, refreshProjects, refreshStatus,
     handleAddProject, handleArchiveProject, handleUnarchiveProject, handleDeleteProject, handleBuild,
-    handleSaveConfig, handleProjectConfigChange, handleDetectStack,
+    handleSaveConfig, handleProjectConfigChange, retryConfigLoad, handleDetectStack,
     handleToggleActive, handleSetAutoBuild, handleSetPriority, handleSetPipelineMode,
     gateState, vendorScan,
     handleGate1FixFirst, handleGate1ForceExclude, handleGate1Continue,
@@ -331,7 +331,6 @@ function App() {
   // Coordinates project-switch: debounces ID, manages AbortController,
   // tracks hydration progress to suppress polls during transition.
   const hydration = useHydrationController(selectedProjectId)
-  hydrationSignalRef.current = hydration.signal
   hydrationIsHydratingRef.current = hydration.isHydrating
 
   // Derive which project (if any) holds exclusive priority
@@ -399,6 +398,7 @@ function App() {
     onError: (msg, variant) => showToast(msg, variant),
     // F-56: per-project deep analysis schedule scoping.
     projectConfig,
+    configLoadedFor,
     setProjectConfig,
   })
 
@@ -568,6 +568,7 @@ function App() {
     projectConfig,
     setProjectConfig,
     setConfigDirty,
+    configLoadedFor,
     resetDeepAnalysisStatus: () => setDeepAnalysisStatus({} as any),
     refreshStatus,
     onResetSearch: resetSearch,
@@ -601,15 +602,19 @@ function App() {
 
   // ── Settings v2: Project autosave wiring ────────────────────
   // Project pages autosave on change (debounced). No explicit Save/Discard.
+  // handleSaveConfig saves the pending edit to the project it was made on;
+  // a switch inside the debounce saves it at once (useProjectManager).
+  // Never armed on the placeholder shown while the selection's config loads.
+  // configEditRev restarts the debounce on every edit (a trailing debounce).
   const [projectSaving, setProjectSaving] = useState(false)
   useEffect(() => {
-    if (!configDirty || !selectedProjectId) return
+    if (!configDirty || !selectedProjectId || configLoadedFor !== selectedProjectId) return
     const t = window.setTimeout(() => {
       setProjectSaving(true)
       void handleSaveConfig().finally(() => setProjectSaving(false))
     }, 500)
     return () => window.clearTimeout(t)
-  }, [configDirty, selectedProjectId, handleSaveConfig])
+  }, [configDirty, configEditRev, selectedProjectId, configLoadedFor, handleSaveConfig])
 
   // ── LLM config (hook) ───────────────────────────────────────
   const {
@@ -1205,11 +1210,18 @@ function App() {
           globalConfig,
           activeProjectId: selectedProjectId,
           projectName: selectedProject?.name ?? null,
-          projectConfigTyped: selectedProjectId ? projectConfig : null,
+          // Only the selected project's own config: the pages show a loading
+          // state while it loads, so the placeholder cannot be edited.
+          projectConfigTyped: selectedProjectId && configLoadedFor === selectedProjectId ? projectConfig : null,
+          // Every attempt failed: the pages offer a Retry in its place.
+          projectConfigLoadFailed: configLoadFailed,
+          onRetryProjectConfig: retryConfigLoad,
           projectSaving,
           onProjectChange: handleProjectConfigChange,
           onDetectStack: selectedProjectId ? handleDetectStack : undefined,
-          deepAnalysisSchedule,
+          // The same gate: until then the schedule is a placeholder, and
+          // useDeepAnalysis refuses edits to it.
+          deepAnalysisSchedule: selectedProjectId && configLoadedFor !== selectedProjectId ? null : deepAnalysisSchedule,
           onDeepAnalysisScheduleChange: setDeepAnalysisSchedule,
           largeModelConfigured: !!(llmConfig.large_model?.endpoint_id && llmConfig.large_model?.model),
           fastModelConfigured: !!(llmConfig.small_model?.endpoint_id && llmConfig.small_model?.model),

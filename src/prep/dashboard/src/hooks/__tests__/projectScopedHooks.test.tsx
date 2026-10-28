@@ -268,7 +268,7 @@ describe('useTraceSystem — project switch', () => {
         return target[key]
       },
     }) as unknown as ApiClient
-    const deps: UseTraceSystemDeps = {
+    const deps: Omit<UseTraceSystemDeps, 'configLoadedFor'> = {
       projectConfig: { trace: { enabled: true } } as unknown as ProjectConfig,
       setProjectConfig: vi.fn(), setConfigDirty: vi.fn(), resetDeepAnalysisStatus: vi.fn(),
       refreshStatus: vi.fn(), onResetSearch: vi.fn(), onError: vi.fn(),
@@ -281,7 +281,7 @@ describe('useTraceSystem — project switch', () => {
     const hook = renderHook(
       ({ pid, events }: TraceProps) => {
         const r = useTraceSystem(pid, {
-          ...deps, pipelineEvents: events as UseTraceSystemDeps['pipelineEvents'],
+          ...deps, configLoadedFor: pid, pipelineEvents: events as UseTraceSystemDeps['pipelineEvents'],
         })
         renders.push({ loading: r.projectLoading, exists: r.traceStatus.exists })
         return r
