@@ -162,6 +162,11 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
   // flag, which a switch did not clear: the edit was lost, or the debounce
   // wrote the placeholder to the next project when its config was slow.
   const pendingSaveRef = useRef<{ projectId: string; config: ProjectConfig } | null>(null)
+  // Bumped by every edit; App's debounce restarts on it, so a burst of edits
+  // (typing into a number field) saves once, after the last. configDirty
+  // stays true across the burst and handleSaveConfig is stable, so without
+  // it the window ran from the first edit and saved a half-typed value.
+  const [configEditRev, setConfigEditRev] = useState(0)
   // While its project's config is on screen the pending save follows it, so
   // a local change inside the debounce (an auto-build or pipeline-profile
   // toggle) rides along, as it did when the save read the live config.
@@ -600,6 +605,7 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
     setProjectConfig(cfg)
     pendingSaveRef.current = { projectId: selectedProjectId, config: cfg }
     setConfigDirty(true)
+    setConfigEditRev((n) => n + 1)
   }, [selectedProjectId, configLoadedFor])
 
   // What useTraceSystem gets as setConfigDirty (handleEnableTrace marks its
@@ -614,6 +620,7 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
     if (!selectedProjectId || configLoadedFor !== selectedProjectId) return
     pendingSaveRef.current = { projectId: selectedProjectId, config: projectConfig }
     setConfigDirty(true)
+    setConfigEditRev((n) => n + 1)
   }, [selectedProjectId, configLoadedFor, projectConfig])
 
   const handleDetectStack = useCallback(async () => {
@@ -932,6 +939,7 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
     projectConfig,
     configLoadedFor,
     configDirty,
+    configEditRev,
     buildingProjects,
     transientCompleteProjects,
     // Vendor-scan gate state

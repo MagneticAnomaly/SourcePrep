@@ -256,7 +256,7 @@ function App() {
   // (includedPathsRef.current is updated below after useFileSystem runs)
   const {
     selectedProjectId, selectedProject, projectStatus, projectStatusUnreachable, projectSummaries,
-    projectConfig, configLoadedFor, configDirty, transientCompleteProjects,
+    projectConfig, configLoadedFor, configDirty, configEditRev, transientCompleteProjects,
     setSelectedProjectId, refreshProjects, refreshStatus,
     handleAddProject, handleArchiveProject, handleUnarchiveProject, handleDeleteProject, handleBuild,
     handleSaveConfig, handleProjectConfigChange, handleDetectStack,
@@ -605,6 +605,7 @@ function App() {
   // handleSaveConfig saves the pending edit to the project it was made on;
   // a switch inside the debounce saves it at once (useProjectManager).
   // Never armed on the placeholder shown while the selection's config loads.
+  // configEditRev restarts the debounce on every edit (a trailing debounce).
   const [projectSaving, setProjectSaving] = useState(false)
   useEffect(() => {
     if (!configDirty || !selectedProjectId || configLoadedFor !== selectedProjectId) return
@@ -613,7 +614,7 @@ function App() {
       void handleSaveConfig().finally(() => setProjectSaving(false))
     }, 500)
     return () => window.clearTimeout(t)
-  }, [configDirty, selectedProjectId, configLoadedFor, handleSaveConfig])
+  }, [configDirty, configEditRev, selectedProjectId, configLoadedFor, handleSaveConfig])
 
   // ── LLM config (hook) ───────────────────────────────────────
   const {

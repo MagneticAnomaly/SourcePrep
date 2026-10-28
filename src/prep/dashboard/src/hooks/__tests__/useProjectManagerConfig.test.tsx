@@ -133,7 +133,7 @@ function useAppOrder(onError: (msg: string) => void) {
     setProjectConfig: pm.setProjectConfig,
   })
   // ── App.tsx project-config autosave ──
-  const { configDirty, selectedProjectId, configLoadedFor, handleSaveConfig } = pm
+  const { configDirty, configEditRev, selectedProjectId, configLoadedFor, handleSaveConfig } = pm
   const [, setProjectSaving] = useState(false)
   useEffect(() => {
     if (!configDirty || !selectedProjectId || configLoadedFor !== selectedProjectId) return
@@ -142,7 +142,7 @@ function useAppOrder(onError: (msg: string) => void) {
       void handleSaveConfig().finally(() => setProjectSaving(false))
     }, 500)
     return () => window.clearTimeout(t)
-  }, [configDirty, selectedProjectId, configLoadedFor, handleSaveConfig])
+  }, [configDirty, configEditRev, selectedProjectId, configLoadedFor, handleSaveConfig])
   return { pm, trace, deep }
 }
 
@@ -222,6 +222,13 @@ describe('useProjectManager — config load in App\'s hook order', () => {
     expect(store.A).toEqual(CONFIGS.A)
   })
 
+  it('App\'s project autosave is the one composed here', () => {
+    const app = readFileSync(resolve(__dirname, '../../App.tsx'), 'utf-8')
+    expect(app).toContain(
+      '}, [configDirty, configEditRev, selectedProjectId, configLoadedFor, handleSaveConfig])',
+    )
+  })
+
   it('App hands useProjectManager no hydration signal', () => {
     const app = readFileSync(resolve(__dirname, '../../App.tsx'), 'utf-8')
     const call = app.match(/useProjectManager\(\{([\s\S]*?)\n {2}\}\)/)
@@ -249,6 +256,21 @@ describe('useProjectManager — a pending autosave belongs to its project', () =
     expect(store.B).toEqual(CONFIGS.B)
     expect(h.result.current.pm.projectConfig.include_globs).toEqual(['src/**/*.rs'])
     expect(h.result.current.pm.configDirty).toBe(false)
+  })
+
+  it('edits less than 500 ms apart are saved once, with the last value', async () => {
+    // Typing 50000 into Sources' max file size, a keystroke every 200 ms.
+    // Each edit restarts the debounce: a window that started at the first
+    // edit saved 500 while the user was still typing.
+    const { h, writes, store } = await mount()
+    for (const v of [5, 50, 500, 5000, 50000]) {
+      act(() => h.result.current.pm.handleProjectConfigChange({ ...h.result.current.pm.projectConfig, max_file_bytes: v }))
+      await settle(200)
+    }
+    expect(writes).toEqual([])
+    await settle(1000)
+    expect(writes).toEqual([['A', expect.objectContaining({ max_file_bytes: 50000 })]])
+    expect(store.A.max_file_bytes).toBe(50000)
   })
 
   it('an edit then a switch to a project whose config is slow writes nothing to that project', async () => {
