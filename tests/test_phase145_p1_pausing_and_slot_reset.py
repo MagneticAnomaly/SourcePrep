@@ -470,6 +470,49 @@ def test_cancel_just_after_the_pause_lands_is_not_overwritten_by_the_pause(
     assert j.get_run(po._runs[(pid, "finalize")].journal_run_id).status == "cancelled"
 
 
+def test_a_cancel_while_the_pause_records_itself_waits_for_the_record(
+    pipeline, monkeypatch,
+):
+    """P1 follow-up review: nothing pinned the lock the pause records itself
+    under. Without it, a Cancel accepted while the pause writes its marker
+    journals ``run_cancelled`` and clears the marker, and the pause then
+    writes both back over it, so a restart hydrates the cancelled run as
+    paused. Under the lock the cancel waits for the record, and its writes
+    follow the pause's."""
+    po, project, j = pipeline
+    pid = project.id
+    real_write = RecoveryManager.write_user_pause_marker
+    writes: list[str | None] = []
+    cancel: list[threading.Thread] = []
+    cancelled: list[bool] = []
+
+    def write_while_the_user_cancels(project_id, group, stage):
+        writes.append(stage)
+        if len(writes) == 2:
+            # The record's write (the first is U23's early one): the user's
+            # Cancel arrives now. Bounded, so a cancel that waits on the
+            # lock, as it must, cannot hang the test.
+            cancel.append(threading.Thread(
+                target=lambda: cancelled.append(po._cancel_group(project_id, group)),
+            ))
+            cancel[0].start()
+            cancel[0].join(timeout=0.5)
+        return real_write(project_id, group, stage)
+
+    monkeypatch.setattr(
+        RecoveryManager, "write_user_pause_marker", staticmethod(write_while_the_user_cancels),
+    )
+    _, _, paused = _pause_while_blocked_on(po, project, monkeypatch, "atlas")
+    cancel[0].join(timeout=5)
+
+    assert writes == ["atlas", "rules"]
+    assert paused  # the pause recorded itself before the cancel
+    assert cancelled == [True]
+    assert po.status(pid)["finalize"]["phase"] == "cancelled"
+    assert RecoveryManager.read_user_pause_marker(pid, "finalize") is None
+    assert j.get_run(po._runs[(pid, "finalize")].journal_run_id).status == "cancelled"
+
+
 # ── 2. The stuck-slot reset is a reset, not a user stop ──────────────
 
 BEFORE_CONCEPTS = {"atlas": "completed", "rules": "completed"}
