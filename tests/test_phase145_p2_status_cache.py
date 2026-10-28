@@ -26,6 +26,7 @@ from prep.services.pipeline.state_machine import Event, PipelineGroupStateMachin
 from prep.services.pipeline_orchestrator import pipeline_orchestrator
 
 FIN = ["atlas", "rules", "concepts", "audit", "antibodies"]
+DEEP = ["enrichment", "group_reasoning", "clustering", "deepening", "deep_knowledge"]
 
 
 @pytest.fixture()
@@ -300,6 +301,51 @@ def test_a_fallback_body_from_before_a_transition_says_it_is_superseded(client, 
     fresh = c.get(f"/projects/{pid}/pipeline/status").json()["data"]
     assert "snapshot_superseded" not in fresh
     assert fresh["finalize"]["current_stage"] == "rules"
+
+
+def test_a_body_read_before_the_next_group_started_says_it_is_superseded(client, monkeypatch):
+    # Phase 145 review: deep enrichment has completed, and while a poll's
+    # build reads files after its S1 snapshot the chain starts finalize (here
+    # parked PAUSED, as a system pause's settle does). The build returns
+    # inside the wait; served unmarked, the dashboard applied its empty
+    # finalize slot over the parked run SSE had shown.
+    c, pid = client
+    deep = PipelineGroupStateMachine(project_id=pid, group="deep_enrichment", stages=list(DEEP))
+    assert deep.transition(Event.START)
+    for _ in DEEP:
+        assert deep.transition(Event.STAGE_COMPLETED)
+    assert deep.transition(Event.ALL_STAGES_DONE)
+    with pipeline_orchestrator._lock:
+        pipeline_orchestrator._runs[(pid, "deep_enrichment")] = deep
+
+    real_status = pipeline_orchestrator.status
+    started: list[PipelineGroupStateMachine] = []
+
+    def status_then_chain(project_id: str):
+        snap = real_status(project_id)
+        if not started:
+            fin = PipelineGroupStateMachine(project_id=pid, group="finalize", stages=list(FIN))
+            assert fin.transition(Event.START)
+            with pipeline_orchestrator._lock:
+                pipeline_orchestrator._runs[(pid, "finalize")] = fin
+            assert fin.transition(Event.PAUSE)
+            assert fin.transition(Event.STAGE_FLUSHED)
+            started.append(fin)
+        return snap
+
+    monkeypatch.setattr(pipeline_orchestrator, "status", status_then_chain)
+    body = c.get(f"/projects/{pid}/pipeline/status").json()["data"]
+
+    assert started, "the chain did not run"
+    assert body["deep_enrichment"]["phase"] == "completed"
+    assert body["finalize"] is None
+    assert body["snapshot_superseded"] is True
+
+    # The next poll's build reads the parked run and is served as it is.
+    monkeypatch.setattr(pipeline_orchestrator, "status", real_status)
+    fresh = c.get(f"/projects/{pid}/pipeline/status").json()["data"]
+    assert "snapshot_superseded" not in fresh
+    assert fresh["finalize"]["phase"] == "paused"
 
 
 def test_the_entry_is_tagged_with_the_version_read_before_its_snapshot(client, monkeypatch):

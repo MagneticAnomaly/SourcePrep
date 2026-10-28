@@ -212,14 +212,23 @@ async def _cached_status(
     endpoint marks it ``snapshot_superseded`` so the dashboard can drop it.
     The dashboard's own guard only orders views of runs it holds, so a body
     from before a run started (an empty slot) got through unmarked.
+
+    Phase 145 review: a build that finished inside the wait got through the
+    same way when the version moved while it ran (the next group STARTed
+    after its snapshot). Every body is now compared with the version read
+    as it is served, not the one the request arrived with.
     """
     if ttl is None:
         ttl = _STATUS_CACHE_TTL
+    current_version = version_fn if version_fn is not None else (lambda: version)
+
+    def _served(payload: Any, tag: Any) -> Any:
+        if on_superseded is not None and tag != current_version():
+            return on_superseded(payload)
+        return payload
 
     def _fallback(entry: tuple[float, dict, Any, int]) -> Any:
-        if on_superseded is not None and entry[2] != version:
-            return on_superseded(entry[1])
-        return entry[1]
+        return _served(entry[1], entry[2])
 
     with _status_cache_lock:
         cached = _status_cache.get(project_id)
@@ -233,11 +242,14 @@ async def _cached_status(
         if active is not None and (active.task is None or active.task.done()):
             active = None
         task: asyncio.Future[Any]
+        # The build whose result this request takes; its tag says what it read.
+        held: _StatusBuild
         if active is not None and active.task is not None and (
             active.version is _NOT_STARTED or active.version == version
         ):
             # Same state, or queued and not yet read: it reads after us.
             task = active.task
+            held = active
         else:
             build = _StatusBuild(
                 seq=next(_status_build_seq),
@@ -245,12 +257,12 @@ async def _cached_status(
                 after=active.task if active is not None else None,
             )
             build.task = asyncio.ensure_future(_run_and_cache(
-                project_id, builder, build,
-                version_fn if version_fn is not None else (lambda: version),
+                project_id, builder, build, current_version,
             ))
             build.task.add_done_callback(_consume_task_exception)
             _status_tasks[project_id] = build
             task = build.task
+            held = build
 
     try:
         result = await asyncio.wait_for(asyncio.shield(task), timeout=timeout)
@@ -275,7 +287,8 @@ async def _cached_status(
         raise
 
     if result is not None:
-        return result
+        # Tagged before its snapshot; a transition since is not in it.
+        return _served(result, held.version)
 
     with _status_cache_lock:
         stale = _status_cache.get(project_id)
@@ -286,8 +299,9 @@ def _mark_superseded(payload: Any) -> Any:
     """A copy of a cached /pipeline/status body, marked as built for an older state.
 
     Phase 145 P2 tidy-up: served when the build for the current state overran
-    the request's wait. The dashboard drops a marked body once it holds any
-    group run (useEnrichment), and the UAT harness does not score it.
+    the request's wait, or (review) when the state moved while the build ran.
+    The dashboard drops a marked body once it holds any group run
+    (useEnrichment), and the UAT harness does not score it.
     """
     if isinstance(payload, dict) and isinstance(payload.get("data"), dict):
         return {**payload, "data": {**payload["data"], "snapshot_superseded": True}}
