@@ -18,6 +18,13 @@ import { useCallback, useRef, useState, type Dispatch, type SetStateAction } fro
  *   project and that project is the visible one (`visibleProjectId`, the raw
  *   selection; defaults to `projectId`). That covers the render that changes
  *   project and, for a hook fed the debounced id, the debounce window.
+ * - The third element puts the value back to `initial`, and unlike the
+ *   setter it still applies once the project has moved on, as long as the
+ *   value is still that project's. It is for an in-flight flag cleared in a
+ *   run's finally: with the setter that clear was dropped when the run ended
+ *   on another project, nothing else reset the flag, and it read as set
+ *   again on returning. It never writes another project's value, and
+ *   `initial` is what any other project reads anyway.
  *
  * A masked read returns the first `initial` passed, so its identity is stable.
  */
@@ -25,7 +32,7 @@ export function useProjectBoundState<T>(
   projectId: string | null,
   initial: T,
   visibleProjectId: string | null | undefined = projectId,
-): [T, Dispatch<SetStateAction<T>>] {
+): [T, Dispatch<SetStateAction<T>>, () => void] {
   const initialRef = useRef(initial)
   const [entry, setEntry] = useState<{ projectId: string | null; value: T }>(() => ({
     projectId,
@@ -43,6 +50,10 @@ export function useProjectBoundState<T>(
     })
   }, [projectId])
 
+  const reset = useCallback(() => {
+    setEntry((prev) => (prev.projectId === projectId ? { projectId, value: initialRef.current } : prev))
+  }, [projectId])
+
   const visible = entry.projectId === projectId && projectId === visibleProjectId
-  return [visible ? entry.value : initialRef.current, set]
+  return [visible ? entry.value : initialRef.current, set, reset]
 }

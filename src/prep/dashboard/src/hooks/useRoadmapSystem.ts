@@ -223,7 +223,10 @@ export function useRoadmapSystem(
 
   const [velocityData, setVelocityData] = useProjectBoundState<VelocityResponse | null>(selectedProjectId, null, visible)
   const [sprintSuggestion, setSprintSuggestion] = useProjectBoundState<SprintSuggestion | null>(selectedProjectId, null, visible)
-  const [loadingSprint, setLoadingSprint] = useProjectBoundState(selectedProjectId, false, visible)
+  // Phase 145 P3: handleSuggestSprint's finally clears the flag with the
+  // reset, not the setter, so a suggestion that resolves while another
+  // project is shown does not read as loading on returning to it.
+  const [loadingSprint, setLoadingSprint, resetLoadingSprint] = useProjectBoundState(selectedProjectId, false, visible)
 
   // Fetch velocity whenever project changes
   useEffect(() => {
@@ -245,7 +248,7 @@ export function useRoadmapSystem(
     api.suggestSprint(selectedProjectId)
       .then(setSprintSuggestion)
       .catch(() => {})
-      .finally(() => setLoadingSprint(false))
+      .finally(() => resetLoadingSprint())
   }, [selectedProjectId, api])
 
   const handlePushNodeToGitHub = useCallback((nodeId: string) => {

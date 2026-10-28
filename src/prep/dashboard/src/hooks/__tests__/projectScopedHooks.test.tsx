@@ -361,3 +361,148 @@ describe('useTraceSystem — project switch', () => {
     expect(h.result.current.traceStatus).toMatchObject({ enabled: true, building: true, counts: COUNTS[B] })
   })
 })
+
+/**
+ * The other half of the switch: back to the project the run started on.
+ *
+ * A run's in-flight flag (useStageRegenerate's `regenerating`, the roadmap's
+ * `loadingSprint`) is set before an await and cleared afterwards from the
+ * run's closure. When the run ended while another project was shown, that
+ * clear was dropped like any late write, nothing else reset the flag, and
+ * on returning it read as set: ConceptsPanel showed "Generating..." with the
+ * button disabled until a reload, and useAuditSystem marked the audit running.
+ */
+describe('P3 — an in-flight flag after returning to its project', () => {
+  /** The stage a POST .../run started, reported active until set to null. */
+  let activeStage: string | null = null
+
+  function stageFetchStub(input: RequestInfo | URL, init?: RequestInit) {
+    const url = String(input)
+    const run = /\/pipeline\/stages\/([^/]+)\/run/.exec(url)
+    if (run && init?.method === 'POST') {
+      activeStage = run[1]
+      return Promise.resolve({ ok: true, status: 200, json: async () => ({}) } as unknown as Response)
+    }
+    if (url.endsWith('/pipeline/status')) {
+      const finalize = { is_active: activeStage !== null, current_stage: activeStage }
+      return Promise.resolve({ ok: true, status: 200, json: async () => ({ data: { finalize } }) } as unknown as Response)
+    }
+    return fetchStub(input)
+  }
+
+  beforeEach(() => {
+    activeStage = null
+    vi.useFakeTimers()
+    vi.stubGlobal('fetch', vi.fn(stageFetchStub))
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  /** App's order: the selection moves first, the hydrated id a beat later. */
+  async function switchTo(rerender: (p: Props) => void, from: string, to: string) {
+    rerender({ pid: from, visible: to })
+    await act(async () => { await vi.advanceTimersByTimeAsync(250) })
+    rerender({ pid: to, visible: to })
+    await act(async () => { await vi.advanceTimersByTimeAsync(10) })
+  }
+
+  /** Starts a run on A, switches to B, and lets the run end there. */
+  async function runEndsOnB(
+    h: { result: { current: AnyResult }; rerender: (p: Props) => void },
+    start: (r: AnyResult) => Promise<void> | void,
+    running: (r: AnyResult) => boolean | undefined,
+  ) {
+    let run: Promise<void> | void = undefined
+    act(() => { run = start(h.result.current) })
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
+    expect(running(h.result.current)).toBe(true)
+    await switchTo(h.rerender, A, B)
+    activeStage = null
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); await run })
+  }
+
+  it('useStageRegenerate: regenerating reads clear on A after its run ended on B', async () => {
+    const h = renderHook(
+      ({ pid, visible }: Props) => useStageRegenerate({ projectId: pid, stageId: 'concepts', visibleProjectId: visible }),
+      { initialProps: { pid: A, visible: A } as Props },
+    )
+    await runEndsOnB(h, (r) => r.runStage(), (r) => r.regenerating)
+    await switchTo(h.rerender, B, A)
+    expect(h.result.current.regenerating).toBe(false)
+  })
+
+  // A guard, not a regression test: it passes on the setter too. It pins the
+  // reset's rule that it never writes another project's entry, so A's run
+  // ending cannot clear B's own run. The regression test is the one above.
+  it("useStageRegenerate (guard): a run ending on A leaves B's own run running", async () => {
+    const h = renderHook(
+      ({ pid, visible }: Props) => useStageRegenerate({ projectId: pid, stageId: 'concepts', visibleProjectId: visible }),
+      { initialProps: { pid: A, visible: A } as Props },
+    )
+    let runA: Promise<void> | undefined
+    act(() => { runA = h.result.current.runStage() })
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
+    await switchTo(h.rerender, A, B)
+    // B's own run, held open: its POST never answers.
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).includes(`/projects/${B}/`) ? new Promise(() => {}) : stageFetchStub(input, init)))
+    act(() => { void h.result.current.runStage() })
+    expect(h.result.current.regenerating).toBe(true)
+    activeStage = null
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); await runA })
+    expect(h.result.current.regenerating).toBe(true)
+  })
+
+  it('useConceptSystem: initializing reads clear on A after its run ended on B', async () => {
+    const h = renderHook(
+      ({ pid, visible }: Props) => useConceptSystem(pid, { visibleProjectId: visible }),
+      { wrapper, initialProps: { pid: A, visible: A } as Props },
+    )
+    await act(async () => { await vi.advanceTimersByTimeAsync(10) })
+    await runEndsOnB(h, (r) => r.handleInitialize(), (r) => r.initializing)
+    await switchTo(h.rerender, B, A)
+    expect(h.result.current.initializing).toBe(false)
+  })
+
+  it('useAuditSystem: the audit does not read as running on A after its run ended on B', async () => {
+    const seen: (boolean | undefined)[] = []
+    const h = renderHook(
+      ({ pid, visible }: Props) => {
+        const r = useAuditSystem(pid, { visibleProjectId: visible })
+        seen.push(r.auditStatus?.running)
+        return r
+      },
+      { wrapper, initialProps: { pid: A, visible: A } as Props },
+    )
+    await act(async () => { await vi.advanceTimersByTimeAsync(10) })
+    await runEndsOnB(h, (r) => { r.handleRunAudit(false) }, (r) => r.auditStatus?.running)
+    const from = seen.length
+    await switchTo(h.rerender, B, A)
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
+    expect(seen.slice(from)).not.toContain(true)
+    // And the next audit on A shows as running again.
+    act(() => { h.result.current.handleRunAudit(false) })
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
+    expect(h.result.current.auditStatus?.running).toBe(true)
+  })
+
+  it('useRoadmapSystem: loadingSprint reads clear on A after its suggestion resolved on B', async () => {
+    const h = renderHook(
+      ({ pid, visible }: Props) => useRoadmapSystem(pid, { visibleProjectId: visible }),
+      { wrapper, initialProps: { pid: A, visible: A } as Props },
+    )
+    await act(async () => { await vi.advanceTimersByTimeAsync(10) })
+    modeFor = (pid) => (pid === A ? 'hold' : 'never')
+    act(() => { h.result.current.handleSuggestSprint() })
+    expect(h.result.current.loadingSprint).toBe(true)
+    await switchTo(h.rerender, A, B)
+    await act(async () => {
+      for (const release of held) release()
+      await vi.advanceTimersByTimeAsync(10)
+    })
+    await switchTo(h.rerender, B, A)
+    expect(h.result.current.loadingSprint).toBe(false)
+  })
+})
