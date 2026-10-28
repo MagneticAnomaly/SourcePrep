@@ -21,6 +21,7 @@ export interface PageHostProps {
   // Autosave — onProjectChange persists on change via debounced useEffect
   // in App.tsx. projectSaving drives the "Saving…" indicator in the page header.
   projectName: string | null;
+  /** The selected project's config; null while it loads (or with none selected). */
   projectConfigTyped: ProjectConfig | null;
   projectSaving: boolean;
   onProjectChange: (next: ProjectConfig) => void;
@@ -127,7 +128,9 @@ export function renderSettingsPage(id: SettingsPageId, host: PageHostProps) {
       ) : (
         <SettingsPage title="Sources & Scope" scope="project">
           <div className="text-sm text-text-muted">
-            Select a project to configure sources.
+            {host.activeProjectId
+              ? 'Loading this project\u2019s settings\u2026'
+              : 'Select a project to configure sources.'}
           </div>
         </SettingsPage>
       );
@@ -142,7 +145,9 @@ export function renderSettingsPage(id: SettingsPageId, host: PageHostProps) {
       ) : (
         <SettingsPage title="Trace & Indexing" scope="project">
           <div className="text-sm text-text-muted">
-            Select a project to configure trace settings.
+            {host.activeProjectId
+              ? 'Loading this project\u2019s settings\u2026'
+              : 'Select a project to configure trace settings.'}
           </div>
         </SettingsPage>
       );

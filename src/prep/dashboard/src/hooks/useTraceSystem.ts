@@ -39,6 +39,9 @@ export interface UseTraceSystemDeps {
   projectConfig: ProjectConfig
   setProjectConfig: (cfg: ProjectConfig) => void
   setConfigDirty: (dirty: boolean) => void
+  /** The project whose server config projectConfig holds (useProjectManager);
+   *  null while the selection's config loads. */
+  configLoadedFor?: string | null
   resetDeepAnalysisStatus: () => void
   refreshStatus: (projectId: string) => void
   onResetSearch: () => void
@@ -329,14 +332,20 @@ export function useTraceSystem(selectedProjectId: string | null, deps: UseTraceS
   // longer needed for status correctness — but we still flip the flag so
   // the watcher and the auto-trigger paths (which DO gate on enabled by
   // design) pick up future file changes.
+  //
+  // The diff write is the whole save, so the local config is updated without
+  // marking it dirty: that armed App's whole-config autosave, which wrote
+  // DEFAULT_CONFIG over the project when its config had not loaded. While it
+  // loads, the placeholder's trace.enabled=false says nothing about the
+  // project, so the flag is left alone.
   const ensureTraceEnabled = useCallback(() => {
-    if (!selectedProjectId || deps.projectConfig?.trace?.enabled) return
-    const newConfig = { ...deps.projectConfig, trace: { ...deps.projectConfig?.trace, enabled: true } }
-    deps.setProjectConfig(newConfig)
-    deps.setConfigDirty(true)
+    if (!selectedProjectId || deps.configLoadedFor !== selectedProjectId) return
+    if (deps.projectConfig?.trace?.enabled) return
+    const trace = { ...deps.projectConfig?.trace, enabled: true }
+    deps.setProjectConfig({ ...deps.projectConfig, trace })
     // Diff-only update — see handleEnableTrace.
-    api.updateProject(selectedProjectId, { config: { trace: { ...deps.projectConfig?.trace, enabled: true } } }).catch(() => { })
-  }, [api, selectedProjectId, deps.projectConfig, deps.setProjectConfig, deps.setConfigDirty])
+    api.updateProject(selectedProjectId, { config: { trace } }).catch(() => { })
+  }, [api, selectedProjectId, deps.configLoadedFor, deps.projectConfig, deps.setProjectConfig])
 
   const handleRunFastSync = useCallback(async () => {
     if (!selectedProjectId) return

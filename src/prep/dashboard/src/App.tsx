@@ -256,7 +256,7 @@ function App() {
   // (includedPathsRef.current is updated below after useFileSystem runs)
   const {
     selectedProjectId, selectedProject, projectStatus, projectStatusUnreachable, projectSummaries,
-    projectConfig, configDirty, transientCompleteProjects,
+    projectConfig, configLoadedFor, configDirty, transientCompleteProjects,
     setSelectedProjectId, refreshProjects, refreshStatus,
     handleAddProject, handleArchiveProject, handleUnarchiveProject, handleDeleteProject, handleBuild,
     handleSaveConfig, handleProjectConfigChange, handleDetectStack,
@@ -567,6 +567,7 @@ function App() {
     projectConfig,
     setProjectConfig,
     setConfigDirty,
+    configLoadedFor,
     resetDeepAnalysisStatus: () => setDeepAnalysisStatus({} as any),
     refreshStatus,
     onResetSearch: resetSearch,
@@ -600,15 +601,18 @@ function App() {
 
   // ── Settings v2: Project autosave wiring ────────────────────
   // Project pages autosave on change (debounced). No explicit Save/Discard.
+  // handleSaveConfig saves the pending edit to the project it was made on;
+  // a switch inside the debounce saves it at once (useProjectManager).
+  // Never armed on the placeholder shown while the selection's config loads.
   const [projectSaving, setProjectSaving] = useState(false)
   useEffect(() => {
-    if (!configDirty || !selectedProjectId) return
+    if (!configDirty || !selectedProjectId || configLoadedFor !== selectedProjectId) return
     const t = window.setTimeout(() => {
       setProjectSaving(true)
       void handleSaveConfig().finally(() => setProjectSaving(false))
     }, 500)
     return () => window.clearTimeout(t)
-  }, [configDirty, selectedProjectId, handleSaveConfig])
+  }, [configDirty, selectedProjectId, configLoadedFor, handleSaveConfig])
 
   // ── LLM config (hook) ───────────────────────────────────────
   const {
@@ -1204,7 +1208,9 @@ function App() {
           globalConfig,
           activeProjectId: selectedProjectId,
           projectName: selectedProject?.name ?? null,
-          projectConfigTyped: selectedProjectId ? projectConfig : null,
+          // Only the selected project's own config: the pages show a loading
+          // state while it loads, so the placeholder cannot be edited.
+          projectConfigTyped: selectedProjectId && configLoadedFor === selectedProjectId ? projectConfig : null,
           projectSaving,
           onProjectChange: handleProjectConfigChange,
           onDetectStack: selectedProjectId ? handleDetectStack : undefined,

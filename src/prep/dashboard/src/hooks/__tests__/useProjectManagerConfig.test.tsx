@@ -14,8 +14,17 @@
  * config dirty, so the autosave wrote DEFAULT_CONFIG over the project.
  * These tests render without StrictMode.
  *
+ * A pending autosave was a bare configDirty flag that a switch did not clear,
+ * and the debounce saved whatever config was loaded to whatever was selected:
+ * an edit (or a Run click) followed by a switch inside 500 ms was lost, or
+ * saved DEFAULT_CONFIG over the next project when its config was slow to
+ * load, and an edit made while it loaded saved the placeholder. The pending
+ * save is now bound to its project and flushed to it on a switch, and nothing
+ * edits or saves the placeholder (configLoadedFor).
+ *
  * The stub server merges a PUT into its store the way crud.py does (top-level
- * keys replace, trace is deep-merged) and records every write.
+ * keys replace, trace is deep-merged, auto-run is refused for a
+ * reverse_engineer project) and records every write it accepts.
  *
  * `cleanup` is called by hand: vitest.config.ts sets `globals: false`.
  */
@@ -58,13 +67,19 @@ function makeServer(delays: Record<string, number> = {}, configs: Record<string,
     }),
     getProjectStatus: vi.fn(async () => ({ building: false, stale: false, index: { exists: true, total_chunks: 1 } })),
     updateProject: vi.fn(async (id: string, req: { config: Config }) => {
-      writes.push([id, JSON.parse(JSON.stringify(req.config))])
       const old = store[id]
+      if (!old) throw new Error('Project not found.')
+      const mode = req.config.pipeline_mode ?? old.pipeline_mode
+      if (mode === 'reverse_engineer' && (req.config.auto_rebuild as { enabled?: boolean } | undefined)?.enabled) {
+        throw new Error('A reverse-engineering project does not rebuild itself.')
+      }
+      writes.push([id, JSON.parse(JSON.stringify(req.config))])
       const merged: Config = { ...old, ...req.config }
       if (req.config.trace) merged.trace = { ...(old.trace as object), ...(req.config.trace as object) }
       store[id] = merged
       return { project: item(id) }
     }),
+    deleteProject: vi.fn(async (id: string) => { delete store[id]; return {} }),
     runPipelineAll: vi.fn(async () => ({ started: true })),
   }
   // Every other method the hooks' effects touch resolves to an empty object.
@@ -77,16 +92,17 @@ function makeServer(delays: Record<string, number> = {}, configs: Record<string,
   return { client, store, writes }
 }
 
-function useAppOrder() {
+function useAppOrder(onError: (msg: string) => void) {
   // App.tsx: this ref is filled in after useHydrationController runs.
   const hydrationIsHydratingRef = useRef(false)
-  const pm = useProjectManager({ onError: () => {}, isHydrating: hydrationIsHydratingRef.current })
+  const pm = useProjectManager({ onError, isHydrating: hydrationIsHydratingRef.current })
   const hydration = useHydrationController(pm.selectedProjectId)
   hydrationIsHydratingRef.current = hydration.isHydrating
   const trace = useTraceSystem(pm.selectedProjectId, {
     projectConfig: pm.projectConfig,
     setProjectConfig: pm.setProjectConfig as (c: ProjectConfig) => void,
     setConfigDirty: pm.setConfigDirty,
+    configLoadedFor: pm.configLoadedFor,
     resetDeepAnalysisStatus: () => {},
     refreshStatus: () => {},
     onResetSearch: () => {},
@@ -96,16 +112,16 @@ function useAppOrder() {
     isHydrating: hydration.isHydrating,
   })
   // ── App.tsx project-config autosave ──
-  const { configDirty, selectedProjectId, handleSaveConfig } = pm
+  const { configDirty, selectedProjectId, configLoadedFor, handleSaveConfig } = pm
   const [, setProjectSaving] = useState(false)
   useEffect(() => {
-    if (!configDirty || !selectedProjectId) return
+    if (!configDirty || !selectedProjectId || configLoadedFor !== selectedProjectId) return
     const t = window.setTimeout(() => {
       setProjectSaving(true)
       void handleSaveConfig().finally(() => setProjectSaving(false))
     }, 500)
     return () => window.clearTimeout(t)
-  }, [configDirty, selectedProjectId, handleSaveConfig])
+  }, [configDirty, selectedProjectId, configLoadedFor, handleSaveConfig])
   return { pm, trace }
 }
 
@@ -114,14 +130,21 @@ const settle = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsy
 
 async function mount(delays: Record<string, number> = {}, configs?: Record<string, Config>) {
   const srv = makeServer(delays, configs)
+  const onError = vi.fn()
   const wrapper = ({ children }: { children: ReactNode }) => (
     <ApiClientProvider client={srv.client}>{children}</ApiClientProvider>
   )
-  const h = renderHook(() => useAppOrder(), { wrapper })
+  const h = renderHook(() => useAppOrder(onError), { wrapper })
   await act(async () => { await h.result.current.pm.refreshProjects() })
   await settle(1000)
-  return { ...srv, h }
+  return { ...srv, h, onError }
 }
+
+/** Edit the selected project's include globs, as the Sources page does. */
+const editGlobs = (h: Awaited<ReturnType<typeof mount>>['h'], globs: string[]) =>
+  act(() => h.result.current.pm.handleProjectConfigChange({ ...h.result.current.pm.projectConfig, include_globs: globs }))
+
+const TRACE_OFF = { ...CONFIGS, A: { ...CONFIGS.A, trace: { enabled: false } } }
 
 beforeEach(() => { vi.useFakeTimers() })
 afterEach(() => {
@@ -161,5 +184,97 @@ describe('useProjectManager — config load in App\'s hook order', () => {
     await settle(1000)
     expect(writes).toEqual([])
     expect(store.A).toEqual(CONFIGS.A)
+  })
+})
+
+describe('useProjectManager — a pending autosave belongs to its project', () => {
+  it('an edit then a switch inside the debounce saves the edit to its project, at the switch', async () => {
+    const { h, writes, store } = await mount({ A: 10, B: 50 })
+    expect(h.result.current.pm.configLoadedFor).toBe('A')
+    editGlobs(h, ['edited/**'])
+    await settle(100)
+    act(() => h.result.current.pm.setSelectedProjectId('B'))
+    expect(writes).toEqual([['A', expect.objectContaining({
+      include_globs: ['edited/**'],
+      exclude_globs: ['a/vendor/**'],
+      max_file_bytes: 111,
+      auto_rebuild: { enabled: true, debounce_ms: 1111 },
+    })]])
+    await settle(1500)
+    expect(writes.map(([id]) => id)).toEqual(['A'])
+    expect(store.A.include_globs).toEqual(['edited/**'])
+    expect(store.B).toEqual(CONFIGS.B)
+    expect(h.result.current.pm.projectConfig.include_globs).toEqual(['src/**/*.rs'])
+    expect(h.result.current.pm.configDirty).toBe(false)
+  })
+
+  it('an edit then a switch to a project whose config is slow writes nothing to that project', async () => {
+    const { h, writes, store } = await mount({ A: 10, B: 900 })
+    editGlobs(h, ['edited/**'])
+    await settle(100)
+    act(() => h.result.current.pm.setSelectedProjectId('B'))
+    await settle(1500)
+    expect(writes.map(([id]) => id)).toEqual(['A'])
+    expect(store.A.include_globs).toEqual(['edited/**'])
+    expect(store.B).toEqual(CONFIGS.B)
+  })
+
+  it('while the next project\'s config loads, its placeholder cannot be edited', async () => {
+    const { h, writes, store } = await mount({ A: 10, B: 1500 })
+    act(() => h.result.current.pm.setSelectedProjectId('B'))
+    await settle(300)
+    expect(h.result.current.pm.configLoadedFor).toBeNull()
+    editGlobs(h, ['typed-on-the-placeholder/**'])
+    await settle(2000)
+    expect(writes).toEqual([])
+    expect(store.B).toEqual(CONFIGS.B)
+    expect(h.result.current.pm.configLoadedFor).toBe('B')
+    expect(h.result.current.pm.projectConfig.include_globs).toEqual(['src/**/*.rs'])
+  })
+
+  it('a Run click on a project with trace off sends only the trace diff', async () => {
+    const { h, writes, store } = await mount({}, TRACE_OFF)
+    await act(async () => { await h.result.current.trace.handleRunAll() })
+    await settle(1000)
+    expect(writes).toEqual([['A', { trace: { enabled: true } }]])
+    expect(store.A).toEqual({ ...CONFIGS.A, trace: { enabled: true } })
+    expect(h.result.current.pm.projectConfig.trace.enabled).toBe(true)
+    expect(h.result.current.pm.configDirty).toBe(false)
+  })
+
+  it('a Run click then a switch to a slow project writes nothing to that project', async () => {
+    const { h, writes, store } = await mount({ B: 1500 }, TRACE_OFF)
+    await act(async () => { await h.result.current.trace.handleRunAll() })
+    await settle(100)
+    act(() => h.result.current.pm.setSelectedProjectId('B'))
+    await settle(2500)
+    expect(writes).toEqual([['A', { trace: { enabled: true } }]])
+    expect(store.B).toEqual(CONFIGS.B)
+  })
+
+  it('a pipeline-profile switch inside the debounce rides along with the pending save', async () => {
+    // reverse_engineer turns auto-run off; a save that still carried the
+    // edit-time auto_rebuild.enabled=true would be refused (crud.py).
+    const { h, store, onError } = await mount()
+    editGlobs(h, ['edited/**'])
+    await settle(100)
+    act(() => { void h.result.current.pm.handleSetPipelineMode('A', 'reverse_engineer') })
+    await settle(1000)
+    expect(store.A).toMatchObject({
+      include_globs: ['edited/**'],
+      pipeline_mode: 'reverse_engineer',
+      auto_rebuild: { enabled: false },
+    })
+    expect(onError).not.toHaveBeenCalled()
+  })
+
+  it('deleting the project with a pending edit does not save to it', async () => {
+    const { h, writes, onError } = await mount()
+    editGlobs(h, ['edited/**'])
+    await settle(100)
+    act(() => { void h.result.current.pm.handleDeleteProject('A') })
+    await settle(1000)
+    expect(writes).toEqual([])
+    expect(onError).not.toHaveBeenCalled()
   })
 })

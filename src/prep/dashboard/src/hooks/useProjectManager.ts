@@ -151,6 +151,23 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
   const [projectConfig, setProjectConfig] = useState<ProjectConfig>(DEFAULT_CONFIG)
   autoRebuildEnabledRef.current = projectConfig?.auto_rebuild?.enabled ?? false
   const [configDirty, setConfigDirty] = useState(false)
+  // The project whose server config projectConfig holds; null while the
+  // selection's config loads. Until it names the selection, projectConfig is
+  // the DEFAULT_CONFIG placeholder (or, in the switch render, the previous
+  // project's), which nothing may edit or save.
+  const [configLoadedFor, setConfigLoadedFor] = useState<string | null>(null)
+  // A pending autosave, bound to the project its edit was made on: App's
+  // debounce saves it to that project, and leaving the project saves it at
+  // once (after handleSaveConfig below). It used to be the bare configDirty
+  // flag, which a switch did not clear: the edit was lost, or the debounce
+  // wrote the placeholder to the next project when its config was slow.
+  const pendingSaveRef = useRef<{ projectId: string; config: ProjectConfig } | null>(null)
+  // While its project's config is on screen the pending save follows it, so
+  // a local change inside the debounce (an auto-build or pipeline-profile
+  // toggle) rides along, as it did when the save read the live config.
+  if (pendingSaveRef.current?.projectId === selectedProjectId && configLoadedFor === selectedProjectId) {
+    pendingSaveRef.current.config = projectConfig
+  }
 
   // ── Vendor-scan gate state ───────────────────────────────────
   const [gateState, setGateState] = useState<GateState>('idle')
@@ -212,6 +229,7 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
   // ── Self-hydrate on project change ───────────────────────────
 
   useEffect(() => {
+    setConfigLoadedFor(null)
     if (!selectedProjectId) return
     setProjectConfig(DEFAULT_CONFIG)
     // The effect owns its abort: the next switch (or unmount) cancels this
@@ -273,6 +291,7 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
         }))
         setConfigDirty(false)
       }
+      setConfigLoadedFor(selectedProjectId)
     }).catch(() => {})
     return () => ac.abort()
   }, [api, selectedProjectId, refreshStatus])
@@ -378,6 +397,12 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
   const handleDeleteProject = useCallback(async (projectId: string, purge: boolean = false) => {
     try {
       await api.deleteProject(projectId, purge)
+      // A pending edit of the deleted project has nowhere to go; leaving the
+      // project would otherwise save it (handleSaveConfig below).
+      if (pendingSaveRef.current?.projectId === projectId) {
+        pendingSaveRef.current = null
+        setConfigDirty(false)
+      }
       setProjects((prev) => prev.filter((p) => p.id !== projectId))
       setSelectedProjectId((prev) => prev === projectId ? null : prev)
       // Re-fetch to ensure list is synchronized with backend
@@ -525,27 +550,31 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
     )
   }, [selectedProjectId, vendorScan])
 
+  /** Saves the pending edit to the project it was made on (pendingSaveRef). */
   const handleSaveConfig = useCallback(async () => {
-    if (!selectedProjectId) return
+    const pending = pendingSaveRef.current
+    pendingSaveRef.current = null
+    setConfigDirty(false)
+    if (!pending) return
+    const { projectId, config } = pending
     try {
       // `active` is owned exclusively by handleToggleActive's dedicated
       // write path. Including it here re-promoted deactivated projects to
       // active across project switches whenever the local state had
       // drifted from the persisted value.
-      await api.updateProject(selectedProjectId, {
+      await api.updateProject(projectId, {
         config: {
-          include_globs: projectConfig.include_globs,
-          exclude_globs: projectConfig.exclude_globs,
-          max_file_bytes: projectConfig.max_file_bytes,
-          hard_limit_bytes: projectConfig.hard_limit_bytes,
-          use_gitignore: projectConfig.use_gitignore,
-          trace: projectConfig.trace,
-          auto_rebuild: projectConfig.auto_rebuild,
-          graph_engine: projectConfig.graph_engine,
-          advanced: projectConfig.advanced,
+          include_globs: config.include_globs,
+          exclude_globs: config.exclude_globs,
+          max_file_bytes: config.max_file_bytes,
+          hard_limit_bytes: config.hard_limit_bytes,
+          use_gitignore: config.use_gitignore,
+          trace: config.trace,
+          auto_rebuild: config.auto_rebuild,
+          graph_engine: config.graph_engine,
+          advanced: config.advanced,
         },
       })
-      setConfigDirty(false)
       // The row indicators read projects[].config, and the Settings "Live
       // updates" toggle writes auto_rebuild.enabled through this very path
       // (settings/v2/pages/TraceIndexing.tsx:53-63). Without this the row kept
@@ -557,12 +586,35 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
     } catch (e) {
       onErrorRef.current(e instanceof Error ? e.message : 'Couldn\u2019t save settings. Please try again.', 'warning')
     }
-  }, [api, projectConfig, selectedProjectId, refreshProjects])
+  }, [api, refreshProjects])
 
+  // Leaving a project (a switch, a deselect, unmount) saves its pending edit
+  // now: the same switch cancels App's debounce, and the next project's
+  // placeholder is no place to save it.
+  useEffect(() => () => { void handleSaveConfig() }, [selectedProjectId, handleSaveConfig])
+
+  // An edit needs the selected project's own config under it: the
+  // placeholder shown while that loads is not the project's to save.
   const handleProjectConfigChange = useCallback((cfg: ProjectConfig) => {
+    if (!selectedProjectId || configLoadedFor !== selectedProjectId) return
     setProjectConfig(cfg)
+    pendingSaveRef.current = { projectId: selectedProjectId, config: cfg }
     setConfigDirty(true)
-  }, [])
+  }, [selectedProjectId, configLoadedFor])
+
+  // What useTraceSystem gets as setConfigDirty (handleEnableTrace marks its
+  // change for the autosave): bound to the selected project like an edit,
+  // and refused on the placeholder.
+  const markConfigDirty = useCallback((dirty: boolean) => {
+    if (!dirty) {
+      pendingSaveRef.current = null
+      setConfigDirty(false)
+      return
+    }
+    if (!selectedProjectId || configLoadedFor !== selectedProjectId) return
+    pendingSaveRef.current = { projectId: selectedProjectId, config: projectConfig }
+    setConfigDirty(true)
+  }, [selectedProjectId, configLoadedFor, projectConfig])
 
   const handleDetectStack = useCallback(async () => {
     if (!selectedProjectId) throw new Error("No project selected")
@@ -878,6 +930,7 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
     projectStatusUnreachable,
     projectSummaries,
     projectConfig,
+    configLoadedFor,
     configDirty,
     buildingProjects,
     transientCompleteProjects,
@@ -910,6 +963,6 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
     handleGate1Continue,
     // Internal setters needed by other hooks (e.g. useTraceSystem needs setProjectConfig)
     setProjectConfig,
-    setConfigDirty,
+    setConfigDirty: markConfigDirty,
   }
 }
