@@ -2014,9 +2014,10 @@ def test_a_rebuild_revert_whose_restore_raises_still_stops_the_runs_it_drops(
             raise RuntimeError("project lookup failed")
         return real_require(project_id)
 
-    monkeypatch.setattr(project_helpers, "require_project", require_project)
-
-    assert po.cancel_fast_sync(pid)
+    # A patch inside the fixture's own (not monkeypatch, whose undo runs
+    # after the fixture's and would put the fixture's stub back for good).
+    with patch.object(project_helpers, "require_project", require_project):
+        assert po.cancel_fast_sync(pid)
 
     assert nodes.read_text() == "CURRENT", "the restore was meant to fail"
     assert (pid, "deep_enrichment") not in po._runs  # dropped (F-84)
