@@ -2600,3 +2600,30 @@ def test_clear_project_cancels_a_running_finalize_or_solo_run(pipeline, monkeypa
     assert run.state.value == "cancelled"
     assert j.get_run(run.journal_run_id).status == "cancelled"
     assert not po._runs
+
+
+def test_a_cancel_reads_the_rebuild_flag_in_the_hold_that_cancels_the_run(pipeline):
+    """The rebuild flag is set in the same hold of ``self._lock`` that
+    registers a forced run, so the cancel must read it in the hold that finds
+    and cancels the run. Read before the lock, a forced start registering in
+    between was cancelled with no F-84 revert and kept its flag, which a later
+    plain cancel then reverted on (review of the 3e5f6924 merge)."""
+    po, project, _ = pipeline
+    pid = project.id
+    reads: list[bool] = []
+
+    class _Flags(set):
+        def __contains__(self, item: object) -> bool:
+            if item == pid:
+                reads.append(po._lock.locked())
+            return super().__contains__(item)
+
+    po._force_from_start_runs = _Flags()
+    po._runs[(pid, "deep_enrichment")] = PipelineGroupStateMachine(
+        project_id=pid, group="deep_enrichment", stages=list(DEEP),
+    )
+    po._runs[(pid, "deep_enrichment")].transition(Event.START)
+
+    po._cancel_group(pid, "deep_enrichment")
+
+    assert reads and all(reads), "the cancel read the rebuild flag outside the lock"

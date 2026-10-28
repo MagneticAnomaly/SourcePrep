@@ -4171,8 +4171,11 @@ class PipelineOrchestrator:
         A group with no run is the dashboard dismissing a zombie card: that
         reverts only a rebuild no run is left for (``_revert_runless_rebuild``).
         """
-        was_rebuild = project_id in self._force_from_start_runs
         with self._lock:
+            # Read in the hold that finds and cancels the run: a forced start
+            # sets the flag in the hold that registers its run, so a read
+            # before the lock could miss the flag of the run cancelled here.
+            was_rebuild = project_id in self._force_from_start_runs
             key = (project_id, group)
             run = self._runs.get(key)
             if run:
