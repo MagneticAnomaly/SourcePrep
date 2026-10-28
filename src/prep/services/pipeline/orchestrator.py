@@ -386,8 +386,14 @@ class PipelineOrchestrator:
         self._force_from_start_runs: set[str] = set()
         # Phase 145 P1 review: the project whose group start, on this
         # thread, lands PAUSED at its first stage instead of dispatching it
-        # (``_parked_starts``, ``_park_started_run``).
+        # (``_parked_starts``, ``_park_started_run``), and, while a system
+        # pause settles, the key that pause records the parked run under.
         self._parking = threading.local()
+        # What each system pause left paused, keyed by the (project_id,
+        # group) it paused: that run, or the run its settle parked. Popped
+        # by system_resume, which resumes only that run (P1 follow-up
+        # review).
+        self._system_paused: dict[tuple[str, str], PipelineGroupStateMachine] = {}
         # Phase 91: Drain timeout checker (runs every 30s while swarm window is active)
         self._drain_timer: threading.Timer | None = None
 
@@ -1583,7 +1589,8 @@ class PipelineOrchestrator:
         )
 
         # Resume from the same stage — worker re-reads LLM config at start.
-        # (Or the next group, if the paused stage was this group's last.)
+        # (Or the group the pipeline continued into, parked, if the paused
+        # stage was this group's last; nothing, if nothing was left paused.)
         resumed = self.system_resume(project_id, group)
         return {
             "swapped": resumed,
@@ -1660,8 +1667,8 @@ class PipelineOrchestrator:
             self.system_resume(project_id, active_group)
             return {"reloaded": False, "reason": f"rebuild_failed: {e}"}
 
-        # Step 3: Resume the paused stage (or the next group, if the paused
-        # stage was this group's last)
+        # Step 3: Resume the paused stage (or the group the pipeline
+        # continued into, parked, if the paused stage was this group's last)
         resumed = self.system_resume(project_id, active_group)
 
         return {
@@ -2227,15 +2234,29 @@ class PipelineOrchestrator:
 
     def system_resume(self, project_id: str, group: str) -> bool:
         """Resume what ``system_pause(project_id, group)`` left paused:
-        ``group``, or, when the pause flush finished ``group``'s last stage,
-        the group the pipeline continued into. False when nothing is paused
-        (the pipeline had nothing left to run) or the resume was refused.
-        No other group of the project can have been paused while ``group``
-        ran (F-64, ``_start_group``), so a paused one is the one the pause
-        parked.
+        ``group``'s run, or, when the pause flush finished ``group``'s last
+        stage, the run the pipeline continued into, parked at its first
+        stage. False, resuming nothing, when that pause left nothing paused
+        (the pipeline had nothing left to run, or stopped before a group
+        another actor holds), when the run it left is no longer the
+        registered run of its group, PAUSED by that pause (it was resumed,
+        cancelled or dropped since, or paused again), or when the resume
+        was refused.
+
+        Only the pause's own record counts (P1 follow-up review): another
+        group of the project can be paused as well, since hydration brings
+        back every group with partial state on disk, and resuming the
+        project's first paused group started a run nobody had resumed.
         """
-        target = self.pause_outcome(project_id, group)["paused_group"] or group
-        return self.resume_paused(project_id, target)
+        with self._lock:
+            run = self._system_paused.pop((project_id, group), None)
+            if (
+                run is None
+                or self._runs.get((project_id, run.group)) is not run
+                or not run.is_paused
+            ):
+                return False
+        return self.resume_paused(project_id, run.group)
 
     def resume_paused(self, project_id: str, group: str) -> bool:
         """Resume a paused pipeline group from the stage it was paused at.
@@ -2980,6 +3001,34 @@ class PipelineOrchestrator:
                 sm.transition(Event.PAUSE, detail="parked: the user's pause carried over")
                 and sm.transition(Event.STAGE_FLUSHED)
             )
+            # Record the park in the same hold, and only on the registered
+            # run, as _pause_group records a pause (P1 follow-up review):
+            # written after the hold, a cancel or a rebuild's drop (F-87b)
+            # could land in between and have its writes overwritten, and a
+            # run dropped since _start_group registered it still had its
+            # pause recorded, so a restart hydrated it PAUSED.
+            recorded = parked and self._runs.get((project_id, group)) is sm
+            if recorded:
+                try:
+                    RecoveryManager.write_user_pause_marker(project_id, group, sm.current_stage)
+                except Exception:
+                    logger.debug("User pause marker write failed", exc_info=True)
+                if sm.journal_run_id:
+                    try:
+                        from prep.services.pipeline_journal import journal
+                        journal.run_paused(sm.journal_run_id)
+                    except Exception:
+                        logger.debug("Journal pause write failed", exc_info=True)
+                # A system pause settling on this thread leaves this run for
+                # system_resume (_pause_group), recorded in this hold too: the
+                # run is the user's to resume once the hold ends, and a
+                # Resume and Pause of it must find the record to spend.
+                # Recorded after _finish_completed_run returned, the record
+                # then named a run the user had paused, and the system resume
+                # undid that pause (P1 follow-up review).
+                system_pause_key = getattr(self._parking, "system_pause_key", None)
+                if system_pause_key is not None:
+                    self._system_paused[system_pause_key] = sm
         if not parked:
             # Another actor moved the run between START and here (a pause,
             # a cancel or a failure during the journal, metadata and rules
@@ -3001,16 +3050,13 @@ class PipelineOrchestrator:
             )
             self._advance_pipeline(sm)
             return
-        try:
-            RecoveryManager.write_user_pause_marker(project_id, group, sm.current_stage)
-        except Exception:
-            logger.debug("User pause marker write failed", exc_info=True)
-        if sm.journal_run_id:
-            try:
-                from prep.services.pipeline_journal import journal
-                journal.run_paused(sm.journal_run_id)
-            except Exception:
-                logger.debug("Journal pause write failed", exc_info=True)
+        if not recorded:
+            self._close_unrecorded_pause_row(sm)
+            logger.info(
+                "Not recording the park of %s/%s: the run was dropped",
+                project_id, group,
+            )
+            return
         self._emit_pipeline_status(project_id)
         logger.info(
             "Pipeline %s/%s started paused at stage %s: the pause carried "
@@ -4028,19 +4074,22 @@ class PipelineOrchestrator:
         with self._lock:
             key = (project_id, group)
             run = self._runs.get(key)
-            if not run:
-                # Still handle rebuild flag cleanup + revert if caller is
-                # dismissing a zombie cancelled card.
-                if was_rebuild:
-                    self._force_from_start_runs.discard(project_id)
-                    self._revert_rebuild_to_backup(project_id)
-                return False
+            if run:
+                current_str = run.current_stage
 
-            current_str = run.current_stage
+                # CANCEL from RUNNING → CANCELLING, from PAUSED → CANCELLED directly
+                if not run.transition(Event.CANCEL):
+                    return False
 
-            # CANCEL from RUNNING → CANCELLING, from PAUSED → CANCELLED directly
-            if not run.transition(Event.CANCEL):
-                return False
+        if not run:
+            # Still handle rebuild flag cleanup + revert if caller is
+            # dismissing a zombie cancelled card. Outside the lock: the
+            # revert takes it to drop the project's runs, and it is not
+            # reentrant (the cancel deadlocked whenever a backup existed).
+            if was_rebuild:
+                self._force_from_start_runs.discard(project_id)
+                self._revert_rebuild_to_backup(project_id)
+            return False
 
         # Cancel the current stage's build
         if current_str:
@@ -4490,6 +4539,33 @@ class PipelineOrchestrator:
                 "Journal close for discarded %s/%s failed", project_id, group, exc_info=True,
             )
 
+    @staticmethod
+    def _close_unrecorded_pause_row(run: PipelineGroupStateMachine) -> None:
+        """Close as cancelled the journal row of a PAUSED run that was
+        dropped before its pause (or park) recorded itself.
+
+        P1 follow-up review: such a pause records nothing, so ``run_paused``
+        never reached the row, ``_retire_dropped_run`` (F-87b's drop) closes
+        only a paused row, and the F-84 revert none: it stayed running, its
+        heartbeat thread beating, until a restart's sweep marked it crashed
+        and the dashboard offered to resume a run the rebuild had discarded.
+        Only a running row is closed here and only a paused one there, so
+        whichever of F-87b's drop and the pause comes last, the row is
+        closed once. Non-fatal."""
+        if not run.journal_run_id:
+            return
+        try:
+            from prep.services.pipeline_journal import journal
+
+            entry = journal.get_run(run.journal_run_id)
+            if entry is not None and entry.status == "running":
+                journal.run_cancelled(run.journal_run_id)
+        except Exception:
+            logger.debug(
+                "Journal close for dropped %s/%s failed", run.project_id, run.group,
+                exc_info=True,
+            )
+
     def _revert_rebuild_to_backup(self, project_id: str) -> None:
         """Restore a project's pipeline data from the most recent backup.
 
@@ -4622,10 +4698,12 @@ class PipelineOrchestrator:
 
         ``resuming`` marks a system pause (``system_pause``): the caller
         changes something and resumes right after, so a pause that finds the
-        run finished continues the pipeline instead of ending it there.
+        run finished continues the pipeline instead of ending it there. It
+        records what it left paused for ``system_resume``.
 
-        False when the group was not running, or a cancel or a failure ended
-        the run before the pause recorded itself.
+        False when the group was not running, when a cancel or a failure
+        ended the run before the pause recorded itself, or when a rebuild's
+        drop (F-87b) or a revert (F-84) discarded the run before then.
 
         **Important**: We wait for the worker to actually finish flushing
         before transitioning to PAUSED.  Without this, the checkpoint
@@ -4642,6 +4720,16 @@ class PipelineOrchestrator:
             # RUNNING → PAUSING
             if not run.transition(Event.PAUSE):
                 return False
+            # A system pause's record of this run is spent: the run ran
+            # again since, so it is this pause's now, and a system resume
+            # must not undo a user's pause of it.
+            for spent in [k for k, r in self._system_paused.items() if r is run]:
+                del self._system_paused[spent]
+            if resuming:
+                # This pause's record replaces an earlier one's, set only when
+                # it leaves something paused: below, or by the park of the
+                # group it continues into (_park_started_run).
+                self._system_paused.pop(key, None)
 
         # Phase 118 U23: persist the pause marker IMMEDIATELY, before any
         # worker interaction or wait. The original code wrote the marker
@@ -4737,10 +4825,19 @@ class PipelineOrchestrator:
                 RecoveryManager.clear_user_pause_marker(project_id, group)
             except Exception:
                 logger.debug("User pause marker clear failed", exc_info=True)
-            self._finish_completed_run(
-                run, continue_pipeline=resuming,
-                park_next=resuming or self._rebuild_continues_past(project_id, group),
-            )
+            # A system pause records the run its continuation parks under
+            # its key, which _park_started_run reads on this thread. None is
+            # parked when the pipeline had nothing left to run or stopped
+            # before a group another actor holds (a group hydrated paused,
+            # say), and then system_resume resumes nothing.
+            self._parking.system_pause_key = key if resuming else None
+            try:
+                self._finish_completed_run(
+                    run, continue_pipeline=resuming,
+                    park_next=resuming or self._rebuild_continues_past(project_id, group),
+                )
+            finally:
+                self._parking.system_pause_key = None
             self._emit_pipeline_status(project_id)
             logger.info(
                 "Pipeline %s/%s: every stage finished during the pause flush "
@@ -4783,8 +4880,19 @@ class PipelineOrchestrator:
         # and writing them again made a restart hydrate the cancelled run as
         # paused (P1 follow-up; ROADMAP §9). Either the cancel transitioned
         # first and nothing is written here, or its writes follow these.
+        #
+        # And only on the registered run: a forced rebuild drops a PAUSED
+        # run (F-87b), and a rebuild's revert (F-84) every run of the
+        # project, a PAUSING one too, under this lock without moving it out
+        # of its state, and a pause recorded after the drop made a restart
+        # hydrate the dropped run (P1 follow-up review). Either the drop came
+        # first, nothing is written here and the row and the early marker
+        # are closed and cleared below, or the drop finds the pause recorded:
+        # F-87b's then retires it (_retire_dropped_run), and the revert
+        # retires none of the runs it drops.
         with self._lock:
-            recorded = run.is_paused
+            dropped = self._runs.get(key) is not run
+            recorded = run.is_paused and not dropped
             if recorded:
                 # Persist the user's pause intent to disk so it survives
                 # daemon restart. Without this marker, hydration in auto mode
@@ -4802,6 +4910,39 @@ class PipelineOrchestrator:
                         journal.run_paused(run.journal_run_id)
                     except Exception:
                         logger.debug("Journal pause write failed", exc_info=True)
+                if resuming:
+                    self._system_paused[key] = run
+        if not recorded and dropped and run.is_paused:
+            # F-87b's drop closes the row only when it reads paused, which
+            # this pause never journaled, and the revert closes none, so
+            # close it here while it is running. Nothing moves a dropped run
+            # any further.
+            self._close_unrecorded_pause_row(run)
+            # And clear the early U23 marker this pause wrote (P1 follow-up
+            # review, round 2): F-87b's drop clears the group's marker, but
+            # the revert does not, and a restart hydrated the dropped run
+            # PAUSED from it. Not when a newer run of the group, registered
+            # since, is pausing or paused: the marker is that run's then (a
+            # pausing one writes its early marker right after its PAUSE
+            # transition, outside this lock). Checked and cleared in one
+            # hold, since that run's pause and park transition under this
+            # lock, and its park and its record write the marker in it: a
+            # newer run seen running here writes its marker after the clear.
+            with self._lock:
+                newer = self._runs.get(key)
+                if newer is None or newer.state not in (
+                    PipelineState.PAUSING, PipelineState.PAUSED,
+                ):
+                    try:
+                        RecoveryManager.clear_user_pause_marker(project_id, group)
+                    except Exception:
+                        logger.debug("User pause marker clear failed", exc_info=True)
+            logger.info(
+                "Pipeline %s/%s: the run was dropped before the pause recorded "
+                "itself",
+                project_id, group,
+            )
+            return False
         if not recorded:
             logger.info(
                 "Pipeline %s/%s: the run left PAUSED before the pause recorded "

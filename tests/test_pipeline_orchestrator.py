@@ -1312,9 +1312,10 @@ def test_hot_scope_reload_constructs_buildslot_with_required_args(pipeline):
     pipeline._runs[("proj-1", "deep_enrichment")] = sm
 
     # _pause_group needs to return True; patch it to avoid the real
-    # pause machinery (which would require a live worker thread).
+    # pause machinery (which would require a live worker thread). The
+    # patched pause records nothing for system_resume, so patch that too.
     with patch.object(pipeline, "_pause_group", return_value=True), \
-         patch.object(pipeline, "resume_paused", return_value=True), \
+         patch.object(pipeline, "system_resume", return_value=True), \
          patch(
              "prep.services.pipeline.orchestrator.WorkerFactory.create_worker",
              return_value=fake_worker,
