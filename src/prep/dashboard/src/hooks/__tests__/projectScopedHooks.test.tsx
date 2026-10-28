@@ -558,6 +558,31 @@ describe('useFileSystem with useTraceSystem — the file tree after a switch', (
     await tick(10)
     expect(roots(h)).toEqual([`${B}-root`])
   })
+
+  it("a folder expand for the previous project, answered after the switch, puts nothing in the next one's tree", async () => {
+    // Both projects have a `shared/` folder. The expand merged A's children
+    // into B's, and resolved with them, for FolderTree to merge as well; it
+    // is refused instead, as [] would show B's folder loaded and empty.
+    const h = setupTree()
+    h.fns.getProjectFiles.mockImplementation((pid: string, path?: string) => new Promise((resolve) => setTimeout(
+      () => resolve({ tree: path ? [{ name: `${pid}-child`, type: 'file' }] : [{ name: 'shared', type: 'folder', has_children: true }] }),
+      path ? 500 : 0,
+    )))
+    await tick(10)
+    let expand!: Promise<string>
+    act(() => {
+      expand = h.result.current.fs.handleLoadChildren('shared').then(
+        (children) => `resolved ${JSON.stringify(children)}`, () => 'refused',
+      )
+    })
+    await tick(100)
+    h.rerender({ pid: B, events: {} })
+    await tick(10)
+    expect(h.result.current.fs.fileTree).toEqual([{ name: 'shared', type: 'folder', has_children: true }])
+    await tick(500)
+    expect(h.result.current.fs.fileTree).toEqual([{ name: 'shared', type: 'folder', has_children: true }])
+    await expect(expand).resolves.toBe('refused')
+  })
 })
 
 /**
