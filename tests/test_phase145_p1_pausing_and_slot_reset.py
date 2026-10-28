@@ -1523,6 +1523,82 @@ def test_a_users_pause_of_the_run_a_system_pause_parked_is_the_users(
     assert dispatches == FAST + [DEEP[0]], "the system resume undid the user's pause"
 
 
+@pytest.mark.parametrize("ended", ["cancelled", "dropped"])
+def test_a_system_resume_resumes_no_other_run_of_the_group(pipeline, monkeypatch, ended):
+    """The record names a run, not a group. The run a system pause left
+    PAUSED can end before the system resume and another paused run of the
+    group take its key: the user cancels it, runs the group again and
+    pauses that run; or a Rebuild All drops it (F-87b) and the user's Pause
+    as fast_sync's last stage ends parks the rebuild's deep run. That run's
+    pause is the user's, and the system resume must not start it."""
+    po, project, j = pipeline
+    pid = project.id
+    _no_post_completion_side_work(po, monkeypatch)
+    dispatches, _, paused = _pause_while_blocked_on(
+        po, project, monkeypatch, DEEP[1], group="deep_enrichment",
+        start=lambda: po.run_deep_enrichment(pid),
+        pause=lambda: po.system_pause(pid, "deep_enrichment"),
+    )
+    assert paused
+    left = po._runs[(pid, "deep_enrichment")]
+    assert left.current_stage == DEEP[2]
+
+    if ended == "cancelled":
+        assert po._cancel_group(pid, "deep_enrichment")
+        # Paused on the first stage the cancelled run never dispatched.
+        _, _, user_paused = _pause_while_blocked_on(
+            po, project, monkeypatch, DEEP[2], group="deep_enrichment",
+            start=lambda: po.run_deep_enrichment(pid), dispatches=dispatches,
+        )
+        at, ran = DEEP[3], DEEP[:2] + DEEP[:3]
+    else:
+        assert write_reset_barrier(pid, "rebuild", "all")
+        _, _, user_paused = _pause_while_blocked_on(
+            po, project, monkeypatch, FAST[-1], group="fast_sync",
+            start=lambda: po.start_pipeline(pid, force_from_start=True).outcome == "started",
+            dispatches=dispatches,
+        )
+        at, ran = DEEP[0], DEEP[:2] + FAST
+    assert user_paused
+    newer = po._runs[(pid, "deep_enrichment")]
+    assert newer is not left
+    assert (newer.state.value, newer.current_stage) == ("paused", at)
+
+    assert not po.system_resume(pid, "deep_enrichment")
+    deep = po.status(pid)["deep_enrichment"]
+    assert (deep["phase"], deep["current_stage"]) == ("paused", at)
+    assert dispatches == ran, "the system resume started the newer run"
+
+
+def test_a_later_system_pause_of_the_group_replaces_the_record(pipeline, monkeypatch):
+    """A system pause replaces the record an earlier one of the same group
+    left, and sets it only when it leaves something paused. The first leaves
+    finalize PAUSED, the user resumes it, and a second system pause finds
+    its last stage finished: the run completes, nothing follows finalize to
+    park, and the second pause's system resume resumes nothing."""
+    po, project, j = pipeline
+    pid = project.id
+    dispatches, _, paused = _pause_while_blocked_on(
+        po, project, monkeypatch, "atlas", pause=lambda: po.system_pause(pid, "finalize"),
+    )
+    assert paused
+    assert po.status(pid)["finalize"]["current_stage"] == "rules"
+
+    # The user's Resume, then a second system pause as the last stage ends.
+    _, _, paused_again = _pause_while_blocked_on(
+        po, project, monkeypatch, FINALIZE[-1],
+        start=lambda: po.resume_paused(pid, "finalize"),
+        pause=lambda: po.system_pause(pid, "finalize"), dispatches=dispatches,
+    )
+    assert paused_again
+    assert po.status(pid)["finalize"]["phase"] == "completed"
+    assert (pid, "finalize") not in po._system_paused, "the first pause's record outlived it"
+
+    assert not po.system_resume(pid, "finalize")
+    assert po.status(pid)["finalize"]["phase"] == "completed"
+    assert dispatches == FINALIZE
+
+
 def test_llm_mode_switch_resumes_nothing_its_refused_pause_did_not_pause(
     pipeline, monkeypatch,
 ):
