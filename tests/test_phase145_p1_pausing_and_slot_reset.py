@@ -1989,6 +1989,45 @@ def test_a_rebuild_revert_stops_the_live_worker_before_its_overlay(pipeline, mon
     assert not pipeline_scheduler.is_held_by(pid)
 
 
+def test_a_rebuild_revert_whose_restore_raises_still_stops_the_runs_it_drops(
+    pipeline, monkeypatch,
+):
+    """BACK-1, the revert's error path: a restore that raised before its
+    overlay (the project's lookup, say) skipped the cancel that comes before
+    the copy, and the drop that follows took the resumed deep run bare, its
+    worker running and the scheduler held. The drop cancels what is still
+    running first."""
+    import sys
+
+    from prep.services import project_helpers
+
+    po, project, j = pipeline
+    pid = project.id
+    _no_post_deep_side_work(po, monkeypatch)
+    _restart_with_fast_and_deep_paused(po, project, monkeypatch)
+    nodes = _rebuild_backup(project)
+    deep, slot = _resume_deep_worker(po, pid, monkeypatch)
+    real_require = project_helpers.require_project
+
+    def require_project(project_id):
+        if sys._getframe(1).f_code.co_name == "_revert_rebuild_to_backup":
+            raise RuntimeError("project lookup failed")
+        return real_require(project_id)
+
+    monkeypatch.setattr(project_helpers, "require_project", require_project)
+
+    assert po.cancel_fast_sync(pid)
+
+    assert nodes.read_text() == "CURRENT", "the restore was meant to fail"
+    assert (pid, "deep_enrichment") not in po._runs  # dropped (F-84)
+    assert slot.cancel_token.is_cancelled, "the dropped run's worker was never told to stop"
+    slot.thread.join(timeout=5)
+    assert not po._orchestrator.is_any_active(pid)
+    assert not pipeline_scheduler.is_held_by(pid)
+    assert deep.state.value == "cancelled"
+    assert j.get_run(deep.journal_run_id).status == "cancelled"
+
+
 def test_a_forced_full_reset_after_a_restart_stops_the_resumed_deep_worker(
     pipeline, monkeypatch,
 ):

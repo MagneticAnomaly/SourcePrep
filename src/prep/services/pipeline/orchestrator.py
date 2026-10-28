@@ -2198,9 +2198,10 @@ class PipelineOrchestrator:
         its worker still running. Active runs go first, so a rebuild's live
         run is stopped by its own cancel, whose revert retires the paused
         rest (hydration can bring back more than one paused group). The
-        order does not keep the overlay safe: the revert stops every running
-        run before it copies. With no live run, a rebuild nothing runs for
-        is still reverted, as the old chain's no-run cancels did.
+        order is not what guards the overlay: the revert tells every running
+        run's worker to stop before it copies (_cancel_running_runs_for_revert).
+        With no live run, a rebuild nothing runs for is still reverted, as
+        the old chain's no-run cancels did.
         """
         with self._lock:
             live = [
@@ -4775,8 +4776,10 @@ class PipelineOrchestrator:
                     pfl.log("cancel_revert", "No backup source available")
                 return
 
-            # No worker of the project may run while the backup is copied
-            # over the index (integration review BACK-1).
+            # Tell the project's running workers to stop before the backup
+            # is copied over the index (integration review BACK-1). The
+            # stop is cooperative, so this narrows the overlap and does not
+            # close it (_cancel_running_runs_for_revert).
             self._cancel_running_runs_for_revert(project_id)
 
             import shutil
@@ -4856,6 +4859,12 @@ class PipelineOrchestrator:
         besides, so it does not revert again. The caller's own run is
         cancelled already, and a pausing or cancelling run is the pause's or
         cancel's in flight to settle (_pause_group handles the drop).
+
+        Nothing here waits for a worker to exit, and a worker flushes its
+        partial results on a cancel as on a pause (cancellation.py), so one
+        mid-batch, or a pausing run's flush, can still write after the copy,
+        as the cancelled caller's own worker can. The window is the worker's
+        last batch, no longer the rest of its stage.
         """
         try:
             with self._lock:
