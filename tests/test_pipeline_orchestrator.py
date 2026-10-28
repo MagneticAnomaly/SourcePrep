@@ -851,7 +851,8 @@ class TestRebuildFlagOwnership:
         assert "p" in pipeline._force_from_start_runs
 
     def test_start_with_no_live_run_drops_leftover_flag(self, pipeline):
-        """Nothing else clears the flag when a rebuild completes."""
+        """A flag no live run owns (one that outlived its forced work) does
+        not make a plain fast_sync a rebuild."""
         pipeline._force_from_start_runs.add("p")
         flag_at_start = []
         with patch.object(

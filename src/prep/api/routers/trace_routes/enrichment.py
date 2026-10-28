@@ -1448,8 +1448,9 @@ def index_destroy_project(project_id: str, force: bool = False) -> Dict[str, Any
             # The project's live runs, whichever groups hold them: cancelling
             # fast_sync first reverted and dropped a live deep run after a
             # restart mid-Rebuild-All, uncancelled (integration review BACK-1).
+            # No F-84 revert: the wipe below replaces the outputs (BACK-2).
             from prep.services.pipeline_orchestrator import pipeline_orchestrator
-            pipeline_orchestrator.cancel_live_runs(project_id)
+            pipeline_orchestrator.cancel_live_runs(project_id, revert=False)
         except Exception:
             logger.debug("force reset: orchestrator cancel raised", exc_info=True)
         for state_map in (_deep_analysis_state, _epistemic_state, _cluster_state, _deepening_state):
