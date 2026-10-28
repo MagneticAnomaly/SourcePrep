@@ -55,6 +55,8 @@ from prep.services.pipeline.stages import (
 )
 from prep.services.pipeline.workers import WorkerFactory
 from prep.services.pipeline_journal import PipelineJournal
+from prep.services.pipeline.orchestrator import _WriteGuardBlocked
+from prep.services.pipeline.state_machine import Event, PipelineGroupStateMachine
 from prep.services.pipeline_orchestrator import PipelineOrchestrator
 
 FINALIZE = [s.value for s in FINALIZE_STAGES]
@@ -2165,6 +2167,109 @@ def test_a_failed_regenerate_leaves_no_rebuild_flag(pipeline, monkeypatch):
     assert po.run_single_stage(pid, StageId.ATLAS, force=True)
     assert _settle_run(po, pid, "atlas").state.value == "failed"
     assert pid not in po._force_from_start_runs
+
+
+def _a_later_plain_cancel_reverts_nothing(po, project, monkeypatch) -> None:
+    """No rebuild flag is left, so cancelling a later plain finalize run
+    reverts nothing: a flag that outlived its forced work made that cancel
+    overlay the newest backup onto the index (F-84, integration review
+    BACK-2)."""
+    pid = project.id
+    assert pid not in po._force_from_start_runs
+    idx = Path(project.path) / ".sourceprep"
+    golden = idx / ".checkpoints" / "_golden"
+    golden.mkdir(parents=True, exist_ok=True)
+    (golden / "trace_nodes.jsonl").write_text("BACKUP")
+    (idx / "trace_nodes.jsonl").write_text("CURRENT")
+    reverts = _count_reverts(po, monkeypatch)
+    started = threading.Event()
+    _use_workers(monkeypatch, _blocks_until_cancelled(started, only="atlas"))
+    assert po.run_finalize(pid)
+    assert started.wait(timeout=5)
+    assert po.cancel_finalize(pid)
+    assert reverts == []
+    assert (idx / "trace_nodes.jsonl").read_text() == "CURRENT"
+
+
+def test_a_regenerate_failed_by_the_write_guard_leaves_no_rebuild_flag(pipeline, monkeypatch):
+    """BACK-2: a stage the write guard blocks fails its run, and that ends
+    the run's forced work as a worker failure does."""
+    po, project, _ = pipeline
+    pid = project.id
+
+    def blocked(run, stage, pfl):
+        raise _WriteGuardBlocked("atlas.json shrank by 90%")
+
+    monkeypatch.setattr(po, "_write_guard_check", blocked)
+    _use_workers(monkeypatch, _recording([]))
+    assert po.run_single_stage(pid, StageId.ATLAS, force=True)
+    assert _settle_run(po, pid, "atlas").state.value == "failed"
+
+    monkeypatch.setattr(po, "_write_guard_check", lambda run, stage, pfl: None)
+    _a_later_plain_cancel_reverts_nothing(po, project, monkeypatch)
+
+
+@pytest.mark.parametrize("failure", ["zero-nodes", "advance-raises"])
+def test_a_run_failed_after_its_stage_completed_leaves_no_rebuild_flag(
+    pipeline, monkeypatch, failure,
+):
+    """BACK-2: a forced run whose stage completed can still fail in the
+    completion handler: Phase 48-F8's check fails a structural stage that
+    produced no nodes from a repo with code in it, and a raising advance
+    fails the run. Either ends its forced work."""
+    po, project, _ = pipeline
+    pid = project.id
+    _no_post_completion_side_work(po, monkeypatch)
+    if failure == "zero-nodes":
+        (Path(project.path) / "app.py").write_text("x = 1\n")
+
+        def worker_factory(project_id, stage):
+            def worker(slot, progress_cb):
+                return {"nodes": 0}
+            return worker
+
+        _use_workers(monkeypatch, worker_factory)
+        assert po.run_fast_sync(pid, force_from_start=True)
+        group = "fast_sync"
+    else:
+        real_advance = po._advance_pipeline
+        advances: list[int] = []
+
+        def advance(run):
+            advances.append(run.current_stage_index)
+            if len(advances) > 1:  # the advance after the stage completed
+                raise RuntimeError("advance failed")
+            real_advance(run)
+
+        monkeypatch.setattr(po, "_advance_pipeline", advance)
+        _use_workers(monkeypatch, _recording([]))
+        assert po.run_single_stage(pid, StageId.ATLAS, force=True)
+        group = "atlas"
+    run = _settle_run(po, pid, group)
+    assert run.state.value == "failed"
+    assert run.stage_results.get(run.stages[0]) == "completed"
+    assert ("produced 0 nodes" if failure == "zero-nodes" else "Failed to advance") in run.error
+
+    if failure == "advance-raises":
+        monkeypatch.setattr(po, "_advance_pipeline", real_advance)
+    _a_later_plain_cancel_reverts_nothing(po, project, monkeypatch)
+
+
+def test_a_forced_run_reset_as_stale_leaves_no_rebuild_flag(pipeline, monkeypatch):
+    """BACK-2: force_reset_stale_runs fails a run whose worker ended without
+    its completion callback (the slot idle, the run still running for longer
+    than the staleness window), and that ends the run's forced work."""
+    po, project, _ = pipeline
+    pid = project.id
+    stale = PipelineGroupStateMachine(project_id=pid, group="atlas", stages=["atlas"])
+    assert stale.transition(Event.START)
+    stale.started_at = time.time() - 3600
+    po._runs[(pid, "atlas")] = stale
+    po._force_from_start_runs.add(pid)  # a Regenerate in flight
+
+    assert po.force_reset_stale_runs(pid) == ["atlas"]
+    assert stale.state.value == "failed"
+    _a_later_plain_cancel_reverts_nothing(po, project, monkeypatch)
 
 
 def test_a_refused_regenerate_leaves_no_rebuild_flag(pipeline, monkeypatch):
