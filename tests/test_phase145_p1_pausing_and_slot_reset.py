@@ -27,6 +27,7 @@ workers block on ``threading.Event``.
 """
 from __future__ import annotations
 
+import shutil
 import threading
 import time
 from pathlib import Path
@@ -38,6 +39,7 @@ import pytest
 from prep.services import pipeline_journal as pj_mod
 from prep.services.build_orchestrator import BuildOrchestrator, BuildPhase, BuildType
 from prep.services.cancellation import PipelinePausedError
+from prep.services.pipeline.orchestrator import _WriteGuardBlocked
 from prep.services.pipeline.recovery import (
     RecoveryManager,
     read_reset_barrier,
@@ -49,7 +51,10 @@ from prep.services.pipeline.stages import (
     DEEP_ENRICHMENT_STAGES,
     FAST_SYNC_STAGES,
     FINALIZE_STAGES,
+    STAGE_BUILD_TYPE,
+    StageId,
 )
+from prep.services.pipeline.state_machine import Event, PipelineGroupStateMachine
 from prep.services.pipeline.workers import WorkerFactory
 from prep.services.pipeline_journal import PipelineJournal
 from prep.services.pipeline_orchestrator import PipelineOrchestrator
@@ -1673,6 +1678,7 @@ def test_cancelling_a_group_with_no_run_during_a_rebuild_reverts_without_deadloc
     golden = Path(project.path) / ".sourceprep" / ".checkpoints" / "_golden"
     golden.mkdir(parents=True)
     (golden / "trace_manifest.json").write_text("{}")
+    assert write_reset_barrier(pid, "rebuild", "all")
     po._force_from_start_runs.add(pid)
 
     result: list[bool] = []
@@ -1687,3 +1693,937 @@ def test_cancelling_a_group_with_no_run_during_a_rebuild_reverts_without_deadloc
     assert result == [False]
     assert pid not in po._force_from_start_runs
     assert (Path(project.path) / ".sourceprep" / "trace_manifest.json").exists(), "nothing was reverted"
+
+
+@pytest.mark.parametrize(
+    "barrier",
+    [None, ("enrichment_reset", "enrichment"), ("full_reset", "all")],
+    ids=["no-barrier", "scoped-reset", "full-reset"],
+)
+def test_a_cancel_with_no_run_outside_a_rebuild_reverts_nothing(pipeline, barrier):
+    """The no-run branch reverted whenever the project's rebuild flag was
+    set, and the flag outlived a Regenerate or a Rebuild Enrichment
+    (integration review BACK-2). It reverts only while a rebuild is in
+    flight now: the reset barrier the rebuild routes write is up."""
+    po, project, _ = pipeline
+    pid = project.id
+    idx = Path(project.path) / ".sourceprep"
+    golden = idx / ".checkpoints" / "_golden"
+    golden.mkdir(parents=True)
+    (golden / "trace_nodes.jsonl").write_text("BACKUP")
+    (idx / "trace_nodes.jsonl").write_text("CURRENT")
+    if barrier is not None:
+        assert write_reset_barrier(pid, *barrier)
+    po._force_from_start_runs.add(pid)
+
+    assert po._cancel_group(pid, "deep_enrichment") is False
+    assert (idx / "trace_nodes.jsonl").read_text() == "CURRENT"
+
+
+# ── 7. Stop rebuild after a restart mid-Rebuild-All ──────────────────
+
+
+def _rebuild_backup(project) -> Path:
+    """Write an index file reading CURRENT and F-87c's pre-rebuild
+    checkpoint of it reading BACKUP, the revert's first choice. Returns the
+    index file."""
+    idx = Path(project.path) / ".sourceprep"
+    checkpoint = idx / ".checkpoints" / "pre_rebuild_0"
+    checkpoint.mkdir(parents=True)
+    (checkpoint / "trace_nodes.jsonl").write_text("BACKUP")
+    (idx / "trace_nodes.jsonl").write_text("CURRENT")
+    return idx / "trace_nodes.jsonl"
+
+
+def _count_reverts(po, monkeypatch) -> list[str]:
+    """Record each F-84 revert; the revert itself still runs."""
+    reverts: list[str] = []
+    real = po._revert_rebuild_to_backup
+
+    def revert(project_id):
+        reverts.append(project_id)
+        real(project_id)
+
+    monkeypatch.setattr(po, "_revert_rebuild_to_backup", revert)
+    return reverts
+
+
+def _restart_mid_rebuild_all(po, project, monkeypatch) -> None:
+    """A restart while a Rebuild All is in deep enrichment, fast_sync done
+    on disk: U22 re-marks the rebuild, and only deep enrichment hydrates,
+    PAUSED at its third stage. fast_sync has no run."""
+    pid = project.id
+    assert write_reset_barrier(pid, "rebuild", "all")
+    _restart(po, project, monkeypatch, detected={FAST[0]: len(FAST), DEEP[0]: 2, FINALIZE[0]: 0})
+    st = po.status(pid)
+    assert st["fast_sync"] is None
+    assert (st["deep_enrichment"]["phase"], st["deep_enrichment"]["current_stage"]) == (
+        "paused", DEEP[2],
+    )
+    assert pid in po._force_from_start_runs
+
+
+def _blocks_until_cancelled(started: threading.Event, only: str | None = None):
+    """A worker factory whose workers run until their token is cancelled,
+    as a long LLM stage does, and then stop the way a real worker does.
+    With ``only``, the other stages' workers return at once."""
+    def worker_factory(project_id, stage):
+        def worker(slot, progress_cb):
+            if only is not None and stage.value != only:
+                return {"ok": True}
+            token = slot.cancel_token
+            started.set()
+            deadline = time.monotonic() + 10
+            while not token.is_cancelled and time.monotonic() < deadline:
+                time.sleep(0.02)
+            token.raise_if_cancelled()
+            return {"ok": True}
+        return worker
+    return worker_factory
+
+
+def _resume_deep_worker(po, pid, monkeypatch):
+    """Resume the hydrated deep enrichment and return its run and the slot
+    its worker runs on, once that worker runs."""
+    started = threading.Event()
+    _use_workers(monkeypatch, _blocks_until_cancelled(started))
+    assert po.resume_paused(pid, "deep_enrichment")
+    assert started.wait(timeout=5)
+    run = po._runs[(pid, "deep_enrichment")]
+    slot = po._orchestrator.status(pid, STAGE_BUILD_TYPE[StageId(DEEP[2])])
+    assert pipeline_scheduler.is_held_by(pid)
+    return run, slot
+
+
+def _stop_rebuild(po, pid, monkeypatch) -> dict:
+    """POST /pipeline/rebuild/stop against this orchestrator."""
+    from prep.api.routers.pipeline import pipeline_rebuild_stop
+
+    monkeypatch.setattr("prep.services.pipeline_orchestrator.pipeline_orchestrator", po)
+    monkeypatch.setattr(
+        "prep.services.embedder_factory.close_shared_embedders",
+        lambda active_project_id=None: 0,
+    )
+    return pipeline_rebuild_stop(pid)["data"]
+
+
+def test_stop_rebuild_after_a_restart_cancels_the_resumed_deep_run(pipeline, monkeypatch):
+    """Integration review BACK-1 (high): after a restart mid-Rebuild-All,
+    Stop rebuild cancelled fast_sync first. fast_sync has no run, so its
+    no-run branch (a zombie card's dismissal) reverted the rebuild, and the
+    revert dropped the resumed deep run without cancelling it: its worker
+    kept writing into the reverted index, the scheduler stayed held, the
+    journal row stayed running, and the route answered cancelled:false. The
+    route cancels the project's live run now."""
+    po, project, j = pipeline
+    pid = project.id
+    _no_post_deep_side_work(po, monkeypatch)
+    _restart_mid_rebuild_all(po, project, monkeypatch)
+    nodes = _rebuild_backup(project)
+    reverts = _count_reverts(po, monkeypatch)
+    deep, slot = _resume_deep_worker(po, pid, monkeypatch)
+
+    stopped = _stop_rebuild(po, pid, monkeypatch)
+
+    assert (stopped["was_active"], stopped["cancelled"]) == (True, True)
+    assert slot.cancel_token.is_cancelled, "the deep worker was never told to stop"
+    slot.thread.join(timeout=5)
+    assert not po._orchestrator.is_any_active(pid)
+    assert not pipeline_scheduler.is_held_by(pid)
+    assert deep.state.value == "cancelled"
+    assert j.get_run(deep.journal_run_id).status == "cancelled"
+    assert deep.journal_run_id not in j._heartbeat_threads
+    assert reverts == [pid]
+    assert nodes.read_text() == "BACKUP"
+    assert po.status(pid)["deep_enrichment"] is None
+    assert read_reset_barrier(pid) is None
+    assert pid not in po._force_from_start_runs
+
+
+def test_stop_rebuild_after_a_restart_cancels_the_paused_deep_run(pipeline, monkeypatch):
+    """BACK-1, paused: the user paused the rebuild's deep enrichment before
+    the restart and clicks Stop rebuild without resuming. The revert dropped
+    the hydrated run but left its pause marker and its paused journal row,
+    so the next restart hydrated the stopped rebuild's deep enrichment
+    PAUSED again, over the reverted data."""
+    po, project, j = pipeline
+    pid = project.id
+    _no_post_deep_side_work(po, monkeypatch)
+    assert write_reset_barrier(pid, "rebuild", "all")
+    _, _, paused = _pause_while_blocked_on(
+        po, project, monkeypatch, DEEP[1], group="deep_enrichment",
+        start=lambda: po.run_deep_enrichment(pid, force_from_start=True),
+    )
+    assert paused
+    row = po._runs[(pid, "deep_enrichment")].journal_run_id
+    assert j.get_run(row).status == "paused"
+    assert RecoveryManager.read_user_pause_marker(pid, "deep_enrichment")["stage"] == DEEP[2]
+    _restart_mid_rebuild_all(po, project, monkeypatch)
+    nodes = _rebuild_backup(project)
+    reverts = _count_reverts(po, monkeypatch)
+
+    stopped = _stop_rebuild(po, pid, monkeypatch)
+
+    assert stopped["cancelled"] is True
+    assert reverts == [pid]
+    assert nodes.read_text() == "BACKUP"
+    assert RecoveryManager.read_user_pause_marker(pid, "deep_enrichment") is None
+    assert j.get_run(row).status == "cancelled"
+    # A restart does not bring the stopped rebuild's deep enrichment back.
+    _restart(po, project, monkeypatch, detected={FAST[0]: len(FAST), DEEP[0]: 0, FINALIZE[0]: 0})
+    assert po.status(pid)["deep_enrichment"] is None
+
+
+def test_a_cancel_of_a_group_with_no_run_leaves_a_live_rebuild_run_alone(
+    pipeline, monkeypatch,
+):
+    """BACK-1: fast_sync's no-run branch reverted although deep enrichment
+    had a run. It reverts only when the project has no run at all now, and
+    leaves the rebuild flag for the live group's cancel, which reverts the
+    usual way."""
+    po, project, _ = pipeline
+    pid = project.id
+    _restart_mid_rebuild_all(po, project, monkeypatch)
+    nodes = _rebuild_backup(project)
+    reverts = _count_reverts(po, monkeypatch)
+
+    assert po.cancel_fast_sync(pid) is False
+    assert reverts == []
+    assert nodes.read_text() == "CURRENT"
+    assert pid in po._force_from_start_runs
+    assert po.status(pid)["deep_enrichment"]["phase"] == "paused"
+
+    assert po.cancel_deep_enrichment(pid) is True
+    assert reverts == [pid]
+    assert nodes.read_text() == "BACKUP"
+    assert pid not in po._force_from_start_runs
+
+
+def _restart_with_fast_and_deep_paused(po, project, monkeypatch) -> str:
+    """A rebuild paused in deep enrichment, then a restart that hydrates
+    fast_sync and deep enrichment both PAUSED. Returns the paused deep
+    run's journal row."""
+    pid = project.id
+    assert write_reset_barrier(pid, "rebuild", "all")
+    _, _, paused = _pause_while_blocked_on(
+        po, project, monkeypatch, DEEP[1], group="deep_enrichment",
+        start=lambda: po.run_deep_enrichment(pid, force_from_start=True),
+    )
+    assert paused
+    paused_row = po._runs[(pid, "deep_enrichment")].journal_run_id
+    _restart(po, project, monkeypatch, detected={FAST[0]: 2, DEEP[0]: 2, FINALIZE[0]: 0})
+    st = po.status(pid)
+    assert (st["fast_sync"]["phase"], st["deep_enrichment"]["phase"]) == ("paused", "paused")
+    return paused_row
+
+
+@pytest.mark.parametrize("deep_state", ["paused", "running"])
+def test_a_rebuild_revert_retires_the_runs_it_drops(pipeline, monkeypatch, deep_state):
+    """BACK-1, defence in depth: the F-84 revert drops every run of the
+    project, and dropped them bare. A restart can hydrate fast_sync and deep
+    enrichment both PAUSED, and Resume runs deep beside the paused
+    fast_sync. Cancelling fast_sync then reverted and dropped deep
+    enrichment with its worker running, the scheduler held and its journal
+    row open; or, still paused, with the pause marker and paused row a
+    restart hydrates it from. The revert retires each run it drops now."""
+    po, project, j = pipeline
+    pid = project.id
+    _no_post_deep_side_work(po, monkeypatch)
+    paused_row = _restart_with_fast_and_deep_paused(po, project, monkeypatch)
+    nodes = _rebuild_backup(project)
+    if deep_state == "running":
+        deep, slot = _resume_deep_worker(po, pid, monkeypatch)
+        row = deep.journal_run_id
+    else:
+        deep, slot, row = po._runs[(pid, "deep_enrichment")], None, paused_row
+
+    assert po.cancel_fast_sync(pid)
+    assert nodes.read_text() == "BACKUP"
+    assert (pid, "deep_enrichment") not in po._runs  # dropped (F-84)
+    if slot is not None:
+        assert slot.cancel_token.is_cancelled, "the dropped run's worker was never told to stop"
+        slot.thread.join(timeout=5)
+        assert not po._orchestrator.is_any_active(pid)
+        assert not pipeline_scheduler.is_held_by(pid)
+        assert deep.state.value == "cancelled"
+        assert row not in j._heartbeat_threads
+    assert j.get_run(row).status == "cancelled"
+    assert RecoveryManager.read_user_pause_marker(pid, "deep_enrichment") is None
+
+    # A restart does not bring the dropped run back.
+    _restart(po, project, monkeypatch, detected={FAST[0]: len(FAST), DEEP[0]: 0, FINALIZE[0]: 0})
+    assert po.status(pid)["deep_enrichment"] is None
+
+
+@pytest.mark.parametrize("stop", ["cancel-fast-sync", "stop-rebuild"])
+def test_a_rebuild_revert_stops_the_live_worker_before_its_overlay(pipeline, monkeypatch, stop):
+    """Integration review, BACK-1 follow-up: the revert cancelled the
+    project's other running run only once it had copied the backup over the
+    index. Cancelling the paused fast_sync beside a resumed deep enrichment
+    left deep's worker running through the overlay, free to write into the
+    reverted index, or to finish its stage and have the next one dispatched
+    there. Every live worker of the project is told to stop before the
+    overlay now, as the cancelled run's own is."""
+    po, project, _ = pipeline
+    pid = project.id
+    _no_post_deep_side_work(po, monkeypatch)
+    _restart_with_fast_and_deep_paused(po, project, monkeypatch)
+    nodes = _rebuild_backup(project)
+    deep, slot = _resume_deep_worker(po, pid, monkeypatch)
+    at_overlay: list[tuple[bool, str]] = []
+    real_copy2 = shutil.copy2
+
+    def copy2(src, dst, *args, **kwargs):
+        at_overlay.append((slot.cancel_token.is_cancelled, deep.state.value))
+        return real_copy2(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(shutil, "copy2", copy2)
+    if stop == "cancel-fast-sync":
+        assert po.cancel_fast_sync(pid)
+    else:
+        assert _stop_rebuild(po, pid, monkeypatch)["cancelled"]
+
+    assert at_overlay == [(True, "cancelled")], "the overlay ran under deep's worker"
+    assert nodes.read_text() == "BACKUP"
+    slot.thread.join(timeout=5)
+    assert not pipeline_scheduler.is_held_by(pid)
+
+
+def test_a_rebuild_revert_whose_restore_raises_still_stops_the_runs_it_drops(
+    pipeline, monkeypatch,
+):
+    """BACK-1, the revert's error path: a restore that raised before its
+    overlay (the project's lookup, say) skipped the cancel that comes before
+    the copy, and the drop that follows took the resumed deep run bare, its
+    worker running and the scheduler held. The drop cancels what is still
+    running first."""
+    import sys
+
+    from prep.services import project_helpers
+
+    po, project, j = pipeline
+    pid = project.id
+    _no_post_deep_side_work(po, monkeypatch)
+    _restart_with_fast_and_deep_paused(po, project, monkeypatch)
+    nodes = _rebuild_backup(project)
+    deep, slot = _resume_deep_worker(po, pid, monkeypatch)
+    real_require = project_helpers.require_project
+
+    def require_project(project_id):
+        if sys._getframe(1).f_code.co_name == "_revert_rebuild_to_backup":
+            raise RuntimeError("project lookup failed")
+        return real_require(project_id)
+
+    # A patch inside the fixture's own (not monkeypatch, whose undo runs
+    # after the fixture's and would put the fixture's stub back for good).
+    with patch.object(project_helpers, "require_project", require_project):
+        assert po.cancel_fast_sync(pid)
+
+    assert nodes.read_text() == "CURRENT", "the restore was meant to fail"
+    assert (pid, "deep_enrichment") not in po._runs  # dropped (F-84)
+    assert slot.cancel_token.is_cancelled, "the dropped run's worker was never told to stop"
+    slot.thread.join(timeout=5)
+    assert not po._orchestrator.is_any_active(pid)
+    assert not pipeline_scheduler.is_held_by(pid)
+    assert deep.state.value == "cancelled"
+    assert j.get_run(deep.journal_run_id).status == "cancelled"
+
+
+def test_a_forced_full_reset_after_a_restart_stops_the_resumed_deep_worker(
+    pipeline, monkeypatch,
+):
+    """BACK-1, the full reset's force path: it cancelled fast_sync, deep
+    enrichment and finalize in turn, so fast_sync's no-run branch reverted
+    and dropped the resumed deep run first, and the wipe ran under its live
+    worker. It cancels the project's live run now."""
+    from prep.api.routers.trace_routes.enrichment import index_destroy_project
+
+    po, project, _ = pipeline
+    pid = project.id
+    _no_post_deep_side_work(po, monkeypatch)
+    _restart_mid_rebuild_all(po, project, monkeypatch)
+    _rebuild_backup(project)
+    deep, slot = _resume_deep_worker(po, pid, monkeypatch)
+    monkeypatch.setattr("prep.services.pipeline_orchestrator.pipeline_orchestrator", po)
+
+    reverts = _count_reverts(po, monkeypatch)
+
+    index_destroy_project(pid, force=True)
+
+    assert slot.cancel_token.is_cancelled, "the wipe ran under the deep worker"
+    slot.thread.join(timeout=5)
+    assert deep.state.value == "cancelled"
+    assert not pipeline_scheduler.is_held_by(pid)
+    assert not po.has_active_run(pid)
+    # An infrastructure cancel: the reset wipes the outputs itself (BACK-2).
+    assert reverts == []
+
+
+def _restart_with_nothing_to_hydrate(po, project, monkeypatch) -> None:
+    """A restart mid-Rebuild-All with every group's stages on disk: U22
+    re-marks the rebuild from its barrier, and no run hydrates."""
+    assert write_reset_barrier(project.id, "rebuild", "all")
+    _restart(po, project, monkeypatch, detected={
+        FAST[0]: len(FAST), DEEP[0]: len(DEEP), FINALIZE[0]: len(FINALIZE),
+    })
+    assert all(po.status(project.id)[group] is None for group in PIPELINE_GROUPS)
+    assert project.id in po._force_from_start_runs
+
+
+def _regenerate_atlas_until_cancelled(po, pid, monkeypatch):
+    """Regenerate atlas (a solo run under its stage's own group) with a
+    worker that runs until it is cancelled. Returns the run and its slot,
+    once the worker runs."""
+    started = threading.Event()
+    _use_workers(monkeypatch, _blocks_until_cancelled(started))
+    assert po.run_single_stage(pid, StageId.ATLAS, force=True)
+    assert started.wait(timeout=5)
+    assert pipeline_scheduler.is_held_by(pid)
+    return po._runs[(pid, "atlas")], po._orchestrator.status(pid, STAGE_BUILD_TYPE[StageId.ATLAS])
+
+
+@pytest.mark.parametrize("stop", ["stop-rebuild", "forced-full-reset"])
+def test_stopping_a_rebuild_cancels_a_regenerate_the_group_cancels_miss(
+    pipeline, monkeypatch, stop,
+):
+    """BACK-1: Stop rebuild and the forced full reset cancelled fast_sync,
+    deep enrichment and finalize in turn. A Regenerate runs under its
+    stage's own group, which none of those finds, so with one running under
+    a rebuild's barrier (the restart re-marked the rebuild, nothing
+    hydrated), Stop rebuild answered cancelled:false, and both left its
+    worker running with the scheduler held. They cancel the live run of
+    whichever group holds it now."""
+    from prep.api.routers.trace_routes.enrichment import index_destroy_project
+
+    po, project, j = pipeline
+    pid = project.id
+    _restart_with_nothing_to_hydrate(po, project, monkeypatch)
+    regen, slot = _regenerate_atlas_until_cancelled(po, pid, monkeypatch)
+
+    if stop == "stop-rebuild":
+        stopped = _stop_rebuild(po, pid, monkeypatch)
+        assert (stopped["was_active"], stopped["cancelled"]) == (True, True)
+    else:
+        monkeypatch.setattr("prep.services.pipeline_orchestrator.pipeline_orchestrator", po)
+        index_destroy_project(pid, force=True)
+
+    assert slot.cancel_token.is_cancelled, "the Regenerate's worker was never told to stop"
+    slot.thread.join(timeout=5)
+    assert not pipeline_scheduler.is_held_by(pid)
+    assert regen.state.value == "cancelled"
+    if stop == "stop-rebuild":  # the full reset deletes the journal's rows
+        assert j.get_run(regen.journal_run_id).status == "cancelled"
+
+
+def test_stop_rebuild_with_no_run_left_reverts_the_rebuild_once(pipeline, monkeypatch):
+    """BACK-1: with no live run, Stop rebuild still reverts a rebuild in
+    flight (F-84), as the old chain's no-run cancels did: after a restart
+    that hydrated nothing, the stopped rebuild's fresh structural data must
+    not stay beside the older deep enrichment. Once, and nothing was
+    cancelled."""
+    po, project, _ = pipeline
+    pid = project.id
+    _restart_with_nothing_to_hydrate(po, project, monkeypatch)
+    nodes = _rebuild_backup(project)
+    reverts = _count_reverts(po, monkeypatch)
+
+    stopped = _stop_rebuild(po, pid, monkeypatch)
+
+    assert (stopped["was_active"], stopped["cancelled"]) == (True, False)
+    assert reverts == [pid]
+    assert nodes.read_text() == "BACKUP"
+    assert read_reset_barrier(pid) is None
+    assert pid not in po._force_from_start_runs
+
+
+# ── 8. The rebuild flag ends with its forced work ────────────────────
+
+
+def _settle_run(po, pid, group, timeout=10.0):
+    """Wait for ``group``'s run to end and its workers' threads to finish
+    (its completion or failure handling runs on the last one), and return
+    the run. A solo stage's run is not one of status()'s groups."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        run = po._runs.get((pid, group))
+        if run is not None and run.is_terminal:
+            break
+        time.sleep(0.05)
+    for slot in po._orchestrator.all_slots():
+        if slot.thread is not None:
+            slot.thread.join(timeout=5)
+    run = po._runs.get((pid, group))
+    assert run is not None and run.is_terminal, f"{group} never ended: {run and run.state}"
+    return run
+
+
+def _golden_backup(project) -> Path:
+    """An index file reading CURRENT, and the _golden checkpoint's copy of
+    it reading BACKUP. Returns the index file."""
+    idx = Path(project.path) / ".sourceprep"
+    golden = idx / ".checkpoints" / "_golden"
+    golden.mkdir(parents=True)
+    (golden / "trace_nodes.jsonl").write_text("BACKUP")
+    (idx / "trace_nodes.jsonl").write_text("CURRENT")
+    return idx / "trace_nodes.jsonl"
+
+
+def test_a_completed_regenerate_leaves_no_rebuild_flag(pipeline, monkeypatch):
+    """Integration review BACK-2: Regenerate (run_single_stage, force=True)
+    set the rebuild flag, and nothing cleared it when the run ended. A
+    later Reset enrichment or Reset finalize called clear_project, whose
+    cancels then took the F-84 revert and overlaid _golden onto the index,
+    so the stage outputs the reset keeps were the backup's older copies.
+    The flag ends with the forced run now; while the run is live it holds
+    it, so its stage skips no work on freshness."""
+    po, project, _ = pipeline
+    pid = project.id
+    nodes = _golden_backup(project)
+    gate = _Gate()
+    _use_workers(monkeypatch, _recording([], lambda stage, n: gate))
+
+    assert po.run_single_stage(pid, StageId.ATLAS, force=True)
+    assert gate.started.wait(timeout=5)
+    assert pid in po._force_from_start_runs
+    gate.release.set()
+    assert _settle_run(po, pid, "atlas").state.value == "completed"
+    assert pid not in po._force_from_start_runs
+
+    po.clear_project(pid)
+    assert nodes.read_text() == "CURRENT"
+
+
+def test_a_failed_regenerate_leaves_no_rebuild_flag(pipeline, monkeypatch):
+    """A forced run that fails has ended its forced work as well."""
+    po, project, _ = pipeline
+    pid = project.id
+
+    def failing(project_id, stage):
+        def worker(slot, progress_cb):
+            raise RuntimeError("atlas worker crashed")
+        return worker
+
+    _use_workers(monkeypatch, failing)
+    assert po.run_single_stage(pid, StageId.ATLAS, force=True)
+    assert _settle_run(po, pid, "atlas").state.value == "failed"
+    assert pid not in po._force_from_start_runs
+
+
+def _a_later_plain_cancel_reverts_nothing(po, project, monkeypatch) -> None:
+    """No rebuild flag is left, so cancelling a later plain finalize run
+    reverts nothing: a flag that outlived its forced work made that cancel
+    overlay the newest backup onto the index (F-84, integration review
+    BACK-2)."""
+    pid = project.id
+    assert pid not in po._force_from_start_runs
+    idx = Path(project.path) / ".sourceprep"
+    golden = idx / ".checkpoints" / "_golden"
+    golden.mkdir(parents=True, exist_ok=True)
+    (golden / "trace_nodes.jsonl").write_text("BACKUP")
+    (idx / "trace_nodes.jsonl").write_text("CURRENT")
+    reverts = _count_reverts(po, monkeypatch)
+    started = threading.Event()
+    _use_workers(monkeypatch, _blocks_until_cancelled(started, only="atlas"))
+    assert po.run_finalize(pid)
+    assert started.wait(timeout=5)
+    assert po.cancel_finalize(pid)
+    assert reverts == []
+    assert (idx / "trace_nodes.jsonl").read_text() == "CURRENT"
+
+
+def test_a_regenerate_failed_by_the_write_guard_leaves_no_rebuild_flag(pipeline, monkeypatch):
+    """BACK-2: a stage the write guard blocks fails its run, and that ends
+    the run's forced work as a worker failure does."""
+    po, project, _ = pipeline
+    pid = project.id
+
+    def blocked(run, stage, pfl):
+        raise _WriteGuardBlocked("atlas.json shrank by 90%")
+
+    monkeypatch.setattr(po, "_write_guard_check", blocked)
+    _use_workers(monkeypatch, _recording([]))
+    assert po.run_single_stage(pid, StageId.ATLAS, force=True)
+    assert _settle_run(po, pid, "atlas").state.value == "failed"
+
+    monkeypatch.setattr(po, "_write_guard_check", lambda run, stage, pfl: None)
+    _a_later_plain_cancel_reverts_nothing(po, project, monkeypatch)
+
+
+@pytest.mark.parametrize("failure", ["zero-nodes", "advance-raises"])
+def test_a_run_failed_after_its_stage_completed_leaves_no_rebuild_flag(
+    pipeline, monkeypatch, failure,
+):
+    """BACK-2: a forced run whose stage completed can still fail in the
+    completion handler: Phase 48-F8's check fails a structural stage that
+    produced no nodes from a repo with code in it, and a raising advance
+    fails the run. Either ends its forced work."""
+    po, project, _ = pipeline
+    pid = project.id
+    _no_post_completion_side_work(po, monkeypatch)
+    if failure == "zero-nodes":
+        (Path(project.path) / "app.py").write_text("x = 1\n")
+
+        def worker_factory(project_id, stage):
+            def worker(slot, progress_cb):
+                return {"nodes": 0}
+            return worker
+
+        _use_workers(monkeypatch, worker_factory)
+        assert po.run_fast_sync(pid, force_from_start=True)
+        group = "fast_sync"
+    else:
+        real_advance = po._advance_pipeline
+        advances: list[int] = []
+
+        def advance(run):
+            advances.append(run.current_stage_index)
+            if len(advances) > 1:  # the advance after the stage completed
+                raise RuntimeError("advance failed")
+            real_advance(run)
+
+        monkeypatch.setattr(po, "_advance_pipeline", advance)
+        _use_workers(monkeypatch, _recording([]))
+        assert po.run_single_stage(pid, StageId.ATLAS, force=True)
+        group = "atlas"
+    run = _settle_run(po, pid, group)
+    assert run.state.value == "failed"
+    assert run.stage_results.get(run.stages[0]) == "completed"
+    assert ("produced 0 nodes" if failure == "zero-nodes" else "Failed to advance") in run.error
+
+    if failure == "advance-raises":
+        monkeypatch.setattr(po, "_advance_pipeline", real_advance)
+    _a_later_plain_cancel_reverts_nothing(po, project, monkeypatch)
+
+
+def test_a_forced_run_reset_as_stale_leaves_no_rebuild_flag(pipeline, monkeypatch):
+    """BACK-2: force_reset_stale_runs fails a run whose worker ended without
+    its completion callback (the slot idle, the run still running for longer
+    than the staleness window), and that ends the run's forced work."""
+    po, project, _ = pipeline
+    pid = project.id
+    stale = PipelineGroupStateMachine(project_id=pid, group="atlas", stages=["atlas"])
+    assert stale.transition(Event.START)
+    stale.started_at = time.time() - 3600
+    po._runs[(pid, "atlas")] = stale
+    po._force_from_start_runs.add(pid)  # a Regenerate in flight
+
+    assert po.force_reset_stale_runs(pid) == ["atlas"]
+    assert stale.state.value == "failed"
+    _a_later_plain_cancel_reverts_nothing(po, project, monkeypatch)
+
+
+def test_a_refused_regenerate_leaves_no_rebuild_flag(pipeline, monkeypatch):
+    """A Regenerate refused because another finalize run is live set the
+    flag on that run: its cancel would revert the project, and its stages
+    ran with rebuild semantics."""
+    po, project, _ = pipeline
+    pid = project.id
+    gate = _Gate()
+    _use_workers(monkeypatch, _recording(
+        [], lambda stage, n: gate if (stage, n) == ("atlas", 1) else None,
+    ))
+    assert po.run_finalize(pid)
+    try:
+        assert gate.started.wait(timeout=5)
+        assert po.run_single_stage(pid, StageId.RULES, force=True) is False
+        assert pid not in po._force_from_start_runs
+    finally:
+        gate.release.set()
+    _wait_completed(po, pid, "finalize")
+
+
+@pytest.mark.parametrize(
+    "finalize_has_work", [True, False], ids=["continues-to-finalize", "finalize-up-to-date"],
+)
+def test_a_completed_forced_deep_run_leaves_no_rebuild_flag(
+    pipeline, monkeypatch, finalize_has_work,
+):
+    """BACK-2: Rebuild Enrichment (run_deep_enrichment, force=True) left
+    the flag set once its chain ended, at finalize's end or, finalize
+    having nothing to do, at deep enrichment's."""
+    po, project, _ = pipeline
+    pid = project.id
+    _no_post_deep_side_work(po, monkeypatch)
+    dispatches: list[str] = []
+    _use_workers(monkeypatch, _recording(dispatches))
+    if not finalize_has_work:
+        monkeypatch.setattr(po, "run_finalize", lambda project_id, force_from_start=False: False)
+
+    assert po.run_deep_enrichment(pid, force_from_start=True)
+    _wait_completed(
+        po, pid, "finalize" if finalize_has_work else "deep_enrichment", timeout=20,
+    )
+
+    assert dispatches == DEEP + (FINALIZE if finalize_has_work else [])
+    assert pid not in po._force_from_start_runs
+
+
+def test_a_completed_rebuild_all_leaves_no_rebuild_flag(pipeline, monkeypatch):
+    """BACK-2: a Rebuild All that ran to stage 15 left the flag set too."""
+    po, project, _ = pipeline
+    pid = project.id
+    _no_post_completion_side_work(po, monkeypatch)
+    assert write_reset_barrier(pid, "rebuild", "all")
+    dispatches: list[str] = []
+    _use_workers(monkeypatch, _recording(dispatches))
+
+    assert po.start_pipeline(pid, force_from_start=True).started
+    _wait_completed(po, pid, "finalize", timeout=20)
+
+    assert dispatches == FAST + DEEP + FINALIZE
+    assert read_reset_barrier(pid) is None
+    assert pid not in po._force_from_start_runs
+
+
+def test_a_rebuild_all_still_in_deep_enrichment_keeps_its_flag_and_reverts_on_cancel(
+    pipeline, monkeypatch,
+):
+    """The flag outlives the group that set it while the rebuild goes on:
+    fast_sync's completion hands it to deep enrichment, whose stages read it
+    (U15's wipe, the freshness bypass) and whose cancel reverts the rebuild
+    (F-84)."""
+    po, project, _ = pipeline
+    pid = project.id
+    _no_post_completion_side_work(po, monkeypatch)
+    assert write_reset_barrier(pid, "rebuild", "all")
+    reverts = _count_reverts(po, monkeypatch)
+    started = threading.Event()
+    _use_workers(monkeypatch, _blocks_until_cancelled(started, only=DEEP[0]))
+
+    assert po.start_pipeline(pid, force_from_start=True).started
+    assert started.wait(timeout=10)
+    assert po.status(pid)["fast_sync"]["phase"] == "completed"
+    assert pid in po._force_from_start_runs
+    nodes = _rebuild_backup(project)
+
+    assert po.cancel_deep_enrichment(pid)
+    assert reverts == [pid]
+    assert nodes.read_text() == "BACKUP"
+    assert pid not in po._force_from_start_runs
+
+
+def _hold_first_call(monkeypatch, obj, name) -> _Gate:
+    """Hold the first call of ``obj.name`` until the gate is released; the
+    call then runs as usual."""
+    gate = _Gate()
+    real = getattr(obj, name)
+    calls: list[int] = []
+
+    def held(*args, **kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            gate.started.set()
+            assert gate.release.wait(timeout=10)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(obj, name, held)
+    return gate
+
+
+@pytest.mark.parametrize("tail", ["completed", "failed"])
+def test_a_run_ending_during_a_rebuilds_setup_leaves_the_rebuild_its_flag(
+    pipeline, monkeypatch, tail,
+):
+    """Integration review, BACK-2 follow-up (race): a forced fast_sync set
+    the rebuild flag before its setup (the cache wipe and the coverage walk,
+    seconds on a big repo) and registered its run only after. A run that had
+    just completed or failed, its handler still in its tail, read "no live
+    run" as "no forced work" and dropped the flag, so the rebuild ran as a
+    plain run: structural not forced, freshness skips, no per-stage wipe, a
+    plain chain into deep enrichment, and a cancel that did not revert. The
+    ending run shows idle at once, so a client that waits for idle and then
+    starts a rebuild (the UAT harness) lands in that tail."""
+    po, project, _ = pipeline
+    pid = project.id
+    _no_post_completion_side_work(po, monkeypatch)
+    structural = _Gate()
+    recording = _recording([], lambda stage, n: structural if stage == FAST[0] else None)
+    if tail == "completed":
+        ending = _hold_first_call(monkeypatch, po, "_record_finalize_consumed_changeset")
+        _use_workers(monkeypatch, recording)
+        assert po.run_finalize(pid)
+        group = "finalize"
+    else:
+        ending = _hold_first_call(monkeypatch, po, "_release_group_models_via_sm")
+
+        def crash_atlas(project_id, stage):
+            if stage == StageId.ATLAS:
+                def worker(slot, progress_cb):
+                    raise RuntimeError("atlas worker crashed")
+                return worker
+            return recording(project_id, stage)
+
+        _use_workers(monkeypatch, crash_atlas)
+        assert po.run_single_stage(pid, StageId.ATLAS, force=True)
+        group = "atlas"
+    assert ending.started.wait(timeout=10)
+    assert po._runs[(pid, group)].is_terminal
+    setup = _hold_first_call(monkeypatch, po, "check_coverage_gap")
+    reverts = _count_reverts(po, monkeypatch)
+    started: list[bool] = []
+    rebuild = threading.Thread(
+        target=lambda: started.append(po.run_fast_sync(pid, force_from_start=True)),
+    )
+    rebuild.start()
+    try:
+        assert setup.started.wait(timeout=10)
+        ending.release.set()  # the ending run's tail runs to its end
+        for slot in po._orchestrator.all_slots():
+            if slot.thread is not None:
+                slot.thread.join(timeout=5)
+        setup.release.set()
+        assert structural.started.wait(timeout=10)
+
+        assert po.status(pid)["fast_sync"]["phase"] == "running"
+        assert pid in po._force_from_start_runs, "the rebuild runs as a plain run"
+        assert pid in WorkerFactory._force_from_start, "structural was not forced"
+        assert po.cancel_fast_sync(pid)
+        assert reverts == [pid], "the rebuild's cancel did not revert"
+    finally:
+        ending.release.set()
+        setup.release.set()
+        structural.release.set()
+        rebuild.join(timeout=10)
+        WorkerFactory._force_from_start.discard(pid)
+    assert started == [True]
+
+
+def test_an_ending_runs_check_and_discard_of_the_flag_are_one_step(pipeline, monkeypatch):
+    """BACK-2 follow-up (race): an ending run drops the rebuild flag when
+    the project has no live run, and a forced start registers its run and
+    sets the flag in one hold of our lock (_start_group). Checked in one
+    hold and discarded in another, a forced start that registered between
+    the two lost its flag to the ending run, and the rebuild ran as a plain
+    run. The check and the discard are one hold: a start lands before both
+    or after both."""
+    import sys
+
+    po, project, _ = pipeline
+    pid = project.id
+    real = po._lock
+    rebuild = PipelineGroupStateMachine(project_id=pid, group="fast_sync", stages=FAST)
+    assert rebuild.transition(Event.START)
+    registered: list[bool] = []
+
+    class _Lock:
+        """Our lock, with a forced start's registration let in after the
+        first hold _drop_leftover_rebuild_flag releases."""
+
+        def __enter__(self):
+            real.acquire()
+
+        def __exit__(self, *exc):
+            real.release()
+            frame = sys._getframe(1)
+            while frame is not None and not registered:
+                if frame.f_code.co_name == "_drop_leftover_rebuild_flag":
+                    registered.append(True)
+                    with real:  # as _start_group registers a forced run
+                        po._runs[(pid, "fast_sync")] = rebuild
+                        po._force_from_start_runs.add(pid)
+                frame = frame.f_back
+            return False
+
+        def locked(self):
+            return real.locked()
+
+    monkeypatch.setattr(po, "_lock", _Lock())
+
+    po._drop_leftover_rebuild_flag(pid)
+
+    assert registered, "the drop took no hold of the lock"
+    assert pid in po._force_from_start_runs, "the ending run dropped the new rebuild's flag"
+
+
+@pytest.mark.parametrize("live", [True, False], ids=["rebuild-running", "no-run"])
+def test_clear_project_never_reverts_a_rebuild(pipeline, monkeypatch, live):
+    """BACK-2: clear_project, which the resets call before they wipe,
+    cancelled through the F-84 revert: a rebuild's live run reverted the
+    usual way, and with none, the no-run branch did. The resets wipe the
+    outputs themselves, and a scoped one keeps stages 1-5 or 1-10, which
+    the revert had overlaid with the backup's older copies. It cancels
+    every live run without a revert now, and forgets the flag."""
+    po, project, _ = pipeline
+    pid = project.id
+    _no_post_completion_side_work(po, monkeypatch)
+    assert write_reset_barrier(pid, "rebuild", "all")
+    reverts = _count_reverts(po, monkeypatch)
+    slot = None
+    if live:
+        started = threading.Event()
+        _use_workers(monkeypatch, _blocks_until_cancelled(started, only=FAST[1]))
+        assert po.start_pipeline(pid, force_from_start=True).started
+        assert started.wait(timeout=10)
+        slot = po._orchestrator.status(pid, STAGE_BUILD_TYPE[StageId(FAST[1])])
+    else:
+        # A restart that hydrated nothing: U22 re-marked the rebuild.
+        po._force_from_start_runs.add(pid)
+    nodes = _rebuild_backup(project)
+
+    po.clear_project(pid)
+
+    assert reverts == []
+    assert nodes.read_text() == "CURRENT"
+    assert pid not in po._force_from_start_runs
+    assert not po.has_active_run(pid)
+    if slot is not None:
+        assert slot.cancel_token.is_cancelled
+        slot.thread.join(timeout=5)
+        assert not pipeline_scheduler.is_held_by(pid)
+
+
+@pytest.mark.parametrize("start", ["finalize", "regenerate"])
+def test_clear_project_cancels_a_running_finalize_or_solo_run(pipeline, monkeypatch, start):
+    """clear_project cancelled fast_sync and deep enrichment, then dropped
+    every run of the project: a running finalize, or a Regenerate's solo
+    run, was dropped with its worker running, the scheduler held and its
+    journal row open (integration review BACK-2). It cancels every live
+    run before the drop now."""
+    po, project, j = pipeline
+    pid = project.id
+    if start == "finalize":
+        started = threading.Event()
+        _use_workers(monkeypatch, _blocks_until_cancelled(started, only="atlas"))
+        assert po.run_finalize(pid)
+        assert started.wait(timeout=5)
+        run = po._runs[(pid, "finalize")]
+        slot = po._orchestrator.status(pid, STAGE_BUILD_TYPE[StageId.ATLAS])
+    else:
+        run, slot = _regenerate_atlas_until_cancelled(po, pid, monkeypatch)
+    assert pipeline_scheduler.is_held_by(pid)
+
+    po.clear_project(pid)
+
+    assert slot.cancel_token.is_cancelled, "the run was dropped with its worker running"
+    slot.thread.join(timeout=5)
+    assert not pipeline_scheduler.is_held_by(pid)
+    assert run.state.value == "cancelled"
+    assert j.get_run(run.journal_run_id).status == "cancelled"
+    assert not po._runs
+
+
+def test_a_cancel_reads_the_rebuild_flag_in_the_hold_that_cancels_the_run(pipeline):
+    """The rebuild flag is set in the same hold of ``self._lock`` that
+    registers a forced run, so the cancel must read it in the hold that finds
+    and cancels the run. Read before the lock, a forced start registering in
+    between was cancelled with no F-84 revert and kept its flag, which a later
+    plain cancel then reverted on (review of the 3e5f6924 merge)."""
+    po, project, _ = pipeline
+    pid = project.id
+    reads: list[bool] = []
+
+    class _Flags(set):
+        def __contains__(self, item: object) -> bool:
+            if item == pid:
+                reads.append(po._lock.locked())
+            return super().__contains__(item)
+
+    po._force_from_start_runs = _Flags()
+    po._runs[(pid, "deep_enrichment")] = PipelineGroupStateMachine(
+        project_id=pid, group="deep_enrichment", stages=list(DEEP),
+    )
+    po._runs[(pid, "deep_enrichment")].transition(Event.START)
+
+    po._cancel_group(pid, "deep_enrichment")
+
+    assert reads and all(reads), "the cancel read the rebuild flag outside the lock"

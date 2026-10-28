@@ -42,53 +42,84 @@ def test_rebuild_stop_clears_barrier_when_idle(client, fake_project, monkeypatch
     assert body["was_active"] is False
 
 
-def test_rebuild_stop_cancels_active_group_and_clears_barrier(
-    client, fake_project, monkeypatch
-):
+def _rebuild_barrier(monkeypatch, scope, reason="rebuild"):
+    """Stub the reset barrier to one of ``reason`` and ``scope``; returns a
+    dict whose ``v`` turns True when the route clears it."""
     from prep.services.pipeline import recovery
 
     monkeypatch.setattr(
         recovery, "read_reset_barrier",
-        lambda _pid: {"reason": "rebuild", "scope": "sync", "written_at": 1.0, "age_seconds": 0.0},
+        lambda _pid: {"reason": reason, "scope": scope, "written_at": 1.0, "age_seconds": 0.0},
     )
     cleared = {"v": False}
+
     def _clear(_pid):
         cleared["v"] = True
         return True
-    monkeypatch.setattr(recovery, "clear_reset_barrier", _clear)
 
+    monkeypatch.setattr(recovery, "clear_reset_barrier", _clear)
+    return cleared
+
+
+def _orchestrator(monkeypatch, cancelled):
     orch = MagicMock()
-    orch.cancel_fast_sync = MagicMock(return_value=True)
-    orch.cancel_deep_enrichment = MagicMock(return_value=False)
-    orch.cancel_finalize = MagicMock(return_value=False)
+    orch.cancel_live_runs = MagicMock(return_value=cancelled)
     monkeypatch.setattr(
         "prep.services.pipeline_orchestrator.pipeline_orchestrator", orch
     )
+    return orch
+
+
+@pytest.mark.parametrize("scope", ["sync", "enrichment", "all"])
+def test_rebuild_stop_cancels_the_live_run_and_clears_barrier(
+    client, fake_project, monkeypatch, scope
+):
+    """Integration review BACK-1: the route cancelled a group picked from
+    the barrier's scope (fast_sync first for "all"), and after a restart
+    mid-Rebuild-All fast_sync had no run, so its no-run revert dropped the
+    live deep run uncancelled. It cancels the project's live run now,
+    whichever group holds it, for every scope."""
+    cleared = _rebuild_barrier(monkeypatch, scope)
+    orch = _orchestrator(monkeypatch, cancelled=True)
 
     resp = client.post(f"/projects/{fake_project}/pipeline/rebuild/stop")
     assert resp.status_code == 200
     body = resp.json()["data"]
-    assert body["was_active"] is True
+    assert (body["was_active"], body["cancelled"]) == (True, True)
     assert cleared["v"] is True
-    # Sync scope → cancels fast_sync
-    orch.cancel_fast_sync.assert_called_once_with(fake_project)
+    orch.cancel_live_runs.assert_called_once_with(fake_project)
+    orch.cancel_fast_sync.assert_not_called()
+    orch.cancel_deep_enrichment.assert_not_called()
+    orch.cancel_finalize.assert_not_called()
 
 
-def test_rebuild_stop_enrichment_scope_cancels_deep(client, fake_project, monkeypatch):
-    from prep.services.pipeline import recovery
-
-    monkeypatch.setattr(
-        recovery, "read_reset_barrier",
-        lambda _pid: {"reason": "rebuild", "scope": "enrichment", "written_at": 1.0, "age_seconds": 0.0},
-    )
-    monkeypatch.setattr(recovery, "clear_reset_barrier", lambda _pid: True)
-
-    orch = MagicMock()
-    orch.cancel_deep_enrichment = MagicMock(return_value=True)
-    monkeypatch.setattr(
-        "prep.services.pipeline_orchestrator.pipeline_orchestrator", orch
-    )
+def test_rebuild_stop_with_no_live_run_answers_not_cancelled(
+    client, fake_project, monkeypatch
+):
+    """Nothing live to cancel: the route still clears the barrier and
+    answers cancelled:false."""
+    cleared = _rebuild_barrier(monkeypatch, "all")
+    orch = _orchestrator(monkeypatch, cancelled=False)
 
     resp = client.post(f"/projects/{fake_project}/pipeline/rebuild/stop")
     assert resp.status_code == 200
-    orch.cancel_deep_enrichment.assert_called_once_with(fake_project)
+    body = resp.json()["data"]
+    assert (body["stopped"], body["was_active"], body["cancelled"]) == (True, True, False)
+    assert cleared["v"] is True
+    orch.cancel_live_runs.assert_called_once_with(fake_project)
+
+
+def test_rebuild_stop_under_a_reset_barrier_cancels_nothing(
+    client, fake_project, monkeypatch
+):
+    """A reset's barrier is no rebuild: nothing is cancelled, and the
+    barrier is cleared as before."""
+    cleared = _rebuild_barrier(monkeypatch, "all", reason="full_reset")
+    orch = _orchestrator(monkeypatch, cancelled=True)
+
+    resp = client.post(f"/projects/{fake_project}/pipeline/rebuild/stop")
+    assert resp.status_code == 200
+    body = resp.json()["data"]
+    assert (body["was_active"], body["cancelled"]) == (False, False)
+    assert cleared["v"] is True
+    orch.cancel_live_runs.assert_not_called()
