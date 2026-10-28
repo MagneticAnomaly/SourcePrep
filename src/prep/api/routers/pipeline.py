@@ -300,8 +300,9 @@ def _mark_superseded(payload: Any) -> Any:
 
     Phase 145 P2 tidy-up: served when the build for the current state overran
     the request's wait, or (review) when the state moved while the build ran.
-    The dashboard drops a marked body once it holds any group run
-    (useEnrichment), and the UAT harness does not score it.
+    The endpoint's "still building" stub is marked too. The dashboard drops a
+    marked body once it holds a group run, a last run or a zero-output flag
+    (enrichmentReducer), and the UAT harness does not score it.
     """
     if isinstance(payload, dict) and isinstance(payload.get("data"), dict):
         return {**payload, "data": {**payload["data"], "snapshot_superseded": True}}
@@ -1731,14 +1732,18 @@ async def pipeline_status(project_id: str) -> dict[str, Any]:
     # Nothing cached and the first build did not finish in time — return a
     # minimal stub so the dashboard doesn't crash. The build is still
     # running and the next poll will pick up its result.
-    return ok({
+    #
+    # Phase 145 review: marked like a superseded body. It reflects no state,
+    # and unmarked it wiped every slot, last_runs and zero_output_stages on a
+    # dashboard that held them; one that holds nothing still applies it.
+    return _mark_superseded(ok({
         "fast_sync": None,
         "deep_enrichment": None,
         "finalize": None,
         "stages": {},
         "any_running": True,  # assume running if we can't tell
         "crashed_runs": [],
-    })
+    }))
 
 
 @router.post("/projects/{project_id}/pipeline/cancel")

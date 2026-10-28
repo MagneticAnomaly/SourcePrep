@@ -348,6 +348,28 @@ def test_a_body_read_before_the_next_group_started_says_it_is_superseded(client,
     assert fresh["finalize"]["phase"] == "paused"
 
 
+def test_the_still_building_stub_says_it_is_superseded(client, monkeypatch):
+    # Phase 145 review: nothing cached (the first poll of a project since the
+    # daemon started) and the build overruns the wait. The stub's every slot
+    # is null; unmarked, a dashboard that held runs, last runs or zero-output
+    # flags applied it and lost them.
+    import time
+
+    monkeypatch.setattr(pipeline_router, "_STATUS_BUILD_TIMEOUT", 0.05)
+    c, pid = client
+    _register_finalize_run(pid)
+    real_status = pipeline_orchestrator.status
+
+    def slow_status(project_id: str):
+        time.sleep(0.3)
+        return real_status(project_id)
+
+    monkeypatch.setattr(pipeline_orchestrator, "status", slow_status)
+    body = c.get(f"/projects/{pid}/pipeline/status").json()["data"]
+    assert body["finalize"] is None and body["fast_sync"] is None
+    assert body["snapshot_superseded"] is True
+
+
 def test_the_entry_is_tagged_with_the_version_read_before_its_snapshot(client, monkeypatch):
     # Pins the order the cache depends on: read after the S1 snapshot, a tag
     # could claim a newer state than the payload it labels, and that payload

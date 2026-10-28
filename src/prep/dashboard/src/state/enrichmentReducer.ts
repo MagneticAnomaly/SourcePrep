@@ -260,6 +260,18 @@ function holdsAnyRun(groups: PipelineGroupRuns): boolean {
   return groups.fast_sync != null || groups.deep_enrichment != null || groups.finalize != null
 }
 
+/**
+ * Phase 145 review: true when a status body would overwrite something held:
+ * a group run, a journal last run or a zero-output flag. An idle dashboard
+ * after a restart holds the last two only.
+ */
+function holdsPipelineData(state: EnrichmentState): boolean {
+  const last = state.pipelineLastRuns
+  return holdsAnyRun(state.pipelineGroups)
+    || (last != null && (last.fast_sync != null || last.deep_enrichment != null || last.finalize != null))
+    || state.zeroOutputStages.length > 0
+}
+
 function isStaleSnapshot(held: PipelineGroupRuns, incoming: PipelineGroupRuns): boolean {
   return isStaleGroupRun(held.fast_sync, incoming.fast_sync)
     || isStaleGroupRun(held.deep_enrichment, incoming.deep_enrichment)
@@ -272,8 +284,9 @@ export function enrichmentReducer(state: EnrichmentState, action: EnrichmentActi
       // P2 tidy-up: a body the daemon marked superseded predates a run
       // transition. The run-order guard cannot see that a body with an empty
       // slot predates the run held there; while nothing is held it is the
-      // best there is.
-      if (action.superseded && holdsAnyRun(state.pipelineGroups)) return state
+      // best there is. Review: the daemon's "still building" stub (every slot
+      // null) is marked too, so last runs and zero-output flags count as held.
+      if (action.superseded && holdsPipelineData(state)) return state
       if (isStaleSnapshot(state.pipelineGroups, action.groups)) return state
       return action.actions.reduce(enrichmentReducer, state)
 
