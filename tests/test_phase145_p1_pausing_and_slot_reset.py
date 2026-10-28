@@ -760,6 +760,67 @@ def test_a_rebuild_over_a_parked_deep_leaves_no_pause_behind(pipeline, monkeypat
         gate.release.set()
 
 
+@pytest.mark.parametrize("system", [False, True], ids=["users-pause", "system-pause"])
+def test_a_rebuild_that_drops_the_run_as_the_pause_lands_leaves_no_pause_behind(
+    pipeline, monkeypatch, system,
+):
+    """P1 follow-up review: a forced rebuild drops a PAUSED run (F-87b)
+    without moving it out of PAUSED, and the pause's record block checked
+    only ``run.is_paused``. A Rebuild All accepted between STAGE_FLUSHED
+    and the record dropped the run, found its row still running and left
+    it; the pause then wrote the marker and journaled ``run_paused`` for
+    the dropped run, and a restart hydrated it PAUSED, for a Resume to run
+    deep enrichment over a half-rebuilt fast_sync. The pause records only on
+    the registered run now, and closes the row the drop left running."""
+    po, project, j = pipeline
+    pid = project.id
+    _no_post_completion_side_work(po, monkeypatch)
+    real_is_held_by = pipeline_scheduler.is_held_by
+    fast_gate = _Gate()
+    rebuilt: list = []
+    deep_row: list[str] = []
+
+    def is_held_by_after_a_rebuild_all(project_id):
+        # _pause_group's first call once STAGE_FLUSHED has landed: the
+        # user's Rebuild All is accepted here, its first stage blocking.
+        run = po._runs.get((project_id, "deep_enrichment"))
+        if not rebuilt and run is not None and run.is_paused:
+            rebuilt.append(None)
+            deep_row.append(run.journal_run_id)
+            _use_workers(monkeypatch, _recording(
+                [], lambda stage, n: fast_gate if stage == FAST[0] else None,
+            ))
+            assert write_reset_barrier(project_id, "rebuild", "all")
+            rebuilt[0] = po.start_pipeline(project_id, force_from_start=True)
+            assert fast_gate.started.wait(timeout=5)
+        return real_is_held_by(project_id)
+
+    monkeypatch.setattr(pipeline_scheduler, "is_held_by", is_held_by_after_a_rebuild_all)
+    pause = po.system_pause if system else po._pause_group
+    try:
+        dispatches, _, paused = _pause_while_blocked_on(
+            po, project, monkeypatch, DEEP[0], group="deep_enrichment",
+            start=lambda: po.run_deep_enrichment(pid),
+            pause=lambda: pause(pid, "deep_enrichment"),
+        )
+
+        assert (rebuilt[0].outcome, rebuilt[0].group) == ("started", "fast_sync")
+        assert not paused
+        assert dispatches == [DEEP[0]]
+        assert (pid, "deep_enrichment") not in po._runs  # dropped (F-87b)
+        assert RecoveryManager.read_user_pause_marker(pid, "deep_enrichment") is None
+        assert j.get_run(deep_row[0]).status == "cancelled"
+        assert deep_row[0] not in j._heartbeat_threads
+
+        # A restart during the rebuild does not bring the dropped run back.
+        _restart(po, project, monkeypatch, detected={
+            FAST[0]: 0, DEEP[0]: 0, FINALIZE[0]: 0,
+        })
+        assert po.status(pid)["deep_enrichment"] is None
+    finally:
+        fast_gate.release.set()
+
+
 @pytest.mark.parametrize("overtake", ["cancel", "pause"])
 def test_a_park_overtaken_during_the_start_dispatches_nothing(
     pipeline, monkeypatch, overtake,
@@ -800,6 +861,53 @@ def test_a_park_overtaken_during_the_start_dispatches_nothing(
     assert not pipeline_scheduler.is_held_by(pid)
     # The other actor could not journal a row that did not exist yet.
     assert j.get_run(po._runs[(pid, "deep_enrichment")].journal_run_id).status == expected
+
+
+def test_a_park_whose_run_was_dropped_during_the_start_records_nothing(
+    pipeline, monkeypatch,
+):
+    """P1 follow-up review: ``_park_started_run`` wrote the pause marker
+    and journaled ``run_paused`` after the park, outside the lock, whatever
+    had happened to the run since ``_start_group`` registered it. A run
+    dropped from the registry in between (a rebuild's F-84 revert drops
+    every run of the project, running or not) still had its pause recorded,
+    and a restart hydrated it PAUSED. The park records itself in the hold of
+    the lock that lands it, on the registered run only, and the dropped
+    run's row, which nothing else closes, ends cancelled."""
+    po, project, j = pipeline
+    pid = project.id
+    _no_post_deep_side_work(po, monkeypatch)
+    assert write_reset_barrier(pid, "rebuild", "all")
+    real_start_run = j.start_run
+    deep_row: list[str] = []
+
+    def start_run(project_id, group, stages, chain_deep=False):
+        run_id = real_start_run(project_id, group, stages, chain_deep=chain_deep)
+        if group == "deep_enrichment":
+            deep_row.append(run_id)
+            # The run is dropped between START and the park.
+            with po._lock:
+                del po._runs[(project_id, group)]
+        return run_id
+
+    monkeypatch.setattr(j, "start_run", start_run)
+    dispatches, _, paused = _pause_while_blocked_on(
+        po, project, monkeypatch, "knowledge", group="fast_sync",
+        start=lambda: po.run_fast_sync(pid, force_from_start=True),
+    )
+
+    assert paused
+    assert po.status(pid)["deep_enrichment"] is None
+    assert dispatches == FAST, "a worker ran for a dropped run"
+    assert not po._orchestrator.is_any_active(pid)
+    assert RecoveryManager.read_user_pause_marker(pid, "deep_enrichment") is None
+    assert j.get_run(deep_row[0]).status == "cancelled"
+    assert deep_row[0] not in j._heartbeat_threads
+
+    _restart(po, project, monkeypatch, detected={
+        FAST[0]: len(FAST), DEEP[0]: 0, FINALIZE[0]: 0,
+    })
+    assert po.status(pid)["deep_enrichment"] is None
 
 
 def test_a_cancel_during_the_pause_settle_is_not_journaled_completed(

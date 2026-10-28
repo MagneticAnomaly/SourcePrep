@@ -3000,6 +3000,24 @@ class PipelineOrchestrator:
                 sm.transition(Event.PAUSE, detail="parked: the user's pause carried over")
                 and sm.transition(Event.STAGE_FLUSHED)
             )
+            # Record the park in the same hold, and only on the registered
+            # run, as _pause_group records a pause (P1 follow-up review):
+            # written after the hold, a cancel or a rebuild's drop (F-87b)
+            # could land in between and have its writes overwritten, and a
+            # run dropped since _start_group registered it still had its
+            # pause recorded, so a restart hydrated it PAUSED.
+            recorded = parked and self._runs.get((project_id, group)) is sm
+            if recorded:
+                try:
+                    RecoveryManager.write_user_pause_marker(project_id, group, sm.current_stage)
+                except Exception:
+                    logger.debug("User pause marker write failed", exc_info=True)
+                if sm.journal_run_id:
+                    try:
+                        from prep.services.pipeline_journal import journal
+                        journal.run_paused(sm.journal_run_id)
+                    except Exception:
+                        logger.debug("Journal pause write failed", exc_info=True)
         if not parked:
             # Another actor moved the run between START and here (a pause,
             # a cancel or a failure during the journal, metadata and rules
@@ -3021,16 +3039,13 @@ class PipelineOrchestrator:
             )
             self._advance_pipeline(sm)
             return
-        try:
-            RecoveryManager.write_user_pause_marker(project_id, group, sm.current_stage)
-        except Exception:
-            logger.debug("User pause marker write failed", exc_info=True)
-        if sm.journal_run_id:
-            try:
-                from prep.services.pipeline_journal import journal
-                journal.run_paused(sm.journal_run_id)
-            except Exception:
-                logger.debug("Journal pause write failed", exc_info=True)
+        if not recorded:
+            self._close_unrecorded_pause_row(sm)
+            logger.info(
+                "Not recording the park of %s/%s: the run was dropped",
+                project_id, group,
+            )
+            return
         # A system pause settling on this thread leaves this run for
         # system_resume (_pause_group).
         report = getattr(self._parking, "parked", None)
@@ -4515,6 +4530,32 @@ class PipelineOrchestrator:
                 "Journal close for discarded %s/%s failed", project_id, group, exc_info=True,
             )
 
+    @staticmethod
+    def _close_unrecorded_pause_row(run: PipelineGroupStateMachine) -> None:
+        """Close as cancelled the journal row of a PAUSED run that was
+        dropped before its pause (or park) recorded itself.
+
+        P1 follow-up review: such a pause records nothing, so ``run_paused``
+        never reached the row, and ``_retire_dropped_run`` closes only a
+        paused row: it stayed running, its heartbeat thread beating, until a
+        restart's sweep marked it crashed and the dashboard offered to
+        resume a run the rebuild had discarded. Only a running row is closed
+        here and only a paused one there, so whichever of the drop and the
+        pause comes last, the row is closed once. Non-fatal."""
+        if not run.journal_run_id:
+            return
+        try:
+            from prep.services.pipeline_journal import journal
+
+            entry = journal.get_run(run.journal_run_id)
+            if entry is not None and entry.status == "running":
+                journal.run_cancelled(run.journal_run_id)
+        except Exception:
+            logger.debug(
+                "Journal close for dropped %s/%s failed", run.project_id, run.group,
+                exc_info=True,
+            )
+
     def _revert_rebuild_to_backup(self, project_id: str) -> None:
         """Restore a project's pipeline data from the most recent backup.
 
@@ -4826,8 +4867,16 @@ class PipelineOrchestrator:
         # and writing them again made a restart hydrate the cancelled run as
         # paused (P1 follow-up; ROADMAP §9). Either the cancel transitioned
         # first and nothing is written here, or its writes follow these.
+        #
+        # And only on the registered run: a forced rebuild drops a PAUSED
+        # run (F-87b) under this lock without moving it out of PAUSED, and a
+        # pause recorded after the drop made a restart hydrate the dropped
+        # run (P1 follow-up review). Either the drop came first, nothing is
+        # written here and the row is closed below, or the drop finds the
+        # row paused and closes it (_retire_dropped_run).
         with self._lock:
-            recorded = run.is_paused
+            dropped = self._runs.get(key) is not run
+            recorded = run.is_paused and not dropped
             if recorded:
                 # Persist the user's pause intent to disk so it survives
                 # daemon restart. Without this marker, hydration in auto mode
@@ -4847,6 +4896,17 @@ class PipelineOrchestrator:
                         logger.debug("Journal pause write failed", exc_info=True)
                 if resuming:
                     self._system_paused[key] = run
+        if not recorded and dropped and run.is_paused:
+            # The drop closes the row only when it reads paused, which this
+            # pause never journaled, so close it here while it is running.
+            # Nothing moves a dropped run any further.
+            self._close_unrecorded_pause_row(run)
+            logger.info(
+                "Pipeline %s/%s: the run was dropped before the pause recorded "
+                "itself",
+                project_id, group,
+            )
+            return False
         if not recorded:
             logger.info(
                 "Pipeline %s/%s: the run left PAUSED before the pause recorded "
