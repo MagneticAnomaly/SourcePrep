@@ -190,6 +190,34 @@ describe('useProjectManager — config load in App\'s hook order', () => {
     expect(h.result.current.pm.projectConfig.exclude_globs).toEqual(['target/**'])
   })
 
+  it('a config load that fails is retried, as the status load is', async () => {
+    // Until the config lands the project pages show a loading state and take
+    // no edit, so one timeout (the daemon busy with pipeline work) left them
+    // stuck until the user switched away and back.
+    const { h, client } = await mount()
+    const getProject = vi.mocked(client.getProject)
+    getProject
+      .mockImplementationOnce(async () => { throw new Error('timed out') })
+      .mockImplementationOnce(async () => { throw new Error('timed out') })
+    act(() => h.result.current.pm.setSelectedProjectId('B'))
+    await settle(1000)
+    expect(h.result.current.pm.configLoadedFor).toBeNull()
+    await settle(6000)
+    expect(getProject.mock.calls.filter(([id]) => id === 'B')).toHaveLength(3)
+    expect(h.result.current.pm.configLoadedFor).toBe('B')
+    expect(h.result.current.pm.projectConfig.include_globs).toEqual(['src/**/*.rs'])
+  })
+
+  it('a config load that keeps failing says so', async () => {
+    const { h, client, onError } = await mount()
+    vi.mocked(client.getProject).mockImplementation(async () => { throw new Error('timed out') })
+    act(() => h.result.current.pm.setSelectedProjectId('B'))
+    await settle(10000)
+    expect(h.result.current.pm.configLoadedFor).toBeNull()
+    expect(onError).toHaveBeenCalledTimes(1)
+    expect(onError.mock.calls[0][0]).toMatch(/settings/i)
+  })
+
   it('a switch drops the late config answer of the project it left', async () => {
     // A's config takes 800 ms: B, back to A, then B again before A answers.
     const { h } = await mount({ A: 800, B: 10 })

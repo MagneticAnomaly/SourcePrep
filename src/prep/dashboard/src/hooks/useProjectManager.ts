@@ -270,34 +270,52 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
       }
     }
     void hydrateStatus(selectedProjectId)
-    // Load project config
-    api.getProject(selectedProjectId).then((data) => {
-      if (signal.aborted) return
-      const cfg = data.project.config
-      if (cfg) {
-        setProjectConfig((prev) => ({
-          include_globs: cfg.include_globs ?? prev.include_globs,
-          exclude_globs: cfg.exclude_globs ?? prev.exclude_globs,
-          max_file_bytes: cfg.max_file_bytes ?? prev.max_file_bytes,
-          use_gitignore: cfg.use_gitignore ?? prev.use_gitignore,
-          trace: cfg.trace ?? prev.trace,
-          auto_rebuild: cfg.auto_rebuild ?? prev.auto_rebuild,
-          // F-65: pass through server-managed fields so per-project
-          // Auto/Manual config and deep analysis schedule are available
-          // to useTraceSystem and useDeepAnalysis hooks.
-          auto_config: cfg.auto_config,
-          deep_analysis_schedule: cfg.deep_analysis_schedule,
-          // Hydrate `active` so it tracks the persisted value across
-          // project switches. Without this, `prev.active` leaks the
-          // previously-viewed project's value, and any full-config write
-          // (handleRunFastSync, handleSetAutoBuild, …) sends
-          // a stale flag that re-promotes deactivated projects to active.
-          active: cfg.active,
-        }))
-        setConfigDirty(false)
+    // Load project config, with the same retry: until it lands the project's
+    // settings pages show a loading state and take no edit, so one timeout
+    // left them stuck until the user switched away and back.
+    const hydrateConfig = async (pid: string) => {
+      const delays = [2000, 4000] // retry after 2s, then 4s
+      for (let attempt = 0; attempt <= delays.length; attempt++) {
+        if (signal.aborted) return
+        try {
+          const data = await api.getProject(pid)
+          if (signal.aborted) return
+          const cfg = data.project.config
+          if (cfg) {
+            setProjectConfig((prev) => ({
+              include_globs: cfg.include_globs ?? prev.include_globs,
+              exclude_globs: cfg.exclude_globs ?? prev.exclude_globs,
+              max_file_bytes: cfg.max_file_bytes ?? prev.max_file_bytes,
+              use_gitignore: cfg.use_gitignore ?? prev.use_gitignore,
+              trace: cfg.trace ?? prev.trace,
+              auto_rebuild: cfg.auto_rebuild ?? prev.auto_rebuild,
+              // F-65: pass through server-managed fields so per-project
+              // Auto/Manual config and deep analysis schedule are available
+              // to useTraceSystem and useDeepAnalysis hooks.
+              auto_config: cfg.auto_config,
+              deep_analysis_schedule: cfg.deep_analysis_schedule,
+              // Hydrate `active` so it tracks the persisted value across
+              // project switches. Without this, `prev.active` leaks the
+              // previously-viewed project's value, and any full-config write
+              // (handleRunFastSync, handleSetAutoBuild, …) sends
+              // a stale flag that re-promotes deactivated projects to active.
+              active: cfg.active,
+            }))
+            setConfigDirty(false)
+          }
+          setConfigLoadedFor(pid)
+          return // success
+        } catch {
+          if (attempt < delays.length) {
+            await new Promise(r => setTimeout(r, delays[attempt]))
+          }
+        }
       }
-      setConfigLoadedFor(selectedProjectId)
-    }).catch(() => {})
+      if (!signal.aborted) {
+        onErrorRef.current('Couldn’t load this project’s settings. Select it again to retry.', 'warning')
+      }
+    }
+    void hydrateConfig(selectedProjectId)
     return () => ac.abort()
   }, [api, selectedProjectId, refreshStatus])
 
