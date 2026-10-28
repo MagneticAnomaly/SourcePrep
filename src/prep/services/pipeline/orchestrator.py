@@ -2185,9 +2185,11 @@ class PipelineOrchestrator:
         cancelled fast_sync, then deep enrichment, then finalize. After a
         restart mid-Rebuild-All only a later group has a run, and fast_sync's
         cancel, finding none, reverted the rebuild and dropped that run with
-        its worker still running. Active runs go first: hydration can bring
-        back more than one paused group, and a rebuild's cancel reverts it,
-        which retires the rest. With no live run, a rebuild nothing runs for
+        its worker still running. Active runs go first, so a rebuild's live
+        run is stopped by its own cancel, whose revert retires the paused
+        rest (hydration can bring back more than one paused group). The
+        order does not keep the overlay safe: the revert stops every running
+        run before it copies. With no live run, a rebuild nothing runs for
         is still reverted, as the old chain's no-run cancels did.
         """
         with self._lock:
@@ -4749,6 +4751,10 @@ class PipelineOrchestrator:
                     pfl.log("cancel_revert", "No backup source available")
                 return
 
+            # No worker of the project may run while the backup is copied
+            # over the index (integration review BACK-1).
+            self._cancel_running_runs_for_revert(project_id)
+
             import shutil
             restored = []
             for src in best.iterdir():
@@ -4785,25 +4791,11 @@ class PipelineOrchestrator:
         # contribute and would confuse resume detection.
         #
         # Integration review BACK-1: retire what the drop would orphan. A
-        # running or queued run is cancelled first, the usual way, while it
-        # is still registered, so its slot's FAILED listener finds it: the
-        # worker is told to stop and the scheduler slot, heartbeat and
-        # journal row are released and closed. Dropped bare, it went on
-        # writing into the reverted index with the scheduler held. The
-        # caller has discarded the rebuild flag, and the cancel passes
-        # revert=False besides, so it does not revert again. A paused run is
-        # retired as F-87b's drop retires one. The caller's own run is
-        # cancelled already, and a pausing or cancelling run is the pause's
-        # or cancel's in flight to settle (_pause_group handles the drop).
+        # running or queued run was cancelled before the copy, and is here
+        # if the restore raised before it; a paused one is retired as
+        # F-87b's drop retires one.
+        self._cancel_running_runs_for_revert(project_id)
         try:
-            with self._lock:
-                live = [
-                    k[1] for k, run in self._runs.items()
-                    if k[0] == project_id
-                    and run.state in (PipelineState.RUNNING, PipelineState.QUEUED)
-                ]
-            for group in live:
-                self._cancel_group(project_id, group, revert=False)
             with self._lock:
                 dropped = [(k, run) for k, run in self._runs.items() if k[0] == project_id]
                 for k, _run in dropped:
@@ -4823,6 +4815,35 @@ class PipelineOrchestrator:
             bus.emit("queue_changed", {"reason": "rebuild_cancelled", "project_id": project_id})
         except Exception:
             logger.debug("SSE emit after revert failed (non-fatal)", exc_info=True)
+
+    def _cancel_running_runs_for_revert(self, project_id: str) -> None:
+        """Cancel the project's running or queued runs before the F-84
+        revert copies its backup over the index. Non-fatal.
+
+        Integration review BACK-1: the revert drops every run of the
+        project, and dropped bare, a running one went on writing into the
+        reverted index with the scheduler held; cancelled only after the
+        copy, its worker could still write, or finish its stage and have the
+        next one dispatched, into the reverted files. Each is cancelled the
+        usual way while it is still registered, so its slot's FAILED
+        listener finds it: the worker is told to stop and the scheduler
+        slot, heartbeat and journal row are released and closed. The caller
+        has discarded the rebuild flag, and the cancel passes revert=False
+        besides, so it does not revert again. The caller's own run is
+        cancelled already, and a pausing or cancelling run is the pause's or
+        cancel's in flight to settle (_pause_group handles the drop).
+        """
+        try:
+            with self._lock:
+                live = [
+                    key[1] for key, run in self._runs.items()
+                    if key[0] == project_id
+                    and run.state in (PipelineState.RUNNING, PipelineState.QUEUED)
+                ]
+            for group in live:
+                self._cancel_group(project_id, group, revert=False)
+        except Exception:
+            logger.debug("Cancelling live runs before a revert failed", exc_info=True)
 
     def _pause_group(self, project_id: str, group: str, resuming: bool = False) -> bool:
         """Pause a running group using state machine events.

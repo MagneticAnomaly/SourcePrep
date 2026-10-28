@@ -27,6 +27,7 @@ workers block on ``threading.Event``.
 """
 from __future__ import annotations
 
+import shutil
 import threading
 import time
 from pathlib import Path
@@ -1896,6 +1897,24 @@ def test_a_cancel_of_a_group_with_no_run_leaves_a_live_rebuild_run_alone(
     assert pid not in po._force_from_start_runs
 
 
+def _restart_with_fast_and_deep_paused(po, project, monkeypatch) -> str:
+    """A rebuild paused in deep enrichment, then a restart that hydrates
+    fast_sync and deep enrichment both PAUSED. Returns the paused deep
+    run's journal row."""
+    pid = project.id
+    assert write_reset_barrier(pid, "rebuild", "all")
+    _, _, paused = _pause_while_blocked_on(
+        po, project, monkeypatch, DEEP[1], group="deep_enrichment",
+        start=lambda: po.run_deep_enrichment(pid, force_from_start=True),
+    )
+    assert paused
+    paused_row = po._runs[(pid, "deep_enrichment")].journal_run_id
+    _restart(po, project, monkeypatch, detected={FAST[0]: 2, DEEP[0]: 2, FINALIZE[0]: 0})
+    st = po.status(pid)
+    assert (st["fast_sync"]["phase"], st["deep_enrichment"]["phase"]) == ("paused", "paused")
+    return paused_row
+
+
 @pytest.mark.parametrize("deep_state", ["paused", "running"])
 def test_a_rebuild_revert_retires_the_runs_it_drops(pipeline, monkeypatch, deep_state):
     """BACK-1, defence in depth: the F-84 revert drops every run of the
@@ -1908,16 +1927,7 @@ def test_a_rebuild_revert_retires_the_runs_it_drops(pipeline, monkeypatch, deep_
     po, project, j = pipeline
     pid = project.id
     _no_post_deep_side_work(po, monkeypatch)
-    assert write_reset_barrier(pid, "rebuild", "all")
-    _, _, paused = _pause_while_blocked_on(
-        po, project, monkeypatch, DEEP[1], group="deep_enrichment",
-        start=lambda: po.run_deep_enrichment(pid, force_from_start=True),
-    )
-    assert paused
-    paused_row = po._runs[(pid, "deep_enrichment")].journal_run_id
-    _restart(po, project, monkeypatch, detected={FAST[0]: 2, DEEP[0]: 2, FINALIZE[0]: 0})
-    st = po.status(pid)
-    assert (st["fast_sync"]["phase"], st["deep_enrichment"]["phase"]) == ("paused", "paused")
+    paused_row = _restart_with_fast_and_deep_paused(po, project, monkeypatch)
     nodes = _rebuild_backup(project)
     if deep_state == "running":
         deep, slot = _resume_deep_worker(po, pid, monkeypatch)
@@ -1941,6 +1951,40 @@ def test_a_rebuild_revert_retires_the_runs_it_drops(pipeline, monkeypatch, deep_
     # A restart does not bring the dropped run back.
     _restart(po, project, monkeypatch, detected={FAST[0]: len(FAST), DEEP[0]: 0, FINALIZE[0]: 0})
     assert po.status(pid)["deep_enrichment"] is None
+
+
+@pytest.mark.parametrize("stop", ["cancel-fast-sync", "stop-rebuild"])
+def test_a_rebuild_revert_stops_the_live_worker_before_its_overlay(pipeline, monkeypatch, stop):
+    """Integration review, BACK-1 follow-up: the revert cancelled the
+    project's other running run only once it had copied the backup over the
+    index. Cancelling the paused fast_sync beside a resumed deep enrichment
+    left deep's worker running through the overlay, free to write into the
+    reverted index, or to finish its stage and have the next one dispatched
+    there. Every live worker of the project is told to stop before the
+    overlay now, as the cancelled run's own is."""
+    po, project, _ = pipeline
+    pid = project.id
+    _no_post_deep_side_work(po, monkeypatch)
+    _restart_with_fast_and_deep_paused(po, project, monkeypatch)
+    nodes = _rebuild_backup(project)
+    deep, slot = _resume_deep_worker(po, pid, monkeypatch)
+    at_overlay: list[tuple[bool, str]] = []
+    real_copy2 = shutil.copy2
+
+    def copy2(src, dst, *args, **kwargs):
+        at_overlay.append((slot.cancel_token.is_cancelled, deep.state.value))
+        return real_copy2(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(shutil, "copy2", copy2)
+    if stop == "cancel-fast-sync":
+        assert po.cancel_fast_sync(pid)
+    else:
+        assert _stop_rebuild(po, pid, monkeypatch)["cancelled"]
+
+    assert at_overlay == [(True, "cancelled")], "the overlay ran under deep's worker"
+    assert nodes.read_text() == "BACKUP"
+    slot.thread.join(timeout=5)
+    assert not pipeline_scheduler.is_held_by(pid)
 
 
 def test_a_forced_full_reset_after_a_restart_stops_the_resumed_deep_worker(
