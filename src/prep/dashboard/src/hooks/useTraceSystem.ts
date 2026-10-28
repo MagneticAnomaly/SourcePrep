@@ -306,7 +306,11 @@ export function useTraceSystem(selectedProjectId: string | null, deps: UseTraceS
     }).catch(() => {
       setTraceCoverage(prev => ({ ...prev, loading: false }))
     })
-  }, [api, selectedProjectId, traceStatus.enabled])
+    // Both gate fields, not only `enabled` (Phase 145 review, dash-4): made
+    // on the render that changes project, where traceStatus reads as its
+    // initial exists=false, it kept that while trace stayed off, and on a
+    // trace-off project with a graph Refresh and exclude edits did nothing.
+  }, [api, selectedProjectId, traceStatus.enabled, traceStatus.exists])
 
   // ── Trace handlers ──────────────────────────────────────────
 

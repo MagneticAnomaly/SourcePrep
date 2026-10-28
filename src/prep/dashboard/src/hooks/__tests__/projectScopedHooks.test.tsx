@@ -252,10 +252,15 @@ describe('useTraceSystem — project switch', () => {
   type Events = Record<string, unknown>
   type TraceProps = { pid: string; events: Events }
 
-  function setupTrace(coverageDelayMs: Record<string, number> = {}) {
+  function setupTrace(
+    coverageDelayMs: Record<string, number> = {},
+    status: Record<string, { enabled?: boolean; exists?: boolean }> = {},
+  ) {
     vi.useFakeTimers()
-    const fns: Record<string, unknown> = {
-      getTraceStatus: vi.fn(async (pid: string) => ({ enabled: true, exists: true, building: false, counts: COUNTS[pid] })),
+    const fns: Record<string, ReturnType<typeof vi.fn>> = {
+      getTraceStatus: vi.fn(async (pid: string) => ({
+        enabled: true, exists: true, building: false, counts: COUNTS[pid], ...status[pid],
+      })),
       getTraceCoverageSummary: vi.fn(async (pid: string) => ({ summary: { pid }, building: false })),
       getTraceCoverage: vi.fn((pid: string) => new Promise((r) => setTimeout(() => r({
         summary: { pid }, untraced: [], stale: [], traced: [], excluded: [], building: false,
@@ -288,7 +293,7 @@ describe('useTraceSystem — project switch', () => {
       },
       { wrapper: traceWrapper, initialProps: { pid: A, events: {} } as TraceProps },
     )
-    return { ...hook, renders }
+    return { ...hook, renders, fns }
   }
   const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
   const shows = (r: ReturnType<typeof useTraceSystem>) => [
@@ -350,6 +355,33 @@ describe('useTraceSystem — project switch', () => {
     expect(h.result.current.projectLoading).toBe(false)
     expect(h.result.current.traceStatus.exists).toBe(true)
     expect(h.renders.filter((r) => !r.loading && !r.exists)).toEqual([])
+  })
+
+  // Review (dash-4): fetchTraceCoverage reads traceStatus.exists, but its
+  // deps did not list it. Made on the render that changes project (or the
+  // first one), where the bound traceStatus reads as its initial
+  // exists=false, it kept that while trace.enabled stayed false: on a
+  // trace-off project with a graph, Graph Scope's Refresh and an exclude
+  // pattern edit fetched nothing.
+  it.each([
+    ['on the first project', A, false],
+    ['after a switch', B, true],
+  ])('a trace-off project with a graph refetches its coverage, %s', async (_, pid, switched) => {
+    const off = { enabled: false, exists: true }
+    const h = setupTrace({}, { [A]: off, [B]: off })
+    await tick(10)
+    if (switched) {
+      h.rerender({ pid: B, events: {} })
+      await tick(10)
+    }
+    expect(h.result.current.traceStatus).toMatchObject(off)
+    h.fns.getTraceCoverage.mockClear()
+    act(() => h.result.current.fetchTraceCoverage())
+    await tick(10)
+    expect(h.fns.getTraceCoverage.mock.calls).toEqual([[pid]])
+    act(() => h.result.current.handleAddExcludePattern('vendor/**'))
+    await tick(10)
+    expect(h.fns.getTraceCoverage.mock.calls).toEqual([[pid], [pid]])
   })
 
   it('functional updates still apply on the current project', async () => {
