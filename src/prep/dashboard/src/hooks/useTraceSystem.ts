@@ -132,6 +132,16 @@ export function useTraceSystem(selectedProjectId: string | null, deps: UseTraceS
   pausePipelineRef.current = deps.pausePipeline
   const trackConfigWriteRef = useRef(deps.trackConfigWrite)
   trackConfigWriteRef.current = deps.trackConfigWrite
+  // The selection as of the latest render, for the file-tree refreshes
+  // below that run on a timer.
+  const latestProjectIdRef = useRef(selectedProjectId)
+  latestProjectIdRef.current = selectedProjectId
+  /** Refreshes `pid`'s file tree, unless the selection has moved on since:
+   *  Phase 145 review (dash-2), the completion timers (+2 to +15 s) put the
+   *  previous project's tree in the next one's FolderTree. */
+  const refreshFileTreeFor = useCallback((pid: string) => {
+    if (latestProjectIdRef.current === pid) void refreshFileTreeRef.current?.(pid)
+  }, [])
 
   // ── State ───────────────────────────────────────────────────
   /** True while the initial hydration API calls are in-flight after a project switch.
@@ -491,7 +501,7 @@ export function useTraceSystem(selectedProjectId: string | null, deps: UseTraceS
       void fetchProvenanceRef.current?.()
       // Re-fetch file tree after a short delay so backend caches are cleared
       setTimeout(() => {
-        refreshFileTreeRef.current?.(selectedProjectId)
+        refreshFileTreeFor(selectedProjectId)
         api.getTraceCoverage(selectedProjectId).then((data) => {
           setTraceCoverage({ summary: data.summary, untraced: data.untraced, stale: data.stale, traced: (data as any).traced ?? [], excluded: data.excluded ?? [], building: false, loading: false })
         }).catch(() => { })
@@ -509,7 +519,7 @@ export function useTraceSystem(selectedProjectId: string | null, deps: UseTraceS
         : (msg || 'Couldn\u2019t reset project data.')
       onErrorRef.current(friendly, 'error')
     }
-  }, [api, selectedProjectId])
+  }, [api, selectedProjectId, refreshFileTreeFor])
 
   const handleRebuildPipeline = useCallback(async () => {
     if (!selectedProjectId) return
@@ -610,11 +620,11 @@ export function useTraceSystem(selectedProjectId: string | null, deps: UseTraceS
     if (indexTask && prevStatus === 'running' && indexTask.status === 'completed' && selectedProjectId) {
       // Code index build just finished — refresh the file tree so
       // status badges transition from Pending → Indexed.
-      refreshFileTreeRef.current?.(selectedProjectId)
+      refreshFileTreeFor(selectedProjectId)
       // Retry after a short delay in case the index hasn't fully flushed
-      setTimeout(() => refreshFileTreeRef.current?.(selectedProjectId), 2000)
+      setTimeout(() => refreshFileTreeFor(selectedProjectId), 2000)
     }
-  }, [deps.findActiveTask, selectedProjectId])
+  }, [deps.findActiveTask, selectedProjectId, refreshFileTreeFor])
 
   // ── SSE: reactive pipeline status updates (Phase 24) ────────
   // Trace-related SSE reactions only. Enrichment SSE is handled by useEnrichment.
@@ -694,7 +704,7 @@ export function useTraceSystem(selectedProjectId: string | null, deps: UseTraceS
       setTimeout(refreshTraceOnComplete, 1000)
       setTimeout(refreshTraceOnComplete, 3000)
       // Refresh file tree so status badges (Pending→Indexed) update
-      setTimeout(() => refreshFileTreeRef.current?.(selectedProjectId), 2000)
+      setTimeout(() => refreshFileTreeFor(selectedProjectId), 2000)
     }
 
     if (fast?.phase === 'failed' && prevFastWasActive) {
@@ -708,8 +718,8 @@ export function useTraceSystem(selectedProjectId: string | null, deps: UseTraceS
     if (deep?.phase === 'completed' && prevDeepPhase === 'running') {
       void fetchTraceCoverage()
       // CodeIndex build fires after deep enrichment; give it time to finish
-      setTimeout(() => refreshFileTreeRef.current?.(selectedProjectId), 5000)
-      setTimeout(() => refreshFileTreeRef.current?.(selectedProjectId), 15000)
+      setTimeout(() => refreshFileTreeFor(selectedProjectId), 5000)
+      setTimeout(() => refreshFileTreeFor(selectedProjectId), 15000)
     }
 
     // Phase 118 U1: finalize completed → re-fetch trace status. Without
@@ -739,7 +749,7 @@ export function useTraceSystem(selectedProjectId: string | null, deps: UseTraceS
       setTimeout(refreshTraceOnFinalize, 1000)
       setTimeout(refreshTraceOnFinalize, 3000)
     }
-  }, [pipelineEvent, selectedProjectId, api, fetchTraceCoverage])
+  }, [pipelineEvent, selectedProjectId, api, fetchTraceCoverage, refreshFileTreeFor])
 
   // ── Ensure watcher is running when Auto is on (hydration) ────
   // The watcher runs in-memory on the backend.  If the daemon restarts,

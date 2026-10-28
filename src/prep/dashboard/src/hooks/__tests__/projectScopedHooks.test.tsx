@@ -35,6 +35,7 @@ import { useDeepAnalysis } from '../useDeepAnalysis'
 import { useAtlasLens } from '../useAtlasLens'
 import { useStageRegenerate } from '../useStageRegenerate'
 import { useTraceSystem, type UseTraceSystemDeps } from '../useTraceSystem'
+import { useFileSystem } from '../useFileSystem'
 
 const A = 'proj-A'
 const B = 'proj-B'
@@ -439,6 +440,123 @@ describe('useTraceSystem — project switch', () => {
     await tick(10)
     await act(async () => { await h.result.current.handleRunFastSync() })
     expect(h.result.current.traceStatus).toMatchObject({ enabled: true, building: true, counts: COUNTS[B] })
+  })
+})
+
+describe('useFileSystem with useTraceSystem — the file tree after a switch', () => {
+  // Review (dash-2): useTraceSystem's completion handlers refresh the file
+  // tree at +2 s (fast_sync, index_build) and +5/+15 s (deep_enrichment) for
+  // the project they ran on, and fetchFileTree wrote whatever came back. A
+  // switch inside that window put A's tree in B's FolderTree, and Knowledge
+  // Scope toggles on it then saved A's paths as B's focus areas. App passes
+  // fs.fetchFileTree as refreshFileTree, as composed here.
+  afterEach(() => { vi.useRealTimers() })
+
+  type TreeProps = { pid: string; events: Record<string, unknown>; indexTask?: { status: string; task_id: string } }
+
+  function setupTree(filesDelayMs: Record<string, number> = {}) {
+    vi.useFakeTimers()
+    const fns: Record<string, ReturnType<typeof vi.fn>> = {
+      getProjectFiles: vi.fn((pid: string) => new Promise((resolve) => setTimeout(
+        () => resolve({ tree: [{ name: `${pid}-root`, type: 'folder' }] }), filesDelayMs[pid] ?? 0,
+      ))),
+      getTraceStatus: vi.fn(async () => ({ enabled: true, exists: true, building: false, counts: { nodes: 1, edges: 1 } })),
+      getIncludedPaths: vi.fn(async () => ({ included_paths: [] })),
+      getPathWeights: vi.fn(async () => ({ path_weights: {} })),
+    }
+    const treeClient = new Proxy(fns, {
+      get(target, key: string) {
+        if (!(key in target)) target[key] = vi.fn(async () => ({}))
+        return target[key]
+      },
+    }) as unknown as ApiClient
+    const traceDeps: Omit<UseTraceSystemDeps, 'configLoadedFor' | 'findActiveTask'> = {
+      projectConfig: { trace: { enabled: true } } as unknown as ProjectConfig,
+      setProjectConfig: vi.fn(), setConfigDirty: vi.fn(), resetDeepAnalysisStatus: vi.fn(),
+      refreshStatus: vi.fn(), onResetSearch: vi.fn(), onError: vi.fn(),
+    }
+    const layoutApiRef = { current: null }
+    const treeWrapper = ({ children }: { children: ReactNode }) => (
+      <ApiClientProvider client={treeClient}>{children}</ApiClientProvider>
+    )
+    const hook = renderHook(
+      ({ pid, events, indexTask }: TreeProps) => {
+        const fs = useFileSystem(pid, { layoutApiRef })
+        const trace = useTraceSystem(pid, {
+          ...traceDeps,
+          configLoadedFor: pid,
+          pipelineEvents: events as UseTraceSystemDeps['pipelineEvents'],
+          findActiveTask: (type) => (type === 'index_build' ? indexTask : undefined),
+          refreshFileTree: fs.fetchFileTree,
+        })
+        return { fs, trace }
+      },
+      { wrapper: treeWrapper, initialProps: { pid: A, events: {} } as TreeProps },
+    )
+    return { ...hook, fns }
+  }
+  const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+  const roots = (h: ReturnType<typeof setupTree>) => h.result.current.fs.fileTree.map((n) => n.name)
+  const group = (name: string, phase: string) => ({ [A]: { project_id: A, [name]: { phase } } })
+
+  it.each([
+    ['fast_sync completes', 'fast_sync', 2500],
+    ['deep_enrichment completes', 'deep_enrichment', 16_000],
+  ])("A's refresh after %s does not land in B's tree", async (_, name, wait) => {
+    const h = setupTree()
+    await tick(10)
+    expect(roots(h)).toEqual([`${A}-root`])
+    h.rerender({ pid: A, events: group(name, 'running') })
+    await tick(10)
+    h.rerender({ pid: A, events: group(name, 'completed') })
+    await tick(100)
+    h.rerender({ pid: B, events: group(name, 'completed') })
+    await tick(10)
+    expect(roots(h)).toEqual([`${B}-root`])
+    await tick(wait)
+    expect(roots(h)).toEqual([`${B}-root`])
+    expect(h.fns.getProjectFiles.mock.calls.slice(-1)).toEqual([[B]])
+  })
+
+  it("A's refresh after its index build does not land in B's tree", async () => {
+    const h = setupTree()
+    await tick(10)
+    h.rerender({ pid: A, events: {}, indexTask: { status: 'running', task_id: 't' } })
+    await tick(10)
+    h.rerender({ pid: A, events: {}, indexTask: { status: 'completed', task_id: 't' } })
+    await tick(100)
+    h.rerender({ pid: B, events: {}, indexTask: { status: 'completed', task_id: 't' } })
+    await tick(2500)
+    expect(roots(h)).toEqual([`${B}-root`])
+    expect(h.fns.getProjectFiles.mock.calls.slice(-1)).toEqual([[B]])
+  })
+
+  it("a fetch for the previous project, answered after the switch, is dropped", async () => {
+    // useProjectManager's build polls call fetchFileTree with their
+    // project, after a switch as well.
+    const h = setupTree({ [A]: 1000 })
+    await tick(1100)
+    act(() => { void h.result.current.fs.fetchFileTree(A) })
+    await tick(100)
+    h.rerender({ pid: B, events: {} })
+    await tick(10)
+    expect(roots(h)).toEqual([`${B}-root`])
+    await tick(1000)
+    expect(roots(h)).toEqual([`${B}-root`])
+  })
+
+  it("a failed fetch for the previous project does not empty the next one's tree", async () => {
+    const h = setupTree()
+    await tick(10)
+    let fail!: () => void
+    h.fns.getProjectFiles.mockImplementationOnce(() => new Promise((_, reject) => { fail = () => reject(new Error('timed out')) }))
+    act(() => { void h.result.current.fs.fetchFileTree(A) })
+    h.rerender({ pid: B, events: {} })
+    await tick(10)
+    expect(roots(h)).toEqual([`${B}-root`])
+    await act(async () => { fail() })
+    await tick(10)
+    expect(roots(h)).toEqual([`${B}-root`])
   })
 })
 

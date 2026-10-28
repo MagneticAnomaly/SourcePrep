@@ -111,6 +111,9 @@ export function useFileSystem(selectedProjectId: string | null, deps: UseFileSys
   const hydrationFailedRef = useRef(true)
   const [pinnedPaths, setPinnedPaths] = useState<Set<string>>(new Set())
   const [pinnedFiles, setPinnedFiles] = useState<PinnedTextFile[]>([])
+  // The selection as of the latest render (fetchFileTree).
+  const latestProjectIdRef = useRef<string | null>(selectedProjectId)
+  latestProjectIdRef.current = selectedProjectId
 
   // ── Reset on project change ─────────────────────────────────
   // Phase 89: Clear stale file tree from previous project to prevent
@@ -130,10 +133,16 @@ export function useFileSystem(selectedProjectId: string | null, deps: UseFileSys
 
   // ── File tree handlers ──────────────────────────────────────
 
+  // Phase 145 review (dash-2): an answer for a project that is no longer
+  // the selection is dropped. useTraceSystem's completion refreshes (+2 to
+  // +15 s) and useProjectManager's build polls call this with the project
+  // they ran on, after a switch too: A's tree landed in B's FolderTree, and
+  // Knowledge Scope toggles on it saved A's paths as B's focus areas.
   const fetchFileTree = useCallback(async (projId: string, signal?: AbortSignal) => {
+    const stale = () => signal?.aborted || latestProjectIdRef.current !== projId
     try {
       const data = await api.getProjectFiles(projId)
-      if (signal?.aborted) return
+      if (stale()) return
       const newRoots = data.tree as TreeNode[]
 
       setFileTree((prev) => {
@@ -177,7 +186,7 @@ export function useFileSystem(selectedProjectId: string | null, deps: UseFileSys
         return mergeNodes(prev, newRoots)
       })
     } catch {
-      if (!signal?.aborted) setFileTree([])
+      if (!stale()) setFileTree([])
     }
   }, [api])
 
