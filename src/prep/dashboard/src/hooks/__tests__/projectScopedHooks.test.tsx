@@ -277,12 +277,18 @@ describe('useTraceSystem — project switch', () => {
     const traceWrapper = ({ children }: { children: ReactNode }) => (
       <ApiClientProvider client={traceClient}>{children}</ApiClientProvider>
     )
-    return renderHook(
-      ({ pid, events }: TraceProps) => useTraceSystem(pid, {
-        ...deps, pipelineEvents: events as UseTraceSystemDeps['pipelineEvents'],
-      }),
+    const renders: Array<{ loading: boolean; exists: boolean }> = []
+    const hook = renderHook(
+      ({ pid, events }: TraceProps) => {
+        const r = useTraceSystem(pid, {
+          ...deps, pipelineEvents: events as UseTraceSystemDeps['pipelineEvents'],
+        })
+        renders.push({ loading: r.projectLoading, exists: r.traceStatus.exists })
+        return r
+      },
       { wrapper: traceWrapper, initialProps: { pid: A, events: {} } as TraceProps },
     )
+    return { ...hook, renders }
   }
   const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
   const shows = (r: ReturnType<typeof useTraceSystem>) => [
@@ -327,6 +333,23 @@ describe('useTraceSystem — project switch', () => {
     expect(shows(h.result.current)).toEqual([COUNTS[B], B])
     await tick(12_000)
     expect(shows(h.result.current)).toEqual([COUNTS[B], B])
+  })
+
+  // Review: traceStatus reads as its empty initial on the render that changes
+  // project, while projectLoading was plain useState, still the previous
+  // project's false until the hydration effect ran. GraphEnrichmentPipeline
+  // renders {projectLoading: false, exists: false} as its "Initialize Trace
+  // Graph" hero, with a Build button.
+  it('no render reads as a project without a trace graph before its trace status lands', async () => {
+    const h = setupTrace()
+    await tick(10)
+    expect(h.result.current.projectLoading).toBe(false)
+    expect(h.result.current.traceStatus.exists).toBe(true)
+    h.rerender({ pid: B, events: {} })
+    await tick(10)
+    expect(h.result.current.projectLoading).toBe(false)
+    expect(h.result.current.traceStatus.exists).toBe(true)
+    expect(h.renders.filter((r) => !r.loading && !r.exists)).toEqual([])
   })
 
   it('functional updates still apply on the current project', async () => {

@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 import {
   ApiClientError,
   useApiClient,
@@ -125,8 +125,13 @@ export function useTraceSystem(selectedProjectId: string | null, deps: UseTraceS
 
   // ── State ───────────────────────────────────────────────────
   /** True while the initial hydration API calls are in-flight after a project switch.
-   *  Used by the pipeline panel to show a loading state instead of the "Initialize" hero. */
-  const [projectLoading, setProjectLoading] = useState(false)
+   *  Used by the pipeline panel to show a loading state instead of the "Initialize" hero.
+   *
+   *  Phase 145 review: bound to its project with an initial true. traceStatus
+   *  reads as its empty initial on the render that changes project; a plain
+   *  false here (the previous project's, until the effect below ran) made
+   *  that render the "Initialize Trace Graph" hero, and the first mount too. */
+  const [projectLoading, setProjectLoading] = useProjectBoundState(selectedProjectId, true)
 
 
   // Phase 25: Crash Protection
