@@ -4542,12 +4542,13 @@ class PipelineOrchestrator:
         dropped before its pause (or park) recorded itself.
 
         P1 follow-up review: such a pause records nothing, so ``run_paused``
-        never reached the row, and ``_retire_dropped_run`` closes only a
-        paused row: it stayed running, its heartbeat thread beating, until a
-        restart's sweep marked it crashed and the dashboard offered to
-        resume a run the rebuild had discarded. Only a running row is closed
-        here and only a paused one there, so whichever of the drop and the
-        pause comes last, the row is closed once. Non-fatal."""
+        never reached the row, ``_retire_dropped_run`` (F-87b's drop) closes
+        only a paused row, and the F-84 revert none: it stayed running, its
+        heartbeat thread beating, until a restart's sweep marked it crashed
+        and the dashboard offered to resume a run the rebuild had discarded.
+        Only a running row is closed here and only a paused one there, so
+        whichever of the drop and the pause comes last, the row is closed
+        once. Non-fatal."""
         if not run.journal_run_id:
             return
         try:
@@ -4697,8 +4698,9 @@ class PipelineOrchestrator:
         run finished continues the pipeline instead of ending it there. It
         records what it left paused for ``system_resume``.
 
-        False when the group was not running, or a cancel or a failure ended
-        the run before the pause recorded itself.
+        False when the group was not running, when a cancel or a failure
+        ended the run before the pause recorded itself, or when a rebuild's
+        drop (F-87b) or a revert (F-84) discarded the run before then.
 
         **Important**: We wait for the worker to actually finish flushing
         before transitioning to PAUSED.  Without this, the checkpoint
@@ -4877,11 +4879,14 @@ class PipelineOrchestrator:
         # first and nothing is written here, or its writes follow these.
         #
         # And only on the registered run: a forced rebuild drops a PAUSED
-        # run (F-87b) under this lock without moving it out of PAUSED, and a
-        # pause recorded after the drop made a restart hydrate the dropped
-        # run (P1 follow-up review). Either the drop came first, nothing is
-        # written here and the row is closed below, or the drop finds the
-        # row paused and closes it (_retire_dropped_run).
+        # run (F-87b), and a rebuild's revert (F-84) every run of the
+        # project, a PAUSING one too, under this lock without moving it out
+        # of its state, and a pause recorded after the drop made a restart
+        # hydrate the dropped run (P1 follow-up review). Either the drop came
+        # first, nothing is written here and the row and the early marker
+        # are closed and cleared below, or the drop finds the pause recorded:
+        # F-87b's then retires it (_retire_dropped_run), and the revert
+        # retires none of the runs it drops.
         with self._lock:
             dropped = self._runs.get(key) is not run
             recorded = run.is_paused and not dropped
@@ -4905,10 +4910,30 @@ class PipelineOrchestrator:
                 if resuming:
                     self._system_paused[key] = run
         if not recorded and dropped and run.is_paused:
-            # The drop closes the row only when it reads paused, which this
-            # pause never journaled, so close it here while it is running.
-            # Nothing moves a dropped run any further.
+            # F-87b's drop closes the row only when it reads paused, which
+            # this pause never journaled, and the revert closes none, so
+            # close it here while it is running. Nothing moves a dropped run
+            # any further.
             self._close_unrecorded_pause_row(run)
+            # And clear the early U23 marker this pause wrote (P1 follow-up
+            # review, round 2): F-87b's drop clears the group's marker, but
+            # the revert does not, and a restart hydrated the dropped run
+            # PAUSED from it. Not when a newer run of the group, registered
+            # since, is pausing or paused: the marker is that run's then (a
+            # pausing one writes its early marker right after its PAUSE
+            # transition, outside this lock). Checked and cleared in one
+            # hold, since that run's pause and park transition under this
+            # lock, and its park and its record write the marker in it: a
+            # newer run seen running here writes its marker after the clear.
+            with self._lock:
+                newer = self._runs.get(key)
+                if newer is None or newer.state not in (
+                    PipelineState.PAUSING, PipelineState.PAUSED,
+                ):
+                    try:
+                        RecoveryManager.clear_user_pause_marker(project_id, group)
+                    except Exception:
+                        logger.debug("User pause marker clear failed", exc_info=True)
             logger.info(
                 "Pipeline %s/%s: the run was dropped before the pause recorded "
                 "itself",

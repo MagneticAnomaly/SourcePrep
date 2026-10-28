@@ -864,6 +864,77 @@ def test_a_rebuild_that_drops_the_run_as_the_pause_lands_leaves_no_pause_behind(
         fast_gate.release.set()
 
 
+@pytest.mark.parametrize("parked_since", [False, True], ids=["dropped", "dropped-then-parked"])
+def test_a_rebuild_revert_that_drops_the_run_during_the_pause_leaves_no_pause_behind(
+    pipeline, monkeypatch, parked_since,
+):
+    """P1 follow-up review, round 2: a rebuild's cancel reverts it (F-84),
+    and the revert drops every run of the project, a PAUSING one too, with
+    no marker cleared. Cancelling the hydrated fast_sync of a Rebuild All
+    while the user's pause of the resumed deep run flushed dropped that run
+    before its pause recorded itself: the pause closed the run's row but
+    left the early U23 marker it had written, for the drop to clear, which
+    only F-87b's does. A restart then hydrated the dropped run PAUSED. The
+    pause clears the marker itself now, unless a newer run of the group
+    registered since has written its own (a deep run started parked, as a
+    rebuild's continuation starts it)."""
+    po, project, j = pipeline
+    pid = project.id
+    _no_post_completion_side_work(po, monkeypatch)
+    assert write_reset_barrier(pid, "rebuild", "all")
+    # A restart during the rebuild brings back both groups PAUSED, and the
+    # rebuild with them (U22).
+    _restart(po, project, monkeypatch, detected={FAST[0]: 2, DEEP[0]: 2, FINALIZE[0]: 0})
+    st = po.status(pid)
+    assert st["fast_sync"]["phase"] == "paused"
+    assert st["deep_enrichment"]["phase"] == "paused"
+    assert pid in po._force_from_start_runs
+    # The revert's backup source (F-87c's pre-rebuild checkpoint).
+    (Path(project.path) / ".sourceprep" / ".checkpoints" / "pre_rebuild_0").mkdir(parents=True)
+    real_checkpoint = po._create_checkpoint_if_needed
+    deep_row: list[str] = []
+    cancelled: list[bool] = []
+
+    def checkpoint_then_cancel(run, stage):
+        # The deep pause's flush is done and the pause not yet settled: the
+        # user cancels the hydrated fast_sync, which reverts the rebuild.
+        if not cancelled and run.state.value == "pausing":
+            deep_row.append(run.journal_run_id)
+            cancelled.append(po._cancel_group(pid, "fast_sync"))
+            assert (pid, "deep_enrichment") not in po._runs  # dropped (F-84)
+            if parked_since:
+                with po._parked_starts(pid):
+                    assert po.run_deep_enrichment(pid, force_from_start=True)
+        return real_checkpoint(run, stage)
+
+    monkeypatch.setattr(po, "_create_checkpoint_if_needed", checkpoint_then_cancel)
+    dispatches, _, paused = _pause_while_blocked_on(
+        po, project, monkeypatch, DEEP[2], group="deep_enrichment",
+        start=lambda: po.resume_paused(pid, "deep_enrichment"),
+    )
+
+    assert cancelled == [True]
+    assert not paused
+    assert dispatches == [DEEP[2]]
+    assert j.get_run(deep_row[0]).status == "cancelled"
+    deep = po.status(pid)["deep_enrichment"]
+    if parked_since:
+        # The newer run's pause is its own: the dropped run's left it alone.
+        assert (deep["phase"], deep["current_stage"]) == ("paused", DEEP[0])
+        marker = RecoveryManager.read_user_pause_marker(pid, "deep_enrichment")
+        assert marker is not None, "the dropped run's pause cleared the newer run's marker"
+        assert marker["stage"] == DEEP[0]
+        return
+    assert deep is None
+    assert RecoveryManager.read_user_pause_marker(pid, "deep_enrichment") is None
+
+    # A restart does not bring the dropped run back.
+    _restart(po, project, monkeypatch, detected={
+        FAST[0]: len(FAST), DEEP[0]: 0, FINALIZE[0]: 0,
+    })
+    assert po.status(pid)["deep_enrichment"] is None
+
+
 @pytest.mark.parametrize("overtake", ["cancel", "pause"])
 def test_a_park_overtaken_during_the_start_dispatches_nothing(
     pipeline, monkeypatch, overtake,
