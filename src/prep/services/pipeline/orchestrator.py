@@ -2163,6 +2163,33 @@ class PipelineOrchestrator:
         """Cancel the Finalize group."""
         return self._cancel_group(project_id, "finalize")
 
+    def cancel_live_runs(self, project_id: str) -> bool:
+        """Cancel the project's active or paused runs, whichever groups hold
+        them (a solo finalize stage's too). True when one was cancelled.
+
+        Integration review BACK-1: Stop rebuild and the forced full reset
+        cancelled fast_sync, then deep enrichment, then finalize. After a
+        restart mid-Rebuild-All only a later group has a run, and fast_sync's
+        cancel, finding none, reverted the rebuild and dropped that run with
+        its worker still running. Active runs go first: hydration can bring
+        back more than one paused group, and a rebuild's cancel reverts it,
+        which retires the rest. With no live run, a rebuild nothing runs for
+        is still reverted, as the old chain's no-run cancels did.
+        """
+        with self._lock:
+            live = [
+                (key[1], run) for key, run in self._runs.items()
+                if key[0] == project_id and (run.is_active or run.is_paused)
+            ]
+        if not live:
+            self._revert_runless_rebuild(project_id)
+            return False
+        live.sort(key=lambda entry: not entry[1].is_active)
+        cancelled = False
+        for group, _run in live:
+            cancelled = self._cancel_group(project_id, group) or cancelled
+        return cancelled
+
     def cancel_archeology(self, project_id: str) -> bool:
         """Cancel a running archeology build (Plan 2026-09-08, addendum D2).
 
@@ -4061,7 +4088,7 @@ class PipelineOrchestrator:
             except Exception:
                 pass
 
-    def _cancel_group(self, project_id: str, group: str) -> bool:
+    def _cancel_group(self, project_id: str, group: str, *, revert: bool = True) -> bool:
         """Cancel a running group using state machine events.
 
         F-84: If the group being cancelled was a REBUILD (force_from_start),
@@ -4069,6 +4096,10 @@ class PipelineOrchestrator:
         backup. Without this, cancelling mid-rebuild leaves the index in a
         torn state (fresh structural + stale deep enrichment). The branch
         snapshot captured at fast_sync start holds the pre-rebuild state.
+        ``revert=False`` cancels without it.
+
+        A group with no run is the dashboard dismissing a zombie card: that
+        reverts only a rebuild no run is left for (``_revert_runless_rebuild``).
         """
         was_rebuild = project_id in self._force_from_start_runs
         with self._lock:
@@ -4082,13 +4113,8 @@ class PipelineOrchestrator:
                     return False
 
         if not run:
-            # Still handle rebuild flag cleanup + revert if caller is
-            # dismissing a zombie cancelled card. Outside the lock: the
-            # revert takes it to drop the project's runs, and it is not
-            # reentrant (the cancel deadlocked whenever a backup existed).
-            if was_rebuild:
-                self._force_from_start_runs.discard(project_id)
-                self._revert_rebuild_to_backup(project_id)
+            if revert:
+                self._revert_runless_rebuild(project_id)
             return False
 
         # Cancel the current stage's build
@@ -4131,7 +4157,8 @@ class PipelineOrchestrator:
         # by a queued worker starting immediately.
         if was_rebuild:
             self._force_from_start_runs.discard(project_id)
-            self._revert_rebuild_to_backup(project_id)
+            if revert:
+                self._revert_rebuild_to_backup(project_id)
 
         # Cancel discards the run — clear the user-pause marker so a
         # subsequent restart does not resurrect the cancelled run as
@@ -4566,6 +4593,49 @@ class PipelineOrchestrator:
                 exc_info=True,
             )
 
+    def _revert_runless_rebuild(self, project_id: str) -> None:
+        """F-84 for a rebuild whose cancel finds no run: the dashboard
+        dismissing a zombie card, or a restart that hydrated nothing.
+
+        Integration review BACK-1: this reverted whenever the rebuild flag
+        was set. After a restart mid-Rebuild-All fast_sync has no run, so
+        Stop rebuild's cancel of fast_sync reverted, and the revert dropped
+        the live deep enrichment run without cancelling it. BACK-2: the flag
+        also outlived a Regenerate or a Rebuild Enrichment, and a later
+        cancel overlaid a backup onto the index. Now it reverts only while a
+        rebuild is in flight (its barrier is up) and the project has no
+        registered run at all, decided under our lock with the flag's
+        discard. Otherwise the flag stays for the live run's own cancel,
+        which reverts the usual way.
+        """
+        if project_id not in self._force_from_start_runs:
+            return
+        if not self._rebuild_barrier_up(project_id):
+            return
+        with self._lock:
+            if project_id not in self._force_from_start_runs:
+                return  # another cancel has reverted it
+            if any(key[0] == project_id for key in self._runs):
+                return
+            self._force_from_start_runs.discard(project_id)
+        # Outside the lock: the revert takes it to drop the project's runs,
+        # and it is not reentrant (the cancel deadlocked whenever a backup
+        # existed).
+        self._revert_rebuild_to_backup(project_id)
+
+    @staticmethod
+    def _rebuild_barrier_up(project_id: str) -> bool:
+        """True while a rebuild's reset barrier is up. The rebuild routes
+        write reason ``rebuild``; the resets write their own reasons."""
+        try:
+            from prep.services.pipeline.recovery import read_reset_barrier
+
+            info = read_reset_barrier(project_id)
+        except Exception:
+            logger.debug("Reset barrier read failed for %s", project_id, exc_info=True)
+            return False
+        return info is not None and info.get("reason") == "rebuild"
+
     def _revert_rebuild_to_backup(self, project_id: str) -> None:
         """Restore a project's pipeline data from the most recent backup.
 
@@ -4670,11 +4740,34 @@ class PipelineOrchestrator:
         # keeps the per-stage paused styling. The backup data on disk is
         # now authoritative — the stale state machines have nothing to
         # contribute and would confuse resume detection.
+        #
+        # Integration review BACK-1: retire what the drop would orphan. A
+        # running or queued run is cancelled first, the usual way, while it
+        # is still registered, so its slot's FAILED listener finds it: the
+        # worker is told to stop and the scheduler slot, heartbeat and
+        # journal row are released and closed. Dropped bare, it went on
+        # writing into the reverted index with the scheduler held. The
+        # caller has discarded the rebuild flag, and the cancel passes
+        # revert=False besides, so it does not revert again. A paused run is
+        # retired as F-87b's drop retires one. The caller's own run is
+        # cancelled already, and a pausing or cancelling run is the pause's
+        # or cancel's in flight to settle (_pause_group handles the drop).
         try:
             with self._lock:
-                stale_keys = [k for k in self._runs.keys() if k[0] == project_id]
-                for k in stale_keys:
+                live = [
+                    k[1] for k, run in self._runs.items()
+                    if k[0] == project_id
+                    and run.state in (PipelineState.RUNNING, PipelineState.QUEUED)
+                ]
+            for group in live:
+                self._cancel_group(project_id, group, revert=False)
+            with self._lock:
+                dropped = [(k, run) for k, run in self._runs.items() if k[0] == project_id]
+                for k, _run in dropped:
                     del self._runs[k]
+            for k, run in dropped:
+                if run.is_paused:
+                    self._retire_dropped_run(project_id, k[1], run)
         except Exception:
             logger.debug("Failed to clear stale runs after revert", exc_info=True)
 
@@ -4888,8 +4981,8 @@ class PipelineOrchestrator:
         # hydrate the dropped run (P1 follow-up review). Either the drop came
         # first, nothing is written here and the row and the early marker
         # are closed and cleared below, or the drop finds the pause recorded:
-        # F-87b's then retires it (_retire_dropped_run), and the revert
-        # retires none of the runs it drops.
+        # F-87b's or the revert's then retires it (_retire_dropped_run; the
+        # revert retired none until integration review BACK-1).
         with self._lock:
             dropped = self._runs.get(key) is not run
             recorded = run.is_paused and not dropped
@@ -4913,21 +5006,21 @@ class PipelineOrchestrator:
                 if resuming:
                     self._system_paused[key] = run
         if not recorded and dropped and run.is_paused:
-            # F-87b's drop closes the row only when it reads paused, which
-            # this pause never journaled, and the revert closes none, so
-            # close it here while it is running. Nothing moves a dropped run
-            # any further.
+            # F-87b's drop and the revert's close the row only when it reads
+            # paused, which this pause never journaled, so close it here
+            # while it is running. Nothing moves a dropped run any further.
             self._close_unrecorded_pause_row(run)
             # And clear the early U23 marker this pause wrote (P1 follow-up
             # review, round 2): F-87b's drop clears the group's marker, but
-            # the revert does not, and a restart hydrated the dropped run
-            # PAUSED from it. Not when a newer run of the group, registered
-            # since, is pausing or paused: the marker is that run's then (a
-            # pausing one writes its early marker right after its PAUSE
-            # transition, outside this lock). Checked and cleared in one
-            # hold, since that run's pause and park transition under this
-            # lock, and its park and its record write the marker in it: a
-            # newer run seen running here writes its marker after the clear.
+            # the revert leaves a pausing run to this pause, and a restart
+            # hydrated the dropped run PAUSED from it. Not when a newer run
+            # of the group, registered since, is pausing or paused: the
+            # marker is that run's then (a pausing one writes its early
+            # marker right after its PAUSE transition, outside this lock).
+            # Checked and cleared in one hold, since that run's pause and
+            # park transition under this lock, and its park and its record
+            # write the marker in it: a newer run seen running here writes
+            # its marker after the clear.
             with self._lock:
                 newer = self._runs.get(key)
                 if newer is None or newer.state not in (

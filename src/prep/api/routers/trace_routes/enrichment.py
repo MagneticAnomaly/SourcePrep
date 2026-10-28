@@ -1445,10 +1445,11 @@ def index_destroy_project(project_id: str, force: bool = False) -> Dict[str, Any
         from prep.core.events import get_progress_manager
         get_progress_manager().request_cancel(project_id)
         try:
+            # The project's live runs, whichever groups hold them: cancelling
+            # fast_sync first reverted and dropped a live deep run after a
+            # restart mid-Rebuild-All, uncancelled (integration review BACK-1).
             from prep.services.pipeline_orchestrator import pipeline_orchestrator
-            pipeline_orchestrator.cancel_fast_sync(project_id)
-            pipeline_orchestrator.cancel_deep_enrichment(project_id)
-            pipeline_orchestrator.cancel_finalize(project_id)
+            pipeline_orchestrator.cancel_live_runs(project_id)
         except Exception:
             logger.debug("force reset: orchestrator cancel raised", exc_info=True)
         for state_map in (_deep_analysis_state, _epistemic_state, _cluster_state, _deepening_state):
