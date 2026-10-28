@@ -156,6 +156,12 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
   // the DEFAULT_CONFIG placeholder (or, in the switch render, the previous
   // project's), which nothing may edit or save.
   const [configLoadedFor, setConfigLoadedFor] = useState<string | null>(null)
+  // The project whose config load failed every attempt (the toast says so):
+  // its settings pages offer a Retry (retryConfigLoad), which re-runs the
+  // load. App selects with the bare setter, so re-selecting the selected
+  // project does nothing.
+  const [configLoadFailedFor, setConfigLoadFailedFor] = useState<string | null>(null)
+  const [configLoadRetry, setConfigLoadRetry] = useState(0)
   // A pending autosave, bound to the project its edit was made on: App's
   // debounce saves it to that project, and leaving the project saves it at
   // once (after handleSaveConfig below). It used to be the bare configDirty
@@ -233,8 +239,10 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
 
   // ── Self-hydrate on project change ───────────────────────────
 
+  // (Also re-run by retryConfigLoad, once the config load has failed.)
   useEffect(() => {
     setConfigLoadedFor(null)
+    setConfigLoadFailedFor(null)
     if (!selectedProjectId) return
     setProjectConfig(DEFAULT_CONFIG)
     // The effect owns its abort: the next switch (or unmount) cancels this
@@ -312,12 +320,19 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
         }
       }
       if (!signal.aborted) {
-        onErrorRef.current('Couldn’t load this project’s settings. Select it again to retry.', 'warning')
+        setConfigLoadFailedFor(pid)
+        onErrorRef.current('Couldn\u2019t load this project\u2019s settings. Open Settings to retry.', 'warning')
       }
     }
     void hydrateConfig(selectedProjectId)
     return () => ac.abort()
-  }, [api, selectedProjectId, refreshStatus])
+  }, [api, selectedProjectId, refreshStatus, configLoadRetry])
+
+  const configLoadFailed = selectedProjectId !== null && configLoadFailedFor === selectedProjectId
+  /** Loads the selected project's config again, once every attempt failed. */
+  const retryConfigLoad = useCallback(() => {
+    if (configLoadFailed) setConfigLoadRetry((n) => n + 1)
+  }, [configLoadFailed])
 
   // Auto-select the first SELECTABLE project. Locked projects (archived, or
   // over the Free-tier slot limit) are excluded: ProjectList.tsx:75-85 refuses
@@ -957,6 +972,7 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
     projectSummaries,
     projectConfig,
     configLoadedFor,
+    configLoadFailed,
     configDirty,
     configEditRev,
     buildingProjects,
@@ -977,6 +993,7 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
     handleBuild,
     handleSaveConfig,
     handleProjectConfigChange,
+    retryConfigLoad,
     handleDetectStack,
     handleToggleActive,
     handleSetAutoBuild,

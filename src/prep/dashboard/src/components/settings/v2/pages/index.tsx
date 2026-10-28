@@ -1,3 +1,4 @@
+import { Button } from '@prep/ui';
 import type { AdvancedConfig, DeepAnalysisSchedule, LicenseStatus, LicenseTier, ProjectConfig, UserRole } from '@prep/ui';
 import type { SettingsPageId } from '../routeParser';
 import { SettingsPage } from '../SettingsPage';
@@ -23,6 +24,10 @@ export interface PageHostProps {
   projectName: string | null;
   /** The selected project's config; null while it loads (or with none selected). */
   projectConfigTyped: ProjectConfig | null;
+  /** Every attempt to load the selected project's config failed; the project
+   *  pages say so in place of their loading state, with a Retry. */
+  projectConfigLoadFailed: boolean;
+  onRetryProjectConfig: () => void;
   projectSaving: boolean;
   onProjectChange: (next: ProjectConfig) => void;
   onDetectStack?: () => Promise<{
@@ -115,6 +120,19 @@ export interface PageHostProps {
   onDestroyDeepEnrichment: () => void;
 }
 
+/** What the project pages show until the selected project's config loads. */
+function ProjectSettingsLoading({ host }: { host: PageHostProps }) {
+  if (!host.projectConfigLoadFailed) return <>{'Loading this project\u2019s settings\u2026'}</>;
+  return (
+    <div className="flex items-center gap-3">
+      <span>{'Couldn\u2019t load this project\u2019s settings.'}</span>
+      <Button variant="outline" size="sm" onClick={host.onRetryProjectConfig}>
+        Retry
+      </Button>
+    </div>
+  );
+}
+
 export function renderSettingsPage(id: SettingsPageId, host: PageHostProps) {
   switch (id) {
     case 'sources':
@@ -130,7 +148,7 @@ export function renderSettingsPage(id: SettingsPageId, host: PageHostProps) {
         <SettingsPage title="Sources & Scope" scope="project">
           <div className="text-sm text-text-muted">
             {host.activeProjectId
-              ? 'Loading this project\u2019s settings\u2026'
+              ? <ProjectSettingsLoading host={host} />
               : 'Select a project to configure sources.'}
           </div>
         </SettingsPage>
@@ -147,7 +165,7 @@ export function renderSettingsPage(id: SettingsPageId, host: PageHostProps) {
         <SettingsPage title="Trace & Indexing" scope="project">
           <div className="text-sm text-text-muted">
             {host.activeProjectId
-              ? 'Loading this project\u2019s settings\u2026'
+              ? <ProjectSettingsLoading host={host} />
               : 'Select a project to configure trace settings.'}
           </div>
         </SettingsPage>
@@ -164,7 +182,7 @@ export function renderSettingsPage(id: SettingsPageId, host: PageHostProps) {
       ) : (
         <SettingsPage title="Deep Analysis" scope="project">
           <div className="text-sm text-text-muted">
-            {'Loading this project\u2019s settings\u2026'}
+            <ProjectSettingsLoading host={host} />
           </div>
         </SettingsPage>
       );

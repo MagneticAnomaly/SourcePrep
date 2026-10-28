@@ -256,10 +256,10 @@ function App() {
   // (includedPathsRef.current is updated below after useFileSystem runs)
   const {
     selectedProjectId, selectedProject, projectStatus, projectStatusUnreachable, projectSummaries,
-    projectConfig, configLoadedFor, configDirty, configEditRev, transientCompleteProjects,
+    projectConfig, configLoadedFor, configLoadFailed, configDirty, configEditRev, transientCompleteProjects,
     setSelectedProjectId, refreshProjects, refreshStatus,
     handleAddProject, handleArchiveProject, handleUnarchiveProject, handleDeleteProject, handleBuild,
-    handleSaveConfig, handleProjectConfigChange, handleDetectStack,
+    handleSaveConfig, handleProjectConfigChange, retryConfigLoad, handleDetectStack,
     handleToggleActive, handleSetAutoBuild, handleSetPriority, handleSetPipelineMode,
     gateState, vendorScan,
     handleGate1FixFirst, handleGate1ForceExclude, handleGate1Continue,
@@ -1213,6 +1213,9 @@ function App() {
           // Only the selected project's own config: the pages show a loading
           // state while it loads, so the placeholder cannot be edited.
           projectConfigTyped: selectedProjectId && configLoadedFor === selectedProjectId ? projectConfig : null,
+          // Every attempt failed: the pages offer a Retry in its place.
+          projectConfigLoadFailed: configLoadFailed,
+          onRetryProjectConfig: retryConfigLoad,
           projectSaving,
           onProjectChange: handleProjectConfigChange,
           onDetectStack: selectedProjectId ? handleDetectStack : undefined,

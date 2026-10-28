@@ -208,14 +208,47 @@ describe('useProjectManager — config load in App\'s hook order', () => {
     expect(h.result.current.pm.projectConfig.include_globs).toEqual(['src/**/*.rs'])
   })
 
-  it('a config load that keeps failing says so', async () => {
+  it('a config load that keeps failing says so, and where to retry it', async () => {
     const { h, client, onError } = await mount()
     vi.mocked(client.getProject).mockImplementation(async () => { throw new Error('timed out') })
     act(() => h.result.current.pm.setSelectedProjectId('B'))
     await settle(10000)
     expect(h.result.current.pm.configLoadedFor).toBeNull()
+    expect(h.result.current.pm.configLoadFailed).toBe(true)
     expect(onError).toHaveBeenCalledTimes(1)
     expect(onError.mock.calls[0][0]).toMatch(/settings/i)
+    // The project pages' Retry (settings/v2/pages); App selects with the
+    // bare setter, so selecting the selected project again does nothing.
+    expect(onError.mock.calls[0][0]).toMatch(/Open Settings to retry/)
+  })
+
+  it('a config load that kept failing is loaded again on a retry', async () => {
+    // The toast said "Select it again to retry": re-selecting the selected
+    // project is a no-op, so the pages stayed on their loading state.
+    const { h, client } = await mount()
+    const getProject = vi.mocked(client.getProject)
+    const answer = getProject.getMockImplementation()!
+    getProject.mockImplementation(async () => { throw new Error('timed out') })
+    act(() => h.result.current.pm.setSelectedProjectId('B'))
+    await settle(10000)
+    expect(h.result.current.pm.configLoadFailed).toBe(true)
+    getProject.mockImplementation(answer)
+    act(() => h.result.current.pm.retryConfigLoad())
+    expect(h.result.current.pm.configLoadFailed).toBe(false)
+    await settle(1000)
+    expect(h.result.current.pm.configLoadedFor).toBe('B')
+    expect(h.result.current.pm.projectConfig.include_globs).toEqual(['src/**/*.rs'])
+  })
+
+  it('a retry once the config is loaded loads nothing', async () => {
+    const { h, client } = await mount()
+    const loads = vi.mocked(client.getProject).mock.calls.length
+    editGlobs(h, ['edited/**'])
+    act(() => h.result.current.pm.retryConfigLoad())
+    await settle(1000)
+    expect(vi.mocked(client.getProject).mock.calls).toHaveLength(loads)
+    expect(h.result.current.pm.configLoadedFor).toBe('A')
+    expect(h.result.current.pm.projectConfig.include_globs).toEqual(['edited/**'])
   })
 
   it('a switch drops the late config answer of the project it left', async () => {
