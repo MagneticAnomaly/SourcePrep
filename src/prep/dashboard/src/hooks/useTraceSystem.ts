@@ -6,6 +6,7 @@ import {
   type PipelineStatus,
   type CrashedPipelineRun,
 } from '@prep/ui'
+import { useProjectBoundState } from './useProjectBoundState'
 
 // ── Inline types (not exported from @prep/ui as named types) ──
 
@@ -131,10 +132,15 @@ export function useTraceSystem(selectedProjectId: string | null, deps: UseTraceS
   // Phase 25: Crash Protection
   const [crashedRuns, setCrashedRuns] = useState<CrashedPipelineRun[]>([])
 
-  const [traceStatus, setTraceStatus] = useState<TraceStatus>({
+  // Phase 145 review: bound to the project they were fetched for
+  // (useProjectBoundState). The SSE completion refreshes (+0/+1/+3 s, never
+  // cleared) and fetchTraceCoverage (1-45 s) wrote the previous project's
+  // trace data into the next one's panel after a switch. Every writer below
+  // uses the setter of the render that started it, so its project's.
+  const [traceStatus, setTraceStatus] = useProjectBoundState<TraceStatus>(selectedProjectId, {
     enabled: false, exists: false, building: false, counts: { nodes: 0, edges: 0 },
   })
-  const [traceCoverage, setTraceCoverage] = useState<TraceCoverage>({
+  const [traceCoverage, setTraceCoverage] = useProjectBoundState<TraceCoverage>(selectedProjectId, {
     summary: null, untraced: [], stale: [], traced: [], excluded: [], building: false, loading: false,
   })
 
