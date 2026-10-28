@@ -2487,6 +2487,53 @@ def test_a_run_ending_during_a_rebuilds_setup_leaves_the_rebuild_its_flag(
     assert started == [True]
 
 
+def test_an_ending_runs_check_and_discard_of_the_flag_are_one_step(pipeline, monkeypatch):
+    """BACK-2 follow-up (race): an ending run drops the rebuild flag when
+    the project has no live run, and a forced start registers its run and
+    sets the flag in one hold of our lock (_start_group). Checked in one
+    hold and discarded in another, a forced start that registered between
+    the two lost its flag to the ending run, and the rebuild ran as a plain
+    run. The check and the discard are one hold: a start lands before both
+    or after both."""
+    import sys
+
+    po, project, _ = pipeline
+    pid = project.id
+    real = po._lock
+    rebuild = PipelineGroupStateMachine(project_id=pid, group="fast_sync", stages=FAST)
+    assert rebuild.transition(Event.START)
+    registered: list[bool] = []
+
+    class _Lock:
+        """Our lock, with a forced start's registration let in after the
+        first hold _drop_leftover_rebuild_flag releases."""
+
+        def __enter__(self):
+            real.acquire()
+
+        def __exit__(self, *exc):
+            real.release()
+            frame = sys._getframe(1)
+            while frame is not None and not registered:
+                if frame.f_code.co_name == "_drop_leftover_rebuild_flag":
+                    registered.append(True)
+                    with real:  # as _start_group registers a forced run
+                        po._runs[(pid, "fast_sync")] = rebuild
+                        po._force_from_start_runs.add(pid)
+                frame = frame.f_back
+            return False
+
+        def locked(self):
+            return real.locked()
+
+    monkeypatch.setattr(po, "_lock", _Lock())
+
+    po._drop_leftover_rebuild_flag(pid)
+
+    assert registered, "the drop took no hold of the lock"
+    assert pid in po._force_from_start_runs, "the ending run dropped the new rebuild's flag"
+
+
 @pytest.mark.parametrize("live", [True, False], ids=["rebuild-running", "no-run"])
 def test_clear_project_never_reverts_a_rebuild(pipeline, monkeypatch, live):
     """BACK-2: clear_project, which the resets call before they wipe,
