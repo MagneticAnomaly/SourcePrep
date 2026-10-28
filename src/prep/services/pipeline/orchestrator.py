@@ -386,8 +386,14 @@ class PipelineOrchestrator:
         self._force_from_start_runs: set[str] = set()
         # Phase 145 P1 review: the project whose group start, on this
         # thread, lands PAUSED at its first stage instead of dispatching it
-        # (``_parked_starts``, ``_park_started_run``).
+        # (``_parked_starts``, ``_park_started_run``), and, while a system
+        # pause settles, the list the parked run is reported to.
         self._parking = threading.local()
+        # What each system pause left paused, keyed by the (project_id,
+        # group) it paused: that run, or the run its settle parked. Popped
+        # by system_resume, which resumes only that run (P1 follow-up
+        # review).
+        self._system_paused: dict[tuple[str, str], PipelineGroupStateMachine] = {}
         # Phase 91: Drain timeout checker (runs every 30s while swarm window is active)
         self._drain_timer: threading.Timer | None = None
 
@@ -1583,7 +1589,8 @@ class PipelineOrchestrator:
         )
 
         # Resume from the same stage — worker re-reads LLM config at start.
-        # (Or the next group, if the paused stage was this group's last.)
+        # (Or the group the pipeline continued into, parked, if the paused
+        # stage was this group's last; nothing, if nothing was left paused.)
         resumed = self.system_resume(project_id, group)
         return {
             "swapped": resumed,
@@ -1660,8 +1667,8 @@ class PipelineOrchestrator:
             self.system_resume(project_id, active_group)
             return {"reloaded": False, "reason": f"rebuild_failed: {e}"}
 
-        # Step 3: Resume the paused stage (or the next group, if the paused
-        # stage was this group's last)
+        # Step 3: Resume the paused stage (or the group the pipeline
+        # continued into, parked, if the paused stage was this group's last)
         resumed = self.system_resume(project_id, active_group)
 
         return {
@@ -2227,15 +2234,28 @@ class PipelineOrchestrator:
 
     def system_resume(self, project_id: str, group: str) -> bool:
         """Resume what ``system_pause(project_id, group)`` left paused:
-        ``group``, or, when the pause flush finished ``group``'s last stage,
-        the group the pipeline continued into. False when nothing is paused
-        (the pipeline had nothing left to run) or the resume was refused.
-        No other group of the project can have been paused while ``group``
-        ran (F-64, ``_start_group``), so a paused one is the one the pause
-        parked.
+        ``group``'s run, or, when the pause flush finished ``group``'s last
+        stage, the run the pipeline continued into, parked at its first
+        stage. False, resuming nothing, when that pause left nothing paused
+        (the pipeline had nothing left to run, or stopped before a group
+        another actor holds), when the run it left is no longer the
+        registered, PAUSED run of its group (resumed, cancelled or dropped
+        since), or when the resume was refused.
+
+        Only the pause's own record counts (P1 follow-up review): another
+        group of the project can be paused as well, since hydration brings
+        back every group with partial state on disk, and resuming the
+        project's first paused group started a run nobody had resumed.
         """
-        target = self.pause_outcome(project_id, group)["paused_group"] or group
-        return self.resume_paused(project_id, target)
+        with self._lock:
+            run = self._system_paused.pop((project_id, group), None)
+            if (
+                run is None
+                or self._runs.get((project_id, run.group)) is not run
+                or not run.is_paused
+            ):
+                return False
+        return self.resume_paused(project_id, run.group)
 
     def resume_paused(self, project_id: str, group: str) -> bool:
         """Resume a paused pipeline group from the stage it was paused at.
@@ -3011,6 +3031,11 @@ class PipelineOrchestrator:
                 journal.run_paused(sm.journal_run_id)
             except Exception:
                 logger.debug("Journal pause write failed", exc_info=True)
+        # A system pause settling on this thread leaves this run for
+        # system_resume (_pause_group).
+        report = getattr(self._parking, "parked", None)
+        if report is not None:
+            report.append(sm)
         self._emit_pipeline_status(project_id)
         logger.info(
             "Pipeline %s/%s started paused at stage %s: the pause carried "
@@ -4622,7 +4647,8 @@ class PipelineOrchestrator:
 
         ``resuming`` marks a system pause (``system_pause``): the caller
         changes something and resumes right after, so a pause that finds the
-        run finished continues the pipeline instead of ending it there.
+        run finished continues the pipeline instead of ending it there. It
+        records what it left paused for ``system_resume``.
 
         False when the group was not running, or a cancel or a failure ended
         the run before the pause recorded itself.
@@ -4642,6 +4668,10 @@ class PipelineOrchestrator:
             # RUNNING → PAUSING
             if not run.transition(Event.PAUSE):
                 return False
+            if resuming:
+                # This pause's record replaces an earlier one's, set below
+                # only when it leaves something paused.
+                self._system_paused.pop(key, None)
 
         # Phase 118 U23: persist the pause marker IMMEDIATELY, before any
         # worker interaction or wait. The original code wrote the marker
@@ -4737,10 +4767,23 @@ class PipelineOrchestrator:
                 RecoveryManager.clear_user_pause_marker(project_id, group)
             except Exception:
                 logger.debug("User pause marker clear failed", exc_info=True)
-            self._finish_completed_run(
-                run, continue_pipeline=resuming,
-                park_next=resuming or self._rebuild_continues_past(project_id, group),
-            )
+            # A system pause records the run its continuation parked, which
+            # _park_started_run reports on this thread. None is parked when
+            # the pipeline had nothing left to run or stopped before a group
+            # another actor holds (a group hydrated paused, say), and then
+            # system_resume resumes nothing.
+            parked: list[PipelineGroupStateMachine] = []
+            self._parking.parked = parked if resuming else None
+            try:
+                self._finish_completed_run(
+                    run, continue_pipeline=resuming,
+                    park_next=resuming or self._rebuild_continues_past(project_id, group),
+                )
+            finally:
+                self._parking.parked = None
+            if parked:
+                with self._lock:
+                    self._system_paused[key] = parked[-1]
             self._emit_pipeline_status(project_id)
             logger.info(
                 "Pipeline %s/%s: every stage finished during the pause flush "
@@ -4802,6 +4845,8 @@ class PipelineOrchestrator:
                         journal.run_paused(run.journal_run_id)
                     except Exception:
                         logger.debug("Journal pause write failed", exc_info=True)
+                if resuming:
+                    self._system_paused[key] = run
         if not recorded:
             logger.info(
                 "Pipeline %s/%s: the run left PAUSED before the pause recorded "

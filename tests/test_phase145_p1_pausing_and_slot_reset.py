@@ -1160,3 +1160,44 @@ def test_llm_mode_switch_as_fast_syncs_last_stage_ends_continues_the_pipeline(
     assert saved and saved[0]["llm_config"]["assignment_mode"] == "mapped"
     _assert_ran_to_finalize(po, j, pid, PIPELINE_GROUPS)
     assert dispatches == FAST + DEEP + FINALIZE
+
+
+@pytest.mark.parametrize("caller", ["swap_model", "hot_scope_reload"])
+def test_a_system_pause_resumes_no_hydrated_group_it_did_not_pause(
+    pipeline, monkeypatch, caller,
+):
+    """P1 follow-up review: ``system_resume`` resumed the project's first
+    paused group, since no other group could be paused while ``group`` ran
+    (F-64). Hydration can leave two: a restart over partial fast_sync and
+    deep enrichment state brings both back PAUSED. The user resumes
+    fast_sync, a system pause settles its last stage, the continuation stops
+    at the paused deep run, and the resume then started that deep run, which
+    nobody had resumed. A system resume now resumes only what its own pause
+    left paused: here nothing."""
+    po, project, j = pipeline
+    pid = project.id
+    _no_post_completion_side_work(po, monkeypatch)
+    _restart(po, project, monkeypatch, detected={FAST[0]: 2, DEEP[0]: 2, FINALIZE[0]: 0})
+    st = po.status(pid)
+    assert st["fast_sync"]["phase"] == "paused"
+    assert st["deep_enrichment"]["phase"] == "paused"
+
+    pause = {
+        "swap_model": lambda: po.swap_model(pid, "fast_sync"),
+        "hot_scope_reload": lambda: po.hot_scope_reload(pid),
+    }[caller]
+    dispatches, seen, result = _pause_while_blocked_on(
+        po, project, monkeypatch, FAST[-1], group="fast_sync",
+        start=lambda: po.resume_paused(pid, "fast_sync"), pause=pause,
+    )
+
+    assert seen["state"] == "pausing"
+    if caller == "swap_model":
+        assert result == {"swapped": False, "paused_at_stage": FAST[-1], "resumed": False}
+    else:
+        assert not result["reloaded"] and result["group"] == "fast_sync"
+    st = po.status(pid)
+    assert st["fast_sync"]["phase"] == "completed"
+    assert st["deep_enrichment"]["phase"] == "paused"
+    assert st["deep_enrichment"]["current_stage"] == DEEP[2]
+    assert not set(DEEP) & set(dispatches), "a stage of the hydrated deep run ran"
