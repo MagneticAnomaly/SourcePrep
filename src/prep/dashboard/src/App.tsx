@@ -239,9 +239,10 @@ function App() {
   // ── Project manager (hook — SM-1 Phase C1) ─────────────────
   // Owns: projects, selectedProjectId, projectStatuses, buildingProjects,
   // transientCompleteProjects, projectConfig, configDirty, and related actions.
-  // Signal/isHydrating refs — populated by useHydrationController below,
-  // but available to useProjectManager's effects which run after all hooks.
-  const hydrationSignalRef = useRef<AbortSignal | undefined>(undefined)
+  // isHydrating ref — populated by useHydrationController below, but
+  // available to useProjectManager's effects which run after all hooks.
+  // (Not the controller's signal: the controller replaces it, aborting the
+  // old one, during the switch render, after this hook has read it.)
   const hydrationIsHydratingRef = useRef(false)
 
   const project = useProjectManager({
@@ -250,7 +251,6 @@ function App() {
     refreshWatchStatus: async (pid) => { await watchHookPlaceholder.current?.refreshWatchStatus?.(pid) },
     fetchFileTree: async (pid) => { await fetchFileTreeRef.current?.(pid) },
     includedPaths: includedPathsRef.current,
-    signal: hydrationSignalRef.current,
     isHydrating: hydrationIsHydratingRef.current,
   })
   // (includedPathsRef.current is updated below after useFileSystem runs)
@@ -331,7 +331,6 @@ function App() {
   // Coordinates project-switch: debounces ID, manages AbortController,
   // tracks hydration progress to suppress polls during transition.
   const hydration = useHydrationController(selectedProjectId)
-  hydrationSignalRef.current = hydration.signal
   hydrationIsHydratingRef.current = hydration.isHydrating
 
   // Derive which project (if any) holds exclusive priority

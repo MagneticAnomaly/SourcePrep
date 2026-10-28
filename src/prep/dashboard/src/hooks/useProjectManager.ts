@@ -85,8 +85,6 @@ export interface UseProjectManagerDeps {
   /** Currently included paths in file tree (for selective build) */
   includedPaths?: Set<string>
   /** Whether auto-rebuild is enabled */
-  /** AbortSignal from hydration controller — aborted on project switch */
-  signal?: AbortSignal
   /** True while hydration is in progress — suppress polls */
   isHydrating?: boolean
 }
@@ -118,8 +116,6 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
   // The assignment is deferred to after projectConfig is declared (line ~157)
   // to avoid the TDZ trap that contract §12 documents for selectedProject.
   const autoRebuildEnabledRef = useRef(false)
-  const signalRef = useRef(deps.signal)
-  signalRef.current = deps.signal
   const isHydratingRef = useRef(deps.isHydrating)
   isHydratingRef.current = deps.isHydrating
 
@@ -218,17 +214,24 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
   useEffect(() => {
     if (!selectedProjectId) return
     setProjectConfig(DEFAULT_CONFIG)
+    // The effect owns its abort: the next switch (or unmount) cancels this
+    // project's loads. It used to read the hydration controller's signal,
+    // which App passes in before the controller runs; the controller aborts
+    // it during the switch render, so every answer was dropped and
+    // projectConfig stayed DEFAULT_CONFIG for every project in a production
+    // build (StrictMode's dev double render re-read the ref after the swap).
+    const ac = new AbortController()
+    const signal = ac.signal
     // Hydrate project status with retry — the daemon may be busy with pipeline
     // work and time out on the first attempt. refreshStatus swallows errors
     // (correct for polling), so we call the API directly for hydration.
-    const signal = signalRef.current
     const hydrateStatus = async (pid: string) => {
       const delays = [2000, 4000] // retry after 2s, then 4s
       for (let attempt = 0; attempt <= delays.length; attempt++) {
-        if (signal?.aborted) return
+        if (signal.aborted) return
         try {
           const status = await api.getProjectStatus(pid)
-          if (signal?.aborted) return
+          if (signal.aborted) return
           setProjectStatuses((prev) => ({ ...prev, [pid]: status }))
           markPollSuccess(pid)
           if (!status.building) {
@@ -246,7 +249,7 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
     void hydrateStatus(selectedProjectId)
     // Load project config
     api.getProject(selectedProjectId).then((data) => {
-      if (signal?.aborted) return
+      if (signal.aborted) return
       const cfg = data.project.config
       if (cfg) {
         setProjectConfig((prev) => ({
@@ -271,6 +274,7 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
         setConfigDirty(false)
       }
     }).catch(() => {})
+    return () => ac.abort()
   }, [api, selectedProjectId, refreshStatus])
 
   // Auto-select the first SELECTABLE project. Locked projects (archived, or
