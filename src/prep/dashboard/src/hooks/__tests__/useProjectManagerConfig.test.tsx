@@ -375,7 +375,7 @@ describe('useProjectManager — the toggles change the selected project\'s own c
 
   it.each<[string, (pm: PM) => unknown, Partial<ProjectConfig>]>([
     ['Serve over MCP', (pm) => pm.handleToggleActive('A', false), { active: false }],
-    ['star', (pm) => pm.handleToggleStar('A', true), { is_starred: true }],
+    ['star', (pm) => pm.handleToggleStar('A', true), { is_starred: true, priority_level: 'boost' }],
     ['priority cycle', (pm) => pm.handleCyclePriority('A'), { is_starred: true, priority_level: 'boost' }],
     ['priority', (pm) => pm.handleSetPriority('A', 'exclusive'), { is_starred: true, priority_level: 'exclusive' }],
   ])('a %s toggle shows on the loaded config', async (_, toggle, shown) => {
@@ -473,7 +473,10 @@ describe('useProjectManager — a toggle writes only what it changes', () => {
     ['auto-run', (pm) => pm.handleSetAutoBuild('A', false), { auto_rebuild: { enabled: false, debounce_ms: 1111 } }],
     ['pipeline profile', (pm) => pm.handleSetPipelineMode('A', 'reverse_engineer'),
       { pipeline_mode: 'reverse_engineer', auto_rebuild: { enabled: false, debounce_ms: 1111 } }],
-    ['star', (pm) => pm.handleToggleStar('A', true), { is_starred: true }],
+    // The star is the boost level, and is written with it: crud.py reads a
+    // bare is_starred=true as boost for the scheduler but stores no level.
+    ['star', (pm) => pm.handleToggleStar('A', true), { is_starred: true, priority_level: 'boost' }],
+    ['unstar', (pm) => pm.handleToggleStar('A', false), { is_starred: false, priority_level: 'none' }],
     ['priority cycle', (pm) => pm.handleCyclePriority('A'), { is_starred: true, priority_level: 'boost' }],
     ['priority', (pm) => pm.handleSetPriority('A', 'exclusive'), { is_starred: true, priority_level: 'exclusive' }],
   ])('a Settings edit then the %s toggle keeps the edit', async (_, toggle, diff) => {

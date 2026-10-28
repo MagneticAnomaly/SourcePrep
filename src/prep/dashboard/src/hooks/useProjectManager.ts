@@ -883,99 +883,18 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
     }
   }, [api, refreshProjects, patchLoadedConfig, knownAutoRebuild, trackConfigWrite]);
 
-  const handleToggleStar = useCallback(async (projectId: string, isStarred: boolean) => {
-    setProjects(prev => prev.map(p => {
-      if (p.id === projectId) {
-        return {
-          ...p,
-          config: { ...p.config, is_starred: isStarred } as ProjectConfig
-        };
-      }
-      return p;
-    }));
-
-    patchLoadedConfig(projectId, prev => ({ ...prev, is_starred: isStarred }));
-
-    try {
-      await trackConfigWrite(projectId, api.updateProject(projectId, {
-        config: { is_starred: isStarred },
-        touch: false, // Don't bump updated_at just for starring
-      }));
-      refreshProjects();
-    } catch (e) {
-      refreshProjects();
-      onErrorRef.current(e instanceof Error ? e.message : 'Couldn\u2019t update starred status. Please try again.', 'warning');
-    }
-  }, [api, refreshProjects, patchLoadedConfig, trackConfigWrite]);
-
-  /** Cycle priority: none → boost → exclusive → none. */
-  const handleCyclePriority = useCallback(async (projectId: string) => {
-    // Read current level from local state
-    const currentProject = projects.find((p: ProjectListItem) => p.id === projectId);
-    const currentConfig = currentProject?.config;
-    const currentLevel: PriorityLevel = (currentConfig?.priority_level as PriorityLevel | undefined)
-      ?? (currentConfig?.is_starred ? 'boost' : 'none');
-    const next: PriorityLevel = currentLevel === 'none' ? 'boost'
-      : currentLevel === 'boost' ? 'exclusive'
-      : 'none';
-
-    // Optimistic: update local state immediately
-    setProjects(prev => prev.map(p => {
-      if (p.id === projectId) {
-        return {
-          ...p,
-          config: {
-            ...p.config,
-            is_starred: next !== 'none',
-            priority_level: next,
-          } as ProjectConfig
-        };
-      }
-      // If setting exclusive, clear any other project's exclusive status
-      if (next === 'exclusive' && (p.config?.priority_level as PriorityLevel) === 'exclusive') {
-        return {
-          ...p,
-          config: {
-            ...p.config,
-            is_starred: false,
-            priority_level: 'none' as PriorityLevel,
-          } as ProjectConfig
-        };
-      }
-      return p;
-    }));
-
-    patchLoadedConfig(projectId, prev => ({ ...prev, is_starred: next !== 'none', priority_level: next }));
-    if (next === 'exclusive' && projectId !== selectedProjectIdRef.current) {
-      // We just took exclusive lock from the currently selected project
-      patchLoadedConfig(selectedProjectIdRef.current, prev => (prev.priority_level === 'exclusive'
-        ? { ...prev, is_starred: false, priority_level: 'none' }
-        : prev));
-    }
-
-    try {
-      await trackConfigWrite(projectId, api.updateProject(projectId, {
-        config: { is_starred: next !== 'none', priority_level: next },
-        touch: false,
-      }));
-      refreshProjects();
-    } catch (e) {
-      refreshProjects();
-      onErrorRef.current(e instanceof Error ? e.message : 'Couldn\u2019t update priority. Please try again.', 'warning');
-    }
-  }, [api, projects, refreshProjects, patchLoadedConfig, trackConfigWrite]);
-
   /**
-   * Set a named priority level directly — what the panel's radios call.
+   * Set a named priority level directly — what the panel's radios call, and
+   * what handleCyclePriority and handleToggleStar below call with the level
+   * they pick.
    *
-   * `handleCyclePriority` (`:637`) cycles none -> boost -> exclusive -> none.
+   * `handleCyclePriority` cycles none -> boost -> exclusive -> none.
    * A radio group names a level, and a cycler cannot express "leave it where
    * it is", so wiring the radios to it would be a bug rather than a reuse.
    *
-   * The body below is `handleCyclePriority`'s, unchanged, including the
-   * success-path `refreshProjects()` at `:690`. That call is not optional: the
-   * optimistic pass above it clears whichever OTHER project the local cache
-   * says held exclusive, and the registry is the authority —
+   * The success-path `refreshProjects()` is not optional: the optimistic
+   * pass above it clears whichever OTHER project the local cache says held
+   * exclusive, and the registry is the authority —
    * `pipeline_scheduler.set_priority` is invoked only for the project named in
    * the request (`src/prep/api/routers/projects/crud.py:468-480`), and never
    * rewrites the other project's persisted config. Without the refetch the
@@ -1029,6 +948,30 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
       onErrorRef.current(e instanceof Error ? e.message : 'Couldn\u2019t update priority. Please try again.', 'warning');
     }
   }, [api, refreshProjects, patchLoadedConfig, trackConfigWrite]);
+
+  /**
+   * The star is the boost level (crud.py reads is_starred=true as boost).
+   * Phase 145 review: it wrote is_starred alone, and with no level in the
+   * request crud.py moved the scheduler to boost while the stored level kept
+   * its old value. It writes the level with it, through handleSetPriority.
+   */
+  const handleToggleStar = useCallback(
+    (projectId: string, isStarred: boolean) => handleSetPriority(projectId, isStarred ? 'boost' : 'none'),
+    [handleSetPriority],
+  );
+
+  /** Cycle priority: none → boost → exclusive → none. */
+  const handleCyclePriority = useCallback(async (projectId: string) => {
+    // Read current level from local state
+    const currentProject = projects.find((p: ProjectListItem) => p.id === projectId);
+    const currentConfig = currentProject?.config;
+    const currentLevel: PriorityLevel = (currentConfig?.priority_level as PriorityLevel | undefined)
+      ?? (currentConfig?.is_starred ? 'boost' : 'none');
+    const next: PriorityLevel = currentLevel === 'none' ? 'boost'
+      : currentLevel === 'boost' ? 'exclusive'
+      : 'none';
+    await handleSetPriority(projectId, next);
+  }, [projects, handleSetPriority]);
 
   // ── Derived ──────────────────────────────────────────────────
 
