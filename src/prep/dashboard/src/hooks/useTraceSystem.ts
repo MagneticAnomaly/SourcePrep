@@ -80,6 +80,10 @@ export interface UseTraceSystemDeps {
 
 // ── Hook ─────────────────────────────────────────────────────
 
+/** How long the hydration waits before asking again for a /pipeline/status
+ * body the daemon marked superseded (its build wait is 2 s). */
+const SUPERSEDED_RETRY_MS = 2000
+
 /**
  * Manages trace pipeline: trace build, coverage, SSE reactions for trace status,
  * auto-config persistence, crash recovery, and graph/index destroy operations.
@@ -206,14 +210,29 @@ export function useTraceSystem(selectedProjectId: string | null, deps: UseTraceS
           }
           // Pipeline status — runs AFTER trace status so its `building`
           // flag takes precedence (Phase 24 + Phase 25 crash recovery).
+          //
+          // Phase 145 review: a body marked snapshot_superseded predates a
+          // run transition. On an idle project an old "fast_sync running"
+          // body set building, and nothing cleared it (no SSE comes for an
+          // idle project), so the 8 s coverage scan poll ran on. Ask once
+          // more after the daemon's build has had its 2 s; apply only an
+          // unmarked answer.
           try {
-            const ps = await api.getPipelineStatus(pid)
+            let ps = await api.getPipelineStatus(pid)
             if (signal?.aborted || unmounted) return
-            const fastRunning = ps.fast_sync?.phase === 'running'
-            if (fastRunning) {
-              setTraceStatus(p => ({ ...p, building: true }))
+            if (ps.snapshot_superseded === true) {
+              await new Promise(r => setTimeout(r, SUPERSEDED_RETRY_MS))
+              if (signal?.aborted || unmounted) return
+              ps = await api.getPipelineStatus(pid)
+              if (signal?.aborted || unmounted) return
             }
-            setCrashedRuns(ps.crashed_runs ?? [])
+            if (ps.snapshot_superseded !== true) {
+              const fastRunning = ps.fast_sync?.phase === 'running'
+              if (fastRunning) {
+                setTraceStatus(p => ({ ...p, building: true }))
+              }
+              setCrashedRuns(ps.crashed_runs ?? [])
+            }
           } catch { /* pipeline status is supplementary — don't retry */ }
           return // success
         } catch {
