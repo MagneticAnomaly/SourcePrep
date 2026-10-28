@@ -295,7 +295,7 @@ async def _cached_status(
     return _fallback(stale) if stale is not None else None
 
 
-def _mark_superseded(payload: Any) -> Any:
+def _mark_superseded(payload: dict[str, Any]) -> dict[str, Any]:
     """A copy of a cached /pipeline/status body, marked as built for an older state.
 
     Phase 145 P2 tidy-up: served when the build for the current state overran
