@@ -40,8 +40,9 @@ export interface UseTraceSystemDeps {
   setProjectConfig: (cfg: ProjectConfig) => void
   setConfigDirty: (dirty: boolean) => void
   /** The project whose server config projectConfig holds (useProjectManager);
-   *  null while the selection's config loads. */
-  configLoadedFor?: string | null
+   *  null while the selection's config loads. Required: ensureTraceEnabled
+   *  never turns trace on until it names the selection. */
+  configLoadedFor: string | null
   resetDeepAnalysisStatus: () => void
   refreshStatus: (projectId: string) => void
   onResetSearch: () => void
