@@ -190,8 +190,9 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
   // waits for them: the daemon runs a GET alongside a PUT, so A to B and back
   // inside the PUT leaving A sent reloaded A from before the edit, as loaded
   // and clean, and the next edit saved that over the edit. writesStartedRef
-  // counts each project's writes, so a load can tell one started while its
-  // GET was out (a toggle while the config loads) and load again after it.
+  // counts each project's writes, so a load can tell one started while it
+  // waited or its GET was out (a toggle while the config loads) and load
+  // again after it.
   const savesInFlightRef = useRef(new Map<string, Promise<unknown>>())
   const writesStartedRef = useRef(new Map<string, number>())
   const trackConfigWrite = useCallback(<T,>(projectId: string, write: Promise<T>): Promise<T> => {
@@ -324,15 +325,18 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
         try {
           let data: Awaited<ReturnType<typeof api.getProject>>
           for (;;) {
+            // Counted before the wait, so a write made during it counts too:
+            // read after, it was neither waited for nor counted, and the GET
+            // beside it loaded the config from before it as clean.
+            const writes = writesStartedRef.current.get(pid) ?? 0
             // After this project's writes in flight, if any (savesInFlightRef).
             await savesInFlightRef.current.get(pid)?.catch(() => {})
             if (signal.aborted) return
-            const writes = writesStartedRef.current.get(pid) ?? 0
             data = await api.getProject(pid)
             if (signal.aborted) return
-            // A write started while the GET was out (a toggle, a Run click's
-            // trace diff, before the config loaded): the answer may be from
-            // before it. Load again once it has landed.
+            // A write started since the count (a toggle, a Run click's trace
+            // diff, before the config loaded): the answer may be from before
+            // it. Load again once it has landed.
             if ((writesStartedRef.current.get(pid) ?? 0) === writes) break
           }
           const cfg = data.project.config

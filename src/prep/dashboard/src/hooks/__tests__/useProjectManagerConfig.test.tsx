@@ -179,6 +179,15 @@ async function mount(delays: Record<string, number> = {}, configs?: Record<strin
 const editGlobs = (h: Awaited<ReturnType<typeof mount>>['h'], globs: string[]) =>
   act(() => h.result.current.pm.handleProjectConfigChange({ ...h.result.current.pm.projectConfig, include_globs: globs }))
 
+/** From here on each PUT lands, and is applied, `ms` after it is sent: the
+ *  daemon runs a GET alongside a PUT, and answers it from before the PUT. */
+function landPutsAfter(client: ApiClient, ms: number) {
+  const put = vi.mocked(client.updateProject).getMockImplementation()!
+  vi.mocked(client.updateProject).mockImplementation((id, req) => new Promise((resolve, reject) => {
+    setTimeout(() => { put(id, req).then(resolve, reject) }, ms)
+  }))
+}
+
 const TRACE_OFF = { ...CONFIGS, A: { ...CONFIGS.A, trace: { enabled: false } } }
 
 beforeEach(() => { vi.useFakeTimers() })
@@ -393,6 +402,65 @@ describe('useProjectManager — the toggles change the selected project\'s own c
     editGlobs(h, ['edited/**'])
     await settle(1000)
     expect(store.B).toMatchObject({ include_globs: ['edited/**'], auto_rebuild: { enabled: false, debounce_ms: 2222 } })
+  })
+})
+
+describe('useProjectManager — a config load waits for every write made before its answer', () => {
+  // Phase 145 review: the load read its count of the project's writes after
+  // waiting for the writes in flight, so one made during that wait was in
+  // neither. Its GET ran alongside that write, the count had not moved, and
+  // the answer from before the write loaded as clean: the next Settings
+  // edit saved it back over the toggle or the Run click.
+  it('back on a project whose save is in flight, an auto-run toggle while it reloads', async () => {
+    const { h, client, store } = await mount({ A: 300 })
+    landPutsAfter(client, 500)
+    editGlobs(h, ['edited/**'])
+    await settle(100)
+    act(() => h.result.current.pm.setSelectedProjectId('B'))
+    act(() => h.result.current.pm.setSelectedProjectId('A'))
+    await settle(100)
+    expect(h.result.current.pm.configLoadedFor).toBeNull()
+    act(() => { void h.result.current.pm.handleSetAutoBuild('A', false) })
+    await settle(2000)
+    expect(store.A).toMatchObject({ include_globs: ['edited/**'], auto_rebuild: { enabled: false } })
+    expect(h.result.current.pm.configLoadedFor).toBe('A')
+    expect(h.result.current.pm.projectConfig).toMatchObject({ include_globs: ['edited/**'], auto_rebuild: { enabled: false } })
+    editGlobs(h, ['again/**'])
+    await settle(1500)
+    expect(store.A).toMatchObject({ include_globs: ['again/**'], auto_rebuild: { enabled: false } })
+  })
+
+  it('back on a trace-off project whose save is in flight, a Run click while it reloads', async () => {
+    const { h, client, store } = await mount({ A: 300 }, TRACE_OFF)
+    landPutsAfter(client, 500)
+    editGlobs(h, ['edited/**'])
+    await settle(100)
+    act(() => h.result.current.pm.setSelectedProjectId('B'))
+    act(() => h.result.current.pm.setSelectedProjectId('A'))
+    await settle(100)
+    expect(h.result.current.pm.configLoadedFor).toBeNull()
+    await act(async () => { await h.result.current.trace.handleRunAll() })
+    await settle(2000)
+    expect(store.A).toMatchObject({ include_globs: ['edited/**'], trace: { enabled: true } })
+    expect(h.result.current.pm.configLoadedFor).toBe('A')
+    expect(h.result.current.pm.projectConfig.trace.enabled).toBe(true)
+    editGlobs(h, ['again/**'])
+    await settle(1500)
+    expect(store.A).toMatchObject({ include_globs: ['again/**'], trace: { enabled: true } })
+  })
+
+  it('two auto-run toggles while the config loads: it loads with the second', async () => {
+    const { h, client, store } = await mount({ B: 350 })
+    landPutsAfter(client, 500)
+    act(() => h.result.current.pm.setSelectedProjectId('B'))
+    await settle(100)
+    act(() => { void h.result.current.pm.handleSetAutoBuild('B', false) })
+    await settle(300)
+    act(() => { void h.result.current.pm.handleSetAutoBuild('B', true) })
+    await settle(2500)
+    expect(store.B.auto_rebuild).toEqual({ enabled: true, debounce_ms: 2222 })
+    expect(h.result.current.pm.configLoadedFor).toBe('B')
+    expect(h.result.current.pm.projectConfig.auto_rebuild).toEqual({ enabled: true, debounce_ms: 2222 })
   })
 })
 
