@@ -4074,19 +4074,22 @@ class PipelineOrchestrator:
         with self._lock:
             key = (project_id, group)
             run = self._runs.get(key)
-            if not run:
-                # Still handle rebuild flag cleanup + revert if caller is
-                # dismissing a zombie cancelled card.
-                if was_rebuild:
-                    self._force_from_start_runs.discard(project_id)
-                    self._revert_rebuild_to_backup(project_id)
-                return False
+            if run:
+                current_str = run.current_stage
 
-            current_str = run.current_stage
+                # CANCEL from RUNNING → CANCELLING, from PAUSED → CANCELLED directly
+                if not run.transition(Event.CANCEL):
+                    return False
 
-            # CANCEL from RUNNING → CANCELLING, from PAUSED → CANCELLED directly
-            if not run.transition(Event.CANCEL):
-                return False
+        if not run:
+            # Still handle rebuild flag cleanup + revert if caller is
+            # dismissing a zombie cancelled card. Outside the lock: the
+            # revert takes it to drop the project's runs, and it is not
+            # reentrant (the cancel deadlocked whenever a backup existed).
+            if was_rebuild:
+                self._force_from_start_runs.discard(project_id)
+                self._revert_rebuild_to_backup(project_id)
+            return False
 
         # Cancel the current stage's build
         if current_str:

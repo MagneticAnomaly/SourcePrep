@@ -1231,7 +1231,7 @@ def test_a_cancelled_paused_deep_enrichment_stays_cancelled_after_a_restart(
     assert j.get_run(row).status == "cancelled"
 
 
-# ── 4. A system pause-then-resume keeps the chain ────────────────────
+# ── 5. A system pause-then-resume keeps the chain ────────────────────
 
 
 def _no_post_completion_side_work(po, monkeypatch):
@@ -1656,3 +1656,34 @@ def test_llm_mode_switch_resumes_nothing_its_refused_pause_did_not_pause(
     assert st["finalize"]["current_stage"] == FINALIZE[0]
     assert dispatches == DEEP, "the switch resumed the finalize the user's pause parked"
     assert RecoveryManager.read_user_pause_marker(pid, "finalize")["stage"] == FINALIZE[0]
+
+
+# ── 6. Dismissing a zombie card during a rebuild ─────────────────────
+
+
+def test_cancelling_a_group_with_no_run_during_a_rebuild_reverts_without_deadlocking(pipeline):
+    """A Cancel for a group that has no run while the project is mid-rebuild
+    (the dashboard dismissing a zombie card) reverts the rebuild. It called
+    the revert while holding ``self._lock``, which is not reentrant, and the
+    revert takes it to drop the project's runs whenever a backup exists: the
+    cancel never returned and every later pipeline call hung on the lock.
+    """
+    po, project, _ = pipeline
+    pid = project.id
+    golden = Path(project.path) / ".sourceprep" / ".checkpoints" / "_golden"
+    golden.mkdir(parents=True)
+    (golden / "trace_manifest.json").write_text("{}")
+    po._force_from_start_runs.add(pid)
+
+    result: list[bool] = []
+    t = threading.Thread(
+        target=lambda: result.append(po._cancel_group(pid, "deep_enrichment")), daemon=True,
+    )
+    t.start()
+    t.join(timeout=5)
+
+    assert not t.is_alive(), "the cancel deadlocked on the orchestrator lock"
+    assert not po._lock.locked()
+    assert result == [False]
+    assert pid not in po._force_from_start_runs
+    assert (Path(project.path) / ".sourceprep" / "trace_manifest.json").exists(), "nothing was reverted"
