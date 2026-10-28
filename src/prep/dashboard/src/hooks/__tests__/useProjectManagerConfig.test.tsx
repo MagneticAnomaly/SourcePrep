@@ -25,8 +25,10 @@
  * edits or saves the placeholder (configLoadedFor).
  *
  * The stub server merges a PUT into its store the way crud.py does (top-level
- * keys replace, trace is deep-merged, auto-run is refused for a
- * reverse_engineer project) and records every write it accepts.
+ * keys replace; trace, auto_config and advanced are deep-merged; auto-run is
+ * refused for a reverse_engineer project, and switching into one turns it
+ * off) and records every write it accepts, as JSON (a key sent as undefined
+ * is not sent).
  *
  * `cleanup` is called by hand: vitest.config.ts sets `globals: false`.
  */
@@ -35,12 +37,13 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { useEffect, useRef, useState } from 'react'
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
-import { renderHook, act, cleanup } from '@testing-library/react'
+import { renderHook, render, act, cleanup, fireEvent } from '@testing-library/react'
 import { ApiClientProvider, type ApiClient, type ProjectConfig, type ProjectListItem } from '@prep/ui'
 import { useProjectManager, type UseProjectManagerDeps } from '../useProjectManager'
 import { useHydrationController } from '../useHydrationController'
 import { useTraceSystem } from '../useTraceSystem'
 import { useDeepAnalysis } from '../useDeepAnalysis'
+import { TraceIndexingPage } from '../../components/settings/v2/pages/TraceIndexing'
 
 type Config = Record<string, unknown>
 
@@ -75,13 +78,19 @@ function makeServer(delays: Record<string, number> = {}, configs: Record<string,
     updateProject: vi.fn(async (id: string, req: { config: Config }) => {
       const old = store[id]
       if (!old) throw new Error('Project not found.')
-      const mode = req.config.pipeline_mode ?? old.pipeline_mode
-      if (mode === 'reverse_engineer' && (req.config.auto_rebuild as { enabled?: boolean } | undefined)?.enabled) {
+      const config: Config = JSON.parse(JSON.stringify(req.config))
+      const mode = config.pipeline_mode ?? old.pipeline_mode
+      if (mode === 'reverse_engineer' && (config.auto_rebuild as { enabled?: boolean } | undefined)?.enabled) {
         throw new Error('A reverse-engineering project does not rebuild itself.')
       }
-      writes.push([id, JSON.parse(JSON.stringify(req.config))])
-      const merged: Config = { ...old, ...req.config }
-      if (req.config.trace) merged.trace = { ...(old.trace as object), ...(req.config.trace as object) }
+      writes.push([id, JSON.parse(JSON.stringify(config))])
+      if (mode === 'reverse_engineer') {
+        config.auto_rebuild = { ...(old.auto_rebuild as object), ...(config.auto_rebuild as object), enabled: false }
+      }
+      const merged: Config = { ...old, ...config }
+      for (const key of ['trace', 'auto_config', 'advanced']) {
+        if (config[key]) merged[key] = { ...(old[key] as object), ...(config[key] as object) }
+      }
       store[id] = merged
       return { project: item(id) }
     }),
@@ -323,6 +332,56 @@ describe('useProjectManager — config load in App\'s hook order', () => {
     const call = app.match(/useProjectManager\(\{([\s\S]*?)\n {2}\}\)/)
     expect(call).not.toBeNull()
     expect(call![1]).not.toMatch(/\bsignal\b/)
+  })
+})
+
+describe('useProjectManager — the loaded config is the project\'s whole config', () => {
+  // Phase 145 review (dash-3): the load built projectConfig from a fixed
+  // field list that left out advanced (the trace limits), hard_limit_bytes,
+  // graph_engine and pipeline_mode. Trace & Indexing showed the default
+  // limits, and an edit of one limit saved advanced with that key alone,
+  // which crud.py put in place of the others: the next trace build stopped
+  // at the default 50k files.
+  const LIMITS = { max_files: 120_000, max_nodes: 300_000, max_edges: 900_000 }
+  const WITH_LIMITS = {
+    ...CONFIGS,
+    A: {
+      ...CONFIGS.A, advanced: LIMITS, hard_limit_bytes: 5_000_000, pipeline_mode: 'production',
+      graph_engine: { stages: { trace: { auto: false } } }, priority_level: 'boost', is_starred: true,
+    },
+  }
+
+  it('keeps every field the server has, and none of the previous project\'s', async () => {
+    const { h } = await mount({}, WITH_LIMITS)
+    expect(h.result.current.pm.projectConfig).toMatchObject({
+      advanced: LIMITS, hard_limit_bytes: 5_000_000, pipeline_mode: 'production',
+      graph_engine: { stages: { trace: { auto: false } } }, priority_level: 'boost', is_starred: true,
+    })
+    act(() => h.result.current.pm.setSelectedProjectId('B'))
+    await settle(1000)
+    expect(h.result.current.pm.configLoadedFor).toBe('B')
+    expect(h.result.current.pm.projectConfig.advanced).toBeUndefined()
+    expect(h.result.current.pm.projectConfig.hard_limit_bytes).toBeUndefined()
+    expect(h.result.current.pm.projectConfig.priority_level).toBe('none')
+  })
+
+  it('Trace & Indexing shows the project\'s limits, and an edit of one keeps the others', async () => {
+    const { h, writes, store } = await mount({}, WITH_LIMITS)
+    const page = render(
+      <TraceIndexingPage
+        projectName="A" config={h.result.current.pm.projectConfig} saving={false}
+        onChange={h.result.current.pm.handleProjectConfigChange}
+      />,
+    )
+    const input = (id: string) => page.container.querySelector<HTMLInputElement>(`input#${id}`)!
+    expect(input('trace-max-files').value).toBe('120000')
+    expect(input('trace-max-nodes').value).toBe('300000')
+    expect(input('trace-max-edges').value).toBe('900000')
+    fireEvent.change(input('trace-max-nodes'), { target: { value: '400000' } })
+    await settle(1000)
+    expect(writes).toEqual([['A', expect.objectContaining({ advanced: { ...LIMITS, max_nodes: 400_000 } })]])
+    expect(store.A.advanced).toEqual({ ...LIMITS, max_nodes: 400_000 })
+    expect(store.A.hard_limit_bytes).toBe(5_000_000)
   })
 })
 

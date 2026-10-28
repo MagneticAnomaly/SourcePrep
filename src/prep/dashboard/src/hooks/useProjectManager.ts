@@ -310,25 +310,24 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
           if (signal.aborted) return
           const cfg = data.project.config
           if (cfg) {
-            setProjectConfig((prev) => ({
-              include_globs: cfg.include_globs ?? prev.include_globs,
-              exclude_globs: cfg.exclude_globs ?? prev.exclude_globs,
-              max_file_bytes: cfg.max_file_bytes ?? prev.max_file_bytes,
-              use_gitignore: cfg.use_gitignore ?? prev.use_gitignore,
-              trace: cfg.trace ?? prev.trace,
-              auto_rebuild: cfg.auto_rebuild ?? prev.auto_rebuild,
-              // F-65: pass through server-managed fields so per-project
-              // Auto/Manual config and deep analysis schedule are available
-              // to useTraceSystem and useDeepAnalysis hooks.
-              auto_config: cfg.auto_config,
-              deep_analysis_schedule: cfg.deep_analysis_schedule,
-              // Hydrate `active` so it tracks the persisted value across
-              // project switches. Without this, `prev.active` leaks the
-              // previously-viewed project's value, and any full-config write
-              // (handleRunFastSync, handleSetAutoBuild, …) sends
-              // a stale flag that re-promotes deactivated projects to active.
-              active: cfg.active,
-            }))
+            // Every field the server has, over DEFAULT_CONFIG. Phase 145
+            // review (dash-3): a fixed field list left out advanced (the
+            // trace limits), hard_limit_bytes, graph_engine and
+            // pipeline_mode, so Trace & Indexing showed the default limits
+            // and an edit of one saved it alone, over the others. Never on
+            // the previous config, which may be another project's: `active`
+            // leaked that way and re-promoted deactivated projects (F-65's
+            // auto_config and deep_analysis_schedule come through too).
+            setProjectConfig({
+              ...DEFAULT_CONFIG,
+              ...cfg,
+              include_globs: cfg.include_globs ?? DEFAULT_CONFIG.include_globs,
+              exclude_globs: cfg.exclude_globs ?? DEFAULT_CONFIG.exclude_globs,
+              max_file_bytes: cfg.max_file_bytes ?? DEFAULT_CONFIG.max_file_bytes,
+              use_gitignore: cfg.use_gitignore ?? DEFAULT_CONFIG.use_gitignore,
+              trace: cfg.trace ?? DEFAULT_CONFIG.trace,
+              auto_rebuild: cfg.auto_rebuild ?? DEFAULT_CONFIG.auto_rebuild,
+            })
             setConfigDirty(false)
           }
           setConfigLoadedFor(pid)

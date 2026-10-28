@@ -413,6 +413,14 @@ def update_project(project_id: str, req: UpdateProjectRequest) -> Dict[str, Any]
             old_auto = old_dict.get("auto_config") or {}
             new_auto = dict(incoming_config.get("auto_config") or {})
             merged["auto_config"] = {**old_auto, **new_auto}
+        if "advanced" in incoming_config:
+            # Phase 145 review (dash-3): the trace limits too. Trace &
+            # Indexing sent only the limit it edited (the dashboard's load
+            # had dropped `advanced`), and the replace wiped the other two,
+            # so the next trace build stopped at the defaults.
+            old_adv = old_dict.get("advanced") or {}
+            new_adv = dict(incoming_config.get("advanced") or {})
+            merged["advanced"] = {**old_adv, **new_adv}
         return merged
 
     try:
