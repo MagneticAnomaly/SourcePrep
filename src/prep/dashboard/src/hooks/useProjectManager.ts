@@ -418,14 +418,15 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
   }, [api, refreshProjects])
 
   const handleDeleteProject = useCallback(async (projectId: string, purge: boolean = false) => {
+    // A pending edit of the project being deleted has nowhere to go: dropped
+    // before the request, since App's debounce or leaving the project
+    // (handleSaveConfig below) would save it while the delete is in flight.
+    if (pendingSaveRef.current?.projectId === projectId) {
+      pendingSaveRef.current = null
+      setConfigDirty(false)
+    }
     try {
       await api.deleteProject(projectId, purge)
-      // A pending edit of the deleted project has nowhere to go; leaving the
-      // project would otherwise save it (handleSaveConfig below).
-      if (pendingSaveRef.current?.projectId === projectId) {
-        pendingSaveRef.current = null
-        setConfigDirty(false)
-      }
       setProjects((prev) => prev.filter((p) => p.id !== projectId))
       setSelectedProjectId((prev) => prev === projectId ? null : prev)
       // Re-fetch to ensure list is synchronized with backend

@@ -398,4 +398,19 @@ describe('useProjectManager — a pending autosave belongs to its project', () =
     expect(writes).toEqual([])
     expect(onError).not.toHaveBeenCalled()
   })
+
+  it('a pending edit is dropped when the delete is sent, not when it answers', async () => {
+    // The delete takes a second: the debounce, 400 ms in, saved the edit to
+    // the project being deleted.
+    const { h, client, store, writes, onError } = await mount()
+    vi.mocked(client.deleteProject).mockImplementation((id: string) => new Promise((resolve) => {
+      setTimeout(() => { delete store[id]; resolve({} as never) }, 1000)
+    }))
+    editGlobs(h, ['edited/**'])
+    await settle(100)
+    act(() => { void h.result.current.pm.handleDeleteProject('A') })
+    await settle(2000)
+    expect(writes).toEqual([])
+    expect(onError).not.toHaveBeenCalled()
+  })
 })
