@@ -142,3 +142,22 @@ def test_partial_advanced_update_preserves_other_limits(
     assert resp.status_code == 200, resp.text
 
     assert _config(client, pid)["advanced"] == {**limits, "max_nodes": 400_000}
+
+
+def test_partial_auto_rebuild_update_preserves_debounce(
+    client: TestClient, tmp_path: Path
+):
+    """Phase 145 review (dash-6): auto_rebuild is deep-merged as well.
+
+    The dashboard's auto-run toggle writes only what it changes; with a
+    replace, {auto_rebuild: {enabled}} from any client dropped the
+    project's debounce_ms.
+    """
+    pid = _create(client, tmp_path)
+    put = {"auto_rebuild": {"enabled": True, "debounce_ms": 1234}}
+    assert client.put(f"/projects/{pid}", json={"config": put}).status_code == 200
+
+    resp = client.put(f"/projects/{pid}", json={"config": {"auto_rebuild": {"enabled": False}}})
+    assert resp.status_code == 200, resp.text
+
+    assert _config(client, pid)["auto_rebuild"] == {"enabled": False, "debounce_ms": 1234}

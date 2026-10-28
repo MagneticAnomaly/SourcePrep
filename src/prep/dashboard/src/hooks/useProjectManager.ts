@@ -162,6 +162,10 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
   selectedProjectIdRef.current = selectedProjectId
   const configLoadedForRef = useRef(configLoadedFor)
   configLoadedForRef.current = configLoadedFor
+  const projectConfigRef = useRef(projectConfig)
+  projectConfigRef.current = projectConfig
+  const projectsRef = useRef(projects)
+  projectsRef.current = projects
   // The project whose config load failed every attempt (the toast says so):
   // its settings pages offer a Retry (retryConfigLoad), which re-runs the
   // load. App selects with the bare setter, so re-selecting the selected
@@ -181,11 +185,26 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
   // nor pending. handleSaveConfig holds such a project's edit here instead
   // of saving it; the delete drops it once it succeeded, and saves it if not.
   const deletingRef = useRef(new Map<string, ProjectConfig | null>())
-  // Each project's config PUT in flight (saveConfig). A load of the project
-  // waits for it: the daemon runs a GET alongside a PUT, so A to B and back
+  // Each project's config writes in flight (trackConfigWrite: saveConfig,
+  // the toggles below, useTraceSystem's trace diff). A load of the project
+  // waits for them: the daemon runs a GET alongside a PUT, so A to B and back
   // inside the PUT leaving A sent reloaded A from before the edit, as loaded
-  // and clean, and the next edit saved that over the edit.
+  // and clean, and the next edit saved that over the edit. writesStartedRef
+  // counts each project's writes, so a load can tell one started while its
+  // GET was out (a toggle while the config loads) and load again after it.
   const savesInFlightRef = useRef(new Map<string, Promise<unknown>>())
+  const writesStartedRef = useRef(new Map<string, number>())
+  const trackConfigWrite = useCallback(<T,>(projectId: string, write: Promise<T>): Promise<T> => {
+    writesStartedRef.current.set(projectId, (writesStartedRef.current.get(projectId) ?? 0) + 1)
+    const prior = savesInFlightRef.current.get(projectId)
+    const all = prior ? Promise.allSettled([prior, write]) : write
+    const landed = () => {
+      if (savesInFlightRef.current.get(projectId) === all) savesInFlightRef.current.delete(projectId)
+    }
+    savesInFlightRef.current.set(projectId, all)
+    all.then(landed, landed)
+    return write
+  }, [])
   // Bumped by every edit; App's debounce restarts on it, so a burst of edits
   // (typing into a number field) saves once, after the last. configDirty
   // stays true across the burst and handleSaveConfig is stable, so without
@@ -302,12 +321,20 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
     const hydrateConfig = async (pid: string) => {
       const delays = [2000, 4000] // retry after 2s, then 4s
       for (let attempt = 0; attempt <= delays.length; attempt++) {
-        // After this project's save in flight, if any (savesInFlightRef).
-        await savesInFlightRef.current.get(pid)?.catch(() => {})
-        if (signal.aborted) return
         try {
-          const data = await api.getProject(pid)
-          if (signal.aborted) return
+          let data: Awaited<ReturnType<typeof api.getProject>>
+          for (;;) {
+            // After this project's writes in flight, if any (savesInFlightRef).
+            await savesInFlightRef.current.get(pid)?.catch(() => {})
+            if (signal.aborted) return
+            const writes = writesStartedRef.current.get(pid) ?? 0
+            data = await api.getProject(pid)
+            if (signal.aborted) return
+            // A write started while the GET was out (a toggle, a Run click's
+            // trace diff, before the config loaded): the answer may be from
+            // before it. Load again once it has landed.
+            if ((writesStartedRef.current.get(pid) ?? 0) === writes) break
+          }
           const cfg = data.project.config
           if (cfg) {
             // Every field the server has, over DEFAULT_CONFIG. Phase 145
@@ -596,7 +623,8 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
       // write path. Including it here re-promoted deactivated projects to
       // active across project switches whenever the local state had
       // drifted from the persisted value.
-      const put = api.updateProject(projectId, {
+      // The project's next config load waits for it (savesInFlightRef).
+      await trackConfigWrite(projectId, api.updateProject(projectId, {
         config: {
           include_globs: config.include_globs,
           exclude_globs: config.exclude_globs,
@@ -608,14 +636,7 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
           graph_engine: config.graph_engine,
           advanced: config.advanced,
         },
-      })
-      // The project's next config load waits for it (savesInFlightRef).
-      const landed = () => {
-        if (savesInFlightRef.current.get(projectId) === put) savesInFlightRef.current.delete(projectId)
-      }
-      savesInFlightRef.current.set(projectId, put)
-      put.then(landed, landed)
-      await put
+      }))
       // The row indicators read projects[].config, and the Settings "Live
       // updates" toggle writes auto_rebuild.enabled through this very path
       // (settings/v2/pages/TraceIndexing.tsx:53-63). Without this the row kept
@@ -627,7 +648,7 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
     } catch (e) {
       onErrorRef.current(e instanceof Error ? e.message : 'Couldn\u2019t save settings. Please try again.', 'warning')
     }
-  }, [api, refreshProjects])
+  }, [api, refreshProjects, trackConfigWrite])
 
   /** Saves the pending edit to the project it was made on (pendingSaveRef). */
   const handleSaveConfig = useCallback(async () => {
@@ -709,6 +730,29 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
     return await api.detectStack(selectedProjectId)
   }, [api, selectedProjectId])
 
+  // The toggles below also change the selected project's loaded config, so
+  // a pending Settings save carries the change (Phase 145 review, dash-1).
+  // Their callbacks outlive the render they were made in, so the selection
+  // is read from the refs: handleSetAutoBuild compared with selectedProject
+  // under deps that never named it (the first render's null), the loaded
+  // config kept auto-run on, and the next Settings edit saved it back on.
+  // The placeholder shown while the config loads is not the project's to
+  // change; the load, waiting for the toggle's write, shows it.
+  const patchLoadedConfig = useCallback((projectId: string | null, patch: (prev: ProjectConfig) => ProjectConfig) => {
+    if (!projectId || projectId !== selectedProjectIdRef.current || configLoadedForRef.current !== projectId) return
+    setProjectConfig(patch)
+  }, [])
+
+  // The project's auto_rebuild as known here, for a toggle that writes it
+  // (dash-6): its loaded config while it is the selection (a pending edit of
+  // debounce_ms included), else the project list's. Sent whole: crud.py
+  // replaced auto_rebuild until Phase 145, and dropped what was left out.
+  const knownAutoRebuild = useCallback((projectId: string): Partial<ProjectConfig['auto_rebuild']> => (
+    (projectId === selectedProjectIdRef.current && configLoadedForRef.current === projectId
+      ? projectConfigRef.current.auto_rebuild
+      : projectsRef.current.find((p) => p.id === projectId)?.config?.auto_rebuild) ?? {}
+  ), [])
+
   const handleToggleActive = useCallback(async (projectId: string, active: boolean, touch: boolean = false) => {
     // Optimistic UI update: immediately update the project summary activity_status so the toggle is responsive
     setProjects(prev => prev.map(p => {
@@ -724,9 +768,7 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
       return p;
     }));
 
-    if (projectId === selectedProject?.id) {
-      setProjectConfig(prev => ({ ...prev, active }));
-    }
+    patchLoadedConfig(projectId, prev => ({ ...prev, active }));
 
     try {
       // F-69: When deactivating, cancel running pipelines FIRST (fire-and-forget).
@@ -737,10 +779,10 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
         api.cancelPipeline(projectId, 'finalize').catch(() => {});
       }
       // Send the active flag directly — F-63 merge preserves other config fields
-      const res = await api.updateProject(projectId, {
+      const res = await trackConfigWrite(projectId, api.updateProject(projectId, {
         config: { active },
         touch, // If true, bumps updated_at (needed for Free tier slot stealing)
-      });
+      }));
       // Refresh to ensure we have the authoritative state
       refreshProjects();
       
@@ -753,7 +795,7 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
       refreshProjects();
       onErrorRef.current(e instanceof Error ? e.message : 'Couldn\u2019t update project status. Please try again.', 'warning');
     }
-  }, [api, refreshProjects]);
+  }, [api, refreshProjects, patchLoadedConfig, trackConfigWrite]);
 
   /**
    * Amendment A1: dedicated write path for auto-build, independent of
@@ -761,8 +803,14 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
    * handleToggleActive (which owns the `active` / MCP-exposure flag).
    * Optimistic local update + api.updateProject, then refreshProjects
    * because the server can reject or rewrite the value.
+   *
+   * Phase 145 review (dash-6): it writes auto_rebuild alone. It read the
+   * whole config and wrote it back, so a Settings edit saved while the read
+   * was out was put back to its old value. The star and priority toggles and
+   * the pipeline profile below did the same.
    */
   const handleSetAutoBuild = useCallback(async (projectId: string, enabled: boolean) => {
+    const autoRebuild = { ...knownAutoRebuild(projectId), enabled }
     setProjects(prev => prev.map(p => {
       if (p.id === projectId) {
         return {
@@ -776,27 +824,19 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
       return p;
     }));
 
-    if (projectId === selectedProject?.id) {
-      setProjectConfig(prev => ({
-        ...prev,
-        auto_rebuild: { ...prev.auto_rebuild, enabled },
-      }));
-    }
+    patchLoadedConfig(projectId, prev => ({
+      ...prev,
+      auto_rebuild: { ...prev.auto_rebuild, enabled },
+    }));
 
     try {
-      const { project } = await api.getProject(projectId);
-      await api.updateProject(projectId, {
-        config: {
-          ...(project.config || {}),
-          auto_rebuild: { ...(project.config?.auto_rebuild ?? {}), enabled },
-        },
-      });
+      await trackConfigWrite(projectId, api.updateProject(projectId, { config: { auto_rebuild: autoRebuild } }));
       refreshProjects();
     } catch (e) {
       refreshProjects();
       onErrorRef.current(e instanceof Error ? e.message : 'Couldn\u2019t update auto-build setting. Please try again.', 'warning');
     }
-  }, [api, refreshProjects]);
+  }, [api, refreshProjects, patchLoadedConfig, knownAutoRebuild, trackConfigWrite]);
 
   /**
    * Pipeline profile picker (Plan 2026-09-08 O6): 'production' runs the
@@ -812,6 +852,14 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
         ? { auto_rebuild: { ...(config?.auto_rebuild ?? {}), enabled: false } }
         : {}),
     } as ProjectConfig);
+    // What the write sends: the profile, and auto-run off with it for
+    // reverse_engineer (crud.py turns it off as well).
+    const diff: Partial<ProjectConfig> = {
+      pipeline_mode: mode,
+      ...(mode === 'reverse_engineer'
+        ? { auto_rebuild: { ...knownAutoRebuild(projectId), enabled: false } }
+        : {}),
+    };
 
     setProjects(prev => prev.map(p => {
       if (p.id === projectId) {
@@ -820,21 +868,16 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
       return p;
     }));
 
-    if (projectId === selectedProject?.id) {
-      setProjectConfig(prev => applyMode(prev));
-    }
+    patchLoadedConfig(projectId, applyMode);
 
     try {
-      const { project } = await api.getProject(projectId);
-      await api.updateProject(projectId, {
-        config: applyMode(project.config as ProjectConfig | undefined),
-      });
+      await trackConfigWrite(projectId, api.updateProject(projectId, { config: diff }));
       refreshProjects();
     } catch (e) {
       refreshProjects();
       onErrorRef.current(e instanceof Error ? e.message : 'Couldn\u2019t update the pipeline profile. Please try again.', 'warning');
     }
-  }, [api, refreshProjects, selectedProject?.id]);
+  }, [api, refreshProjects, patchLoadedConfig, knownAutoRebuild, trackConfigWrite]);
 
   const handleToggleStar = useCallback(async (projectId: string, isStarred: boolean) => {
     setProjects(prev => prev.map(p => {
@@ -847,25 +890,19 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
       return p;
     }));
 
-    if (projectId === selectedProject?.id) {
-      setProjectConfig(prev => ({ ...prev, is_starred: isStarred }));
-    }
+    patchLoadedConfig(projectId, prev => ({ ...prev, is_starred: isStarred }));
 
     try {
-      const { project } = await api.getProject(projectId);
-      await api.updateProject(projectId, {
-        config: {
-          ...(project.config || {}),
-          is_starred: isStarred,
-        },
+      await trackConfigWrite(projectId, api.updateProject(projectId, {
+        config: { is_starred: isStarred },
         touch: false, // Don't bump updated_at just for starring
-      });
+      }));
       refreshProjects();
     } catch (e) {
       refreshProjects();
       onErrorRef.current(e instanceof Error ? e.message : 'Couldn\u2019t update starred status. Please try again.', 'warning');
     }
-  }, [api, refreshProjects]);
+  }, [api, refreshProjects, patchLoadedConfig, trackConfigWrite]);
 
   /** Cycle priority: none → boost → exclusive → none. */
   const handleCyclePriority = useCallback(async (projectId: string) => {
@@ -904,29 +941,25 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
       return p;
     }));
 
-    if (projectId === selectedProject?.id) {
-      setProjectConfig(prev => ({ ...prev, is_starred: next !== 'none', priority_level: next }));
-    } else if (next === 'exclusive' && selectedProject?.config?.priority_level === 'exclusive') {
+    patchLoadedConfig(projectId, prev => ({ ...prev, is_starred: next !== 'none', priority_level: next }));
+    if (next === 'exclusive' && projectId !== selectedProjectIdRef.current) {
       // We just took exclusive lock from the currently selected project
-      setProjectConfig(prev => ({ ...prev, is_starred: false, priority_level: 'none' }));
+      patchLoadedConfig(selectedProjectIdRef.current, prev => (prev.priority_level === 'exclusive'
+        ? { ...prev, is_starred: false, priority_level: 'none' }
+        : prev));
     }
 
     try {
-      const { project } = await api.getProject(projectId);
-      await api.updateProject(projectId, {
-        config: {
-          ...(project.config || {}),
-          is_starred: next !== 'none',
-          priority_level: next,
-        },
+      await trackConfigWrite(projectId, api.updateProject(projectId, {
+        config: { is_starred: next !== 'none', priority_level: next },
         touch: false,
-      });
+      }));
       refreshProjects();
     } catch (e) {
       refreshProjects();
       onErrorRef.current(e instanceof Error ? e.message : 'Couldn\u2019t update priority. Please try again.', 'warning');
     }
-  }, [api, projects, refreshProjects]);
+  }, [api, projects, refreshProjects, patchLoadedConfig, trackConfigWrite]);
 
   /**
    * Set a named priority level directly — what the panel's radios call.
@@ -944,8 +977,8 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
    * rewrites the other project's persisted config. Without the refetch the
    * list keeps the guess until something unrelated refreshes it.
    *
-   * `selectedProject` is legal in the dependency array only because step 5a
-   * moved its memo above every handler (contract §12).
+   * The selected project's loaded config takes the change through
+   * patchLoadedConfig, which reads the selection from refs (dash-1).
    */
   const handleSetPriority = useCallback(async (projectId: string, next: PriorityLevel) => {
     setProjects(prev => prev.map(p => {
@@ -973,29 +1006,25 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
       return p;
     }));
 
-    if (projectId === selectedProject?.id) {
-      setProjectConfig(prev => ({ ...prev, is_starred: next !== 'none', priority_level: next }));
-    } else if (next === 'exclusive' && selectedProject?.config?.priority_level === 'exclusive') {
+    patchLoadedConfig(projectId, prev => ({ ...prev, is_starred: next !== 'none', priority_level: next }));
+    if (next === 'exclusive' && projectId !== selectedProjectIdRef.current) {
       // We just took the exclusive lock from the currently selected project.
-      setProjectConfig(prev => ({ ...prev, is_starred: false, priority_level: 'none' }));
+      patchLoadedConfig(selectedProjectIdRef.current, prev => (prev.priority_level === 'exclusive'
+        ? { ...prev, is_starred: false, priority_level: 'none' }
+        : prev));
     }
 
     try {
-      const { project } = await api.getProject(projectId);
-      await api.updateProject(projectId, {
-        config: {
-          ...(project.config || {}),
-          is_starred: next !== 'none',
-          priority_level: next,
-        },
+      await trackConfigWrite(projectId, api.updateProject(projectId, {
+        config: { is_starred: next !== 'none', priority_level: next },
         touch: false,
-      });
+      }));
       refreshProjects();
     } catch (e) {
       refreshProjects();
       onErrorRef.current(e instanceof Error ? e.message : 'Couldn\u2019t update priority. Please try again.', 'warning');
     }
-  }, [api, selectedProject, refreshProjects]);
+  }, [api, refreshProjects, patchLoadedConfig, trackConfigWrite]);
 
   // ── Derived ──────────────────────────────────────────────────
 

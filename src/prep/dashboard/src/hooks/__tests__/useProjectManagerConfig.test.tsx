@@ -25,9 +25,9 @@
  * edits or saves the placeholder (configLoadedFor).
  *
  * The stub server merges a PUT into its store the way crud.py does (top-level
- * keys replace; trace, auto_config and advanced are deep-merged; auto-run is
- * refused for a reverse_engineer project, and switching into one turns it
- * off) and records every write it accepts, as JSON (a key sent as undefined
+ * keys replace; trace, auto_config, advanced and auto_rebuild are
+ * deep-merged; auto-run is refused for a reverse_engineer project, and
+ * switching into one turns it off) and records every write it accepts, as JSON (a key sent as undefined
  * is not sent).
  *
  * `cleanup` is called by hand: vitest.config.ts sets `globals: false`.
@@ -88,7 +88,7 @@ function makeServer(delays: Record<string, number> = {}, configs: Record<string,
         config.auto_rebuild = { ...(old.auto_rebuild as object), ...(config.auto_rebuild as object), enabled: false }
       }
       const merged: Config = { ...old, ...config }
-      for (const key of ['trace', 'auto_config', 'advanced']) {
+      for (const key of ['trace', 'auto_config', 'advanced', 'auto_rebuild']) {
         if (config[key]) merged[key] = { ...(old[key] as object), ...(config[key] as object) }
       }
       store[id] = merged
@@ -332,6 +332,85 @@ describe('useProjectManager — config load in App\'s hook order', () => {
     const call = app.match(/useProjectManager\(\{([\s\S]*?)\n {2}\}\)/)
     expect(call).not.toBeNull()
     expect(call![1]).not.toMatch(/\bsignal\b/)
+  })
+})
+
+type PM = ReturnType<typeof useProjectManager>
+
+describe('useProjectManager — the toggles change the selected project\'s own config', () => {
+  // Phase 145 review (dash-1): handleSetAutoBuild compared the project with
+  // selectedProject, read from the render its callback was made in; its deps
+  // never named the selection, so that was the first render's null. The
+  // toggle reached the server, but the loaded config kept the old
+  // auto_rebuild.enabled, and the next Settings edit saved it back.
+  // handleToggleActive, handleToggleStar and handleCyclePriority had the
+  // same stale check.
+  it('an auto-run toggle then a Settings edit keeps auto-run off', async () => {
+    const { h, store } = await mount()
+    act(() => { void h.result.current.pm.handleSetAutoBuild('A', false) })
+    await settle(100)
+    expect(h.result.current.pm.projectConfig.auto_rebuild.enabled).toBe(false)
+    editGlobs(h, ['edited/**'])
+    await settle(1000)
+    expect(store.A).toMatchObject({ include_globs: ['edited/**'], auto_rebuild: { enabled: false, debounce_ms: 1111 } })
+    expect(h.result.current.pm.projectConfig.auto_rebuild.enabled).toBe(false)
+  })
+
+  it.each<[string, (pm: PM) => unknown, Partial<ProjectConfig>]>([
+    ['Serve over MCP', (pm) => pm.handleToggleActive('A', false), { active: false }],
+    ['star', (pm) => pm.handleToggleStar('A', true), { is_starred: true }],
+    ['priority cycle', (pm) => pm.handleCyclePriority('A'), { is_starred: true, priority_level: 'boost' }],
+    ['priority', (pm) => pm.handleSetPriority('A', 'exclusive'), { is_starred: true, priority_level: 'exclusive' }],
+  ])('a %s toggle shows on the loaded config', async (_, toggle, shown) => {
+    const { h } = await mount()
+    act(() => { void toggle(h.result.current.pm) })
+    await settle(100)
+    expect(h.result.current.pm.projectConfig).toMatchObject(shown)
+  })
+
+  it('a toggle while the project\'s config loads leaves the placeholder alone, and the loaded config shows it', async () => {
+    // The daemon runs a GET alongside a PUT: the load already out answered
+    // with auto-run on, as loaded and clean, and the next edit saved it back.
+    const { h, store } = await mount({ B: 800 })
+    act(() => h.result.current.pm.setSelectedProjectId('B'))
+    await settle(100)
+    act(() => { void h.result.current.pm.handleSetAutoBuild('B', false) })
+    await settle(100)
+    expect(h.result.current.pm.configLoadedFor).toBeNull()
+    expect(h.result.current.pm.projectConfig.auto_rebuild).toEqual({ enabled: false, debounce_ms: 5000 })
+    expect(store.B.auto_rebuild).toEqual({ enabled: false, debounce_ms: 2222 })
+    await settle(2000)
+    expect(h.result.current.pm.configLoadedFor).toBe('B')
+    expect(h.result.current.pm.projectConfig.auto_rebuild).toEqual({ enabled: false, debounce_ms: 2222 })
+    editGlobs(h, ['edited/**'])
+    await settle(1000)
+    expect(store.B).toMatchObject({ include_globs: ['edited/**'], auto_rebuild: { enabled: false, debounce_ms: 2222 } })
+  })
+})
+
+describe('useProjectManager — a toggle writes only what it changes', () => {
+  // Phase 145 review (dash-6): the toggles read the whole config (GET) and
+  // wrote it back. With the daemon slow to answer, a Settings edit's save
+  // landed inside that read, and the toggle's write put the config from
+  // before the edit back over it.
+  it.each<[string, (pm: PM) => unknown, Record<string, unknown>]>([
+    ['auto-run', (pm) => pm.handleSetAutoBuild('A', false), { auto_rebuild: { enabled: false, debounce_ms: 1111 } }],
+    ['pipeline profile', (pm) => pm.handleSetPipelineMode('A', 'reverse_engineer'),
+      { pipeline_mode: 'reverse_engineer', auto_rebuild: { enabled: false, debounce_ms: 1111 } }],
+    ['star', (pm) => pm.handleToggleStar('A', true), { is_starred: true }],
+    ['priority cycle', (pm) => pm.handleCyclePriority('A'), { is_starred: true, priority_level: 'boost' }],
+    ['priority', (pm) => pm.handleSetPriority('A', 'exclusive'), { is_starred: true, priority_level: 'exclusive' }],
+  ])('a Settings edit then the %s toggle keeps the edit', async (_, toggle, diff) => {
+    const delays: Record<string, number> = {}
+    const { h, store, writes, onError } = await mount(delays)
+    delays.A = 700
+    editGlobs(h, ['edited/**'])
+    await settle(100)
+    act(() => { void toggle(h.result.current.pm) })
+    await settle(2000)
+    expect(store.A).toMatchObject({ ...diff, include_globs: ['edited/**'] })
+    expect(writes).toContainEqual(['A', diff])
+    expect(onError).not.toHaveBeenCalled()
   })
 })
 

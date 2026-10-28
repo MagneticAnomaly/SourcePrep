@@ -421,6 +421,13 @@ def update_project(project_id: str, req: UpdateProjectRequest) -> Dict[str, Any]
             old_adv = old_dict.get("advanced") or {}
             new_adv = dict(incoming_config.get("advanced") or {})
             merged["advanced"] = {**old_adv, **new_adv}
+        if "auto_rebuild" in incoming_config:
+            # Phase 145 review (dash-6): and auto_rebuild. The dashboard's
+            # auto-run toggle writes only what it changes; with a replace,
+            # {auto_rebuild: {enabled}} from any client dropped debounce_ms.
+            old_rebuild = old_dict.get("auto_rebuild") or {}
+            new_rebuild = dict(incoming_config.get("auto_rebuild") or {})
+            merged["auto_rebuild"] = {**old_rebuild, **new_rebuild}
         return merged
 
     try:
