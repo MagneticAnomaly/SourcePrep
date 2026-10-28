@@ -17,7 +17,10 @@
  * loaded for the selected project (useProjectManager's configLoadedFor). On
  * the switch render, App's projectConfig is still the previous project's, so
  * the next project showed its schedule (mode, frequency, hour, budget) under
- * its own name, and an edit then saved those fields to it.
+ * its own name, and an edit then saved those fields to it. Until then the
+ * hook shows the defaults and refuses edits; the global default, which every
+ * edit writes (so it is the last-edited project's schedule), stands in only
+ * for a project whose loaded config has no schedule.
  *
  * `cleanup` is called by hand: vitest.config.ts sets `globals: false`.
  */
@@ -143,40 +146,51 @@ describe('useDeepAnalysis — schedule autosave', () => {
     expect(h.setProjectConfig).not.toHaveBeenCalled()
   })
 
-  it('the next project does not show the previous project\'s schedule while its config loads', async () => {
+  it('the next project shows neither the previous project\'s schedule nor the global while its config loads', async () => {
     const h = setup()
     await settle(1000)
     expect(h.result.current.deepAnalysisSchedule).toMatchObject(SCHEDULE_A)
-    slowGlobal(h.client)
+    h.client.getGlobalConfig.mockClear()
     h.rerender({ pid: 'B', config: { deep_analysis_schedule: SCHEDULE_A }, loadedFor: 'A' })
     expect(h.result.current.deepAnalysisSchedule).not.toMatchObject(SCHEDULE_A)
     h.rerender({ pid: 'B', config: {}, loadedFor: null })
-    await settle(100)
-    expect(h.result.current.deepAnalysisSchedule).not.toMatchObject(SCHEDULE_A)
-    // Then the global default, then B's own schedule once its config lands.
     await settle(3000)
-    expect(h.result.current.deepAnalysisSchedule).toMatchObject(GLOBAL)
+    // The global is every edit's schedule, the last-edited project's: it is
+    // not B's to show while B's own may be on its way.
+    expect(h.client.getGlobalConfig).not.toHaveBeenCalled()
+    expect(h.result.current.deepAnalysisSchedule).not.toMatchObject(SCHEDULE_A)
+    expect(h.result.current.deepAnalysisSchedule).not.toMatchObject(GLOBAL)
     h.rerender({ pid: 'B', config: { deep_analysis_schedule: SCHEDULE_B }, loadedFor: 'B' })
     await settle(10)
     expect(h.result.current.deepAnalysisSchedule).toMatchObject(SCHEDULE_B)
   })
 
-  it('an edit while the next project\'s config loads carries none of the previous project\'s fields', async () => {
+  it('a project whose loaded config has no schedule gets the global default', async () => {
     const h = setup()
     await settle(1000)
     slowGlobal(h.client)
+    h.rerender({ pid: 'B', config: {}, loadedFor: null })
+    h.rerender({ pid: 'B', config: {}, loadedFor: 'B' })
+    await settle(3100)
+    expect(h.result.current.deepAnalysisSchedule).toMatchObject(GLOBAL)
+  })
+
+  it('an edit while the next project\'s config loads is refused', async () => {
+    // The edit is saved whole: on the placeholder it wrote the defaults (or
+    // the global, the last-edited project's schedule) over B's own.
+    const h = setup()
+    await settle(1000)
     h.rerender({ pid: 'B', config: { deep_analysis_schedule: SCHEDULE_A }, loadedFor: 'A' })
+    act(() => h.result.current.setDeepAnalysisSchedule((prev) => ({ ...prev, hour: 7 })))
     h.rerender({ pid: 'B', config: {}, loadedFor: null })
     await settle(100)
     act(() => h.result.current.setDeepAnalysisSchedule((prev) => ({ ...prev, threshold_percent: 33 })))
-    await settle(600)
-    const writes = projectWrites(h.client)
-    expect(writes).toHaveLength(1)
-    const [pid, saved] = writes[0]
-    expect(pid).toBe('B')
-    expect(saved).toMatchObject({ threshold_percent: 33 })
-    for (const [key, value] of Object.entries(SCHEDULE_A)) {
-      expect(saved).not.toHaveProperty(key, value)
-    }
+    await settle(1000)
+    expect(projectWrites(h.client)).toEqual([])
+    expect(h.client.updateGlobalConfig).not.toHaveBeenCalled()
+    expect(h.result.current.deepAnalysisSchedule).not.toMatchObject({ threshold_percent: 33 })
+    h.rerender({ pid: 'B', config: { deep_analysis_schedule: SCHEDULE_B }, loadedFor: 'B' })
+    await settle(10)
+    expect(h.result.current.deepAnalysisSchedule).toMatchObject(SCHEDULE_B)
   })
 })

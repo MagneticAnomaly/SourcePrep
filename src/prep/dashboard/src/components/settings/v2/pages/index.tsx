@@ -35,7 +35,8 @@ export interface PageHostProps {
   // Autosave — onDeepAnalysisScheduleChange persists immediately via
   // setDeepAnalysisSchedule in App.tsx, so no Save/Discard
   // wiring is needed for this page.
-  deepAnalysisSchedule: DeepAnalysisSchedule;
+  /** The selected project's schedule; null while its config loads. */
+  deepAnalysisSchedule: DeepAnalysisSchedule | null;
   onDeepAnalysisScheduleChange: (next: DeepAnalysisSchedule) => void;
   largeModelConfigured: boolean;
   fastModelConfigured: boolean;
@@ -152,7 +153,7 @@ export function renderSettingsPage(id: SettingsPageId, host: PageHostProps) {
         </SettingsPage>
       );
     case 'deep-analysis':
-      return (
+      return host.deepAnalysisSchedule ? (
         <DeepAnalysisPage
           projectName={host.projectName}
           schedule={host.deepAnalysisSchedule}
@@ -160,6 +161,12 @@ export function renderSettingsPage(id: SettingsPageId, host: PageHostProps) {
           largeModelConfigured={host.largeModelConfigured}
           fastModelConfigured={host.fastModelConfigured}
         />
+      ) : (
+        <SettingsPage title="Deep Analysis" scope="project">
+          <div className="text-sm text-text-muted">
+            {'Loading this project\u2019s settings\u2026'}
+          </div>
+        </SettingsPage>
       );
     case 'danger-zone':
       return (

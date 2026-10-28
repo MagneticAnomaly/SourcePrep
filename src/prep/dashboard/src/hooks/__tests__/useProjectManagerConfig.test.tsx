@@ -64,6 +64,7 @@ function makeServer(delays: Record<string, number> = {}, configs: Record<string,
     activity_status: 'active', config: JSON.parse(JSON.stringify(store[id])),
   } as unknown as ProjectListItem)
   const writes: Array<[string, Config]> = []
+  const globalUi: Config = {}
   const fns: Record<string, unknown> = {
     listProjects: vi.fn(async () => ({ projects: Object.keys(store).map(item), total: Object.keys(store).length })),
     getProject: vi.fn((id: string) => {
@@ -86,6 +87,9 @@ function makeServer(delays: Record<string, number> = {}, configs: Record<string,
     }),
     deleteProject: vi.fn(async (id: string) => { delete store[id]; return {} }),
     runPipelineAll: vi.fn(async () => ({ started: true })),
+    // ui_config: every schedule edit also writes the global default.
+    getGlobalConfig: vi.fn(async () => JSON.parse(JSON.stringify(globalUi))),
+    updateGlobalConfig: vi.fn(async (patch: Config) => { Object.assign(globalUi, patch); return {} }),
   }
   // Every other method the hooks' effects touch resolves to an empty object.
   const client = new Proxy(fns, {
@@ -94,7 +98,7 @@ function makeServer(delays: Record<string, number> = {}, configs: Record<string,
       return target[key]
     },
   }) as unknown as ApiClient
-  return { client, store, writes }
+  return { client, store, writes, globalUi }
 }
 
 function useAppOrder(onError: (msg: string) => void) {
@@ -211,6 +215,30 @@ describe('useProjectManager — config load in App\'s hook order', () => {
     await settle(100)
     expect(h.result.current.deep.deepAnalysisSchedule).not.toMatchObject({ mode: 'scheduled' })
     await settle(1000)
+    expect(h.result.current.deep.deepAnalysisSchedule).toMatchObject({ mode: 'auto', frequency: 'monthly', hour: 23 })
+  })
+
+  it('while the next project\'s config loads, its schedule shows no global default and takes no edit', async () => {
+    // Every schedule edit also writes the global default, so the global is
+    // the schedule of whichever project was edited last: shown as the next
+    // project's while its config loaded, an edit there saved the previous
+    // project's mode, frequency and hour over the next project's own.
+    const configs = {
+      A: { ...CONFIGS.A, deep_analysis_schedule: { mode: 'scheduled', frequency: 'daily', hour: 5 } },
+      B: { ...CONFIGS.B, deep_analysis_schedule: { mode: 'auto', frequency: 'monthly', hour: 23 } },
+    }
+    const { h, store, globalUi } = await mount({ B: 1500 }, configs)
+    act(() => h.result.current.deep.setDeepAnalysisSchedule((prev) => ({ ...prev, hour: 6 })))
+    await settle(600)
+    expect(store.A.deep_analysis_schedule).toMatchObject({ mode: 'scheduled', frequency: 'daily', hour: 6 })
+    expect(globalUi.deep_analysis).toMatchObject({ mode: 'scheduled', frequency: 'daily', hour: 6 })
+
+    act(() => h.result.current.pm.setSelectedProjectId('B'))
+    await settle(300)
+    expect(h.result.current.deep.deepAnalysisSchedule).not.toMatchObject({ mode: 'scheduled' })
+    act(() => h.result.current.deep.setDeepAnalysisSchedule((prev) => ({ ...prev, budget_enabled: true })))
+    await settle(2000)
+    expect(store.B.deep_analysis_schedule).toEqual({ mode: 'auto', frequency: 'monthly', hour: 23 })
     expect(h.result.current.deep.deepAnalysisSchedule).toMatchObject({ mode: 'auto', frequency: 'monthly', hour: 23 })
   })
 

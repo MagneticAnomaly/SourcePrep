@@ -1216,7 +1216,9 @@ function App() {
           projectSaving,
           onProjectChange: handleProjectConfigChange,
           onDetectStack: selectedProjectId ? handleDetectStack : undefined,
-          deepAnalysisSchedule,
+          // The same gate: until then the schedule is a placeholder, and
+          // useDeepAnalysis refuses edits to it.
+          deepAnalysisSchedule: selectedProjectId && configLoadedFor !== selectedProjectId ? null : deepAnalysisSchedule,
           onDeepAnalysisScheduleChange: setDeepAnalysisSchedule,
           largeModelConfigured: !!(llmConfig.large_model?.endpoint_id && llmConfig.large_model?.model),
           fastModelConfigured: !!(llmConfig.small_model?.endpoint_id && llmConfig.small_model?.model),

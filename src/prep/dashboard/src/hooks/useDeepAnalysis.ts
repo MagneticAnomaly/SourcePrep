@@ -12,7 +12,9 @@ interface UseDeepAnalysisOptions {
   /** F-56: per-project config so the schedule is scoped to the selected project. */
   projectConfig?: any
   /** The project projectConfig holds the server config of (useProjectManager's
-   *  configLoadedFor); null while the selection's config loads. */
+   *  configLoadedFor); null while the selection's config loads. Until it
+   *  names the selected project, that project's schedule is neither read
+   *  nor editable. */
   configLoadedFor?: string | null
   setProjectConfig?: (config: any) => void
 }
@@ -26,6 +28,8 @@ export function useDeepAnalysis(selectedProjectId: string | null, { onError, pro
   setProjectConfigRef.current = setProjectConfig
   const selectedProjectIdRef = useRef(selectedProjectId)
   selectedProjectIdRef.current = selectedProjectId
+  const configLoadedForRef = useRef(configLoadedFor)
+  configLoadedForRef.current = configLoadedFor
 
   // ── State ───────────────────────────────────────────────────
   const DEFAULT_SCHEDULE: DeepAnalysisSchedule = {
@@ -45,8 +49,14 @@ export function useDeepAnalysis(selectedProjectId: string | null, { onError, pro
   // saved (autosave below).
   const [deepAnalysisSchedule, setScheduleState] = useState<DeepAnalysisSchedule>(DEFAULT_SCHEDULE)
   const pendingEditRef = useRef<{ projectId: string | null } | null>(null)
+  // While the selected project's config loads, the schedule on screen is a
+  // placeholder, and the edit is saved whole: it wrote the defaults (or the
+  // global, i.e. the last-edited project's schedule) plus the edit over the
+  // project's own.
   const setDeepAnalysisSchedule = useCallback((next: SetStateAction<DeepAnalysisSchedule>) => {
-    pendingEditRef.current = { projectId: selectedProjectIdRef.current }
+    const pid = selectedProjectIdRef.current
+    if (pid !== null && configLoadedForRef.current !== pid) return
+    pendingEditRef.current = { projectId: pid }
     setScheduleState(next)
   }, [])
   // Phase 145 P3: run status, budget and token usage are bound to the
@@ -93,9 +103,12 @@ export function useDeepAnalysis(selectedProjectId: string | null, { onError, pro
   // previous project's (useProjectManager resets it in an effect), so the
   // load took the previous project's schedule for the next one: the schedule
   // panels showed it while the next config loaded, and an edit saved it there.
+  // Nor is the global default loaded in that window: every edit writes it, so
+  // it is the last-edited project's schedule. It stands in only for a
+  // project whose loaded config has no schedule (or with none selected).
   useEffect(() => {
-    const ownConfig = selectedProjectId !== null && configLoadedFor === selectedProjectId
-    const projSched = ownConfig ? (projectConfig as any)?.deep_analysis_schedule : undefined
+    if (selectedProjectId !== null && configLoadedFor !== selectedProjectId) return
+    const projSched = selectedProjectId !== null ? (projectConfig as any)?.deep_analysis_schedule : undefined
     if (projSched && typeof projSched === 'object') {
       // F-56 cycle guard: only update when values actually differ. A fresh
       // object ref from projectConfig (our own autosave writes the edited
