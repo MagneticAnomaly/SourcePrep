@@ -11,11 +11,14 @@ interface UseDeepAnalysisOptions {
   onError?: (msg: string, variant?: 'error' | 'warning' | 'info' | 'success') => void
   /** F-56: per-project config so the schedule is scoped to the selected project. */
   projectConfig?: any
+  /** The project projectConfig holds the server config of (useProjectManager's
+   *  configLoadedFor); null while the selection's config loads. */
+  configLoadedFor?: string | null
   setProjectConfig?: (config: any) => void
 }
 
 /** Manages deep analysis schedule, run/cancel actions, status polling, and auto-save to backend. */
-export function useDeepAnalysis(selectedProjectId: string | null, { onError, projectConfig, setProjectConfig }: UseDeepAnalysisOptions = {}) {
+export function useDeepAnalysis(selectedProjectId: string | null, { onError, projectConfig, configLoadedFor, setProjectConfig }: UseDeepAnalysisOptions = {}) {
   const api = useApiClient()
   const onErrorRef = useRef(onError)
   onErrorRef.current = onError
@@ -84,8 +87,15 @@ export function useDeepAnalysis(selectedProjectId: string | null, { onError, pro
   //     (the global write below in the auto-save effect is kept as a default
   //     for new projects + so the daemon-side auto-trigger logic in
   //     api/routers/settings.py:308/332 still has a sane fallback).
+  //
+  // The project's own schedule is read only from a config loaded for the
+  // selected project. On the switch render App's projectConfig is still the
+  // previous project's (useProjectManager resets it in an effect), so the
+  // load took the previous project's schedule for the next one: the schedule
+  // panels showed it while the next config loaded, and an edit saved it there.
   useEffect(() => {
-    const projSched = (projectConfig as any)?.deep_analysis_schedule
+    const ownConfig = selectedProjectId !== null && configLoadedFor === selectedProjectId
+    const projSched = ownConfig ? (projectConfig as any)?.deep_analysis_schedule : undefined
     if (projSched && typeof projSched === 'object') {
       // F-56 cycle guard: only update when values actually differ. A fresh
       // object ref from projectConfig (our own autosave writes the edited
@@ -116,7 +126,7 @@ export function useDeepAnalysis(selectedProjectId: string | null, { onError, pro
       }
     }).catch(() => { /* silent — use defaults */ })
     return () => { cancelled = true }
-  }, [api, selectedProjectId, projectConfig])
+  }, [api, selectedProjectId, projectConfig, configLoadedFor])
 
   // ── Handlers ────────────────────────────────────────────────
 

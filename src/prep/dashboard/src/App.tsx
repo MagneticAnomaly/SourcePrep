@@ -398,6 +398,7 @@ function App() {
     onError: (msg, variant) => showToast(msg, variant),
     // F-56: per-project deep analysis schedule scoping.
     projectConfig,
+    configLoadedFor,
     setProjectConfig,
   })
 

@@ -36,6 +36,7 @@ import { ApiClientProvider, type ApiClient, type ProjectConfig, type ProjectList
 import { useProjectManager } from '../useProjectManager'
 import { useHydrationController } from '../useHydrationController'
 import { useTraceSystem } from '../useTraceSystem'
+import { useDeepAnalysis } from '../useDeepAnalysis'
 
 type Config = Record<string, unknown>
 
@@ -111,6 +112,11 @@ function useAppOrder(onError: (msg: string) => void) {
     signal: hydration.signal,
     isHydrating: hydration.isHydrating,
   })
+  const deep = useDeepAnalysis(pm.selectedProjectId, {
+    projectConfig: pm.projectConfig,
+    configLoadedFor: pm.configLoadedFor,
+    setProjectConfig: pm.setProjectConfig,
+  })
   // ── App.tsx project-config autosave ──
   const { configDirty, selectedProjectId, configLoadedFor, handleSaveConfig } = pm
   const [, setProjectSaving] = useState(false)
@@ -122,7 +128,7 @@ function useAppOrder(onError: (msg: string) => void) {
     }, 500)
     return () => window.clearTimeout(t)
   }, [configDirty, selectedProjectId, configLoadedFor, handleSaveConfig])
-  return { pm, trace }
+  return { pm, trace, deep }
 }
 
 /** Let effects, promises, retries and debounces run. */
@@ -176,6 +182,21 @@ describe('useProjectManager — config load in App\'s hook order', () => {
     await settle(1000)
     expect(h.result.current.pm.selectedProjectId).toBe('B')
     expect(h.result.current.pm.projectConfig.include_globs).toEqual(['src/**/*.rs'])
+  })
+
+  it('the next project never shows the previous project\'s deep-analysis schedule', async () => {
+    const configs = {
+      A: { ...CONFIGS.A, deep_analysis_schedule: { mode: 'scheduled', frequency: 'daily', hour: 5 } },
+      B: { ...CONFIGS.B, deep_analysis_schedule: { mode: 'auto', frequency: 'monthly', hour: 23 } },
+    }
+    const { h } = await mount({ B: 900 }, configs)
+    expect(h.result.current.deep.deepAnalysisSchedule).toMatchObject({ mode: 'scheduled', hour: 5 })
+    act(() => h.result.current.pm.setSelectedProjectId('B'))
+    expect(h.result.current.deep.deepAnalysisSchedule).not.toMatchObject({ mode: 'scheduled' })
+    await settle(100)
+    expect(h.result.current.deep.deepAnalysisSchedule).not.toMatchObject({ mode: 'scheduled' })
+    await settle(1000)
+    expect(h.result.current.deep.deepAnalysisSchedule).toMatchObject({ mode: 'auto', frequency: 'monthly', hour: 23 })
   })
 
   it('a Run click on a project with trace on writes no config', async () => {
