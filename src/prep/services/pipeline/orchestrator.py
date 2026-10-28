@@ -387,7 +387,7 @@ class PipelineOrchestrator:
         # Phase 145 P1 review: the project whose group start, on this
         # thread, lands PAUSED at its first stage instead of dispatching it
         # (``_parked_starts``, ``_park_started_run``), and, while a system
-        # pause settles, the list the parked run is reported to.
+        # pause settles, the key that pause records the parked run under.
         self._parking = threading.local()
         # What each system pause left paused, keyed by the (project_id,
         # group) it paused: that run, or the run its settle parked. Popped
@@ -3019,6 +3019,16 @@ class PipelineOrchestrator:
                         journal.run_paused(sm.journal_run_id)
                     except Exception:
                         logger.debug("Journal pause write failed", exc_info=True)
+                # A system pause settling on this thread leaves this run for
+                # system_resume (_pause_group), recorded in this hold too: the
+                # run is the user's to resume once the hold ends, and a
+                # Resume and Pause of it must find the record to spend.
+                # Recorded after _finish_completed_run returned, the record
+                # then named a run the user had paused, and the system resume
+                # undid that pause (P1 follow-up review).
+                system_pause_key = getattr(self._parking, "system_pause_key", None)
+                if system_pause_key is not None:
+                    self._system_paused[system_pause_key] = sm
         if not parked:
             # Another actor moved the run between START and here (a pause,
             # a cancel or a failure during the journal, metadata and rules
@@ -3047,11 +3057,6 @@ class PipelineOrchestrator:
                 project_id, group,
             )
             return
-        # A system pause settling on this thread leaves this run for
-        # system_resume (_pause_group).
-        report = getattr(self._parking, "parked", None)
-        if report is not None:
-            report.append(sm)
         self._emit_pipeline_status(project_id)
         logger.info(
             "Pipeline %s/%s started paused at stage %s: the pause carried "
@@ -4716,8 +4721,9 @@ class PipelineOrchestrator:
             for spent in [k for k, r in self._system_paused.items() if r is run]:
                 del self._system_paused[spent]
             if resuming:
-                # This pause's record replaces an earlier one's, set below
-                # only when it leaves something paused.
+                # This pause's record replaces an earlier one's, set only when
+                # it leaves something paused: below, or by the park of the
+                # group it continues into (_park_started_run).
                 self._system_paused.pop(key, None)
 
         # Phase 118 U23: persist the pause marker IMMEDIATELY, before any
@@ -4814,23 +4820,19 @@ class PipelineOrchestrator:
                 RecoveryManager.clear_user_pause_marker(project_id, group)
             except Exception:
                 logger.debug("User pause marker clear failed", exc_info=True)
-            # A system pause records the run its continuation parked, which
-            # _park_started_run reports on this thread. None is parked when
-            # the pipeline had nothing left to run or stopped before a group
-            # another actor holds (a group hydrated paused, say), and then
-            # system_resume resumes nothing.
-            parked: list[PipelineGroupStateMachine] = []
-            self._parking.parked = parked if resuming else None
+            # A system pause records the run its continuation parks under
+            # its key, which _park_started_run reads on this thread. None is
+            # parked when the pipeline had nothing left to run or stopped
+            # before a group another actor holds (a group hydrated paused,
+            # say), and then system_resume resumes nothing.
+            self._parking.system_pause_key = key if resuming else None
             try:
                 self._finish_completed_run(
                     run, continue_pipeline=resuming,
                     park_next=resuming or self._rebuild_continues_past(project_id, group),
                 )
             finally:
-                self._parking.parked = None
-            if parked:
-                with self._lock:
-                    self._system_paused[key] = parked[-1]
+                self._parking.system_pause_key = None
             self._emit_pipeline_status(project_id)
             logger.info(
                 "Pipeline %s/%s: every stage finished during the pause flush "

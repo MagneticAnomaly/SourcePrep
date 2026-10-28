@@ -1408,6 +1408,50 @@ def test_a_system_resume_leaves_a_pause_the_user_made_since_alone(pipeline, monk
     assert dispatches == ["atlas", "rules"]
 
 
+def test_a_users_pause_of_the_run_a_system_pause_parked_is_the_users(
+    pipeline, monkeypatch,
+):
+    """P1 follow-up review, round 2: a system pause recorded the run its
+    settle parked only once ``_finish_completed_run`` had returned, in a
+    later hold of the lock than the park. The parked run is the user's to
+    resume as soon as the park lands, and a Resume and Pause of it in
+    between found no record to spend; the record then named a run the user
+    had paused, and the system resume undid the user's pause. The park
+    records itself in the hold that lands it now, so the user's pause spends
+    the record."""
+    po, project, j = pipeline
+    pid = project.id
+    _no_post_completion_side_work(po, monkeypatch)
+    dispatches: list[str] = []
+    user_paused: list[bool] = []
+
+    def users_resume_and_pause(*args, **kwargs):
+        # fast_sync's completion, once deep enrichment is parked and before
+        # it returns: the user resumes the parked run and pauses it while its
+        # first stage runs.
+        assert po.status(pid)["deep_enrichment"]["phase"] == "paused"
+        _, _, paused = _pause_while_blocked_on(
+            po, project, monkeypatch, DEEP[0], group="deep_enrichment",
+            start=lambda: po.resume_paused(pid, "deep_enrichment"), dispatches=dispatches,
+        )
+        user_paused.append(paused)
+
+    monkeypatch.setattr(po, "_maybe_retrigger_for_coverage", users_resume_and_pause)
+    _, _, paused = _pause_while_blocked_on(
+        po, project, monkeypatch, FAST[-1], group="fast_sync",
+        start=lambda: po.run_fast_sync(pid),
+        pause=lambda: po.system_pause(pid, "fast_sync"), dispatches=dispatches,
+    )
+    assert paused
+    assert user_paused == [True]
+
+    assert not po.system_resume(pid, "fast_sync")
+    deep = po.status(pid)["deep_enrichment"]
+    assert deep["phase"] == "paused"
+    assert deep["current_stage"] == DEEP[1]
+    assert dispatches == FAST + [DEEP[0]], "the system resume undid the user's pause"
+
+
 def test_llm_mode_switch_resumes_nothing_its_refused_pause_did_not_pause(
     pipeline, monkeypatch,
 ):
