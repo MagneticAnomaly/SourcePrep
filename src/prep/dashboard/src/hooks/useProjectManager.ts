@@ -175,6 +175,11 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
   // nor pending. handleSaveConfig holds such a project's edit here instead
   // of saving it; the delete drops it once it succeeded, and saves it if not.
   const deletingRef = useRef(new Map<string, ProjectConfig | null>())
+  // Each project's config PUT in flight (saveConfig). A load of the project
+  // waits for it: the daemon runs a GET alongside a PUT, so A to B and back
+  // inside the PUT leaving A sent reloaded A from before the edit, as loaded
+  // and clean, and the next edit saved that over the edit.
+  const savesInFlightRef = useRef(new Map<string, Promise<unknown>>())
   // Bumped by every edit; App's debounce restarts on it, so a burst of edits
   // (typing into a number field) saves once, after the last. configDirty
   // stays true across the burst and handleSaveConfig is stable, so without
@@ -291,6 +296,8 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
     const hydrateConfig = async (pid: string) => {
       const delays = [2000, 4000] // retry after 2s, then 4s
       for (let attempt = 0; attempt <= delays.length; attempt++) {
+        // After this project's save in flight, if any (savesInFlightRef).
+        await savesInFlightRef.current.get(pid)?.catch(() => {})
         if (signal.aborted) return
         try {
           const data = await api.getProject(pid)
@@ -584,7 +591,7 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
       // write path. Including it here re-promoted deactivated projects to
       // active across project switches whenever the local state had
       // drifted from the persisted value.
-      await api.updateProject(projectId, {
+      const put = api.updateProject(projectId, {
         config: {
           include_globs: config.include_globs,
           exclude_globs: config.exclude_globs,
@@ -597,6 +604,13 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
           advanced: config.advanced,
         },
       })
+      // The project's next config load waits for it (savesInFlightRef).
+      const landed = () => {
+        if (savesInFlightRef.current.get(projectId) === put) savesInFlightRef.current.delete(projectId)
+      }
+      savesInFlightRef.current.set(projectId, put)
+      put.then(landed, landed)
+      await put
       // The row indicators read projects[].config, and the Settings "Live
       // updates" toggle writes auto_rebuild.enabled through this very path
       // (settings/v2/pages/TraceIndexing.tsx:53-63). Without this the row kept

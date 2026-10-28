@@ -347,6 +347,35 @@ describe('useProjectManager — a pending autosave belongs to its project', () =
     expect(h.result.current.pm.configDirty).toBe(false)
   })
 
+  it('back on a project whose save is in flight, its config loads once the save lands', async () => {
+    // The daemon runs a GET and a PUT side by side in its threadpool: A to B
+    // and back to A inside the flushed PUT reloaded A from before the edit,
+    // as loaded and clean, and the next edit saved that over the flushed one.
+    const { h, client, store, writes } = await mount()
+    const put = vi.mocked(client.updateProject).getMockImplementation()!
+    vi.mocked(client.updateProject).mockImplementation((id, req) => new Promise((resolve, reject) => {
+      setTimeout(() => { put(id, req).then(resolve, reject) }, 1000)
+    }))
+    editGlobs(h, ['edited/**'])
+    await settle(100)
+    act(() => h.result.current.pm.setSelectedProjectId('B'))
+    await settle(100)
+    expect(h.result.current.pm.configLoadedFor).toBe('B')
+    act(() => h.result.current.pm.setSelectedProjectId('A'))
+    await settle(100)
+    expect(h.result.current.pm.configLoadedFor).toBeNull()
+    await settle(1000)
+    expect(h.result.current.pm.configLoadedFor).toBe('A')
+    expect(h.result.current.pm.projectConfig.include_globs).toEqual(['edited/**'])
+    act(() => h.result.current.pm.handleProjectConfigChange({ ...h.result.current.pm.projectConfig, max_file_bytes: 999 }))
+    await settle(2000)
+    expect(writes).toEqual([
+      ['A', expect.objectContaining({ include_globs: ['edited/**'] })],
+      ['A', expect.objectContaining({ include_globs: ['edited/**'], max_file_bytes: 999 })],
+    ])
+    expect(store.A).toMatchObject({ include_globs: ['edited/**'], max_file_bytes: 999 })
+  })
+
   it('edits less than 500 ms apart are saved once, with the last value', async () => {
     // Typing 50000 into Sources' max file size, a keystroke every 200 ms.
     // Each edit restarts the debounce: a window that started at the first
