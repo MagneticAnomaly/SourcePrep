@@ -39,6 +39,7 @@ import pytest
 from prep.services import pipeline_journal as pj_mod
 from prep.services.build_orchestrator import BuildOrchestrator, BuildPhase, BuildType
 from prep.services.cancellation import PipelinePausedError
+from prep.services.pipeline.orchestrator import _WriteGuardBlocked
 from prep.services.pipeline.recovery import (
     RecoveryManager,
     read_reset_barrier,
@@ -53,10 +54,9 @@ from prep.services.pipeline.stages import (
     STAGE_BUILD_TYPE,
     StageId,
 )
+from prep.services.pipeline.state_machine import Event, PipelineGroupStateMachine
 from prep.services.pipeline.workers import WorkerFactory
 from prep.services.pipeline_journal import PipelineJournal
-from prep.services.pipeline.orchestrator import _WriteGuardBlocked
-from prep.services.pipeline.state_machine import Event, PipelineGroupStateMachine
 from prep.services.pipeline_orchestrator import PipelineOrchestrator
 
 FINALIZE = [s.value for s in FINALIZE_STAGES]
