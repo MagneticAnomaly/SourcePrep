@@ -207,4 +207,35 @@ describe('useTraceSystem hydration — bodies the daemon marked superseded', () 
     expect(askedFor('p1')).toBe(1)
     expect(askedFor('p2')).toBe(1)
   })
+
+  // Review: crashedRuns was plain useState. A marked body is not applied, so
+  // when both of the next project's answers came back marked it kept the
+  // previous project's crashed runs.
+  it("a switch drops the previous project's crashed runs when the next one's answers are marked", async () => {
+    const { result, rerender, askedFor } = hydrate({
+      p1: [body('idle', [crashed('a1')], false)],
+      p2: [body('running', [crashed('old')], true), body('running', [crashed('old')], true)],
+    })
+    await tick(100)
+    expect(result.current.crashedRuns).toEqual([crashed('a1')])
+    rerender({ pid: 'p2' })
+    expect(result.current.crashedRuns).toEqual([])
+    await tick(3000)
+    expect(askedFor('p2')).toBe(2)
+    expect(result.current.crashedRuns).toEqual([])
+  })
+
+  it('resume and discard still drop a crashed run on the current project', async () => {
+    const { result, rerender } = hydrate({
+      p1: [body('idle', [crashed('a1')], false)],
+      p2: [body('idle', [crashed('b1'), crashed('b2'), crashed('b3')], false)],
+    })
+    await tick(100)
+    rerender({ pid: 'p2' })
+    await tick(100)
+    expect(result.current.crashedRuns).toEqual([crashed('b1'), crashed('b2'), crashed('b3')])
+    await act(async () => { await result.current.handleResumeCrashedRun('b1') })
+    await act(async () => { await result.current.handleDiscardCrashedRun('b2') })
+    expect(result.current.crashedRuns).toEqual([crashed('b3')])
+  })
 })

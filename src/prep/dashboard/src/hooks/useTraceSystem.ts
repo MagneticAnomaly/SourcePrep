@@ -130,7 +130,10 @@ export function useTraceSystem(selectedProjectId: string | null, deps: UseTraceS
 
 
   // Phase 25: Crash Protection
-  const [crashedRuns, setCrashedRuns] = useState<CrashedPipelineRun[]>([])
+  // Phase 145 review: bound to its project like the trace data below. The
+  // hydration skips a body marked superseded, so when both of the next
+  // project's answers came back marked it kept the previous one's runs.
+  const [crashedRuns, setCrashedRuns] = useProjectBoundState<CrashedPipelineRun[]>(selectedProjectId, [])
 
   // Phase 145 review: bound to the project they were fetched for
   // (useProjectBoundState). The SSE completion refreshes (+0/+1/+3 s, never
@@ -430,7 +433,7 @@ export function useTraceSystem(selectedProjectId: string | null, deps: UseTraceS
     } catch (e) {
       onErrorRef.current(e instanceof Error ? e.message : 'Couldn\u2019t discard crashed run.', 'warning')
     }
-  }, [api])
+  }, [api, setCrashedRuns])
 
   // ── Destroy handlers ────────────────────────────────────────
   // Reset Graph removed — use handleDestroyIndex for a full clean wipe
