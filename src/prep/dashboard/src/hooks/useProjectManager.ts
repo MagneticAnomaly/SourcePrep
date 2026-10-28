@@ -156,6 +156,12 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
   // the DEFAULT_CONFIG placeholder (or, in the switch render, the previous
   // project's), which nothing may edit or save.
   const [configLoadedFor, setConfigLoadedFor] = useState<string | null>(null)
+  // The current values, for an edit handed in by a callback of an earlier
+  // render (handleProjectConfigChange).
+  const selectedProjectIdRef = useRef(selectedProjectId)
+  selectedProjectIdRef.current = selectedProjectId
+  const configLoadedForRef = useRef(configLoadedFor)
+  configLoadedForRef.current = configLoadedFor
   // The project whose config load failed every attempt (the toast says so):
   // its settings pages offer a Retry (retryConfigLoad), which re-runs the
   // load. App selects with the bare setter, so re-selecting the selected
@@ -669,9 +675,15 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
   }, [api, refreshProjects, saveConfig])
 
   // An edit needs the selected project's own config under it: the
-  // placeholder shown while that loads is not the project's to save.
+  // placeholder shown while that loads is not the project's to save. The
+  // edit is made on the config of the render this callback came from, so
+  // that render's project must still be the selection, loaded: Sources'
+  // Detect Stack awaits the daemon, then calls the onChange it was rendered
+  // with, and after a switch to B (loaded) it put A's config on screen as
+  // B's, which B's next edit saved to B.
   const handleProjectConfigChange = useCallback((cfg: ProjectConfig) => {
     if (!selectedProjectId || configLoadedFor !== selectedProjectId) return
+    if (selectedProjectIdRef.current !== selectedProjectId || configLoadedForRef.current !== selectedProjectId) return
     setProjectConfig(cfg)
     pendingSaveRef.current = { projectId: selectedProjectId, config: cfg }
     setConfigDirty(true)

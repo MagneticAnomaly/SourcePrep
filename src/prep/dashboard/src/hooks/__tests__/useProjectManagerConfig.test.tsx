@@ -415,6 +415,27 @@ describe('useProjectManager — a pending autosave belongs to its project', () =
     expect(h.result.current.pm.projectConfig.include_globs).toEqual(['src/**/*.rs'])
   })
 
+  it('an edit made on the previous project\'s config after a switch is refused', async () => {
+    // Sources' Detect Stack awaits the daemon, then calls the onChange it was
+    // rendered with, carrying that render's config. A switch to B in between,
+    // B loaded: the edit passed the gate as read in A's render, put A's
+    // config on screen as B's, and B's next edit saved A's globs to B.
+    const { h, store, writes } = await mount()
+    const { handleProjectConfigChange: onChangeOnA, projectConfig: configOfA } = h.result.current.pm
+    act(() => h.result.current.pm.setSelectedProjectId('B'))
+    await settle(1000)
+    expect(h.result.current.pm.configLoadedFor).toBe('B')
+    act(() => onChangeOnA({ ...configOfA, include_globs: [...configOfA.include_globs, 'detected/**'] }))
+    expect(h.result.current.pm.projectConfig.include_globs).toEqual(['src/**/*.rs'])
+    expect(h.result.current.pm.configDirty).toBe(false)
+    act(() => h.result.current.pm.handleProjectConfigChange({ ...h.result.current.pm.projectConfig, max_file_bytes: 333 }))
+    await settle(1000)
+    expect(writes).toEqual([['B', expect.objectContaining({
+      include_globs: ['src/**/*.rs'], exclude_globs: ['target/**'], max_file_bytes: 333,
+    })]])
+    expect(store.A).toEqual(CONFIGS.A)
+  })
+
   it('a Run click on a project with trace off sends only the trace diff', async () => {
     const { h, writes, store } = await mount({}, TRACE_OFF)
     await act(async () => { await h.result.current.trace.handleRunAll() })
