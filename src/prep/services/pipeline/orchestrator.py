@@ -2239,8 +2239,9 @@ class PipelineOrchestrator:
         stage. False, resuming nothing, when that pause left nothing paused
         (the pipeline had nothing left to run, or stopped before a group
         another actor holds), when the run it left is no longer the
-        registered, PAUSED run of its group (resumed, cancelled or dropped
-        since), or when the resume was refused.
+        registered run of its group, PAUSED by that pause (it was resumed,
+        cancelled or dropped since, or paused again), or when the resume
+        was refused.
 
         Only the pause's own record counts (P1 follow-up review): another
         group of the project can be paused as well, since hydration brings
@@ -4709,6 +4710,11 @@ class PipelineOrchestrator:
             # RUNNING → PAUSING
             if not run.transition(Event.PAUSE):
                 return False
+            # A system pause's record of this run is spent: the run ran
+            # again since, so it is this pause's now, and a system resume
+            # must not undo a user's pause of it.
+            for spent in [k for k, r in self._system_paused.items() if r is run]:
+                del self._system_paused[spent]
             if resuming:
                 # This pause's record replaces an earlier one's, set below
                 # only when it leaves something paused.

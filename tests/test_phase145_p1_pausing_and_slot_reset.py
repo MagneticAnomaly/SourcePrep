@@ -1381,6 +1381,33 @@ def test_a_system_pause_resumes_no_hydrated_group_it_did_not_pause(
     assert not set(DEEP) & set(dispatches), "a stage of the hydrated deep run ran"
 
 
+def test_a_system_resume_leaves_a_pause_the_user_made_since_alone(pipeline, monkeypatch):
+    """The record names a run, and a run can be paused again: the user
+    resumes the run a system pause left (from another tab, say, while the
+    mode switch unloads models) and pauses it again. That pause is the
+    user's, and the system resume must not undo it."""
+    po, project, j = pipeline
+    pid = project.id
+    dispatches, _, paused = _pause_while_blocked_on(
+        po, project, monkeypatch, "atlas", pause=lambda: po.system_pause(pid, "finalize"),
+    )
+    assert paused
+    assert po.status(pid)["finalize"]["current_stage"] == "rules"
+
+    # The user's Resume, then the user's Pause while rules runs.
+    _, _, user_paused = _pause_while_blocked_on(
+        po, project, monkeypatch, "rules",
+        start=lambda: po.resume_paused(pid, "finalize"), dispatches=dispatches,
+    )
+    assert user_paused
+
+    assert not po.system_resume(pid, "finalize")
+    fin = po.status(pid)["finalize"]
+    assert fin["phase"] == "paused"
+    assert fin["current_stage"] == "concepts"
+    assert dispatches == ["atlas", "rules"]
+
+
 def test_llm_mode_switch_resumes_nothing_its_refused_pause_did_not_pause(
     pipeline, monkeypatch,
 ):
