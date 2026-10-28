@@ -33,7 +33,7 @@ function stubClient(overrides: Record<string, unknown>) {
   })
 }
 
-function setup(overrides: Record<string, unknown>) {
+function setup(overrides: Record<string, unknown>, extraDeps: Partial<UseTraceSystemDeps> = {}) {
   const client = stubClient(overrides)
   const onError = vi.fn()
   const deps: UseTraceSystemDeps = {
@@ -45,12 +45,16 @@ function setup(overrides: Record<string, unknown>) {
     onResetSearch: vi.fn(),
     onError,
     findActiveTask: () => undefined,
+    ...extraDeps,
   }
   const wrapper = ({ children }: { children: ReactNode }) => (
     <ApiClientProvider client={client as unknown as ApiClient}>{children}</ApiClientProvider>
   )
-  const { result, unmount } = renderHook(() => useTraceSystem('p1', deps), { wrapper })
-  return { result, unmount, client: client as Record<string, ReturnType<typeof vi.fn>>, onError }
+  const { result, unmount, rerender } = renderHook(
+    ({ pid }: { pid: string }) => useTraceSystem(pid, deps),
+    { wrapper, initialProps: { pid: 'p1' } },
+  )
+  return { result, unmount, rerender, client: client as Record<string, ReturnType<typeof vi.fn>>, onError }
 }
 
 describe('useTraceSystem run paths', () => {
@@ -102,17 +106,27 @@ describe('useTraceSystem hydration — bodies the daemon marked superseded', () 
     ...(superseded ? { snapshot_superseded: true } : {}),
   }) as unknown as PipelineStatus
 
-  function hydrate(answers: PipelineStatus[]) {
+  /** Each project's answers in order; an answer may be a pending promise. */
+  function hydrate(
+    answers: PipelineStatus[] | Record<string, Array<PipelineStatus | Promise<PipelineStatus>>>,
+    extraDeps: Partial<UseTraceSystemDeps> = {},
+  ) {
     vi.useFakeTimers()
-    const getPipelineStatus = vi.fn(async () => answers[Math.min(getPipelineStatus.mock.calls.length, answers.length) - 1])
+    const byProject = Array.isArray(answers) ? { p1: answers } : answers
+    const getPipelineStatus = vi.fn(async (pid: string) => {
+      const mine = byProject[pid] ?? []
+      const asked = getPipelineStatus.mock.calls.filter(([p]) => p === pid).length
+      return mine[Math.min(asked, mine.length) - 1]
+    })
     const never = () => new Promise(() => {})
-    const { result, unmount } = setup({
+    const { result, unmount, rerender } = setup({
       getTraceStatus: vi.fn(async () => ({ enabled: true, exists: true, building: false, counts: { nodes: 5, edges: 4 } })),
       getTraceCoverageSummary: vi.fn(never),
       getTraceCoverage: vi.fn(never),
       getPipelineStatus,
-    })
-    return { result, unmount, getPipelineStatus }
+    }, extraDeps)
+    const askedFor = (pid: string) => getPipelineStatus.mock.calls.filter(([p]) => p === pid).length
+    return { result, unmount, rerender, getPipelineStatus, askedFor }
   }
   const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
 
@@ -146,5 +160,51 @@ describe('useTraceSystem hydration — bodies the daemon marked superseded', () 
     unmount()
     await tick(3000)
     expect(getPipelineStatus).toHaveBeenCalledTimes(1)
+  })
+
+  // The hydration controller aborts deps.signal on a project switch.
+  it('does not ask again once the hydration is aborted', async () => {
+    const hydration = new AbortController()
+    const { result, getPipelineStatus } = hydrate(
+      [body('running', [crashed('old')], true), body('running', [crashed('r2')], false)],
+      { signal: hydration.signal },
+    )
+    await tick(100)
+    expect(getPipelineStatus).toHaveBeenCalledTimes(1)
+    hydration.abort()
+    await tick(3000)
+    expect(getPipelineStatus).toHaveBeenCalledTimes(1)
+    expect(result.current.traceStatus.building).toBe(false)
+    expect(result.current.crashedRuns).toEqual([])
+  })
+
+  it('does not apply the second answer when the hydration is aborted while it is in flight', async () => {
+    const hydration = new AbortController()
+    let answer!: (ps: PipelineStatus) => void
+    const second = new Promise<PipelineStatus>((r) => { answer = r })
+    const { result, getPipelineStatus } = hydrate(
+      { p1: [body('running', [crashed('old')], true), second] },
+      { signal: hydration.signal },
+    )
+    await tick(2100)
+    expect(getPipelineStatus).toHaveBeenCalledTimes(2)
+    hydration.abort()
+    await act(async () => { answer(body('running', [crashed('r2')], false)) })
+    await tick(100)
+    expect(result.current.traceStatus.building).toBe(false)
+    expect(result.current.crashedRuns).toEqual([])
+  })
+
+  it("does not ask again for the previous project after a switch", async () => {
+    const { rerender, askedFor } = hydrate({
+      p1: [body('running', [crashed('old')], true), body('running', [crashed('r2')], false)],
+      p2: [body('idle', [], false)],
+    })
+    await tick(100)
+    expect(askedFor('p1')).toBe(1)
+    rerender({ pid: 'p2' })
+    await tick(3000)
+    expect(askedFor('p1')).toBe(1)
+    expect(askedFor('p2')).toBe(1)
   })
 })
