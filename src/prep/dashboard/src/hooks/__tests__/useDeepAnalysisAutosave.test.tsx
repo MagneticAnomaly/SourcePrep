@@ -193,4 +193,21 @@ describe('useDeepAnalysis — schedule autosave', () => {
     await settle(10)
     expect(h.result.current.deepAnalysisSchedule).toMatchObject(SCHEDULE_B)
   })
+
+  it('takes a projectConfig only with its configLoadedFor (checked by the typecheck)', () => {
+    // configLoadedFor was optional: a caller that passed projectConfig alone
+    // never loaded or edited a schedule (undefined never names the selected
+    // project), with no type error. An @ts-expect-error that is not needed
+    // fails `tsc --noEmit`; this hook is never called.
+    const anyConfig: any = { deep_analysis_schedule: SCHEDULE_A }
+    const useCallers = () => {
+      // @ts-expect-error configLoadedFor is required with projectConfig
+      useDeepAnalysis('A', { projectConfig: { deep_analysis_schedule: SCHEDULE_A } })
+      // @ts-expect-error even when the config is typed any
+      useDeepAnalysis('A', { projectConfig: anyConfig })
+      useDeepAnalysis('A', { projectConfig: anyConfig, configLoadedFor: null })
+      useDeepAnalysis('A')
+    }
+    expect(useCallers).toBeTypeOf('function')
+  })
 })

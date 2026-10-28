@@ -14,13 +14,14 @@ interface UseDeepAnalysisOptions {
   /** The project projectConfig holds the server config of (useProjectManager's
    *  configLoadedFor); null while the selection's config loads. Until it
    *  names the selected project, that project's schedule is neither read
-   *  nor editable. */
-  configLoadedFor?: string | null
+   *  nor editable. Required: a caller that passed projectConfig without it
+   *  never read or edited one. */
+  configLoadedFor: string | null
   setProjectConfig?: (config: any) => void
 }
 
 /** Manages deep analysis schedule, run/cancel actions, status polling, and auto-save to backend. */
-export function useDeepAnalysis(selectedProjectId: string | null, { onError, projectConfig, configLoadedFor, setProjectConfig }: UseDeepAnalysisOptions = {}) {
+export function useDeepAnalysis(selectedProjectId: string | null, { onError, projectConfig, configLoadedFor, setProjectConfig }: UseDeepAnalysisOptions = { configLoadedFor: null }) {
   const api = useApiClient()
   const onErrorRef = useRef(onError)
   onErrorRef.current = onError
