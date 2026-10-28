@@ -27,8 +27,8 @@
  * The stub server merges a PUT into its store the way crud.py does (top-level
  * keys replace; trace, auto_config, advanced and auto_rebuild are
  * deep-merged; auto-run is refused for a reverse_engineer project, and
- * switching into one turns it off) and records every write it accepts, as JSON (a key sent as undefined
- * is not sent).
+ * switching into one turns it off) and records every write it accepts, as
+ * JSON (a key sent as undefined is not sent).
  *
  * `cleanup` is called by hand: vitest.config.ts sets `globals: false`.
  */
@@ -387,21 +387,24 @@ describe('useProjectManager — the toggles change the selected project\'s own c
 
   it('a toggle while the project\'s config loads leaves the placeholder alone, and the loaded config shows it', async () => {
     // The daemon runs a GET alongside a PUT: the load already out answered
-    // with auto-run on, as loaded and clean, and the next edit saved it back.
-    const { h, store } = await mount({ B: 800 })
+    // with the old auto-run, as loaded and clean, and the next edit saved it
+    // back. Auto-run goes on here, so a patched placeholder (auto-run off,
+    // DEFAULT_CONFIG) would show it.
+    const configs = { ...CONFIGS, B: { ...CONFIGS.B, auto_rebuild: { enabled: false, debounce_ms: 2222 } } }
+    const { h, store } = await mount({ B: 800 }, configs)
     act(() => h.result.current.pm.setSelectedProjectId('B'))
     await settle(100)
-    act(() => { void h.result.current.pm.handleSetAutoBuild('B', false) })
+    act(() => { void h.result.current.pm.handleSetAutoBuild('B', true) })
     await settle(100)
     expect(h.result.current.pm.configLoadedFor).toBeNull()
     expect(h.result.current.pm.projectConfig.auto_rebuild).toEqual({ enabled: false, debounce_ms: 5000 })
-    expect(store.B.auto_rebuild).toEqual({ enabled: false, debounce_ms: 2222 })
+    expect(store.B.auto_rebuild).toEqual({ enabled: true, debounce_ms: 2222 })
     await settle(2000)
     expect(h.result.current.pm.configLoadedFor).toBe('B')
-    expect(h.result.current.pm.projectConfig.auto_rebuild).toEqual({ enabled: false, debounce_ms: 2222 })
+    expect(h.result.current.pm.projectConfig.auto_rebuild).toEqual({ enabled: true, debounce_ms: 2222 })
     editGlobs(h, ['edited/**'])
     await settle(1000)
-    expect(store.B).toMatchObject({ include_globs: ['edited/**'], auto_rebuild: { enabled: false, debounce_ms: 2222 } })
+    expect(store.B).toMatchObject({ include_globs: ['edited/**'], auto_rebuild: { enabled: true, debounce_ms: 2222 } })
   })
 })
 
