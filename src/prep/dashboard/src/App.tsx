@@ -263,7 +263,7 @@ function App() {
     handleToggleActive, handleSetAutoBuild, handleSetPriority, handleSetPipelineMode,
     gateState, vendorScan,
     handleGate1FixFirst, handleGate1ForceExclude, handleGate1Continue,
-    setProjectConfig, setConfigDirty,
+    setProjectConfig, setConfigDirty, trackConfigWrite,
   } = project
 
   // ⌘, (Ctrl+, on non-Mac) opens the settings overlay at the default page.
@@ -569,6 +569,7 @@ function App() {
     setProjectConfig,
     setConfigDirty,
     configLoadedFor,
+    trackConfigWrite,
     resetDeepAnalysisStatus: () => setDeepAnalysisStatus({} as any),
     refreshStatus,
     onResetSearch: resetSearch,

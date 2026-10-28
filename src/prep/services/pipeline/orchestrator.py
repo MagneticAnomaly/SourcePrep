@@ -804,10 +804,10 @@ class PipelineOrchestrator:
         # Phase 60A: Log the trigger decision to pipeline file logger
         pfl = self._get_file_logger(project_id)
 
-        # Phase 89: Track force_from_start so chain to deep enrichment preserves it
-        if force_from_start:
-            self._force_from_start_runs.add(project_id)
-        else:
+        # Phase 89: force_from_start is tracked (_force_from_start_runs) so
+        # the chain to deep enrichment preserves it. A rebuild's flag is set
+        # with its run, by _start_group.
+        if not force_from_start:
             self._drop_leftover_rebuild_flag(project_id)
 
         if force_from_start and pfl:
@@ -1221,22 +1221,43 @@ class PipelineOrchestrator:
 
         # The completion handler continues to deep enrichment and finalize
         # whoever started this run (_continue_pipeline in _advance_pipeline).
-        return self._start_group(project_id, "fast_sync", FAST_SYNC_STAGES, resume_from=resume)
+        return self._start_group(
+            project_id, "fast_sync", FAST_SYNC_STAGES, resume_from=resume,
+            rebuild=force_from_start,
+        )
 
     def _drop_leftover_rebuild_flag(self, project_id: str) -> None:
-        """Forget a rebuild's flag before a non-forced fast_sync, if it is stale.
+        """Forget the rebuild flag unless a live run may still own it.
 
-        Nothing clears the flag when a rebuild completes, so a non-forced
-        start must, or it would run with rebuild semantics. While any group
-        is active or paused the flag may be that run's: the file watcher
-        calls run_fast_sync on every save without an active-run check, and
+        Called where forced work ends (a forced run, or the chain it
+        continued into, completing or failing; integration review BACK-2)
+        and before a non-forced fast_sync, which would otherwise run with
+        rebuild semantics. A flag that outlived its work made a later cancel
+        revert the project to a backup (F-84). While any group is active or
+        paused the flag may be that run's: the file watcher calls
+        run_fast_sync on every save without an active-run check, and
         stripping the flag from a rebuild still in deep enrichment or
         finalize made its later stages skip the per-stage wipe (U15) and a
-        cancel skip the revert to backup (F-84). Such a start is refused
-        anyway, so the flag stays.
+        cancel skip the revert. Such a start is refused anyway, and a chain
+        that continued (or parked) into the next group hands the flag on, so
+        the flag stays. A forced start's own flag is set as its run
+        registers (_start_group), in a hold of our lock, as this check and
+        discard are, so a run ending while that start is still in its setup
+        cannot take the flag from it.
+
+        A failed run ends its forced work too, a Rebuild All's included,
+        whose barrier stays up: Stop rebuild then finds no flag and no live
+        run, so it clears the barrier and leaves the failed rebuild's
+        outputs in place, without the F-84 revert. After a restart, U22
+        re-marks the flag from the barrier, and the same Stop does revert.
         """
-        if not self.has_active_run(project_id):
-            self._force_from_start_runs.discard(project_id)
+        with self._lock:
+            if not any(
+                run.is_active or run.is_paused
+                for key, run in self._runs.items()
+                if key[0] == project_id
+            ):
+                self._force_from_start_runs.discard(project_id)
 
     def _locality_gate_blocks(self, project_id: str, group: str) -> bool:
         """True when this project must run local models and a slot is not one.
@@ -1375,11 +1396,11 @@ class PipelineOrchestrator:
 
         # F-87: If Deep Enrichment was started directly with force_from_start=True
         # (not via the fast_sync chain, which already wiped), ensure the rebuild
-        # flag + deep-stage cache wipe happen here too.
+        # flag (set with the run, by _start_group) + deep-stage cache wipe
+        # happen here too.
         # Scope is "deep_enrichment" so trace_augmented.jsonl (Stage 5 output)
         # is preserved — Stage 5 won't run to regenerate it, and Stage 6 reads it.
         if force_from_start:
-            self._force_from_start_runs.add(project_id)
             self._wipe_rebuild_caches(
                 project_id,
                 self._get_file_logger(project_id),
@@ -1432,7 +1453,7 @@ class PipelineOrchestrator:
         # run (_continue_pipeline in _advance_pipeline).
         return self._start_group(
             project_id, "deep_enrichment", DEEP_ENRICHMENT_STAGES,
-            resume_from=resume,
+            resume_from=resume, rebuild=force_from_start,
         )
 
     def run_finalize(self, project_id: str, force_from_start: bool = False) -> bool:
@@ -1542,18 +1563,20 @@ class PipelineOrchestrator:
 
         if not force:
             self._selfheal_group(project_id, [stage_id])
-        else:
-            # force=True must also bypass the per-stage freshness check
-            # (_should_skip_stage_freshness at line ~2972). Mirrors the
-            # Rebuild flow (_start_group F-82 path). The flag is cleared by
-            # the orchestrator when the run terminates. Without this,
-            # clicking Regenerate when outputs are newer than inputs
-            # silently no-ops in <50ms and looks like the button did
-            # nothing — exactly the symptom seen on HomeColab.
-            self._force_from_start_runs.add(project_id)
-
+            return self._start_group(
+                project_id, stage_id.value, [stage_id], resume_from=0,
+            )
+        # force=True must also bypass the per-stage freshness check
+        # (_should_skip_stage_freshness at line ~2972). Mirrors the
+        # Rebuild flow (_start_group F-82 path) with the rebuild flag,
+        # which _start_group sets as the run registers (a refused start
+        # sets none) and which is cleared when the run completes or fails
+        # (_drop_leftover_rebuild_flag) or is cancelled. Without this,
+        # clicking Regenerate when outputs are newer than inputs silently
+        # no-ops in <50ms and looks like the button did nothing — exactly
+        # the symptom seen on HomeColab.
         return self._start_group(
-            project_id, stage_id.value, [stage_id], resume_from=0,
+            project_id, stage_id.value, [stage_id], resume_from=0, rebuild=True,
         )
 
     def run_deepening_only(self, project_id: str) -> bool:
@@ -2163,6 +2186,38 @@ class PipelineOrchestrator:
         """Cancel the Finalize group."""
         return self._cancel_group(project_id, "finalize")
 
+    def cancel_live_runs(self, project_id: str, *, revert: bool = True) -> bool:
+        """Cancel the project's active or paused runs, whichever groups hold
+        them (a solo finalize stage's too). True when one was cancelled.
+        ``revert=False`` is an infrastructure cancel: no F-84 revert.
+
+        Integration review BACK-1: Stop rebuild and the forced full reset
+        cancelled fast_sync, then deep enrichment, then finalize. After a
+        restart mid-Rebuild-All only a later group has a run, and fast_sync's
+        cancel, finding none, reverted the rebuild and dropped that run with
+        its worker still running. Active runs go first, so a rebuild's live
+        run is stopped by its own cancel, whose revert retires the paused
+        rest (hydration can bring back more than one paused group). The
+        order is not what guards the overlay: the revert tells every running
+        run's worker to stop before it copies (_cancel_running_runs_for_revert).
+        With no live run, a rebuild nothing runs for is still reverted, as
+        the old chain's no-run cancels did.
+        """
+        with self._lock:
+            live = [
+                (key[1], run) for key, run in self._runs.items()
+                if key[0] == project_id and (run.is_active or run.is_paused)
+            ]
+        if not live:
+            if revert:
+                self._revert_runless_rebuild(project_id)
+            return False
+        live.sort(key=lambda entry: not entry[1].is_active)
+        cancelled = False
+        for group, _run in live:
+            cancelled = self._cancel_group(project_id, group, revert=revert) or cancelled
+        return cancelled
+
     def cancel_archeology(self, project_id: str) -> bool:
         """Cancel a running archeology build (Plan 2026-09-08, addendum D2).
 
@@ -2408,6 +2463,9 @@ class PipelineOrchestrator:
                     run.transition(Event.STAGE_FAILED,
                                    detail=f"Force-reset: worker crashed (slot idle for {int(elapsed)}s)")
                     reset_groups.append(group)
+        if reset_groups:
+            # A run reset as failed ends its forced work (BACK-2).
+            self._drop_leftover_rebuild_flag(project_id)
         return reset_groups
 
     def clear_project(self, project_id: str) -> None:
@@ -2417,12 +2475,19 @@ class PipelineOrchestrator:
         # Infrastructure-initiated cancel (project teardown), NOT user_action.
         # The UI's repeat-click heuristic only counts cancels that arrive
         # via the HTTP cancel endpoint with reason="user_action".
-        self.cancel_fast_sync(project_id)
-        self.cancel_deep_enrichment(project_id)
+        #
+        # And never through the F-84 revert (integration review BACK-2): the
+        # resets that call this wipe the outputs themselves, and a scoped
+        # one keeps stages 1-5 or 1-10, which the revert overlaid with the
+        # backup's older copies. Every live run is cancelled, finalize's and
+        # a solo stage's too, so none is dropped below with its worker on.
+        self.cancel_live_runs(project_id, revert=False)
         with self._lock:
             keys = [k for k in self._runs if k[0] == project_id]
             for k in keys:
                 del self._runs[k]
+        # No run is left for the rebuild flag to belong to.
+        self._force_from_start_runs.discard(project_id)
         self._orchestrator.clear_project(project_id)
         # Clear cached file logger so it doesn't reference stale paths
         self._file_loggers.pop(project_id, None)
@@ -2708,7 +2773,7 @@ class PipelineOrchestrator:
 
     def _start_group(
         self, project_id: str, group: str, stages: list[StageId],
-        chain_deep: bool = False, resume_from: int = 0,
+        chain_deep: bool = False, resume_from: int = 0, *, rebuild: bool = False,
     ) -> bool:
         """Start a group of stages sequentially.
 
@@ -2718,6 +2783,10 @@ class PipelineOrchestrator:
 
         Uses ``PipelineGroupStateMachine`` with ``ActiveProjectGuard``
         to enforce activity checks and formal state transitions.
+
+        ``rebuild`` marks a forced start (force_from_start): the project
+        gets the rebuild flag (``_force_from_start_runs``) as the run
+        registers, and a refused start gets none.
         """
         # Choke point for the locality gate. run_deep_enrichment and
         # run_finalize check earlier so they refuse before any setup work,
@@ -2818,6 +2887,16 @@ class PipelineOrchestrator:
                 return False
 
             self._runs[key] = sm
+            if rebuild:
+                # In the same hold as the registration (integration review,
+                # BACK-2 follow-up): the starters set the flag before their
+                # setup, seconds before the run registered on a big repo, and
+                # a run that ended in between dropped it as left over
+                # (_drop_leftover_rebuild_flag), so the rebuild ran as a
+                # plain run; and a start refused here left the flag on the
+                # run that blocked it. Nothing reads the flag before the
+                # run's first stage.
+                self._force_from_start_runs.add(project_id)
 
         # Start pipeline file logger for this run
         pfl = self._get_file_logger(project_id)
@@ -3335,6 +3414,14 @@ class PipelineOrchestrator:
                     run.project_id, "fast_sync", pfl,
                 )
 
+        # Integration review BACK-2: forced work ends here unless the
+        # pipeline continued (or parked) into another group above, which
+        # then holds the flag: a solo Regenerate, finalize at a rebuild's
+        # end, or a chain that stopped because the next group had nothing
+        # to do. Left set, the flag made any later cancel revert the project
+        # to a backup.
+        self._drop_leftover_rebuild_flag(run.project_id)
+
     def _advance_pipeline(self, run: PipelineGroupStateMachine) -> None:
         """Advance to the next stage in the pipeline, or finish."""
         pfl = self._get_file_logger(run.project_id)
@@ -3824,6 +3911,8 @@ class PipelineOrchestrator:
                 _deferred = pipeline_scheduler.release(project_id, stage, _release_node)
                 if _deferred:
                     self._resume_queued_pipeline(_deferred.project_id, _deferred.stage)
+                # A failed run ends its forced work (BACK-2).
+                self._drop_leftover_rebuild_flag(project_id)
                 return
             except Exception:
                 logger.exception(
@@ -3940,6 +4029,10 @@ class PipelineOrchestrator:
                 self._journal_stage_failed(matching_run, stage, slot.error or "Unknown error")
             self._stop_heartbeat_timer(matching_run)
             self._release_group_models_via_sm(matching_run)
+            if not user_initiated:
+                # A failed run ends its forced work (BACK-2); a user stop's
+                # cancel or pause owns the run and its flag.
+                self._drop_leftover_rebuild_flag(project_id)
             return
 
         # Phase 48-F8: Post-structural sanity check.
@@ -4047,6 +4140,10 @@ class PipelineOrchestrator:
                     Event.STAGE_FAILED,
                     detail=f"Failed to advance after {stage.value if stage else '?'}: {exc}",
                 )
+        # A run failed by the sanity check or its advance ends its forced
+        # work (BACK-2).
+        if matching_run is not None and matching_run.state == PipelineState.FAILED:
+            self._drop_leftover_rebuild_flag(project_id)
 
         # Resume any pipeline that was waiting for the slot we just released.
         # Done after advance so the current pipeline gets first crack at the slot.
@@ -4061,7 +4158,7 @@ class PipelineOrchestrator:
             except Exception:
                 pass
 
-    def _cancel_group(self, project_id: str, group: str) -> bool:
+    def _cancel_group(self, project_id: str, group: str, *, revert: bool = True) -> bool:
         """Cancel a running group using state machine events.
 
         F-84: If the group being cancelled was a REBUILD (force_from_start),
@@ -4069,9 +4166,16 @@ class PipelineOrchestrator:
         backup. Without this, cancelling mid-rebuild leaves the index in a
         torn state (fresh structural + stale deep enrichment). The branch
         snapshot captured at fast_sync start holds the pre-rebuild state.
+        ``revert=False`` cancels without it.
+
+        A group with no run is the dashboard dismissing a zombie card: that
+        reverts only a rebuild no run is left for (``_revert_runless_rebuild``).
         """
-        was_rebuild = project_id in self._force_from_start_runs
         with self._lock:
+            # Read in the hold that finds and cancels the run: a forced start
+            # sets the flag in the hold that registers its run, so a read
+            # before the lock could miss the flag of the run cancelled here.
+            was_rebuild = project_id in self._force_from_start_runs
             key = (project_id, group)
             run = self._runs.get(key)
             if run:
@@ -4082,13 +4186,8 @@ class PipelineOrchestrator:
                     return False
 
         if not run:
-            # Still handle rebuild flag cleanup + revert if caller is
-            # dismissing a zombie cancelled card. Outside the lock: the
-            # revert takes it to drop the project's runs, and it is not
-            # reentrant (the cancel deadlocked whenever a backup existed).
-            if was_rebuild:
-                self._force_from_start_runs.discard(project_id)
-                self._revert_rebuild_to_backup(project_id)
+            if revert:
+                self._revert_runless_rebuild(project_id)
             return False
 
         # Cancel the current stage's build
@@ -4131,7 +4230,8 @@ class PipelineOrchestrator:
         # by a queued worker starting immediately.
         if was_rebuild:
             self._force_from_start_runs.discard(project_id)
-            self._revert_rebuild_to_backup(project_id)
+            if revert:
+                self._revert_rebuild_to_backup(project_id)
 
         # Cancel discards the run — clear the user-pause marker so a
         # subsequent restart does not resurrect the cancelled run as
@@ -4566,6 +4666,49 @@ class PipelineOrchestrator:
                 exc_info=True,
             )
 
+    def _revert_runless_rebuild(self, project_id: str) -> None:
+        """F-84 for a rebuild whose cancel finds no run: the dashboard
+        dismissing a zombie card, or a restart that hydrated nothing.
+
+        Integration review BACK-1: this reverted whenever the rebuild flag
+        was set. After a restart mid-Rebuild-All fast_sync has no run, so
+        Stop rebuild's cancel of fast_sync reverted, and the revert dropped
+        the live deep enrichment run without cancelling it. BACK-2: the flag
+        also outlived a Regenerate or a Rebuild Enrichment, and a later
+        cancel overlaid a backup onto the index. Now it reverts only while a
+        rebuild is in flight (its barrier is up) and the project has no
+        registered run at all, decided under our lock with the flag's
+        discard. Otherwise the flag stays for the live run's own cancel,
+        which reverts the usual way.
+        """
+        if project_id not in self._force_from_start_runs:
+            return
+        if not self._rebuild_barrier_up(project_id):
+            return
+        with self._lock:
+            if project_id not in self._force_from_start_runs:
+                return  # another cancel has reverted it
+            if any(key[0] == project_id for key in self._runs):
+                return
+            self._force_from_start_runs.discard(project_id)
+        # Outside the lock: the revert takes it to drop the project's runs,
+        # and it is not reentrant (the cancel deadlocked whenever a backup
+        # existed).
+        self._revert_rebuild_to_backup(project_id)
+
+    @staticmethod
+    def _rebuild_barrier_up(project_id: str) -> bool:
+        """True while a rebuild's reset barrier is up. The rebuild routes
+        write reason ``rebuild``; the resets write their own reasons."""
+        try:
+            from prep.services.pipeline.recovery import read_reset_barrier
+
+            info = read_reset_barrier(project_id)
+        except Exception:
+            logger.debug("Reset barrier read failed for %s", project_id, exc_info=True)
+            return False
+        return info is not None and info.get("reason") == "rebuild"
+
     def _revert_rebuild_to_backup(self, project_id: str) -> None:
         """Restore a project's pipeline data from the most recent backup.
 
@@ -4636,6 +4779,12 @@ class PipelineOrchestrator:
                     pfl.log("cancel_revert", "No backup source available")
                 return
 
+            # Tell the project's running workers to stop before the backup
+            # is copied over the index (integration review BACK-1). The
+            # stop is cooperative, so this narrows the overlap and does not
+            # close it (_cancel_running_runs_for_revert).
+            self._cancel_running_runs_for_revert(project_id)
+
             import shutil
             restored = []
             for src in best.iterdir():
@@ -4670,11 +4819,20 @@ class PipelineOrchestrator:
         # keeps the per-stage paused styling. The backup data on disk is
         # now authoritative — the stale state machines have nothing to
         # contribute and would confuse resume detection.
+        #
+        # Integration review BACK-1: retire what the drop would orphan. A
+        # running or queued run was cancelled before the copy, and is here
+        # if the restore raised before it; a paused one is retired as
+        # F-87b's drop retires one.
+        self._cancel_running_runs_for_revert(project_id)
         try:
             with self._lock:
-                stale_keys = [k for k in self._runs.keys() if k[0] == project_id]
-                for k in stale_keys:
+                dropped = [(k, run) for k, run in self._runs.items() if k[0] == project_id]
+                for k, _run in dropped:
                     del self._runs[k]
+            for k, run in dropped:
+                if run.is_paused:
+                    self._retire_dropped_run(project_id, k[1], run)
         except Exception:
             logger.debug("Failed to clear stale runs after revert", exc_info=True)
 
@@ -4687,6 +4845,41 @@ class PipelineOrchestrator:
             bus.emit("queue_changed", {"reason": "rebuild_cancelled", "project_id": project_id})
         except Exception:
             logger.debug("SSE emit after revert failed (non-fatal)", exc_info=True)
+
+    def _cancel_running_runs_for_revert(self, project_id: str) -> None:
+        """Cancel the project's running or queued runs before the F-84
+        revert copies its backup over the index. Non-fatal.
+
+        Integration review BACK-1: the revert drops every run of the
+        project, and dropped bare, a running one went on writing into the
+        reverted index with the scheduler held; cancelled only after the
+        copy, its worker could still write, or finish its stage and have the
+        next one dispatched, into the reverted files. Each is cancelled the
+        usual way while it is still registered, so its slot's FAILED
+        listener finds it: the worker is told to stop and the scheduler
+        slot, heartbeat and journal row are released and closed. The caller
+        has discarded the rebuild flag, and the cancel passes revert=False
+        besides, so it does not revert again. The caller's own run is
+        cancelled already, and a pausing or cancelling run is the pause's or
+        cancel's in flight to settle (_pause_group handles the drop).
+
+        Nothing here waits for a worker to exit, and a worker flushes its
+        partial results on a cancel as on a pause (cancellation.py), so one
+        mid-batch, or a pausing run's flush, can still write after the copy,
+        as the cancelled caller's own worker can. The window is the worker's
+        last batch, no longer the rest of its stage.
+        """
+        try:
+            with self._lock:
+                live = [
+                    key[1] for key, run in self._runs.items()
+                    if key[0] == project_id
+                    and run.state in (PipelineState.RUNNING, PipelineState.QUEUED)
+                ]
+            for group in live:
+                self._cancel_group(project_id, group, revert=False)
+        except Exception:
+            logger.debug("Cancelling live runs before a revert failed", exc_info=True)
 
     def _pause_group(self, project_id: str, group: str, resuming: bool = False) -> bool:
         """Pause a running group using state machine events.
@@ -4888,8 +5081,8 @@ class PipelineOrchestrator:
         # hydrate the dropped run (P1 follow-up review). Either the drop came
         # first, nothing is written here and the row and the early marker
         # are closed and cleared below, or the drop finds the pause recorded:
-        # F-87b's then retires it (_retire_dropped_run), and the revert
-        # retires none of the runs it drops.
+        # F-87b's or the revert's then retires it (_retire_dropped_run; the
+        # revert retired none until integration review BACK-1).
         with self._lock:
             dropped = self._runs.get(key) is not run
             recorded = run.is_paused and not dropped
@@ -4913,21 +5106,21 @@ class PipelineOrchestrator:
                 if resuming:
                     self._system_paused[key] = run
         if not recorded and dropped and run.is_paused:
-            # F-87b's drop closes the row only when it reads paused, which
-            # this pause never journaled, and the revert closes none, so
-            # close it here while it is running. Nothing moves a dropped run
-            # any further.
+            # F-87b's drop and the revert's close the row only when it reads
+            # paused, which this pause never journaled, so close it here
+            # while it is running. Nothing moves a dropped run any further.
             self._close_unrecorded_pause_row(run)
             # And clear the early U23 marker this pause wrote (P1 follow-up
             # review, round 2): F-87b's drop clears the group's marker, but
-            # the revert does not, and a restart hydrated the dropped run
-            # PAUSED from it. Not when a newer run of the group, registered
-            # since, is pausing or paused: the marker is that run's then (a
-            # pausing one writes its early marker right after its PAUSE
-            # transition, outside this lock). Checked and cleared in one
-            # hold, since that run's pause and park transition under this
-            # lock, and its park and its record write the marker in it: a
-            # newer run seen running here writes its marker after the clear.
+            # the revert leaves a pausing run to this pause, and a restart
+            # hydrated the dropped run PAUSED from it. Not when a newer run
+            # of the group, registered since, is pausing or paused: the
+            # marker is that run's then (a pausing one writes its early
+            # marker right after its PAUSE transition, outside this lock).
+            # Checked and cleared in one hold, since that run's pause and
+            # park transition under this lock, and its park and its record
+            # write the marker in it: a newer run seen running here writes
+            # its marker after the clear.
             with self._lock:
                 newer = self._runs.get(key)
                 if newer is None or newer.state not in (

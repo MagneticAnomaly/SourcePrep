@@ -1808,11 +1808,12 @@ def pipeline_rebuild_stop(project_id: str) -> dict[str, Any]:
     """Phase 117: atomically cancel an active rebuild and clear the barrier.
 
     Behavior:
-    - Reads the barrier to discover which group was force-rebuilding (sync /
-      enrichment / all).
-    - Cancels that group if it's actively running. The temp files the stage
-      wrote never swap in (atomic-swap guarantee), so the pre-rebuild data
-      for the currently-running stage remains the live copy.
+    - Reads the barrier to learn whether a rebuild (sync / enrichment / all)
+      is in flight.
+    - Cancels the project's live run, active or paused, whichever group
+      holds it, and the cancel reverts the rebuild (F-84). The temp files
+      the stage wrote never swap in (atomic-swap guarantee), so the
+      pre-rebuild data for the currently-running stage remains the live copy.
     - Clears the barrier.
     - Idempotent: succeeds even if no rebuild is active.
     """
@@ -1827,20 +1828,13 @@ def pipeline_rebuild_stop(project_id: str) -> dict[str, Any]:
 
     cancelled = False
     if was_active:
-        scope = info.get("scope", "all")
         try:
-            if scope == "sync":
-                cancelled = pipeline_orchestrator.cancel_fast_sync(project_id)
-            elif scope == "enrichment":
-                cancelled = pipeline_orchestrator.cancel_deep_enrichment(project_id)
-            else:
-                # "all" chains fast_sync → deep_enrichment → finalize sequentially,
-                # so short-circuit OR finds the single live group.
-                cancelled = (
-                    pipeline_orchestrator.cancel_fast_sync(project_id)
-                    or pipeline_orchestrator.cancel_deep_enrichment(project_id)
-                    or pipeline_orchestrator.cancel_finalize(project_id)
-                )
+            # Whichever group holds the rebuild's live run, for every scope.
+            # The fast_sync-first chain cancelled fast_sync first, which has
+            # no run after a restart mid-Rebuild-All, and that cancel's
+            # revert dropped the live deep run uncancelled (integration
+            # review BACK-1).
+            cancelled = pipeline_orchestrator.cancel_live_runs(project_id)
         except Exception:
             logger.exception("rebuild/stop: cancel failed for %s", project_id)
 

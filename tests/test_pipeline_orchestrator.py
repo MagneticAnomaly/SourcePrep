@@ -851,7 +851,8 @@ class TestRebuildFlagOwnership:
         assert "p" in pipeline._force_from_start_runs
 
     def test_start_with_no_live_run_drops_leftover_flag(self, pipeline):
-        """Nothing else clears the flag when a rebuild completes."""
+        """A flag no live run owns (one that outlived its forced work) does
+        not make a plain fast_sync a rebuild."""
         pipeline._force_from_start_runs.add("p")
         flag_at_start = []
         with patch.object(
@@ -861,6 +862,25 @@ class TestRebuildFlagOwnership:
         ):
             assert pipeline.run_fast_sync("p") is True
         assert flag_at_start == [False]
+
+    @pytest.mark.parametrize("start", ["run_fast_sync", "run_deep_enrichment"])
+    def test_a_forced_start_refused_after_its_checks_leaves_no_flag(self, pipeline, start):
+        """Integration review, BACK-2 follow-up: the forced group starters set
+        the flag before _start_group and kept it when _start_group refused,
+        here because another group registered after the rebuild checks. The
+        flag then landed on that run: its stages ran with rebuild semantics
+        and its cancel reverted the project to a backup (F-84)."""
+        def a_run_registers_meanwhile(project_id, pfl=None, scope="fast_sync"):
+            TestPipelineContinuation._add_run(
+                pipeline, project_id, "finalize", PipelineState.RUNNING,
+            )
+
+        with patch.object(
+            pipeline, "_wipe_rebuild_caches", side_effect=a_run_registers_meanwhile,
+        ), patch.object(pipeline, "_locality_gate_blocks", return_value=False):
+            assert getattr(pipeline, start)("p", force_from_start=True) is False
+        assert pipeline._runs[("p", "finalize")].state == PipelineState.RUNNING
+        assert "p" not in pipeline._force_from_start_runs
 
     def test_stale_reset_run_releases_its_flag(self, pipeline):
         """A downstream run reset as stale owned the flag; the incremental
