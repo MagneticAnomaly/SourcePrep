@@ -13,7 +13,7 @@
  * after a terminal one, or a lower index, can only be an earlier snapshot.
  */
 import { describe, it, expect } from 'vitest'
-import type { PipelineGroupRun, PipelineGroupRuns } from '@prep/ui'
+import type { PipelineGroupRun, PipelineGroupRuns, PipelineLastRuns } from '@prep/ui'
 import {
   enrichmentReducer,
   initialEnrichmentState,
@@ -277,5 +277,46 @@ describe('enrichmentReducer — bodies the daemon marked superseded (P2 tidy-up)
   it('applies a superseded body while it holds nothing, as the best it has', () => {
     const s = apply(superseded(finalize('running', 0)))
     expect(s.pipelineGroups.finalize?.phase).toBe('running')
+  })
+
+  // Phase 145 review: an idle dashboard after a restart holds no run, only
+  // the journal's last runs and the zero-output flags. The daemon's "still
+  // building" stub (every slot null) is marked too, and wiped them.
+  const durable = (lastRuns: PipelineLastRuns | undefined, zero: string[]): EnrichmentAction => ({
+    type: 'PIPELINE_SNAPSHOT',
+    groups: groups(null),
+    actions: [
+      { type: 'PIPELINE_GROUPS', payload: groups(null) },
+      { type: 'PIPELINE_DURABLE', lastRuns, zeroOutputStages: zero },
+    ],
+  })
+  const lastRuns: PipelineLastRuns = {
+    fast_sync: null, deep_enrichment: null,
+    finalize: {
+      source: 'journal', run_id: 'r1', status: 'completed', finished_at: 200,
+      stage_results: Object.fromEntries(FIN_STAGES.map((s) => [s, 'completed'])), error: null,
+    },
+  }
+  const stub: EnrichmentAction = {
+    ...(durable(undefined, []) as Extract<EnrichmentAction, { type: 'PIPELINE_SNAPSHOT' }>),
+    superseded: true,
+  }
+
+  it('drops a superseded body once it holds last runs', () => {
+    const held = apply(durable(lastRuns, []))
+    expect(enrichmentReducer(held, stub)).toBe(held)
+    expect(held.pipelineLastRuns).toEqual(lastRuns)
+  })
+
+  it('drops a superseded body once it holds zero-output flags', () => {
+    const held = apply(durable(undefined, ['concepts']))
+    expect(enrichmentReducer(held, stub)).toBe(held)
+    expect(held.zeroOutputStages).toEqual(['concepts'])
+  })
+
+  it('applies the stub on a fresh mount', () => {
+    const s = enrichmentReducer(initialEnrichmentState, stub)
+    expect(s).not.toBe(initialEnrichmentState)
+    expect(s.pipelineGroups).toEqual(groups(null))
   })
 })

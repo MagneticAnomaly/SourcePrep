@@ -334,6 +334,94 @@ async def test_a_failed_build_falls_back_marked_when_the_entry_is_older() -> Non
     ) == {"v": 1, "superseded": True}
 
 
+def _mark(payload):
+    return {**payload, "superseded": True}
+
+
+async def test_a_build_whose_version_moved_while_it_ran_is_marked_superseded() -> None:
+    """Phase 145 review: a build that finishes inside the wait was served as
+    it came, even when the next group STARTed after its snapshot (a dispatch,
+    or a park by a system pause's settle). Unmarked, the dashboard applied it
+    and emptied the slot SSE had already filled."""
+    state = {"version": "v1"}
+
+    async def build():
+        # The transition lands after the build read the runs.
+        state["version"] = "v2"
+        return {"v": 1}
+
+    assert await _cached_status(
+        "p1", build, timeout=1.0, ttl=0.0, version="v1",
+        version_fn=lambda: state["version"], on_superseded=_mark,
+    ) == {"v": 1, "superseded": True}
+
+
+async def test_a_joined_build_whose_version_moved_while_it_ran_is_marked_superseded() -> None:
+    release = asyncio.Event()
+    state = {"version": "v1"}
+
+    async def build():
+        await release.wait()
+        return {"v": 1}
+
+    async def not_joined():
+        raise AssertionError("the poll started a build instead of joining")
+
+    first = asyncio.ensure_future(_cached_status(
+        "p1", build, timeout=1.0, ttl=0.0, version="v1",
+        version_fn=lambda: state["version"], on_superseded=_mark,
+    ))
+    await asyncio.sleep(0.01)
+    joined = asyncio.ensure_future(_cached_status(
+        "p1", not_joined, timeout=1.0, ttl=0.0, version="v1",
+        version_fn=lambda: state["version"], on_superseded=_mark,
+    ))
+    await asyncio.sleep(0.01)
+    state["version"] = "v2"
+    release.set()
+
+    assert await joined == {"v": 1, "superseded": True}
+    assert await first == {"v": 1, "superseded": True}
+
+
+async def test_a_build_is_not_marked_for_the_version_it_read_itself() -> None:
+    # A queued build reads the state when it starts, so its result is current
+    # for a newer version than the request's: served unmarked.
+    release = asyncio.Event()
+    state = {"version": "v2"}
+
+    async def slow():
+        await release.wait()
+        return {"build": "first"}
+
+    await _cached_status("p1", slow, timeout=0.01, ttl=0.0, version="v1")
+    queued = asyncio.ensure_future(_cached_status(
+        "p1", lambda: _immediate({"build": "second"}), timeout=1.0, ttl=0.0,
+        version="v2", version_fn=lambda: state["version"], on_superseded=_mark,
+    ))
+    await asyncio.sleep(0)
+    state["version"] = "v3"
+    release.set()
+
+    assert await queued == {"build": "second"}
+
+
+async def test_a_fallback_is_marked_when_the_version_moves_during_the_wait() -> None:
+    # The entry was current when the request arrived, and the build for it
+    # overran the wait while a transition landed: it is the past by now.
+    state = {"version": "v1"}
+    await _cached_status("p1", lambda: _immediate({"v": 1}), timeout=1.0, ttl=60.0, version="v1")
+
+    async def hung():
+        state["version"] = "v2"
+        await asyncio.sleep(5)
+
+    assert await _cached_status(
+        "p1", hung, timeout=0.01, ttl=0.0, version="v1",
+        version_fn=lambda: state["version"], on_superseded=_mark,
+    ) == {"v": 1, "superseded": True}
+
+
 async def test_polls_of_the_same_version_still_share_one_build() -> None:
     calls = []
 

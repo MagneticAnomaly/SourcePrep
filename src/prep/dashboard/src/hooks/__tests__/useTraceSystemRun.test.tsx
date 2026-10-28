@@ -10,7 +10,14 @@
 import type { ReactNode } from 'react'
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { renderHook, act, cleanup } from '@testing-library/react'
-import { ApiClientError, ApiClientProvider, type ApiClient, type ProjectConfig } from '@prep/ui'
+import {
+  ApiClientError,
+  ApiClientProvider,
+  type ApiClient,
+  type CrashedPipelineRun,
+  type PipelineStatus,
+  type ProjectConfig,
+} from '@prep/ui'
 import { useTraceSystem, type UseTraceSystemDeps } from '../useTraceSystem'
 
 afterEach(cleanup)
@@ -26,7 +33,7 @@ function stubClient(overrides: Record<string, unknown>) {
   })
 }
 
-function setup(overrides: Record<string, unknown>) {
+function setup(overrides: Record<string, unknown>, extraDeps: Partial<UseTraceSystemDeps> = {}) {
   const client = stubClient(overrides)
   const onError = vi.fn()
   const deps: UseTraceSystemDeps = {
@@ -38,12 +45,16 @@ function setup(overrides: Record<string, unknown>) {
     onResetSearch: vi.fn(),
     onError,
     findActiveTask: () => undefined,
+    ...extraDeps,
   }
   const wrapper = ({ children }: { children: ReactNode }) => (
     <ApiClientProvider client={client as unknown as ApiClient}>{children}</ApiClientProvider>
   )
-  const { result } = renderHook(() => useTraceSystem('p1', deps), { wrapper })
-  return { result, client: client as Record<string, ReturnType<typeof vi.fn>>, onError }
+  const { result, unmount, rerender } = renderHook(
+    ({ pid }: { pid: string }) => useTraceSystem(pid, deps),
+    { wrapper, initialProps: { pid: 'p1' } },
+  )
+  return { result, unmount, rerender, client: client as Record<string, ReturnType<typeof vi.fn>>, onError }
 }
 
 describe('useTraceSystem run paths', () => {
@@ -77,5 +88,154 @@ describe('useTraceSystem run paths', () => {
     expect(onError).toHaveBeenLastCalledWith(
       'Deep Enrichment is paused. Resume it, or cancel it to start over.', 'warning',
     )
+  })
+})
+
+describe('useTraceSystem hydration — bodies the daemon marked superseded', () => {
+  // Phase 145 review: the hydration applied a /pipeline/status body marked
+  // snapshot_superseded. On an idle project an old cached "fast_sync running"
+  // body set building, nothing cleared it (no SSE comes for an idle project)
+  // and the 8 s /trace/coverage scan poll ran on. A marked body sets neither
+  // building nor the crashed runs; the hook asks once more after ~2 s.
+  afterEach(() => { vi.useRealTimers() })
+
+  const crashed = (runId: string) => ({ run_id: runId }) as unknown as CrashedPipelineRun
+  const body = (phase: string, crashedRuns: CrashedPipelineRun[], superseded: boolean) => ({
+    fast_sync: { phase }, deep_enrichment: null, finalize: null, stages: {},
+    any_running: phase === 'running', crashed_runs: crashedRuns,
+    ...(superseded ? { snapshot_superseded: true } : {}),
+  }) as unknown as PipelineStatus
+
+  /** Each project's answers in order; an answer may be a pending promise. */
+  function hydrate(
+    answers: PipelineStatus[] | Record<string, Array<PipelineStatus | Promise<PipelineStatus>>>,
+    extraDeps: Partial<UseTraceSystemDeps> = {},
+  ) {
+    vi.useFakeTimers()
+    const byProject = Array.isArray(answers) ? { p1: answers } : answers
+    const getPipelineStatus = vi.fn(async (pid: string) => {
+      const mine = byProject[pid] ?? []
+      const asked = getPipelineStatus.mock.calls.filter(([p]) => p === pid).length
+      return mine[Math.min(asked, mine.length) - 1]
+    })
+    const never = () => new Promise(() => {})
+    const { result, unmount, rerender } = setup({
+      getTraceStatus: vi.fn(async () => ({ enabled: true, exists: true, building: false, counts: { nodes: 5, edges: 4 } })),
+      getTraceCoverageSummary: vi.fn(never),
+      getTraceCoverage: vi.fn(never),
+      getPipelineStatus,
+    }, extraDeps)
+    const askedFor = (pid: string) => getPipelineStatus.mock.calls.filter(([p]) => p === pid).length
+    return { result, unmount, rerender, getPipelineStatus, askedFor }
+  }
+  const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+
+  it('sets neither building nor crashed runs from a marked body, then applies the next answer', async () => {
+    const { result, getPipelineStatus } = hydrate([
+      body('running', [crashed('old')], true),
+      body('running', [crashed('r2')], false),
+    ])
+    await tick(100)
+    expect(getPipelineStatus).toHaveBeenCalledTimes(1)
+    expect(result.current.traceStatus.building).toBe(false)
+    expect(result.current.crashedRuns).toEqual([])
+
+    await tick(2000)
+    expect(getPipelineStatus).toHaveBeenCalledTimes(2)
+    expect(result.current.traceStatus.building).toBe(true)
+    expect(result.current.crashedRuns).toEqual([crashed('r2')])
+  })
+
+  it('asks once more only', async () => {
+    const { result, getPipelineStatus } = hydrate([body('running', [crashed('old')], true)])
+    await tick(10_000)
+    expect(getPipelineStatus).toHaveBeenCalledTimes(2)
+    expect(result.current.traceStatus.building).toBe(false)
+    expect(result.current.crashedRuns).toEqual([])
+  })
+
+  it('does not ask again after unmount', async () => {
+    const { unmount, getPipelineStatus } = hydrate([body('running', [], true), body('idle', [], false)])
+    await tick(100)
+    unmount()
+    await tick(3000)
+    expect(getPipelineStatus).toHaveBeenCalledTimes(1)
+  })
+
+  // The hydration controller aborts deps.signal on a project switch.
+  it('does not ask again once the hydration is aborted', async () => {
+    const hydration = new AbortController()
+    const { result, getPipelineStatus } = hydrate(
+      [body('running', [crashed('old')], true), body('running', [crashed('r2')], false)],
+      { signal: hydration.signal },
+    )
+    await tick(100)
+    expect(getPipelineStatus).toHaveBeenCalledTimes(1)
+    hydration.abort()
+    await tick(3000)
+    expect(getPipelineStatus).toHaveBeenCalledTimes(1)
+    expect(result.current.traceStatus.building).toBe(false)
+    expect(result.current.crashedRuns).toEqual([])
+  })
+
+  it('does not apply the second answer when the hydration is aborted while it is in flight', async () => {
+    const hydration = new AbortController()
+    let answer!: (ps: PipelineStatus) => void
+    const second = new Promise<PipelineStatus>((r) => { answer = r })
+    const { result, getPipelineStatus } = hydrate(
+      { p1: [body('running', [crashed('old')], true), second] },
+      { signal: hydration.signal },
+    )
+    await tick(2100)
+    expect(getPipelineStatus).toHaveBeenCalledTimes(2)
+    hydration.abort()
+    await act(async () => { answer(body('running', [crashed('r2')], false)) })
+    await tick(100)
+    expect(result.current.traceStatus.building).toBe(false)
+    expect(result.current.crashedRuns).toEqual([])
+  })
+
+  it("does not ask again for the previous project after a switch", async () => {
+    const { rerender, askedFor } = hydrate({
+      p1: [body('running', [crashed('old')], true), body('running', [crashed('r2')], false)],
+      p2: [body('idle', [], false)],
+    })
+    await tick(100)
+    expect(askedFor('p1')).toBe(1)
+    rerender({ pid: 'p2' })
+    await tick(3000)
+    expect(askedFor('p1')).toBe(1)
+    expect(askedFor('p2')).toBe(1)
+  })
+
+  // Review: crashedRuns was plain useState. A marked body is not applied, so
+  // when both of the next project's answers came back marked it kept the
+  // previous project's crashed runs.
+  it("a switch drops the previous project's crashed runs when the next one's answers are marked", async () => {
+    const { result, rerender, askedFor } = hydrate({
+      p1: [body('idle', [crashed('a1')], false)],
+      p2: [body('running', [crashed('old')], true), body('running', [crashed('old')], true)],
+    })
+    await tick(100)
+    expect(result.current.crashedRuns).toEqual([crashed('a1')])
+    rerender({ pid: 'p2' })
+    expect(result.current.crashedRuns).toEqual([])
+    await tick(3000)
+    expect(askedFor('p2')).toBe(2)
+    expect(result.current.crashedRuns).toEqual([])
+  })
+
+  it('resume and discard still drop a crashed run on the current project', async () => {
+    const { result, rerender } = hydrate({
+      p1: [body('idle', [crashed('a1')], false)],
+      p2: [body('idle', [crashed('b1'), crashed('b2'), crashed('b3')], false)],
+    })
+    await tick(100)
+    rerender({ pid: 'p2' })
+    await tick(100)
+    expect(result.current.crashedRuns).toEqual([crashed('b1'), crashed('b2'), crashed('b3')])
+    await act(async () => { await result.current.handleResumeCrashedRun('b1') })
+    await act(async () => { await result.current.handleDiscardCrashedRun('b2') })
+    expect(result.current.crashedRuns).toEqual([crashed('b3')])
   })
 })

@@ -23,7 +23,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
 import { renderHook, act, waitFor, cleanup } from '@testing-library/react'
-import { ApiClientProvider, type ApiClient } from '@prep/ui'
+import { ApiClientProvider, type ApiClient, type ProjectConfig } from '@prep/ui'
 import { useAuditSystem } from '../useAuditSystem'
 import { useSpaghettiSystem } from '../useSpaghettiSystem'
 import { useGoalpostsSystem } from '../useGoalpostsSystem'
@@ -34,6 +34,7 @@ import { useConceptSystem } from '../useConceptSystem'
 import { useDeepAnalysis } from '../useDeepAnalysis'
 import { useAtlasLens } from '../useAtlasLens'
 import { useStageRegenerate } from '../useStageRegenerate'
+import { useTraceSystem, type UseTraceSystemDeps } from '../useTraceSystem'
 
 const A = 'proj-A'
 const B = 'proj-B'
@@ -232,5 +233,131 @@ describe('useStageRegenerate — P3 project switch', () => {
     h.rerender({ pid: A, visible: B })
     h.rerender({ pid: B, visible: B })
     expect(renders.slice(from)).not.toContain(true)
+  })
+})
+
+describe('useTraceSystem — project switch', () => {
+  // Phase 145 review: traceStatus and traceCoverage were plain useState. The
+  // SSE completion refreshes (fast_sync, structural, finalize; at +0/+1/+3 s,
+  // never cleared) and fetchTraceCoverage (1-45 s) wrote the previous
+  // project's trace data into the next project's panel, and nothing
+  // refreshes an idle project: GraphEnrichmentPipeline recorded those stats
+  // for it. The hook is keyed on the raw selection, so it switches in one step.
+  afterEach(() => { vi.useRealTimers() })
+
+  const COUNTS: Record<string, { nodes: number; edges: number }> = {
+    [A]: { nodes: 751, edges: 2191 },
+    [B]: { nodes: 3, edges: 2 },
+  }
+  type Events = Record<string, unknown>
+  type TraceProps = { pid: string; events: Events }
+
+  function setupTrace(coverageDelayMs: Record<string, number> = {}) {
+    vi.useFakeTimers()
+    const fns: Record<string, unknown> = {
+      getTraceStatus: vi.fn(async (pid: string) => ({ enabled: true, exists: true, building: false, counts: COUNTS[pid] })),
+      getTraceCoverageSummary: vi.fn(async (pid: string) => ({ summary: { pid }, building: false })),
+      getTraceCoverage: vi.fn((pid: string) => new Promise((r) => setTimeout(() => r({
+        summary: { pid }, untraced: [], stale: [], traced: [], excluded: [], building: false,
+      }), coverageDelayMs[pid] ?? 0))),
+      getPipelineStatus: vi.fn(async () => ({})),
+    }
+    const traceClient = new Proxy(fns, {
+      get(target, key: string) {
+        if (!(key in target)) target[key] = vi.fn(async () => ({}))
+        return target[key]
+      },
+    }) as unknown as ApiClient
+    const deps: UseTraceSystemDeps = {
+      projectConfig: { trace: { enabled: true } } as unknown as ProjectConfig,
+      setProjectConfig: vi.fn(), setConfigDirty: vi.fn(), resetDeepAnalysisStatus: vi.fn(),
+      refreshStatus: vi.fn(), onResetSearch: vi.fn(), onError: vi.fn(),
+      findActiveTask: () => undefined,
+    }
+    const traceWrapper = ({ children }: { children: ReactNode }) => (
+      <ApiClientProvider client={traceClient}>{children}</ApiClientProvider>
+    )
+    const renders: Array<{ loading: boolean; exists: boolean }> = []
+    const hook = renderHook(
+      ({ pid, events }: TraceProps) => {
+        const r = useTraceSystem(pid, {
+          ...deps, pipelineEvents: events as UseTraceSystemDeps['pipelineEvents'],
+        })
+        renders.push({ loading: r.projectLoading, exists: r.traceStatus.exists })
+        return r
+      },
+      { wrapper: traceWrapper, initialProps: { pid: A, events: {} } as TraceProps },
+    )
+    return { ...hook, renders }
+  }
+  const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+  const shows = (r: ReturnType<typeof useTraceSystem>) => [
+    r.traceStatus.counts, (r.traceCoverage.summary as { pid?: string } | null)?.pid,
+  ]
+
+  const fast = (phase: string, stage: string | null = null) => ({
+    [A]: { project_id: A, fast_sync: { phase, current_stage: stage } },
+  })
+  const fin = (phase: string) => ({
+    [A]: { project_id: A, fast_sync: { phase: 'completed' }, deep_enrichment: { phase: 'completed' }, finalize: { phase } },
+  })
+
+  it.each([
+    ['fast_sync completes', fast('running', 'knowledge'), fast('completed')],
+    ['structural finishes', fast('running', 'structural'), fast('running', 'inferred_edges')],
+    ['finalize completes', fin('running'), fin('completed')],
+  ])("the previous project's refresh after %s does not land on the next one", async (_, before, after) => {
+    const h = setupTrace()
+    await tick(10)
+    expect(shows(h.result.current)).toEqual([COUNTS[A], A])
+    h.rerender({ pid: A, events: before })
+    await tick(10)
+    h.rerender({ pid: A, events: after })
+    await tick(500)
+
+    h.rerender({ pid: B, events: after })
+    await tick(100)
+    expect(shows(h.result.current)).toEqual([COUNTS[B], B])
+    await tick(4000)
+    expect(shows(h.result.current)).toEqual([COUNTS[B], B])
+  })
+
+  it("an in-flight coverage poll for the previous project does not land on the next one", async () => {
+    const h = setupTrace({ [A]: 12_000, [B]: 200 })
+    await tick(13_000)
+    // A's fast_sync runs: building, so the 8 s coverage poll starts.
+    h.rerender({ pid: A, events: fast('running', 'catalogue') })
+    await tick(8_100)  // a poll's getTraceCoverage(A) is in flight (12 s)
+    h.rerender({ pid: B, events: fast('running', 'catalogue') })
+    await tick(1_000)
+    expect(shows(h.result.current)).toEqual([COUNTS[B], B])
+    await tick(12_000)
+    expect(shows(h.result.current)).toEqual([COUNTS[B], B])
+  })
+
+  // Review: traceStatus reads as its empty initial on the render that changes
+  // project, while projectLoading was plain useState, still the previous
+  // project's false until the hydration effect ran. GraphEnrichmentPipeline
+  // renders {projectLoading: false, exists: false} as its "Initialize Trace
+  // Graph" hero, with a Build button.
+  it('no render reads as a project without a trace graph before its trace status lands', async () => {
+    const h = setupTrace()
+    await tick(10)
+    expect(h.result.current.projectLoading).toBe(false)
+    expect(h.result.current.traceStatus.exists).toBe(true)
+    h.rerender({ pid: B, events: {} })
+    await tick(10)
+    expect(h.result.current.projectLoading).toBe(false)
+    expect(h.result.current.traceStatus.exists).toBe(true)
+    expect(h.renders.filter((r) => !r.loading && !r.exists)).toEqual([])
+  })
+
+  it('functional updates still apply on the current project', async () => {
+    const h = setupTrace()
+    await tick(10)
+    h.rerender({ pid: B, events: {} })
+    await tick(10)
+    await act(async () => { await h.result.current.handleRunFastSync() })
+    expect(h.result.current.traceStatus).toMatchObject({ enabled: true, building: true, counts: COUNTS[B] })
   })
 })

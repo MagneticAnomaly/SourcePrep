@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 import {
   ApiClientError,
   useApiClient,
@@ -6,6 +6,7 @@ import {
   type PipelineStatus,
   type CrashedPipelineRun,
 } from '@prep/ui'
+import { useProjectBoundState } from './useProjectBoundState'
 
 // ── Inline types (not exported from @prep/ui as named types) ──
 
@@ -80,6 +81,10 @@ export interface UseTraceSystemDeps {
 
 // ── Hook ─────────────────────────────────────────────────────
 
+/** How long the hydration waits before asking again for a /pipeline/status
+ * body the daemon marked superseded (its build wait is 2 s). */
+const SUPERSEDED_RETRY_MS = 2000
+
 /**
  * Manages trace pipeline: trace build, coverage, SSE reactions for trace status,
  * auto-config persistence, crash recovery, and graph/index destroy operations.
@@ -120,17 +125,30 @@ export function useTraceSystem(selectedProjectId: string | null, deps: UseTraceS
 
   // ── State ───────────────────────────────────────────────────
   /** True while the initial hydration API calls are in-flight after a project switch.
-   *  Used by the pipeline panel to show a loading state instead of the "Initialize" hero. */
-  const [projectLoading, setProjectLoading] = useState(false)
+   *  Used by the pipeline panel to show a loading state instead of the "Initialize" hero.
+   *
+   *  Phase 145 review: bound to its project with an initial true. traceStatus
+   *  reads as its empty initial on the render that changes project; a plain
+   *  false here (the previous project's, until the effect below ran) made
+   *  that render the "Initialize Trace Graph" hero, and the first mount too. */
+  const [projectLoading, setProjectLoading] = useProjectBoundState(selectedProjectId, true)
 
 
   // Phase 25: Crash Protection
-  const [crashedRuns, setCrashedRuns] = useState<CrashedPipelineRun[]>([])
+  // Phase 145 review: bound to its project like the trace data below. The
+  // hydration skips a body marked superseded, so when both of the next
+  // project's answers came back marked it kept the previous one's runs.
+  const [crashedRuns, setCrashedRuns] = useProjectBoundState<CrashedPipelineRun[]>(selectedProjectId, [])
 
-  const [traceStatus, setTraceStatus] = useState<TraceStatus>({
+  // Phase 145 review: bound to the project they were fetched for
+  // (useProjectBoundState). The SSE completion refreshes (+0/+1/+3 s, never
+  // cleared) and fetchTraceCoverage (1-45 s) wrote the previous project's
+  // trace data into the next one's panel after a switch. Every writer below
+  // uses the setter of the render that started it, so its project's.
+  const [traceStatus, setTraceStatus] = useProjectBoundState<TraceStatus>(selectedProjectId, {
     enabled: false, exists: false, building: false, counts: { nodes: 0, edges: 0 },
   })
-  const [traceCoverage, setTraceCoverage] = useState<TraceCoverage>({
+  const [traceCoverage, setTraceCoverage] = useProjectBoundState<TraceCoverage>(selectedProjectId, {
     summary: null, untraced: [], stale: [], traced: [], excluded: [], building: false, loading: false,
   })
 
@@ -206,14 +224,30 @@ export function useTraceSystem(selectedProjectId: string | null, deps: UseTraceS
           }
           // Pipeline status — runs AFTER trace status so its `building`
           // flag takes precedence (Phase 24 + Phase 25 crash recovery).
+          //
+          // Phase 145 review: a body marked snapshot_superseded does not show
+          // the current state (a fallback or a build from before a run
+          // transition, or the "still building" stub). On an idle project an
+          // old "fast_sync running" body set building, and nothing cleared it
+          // (no SSE comes for an idle project), so the 8 s coverage scan poll
+          // ran on. Ask once more after the daemon's build has had its 2 s;
+          // apply only an unmarked answer.
           try {
-            const ps = await api.getPipelineStatus(pid)
+            let ps = await api.getPipelineStatus(pid)
             if (signal?.aborted || unmounted) return
-            const fastRunning = ps.fast_sync?.phase === 'running'
-            if (fastRunning) {
-              setTraceStatus(p => ({ ...p, building: true }))
+            if (ps.snapshot_superseded === true) {
+              await new Promise(r => setTimeout(r, SUPERSEDED_RETRY_MS))
+              if (signal?.aborted || unmounted) return
+              ps = await api.getPipelineStatus(pid)
+              if (signal?.aborted || unmounted) return
             }
-            setCrashedRuns(ps.crashed_runs ?? [])
+            if (ps.snapshot_superseded !== true) {
+              const fastRunning = ps.fast_sync?.phase === 'running'
+              if (fastRunning) {
+                setTraceStatus(p => ({ ...p, building: true }))
+              }
+              setCrashedRuns(ps.crashed_runs ?? [])
+            }
           } catch { /* pipeline status is supplementary — don't retry */ }
           return // success
         } catch {
@@ -405,7 +439,7 @@ export function useTraceSystem(selectedProjectId: string | null, deps: UseTraceS
     } catch (e) {
       onErrorRef.current(e instanceof Error ? e.message : 'Couldn\u2019t discard crashed run.', 'warning')
     }
-  }, [api])
+  }, [api, setCrashedRuns])
 
   // ── Destroy handlers ────────────────────────────────────────
   // Reset Graph removed — use handleDestroyIndex for a full clean wipe
