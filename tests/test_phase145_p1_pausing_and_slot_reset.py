@@ -2132,13 +2132,18 @@ def test_a_completed_regenerate_leaves_no_rebuild_flag(pipeline, monkeypatch):
     later Reset enrichment or Reset finalize called clear_project, whose
     cancels then took the F-84 revert and overlaid _golden onto the index,
     so the stage outputs the reset keeps were the backup's older copies.
-    The flag ends with the forced run now."""
+    The flag ends with the forced run now; while the run is live it holds
+    it, so its stage skips no work on freshness."""
     po, project, _ = pipeline
     pid = project.id
     nodes = _golden_backup(project)
-    _use_workers(monkeypatch, _recording([]))
+    gate = _Gate()
+    _use_workers(monkeypatch, _recording([], lambda stage, n: gate))
 
     assert po.run_single_stage(pid, StageId.ATLAS, force=True)
+    assert gate.started.wait(timeout=5)
+    assert pid in po._force_from_start_runs
+    gate.release.set()
     assert _settle_run(po, pid, "atlas").state.value == "completed"
     assert pid not in po._force_from_start_runs
 
@@ -2250,6 +2255,92 @@ def test_a_rebuild_all_still_in_deep_enrichment_keeps_its_flag_and_reverts_on_ca
     assert reverts == [pid]
     assert nodes.read_text() == "BACKUP"
     assert pid not in po._force_from_start_runs
+
+
+def _hold_first_call(monkeypatch, obj, name) -> _Gate:
+    """Hold the first call of ``obj.name`` until the gate is released; the
+    call then runs as usual."""
+    gate = _Gate()
+    real = getattr(obj, name)
+    calls: list[int] = []
+
+    def held(*args, **kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            gate.started.set()
+            assert gate.release.wait(timeout=10)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(obj, name, held)
+    return gate
+
+
+@pytest.mark.parametrize("tail", ["completed", "failed"])
+def test_a_run_ending_during_a_rebuilds_setup_leaves_the_rebuild_its_flag(
+    pipeline, monkeypatch, tail,
+):
+    """Integration review, BACK-2 follow-up (race): a forced fast_sync set
+    the rebuild flag before its setup (the cache wipe and the coverage walk,
+    seconds on a big repo) and registered its run only after. A run that had
+    just completed or failed, its handler still in its tail, read "no live
+    run" as "no forced work" and dropped the flag, so the rebuild ran as a
+    plain run: structural not forced, freshness skips, no per-stage wipe, a
+    plain chain into deep enrichment, and a cancel that did not revert. The
+    ending run shows idle at once, so a client that waits for idle and then
+    starts a rebuild (the UAT harness) lands in that tail."""
+    po, project, _ = pipeline
+    pid = project.id
+    _no_post_completion_side_work(po, monkeypatch)
+    structural = _Gate()
+    recording = _recording([], lambda stage, n: structural if stage == FAST[0] else None)
+    if tail == "completed":
+        ending = _hold_first_call(monkeypatch, po, "_record_finalize_consumed_changeset")
+        _use_workers(monkeypatch, recording)
+        assert po.run_finalize(pid)
+        group = "finalize"
+    else:
+        ending = _hold_first_call(monkeypatch, po, "_release_group_models_via_sm")
+
+        def crash_atlas(project_id, stage):
+            if stage == StageId.ATLAS:
+                def worker(slot, progress_cb):
+                    raise RuntimeError("atlas worker crashed")
+                return worker
+            return recording(project_id, stage)
+
+        _use_workers(monkeypatch, crash_atlas)
+        assert po.run_single_stage(pid, StageId.ATLAS, force=True)
+        group = "atlas"
+    assert ending.started.wait(timeout=10)
+    assert po._runs[(pid, group)].is_terminal
+    setup = _hold_first_call(monkeypatch, po, "check_coverage_gap")
+    reverts = _count_reverts(po, monkeypatch)
+    started: list[bool] = []
+    rebuild = threading.Thread(
+        target=lambda: started.append(po.run_fast_sync(pid, force_from_start=True)),
+    )
+    rebuild.start()
+    try:
+        assert setup.started.wait(timeout=10)
+        ending.release.set()  # the ending run's tail runs to its end
+        for slot in po._orchestrator.all_slots():
+            if slot.thread is not None:
+                slot.thread.join(timeout=5)
+        setup.release.set()
+        assert structural.started.wait(timeout=10)
+
+        assert po.status(pid)["fast_sync"]["phase"] == "running"
+        assert pid in po._force_from_start_runs, "the rebuild runs as a plain run"
+        assert pid in WorkerFactory._force_from_start, "structural was not forced"
+        assert po.cancel_fast_sync(pid)
+        assert reverts == [pid], "the rebuild's cancel did not revert"
+    finally:
+        ending.release.set()
+        setup.release.set()
+        structural.release.set()
+        rebuild.join(timeout=10)
+        WorkerFactory._force_from_start.discard(pid)
+    assert started == [True]
 
 
 @pytest.mark.parametrize("live", [True, False], ids=["rebuild-running", "no-run"])

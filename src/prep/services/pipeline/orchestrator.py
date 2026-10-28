@@ -804,10 +804,10 @@ class PipelineOrchestrator:
         # Phase 60A: Log the trigger decision to pipeline file logger
         pfl = self._get_file_logger(project_id)
 
-        # Phase 89: Track force_from_start so chain to deep enrichment preserves it
-        if force_from_start:
-            self._force_from_start_runs.add(project_id)
-        else:
+        # Phase 89: force_from_start is tracked (_force_from_start_runs) so
+        # the chain to deep enrichment preserves it. A rebuild's flag is set
+        # with its run, by _start_group.
+        if not force_from_start:
             self._drop_leftover_rebuild_flag(project_id)
 
         if force_from_start and pfl:
@@ -1221,7 +1221,10 @@ class PipelineOrchestrator:
 
         # The completion handler continues to deep enrichment and finalize
         # whoever started this run (_continue_pipeline in _advance_pipeline).
-        return self._start_group(project_id, "fast_sync", FAST_SYNC_STAGES, resume_from=resume)
+        return self._start_group(
+            project_id, "fast_sync", FAST_SYNC_STAGES, resume_from=resume,
+            rebuild=force_from_start,
+        )
 
     def _drop_leftover_rebuild_flag(self, project_id: str) -> None:
         """Forget the rebuild flag unless a live run may still own it.
@@ -1237,10 +1240,24 @@ class PipelineOrchestrator:
         finalize made its later stages skip the per-stage wipe (U15) and a
         cancel skip the revert. Such a start is refused anyway, and a chain
         that continued (or parked) into the next group hands the flag on, so
-        the flag stays.
+        the flag stays. A forced start's own flag is set as its run
+        registers (_start_group), in a hold of our lock, as this check and
+        discard are, so a run ending while that start is still in its setup
+        cannot take the flag from it.
+
+        A failed run ends its forced work too, a Rebuild All's included,
+        whose barrier stays up: Stop rebuild then finds no flag and no live
+        run, so it clears the barrier and leaves the failed rebuild's
+        outputs in place, without the F-84 revert. After a restart, U22
+        re-marks the flag from the barrier, and the same Stop does revert.
         """
-        if not self.has_active_run(project_id):
-            self._force_from_start_runs.discard(project_id)
+        with self._lock:
+            if not any(
+                run.is_active or run.is_paused
+                for key, run in self._runs.items()
+                if key[0] == project_id
+            ):
+                self._force_from_start_runs.discard(project_id)
 
     def _locality_gate_blocks(self, project_id: str, group: str) -> bool:
         """True when this project must run local models and a slot is not one.
@@ -1379,11 +1396,11 @@ class PipelineOrchestrator:
 
         # F-87: If Deep Enrichment was started directly with force_from_start=True
         # (not via the fast_sync chain, which already wiped), ensure the rebuild
-        # flag + deep-stage cache wipe happen here too.
+        # flag (set with the run, by _start_group) + deep-stage cache wipe
+        # happen here too.
         # Scope is "deep_enrichment" so trace_augmented.jsonl (Stage 5 output)
         # is preserved — Stage 5 won't run to regenerate it, and Stage 6 reads it.
         if force_from_start:
-            self._force_from_start_runs.add(project_id)
             self._wipe_rebuild_caches(
                 project_id,
                 self._get_file_logger(project_id),
@@ -1436,7 +1453,7 @@ class PipelineOrchestrator:
         # run (_continue_pipeline in _advance_pipeline).
         return self._start_group(
             project_id, "deep_enrichment", DEEP_ENRICHMENT_STAGES,
-            resume_from=resume,
+            resume_from=resume, rebuild=force_from_start,
         )
 
     def run_finalize(self, project_id: str, force_from_start: bool = False) -> bool:
@@ -1544,30 +1561,23 @@ class PipelineOrchestrator:
                     )
                     return False
 
-        flagged_here = False
         if not force:
             self._selfheal_group(project_id, [stage_id])
-        else:
-            # force=True must also bypass the per-stage freshness check
-            # (_should_skip_stage_freshness at line ~2972). Mirrors the
-            # Rebuild flow (_start_group F-82 path). The flag is cleared when
-            # the run completes or fails (_drop_leftover_rebuild_flag) or is
-            # cancelled. Without this, clicking Regenerate when outputs are
-            # newer than inputs silently no-ops in <50ms and looks like the
-            # button did nothing — exactly the symptom seen on HomeColab.
-            flagged_here = project_id not in self._force_from_start_runs
-            self._force_from_start_runs.add(project_id)
-
-        started = self._start_group(
-            project_id, stage_id.value, [stage_id], resume_from=0,
+            return self._start_group(
+                project_id, stage_id.value, [stage_id], resume_from=0,
+            )
+        # force=True must also bypass the per-stage freshness check
+        # (_should_skip_stage_freshness at line ~2972). Mirrors the
+        # Rebuild flow (_start_group F-82 path) with the rebuild flag,
+        # which _start_group sets as the run registers (a refused start
+        # sets none) and which is cleared when the run completes or fails
+        # (_drop_leftover_rebuild_flag) or is cancelled. Without this,
+        # clicking Regenerate when outputs are newer than inputs silently
+        # no-ops in <50ms and looks like the button did nothing — exactly
+        # the symptom seen on HomeColab.
+        return self._start_group(
+            project_id, stage_id.value, [stage_id], resume_from=0, rebuild=True,
         )
-        if not started and flagged_here:
-            # Refused (another finalize run is live, or the locality gate):
-            # the flag must not land on the run that refused it, whose
-            # cancel would then revert the project (integration review
-            # BACK-2).
-            self._force_from_start_runs.discard(project_id)
-        return started
 
     def run_deepening_only(self, project_id: str) -> bool:
         """Run ONLY the Continuous Deepening and Deep Knowledge stages. Useful for retriggers."""
@@ -2762,7 +2772,7 @@ class PipelineOrchestrator:
 
     def _start_group(
         self, project_id: str, group: str, stages: list[StageId],
-        chain_deep: bool = False, resume_from: int = 0,
+        chain_deep: bool = False, resume_from: int = 0, *, rebuild: bool = False,
     ) -> bool:
         """Start a group of stages sequentially.
 
@@ -2772,6 +2782,10 @@ class PipelineOrchestrator:
 
         Uses ``PipelineGroupStateMachine`` with ``ActiveProjectGuard``
         to enforce activity checks and formal state transitions.
+
+        ``rebuild`` marks a forced start (force_from_start): the project
+        gets the rebuild flag (``_force_from_start_runs``) as the run
+        registers, and a refused start gets none.
         """
         # Choke point for the locality gate. run_deep_enrichment and
         # run_finalize check earlier so they refuse before any setup work,
@@ -2872,6 +2886,16 @@ class PipelineOrchestrator:
                 return False
 
             self._runs[key] = sm
+            if rebuild:
+                # In the same hold as the registration (integration review,
+                # BACK-2 follow-up): the starters set the flag before their
+                # setup, seconds before the run registered on a big repo, and
+                # a run that ended in between dropped it as left over
+                # (_drop_leftover_rebuild_flag), so the rebuild ran as a
+                # plain run; and a start refused here left the flag on the
+                # run that blocked it. Nothing reads the flag before the
+                # run's first stage.
+                self._force_from_start_runs.add(project_id)
 
         # Start pipeline file logger for this run
         pfl = self._get_file_logger(project_id)
