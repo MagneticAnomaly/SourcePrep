@@ -144,7 +144,11 @@ if ( uAtmosphereIntensity > 0.0 ) {
   // the noise into whole-canvas pulsing (reported as light-bulb
   // flickering; isolated via the ?nogl=atmosphere kill switch).
   vec3 viewDir = normalize( vViewPosition );
-  float NdotV = max( 0.0, dot( nonPerturbedNormal, viewDir ) );
+  // saturate, not max(0, ...): where the disc faces the camera head-on the
+  // dot of two unit vectors rounds to 1.0000001, and pow() of the negative
+  // base is NaN. Bloom's mipmap blur smears one NaN pixel into a full-frame
+  // black flash, so a single bad texel blanks the whole canvas.
+  float NdotV = saturate( dot( nonPerturbedNormal, viewDir ) );
   float fresnel = pow( 1.0 - NdotV, uAtmospherePower );
 
   // Transform world sun direction into view space
