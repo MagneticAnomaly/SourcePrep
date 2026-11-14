@@ -137,6 +137,34 @@ npm workspaces managed by Turbo:
 | Storybook | 6006 |
 | Marketing site | 3000 |
 
+## Daemon Keep-Alive (MCP client reconnect)
+
+MCP clients fall into two classes with different recovery behavior
+(verified 2026-11-14 against mcp-remote 0.16.6):
+
+- **Mid-session daemon restart self-heals.** mcp-remote's SSE EventSource
+  retries the stream GET every 3s and re-runs the MCP `initialize` handshake;
+  the daemon's `/mcp/sse` now emits `: keepalive` comment frames every 60s
+  (`PREP_SSE_KEEPALIVE_SEC` to override, `0` to disable) so idle streams are
+  not killed by client body-timeout (~300s "Body Timeout Error"). One tool
+  call may fail inside the restart window; the next succeeds. The MCP
+  server's httpx pool also retries once on stale-connection errors
+  (`RemoteProtocolError`/`ReadError`) after a daemon swap.
+- **Client-started-before-daemon does NOT recover.** mcp-remote's initial
+  connect has no retry: it exits, and the client app never respawns the
+  dead bridge. Fix the ordering with launchd:
+
+```bash
+scripts/install_launchagent.sh            # install + start (KeepAlive respawn)
+scripts/install_launchagent.sh --status   # agent + port state
+scripts/install_launchagent.sh --unload   # stop the agent
+```
+
+The agent runs `scripts/daemon_watchdog.sh` (crash-loop guard, per-run logs
+under `~/.local/share/sourceprep/launchagent/`). Antigravity's direct stdio
+wiring tolerates daemon-down at client start (tool calls return a clean
+`DaemonUnavailableError` until the daemon is up).
+
 ## Daemon State Location
 
 Phase 113 consolidated daemon-wide state (SQLite stores, ui_config,
