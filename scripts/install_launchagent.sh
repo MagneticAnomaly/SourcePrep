@@ -8,30 +8,41 @@
 # app never respawns the bridge — only an app restart recovers. A KeepAlive
 # agent removes the ordering class entirely: the daemon is up before any app.
 #
+# macOS 27 wrinkle (verified 2026-11-14): launchd-spawned children get
+# "Operation not permitted" reading *script* files on external volumes
+# (/Volumes/*), but CAN execute binaries there (venv python runs). So the
+# agent runs launchagent_bootstrap.sh copied to the internal disk
+# (~/.local/share/sourceprep/launchagent/), which contains the watchdog logic
+# inline and execs the venv python directly.
+#
 # Usage:
 #   scripts/install_launchagent.sh            # install + load (daemon starts now)
 #   scripts/install_launchagent.sh --status   # show agent + daemon state
 #   scripts/install_launchagent.sh --unload   # stop the agent (daemon exits)
 #
-# Idempotent: re-running replaces the plist and reloads the agent.
-# The agent itself delegates to scripts/daemon_watchdog.sh, which owns the
-# crash-loop guard (5 fast-crash bails) and per-run logs.
+# Env overrides (captured into the plist at install time):
+#   PREP_PROJECT_ROOT   project root            (default: this script's repo)
+#   PREP_DAEMON_PORT    port                     (default: 8400)
+#   PREP_PYTHON_BIN     venv python to exec      (default: <root>/.venv/bin/python)
+#
+# Idempotent: re-running replaces the bootstrap + plist and reloads the agent.
 set -euo pipefail
 
-PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_ROOT="${PREP_PROJECT_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 LABEL="com.magneticanomaly.sourceprep.daemon"
 PLIST="$HOME/Library/LaunchAgents/${LABEL}.plist"
-WATCHDOG="$PROJECT_ROOT/scripts/daemon_watchdog.sh"
-LOG_DIR="${PREP_LAUNCHAGENT_LOG_DIR:-$HOME/.local/share/sourceprep/launchagent}"
+BOOTSTRAP_SRC="$SCRIPT_DIR/launchagent_bootstrap.sh"
+AGENT_DIR="$HOME/.local/share/sourceprep/launchagent"
+BOOTSTRAP_DST="$AGENT_DIR/launchagent_bootstrap.sh"
+LOG_DIR="${PREP_AGENT_LOG_DIR:-$AGENT_DIR}"
+DAEMON_PORT="${PREP_DAEMON_PORT:-8400}"
+PYTHON_BIN="${PREP_PYTHON_BIN:-$PROJECT_ROOT/.venv/bin/python}"
 
 ACTION="${1:-install}"
 
-# Values captured at install time so the agent survives PATH/shell changes.
-PYTHON_BIN="${PREP_LAUNCHAGENT_PYTHON:-$(command -v python3.11 || command -v python3 || true)}"
-DAEMON_PORT="${PREP_DAEMON_PORT:-8400}"
-
-if [ ! -x "$WATCHDOG" ]; then
-  echo "error: $WATCHDOG not found or not executable" >&2
+if [ ! -f "$BOOTSTRAP_SRC" ]; then
+  echo "error: $BOOTSTRAP_SRC not found" >&2
   exit 1
 fi
 
@@ -40,8 +51,6 @@ _plist_loaded() {
 }
 
 _daemon_running() {
-  # launchd's KeepAlive=SuccessfulExit would respawn on graceful exit too;
-  # we use KeepAlive=true (always) + the watchdog's own crash-loop guard.
   nc -z 127.0.0.1 "$DAEMON_PORT" >/dev/null 2>&1
 }
 
@@ -49,25 +58,29 @@ case "$ACTION" in
   --status)
     if _plist_loaded; then echo "agent: loaded (label $LABEL)"; else echo "agent: NOT loaded"; fi
     if _daemon_running; then echo "daemon: listening on :$DAEMON_PORT"; else echo "daemon: NOT listening on :$DAEMON_PORT"; fi
-    launchctl print "gui/$(id -u)/$LABEL" 2>/dev/null | grep -E "state|last exit|runs" || true
+    launchctl print "gui/$(id -u)/$LABEL" 2>/dev/null | grep -E "state =|last exit|runs =" || true
     ;;
 
   --unload)
     if _plist_loaded; then
       launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || launchctl remove "$LABEL" 2>/dev/null || true
-      echo "agent unloaded (daemon watchdog stopped; a running daemon is left as-is)"
+      echo "agent unloaded (running daemon left as-is; stop it with: kill \$(lsof -t -iTCP:$DAEMON_PORT -sTCP:LISTEN))"
     else
       echo "agent was not loaded"
     fi
     ;;
 
   install)
-    if [ -z "$PYTHON_BIN" ]; then
-      echo "error: no python3.11/python3 found on PATH; set PREP_LAUNCHAGENT_PYTHON" >&2
+    if [ ! -x "$PYTHON_BIN" ]; then
+      echo "error: python at $PYTHON_BIN not executable; set PREP_PYTHON_BIN" >&2
       exit 1
     fi
 
-    mkdir -p "$HOME/Library/LaunchAgents" "$LOG_DIR"
+    mkdir -p "$AGENT_DIR" "$HOME/Library/LaunchAgents"
+    # Copy the bootstrap to the internal disk: launchd can read it there.
+    # (External-volume scripts are unreadable to launchd children — see header.)
+    cp "$BOOTSTRAP_SRC" "$BOOTSTRAP_DST"
+    chmod +x "$BOOTSTRAP_DST"
 
     cat > "$PLIST" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -78,19 +91,18 @@ case "$ACTION" in
   <string>${LABEL}</string>
   <key>ProgramArguments</key>
   <array>
-    <string>/bin/bash</string>
-    <string>${WATCHDOG}</string>
+    <string>${BOOTSTRAP_DST}</string>
   </array>
   <key>EnvironmentVariables</key>
   <dict>
-    <key>PROJECT_ROOT</key>
+    <key>PREP_PROJECT_ROOT</key>
     <string>${PROJECT_ROOT}</string>
-    <key>DAEMON_PORT</key>
+    <key>PREP_DAEMON_PORT</key>
     <string>${DAEMON_PORT}</string>
-    <key>LOG_DIR</key>
+    <key>PREP_PYTHON_BIN</key>
+    <string>${PYTHON_BIN}</string>
+    <key>PREP_AGENT_LOG_DIR</key>
     <string>${LOG_DIR}</string>
-    <key>TOKENIZERS_PARALLELISM</key>
-    <string>false</string>
   </dict>
   <key>RunAtLoad</key>
   <true/>
@@ -113,15 +125,20 @@ EOF
     launchctl bootstrap "gui/$(id -u)" "$PLIST"
     launchctl enable "gui/$(id -u)/$LABEL" 2>/dev/null || true
 
-    # Wait briefly for the watchdog to bring the port up (first boot).
+    # Wait briefly for the agent to bring the port up (first boot). If a
+    # daemon was already running outside launchd, the agent's spawn will
+    # fail on bind-conflict and retry per its crash-loop guard — stop the
+    # old daemon so the agent owns the port.
     for _ in $(seq 1 30); do
       if _daemon_running; then
         echo "installed: daemon listening on :$DAEMON_PORT (label $LABEL)"
+        echo "bootstrap: $BOOTSTRAP_DST"
         exit 0
       fi
       sleep 1
     done
-    echo "installed: agent loaded, but port :$DAEMON_PORT not up after 30s — check $LOG_DIR/launchagent.log and history.log" >&2
+    echo "installed: agent loaded, but port :$DAEMON_PORT not up after 30s" >&2
+    echo "check: $LOG_DIR/launchagent.log and history.log; also stop any manually-started daemon" >&2
     exit 1
     ;;
 esac

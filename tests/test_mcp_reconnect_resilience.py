@@ -290,13 +290,33 @@ async def test_sse_stream_yields_messages_and_keepalives_interleaved(monkeypatch
 # =============================================================================
 
 
-def test_launchagent_script_exists_and_defaults_to_watchdog():
-    """The installer must delegate to daemon_watchdog.sh (crash-loop guard) not raw uvicorn."""
+def test_launchagent_installer_contract():
+    """The installer must copy the bootstrap to the internal disk and reference
+    it from the plist — launchd children cannot read external-volume scripts
+    (macOS 27 'Operation not permitted', verified 2026-11-14)."""
     from pathlib import Path
 
-    script = Path(__file__).resolve().parent.parent / "scripts" / "install_launchagent.sh"
-    assert script.exists(), "scripts/install_launchagent.sh is missing"
-    text = script.read_text()
-    assert "daemon_watchdog.sh" in text, "installer must run the watchdog, not the daemon directly"
-    assert "KeepAlive" in text, "plist must set KeepAlive so launchd respawns the watchdog"
-    assert "bootout" in text, "installer must be idempotent (unload before bootstrap)"
+    repo = Path(__file__).resolve().parent.parent
+    installer = repo / "scripts" / "install_launchagent.sh"
+    bootstrap = repo / "scripts" / "launchagent_bootstrap.sh"
+    assert installer.exists() and bootstrap.exists()
+
+    inst = installer.read_text()
+    boot = bootstrap.read_text()
+
+    # Internal-disk destination, not the repo path, must be in ProgramArguments.
+    assert ".local/share/sourceprep/launchagent" in inst, (
+        "bootstrap must be copied to the internal disk — launchd children "
+        "cannot read scripts on /Volumes/*"
+    )
+    assert "BOOTSTRAP_DST" in inst and "cp " in inst, "installer must copy, not reference, the bootstrap"
+    assert "KeepAlive" in inst, "plist must set KeepAlive so launchd respawns the bootstrap"
+    assert "bootout" in inst, "installer must be idempotent (unload before bootstrap)"
+    # The bootstrap must carry the watchdog guarantees inline (it cannot
+    # source the repo's daemon_watchdog.sh — same launchd read restriction).
+    assert "MAX_FAST_CRASHES" in boot, "bootstrap must keep the crash-loop guard"
+    assert "prep.cli serve" in boot, "bootstrap must exec the daemon via python -m"
+    assert "daemon_watchdog.sh" not in boot, (
+        "bootstrap must not read the external-volume watchdog script — "
+        "launchd children cannot open it"
+    )
