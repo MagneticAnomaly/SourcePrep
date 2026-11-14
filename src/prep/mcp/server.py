@@ -447,37 +447,114 @@ class MCPServer:
             raise DaemonError(text)
         raise DaemonError("Request failed")
 
-    async def _api_get(self, path: str) -> Any:
-        """GET request to daemon API."""
-        client = await self._get_client()
-        if not path.startswith("/"):
-            path = "/" + path
-        url = f"{self.daemon_url}{path}"
-        logger.debug(f"GET {url}")
+    async def _reset_http_client(self) -> None:
+        """Drop and rebuild the pooled HTTP client.
 
-        # SECURITY: Include IPC token if daemon requires authentication
-        headers: Dict[str, str] = {}
-        ipc_token = os.environ.get("PREP_DAEMON_TOKEN")
-        if ipc_token:
-            headers["Authorization"] = f"Bearer {ipc_token}"
+        Called when a request fails in a way that suggests the pool is stale —
+        typically after the daemon restarted. httpx's AsyncClient keeps pooled
+        connections keyed to the *old* server process; the next request on such
+        a connection raises ``RemoteProtocolError``/``ReadError`` rather than
+        ``ConnectError``, so the existing per-method handlers miss it and the
+        tool call surfaces as an internal error. Recreating the client forces a
+        fresh TCP+HTTP handshake against the new daemon process.
+        """
+        async with self._client_lock:
+            client = self._client
+            self._client = None
+        if client is not None:
+            try:
+                await client.aclose()
+            except Exception:
+                logger.debug("Error closing stale HTTP client (ignored)", exc_info=True)
 
+    def _is_stale_connection_error(self, error: Exception) -> bool:
+        """True when an error means the pooled connection is dead, not the daemon.
+
+        ``httpx.ConnectError`` (daemon down / refusing) is handled by callers.
+        This detects the failure mode *after* a daemon restart: the pool still
+        holds connections to the dead process, so requests fail with
+        ``RemoteProtocolError`` ("server disconnected"), ``ReadTimeout``, or a
+        lower-level ``httpcore`` error mid-read. Those are transient — one
+        retry on a fresh client succeeds.
+        """
+        # httpx >= 0.28 nests httpcore exceptions under httpx.TransportError
+        return isinstance(error, httpx.TransportError) and not isinstance(
+            error, httpx.ConnectError
+        )
+
+    async def _request_with_retry(
+        self, method: str, path: str, payload: Optional[Dict[str, Any]] = None
+    ) -> "httpx.Response":
+        """One daemon HTTP request with a single stale-pool retry.
+
+        On a stale-connection error (daemon restarted between requests), reset
+        the client and retry once. The retry also converts ``ConnectError``
+        (daemon fully down) into ``DaemonUnavailableError`` for the caller.
+        """
+        for attempt in (1, 2):
+            client = await self._get_client()
+            if not path.startswith("/"):
+                path = "/" + path
+            url = f"{self.daemon_url}{path}"
+            # SECURITY: Include IPC token if daemon requires authentication
+            headers: Dict[str, str] = {}
+            ipc_token = os.environ.get("PREP_DAEMON_TOKEN")
+            if ipc_token:
+                headers["Authorization"] = f"Bearer {ipc_token}"
+
+            try:
+                if method == "GET":
+                    return await client.get(url, headers=headers)
+                elif method == "POST":
+                    return await client.post(url, json=payload, headers=headers)
+                elif method == "PATCH":
+                    return await client.patch(url, headers=headers)
+                else:
+                    raise ValueError(f"Unsupported method: {method}")
+            except httpx.ConnectError as e:
+                raise DaemonUnavailableError(
+                    f"Cannot connect to Prep daemon at {self.daemon_url}\n\n"
+                    f"Start the daemon in a terminal:\n"
+                    f"  prep serve"
+                ) from e
+            except Exception as e:
+                if attempt == 1 and self._is_stale_connection_error(e):
+                    logger.info(
+                        "Daemon connection stale (%s: %s) — resetting client and retrying",
+                        type(e).__name__,
+                        e,
+                    )
+                    await self._reset_http_client()
+                    continue
+                raise
+
+        raise DaemonError("unreachable")  # pragma: no cover - loop always returns or raises
+
+    def _raise_for_status(self, resp: "httpx.Response") -> None:
+        """Raise a typed DaemonError for a non-2xx response, else pass.
+
+        Shared by _api_get/_api_post/_api_patch. Envelope-shaped errors are
+        unwrapped to their specific class (ProjectNotFound, IndexNotReady, ...)
+        so tool responses carry the precise code.
+        """
         try:
-            resp = await client.get(url, headers=headers)
             resp.raise_for_status()
-        except httpx.ConnectError:
-            raise DaemonUnavailableError(
-                f"Cannot connect to Prep daemon at {self.daemon_url}\n\n"
-                f"Start the daemon in a terminal:\n"
-                f"  prep serve"
-            )
         except httpx.HTTPStatusError as e:
             try:
                 self._unwrap_envelope(e.response.json())
-            except DaemonError as de:
-                raise de
+            except DaemonError:
+                raise
             except Exception:
                 pass
-            raise DaemonError(f"Daemon returned {e.response.status_code}: {e.response.text}")
+            raise DaemonError(
+                f"Daemon returned {e.response.status_code}: {e.response.text}"
+            ) from e
+
+    async def _api_get(self, path: str) -> Any:
+        """GET request to daemon API."""
+        logger.debug(f"GET {self.daemon_url}{path if path.startswith('/') else '/' + path}")
+        resp = await self._request_with_retry("GET", path)
+        self._raise_for_status(resp)
 
         try:
             payload = resp.json()
@@ -487,35 +564,12 @@ class MCPServer:
 
     async def _api_post(self, path: str, payload: Dict[str, Any]) -> Any:
         """POST request to daemon API."""
-        client = await self._get_client()
-        if not path.startswith("/"):
-            path = "/" + path
-        url = f"{self.daemon_url}{path}"
-        logger.debug(f"POST {url} payload_keys={list(payload.keys())}")
-
-        # SECURITY: Include IPC token if daemon requires authentication
-        headers: Dict[str, str] = {}
-        ipc_token = os.environ.get("PREP_DAEMON_TOKEN")
-        if ipc_token:
-            headers["Authorization"] = f"Bearer {ipc_token}"
-
-        try:
-            resp = await client.post(url, json=payload, headers=headers)
-            resp.raise_for_status()
-        except httpx.ConnectError:
-            raise DaemonUnavailableError(
-                f"Cannot connect to Prep daemon at {self.daemon_url}\n\n"
-                f"Start the daemon in a terminal:\n"
-                f"  prep serve"
-            )
-        except httpx.HTTPStatusError as e:
-            try:
-                self._unwrap_envelope(e.response.json())
-            except DaemonError as de:
-                raise de
-            except Exception:
-                pass
-            raise DaemonError(f"Daemon returned {e.response.status_code}: {e.response.text}")
+        logger.debug(
+            f"POST {self.daemon_url}{path if path.startswith('/') else '/' + path}"
+            f" payload_keys={list(payload.keys())}"
+        )
+        resp = await self._request_with_retry("POST", path, payload)
+        self._raise_for_status(resp)
 
         try:
             payload_out = resp.json()
@@ -526,34 +580,9 @@ class MCPServer:
     async def _api_patch(self, path: str) -> Any:
         """PATCH request to daemon API. Investigation 2026-08-22 (C2/C3):
         needed for approve/archive concept actions."""
-        client = await self._get_client()
-        if not path.startswith("/"):
-            path = "/" + path
-        url = f"{self.daemon_url}{path}"
-        logger.debug(f"PATCH {url}")
-
-        headers: Dict[str, str] = {}
-        ipc_token = os.environ.get("PREP_DAEMON_TOKEN")
-        if ipc_token:
-            headers["Authorization"] = f"Bearer {ipc_token}"
-
-        try:
-            resp = await client.patch(url, headers=headers)
-            resp.raise_for_status()
-        except httpx.ConnectError:
-            raise DaemonUnavailableError(
-                f"Cannot connect to Prep daemon at {self.daemon_url}\n\n"
-                f"Start the daemon in a terminal:\n"
-                f"  prep serve"
-            )
-        except httpx.HTTPStatusError as e:
-            try:
-                self._unwrap_envelope(e.response.json())
-            except DaemonError as de:
-                raise de
-            except Exception:
-                pass
-            raise DaemonError(f"Daemon returned {e.response.status_code}: {e.response.text}")
+        logger.debug(f"PATCH {self.daemon_url}{path if path.startswith('/') else '/' + path}")
+        resp = await self._request_with_retry("PATCH", path)
+        self._raise_for_status(resp)
 
         try:
             payload_out = resp.json()

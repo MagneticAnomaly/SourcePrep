@@ -37,6 +37,25 @@ router = APIRouter(tags=["mcp"])
 # rather than forking a second in-process code path that could drift.
 _DEFAULT_DAEMON_URL = "http://127.0.0.1:8400"
 
+# SSE comment frames sent while a session is idle. Client HTTP stacks
+# enforce an idle body timeout on the stream (undici, used by mcp-remote,
+# kills it at ~300s with "Body Timeout Error"); without bytes on the wire
+# every idle session dies on that timer and has to reconnect. 60s of margin
+# keeps the stream open for a full day of idling at ~2.4KB/day of traffic.
+_DEFAULT_KEEPALIVE_SEC = 60.0
+
+
+def _keepalive_interval() -> float:
+    """Seconds between SSE comment frames. 0 disables (env override)."""
+    raw = os.environ.get("PREP_SSE_KEEPALIVE_SEC")
+    if raw is None:
+        return _DEFAULT_KEEPALIVE_SEC
+    try:
+        return max(0.0, float(raw))
+    except ValueError:
+        logger.warning("Invalid PREP_SSE_KEEPALIVE_SEC=%r, using default", raw)
+        return _DEFAULT_KEEPALIVE_SEC
+
 # sessionId -> {"queue": asyncio.Queue, "server": MCPServer}
 _sessions: Dict[str, Dict[str, Any]] = {}
 
@@ -91,13 +110,41 @@ async def mcp_sse(request: Request) -> Response:
 
     async def event_generator():
         yield f"event: endpoint\ndata: /mcp/message?sessionId={session_id}\n\n"
+        keepalive = _keepalive_interval()
+        pump: Optional[asyncio.Task] = None
+        if keepalive > 0:
+            # Race-free keepalive: a background task pushes a sentinel into
+            # the queue every `keepalive` seconds. queue.get() itself is never
+            # cancelled (asyncio.wait_for on get() can drop a message on the
+            # 3.11 timeout/completion race, bpo-42130 — a dropped MCP response
+            # would hang the client's request).
+            async def _keepalive_pump() -> None:
+                while True:
+                    await asyncio.sleep(keepalive)
+                    await queue.put(None)
+
+            pump = asyncio.create_task(_keepalive_pump())
         try:
             while True:
                 message = await queue.get()
+                if message is None:
+                    # SSE comment frame: ignored by every EventSource parser,
+                    # but resets the client's idle body timer so the stream is
+                    # not killed by a "Body Timeout Error" ~every 300s.
+                    yield ": keepalive\n\n"
+                    continue
                 yield f"event: message\ndata: {json.dumps(message)}\n\n"
         except asyncio.CancelledError:
             pass
         finally:
+            if pump is not None:
+                pump.cancel()
+                try:
+                    await pump
+                except BaseException:
+                    # CancelledError from the cancel() itself; anything else
+                    # from teardown is non-fatal — the session is closing.
+                    pass
             await server.close()
             _sessions.pop(session_id, None)
 
