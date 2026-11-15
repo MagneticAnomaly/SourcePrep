@@ -43,6 +43,17 @@ in [`01_REORIENTATION_2026-09-08.md`](01_REORIENTATION_2026-09-08.md).
       symptom-triggered drawer; 10 Rev-2 decision-log rows. **Rev 2
       supersedes Rev 1 in place; the next session builds the
       implementation plan from D1b Rev 2 §10.3.**
+- [x] 2026-11-15 — **D1b implementation plan authored** →
+      `D1b_PLAN_panel-grid.md`. 19 tasks T0–T18 in the executed-D1a format
+      (locked decisions, anchored edits, per-task green gates, file-ownership
+      table, final verification), built for subagent-driven execution.
+      Exploration: 3 parallel Explore agents (render chain / data layer /
+      test-build infra) + 1 Plan agent design pass, all file:line-verified.
+      Key resolutions: merge-base = local main 605e9430 (Task 0); the one
+      backend change is a log-tail endpoint (incident identity already in
+      payloads); polling gates invert at the cutover for the always-visible
+      rail; FAB → header slot now; pinned panes keep. **S9 (the grid build)
+      now executes from this plan; the next session runs it task-by-task.**
 
 ---
 
