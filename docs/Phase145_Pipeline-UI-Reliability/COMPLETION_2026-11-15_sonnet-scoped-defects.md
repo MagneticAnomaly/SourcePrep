@@ -2,6 +2,7 @@
 
 Date: 2026-11-15.
 Branch: `claude/musing-dubinsky-6a76d4`.
+Local implementation commit: `6fc799bf`.
 Scope: stale test fixture triage and F-87c checkpoint creation. No daemon, live project, website or launch configuration was touched.
 
 ## Fixture triage
