@@ -34,7 +34,9 @@ Verification at the end of that work:
 
 ## What to do next
 
-Decisions for Eric (ROADMAP §7). DEC-8 is new: should Stop rebuild roll back a Rebuild All that failed in-session? Today it does only after a daemon restart. The options are in the §9 row "Stop rebuild after a Rebuild All that failed in-session does not revert". DEC-1, DEC-2, DEC-3, DEC-4 and DEC-6 are also still open; DEC-5 and DEC-7 were acted on (M1 and M1.5 shipped). DEC-4 is a one-line change to `CLAUDE.md` (list REFERENCE as a must-update file for pipeline state changes) and is not done.
+**2026-11-15 implementation update:** M3c Gate 1 is implemented in the build boundary, hold-aware scheduler acquisition, pause-marker hydration, worker hold-result conversions and same-stage retry preservation. Gate 2 automatic retry remains deferred. M3a has bounded terminal-failure and barrier-ownership fixes; early-registration setup continuation, attempt-scoped rollback and Stop outcome reporting remain deferred. Drain timeout cancellation now uses `cancel_live_runs(..., revert=False)`, U22 restores only rebuild barriers, and solo Regenerate cancel no longer takes the group rebuild rollback. Focused verification includes 183 M3a/P1/orchestrator tests and the hold/pause suite; no live daemon run has been performed.
+
+Decisions for Eric (ROADMAP §7). **DEC-8 decided 2026-11-14:** explicit Stop after a failed Rebuild All rolls back only files owned by that attempt, never automatically on a stage failure, and never by blindly overlaying the whole index. Preserve/report externally changed or uncertain files; require the actual pre-rebuild checkpoint and explicit Stop confirmation. DEC-1, DEC-2, DEC-3, DEC-4 and DEC-6 are also still open; DEC-5 and DEC-7 were acted on (M1 and M1.5 shipped). DEC-4 is a one-line change to `CLAUDE.md` (list REFERENCE as a must-update file for pipeline state changes) and is not done.
 
 Milestones, in the roadmap's order (§6):
 

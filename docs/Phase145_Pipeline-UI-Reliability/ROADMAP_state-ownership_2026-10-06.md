@@ -227,9 +227,9 @@ Writer-side half of the contract. None of these change what the user sees; they 
 
 | Sub | What | Owner doc | Notes |
 |---|---|---|---|
-| **M3a** | Barrier safety: clear on every failure path, acquire after registration, un-swallow launch errors, early registration | **Merge** Thread B (`PROPOSAL_threads-B-and-C-v2`) with A1/A4/A5 of `PROPOSAL_rebuild-pre-registration-hang-…` into one proposal | Both specify the failure-path clear (E23). Adds invariants I5/I6. |
+| **M3a** | Barrier safety: scoped cleanup on success, terminal launch/failure ownership, visible launch errors, gated early registration | **Partially implemented 2026-11-15.** [`PROPOSAL_m3a-barrier-safety-v1.md`](PROPOSAL_m3a-barrier-safety-v1.md) | Forced starts register a rebuild barrier when the route did not; terminal failure closes journal/metadata; initial and Resume dispatch failures close S1. Early-registration setup continuation, attempt-scoped rollback and Stop outcome reporting remain deferred. |
 | **M3b** | Resume detector rejects COMPLETE on empty output / stub manifests; hydration cross-checks S4 (OQ6) | Thread C | Needs DG2 evidence first. |
-| **M3c** | **Soft-hold never hard-fails a run:** convert `HoldPausedError` at the `BuildOrchestrator` boundary into pause semantics | **needs a proposal** | E12. **Prerequisite for M4** — any S0 drain built on holds inherits this. |
+| **M3c** | **Soft-hold never hard-fails a run:** convert `HoldPausedError` at the `BuildOrchestrator` boundary into pause semantics | **Gate 1 implemented 2026-11-15; pending live verification.** [`PROPOSAL_m3c-soft-hold-pause-v1.md`](PROPOSAL_m3c-soft-hold-pause-v1.md) | Covers paused-result workers, hold-aware acquisition, hydration and explicit Resume. Automatic retry is a separate Gate 2 pending queue arbitration. |
 | **M3d** | Watcher decisions on `/watch/status` (last N fire/refuse/coalesce with reasons) | REFERENCE §6.5 (T2.d) | Smaller since three-gates v2. Diagnostic invariant I9. |
 | **M3e** | Concurrency undershoot + cross-project work loss (§2k) | Thread A | DG-A diagnostics first. Invariant I12 (pytest). |
 | **M3f** | Progress honesty: monotonic progress, manifest `success_rate`, cache-hit accounting (§2j, §2o, §2t) | **needs a proposal** | No doc owns this today. |
@@ -237,7 +237,7 @@ Writer-side half of the contract. None of these change what the user sees; they 
 
 ### M4 — Global layer: Phase 148 S0 v2 · **revise before external review**
 
-S0 v1 (2026-09-08) predates the auto-run single-authority work and has a transition defect. Revise to v2 **before** sending it for review:
+S0 v1 (2026-09-08) predates the auto-run single-authority work and has a transition defect. The v2 revision draft is [`../Phase148_Global-LLM-Pause/PROPOSAL_global-orchestrator-state-machine-v2.md`](../Phase148_Global-LLM-Pause/PROPOSAL_global-orchestrator-state-machine-v2.md), awaiting scrutiny. It removes the delivered serve/build split, holds QUEUED runs without cancelling them, and preserves user-owned pauses across global resume. Resolve its ownership and restart gates before external review:
 
 - **Drop §3 (Serve/Build split) and its Phase B** — delivered by the 2026-09-15 spec (E19). Keep resource toggles and pause-all.
 - **Handle QUEUED runs** in `pause_all()`: there is no `(QUEUED, PAUSE)` transition (E20). Options: dequeue + hold, or `CANCEL`; PAUSED_ALL must be defined as "no run RUNNING or PAUSING".
@@ -302,7 +302,7 @@ M6 ── continuous; DEC-4 can land today
 | **DEC-5** | Who executes? Phase 145's rule is "document, don't fix; wait for Fable". | M1 is now specified task by task. Run its independent scrutiny now, then execute via subagent-driven development in a worktree — verifiers read-only on git. |
 | **DEC-6** | RECOVERING: delete or wire? | **Delete** (M2). |
 | **DEC-7** | Ship M1.5 ahead of M1? | **Yes.** |
-| **DEC-8** | Should Stop rebuild roll back a Rebuild All that failed in-session? Today it does only after a daemon restart (§9 row, 2026-10-28). | Not yet made. The options are in the §9 row: let the no-run revert proceed under a `rebuild` barrier when the project's registered runs are all terminal, with the flag kept on a failure or the barrier read in its place; or document that Stop does not revert a failed rebuild. Keeping the flag alone does not change what Stop does, since the failed and completed runs stay registered and the no-run revert refuses while any run is. |
+| **DEC-8** | Should Stop rebuild roll back a Rebuild All that failed in-session? Today it does only after a daemon restart (§9 row, 2026-10-28). | **Decided 2026-11-14: yes, on explicit Stop, with safeguards.** A stage failure does not automatically roll back good work; leave it retryable. Record files written by the attempt, restore only those files on Stop, and preserve/report externally changed or uncertain files rather than blindly overlaying the index. Require an actual pre-rebuild checkpoint and explicit Stop confirmation for the affected files. Apply the same rule after restart. M3a's draft must meet this constraint before implementation. |
 
 ---
 

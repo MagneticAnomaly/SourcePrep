@@ -347,6 +347,7 @@ class PipelineGroupStateMachine:
     # Index the run started at: 0 for a full run, > 0 when it resumed past
     # stages that an earlier run completed.
     resumed_from: int = 0
+    rebuild: bool = False
     started_at: Optional[float] = None
     finished_at: Optional[float] = None
     error: Optional[str] = None
@@ -357,6 +358,11 @@ class PipelineGroupStateMachine:
 
     # Journal integration
     journal_run_id: Optional[str] = None
+    pause_origin: Optional[str] = None
+    pause_run_id: Optional[str] = None
+    pause_info: Dict[str, Any] = field(default_factory=dict)
+    queued_by_hold: bool = False
+    hold_retry_pending: bool = False
 
     # Accepted transitions so far in this run (START resets it to 1). With
     # current_stage_index, which never decreases within a run either, it

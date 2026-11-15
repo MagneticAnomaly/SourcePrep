@@ -904,6 +904,7 @@ class WorkerFactory:
                 "skipped": result.skipped,
                 "synthetic": result.synthetic,
                 "paused": paused,
+                "pause_info": dict(getattr(result, "pause_info", None) or {}),
                 "_model_info": model_info,
                 "_stage_timing": {"started_at": _t0, "elapsed": time.time() - _t0},
             }
@@ -1214,6 +1215,9 @@ class WorkerFactory:
             synthesized = result.get("synthesized", 0)
             failed = result.get("failed", 0)
             
+            # A hold pause is neither a zero-output failure nor a completion.
+            if result.get("paused") is True:
+                return {"stage": "clustering", **result}
             # If all attempts failed, abort so pipeline correctly pauses/reverts
             if synthesized == 0 and failed > 0:
                 raise RuntimeError(
@@ -1513,6 +1517,8 @@ class WorkerFactory:
                 "stage": "deepening",
                 "iterations": result.iterations,
                 "converged": bool(result.convergence),
+                "paused": bool(result.convergence.get("paused")),
+                "pause_info": result.convergence.get("pause_info", {}),
                 "_model_info": _capture_model_info(llm_client),
                 "_stage_timing": {"started_at": _t0, "elapsed": time.time() - _t0},
             }
@@ -1695,6 +1701,12 @@ class WorkerFactory:
                 )
             concepts_created = result.get("concepts_created", 0)
             questions_created = result.get("questions_created", 0)
+            if result.get("status") == "paused":
+                return {
+                    "stage": "concepts",
+                    "paused": True,
+                    "pause_info": result.get("pause_info") or {},
+                }
             log_cb(
                 f"{concepts_created} module rationale entries seeded",
                 1, 4,
@@ -1794,6 +1806,9 @@ class WorkerFactory:
                         3, 4,
                     )
             except Exception as e:
+                from prep.services.pipeline.holds import HoldPausedError
+                if isinstance(e, HoldPausedError):
+                    raise
                 logger.warning(
                     "[Concepts/Pass2-3] Generate+Validate failed (non-fatal): %s",
                     e, exc_info=True,
@@ -2024,6 +2039,9 @@ class WorkerFactory:
                 tier2_ok = True
                 tier2_mode = "parallel" if tier2_concurrency > 1 else "sequential"
             except Exception as e:
+                from prep.services.pipeline.holds import HoldPausedError
+                if isinstance(e, HoldPausedError):
+                    raise
                 logger.info("[Audit] Tier 2 synthesis skipped: %s", e, exc_info=True)
 
             log_cb("Done", 2, 2)

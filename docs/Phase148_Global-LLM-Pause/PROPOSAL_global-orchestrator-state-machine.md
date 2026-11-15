@@ -1,6 +1,6 @@
 # PROPOSAL: Global Orchestrator State Machine (S0)
 
-**Status:** Draft v1 — awaiting external review.
+**Status:** Superseded for review by [v2](PROPOSAL_global-orchestrator-state-machine-v2.md), drafted 2026-11-14. Do not implement or send this v1 for external review; its serve/build split, QUEUED handling and unconditional resume of user-paused runs are obsolete.
 **Date:** 2026-09-08
 **Author:** Devin research pass
 **Predecessor docs:**

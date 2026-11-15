@@ -404,6 +404,8 @@ class SwarmOrchestrator(HoldAwareMixin):
 
         def _generate_and_capture(**kwargs):
             """Wrapper that captures the thread-local Session for cleanup."""
+            if hold_paused_for_llm(client, self.project_id, logger):
+                raise_hold_paused_for_llm(client, self.project_id)
             # Force Session creation by touching the property, then capture it.
             _ = client._session
             s = getattr(client._thread_local, 'session', None)
@@ -438,7 +440,9 @@ class SwarmOrchestrator(HoldAwareMixin):
                 except Exception:
                     pass
             return None, 0
-        except Exception:
+        except Exception as exc:
+            if isinstance(exc, HoldPausedError):
+                raise
             logger.warning(
                 "[Swarm/%s] LLM call raised", phase, exc_info=True,
             )

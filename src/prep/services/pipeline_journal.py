@@ -425,6 +425,22 @@ class PipelineJournal:
         self._stop_heartbeat(run_id)
         logger.info("Journal: run cancelled %s", run_id)
 
+    def run_resumed(self, run_id: str) -> None:
+        """Mark a paused row running again before its worker retries."""
+        conn = self._require_conn()
+        now = time.time()
+        with self._lock:
+            conn.execute(
+                """UPDATE pipeline_runs
+                   SET status = 'running', finished_at = NULL,
+                       last_heartbeat = ?
+                   WHERE run_id = ? AND status = 'paused'""",
+                (now, run_id),
+            )
+            conn.commit()
+        self._start_heartbeat(run_id)
+        logger.info("Journal: run resumed %s", run_id)
+
     def run_paused(self, run_id: str) -> None:
         """Record that the run was paused by the user (distinct from cancelled).
 

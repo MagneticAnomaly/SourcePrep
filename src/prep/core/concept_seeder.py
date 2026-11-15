@@ -229,7 +229,10 @@ def seed_concepts(
                 "Concept seeding falling back to sequential: %s",
                 fallback,
             )
-        except Exception:
+        except Exception as exc:
+            from prep.services.pipeline.holds import HoldPausedError
+            if isinstance(exc, HoldPausedError):
+                raise
             logger.warning(
                 "Concept seeding swarm path raised, falling back to sequential",
                 exc_info=True,

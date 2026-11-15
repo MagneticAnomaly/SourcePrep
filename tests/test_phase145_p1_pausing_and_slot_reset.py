@@ -491,7 +491,7 @@ def test_a_cancel_while_the_pause_records_itself_waits_for_the_record(
     cancel: list[threading.Thread] = []
     cancelled: list[bool] = []
 
-    def write_while_the_user_cancels(project_id, group, stage):
+    def write_while_the_user_cancels(project_id, group, stage, **kwargs):
         writes.append(stage)
         if len(writes) == 2:
             # The record's write (the first is U23's early one): the user's

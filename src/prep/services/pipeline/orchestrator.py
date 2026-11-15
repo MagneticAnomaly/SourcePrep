@@ -418,7 +418,7 @@ class PipelineOrchestrator:
                         # Drain timeout: infrastructure-initiated cancel, NOT user_action.
                         # The UI's repeat-click heuristic only counts cancels that arrive
                         # via the HTTP cancel endpoint with reason="user_action".
-                        strong_self.cancel(pid)
+                        strong_self.cancel_live_runs(pid, revert=False)
                     except Exception:
                         logger.warning(
                             "Failed to cancel drained project %s",
@@ -790,6 +790,9 @@ class PipelineOrchestrator:
         # rebuild must leave a live run exactly as it was.
         if force_from_start and self._rebuild_refused(project_id, "fast_sync"):
             return False
+        if force_from_start and not self._rebuild_barrier_up(project_id):
+            from .recovery import write_reset_barrier
+            write_reset_barrier(project_id, reason="rebuild", scope="sync")
         incremental = False
         # Phase 98: Selfheal pre-flight — resurrect missing stage data from backups
         if not force_from_start:
@@ -1346,6 +1349,9 @@ class PipelineOrchestrator:
         # rebuild must leave a live run exactly as it was.
         if force_from_start and self._rebuild_refused(project_id, "deep_enrichment"):
             return False
+        if force_from_start and not self._rebuild_barrier_up(project_id):
+            from .recovery import write_reset_barrier
+            write_reset_barrier(project_id, reason="rebuild", scope="enrichment")
         # Phase 93: Don't start deep enrichment while fast_sync is active.
         # _start_group already has a cross-group guard (line ~1229), but that
         # check can miss timing windows when fast_sync and deep_enrichment
@@ -2331,17 +2337,52 @@ class PipelineOrchestrator:
         with self._lock:
             key = (project_id, group)
             run = self._runs.get(key)
-            if not run or not run.is_paused:
+            if not run or not (run.is_paused or (run.is_queued and run.queued_by_hold)):
                 return False
+            if run.current_stage:
+                hold = pipeline_scheduler.hold_refusal(
+                    project_id, self._stage_endpoints(
+                        run, StageId(run.current_stage),
+                        self._resolve_node_for_stage(project_id, StageId(run.current_stage)),
+                    ),
+                )
+                if hold is not None:
+                    logger.info(
+                        "Resume refused for %s/%s: %s hold on %s remains",
+                        project_id, group, hold.reason, hold.endpoint_id,
+                    )
+                    return False
 
-            # Transition PAUSED → RUNNING on the existing state machine
-            if not run.transition(Event.RESUME):
+            # A hold can leave a run QUEUED before a worker starts. An explicit
+            # Resume releases that held queue entry only after the hold clears.
+            if run.is_queued:
+                pipeline_scheduler.release_queued_stage(
+                    project_id, StageId(run.current_stage),
+                    self._resolve_node_for_stage(project_id, StageId(run.current_stage)),
+                )
+                event = Event.CAPACITY_AVAILABLE
+            else:
+                event = Event.RESUME
+            if run.rebuild is None:
+                run.rebuild = self._rebuild_barrier_up(project_id)
+            if not run.transition(event):
                 logger.warning(
                     "Resume transition rejected for %s/%s (state=%s)",
                     project_id, group, run.state.value,
                 )
                 return False
+            if event == Event.RESUME and run.journal_run_id:
+                try:
+                    from prep.services.pipeline_journal import journal
+                    journal.run_resumed(run.journal_run_id)
+                except Exception:
+                    logger.debug("Journal resume write failed", exc_info=True)
 
+        # A successful hold retry has left the pause; later stages wipe normally.
+        run.hold_retry_pending = run.pause_origin == "soft_hold"
+        run.pause_origin = None
+        run.pause_info = {}
+        run.queued_by_hold = False
         # User chose to resume — clear the pause-intent marker so a
         # subsequent restart does not re-pause this run.
         try:
@@ -2378,7 +2419,13 @@ class PipelineOrchestrator:
             self._open_journal_for_resumed_run(run)
 
         # Re-start the current stage — worker will skip already-done items
-        self._advance_pipeline(run)
+        try:
+            self._advance_pipeline(run)
+        except Exception as exc:
+            if run.current_stage:
+                self._fail_run(run, StageId(run.current_stage), f"Failed to resume stage: {exc}")
+            logger.exception("Pipeline %s/%s failed to resume", project_id, group)
+            return False
         return True
 
     @staticmethod
@@ -2462,6 +2509,11 @@ class PipelineOrchestrator:
                     # Transition to FAILED so it's a clean terminal state
                     run.transition(Event.STAGE_FAILED,
                                    detail=f"Force-reset: worker crashed (slot idle for {int(elapsed)}s)")
+                    if current_stage:
+                        self._journal_stage_failed(run, current_stage, run.error or "Force-reset")
+                    self._stop_heartbeat_timer(run)
+                    self._release_group_models_via_sm(run)
+                    self._finalize_run_metadata(run, "failed")
                     reset_groups.append(group)
         if reset_groups:
             # A run reset as failed ends its forced work (BACK-2).
@@ -2877,6 +2929,7 @@ class PipelineOrchestrator:
                 project_id=project_id,
                 group=group,
                 stages=[s.value for s in stages],
+                rebuild=rebuild,
             )
             sm.add_guard(self._default_guard)
             sm.current_stage_index = resume_from
@@ -3019,7 +3072,13 @@ class PipelineOrchestrator:
             return True
 
         # Start the first (or resumed) stage
-        self._advance_pipeline(sm)
+        try:
+            self._advance_pipeline(sm)
+        except Exception as exc:
+            if sm.current_stage:
+                self._fail_run(sm, StageId(sm.current_stage), f"Failed to start stage: {exc}")
+            logger.exception("Pipeline %s/%s failed to start", project_id, group)
+            return False
         return True
 
     @staticmethod
@@ -3089,7 +3148,9 @@ class PipelineOrchestrator:
             recorded = parked and self._runs.get((project_id, group)) is sm
             if recorded:
                 try:
-                    RecoveryManager.write_user_pause_marker(project_id, group, sm.current_stage)
+                    RecoveryManager.write_user_pause_marker(
+                        project_id, group, sm.current_stage, run_id=sm.journal_run_id,
+                    )
                 except Exception:
                     logger.debug("User pause marker write failed", exc_info=True)
                 if sm.journal_run_id:
@@ -3480,6 +3541,23 @@ class PipelineOrchestrator:
         # If the compute node is full, park the pipeline in QUEUED state.
         # Phase 56: resolve which compute node this stage's model runs on.
         node_id = self._resolve_node_for_stage(run.project_id, stage)
+        hold = pipeline_scheduler.hold_refusal(run.project_id, self._stage_endpoints(run, stage, node_id))
+        if hold is not None:
+            if run.state == PipelineState.RUNNING and run.pause_origin != "soft_hold":
+                logger.warning(
+                    "Pipeline %s/%s — stage %s is held on %s; waiting for Resume",
+                    run.project_id, run.group, stage.value, hold.endpoint_id,
+                )
+                return
+            run.queued_by_hold = True
+            if run.state == PipelineState.RUNNING:
+                run.transition(Event.ENQUEUE, detail=f"dispatch held on {hold.endpoint_id}")
+            pipeline_scheduler.enqueue(run.project_id, stage, node_id)
+            logger.info(
+                "Pipeline %s/%s — stage %s held on %s (%s)",
+                run.project_id, run.group, stage.value, hold.endpoint_id, hold.reason,
+            )
+            return
 
         # Atomic acquire: acquire() checks capacity and grabs the slot
         # in one locked operation, avoiding the TOCTOU race that existed
@@ -3552,7 +3630,7 @@ class PipelineOrchestrator:
         # have their prior data — exactly the "no stage should be
         # reset until new data is ready to replace it" semantics the
         # user explicitly asked for.
-        if run.project_id in self._force_from_start_runs:
+        if run.project_id in self._force_from_start_runs and not run.hold_retry_pending:
             # Phase 145 M1 (Task 2 follow-up): a forced solo Regenerate is
             # journaled under its stage id (R8) and leaves status() once it
             # ends, so if its worker fails nothing restores the files wiped
@@ -3569,6 +3647,8 @@ class PipelineOrchestrator:
                 self._wipe_stage_files_for_rebuild(run.project_id, stage.value, pfl_for_wipe)
             except Exception:
                 logger.debug("U15 per-stage wipe failed (non-fatal)", exc_info=True)
+
+        run.hold_retry_pending = False
 
         # Phase 91: Open swarm window if this is a swarm-eligible stage.
         # This blocks other projects from acquiring slots on this node,
@@ -3770,6 +3850,84 @@ class PipelineOrchestrator:
                     f"is stuck for project {run.project_id}"
                 )
 
+    def _stage_endpoints(
+        self, run: PipelineGroupStateMachine, stage: StageId,
+        node_id: str | None,
+    ) -> tuple[str, ...]:
+        """Resolve the stage's dispatch endpoints before acquiring or wiping."""
+        if not node_id:
+            return ()
+        endpoints = {node_id}
+        try:
+            from .scheduler import is_swarm_active_for_stage
+            provider, model = self._resolve_model_for_stage(run.project_id, stage)
+            if provider and model and is_swarm_active_for_stage(stage.value, provider, model):
+                from prep.server import _get_llm_client_for_slot
+                for slot_name in ("large", "coordinator"):
+                    try:
+                        client = _get_llm_client_for_slot(slot_name)
+                        resolver = getattr(client, "_resolve_scheduler_node_id", None)
+                        endpoint = resolver() if callable(resolver) else None
+                        if endpoint:
+                            endpoints.add(str(endpoint))
+                    except Exception:
+                        logger.debug("Hold endpoint resolution failed for %s", stage.value, exc_info=True)
+        except Exception:
+            logger.debug("Swarm hold endpoint resolution failed", exc_info=True)
+        return tuple(sorted(endpoints))
+
+    def _hold_pause_for_slot(
+        self, project_id: str, build_type: BuildType, new_phase: BuildPhase,
+    ) -> bool:
+        """Record an already-flushed soft-hold as a resumable pause."""
+        if new_phase != BuildPhase.FAILED:
+            return False
+        slot = self._orchestrator.snapshot(project_id, build_type)
+        error = getattr(slot, "error", "") or ""
+        if "Dispatch paused on soft-hold" not in error or not getattr(slot, "pause_info", None):
+            return False
+        with self._lock:
+            run = next((
+                candidate for (key, candidate) in self._runs.items()
+                if key[0] == project_id
+                and candidate.state == PipelineState.RUNNING
+                and candidate.current_stage in STAGE_BUILD_TYPE
+                and STAGE_BUILD_TYPE[StageId(candidate.current_stage)] == build_type
+            ), None)
+            if run is None:
+                return True
+            stage = StageId(run.current_stage)
+            if not run.transition(Event.PAUSE):
+                return True
+            run.pause_origin = "soft_hold"
+            run.hold_retry_pending = True
+            run.pause_info = dict(slot.pause_info or {})
+            run.transition(Event.STAGE_FLUSHED)
+        self._create_checkpoint_if_needed(run, stage)
+        try:
+            RecoveryManager.write_user_pause_marker(
+                project_id, run.group, stage.value,
+                origin="soft_hold", run_id=run.journal_run_id,
+                pause_info=run.pause_info,
+            )
+        except Exception:
+            logger.debug("Soft-hold pause marker failed", exc_info=True)
+        if run.journal_run_id:
+            try:
+                from prep.services.pipeline_journal import journal
+                journal.run_paused(run.journal_run_id)
+            except Exception:
+                logger.debug("Soft-hold journal pause failed", exc_info=True)
+        self._stop_heartbeat_timer(run)
+        self._release_group_models_via_sm(run)
+        next_entry = None
+        if pipeline_scheduler.is_held_by(project_id):
+            next_entry = pipeline_scheduler.release(project_id, stage, getattr(run, "_current_node_id", None))
+        self._emit_pipeline_status(project_id)
+        if next_entry is not None:
+            self._resume_queued_pipeline(next_entry.project_id, next_entry.stage)
+        return True
+
     def _on_build_transition(
         self,
         project_id: str,
@@ -3782,6 +3940,9 @@ class PipelineOrchestrator:
         Advances the pipeline if the completed build matches the current stage.
         Uses state machine events for formal state tracking.
         """
+        if self._hold_pause_for_slot(project_id, build_type, new_phase):
+            return
+
         if new_phase not in (BuildPhase.COMPLETED, BuildPhase.FAILED):
             return
 
@@ -3906,6 +4067,8 @@ class PipelineOrchestrator:
                 self._journal_run_failed(
                     matching_run, stage, f"WRITE GUARD BLOCKED: {wgb}",
                 )
+                self._stop_heartbeat_timer(matching_run)
+                self._finalize_run_metadata(matching_run, "failed")
                 # Phase 89: Release scheduler slot on write guard failure
                 _release_node = getattr(matching_run, '_current_node_id', None)
                 _deferred = pipeline_scheduler.release(project_id, stage, _release_node)
@@ -4027,6 +4190,7 @@ class PipelineOrchestrator:
                 self._journal_stage_stopped(matching_run, stage)
             else:
                 self._journal_stage_failed(matching_run, stage, slot.error or "Unknown error")
+                self._finalize_run_metadata(matching_run, "failed")
             self._stop_heartbeat_timer(matching_run)
             self._release_group_models_via_sm(matching_run)
             if not user_initiated:
@@ -4098,6 +4262,10 @@ class PipelineOrchestrator:
                             matching_run.transition(
                                 Event.STAGE_FAILED, detail=_detail,
                             )
+                            self._journal_stage_failed(matching_run, stage, _detail)
+                            self._stop_heartbeat_timer(matching_run)
+                            self._release_group_models_via_sm(matching_run)
+                            self._finalize_run_metadata(matching_run, "failed")
             except Exception:
                 logger.debug(
                     "Post-structural sanity check failed (non-fatal)",
@@ -4140,6 +4308,12 @@ class PipelineOrchestrator:
                     Event.STAGE_FAILED,
                     detail=f"Failed to advance after {stage.value if stage else '?'}: {exc}",
                 )
+                self._journal_stage_failed(
+                    matching_run, stage, f"Failed to advance after {stage.value}: {exc}",
+                )
+                self._stop_heartbeat_timer(matching_run)
+                self._release_group_models_via_sm(matching_run)
+                self._finalize_run_metadata(matching_run, "failed")
         # A run failed by the sanity check or its advance ends its forced
         # work (BACK-2).
         if matching_run is not None and matching_run.state == PipelineState.FAILED:
@@ -4175,9 +4349,14 @@ class PipelineOrchestrator:
             # Read in the hold that finds and cancels the run: a forced start
             # sets the flag in the hold that registers its run, so a read
             # before the lock could miss the flag of the run cancelled here.
-            was_rebuild = project_id in self._force_from_start_runs
             key = (project_id, group)
             run = self._runs.get(key)
+            was_rebuild = bool(
+                run is not None
+                and project_id in self._force_from_start_runs
+                and group in PIPELINE_GROUP_ORDER
+                and self._rebuild_barrier_up(project_id)
+            )
             if run:
                 current_str = run.current_stage
 
@@ -5092,7 +5271,9 @@ class PipelineOrchestrator:
                 # skips creating a PAUSED state machine and the pipeline
                 # auto-resumes past the stage the user explicitly stopped on.
                 try:
-                    RecoveryManager.write_user_pause_marker(project_id, group, paused_at)
+                    RecoveryManager.write_user_pause_marker(
+                        project_id, group, paused_at, run_id=run.journal_run_id,
+                    )
                 except Exception:
                     logger.debug("User pause marker write failed", exc_info=True)
 
@@ -5457,6 +5638,36 @@ class PipelineOrchestrator:
             journal.stage_stopped(run.journal_run_id, stage.value)
         except Exception:
             logger.debug("Journal stage_stopped write failed", exc_info=True)
+
+    def _fail_run(
+        self,
+        run: PipelineGroupStateMachine,
+        stage: StageId,
+        error: str,
+    ) -> bool:
+        """Close every owner of a run's failure without inventing a verdict."""
+        if self._runs.get((run.project_id, run.group)) is not run:
+            return False
+        if run.state == PipelineState.FAILED:
+            return True
+        if not run.transition(Event.STAGE_FAILED, detail=error):
+            return False
+        self._journal_stage_failed(run, stage, error)
+        self._stop_heartbeat_timer(run)
+        self._release_group_models_via_sm(run)
+        if run.current_stage and pipeline_scheduler.is_held_by(run.project_id):
+            next_entry = pipeline_scheduler.release(
+                run.project_id, StageId(run.current_stage),
+                getattr(run, "_current_node_id", None),
+            )
+            if next_entry:
+                self._resume_queued_pipeline(next_entry.project_id, next_entry.stage)
+        pfl = self._get_file_logger(run.project_id)
+        if pfl:
+            pfl.end_run("failed", error=error)
+        self._finalize_run_metadata(run, "failed")
+        self._drop_leftover_rebuild_flag(run.project_id)
+        return True
 
     def _journal_run_failed(
         self,
@@ -6348,7 +6559,10 @@ class PipelineOrchestrator:
             registry = get_registry()
             for project in registry.list_projects():
                 binfo = read_reset_barrier(project.id)
-                if binfo and binfo.get("scope") in ("all", "sync", "enrichment"):
+                if (
+                    binfo and binfo.get("reason") == "rebuild"
+                    and binfo.get("scope") in ("all", "sync", "enrichment")
+                ):
                     self._force_from_start_runs.add(project.id)
                     logger.info(
                         "re-marked %s as force_from_start "

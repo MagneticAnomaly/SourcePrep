@@ -483,6 +483,10 @@ class RecoveryManager:
         project_id: str,
         group: str,
         stage: Optional[str],
+        *,
+        origin: str = "user",
+        run_id: Optional[str] = None,
+        pause_info: Optional[Dict[str, Any]] = None,
     ) -> bool:
         idx_dir = _resolve_idx_dir(project_id)
         if idx_dir is None:
@@ -494,7 +498,11 @@ class RecoveryManager:
                 "group": group,
                 "stage": stage,
                 "paused_at": time.time(),
-                "user_initiated": True,
+                "user_initiated": origin == "user",
+                "origin": origin,
+                "run_id": run_id,
+                "pause_info": dict(pause_info or {}),
+                "barrier_reason": (read_reset_barrier(project_id) or {}).get("reason"),
             }, indent=2))
             return True
         except Exception:
@@ -1433,7 +1441,9 @@ class RecoveryManager:
                         if latest is not None and getattr(latest, "status", "") == "paused":
                             cur = getattr(latest, "current_stage", None)
                             if cur:
-                                RecoveryManager.write_user_pause_marker(pid, group, cur)
+                                RecoveryManager.write_user_pause_marker(
+                                    pid, group, cur, run_id=latest.run_id,
+                                )
                                 user_pause_payload = RecoveryManager.read_user_pause_marker(pid, group)
                                 user_paused = user_pause_payload is not None
                                 logger.info(
@@ -1544,6 +1554,15 @@ class RecoveryManager:
                         pid, group,
                     )
                     continue
+                sm.journal_run_id = None
+                sm.pause_run_id = (user_pause_payload or {}).get("run_id")
+                sm.pause_origin = (user_pause_payload or {}).get("origin") or "user"
+                sm.rebuild = (
+                    user_pause_payload is not None
+                    and (user_pause_payload.get("barrier_reason") == "rebuild")
+                )
+                sm.pause_info = dict((user_pause_payload or {}).get("pause_info") or {})
+                sm.hold_retry_pending = sm.pause_origin == "soft_hold"
                 sm.current_stage_index = resume
                 for i in range(resume):
                     sm.stage_results[stages[i].value] = "completed"

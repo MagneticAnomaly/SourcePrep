@@ -2763,6 +2763,9 @@ class TraceAugmenter(HoldAwareMixin, Worker):
 
         manifest = {
             "version": AUGMENT_FORMAT_VERSION,
+            "incomplete": bool(result.paused),
+            "paused": bool(result.paused),
+            "pause_info": dict(result.pause_info or {}),
             "built_at": datetime.now(timezone.utc).isoformat(),
             "model": self.llm.model,
             "counts": {
