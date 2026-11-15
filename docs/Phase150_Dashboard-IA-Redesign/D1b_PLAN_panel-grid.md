@@ -99,10 +99,12 @@ Task 0 first, then strictly in order — later tasks depend on earlier ones by f
 
 ## Task 0 — Merge local main, install, re-record all baselines
 
-**Goal:** Bring the branch to `main` (`605e9430`, ~200 commits — includes the `useEnrichment` typecheck fix and the post-D1a dashboard fixes), fix the stale install, and record every §1 baseline every later task gates against.
+**Goal:** Bring the branch to `main`, fix the stale install, and record every §1 baseline every later task gates against.
 
-- [ ] `git status --porcelain` → expect clean (only the spec/plan docs committed)
-- [ ] `git merge 605e9430` — resolve by main's authority for source conflicts; our unique commits are docs-only
+> **Merge status — done, 2026-11-15.** The merge landed as `5864bc6e` (branch = `main` at `411e3ffd`, which supersedes the `605e9430` this section originally cited — six more pipeline-only commits, zero dashboard/ui files touched, so every anchor in this plan survived). **What remains of Task 0: `npm install` + the six baseline recordings + the manual boot check.** Start there.
+
+- [x] `git status --porcelain` → clean (spec/plan docs committed)
+- [x] Merge main (`5864bc6e` — no conflicts)
 - [ ] `npm install` at the repo root (fixes the stale `@radix-ui/react-slot` resolution)
 - [ ] Record all six §1 baselines into this plan's §1 table (edit the "Task 0 re-records" column with actuals, initialled)
 - [ ] `npm install` may update `package-lock.json` — commit it with the merge if changed
