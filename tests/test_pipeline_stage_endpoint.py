@@ -240,7 +240,7 @@ def test_resume_reports_the_group_runs_it_left(client, tmp_path):
     assert fin["transition_seq"] > paused_seq
 
 
-def test_cancel_unknown_group_is_a_task_type_miss(client, tmp_path):
+def test_cancel_unknown_group_is_a_task_type_miss(client, tmp_path, monkeypatch):
     """Unknown names remain valid ProgressManager task types, not group errors.
 
     The queue sends ProgressManager types (index_build, trace_build,

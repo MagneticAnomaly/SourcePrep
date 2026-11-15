@@ -112,6 +112,12 @@ def test_hold_result_is_pause_not_failure_or_completion(pipeline):
         while time.monotonic() < deadline and run.state != PipelineState.PAUSED:
             time.sleep(0.02)
     finished.set()
+    slot = po._orchestrator.snapshot(run.project_id, BuildType.EPISTEMIC)
+    if slot is not None and slot.thread is not None:
+        slot.thread.join(timeout=5)
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline and journal.get_run(run.journal_run_id).status != "paused":
+        time.sleep(0.02)
     assert run.state == PipelineState.PAUSED
     assert run.stage_results == {}
     assert run.pause_origin == "soft_hold"

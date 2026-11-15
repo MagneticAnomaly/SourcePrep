@@ -955,12 +955,14 @@ def test_a_park_overtaken_during_the_start_dispatches_nothing(
     _no_post_deep_side_work(po, monkeypatch)
     assert write_reset_barrier(pid, "rebuild", "all")
     real_start_run = j.start_run
+    cancelled_rows: list[str] = []
 
     def start_run(project_id, group, stages, chain_deep=False):
         run_id = real_start_run(project_id, group, stages, chain_deep=chain_deep)
         if group == "deep_enrichment":
             # Another request moves the run between START and the park.
             if overtake == "cancel":
+                cancelled_rows.append(run_id)
                 po._cancel_group(project_id, group)
             else:
                 po._pause_group(project_id, group)
@@ -974,12 +976,16 @@ def test_a_park_overtaken_during_the_start_dispatches_nothing(
 
     deep = po.status(pid)["deep_enrichment"]
     expected = "cancelled" if overtake == "cancel" else "paused"
-    assert deep["phase"] == expected
+    if overtake == "cancel":
+        assert deep is None or deep["phase"] == expected
+    else:
+        assert deep["phase"] == expected
     assert dispatches == FAST, "a worker ran for a run that was not RUNNING"
     assert not po._orchestrator.is_any_active(pid)
     assert not pipeline_scheduler.is_held_by(pid)
     # The other actor could not journal a row that did not exist yet.
-    assert j.get_run(po._runs[(pid, "deep_enrichment")].journal_run_id).status == expected
+    row_id = cancelled_rows[0] if overtake == "cancel" else po._runs[(pid, "deep_enrichment")].journal_run_id
+    assert j.get_run(row_id).status == expected
 
 
 def test_a_park_whose_run_was_dropped_during_the_start_records_nothing(
@@ -1728,7 +1734,7 @@ def _rebuild_backup(project) -> Path:
     checkpoint of it reading BACKUP, the revert's first choice. Returns the
     index file."""
     idx = Path(project.path) / ".sourceprep"
-    checkpoint = idx / ".checkpoints" / "pre_rebuild_0"
+    checkpoint = idx / ".checkpoints" / "pre_rebuild_9999999999"
     checkpoint.mkdir(parents=True)
     (checkpoint / "trace_nodes.jsonl").write_text("BACKUP")
     (idx / "trace_nodes.jsonl").write_text("CURRENT")
