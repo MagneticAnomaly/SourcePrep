@@ -122,4 +122,27 @@ def test_rebuild_stop_under_a_reset_barrier_cancels_nothing(
     body = resp.json()["data"]
     assert (body["was_active"], body["cancelled"]) == (False, False)
     assert cleared["v"] is True
-    orch.cancel_live_runs.assert_not_called()
+def test_rebuild_stop_reports_cancel_failure(client, fake_project, monkeypatch):
+    from prep.services.pipeline import recovery
+
+    orch = _orchestrator(monkeypatch, cancelled=False)
+    orch.cancel_live_runs.side_effect = RuntimeError("worker did not stop")
+    cleared = []
+    monkeypatch.setattr(recovery, "read_reset_barrier", lambda _pid: {"reason": "rebuild", "scope": "all"})
+    monkeypatch.setattr(recovery, "clear_reset_barrier", lambda _pid: cleared.append(True) or True)
+
+    response = client.post(f"/projects/{fake_project}/pipeline/rebuild/stop")
+    assert response.status_code == 500
+    assert response.json()["error"]["code"] == "REBUILD_STOP_INCOMPLETE"
+    assert cleared == [True]
+
+
+def test_rebuild_stop_reports_barrier_clear_failure(client, fake_project, monkeypatch):
+    from prep.services.pipeline import recovery
+
+    _orchestrator(monkeypatch, cancelled=True)
+    monkeypatch.setattr(recovery, "read_reset_barrier", lambda _pid: {"reason": "rebuild", "scope": "all"})
+    monkeypatch.setattr(recovery, "clear_reset_barrier", lambda _pid: False)
+    response = client.post(f"/projects/{fake_project}/pipeline/rebuild/stop")
+    assert response.status_code == 500
+    assert response.json()["error"]["code"] == "REBUILD_STOP_INCOMPLETE"

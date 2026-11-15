@@ -1827,6 +1827,7 @@ def pipeline_rebuild_stop(project_id: str) -> dict[str, Any]:
     was_active = info is not None and info.get("reason") == "rebuild"
 
     cancelled = False
+    cancel_error: str | None = None
     if was_active:
         try:
             # Whichever group holds the rebuild's live run, for every scope.
@@ -1835,10 +1836,18 @@ def pipeline_rebuild_stop(project_id: str) -> dict[str, Any]:
             # revert dropped the live deep run uncancelled (integration
             # review BACK-1).
             cancelled = pipeline_orchestrator.cancel_live_runs(project_id)
-        except Exception:
+        except Exception as exc:
+            cancel_error = str(exc) or type(exc).__name__
             logger.exception("rebuild/stop: cancel failed for %s", project_id)
 
-    recovery.clear_reset_barrier(project_id)
+    clear_error: str | None = None
+    try:
+        if not recovery.clear_reset_barrier(project_id) and recovery.read_reset_barrier(project_id) is not None:
+            clear_error = "Reset barrier could not be removed"
+            logger.error("rebuild/stop: barrier clear failed for %s", project_id)
+    except Exception as exc:
+        clear_error = str(exc) or type(exc).__name__
+        logger.exception("rebuild/stop: barrier clear failed for %s", project_id)
 
     # Phase 139 Q8: drop the shared embedder so the next run gets a
     # fresh ONNX session. Cold-start cost (~3-6s on first re-embed) is
@@ -1851,6 +1860,13 @@ def pipeline_rebuild_stop(project_id: str) -> dict[str, Any]:
         released = close_shared_embedders(active_project_id=project_id)
     except Exception:
         logger.debug("rebuild/stop: close_shared_embedders failed (non-fatal)", exc_info=True)
+
+    if cancel_error or clear_error:
+        raise ApiException(
+            status_code=500,
+            code="REBUILD_STOP_INCOMPLETE",
+            message="; ".join(filter(None, [cancel_error, clear_error])),
+        )
 
     return ok({
         "stopped": True,

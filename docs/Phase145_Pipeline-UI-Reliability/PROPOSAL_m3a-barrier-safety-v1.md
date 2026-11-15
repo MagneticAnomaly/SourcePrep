@@ -176,6 +176,7 @@ The following bounded pieces are implemented and covered by focused tests:
 * Startup recovery restores `_force_from_start_runs` only for barriers whose reason is `rebuild`.
 * A solo Regenerate cancel does not take the group F-84 revert; forced group cancel requires a rebuild barrier.
 * `_fail_run` closes S1, the journal, metadata, heartbeat and scheduler/model ownership for initial and Resume dispatch failures without clearing an incomplete rebuild's barrier. Worker, write-guard, stale-reset, post-structural and advance failure paths finalize their run metadata.
+* Stop rebuild reports 500 `REBUILD_STOP_INCOMPLETE` when cancellation or barrier removal fails; the normal and idempotent cases remain successful. Route and P1 verification: 93 passed.
 * The full P1 pause/cancel/restart suite passes (`79`), the M3a/P1/orchestrator set passes (`183`), and the hold/pause/worker regression set passes (`239`). Two scheduler AIMD failures remain in the documented baseline, not in the changed hold paths.
 
 No early-registration setup continuation, automatic hold retry, attempt-scoped rollback, live daemon restart or UAT has been performed. Those remain explicit delivery gates.
