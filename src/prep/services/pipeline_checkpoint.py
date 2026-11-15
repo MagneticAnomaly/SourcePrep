@@ -131,8 +131,29 @@ def create_checkpoint(
     Returns the checkpoint directory path, or None if no checkpoint needed.
     """
     if stage not in CHECKPOINT_STAGES:
-        return None
+        if stage != "pre_rebuild" or not run_id.startswith("pre_rebuild_"):
+            return None
+        # Compatibility with the F-87c rebuild caller. Call the dedicated
+        # entry point directly; this is not a general stage-gate bypass.
+        return create_pre_rebuild_checkpoint(index_dir, run_id)
 
+    return _copy_trace_checkpoint(index_dir, run_id, stage)
+
+
+def create_pre_rebuild_checkpoint(index_dir: Path, checkpoint_id: str) -> str | None:
+    """Snapshot pre-rebuild trace bytes without treating rebuild as a stage.
+
+    The id namespace is part of F-84's backup-selection contract. Reject other
+    ids so this purpose-specific entry point cannot masquerade as a stage
+    checkpoint. Empty snapshots retain create_checkpoint's cleanup behavior.
+    Attempt-scoped file restoration and conflict rules remain the caller's.
+    """
+    if not checkpoint_id.startswith("pre_rebuild_"):
+        raise ValueError("pre-rebuild checkpoint ids must start with 'pre_rebuild_'")
+    return _copy_trace_checkpoint(index_dir, checkpoint_id, "pre_rebuild")
+
+
+def _copy_trace_checkpoint(index_dir: Path, run_id: str, stage: str) -> str | None:
     checkpoint_dir = index_dir / ".checkpoints" / run_id
     checkpoint_dir.mkdir(parents=True, exist_ok=True)
 
@@ -152,7 +173,6 @@ def create_checkpoint(
             checkpoint_dir, copied, stage,
         )
         return str(checkpoint_dir)
-
     # Nothing to checkpoint
     try:
         checkpoint_dir.rmdir()

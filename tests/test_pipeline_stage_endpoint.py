@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 
 import prep.server as server
 import prep.services.project_helpers as ph
+from prep.core.events import get_progress_manager
 from prep.core.project_registry import ProjectRegistry
 from prep.server import app
 
@@ -239,12 +240,62 @@ def test_resume_reports_the_group_runs_it_left(client, tmp_path):
     assert fin["transition_seq"] > paused_seq
 
 
-def test_cancel_unknown_group_returns_400(client, tmp_path):
-    """Groups not in the allow-list must return 400 INVALID_GROUP."""
+def test_cancel_unknown_group_is_a_task_type_miss(client, tmp_path):
+    """Unknown names remain valid ProgressManager task types, not group errors.
+
+    The queue sends ProgressManager types (index_build, trace_build,
+    knowledge_build and delta_build) through this same endpoint. Restricting
+    the fallback to the known pipeline groups would break their cancellation.
+    """
+    import prep.core.events as events
+
     pid = _add_embedded_project(client, tmp_path)
-    res = client.post(f"/projects/{pid}/pipeline/cancel", json={"group": "not_a_group"})
-    assert res.status_code == 400
-    assert res.json()["error"]["code"] == "INVALID_GROUP"
+    manager = events.get_progress_manager()
+    with manager._lock:
+        saved_tasks = manager.active_tasks.copy()
+        manager.active_tasks.clear()
+    monkeypatch.setattr(events, "_progress_manager", manager)
+    try:
+        res = client.post(f"/projects/{pid}/pipeline/cancel", json={"group": "not_a_group"})
+    finally:
+        with manager._lock:
+            manager.active_tasks.clear()
+            manager.active_tasks.update(saved_tasks)
+    assert res.status_code == 409
+    assert res.json()["error"]["code"] == "NOT_RUNNING"
+
+
+@pytest.mark.parametrize(
+    "task_type", ["index_build", "trace_build", "knowledge_build", "delta_build"],
+)
+def test_cancel_dispatches_progress_manager_task_types(client, tmp_path, task_type):
+    """The queue's non-orchestrator build tasks keep their cancel route."""
+    pid = _add_embedded_project(client, tmp_path)
+    manager = get_progress_manager()
+    task_id = manager.start_task(task_type, pid)
+    try:
+        res = client.post(f"/projects/{pid}/pipeline/cancel", json={"group": task_type})
+    finally:
+        manager.finish_task(task_id)
+    assert res.status_code == 200
+    assert res.json()["data"]["cancelled"] is True
+
+
+def test_cancel_unknown_group_uses_task_type_fallback(client, tmp_path):
+    """Unknown names reach the extensible ProgressManager fallback."""
+    pid = _add_embedded_project(client, tmp_path)
+    manager = get_progress_manager()
+    with manager._lock:
+        saved_tasks = manager.active_tasks.copy()
+        manager.active_tasks.clear()
+    try:
+        res = client.post(f"/projects/{pid}/pipeline/cancel", json={"group": "not_a_group"})
+    finally:
+        with manager._lock:
+            manager.active_tasks.clear()
+            manager.active_tasks.update(saved_tasks)
+    assert res.status_code == 409
+    assert res.json()["error"]["code"] == "NOT_RUNNING"
 
 
 def test_pause_unknown_group_returns_400(client, tmp_path):
