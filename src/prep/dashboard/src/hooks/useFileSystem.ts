@@ -111,6 +111,9 @@ export function useFileSystem(selectedProjectId: string | null, deps: UseFileSys
   const hydrationFailedRef = useRef(true)
   const [pinnedPaths, setPinnedPaths] = useState<Set<string>>(new Set())
   const [pinnedFiles, setPinnedFiles] = useState<PinnedTextFile[]>([])
+  // The selection as of the latest render (fetchFileTree, handleLoadChildren).
+  const latestProjectIdRef = useRef<string | null>(selectedProjectId)
+  latestProjectIdRef.current = selectedProjectId
 
   // ── Reset on project change ─────────────────────────────────
   // Phase 89: Clear stale file tree from previous project to prevent
@@ -130,10 +133,16 @@ export function useFileSystem(selectedProjectId: string | null, deps: UseFileSys
 
   // ── File tree handlers ──────────────────────────────────────
 
+  // Phase 145 review (dash-2): an answer for a project that is no longer
+  // the selection is dropped. useTraceSystem's completion refreshes (+2 to
+  // +15 s) and useProjectManager's build polls call this with the project
+  // they ran on, after a switch too: A's tree landed in B's FolderTree, and
+  // Knowledge Scope toggles on it saved A's paths as B's focus areas.
   const fetchFileTree = useCallback(async (projId: string, signal?: AbortSignal) => {
+    const stale = () => signal?.aborted || latestProjectIdRef.current !== projId
     try {
       const data = await api.getProjectFiles(projId)
-      if (signal?.aborted) return
+      if (stale()) return
       const newRoots = data.tree as TreeNode[]
 
       setFileTree((prev) => {
@@ -177,41 +186,49 @@ export function useFileSystem(selectedProjectId: string | null, deps: UseFileSys
         return mergeNodes(prev, newRoots)
       })
     } catch {
-      if (!signal?.aborted) setFileTree([])
+      if (!stale()) setFileTree([])
     }
   }, [api])
 
   const handleLoadChildren = useCallback(async (path: string): Promise<TreeNode[]> => {
     if (!selectedProjectId) return []
+    let children: TreeNode[]
     try {
       const data = await api.getProjectFiles(selectedProjectId, path, 2)
-      const children = data.tree as TreeNode[]
-      
-      // Update local fileTree state with new children so we have full knowledge for selection logic
-      setFileTree((prev) => {
-        // Deep-clone and merge children into the node at path
-        function mergeInto(nodes: TreeNode[], segments: string[], idx: number): TreeNode[] {
-          return nodes.map((n) => {
-            if (n.name === segments[idx]) {
-              if (idx === segments.length - 1) {
-                // Found target — set children, clear has_children flag
-                return { ...n, children, has_children: undefined }
-              }
-              if (n.children) {
-                return { ...n, children: mergeInto(n.children, segments, idx + 1) }
-              }
-            }
-            return n
-          })
-        }
-        const segments = path.split('/')
-        return mergeInto(prev, segments, 0)
-      })
-      
-      return children
+      children = data.tree as TreeNode[]
     } catch {
       return []
     }
+    // Answered after a switch, the children are another project's (dash-2,
+    // as fetchFileTree above): merged here and by FolderTree, A's showed
+    // under B's folder of the same path. Refused rather than [], which
+    // FolderTree would show as the folder loaded and empty.
+    if (latestProjectIdRef.current !== selectedProjectId) {
+      throw new Error('The selected project changed while the folder loaded.')
+    }
+
+    // Update local fileTree state with new children so we have full knowledge for selection logic
+    setFileTree((prev) => {
+      // Deep-clone and merge children into the node at path
+      function mergeInto(nodes: TreeNode[], segments: string[], idx: number): TreeNode[] {
+        return nodes.map((n) => {
+          if (n.name === segments[idx]) {
+            if (idx === segments.length - 1) {
+              // Found target — set children, clear has_children flag
+              return { ...n, children, has_children: undefined }
+            }
+            if (n.children) {
+              return { ...n, children: mergeInto(n.children, segments, idx + 1) }
+            }
+          }
+          return n
+        })
+      }
+      const segments = path.split('/')
+      return mergeInto(prev, segments, 0)
+    })
+
+    return children
   }, [api, selectedProjectId])
 
   // ── Path weight handler ─────────────────────────────────────

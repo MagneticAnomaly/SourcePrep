@@ -2,8 +2,10 @@ import type {
   ApiClient,
   ApplyVendorProposalsRequest,
   ApplyVendorProposalsResponse,
+  HealthResponse,
   VendorScanResult,
 } from './client';
+import type { PipelinePauseResult, PipelineResumeResult } from '../types';
 
 const MOCK_PROJECT = {
   id: 'proj_mock_001',
@@ -50,7 +52,7 @@ export class MockApiClient implements ApiClient {
   private _barrierWrittenAt: number | null = Date.now() / 1000 - 120;
   private _barrierReason: string | null = 'enrichment_reset';
 
-  async getHealth(): Promise<{ status: string; version: string }> {
+  async getHealth(): Promise<HealthResponse> {
     return { status: 'ok', version: '0.1.0-mock' };
   }
 
@@ -123,6 +125,14 @@ export class MockApiClient implements ApiClient {
 
   async runArcheology(): Promise<any> {
     return { started: false, clusters: 0, token_ceiling: 0, estimated_input_tokens: 0 };
+  }
+
+  async getArcheologySnapshot(): Promise<any> {
+    return { dossiers: [], protocols: [], audit: null, manifest: {}, stale: false };
+  }
+
+  async discardArcheology(): Promise<any> {
+    return { removed: [] };
   }
 
   async search(): Promise<any> {
@@ -557,11 +567,11 @@ export class MockApiClient implements ApiClient {
     return { cancelled: true, group: 'all' };
   }
 
-  async pausePipeline(_projectId: string, _group: string): Promise<{ paused: boolean; group: string }> {
+  async pausePipeline(_projectId: string, _group: string): Promise<PipelinePauseResult> {
     return { paused: true, group: _group };
   }
 
-  async resumePipeline(_projectId: string, _group: string): Promise<{ resumed: boolean; group: string }> {
+  async resumePipeline(_projectId: string, _group: string): Promise<PipelineResumeResult> {
     return { resumed: true, group: _group };
   }
 

@@ -21,7 +21,14 @@ export interface SidebarAIGatewayProps {
   className?: string;
 }
 
-type ModelSlotKey = 'embedding' | 'small' | 'large' | 'code' | 'coordinator';
+type ModelSlotKey =
+  | 'embedding'
+  | 'small'
+  | 'large'
+  | 'code'
+  | 'coordinator'
+  | 'frontier_archeology'
+  | 'frontier_archeology_coordinator';
 
 interface SlotInfo {
   key: string;
@@ -53,6 +60,33 @@ function getSlots(slotsStatus: LLMSlotsStatus | null): SlotInfo[] {
     });
   }
   slots.push({ key: 'code_model', label: 'Code Model', shortLabel: 'Code', status: slotsStatus.code_model, modelSlotKey: 'code' });
+  // Archeology slots: worker shows whenever configured OR an archeology
+  // run is in flight (telemetry tags in-flight calls with the frontier
+  // slots even when the status probe hasn't refreshed yet). Coordinator
+  // follows the same inherit-hides-phantom rule as the swarm coordinator.
+  if (
+    slotsStatus.frontier_archeology_model?.configured
+    || slotsStatus.running_tasks?.some(
+      (t) => t.model_slot === 'frontier_archeology' || t.model_slot === 'frontier_archeology_coordinator',
+    )
+  ) {
+    slots.push({
+      key: 'frontier_archeology_model',
+      label: 'Archeologist',
+      shortLabel: 'Arch',
+      status: slotsStatus.frontier_archeology_model,
+      modelSlotKey: 'frontier_archeology',
+    });
+  }
+  if (slotsStatus.frontier_archeology_coordinator_model?.configured) {
+    slots.push({
+      key: 'frontier_archeology_coordinator_model',
+      label: 'Arch. Coordinator',
+      shortLabel: 'ArchC',
+      status: slotsStatus.frontier_archeology_coordinator_model,
+      modelSlotKey: 'frontier_archeology_coordinator',
+    });
+  }
   return slots;
 }
 

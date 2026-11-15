@@ -53,9 +53,20 @@ router = APIRouter(tags=["system"])
 
 # ── Pydantic models ─────────────────────────────────────────────
 
+class CodeFreshness(BaseModel):
+    """Whether the daemon runs the code on disk (prep.services.code_freshness)."""
+
+    stale: bool
+    changed_count: int
+    changed: List[str]
+    started_at: Optional[str] = None
+    checked_at: Optional[str] = None
+
+
 class HealthResponse(BaseModel):
     status: str
     version: str
+    code: Optional[CodeFreshness] = None
 
 
 # ── Health & root ────────────────────────────────────────────────
@@ -69,7 +80,15 @@ async def health() -> HealthResponse:
     thread pool slots, sync endpoints timeout — but the dashboard
     polls /health to detect if the daemon is alive.
     """
-    return HealthResponse(status="ok", version=__version__)
+    from prep.services import code_freshness
+
+    # Cached by the freshness thread; this handler never touches the disk.
+    fresh = code_freshness.status()
+    return HealthResponse(
+        status="ok",
+        version=__version__,
+        code=CodeFreshness(**fresh) if fresh else None,
+    )
 
 
 @router.get("/system/threads")

@@ -135,6 +135,12 @@ class ResumeStrategy:
             if manifest_file:
                 mpath = idx_dir / manifest_file  # for logging/size checks
                 if store.provenance_exists(stage):
+                    manifest_data = store.read_provenance(stage)
+                    if isinstance(manifest_data, dict) and (
+                        manifest_data.get("paused") is True or manifest_data.get("incomplete") is True
+                    ):
+                        logger.info("Stage %s manifest records a hold pause — resume here", stage.value)
+                        return i
                     # Phase 118 U24: barrier-floor check for non-stub manifests.
                     # When a rebuild is in flight (barrier active), a manifest
                     # whose finished_at predates the barrier is from a prior

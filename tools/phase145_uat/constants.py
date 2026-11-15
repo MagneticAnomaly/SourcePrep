@@ -45,7 +45,7 @@ CANON_STATES: set[str] = {"pending", "running", "complete", "failed"}
 DOM_STATE_TO_CANON: dict[str, str] = {
     "running": "running",
     "rerunning": "running",
-    "rebuilding": "running",  # promoteForRebuild outputs this during Danger Zone rebuilds
+    "rebuilding": "running",  # resolveStageState (stageResolver.ts) under a rebuild barrier
     "queued": "pending",
     "waiting": "pending",
     "idle": "pending",

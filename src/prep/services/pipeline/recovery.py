@@ -483,6 +483,10 @@ class RecoveryManager:
         project_id: str,
         group: str,
         stage: Optional[str],
+        *,
+        origin: str = "user",
+        run_id: Optional[str] = None,
+        pause_info: Optional[Dict[str, Any]] = None,
     ) -> bool:
         idx_dir = _resolve_idx_dir(project_id)
         if idx_dir is None:
@@ -494,7 +498,11 @@ class RecoveryManager:
                 "group": group,
                 "stage": stage,
                 "paused_at": time.time(),
-                "user_initiated": True,
+                "user_initiated": origin == "user",
+                "origin": origin,
+                "run_id": run_id,
+                "pause_info": dict(pause_info or {}),
+                "barrier_reason": (read_reset_barrier(project_id) or {}).get("reason"),
             }, indent=2))
             return True
         except Exception:
@@ -1371,9 +1379,18 @@ class RecoveryManager:
             fast_auto = False
             deep_auto = False
 
+        # Finalize hydrates only on a recorded pause (its marker, or the U23
+        # journal row), never on partial state alone, so a plain finalize
+        # that a restart interrupted still is not resurrected. Phase 145 P1
+        # review: a Rebuild All whose pause settled deep enrichment parks
+        # finalize at its first stage under the scope=all barrier; without
+        # this, a restart dropped it and left the barrier up with nothing
+        # running or paused (and a user Pause of finalize never survived a
+        # restart either).
         groups = [
             ("fast_sync", FAST_SYNC_STAGES, fast_auto),
             ("deep_enrichment", DEEP_ENRICHMENT_STAGES, deep_auto),
+            ("finalize", FINALIZE_STAGES, False),
         ]
 
         for project in projects:
@@ -1404,8 +1421,8 @@ class RecoveryManager:
             # timestamp) and to drive a future "previously paused vs
             # crash-interrupted" UI distinction, but the hydration
             # decision itself is unconditional: partial state → PAUSED.
+            hydrated: list[str] = []
             for group, stages, _is_auto in groups:
-                detected_resume = detect_resume_fn(pid, stages, True)
                 user_pause_payload = RecoveryManager.read_user_pause_marker(pid, group)
                 user_paused = user_pause_payload is not None
 
@@ -1424,7 +1441,9 @@ class RecoveryManager:
                         if latest is not None and getattr(latest, "status", "") == "paused":
                             cur = getattr(latest, "current_stage", None)
                             if cur:
-                                RecoveryManager.write_user_pause_marker(pid, group, cur)
+                                RecoveryManager.write_user_pause_marker(
+                                    pid, group, cur, run_id=latest.run_id,
+                                )
                                 user_pause_payload = RecoveryManager.read_user_pause_marker(pid, group)
                                 user_paused = user_pause_payload is not None
                                 logger.info(
@@ -1435,6 +1454,11 @@ class RecoveryManager:
                                 )
                     except Exception:
                         logger.debug("U23 journal-paused backstop failed", exc_info=True)
+
+                if group == "finalize" and not user_paused:
+                    continue
+
+                detected_resume = detect_resume_fn(pid, stages, True)
 
                 # If the detector says every stage is complete, trust it —
                 # the marker is stale (e.g. resume completed all remaining
@@ -1452,6 +1476,17 @@ class RecoveryManager:
 
                 # No marker, no partial state — fresh project for this group.
                 if detected_resume == 0 and not user_paused:
+                    continue
+
+                # F-64: one paused group per project. An earlier group that
+                # hydrated chains into finalize when it completes, so its
+                # pause stands for the rebuild; the finalize marker stays
+                # for a later restart.
+                if group == "finalize" and hydrated:
+                    logger.info(
+                        "Not hydrating %s/finalize: %s is already paused",
+                        pid, hydrated[0],
+                    )
                     continue
 
                 # The user-pause marker is AUTHORITATIVE for the resume
@@ -1519,12 +1554,22 @@ class RecoveryManager:
                         pid, group,
                     )
                     continue
+                sm.journal_run_id = None
+                sm.pause_run_id = (user_pause_payload or {}).get("run_id")
+                sm.pause_origin = (user_pause_payload or {}).get("origin") or "user"
+                sm.rebuild = (
+                    user_pause_payload is not None
+                    and (user_pause_payload.get("barrier_reason") == "rebuild")
+                )
+                sm.pause_info = dict((user_pause_payload or {}).get("pause_info") or {})
+                sm.hold_retry_pending = sm.pause_origin == "soft_hold"
                 sm.current_stage_index = resume
                 for i in range(resume):
                     sm.stage_results[stages[i].value] = "completed"
                 sm.transition(Event.PAUSE)
                 sm.transition(Event.STAGE_FLUSHED)
                 register_run_fn(pid, group, sm)
+                hydrated.append(group)
 
                 logger.info(
                     "Hydrated PAUSED state for %s/%s at stage %d/%d (%s) "

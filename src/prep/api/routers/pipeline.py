@@ -24,16 +24,23 @@ Exposes the 15-stage pipeline orchestrator via HTTP endpoints.
 from __future__ import annotations
 
 import asyncio
+import itertools
 import logging
 import shutil
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, TypeGuard
 
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
 from prep.api.envelope import ApiException, ok
 from prep.core.project_registry import project_index_dir
+
+if TYPE_CHECKING:
+    from prep.services.pipeline_journal import JournalEntry
 
 logger = logging.getLogger(__name__)
 
@@ -60,8 +67,12 @@ _status_executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="pipelin
 import threading as _threading
 import time as _time
 
-_status_cache: dict[str, tuple[float, dict]] = {}
+# (published_at, payload, version, seq). Phase 145 P2: `version` is the
+# orchestrator's status_version read before the build and `seq` orders
+# builds, so a superseded build that lands late cannot replace a newer entry.
+_status_cache: dict[str, tuple[float, dict, Any, int]] = {}
 _status_cache_lock = _threading.Lock()
+_status_build_seq = itertools.count(1)
 _STATUS_CACHE_TTL = 3.0  # seconds (idle)
 # Phase 118 G1: when any group is running, the dashboard's poll-driven
 # UI lags behind the API by up to one TTL window, producing user-visible
@@ -83,8 +94,31 @@ _STATUS_CACHE_TTL_RUNNING = 0.5
 # 20-minute-old snapshot while the run had moved on two stages.  Holding
 # the task (rather than a flag) makes the dedup hold across timeouts, and
 # caching from the task itself means a slow build's result still lands.
-_status_tasks: dict[str, asyncio.Future] = {}
+#
+# Phase 145 P2: a build carries the version it read before it ran; a
+# request for another version does not take its result. Since the P2 tidy-up
+# such a request queues ONE build behind the running one instead of starting
+# a second at once, and later requests join that queued build, which reads
+# the state only when it starts. So a project has at most one build running
+# and one waiting, however many transitions land during a slow build.
+_NOT_STARTED = object()
+
+
+@dataclass
+class _StatusBuild:
+    seq: int
+    #: status_version read when the build started; _NOT_STARTED while queued.
+    version: Any
+    #: The build this one waits for, if any.
+    after: asyncio.Future | None
+    task: asyncio.Future | None = None
+
+
+# The newest build per project: the running one, or the one queued behind it.
+_status_tasks: dict[str, _StatusBuild] = {}
 _STATUS_STALE_TTL = 30.0  # serve stale cache for up to 30s if a refresh is in-flight
+# How long a request waits for a build before serving the stale entry.
+_STATUS_BUILD_TIMEOUT = 2.0
 
 
 def _consume_task_exception(task: asyncio.Future) -> None:
@@ -98,8 +132,21 @@ def _consume_task_exception(task: asyncio.Future) -> None:
         task.exception()
 
 
-async def _run_and_cache(project_id: str, builder: Any) -> Any:
+def _release_status_slot(project_id: str, seq: int) -> None:
+    """Drop this build's in-flight slot unless a newer build replaced it. Caller holds the lock."""
+    held = _status_tasks.get(project_id)
+    if held is not None and held.seq == seq:
+        del _status_tasks[project_id]
+
+
+async def _run_and_cache(
+    project_id: str, builder: Any, build: _StatusBuild, version_fn: Callable[[], Any],
+) -> Any:
     """Await one status build and publish it to the cache.
+
+    Waits first for the build it is queued behind, so a project never has
+    two builds on the executor; then reads the version it will be tagged
+    with, so an entry is never older than its tag.
 
     Raises whatever the build raised, after releasing this project's slot.
     The exception has to reach a waiting caller: swallowing it here is what
@@ -107,18 +154,25 @@ async def _run_and_cache(project_id: str, builder: Any) -> Any:
     "still building" stub.  An orphaned task's exception is retrieved by
     ``_consume_task_exception`` instead.
     """
+    if build.after is not None:
+        await asyncio.wait({build.after})
+    with _status_cache_lock:
+        build.version = version_fn()
     try:
         result = await builder()
     except Exception:
         logger.debug("pipeline status build failed for %s", project_id, exc_info=True)
         with _status_cache_lock:
-            _status_tasks.pop(project_id, None)
+            _release_status_slot(project_id, build.seq)
         raise
     # Publish before releasing the slot so a poll arriving in between takes
-    # the fresh entry instead of starting a duplicate build.
+    # the fresh entry instead of starting a duplicate build. A build that
+    # started before the cached one (Phase 145 P2) leaves it in place.
     with _status_cache_lock:
-        _status_cache[project_id] = (_time.time(), result)
-        _status_tasks.pop(project_id, None)
+        cached = _status_cache.get(project_id)
+        if cached is None or cached[3] < build.seq:
+            _status_cache[project_id] = (_time.time(), result, build.version, build.seq)
+        _release_status_slot(project_id, build.seq)
     return result
 
 
@@ -127,6 +181,9 @@ async def _cached_status(
     builder: Any,
     timeout: float = 2.0,
     ttl: float | None = None,
+    version: Any = None,
+    version_fn: Callable[[], Any] | None = None,
+    on_superseded: Callable[[Any], Any] | None = None,
 ) -> Any:
     """Stale-while-refresh wrapper around a status builder.
 
@@ -140,19 +197,72 @@ async def _cached_status(
     while the build continues in the background; whenever it lands it is
     cached, so the next poll sees fresh data.  Returns None only when
     there is nothing cached and the build did not finish in time.
+
+    Phase 145 P2: `version` is the state the payload must reflect (the
+    endpoint passes ``pipeline_orchestrator.status_version``); `version_fn`
+    reads it again when a queued build starts (defaults to `version`). An
+    entry or running build tagged with another version is neither served
+    as fresh nor joined. Such a request queues one build behind the running
+    one, or joins the one already queued, so a project never has more than
+    one build running and one waiting (the 2026-08-26 freeze, per transition
+    instead of per poll).
+
+    The fallbacks (timeout, failed build) still serve the newest entry. One
+    built for another version goes through `on_superseded` first; the
+    endpoint marks it ``snapshot_superseded`` so the dashboard can drop it.
+    The dashboard's own guard only orders views of runs it holds, so a body
+    from before a run started (an empty slot) got through unmarked.
+
+    Phase 145 review: a build that finished inside the wait got through the
+    same way when the version moved while it ran (the next group STARTed
+    after its snapshot). Every body is now compared with the version read
+    as it is served, not the one the request arrived with.
     """
     if ttl is None:
         ttl = _STATUS_CACHE_TTL
+    current_version = version_fn if version_fn is not None else (lambda: version)
+
+    def _served(payload: Any, tag: Any) -> Any:
+        if on_superseded is not None and tag != current_version():
+            return on_superseded(payload)
+        return payload
+
+    def _fallback(entry: tuple[float, dict, Any, int]) -> Any:
+        return _served(entry[1], entry[2])
 
     with _status_cache_lock:
         cached = _status_cache.get(project_id)
-        if cached is not None and (_time.time() - cached[0]) < ttl:
+        if (
+            cached is not None
+            and cached[2] == version
+            and (_time.time() - cached[0]) < ttl
+        ):
             return cached[1]
-        task = _status_tasks.get(project_id)
-        if task is None or task.done():
-            task = asyncio.ensure_future(_run_and_cache(project_id, builder))
-            task.add_done_callback(_consume_task_exception)
-            _status_tasks[project_id] = task
+        active = _status_tasks.get(project_id)
+        if active is not None and (active.task is None or active.task.done()):
+            active = None
+        task: asyncio.Future[Any]
+        # The build whose result this request takes; its tag says what it read.
+        held: _StatusBuild
+        if active is not None and active.task is not None and (
+            active.version is _NOT_STARTED or active.version == version
+        ):
+            # Same state, or queued and not yet read: it reads after us.
+            task = active.task
+            held = active
+        else:
+            build = _StatusBuild(
+                seq=next(_status_build_seq),
+                version=_NOT_STARTED,
+                after=active.task if active is not None else None,
+            )
+            build.task = asyncio.ensure_future(_run_and_cache(
+                project_id, builder, build, current_version,
+            ))
+            build.task.add_done_callback(_consume_task_exception)
+            _status_tasks[project_id] = build
+            task = build.task
+            held = build
 
     try:
         result = await asyncio.wait_for(asyncio.shield(task), timeout=timeout)
@@ -173,27 +283,97 @@ async def _cached_status(
         with _status_cache_lock:
             stale = _status_cache.get(project_id)
         if stale is not None:
-            return stale[1]
+            return _fallback(stale)
         raise
 
     if result is not None:
-        return result
+        # Tagged before its snapshot; a transition since is not in it.
+        return _served(result, held.version)
 
     with _status_cache_lock:
         stale = _status_cache.get(project_id)
-    return stale[1] if stale is not None else None
+    return _fallback(stale) if stale is not None else None
+
+
+def _mark_superseded(payload: dict[str, Any]) -> dict[str, Any]:
+    """A copy of a cached /pipeline/status body, marked as built for an older state.
+
+    Phase 145 P2 tidy-up: served when the build for the current state overran
+    the request's wait, or (review) when the state moved while the build ran.
+    The endpoint's "still building" stub is marked too. The dashboard drops a
+    marked body once it holds a group run, a last run or a zero-output flag
+    (enrichmentReducer), and the UAT harness does not score it.
+    """
+    if isinstance(payload, dict) and isinstance(payload.get("data"), dict):
+        return {**payload, "data": {**payload["data"], "snapshot_superseded": True}}
+    return payload
 
 
 def _reset_status_cache_for_tests() -> None:
     """Drop cached payloads and cancel in-flight builds. Test helper only."""
     with _status_cache_lock:
         _status_cache.clear()
-        tasks = list(_status_tasks.values())
+        tasks = [
+            t for held in _status_tasks.values() for t in (held.task, held.after) if t is not None
+        ]
         _status_tasks.clear()
     for t in tasks:
         if not t.done():
             t.cancel()
 
+
+
+def _raise_for_unstarted(result: Any) -> None:
+    """Report why a whole-pipeline start (Run, Rebuild) did not start.
+
+    ``result`` is a PipelineStart. Before 2026-10-16 every case came back as
+    PIPELINE_ALREADY_RUNNING, including "everything is up to date" with
+    nothing running (Phase 145 M1.5, evidence E28).
+    """
+    from prep.services.pipeline.orchestrator import GROUP_LABELS
+
+    label = GROUP_LABELS.get(result.group or "", result.group or "A pipeline group")
+    if result.outcome == "refused":
+        raise ApiException(
+            status_code=403,
+            code="MODEL_LOCALITY_BLOCKED" if result.group else "PROJECT_LOCKED",
+            message=result.detail or "This project cannot run its pipeline.",
+        )
+    if result.outcome == "running":
+        raise ApiException(
+            status_code=409,
+            code="PIPELINE_ALREADY_RUNNING",
+            message=f"{label} is already running for this project.",
+        )
+    if result.outcome == "paused":
+        raise ApiException(
+            status_code=409,
+            code="PIPELINE_PAUSED",
+            message=f"{label} is paused. Resume it, or cancel it to start over.",
+        )
+    raise ApiException(
+        status_code=409,
+        code="PIPELINE_UP_TO_DATE",
+        message="Everything is already up to date.",
+    )
+
+
+def _raise_if_rebuild_blocked(project_id: str, group: str) -> None:
+    """Refuse a forced Fast Sync or Deep rebuild over a live run.
+
+    Checked before the route writes its barrier: write_reset_barrier
+    overwrites whatever barrier the running rebuild owns, and the refusal
+    path below would then clear it (2026-10-16). The orchestrator applies
+    the same check before its own rebuild work; this one reports it.
+    """
+    from prep.services.pipeline.orchestrator import PipelineStart
+    from prep.services.pipeline_orchestrator import pipeline_orchestrator
+
+    blocker = pipeline_orchestrator.rebuild_blocker(project_id, group)
+    # Anything but a PipelineStart -- a bare test double's auto-created
+    # attribute included -- is not a refusal.
+    if isinstance(blocker, PipelineStart):
+        _raise_for_unstarted(blocker)
 
 
 def _raise_if_locality_blocked(project_id: str) -> None:
@@ -284,6 +464,7 @@ def pipeline_run_fast(
     force = bool(req.force_from_start) if req else False
 
     if force:
+        _raise_if_rebuild_blocked(project_id, "fast_sync")
         try:
             from prep.services.pipeline.recovery import write_reset_barrier
             if not write_reset_barrier(project_id, reason="rebuild", scope="sync"):
@@ -303,6 +484,9 @@ def pipeline_run_fast(
 
     if not started:
         if force:
+            # A run that started since the check above owns the barrier now;
+            # report it and leave the barrier be.
+            _raise_if_rebuild_blocked(project_id, "fast_sync")
             try:
                 from prep.services.pipeline.recovery import clear_reset_barrier
                 clear_reset_barrier(project_id)
@@ -360,6 +544,7 @@ def pipeline_run_deep(
     force = bool(req.force_from_start) if req else False
 
     if force:
+        _raise_if_rebuild_blocked(project_id, "deep_enrichment")
         try:
             from prep.services.pipeline.recovery import write_reset_barrier
             if not write_reset_barrier(project_id, reason="rebuild", scope="enrichment"):
@@ -380,6 +565,9 @@ def pipeline_run_deep(
     if not started:
         _raise_if_locality_blocked(project_id)
         if force:
+            # A run that started since the check above owns the barrier now;
+            # report it and leave the barrier be.
+            _raise_if_rebuild_blocked(project_id, "deep_enrichment")
             try:
                 from prep.services.pipeline.recovery import clear_reset_barrier
                 clear_reset_barrier(project_id)
@@ -514,24 +702,19 @@ def pipeline_run_single_stage(
 def pipeline_run_all(project_id: str) -> dict[str, Any]:
     """Run all 15 stages: Sync (1-5) → Enrich (6-10) → Finalize (11-15).
 
-    Phase 96E: chains all three groups end-to-end. fast_sync and
-    deep_enrichment chain via explicit_run_all, and deep_enrichment
-    chains to finalize via _chain_finalize.
+    Starts at the first group with work — a run that stopped after stage
+    10 resumes at finalize — and every later group chains from it.
+    ``first_group`` names the group that started.
     """
     from prep.services.project_helpers import require_project_writable
     require_project_writable(project_id)
 
     from prep.services.pipeline_orchestrator import pipeline_orchestrator
-    started = pipeline_orchestrator.run_all(project_id)
+    result = pipeline_orchestrator.start_pipeline(project_id)
+    if not result.started:
+        _raise_for_unstarted(result)
 
-    if not started:
-        raise ApiException(
-            status_code=409,
-            code="PIPELINE_ALREADY_RUNNING",
-            message="Pipeline is already running for this project",
-        )
-
-    return ok({"started": True, "group": "all"})
+    return ok({"started": True, "group": "all", "first_group": result.group})
 
 
 @router.post("/projects/{project_id}/pipeline/rebuild")
@@ -548,6 +731,10 @@ def pipeline_rebuild(project_id: str) -> dict[str, Any]:
     from prep.services.project_helpers import require_project_writable
     require_project_writable(project_id)
 
+    # Before the barrier, as on the forced Fast Sync and Deep routes: a
+    # refused rebuild must not overwrite the barrier a live run owns.
+    _raise_if_rebuild_blocked(project_id, "fast_sync")
+
     # Reset barrier: block selfheal and backup restore for the duration of
     # the rebuild. force_from_start already bypasses most selfheal paths,
     # but the barrier is defense-in-depth and covers any stage that slips
@@ -559,16 +746,296 @@ def pipeline_rebuild(project_id: str) -> dict[str, Any]:
         pass
 
     from prep.services.pipeline_orchestrator import pipeline_orchestrator
-    started = pipeline_orchestrator.run_all(project_id, force_from_start=True)
-
-    if not started:
-        raise ApiException(
-            status_code=409,
-            code="PIPELINE_ALREADY_RUNNING",
-            message="Pipeline is already running for this project",
-        )
+    result = pipeline_orchestrator.start_pipeline(project_id, force_from_start=True)
+    if not result.started:
+        # A run that started since the check above owns the barrier now;
+        # report it and leave the barrier be. Otherwise the barrier is ours.
+        _raise_if_rebuild_blocked(project_id, "fast_sync")
+        try:
+            from prep.services.pipeline.recovery import clear_reset_barrier
+            clear_reset_barrier(project_id)
+        except Exception:
+            logger.debug("Failed to clear refused rebuild barrier", exc_info=True)
+        _raise_for_unstarted(result)
 
     return ok({"started": True, "group": "all", "mode": "rebuild"})
+
+
+# ── Phase 145 v2 M1 Task 2: durable verdicts + same-snapshot zero output ──
+
+_LAST_RUN_GROUPS: tuple[str, ...] = ("fast_sync", "deep_enrichment", "finalize")
+
+# Stages where an empty artifact after a completed run means the stage
+# failed silently, mapped to the stage_data key that holds the artifact
+# count. Every other stage may legitimately produce nothing (0 inferred
+# edges, 0 audit findings, 0 derivable antibodies). REFERENCE §7.3;
+# membership is ROADMAP DEC-2.
+_ZERO_OUTPUT_DEFECT_COUNT_KEYS: dict[str, str] = {
+    "structural": "stats",
+    "catalogue": "augmented_nodes",
+    "knowledge": "chunks_embedded",
+    "enrichment": "enriched_nodes",
+    "clustering": "module_count",
+    "deep_knowledge": "deep_chunks_embedded",
+}
+
+
+def _journal_row_finished(entry: JournalEntry | None) -> TypeGuard[JournalEntry]:
+    return entry is not None and entry.status in ("completed", "failed", "cancelled")
+
+
+def _wiped_since(wiped_at: dict[str, float], key: str, finished_at: float) -> bool:
+    """Whether ``key``'s wipe stamp is at or after ``finished_at``.
+
+    The stamp is written before the wipe, so a run or verdict that finished
+    at its stamp finished at or before the wipe: a tie hides it.
+    """
+    return key in wiped_at and finished_at <= wiped_at[key]
+
+
+# What KnowledgeIndex.build reads (src/prep/core/knowledge.py). With every
+# one missing or empty it can only return status "empty".
+_KNOWLEDGE_BUILD_INPUTS: tuple[str, ...] = (
+    "trace_augmented.jsonl", "trace_epistemic.jsonl", "trace_modules.jsonl",
+)
+
+
+def _files_missing_or_empty(idx_dir: Path, names: tuple[str, ...]) -> bool:
+    for name in names:
+        try:
+            path = idx_dir / name
+            if path.exists() and path.stat().st_size > 0:
+                return False
+        except OSError:
+            return False
+    return True
+
+
+def _has_worker_skip_signature(sid: str, idx_dir: Path) -> bool:
+    """Whether ``sid``'s files look like a worker-reported skip: a manifest
+    with no ``finished_at`` over a missing or empty output file, or, for
+    knowledge and deep_knowledge, nothing on disk to embed.
+
+    A worker skip return other than the knowledge worker's carries no
+    ``_stage_timing``, so its manifest gets no ``finished_at``, and the
+    skipped worker writes no output; every success return carries the
+    timing. The resume detector reads the same signature as "not run"
+    (``resume.py``, Phase 118 U10). Only stages with an output file
+    (``STAGE_OUTPUT_FILE``) can match it. The output is stat-ed first, so
+    the manifest is read only when the output is empty.
+
+    The knowledge stages have no output file, and their worker always
+    returns the timing: until the M1 final review an empty build was
+    journaled ``"completed"`` with ``finished_at`` set. Theirs is the
+    empty-build signature instead: every KnowledgeIndex input missing or
+    empty, so the build had nothing to embed. That build is now journaled
+    ``"skipped"`` (``no_documents``), so only a legacy row matches.
+    """
+    from prep.services.pipeline.manifest_store import ManifestStore
+    from prep.services.pipeline.stages import STAGE_OUTPUT_FILE, StageId
+
+    try:
+        stage = StageId(sid)
+    except ValueError:
+        return False
+    if stage in (StageId.KNOWLEDGE, StageId.DEEP_KNOWLEDGE):
+        return _files_missing_or_empty(idx_dir, _KNOWLEDGE_BUILD_INPUTS)
+    output_file = STAGE_OUTPUT_FILE.get(stage)
+    if not output_file or not _files_missing_or_empty(idx_dir, (output_file,)):
+        return False
+    manifest = ManifestStore(idx_dir).read_provenance(stage)
+    return isinstance(manifest, dict) and not manifest.get("finished_at")
+
+
+def _journal_row_verdicts(
+    entry: JournalEntry, stamp_prefix: str, wiped_at: dict[str, float], idx_dir: Path,
+) -> dict[str, str]:
+    """A finished journal row's stage verdicts that its wipe stamps leave
+    standing, with legacy rows' verdicts mapped.
+
+    ``stamp_prefix`` names the per-stage stamps, ``<stamp_prefix>.<stage>``:
+    the row's group, except that a solo Regenerate's row (grouped under its
+    stage id) uses ``finalize``, the prefix its forced run stamps.
+
+    Legacy cancels (A2): ``"failed"`` in a ``cancelled`` row is
+    ``"user_stopped"``. Legacy worker skips: before A3 a worker-reported
+    skip (catalogue, enrichment, clustering and others with no LLM) was
+    journaled ``"completed"``, and so was an empty knowledge build until
+    the M1 final review, which would paint those rows warning (zero
+    output) or complete over nothing until each group ran again. A ``"completed"``
+    verdict whose stage has the worker-skip signature on disk
+    (``_has_worker_skip_signature``) is served as ``"skipped"``.
+    """
+    finished_at = entry.finished_at or 0.0
+    verdicts = {
+        sid: val for sid, val in entry.stage_results.items()
+        if not _wiped_since(wiped_at, f"{stamp_prefix}.{sid}", finished_at)
+    }
+    if entry.status == "cancelled":
+        verdicts = {
+            sid: "user_stopped" if val == "failed" else val for sid, val in verdicts.items()
+        }
+    return {
+        sid: "skipped"
+        if val == "completed" and _has_worker_skip_signature(sid, idx_dir) else val
+        for sid, val in verdicts.items()
+    }
+
+
+def _journal_last_runs(
+    project_id: str,
+    pipeline_state: dict[str, Any],
+    barrier_active: bool,
+    idx_dir: Path,
+) -> dict[str, Any]:
+    """The latest journal run per group, if that run finished.
+
+    Only for groups with no in-memory run. A newer paused, crashed or
+    running row hides older finished ones; that is accepted (Phase 145 M1
+    A12).
+
+    A run that finished before a forced rebuild last wiped its group is
+    ``None``: ``<idx>/rebuild_wiped_at.json`` records the wipe, because a
+    rebuild whose chain stops early leaves no live run and no barrier over
+    the emptied finalize stores. A forced solo Regenerate stamps only its
+    stage, as ``<group>.<stage>``; a verdict that finished before its
+    stage's stamp is dropped, and an entry that drop leaves empty is
+    ``None``. A missing or garbled marker counts as no wipe. The stamp is
+    written before the wipe, so finishing at the stamp counts as before it.
+
+    Finalize verdicts are the newest finished run's (U1). A solo
+    Regenerate is journaled under its stage id, so ``get_latest_run(pid,
+    "finalize")`` never sees it: each finalize stage's own latest row, if
+    it finished after the finalize entry, replaces that stage's verdict
+    (same wipe and legacy-cancel rules, its own row's). No finalize entry
+    means ``None``, solo rows or not. This adds one read per finalize stage,
+    only on the idle path.
+
+    All ``None`` while any group runs (A4): a forced Fast rebuild empties
+    the concept and antibody stores, and its ``sync`` barrier clears at the
+    fast boundary, so an old finalize run would paint those stages complete
+    over empty stores for the whole deep phase. Journal verdicts are served
+    only while no group runs.
+
+    Under a reset barrier the outputs were wiped, so old verdicts no longer
+    describe what is on disk. Only ``failed`` verdicts are kept, so a stuck
+    barrier still shows the failure that explains it; an entry with none
+    left is ``None`` (A9).
+
+    Legacy rows (A2): before the journal recorded ``user_stopped``, a user
+    cancel was journaled as ``failed``. FAILED + CANCEL has no state-machine
+    transition, so a ``failed`` verdict in a ``cancelled`` run can only be
+    the stop. Before A3, a worker-reported skip was journaled
+    ``completed``; one whose stage still has the skip signature on disk is
+    served as ``skipped`` (``_journal_row_verdicts``).
+
+    ``status``, ``error`` and ``finished_at`` describe the group's journal
+    row as recorded and may refer to a verdict the wipe or barrier filter
+    dropped or a newer solo run replaced, so UI code reads only
+    ``stage_results``.
+    """
+    out: dict[str, Any] = dict.fromkeys(_LAST_RUN_GROUPS)
+    if pipeline_state.get("any_running"):
+        return out
+    try:
+        from prep.services import pipeline_journal as _pj
+        from prep.services.pipeline.orchestrator import read_rebuild_wiped_at
+        from prep.services.pipeline.stages import FINALIZE_STAGES
+
+        wiped_at = read_rebuild_wiped_at(idx_dir)
+        for group in _LAST_RUN_GROUPS:
+            if pipeline_state.get(group) is not None:
+                continue
+            entry = _pj.journal.get_latest_run(project_id, group)
+            if not _journal_row_finished(entry):
+                continue
+            finished_at = entry.finished_at or 0.0
+            if _wiped_since(wiped_at, group, finished_at):
+                continue
+            stage_results = _journal_row_verdicts(entry, group, wiped_at, idx_dir)
+            if group == "finalize":
+                for stage in FINALIZE_STAGES:
+                    solo = _pj.journal.get_latest_run(project_id, stage.value)
+                    if not _journal_row_finished(solo) or (solo.finished_at or 0.0) <= finished_at:
+                        continue
+                    verdict = _journal_row_verdicts(
+                        solo, group, wiped_at, idx_dir,
+                    ).get(stage.value)
+                    if verdict is not None:
+                        stage_results[stage.value] = verdict
+            if entry.stage_results and not stage_results:
+                continue
+            if barrier_active:
+                stage_results = {
+                    sid: val for sid, val in stage_results.items() if val == "failed"
+                }
+                if not stage_results:
+                    continue
+            out[group] = {
+                "source": "journal",
+                "run_id": entry.run_id,
+                "status": entry.status,
+                "finished_at": entry.finished_at,
+                "stage_results": stage_results,
+                "error": entry.error,
+            }
+    except Exception:
+        logger.debug("journal last-run lookup failed for %s", project_id, exc_info=True)
+    return out
+
+
+def _zero_output_stages(
+    pipeline_state: dict[str, Any],
+    last_runs: dict[str, Any],
+    stage_data: dict[str, Any],
+    live_count_pending: frozenset[str] = frozenset(),
+) -> list[str]:
+    """Completed stages whose artifact is empty, where empty is a defect.
+
+    Verdicts come from the live run first, else the journal. Computed
+    server-side because SSE delivers group dicts faster than the poll
+    delivers counts: a UI pairing a fresh ``completed`` with a pre-run
+    count of 0 would flash a warning on every first build.
+
+    ``_build_status`` reads the live verdicts (``pipeline_state``) before
+    the artifact counts. That order is what guarantees a fresh
+    ``completed`` is never paired with a pre-run count; the worst case is
+    an older verdict with a newer count (Phase 145 M1 A5). Journal
+    verdicts are looked up after the counts, but only when that early read
+    saw no group running (A4), so a journal run is newer than the counts
+    only if a whole group run started and finished inside one status build.
+
+    ``live_count_pending``: stages whose count is not on disk yet although
+    a live verdict may already say ``completed``. deep_knowledge's count is
+    read from its manifest, which the orchestrator writes after
+    ``STAGE_COMPLETED`` sets the verdict, so a build inside that window
+    would pair the fresh verdict with no count (M1 review). A live verdict
+    for such a stage is not judged; a journal verdict still is.
+    """
+    verdicts: dict[str, str] = {}
+    live_verdict: dict[str, bool] = {}
+    for group in _LAST_RUN_GROUPS:
+        live = pipeline_state.get(group)
+        src = live or last_runs.get(group) or {}
+        for sid, val in (src.get("stage_results") or {}).items():
+            if isinstance(val, str):
+                verdicts[sid] = val
+                live_verdict[sid] = bool(live)
+    out: list[str] = []
+    for sid, key in _ZERO_OUTPUT_DEFECT_COUNT_KEYS.items():
+        if verdicts.get(sid) not in ("completed", "restored_from_backup"):
+            continue
+        if sid in live_count_pending and live_verdict.get(sid):
+            continue
+        info = stage_data.get(sid)
+        if not isinstance(info, dict) or key not in info:
+            continue
+        try:
+            if int(info[key] or 0) == 0:
+                out.append(sid)
+        except (TypeError, ValueError):
+            continue
+    return out
 
 
 @router.get("/projects/{project_id}/pipeline/status")
@@ -592,6 +1059,13 @@ async def pipeline_status(project_id: str) -> dict[str, Any]:
 
         proj = _require_project(project_id)
         idx_dir = project_index_dir(proj)
+
+        # Pipeline orchestrator group-level status.
+        # Phase 145 M1 (A5): read before any artifact count below, so a
+        # verdict in this snapshot is never newer than the counts it is
+        # paired with (see _zero_output_stages).
+        from prep.services.pipeline_orchestrator import pipeline_orchestrator
+        pipeline_state = pipeline_orchestrator.status(project_id)
 
         def _fast_line_count(path) -> int:
             """Count lines in a JSONL file without loading it."""
@@ -711,7 +1185,14 @@ async def pipeline_status(project_id: str) -> dict[str, Any]:
         # enrichment reset, so its presence/absence cleanly tracks
         # "has this stage completed in the current state."
         dk_manifest = idx_dir / "deep_knowledge_manifest.json"
-        if dk_manifest.exists():
+        # Phase 145 M1 (review): the orchestrator writes this manifest after
+        # STAGE_COMPLETED has set deep_knowledge's verdict, so with no
+        # manifest the count below is not this run's yet
+        # (_zero_output_stages' live_count_pending). Decided here, with the
+        # count, so a manifest that lands later in this build cannot pair
+        # the fresh verdict with this 0.
+        dk_count_pending = not dk_manifest.exists()
+        if not dk_count_pending:
             try:
                 dm = _json.loads(dk_manifest.read_text(encoding="utf-8"))
                 hist_total = int(
@@ -944,10 +1425,6 @@ async def pipeline_status(project_id: str) -> dict[str, Any]:
         except Exception:
             pass
 
-        # Pipeline orchestrator group-level status
-        from prep.services.pipeline_orchestrator import pipeline_orchestrator
-        pipeline_state = pipeline_orchestrator.status(project_id)
-
         # Merge live build-slot progress into each stage's data so the UI
         # can show progress bars that update during long-running stages.
         slot_stages = pipeline_state.get("stages") or {}
@@ -1077,6 +1554,15 @@ async def pipeline_status(project_id: str) -> dict[str, Any]:
             "written_at": barrier_info["written_at"] if barrier_info else None,
         }
 
+        last_runs = _journal_last_runs(
+            project_id, pipeline_state,
+            barrier_active=barrier_info is not None, idx_dir=idx_dir,
+        )
+        zero_output_stages = _zero_output_stages(
+            pipeline_state, last_runs, stage_data,
+            live_count_pending=frozenset({"deep_knowledge"}) if dk_count_pending else frozenset(),
+        )
+
         # Phase 117: attach provenance to each stage entry
         from prep.services.pipeline_provenance import compute_stage_provenance
         for stage_id, stage_info in stage_data.items():
@@ -1193,6 +1679,8 @@ async def pipeline_status(project_id: str) -> dict[str, Any]:
             "scheduler": scheduler_data,
             "agent": agent_data,
             "barrier": barrier_payload,
+            "last_runs": last_runs,
+            "zero_output_stages": zero_output_stages,
             "archeology": archeology_status,
         })
 
@@ -1222,12 +1710,21 @@ async def pipeline_status(project_id: str) -> dict[str, Any]:
         )
     effective_ttl = _STATUS_CACHE_TTL_RUNNING if running else _STATUS_CACHE_TTL
 
+    # Phase 145 M1 follow-up P2: read before the build starts, so an entry
+    # is never older than its tag. A payload built before a group run
+    # started, advanced or settled is not served after it, whatever the TTL.
+    from prep.services.pipeline_orchestrator import pipeline_orchestrator
+    version = pipeline_orchestrator.status_version(project_id)
+
     loop = asyncio.get_running_loop()
     result = await _cached_status(
         project_id,
         lambda: loop.run_in_executor(_status_executor, _build_status),
-        timeout=2.0,
+        timeout=_STATUS_BUILD_TIMEOUT,
         ttl=effective_ttl,
+        version=version,
+        version_fn=lambda: pipeline_orchestrator.status_version(project_id),
+        on_superseded=_mark_superseded,
     )
     if result is not None:
         return result
@@ -1235,14 +1732,18 @@ async def pipeline_status(project_id: str) -> dict[str, Any]:
     # Nothing cached and the first build did not finish in time — return a
     # minimal stub so the dashboard doesn't crash. The build is still
     # running and the next poll will pick up its result.
-    return ok({
+    #
+    # Phase 145 review: marked like a superseded body. It reflects no state,
+    # and unmarked it wiped every slot, last_runs and zero_output_stages on a
+    # dashboard that held them; one that holds nothing still applies it.
+    return _mark_superseded(ok({
         "fast_sync": None,
         "deep_enrichment": None,
         "finalize": None,
         "stages": {},
         "any_running": True,  # assume running if we can't tell
         "crashed_runs": [],
-    })
+    }))
 
 
 @router.post("/projects/{project_id}/pipeline/cancel")
@@ -1307,11 +1808,12 @@ def pipeline_rebuild_stop(project_id: str) -> dict[str, Any]:
     """Phase 117: atomically cancel an active rebuild and clear the barrier.
 
     Behavior:
-    - Reads the barrier to discover which group was force-rebuilding (sync /
-      enrichment / all).
-    - Cancels that group if it's actively running. The temp files the stage
-      wrote never swap in (atomic-swap guarantee), so the pre-rebuild data
-      for the currently-running stage remains the live copy.
+    - Reads the barrier to learn whether a rebuild (sync / enrichment / all)
+      is in flight.
+    - Cancels the project's live run, active or paused, whichever group
+      holds it, and the cancel reverts the rebuild (F-84). The temp files
+      the stage wrote never swap in (atomic-swap guarantee), so the
+      pre-rebuild data for the currently-running stage remains the live copy.
     - Clears the barrier.
     - Idempotent: succeeds even if no rebuild is active.
     """
@@ -1326,20 +1828,13 @@ def pipeline_rebuild_stop(project_id: str) -> dict[str, Any]:
 
     cancelled = False
     if was_active:
-        scope = info.get("scope", "all")
         try:
-            if scope == "sync":
-                cancelled = pipeline_orchestrator.cancel_fast_sync(project_id)
-            elif scope == "enrichment":
-                cancelled = pipeline_orchestrator.cancel_deep_enrichment(project_id)
-            else:
-                # "all" chains fast_sync → deep_enrichment → finalize sequentially,
-                # so short-circuit OR finds the single live group.
-                cancelled = (
-                    pipeline_orchestrator.cancel_fast_sync(project_id)
-                    or pipeline_orchestrator.cancel_deep_enrichment(project_id)
-                    or pipeline_orchestrator.cancel_finalize(project_id)
-                )
+            # Whichever group holds the rebuild's live run, for every scope.
+            # The fast_sync-first chain cancelled fast_sync first, which has
+            # no run after a restart mid-Rebuild-All, and that cancel's
+            # revert dropped the live deep run uncancelled (integration
+            # review BACK-1).
+            cancelled = pipeline_orchestrator.cancel_live_runs(project_id)
         except Exception:
             logger.exception("rebuild/stop: cancel failed for %s", project_id)
 
@@ -1408,7 +1903,28 @@ def pipeline_pause(project_id: str, req: PauseRequest) -> dict[str, Any]:
             message=f"{req.group} is not currently running",
         )
 
-    return ok({"paused": True, "group": req.group})
+    # Phase 145 P1 review: the route waits out the worker flush, and a stage
+    # that finished during it can settle the run COMPLETED (in a rebuild,
+    # with the next group parked). `paused` is False then, so the dashboard
+    # does not mark the group paused over a finished run; `paused_group`
+    # names the group that is paused, if any.
+    outcome = pipeline_orchestrator.pause_outcome(project_id, req.group)
+    return ok({"group": req.group, **outcome, "groups": _group_runs(project_id)})
+
+
+def _group_runs(project_id: str) -> dict[str, Any]:
+    """The project's three S1 group runs, as /pipeline/status serves them.
+
+    Phase 145 P1 review (second round): the pause and resume routes answer
+    with them, read after the action, so the dashboard's optimistic paused
+    flags carry the runs' ``transition_seq``: a poll body read before the
+    action is then older than what the dashboard holds and is dropped,
+    instead of setting the paused flag back over a resumed run.
+    """
+    from prep.services.pipeline_orchestrator import pipeline_orchestrator
+
+    status = pipeline_orchestrator.status(project_id)
+    return {group: status.get(group) for group in _LAST_RUN_GROUPS}
 
 
 @router.post("/projects/{project_id}/pipeline/resume")
@@ -1432,7 +1948,7 @@ def pipeline_resume_group(project_id: str, req: ResumeGroupRequest) -> dict[str,
             message=f"{req.group} is not in a paused state",
         )
 
-    return ok({"resumed": True, "group": req.group})
+    return ok({"resumed": True, "group": req.group, "groups": _group_runs(project_id)})
 
 
 @router.post("/projects/{project_id}/pipeline/swap-model")
@@ -1683,6 +2199,10 @@ async def restore_stage_from_snapshot(
     listed in STAGE_OUTPUT_FILE); does NOT touch other stages. The reset
     barrier is NOT consulted — the assumption is that the user is
     deliberately overriding a broken/stub state via the Recover UI.
+
+    The stage's verdict becomes ``"restored_from_backup"`` in the ended
+    run that holds it and in its journal row
+    (``PipelineOrchestrator.record_stage_restored``).
     """
     from prep.services.pipeline.stages import StageId, STAGE_OUTPUT_FILE, stage_manifest_name
     from prep.services.project_helpers import require_project
@@ -1749,6 +2269,21 @@ async def restore_stage_from_snapshot(
             dst = idx_dir / f
             shutil.copy2(src, dst)
             restored_files.append(f)
+
+    # Phase 145 M1 (review): the stage's verdict says "restored_from_backup"
+    # from now on, live and in the journal, or a failed verdict keeps the
+    # row red over the restored files (record_stage_restored). The status
+    # cache is dropped so the panel's refresh right after this sees it.
+    try:
+        from prep.services.pipeline_orchestrator import pipeline_orchestrator
+        pipeline_orchestrator.record_stage_restored(project_id, sid)
+    except Exception:
+        logger.debug(
+            "recording the restore verdict failed for %s/%s (non-fatal)",
+            project_id, stage_id, exc_info=True,
+        )
+    with _status_cache_lock:
+        _status_cache.pop(project_id, None)
 
     return ok({
         "restored": True,

@@ -26,16 +26,17 @@ const SRC = readFileSync(
   'utf-8',
 );
 
-// §9.3 #33 PR-F F2 — Balanced-paren walk to extract every i3SafeStageState
-// call's argument string. Regex-only approaches were either too loose (the
-// bare `, 'id',` literal false-positive-matched stage-id array literals like
+// §9.3 #33 PR-F F2 — Balanced-paren walk to extract every resolveRow call's
+// argument string (i3SafeStageState until Phase 145 v2 M1). Regex-only
+// approaches were either too loose (the bare `, 'id',` literal
+// false-positive-matched stage-id array literals like
 // FAST_STAGE_ORDER, undercounting safeState const removals) or too strict
 // (`[^)]*?` cannot pass over the `)` inside nested calls such as
-// `i3SafeStageState(promoteForRebuild(finStageState('rules', rulesDone)), 'rules', …)`,
+// `resolveRow('rules', finStageState('rules', rulesDone))`,
 // failing for the 4 finalize stages). A small parser handles both.
-function findI3SafeStageStateArgs(src: string): string[] {
+function findResolveRowArgs(src: string): string[] {
   const calls: string[] = [];
-  const opener = /\bi3SafeStageState\s*\(/g;
+  const opener = /\bresolveRow\s*\(/g;
   let m: RegExpExecArray | null;
   while ((m = opener.exec(src)) !== null) {
     const argsStart = m.index + m[0].length;
@@ -53,7 +54,7 @@ function findI3SafeStageStateArgs(src: string): string[] {
   return calls;
 }
 
-const I3_SAFE_STAGE_STATE_CALLS = findI3SafeStageStateArgs(SRC);
+const RESOLVE_ROW_CALLS = findResolveRowArgs(SRC);
 
 // §9.3 #34 PR-G addenda — Balanced-brace walk to extract every IIFE body
 // (`(() => { ... })`). Used to scope assertions to a single IIFE rather
@@ -104,18 +105,18 @@ const STAGE_IDS = [
 
 describe('GraphEnrichmentPipeline stats safe-state coercion (§9.3 #30)', () => {
   it.each(STAGE_IDS)(
-    '%s — appears in ≥ 2 i3SafeStageState callsites (badge + stats safeState)',
+    '%s — appears in ≥ 2 resolveRow callsites (badge + stats safeState)',
     (stageId) => {
-      // §9.3 #33 PR-F F2 — Count the i3SafeStageState calls whose argument
+      // §9.3 #33 PR-F F2 — Count the resolveRow calls whose argument
       // string contains the stage_id literal. Each stage must be referenced
       // in AT LEAST two distinct callsites:
       //   (1) the stage-array `state:` field (badge state, PR-C)
       //   (2) the stats IIFE / inline-ternary safeState const (PR-D)
-      // The balanced-paren walk in findI3SafeStageStateArgs guarantees each
+      // The balanced-paren walk in findResolveRowArgs guarantees each
       // entry is exactly one full call, so false-positives from stage-id
       // array literals (FAST_STAGE_ORDER et al.) are impossible.
       const stageIdLiteral = `'${stageId}'`;
-      const matchingCalls = I3_SAFE_STAGE_STATE_CALLS.filter(args =>
+      const matchingCalls = RESOLVE_ROW_CALLS.filter(args =>
         args.includes(stageIdLiteral),
       );
       expect(matchingCalls.length).toBeGreaterThanOrEqual(2);
@@ -240,60 +241,31 @@ describe('CoverageBar width clamps (§9.3 #33 PR-F F1)', () => {
   });
 });
 
-describe('Stats IIFE promoteForRebuild wrap (§9.3 #34 PR-G)', () => {
+describe('Stats IIFE uses the badge resolver (§9.3 #34 PR-G, Phase 145 v2 M1)', () => {
   // PR-D + PR-F left the stats IIFEs computing safeState directly from the
   // raw computed state, without first wrapping in promoteForRebuild. The
-  // BADGE state at every stage-array entry DOES wrap with promoteForRebuild
-  // (lines ~1448, 1451, 1459, 1462, 1465, 1476, 1516, 1523, 1531 + the 5
-  // finalize badges). During a /pipeline/rebuild this produced a desync:
-  // badge shows the rebuild progress-bar variant (rebuilding); stats text
-  // wouldn't match because the running-branch only matched 'running'.
+  // BADGE state at every stage-array entry DID wrap with promoteForRebuild.
+  // During a /pipeline/rebuild this produced a desync: badge shows the
+  // rebuild progress-bar variant (rebuilding); stats text wouldn't match
+  // because the running-branch only matched 'running'.
   //
   // PR-G fix: every stats safeState is computed from
   // i3SafeStageState(promoteForRebuild(<rawState>), ...) — matching the
   // badge pattern — AND every running-text branch now also matches
   // 'rebuilding' so the stats text fires during rebuild too.
+  //
+  // Phase 145 v2 M1: both the badge and the stats line now call
+  // resolveRow, which applies the promotion itself; the pin below checks
+  // that.
 
   it.each(STAGE_IDS)(
-    '%s — stats safeState computation wraps raw state in promoteForRebuild',
+    '%s — stats safeState is computed by resolveRow (same promotion path as the badge)',
     (stageId) => {
-      // For each stage_id, find the i3SafeStageState call whose stage_id
-      // arg matches AND whose preceding-bytes context shows it's inside a
-      // `const safeState = ` assignment (the stats IIFE pattern, not the
-      // badge stage-array entry which uses `state:`).
-      const stageIdLiteral = `'${stageId}'`;
-      // Find every i3SafeStageState call that references this stage id,
-      // and locate it in the source.
-      const callRe = /\bi3SafeStageState\s*\(/g;
-      const wrappedCallSites: number[] = [];
-      const allCallSites: number[] = [];
-      let m: RegExpExecArray | null;
-      while ((m = callRe.exec(SRC)) !== null) {
-        const argsStart = m.index + m[0].length;
-        // Find the matching closing paren.
-        let depth = 1;
-        let i = argsStart;
-        while (i < SRC.length && depth > 0) {
-          if (SRC[i] === '(') depth++;
-          else if (SRC[i] === ')') depth--;
-          if (depth === 0) break;
-          i++;
-        }
-        const args = SRC.slice(argsStart, i);
-        if (!args.includes(stageIdLiteral)) continue;
-        // What's the ~80 chars preceding `i3SafeStageState(` ? If it
-        // contains `const safeState`, this is a stats-IIFE callsite (the
-        // ones we need to verify wrap promoteForRebuild).
-        const preContext = SRC.slice(Math.max(0, m.index - 80), m.index);
-        if (!/const safeState\s*=\s*$/.test(preContext)) continue;
-        allCallSites.push(m.index);
-        // Did the first arg wrap promoteForRebuild?
-        if (/^\s*promoteForRebuild\s*\(/.test(args)) {
-          wrappedCallSites.push(m.index);
-        }
-      }
-      expect(allCallSites.length).toBeGreaterThanOrEqual(1);
-      expect(wrappedCallSites.length).toBe(allCallSites.length);
+      // Phase 145 v2 (M1): the badge and the stats line both call
+      // resolveRow, which applies the rebuild promotion itself, so they
+      // cannot diverge the way the PR-G bug did.
+      const re = new RegExp(`const safeState\\s*=\\s*resolveRow\\(\\s*'${stageId}'`);
+      expect(SRC).toMatch(re);
     },
   );
 
@@ -325,24 +297,24 @@ describe('Stats IIFE promoteForRebuild wrap (§9.3 #34 PR-G)', () => {
   });
 
   it('canonical safeState variable name (PRG-TQ-3 convention pin)', () => {
-    // §9.3 #34 PR-G addenda — the per-stage promoteForRebuild pin and the
+    // §9.3 #34 PR-G addenda — the per-stage resolveRow pin and the
     // 'Not run' guard sweep both hardcode the identifier `safeState`. A
-    // legitimate rename refactor like `const myState = i3SafeStageState(…)`
+    // legitimate rename refactor like `const myState = resolveRow(…)`
     // would silently break both pins for opaque reasons. Document the
     // convention explicitly so a future maintainer who hits the pin
     // failures sees a clean error pointing at the contract rather than
     // chasing structural regex misses.
     //
-    // The convention: every `const X = i3SafeStageState(` assignment inside
+    // The convention: every `const X = resolveRow(` assignment inside
     // a stats IIFE in GraphEnrichmentPipeline.tsx must use the identifier
     // `safeState`. The badge-state arg (in the stage array, after `state:`)
     // is separate and is allowed any form.
     const violations: string[] = [];
-    const re = /const\s+(\w+)\s*=\s*i3SafeStageState\s*\(/g;
+    const re = /const\s+(\w+)\s*=\s*resolveRow\s*\(/g;
     let m: RegExpExecArray | null;
     while ((m = re.exec(SRC)) !== null) {
       if (m[1] !== 'safeState') {
-        violations.push(`Found 'const ${m[1]} = i3SafeStageState(' — expected 'safeState'`);
+        violations.push(`Found 'const ${m[1]} = resolveRow(' — expected 'safeState'`);
       }
     }
     expect(violations).toEqual([]);

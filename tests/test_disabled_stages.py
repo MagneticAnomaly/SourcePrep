@@ -69,7 +69,7 @@ def pipeline(tmp_path: Path):
         yield po, project, tmp_path / ".sourceprep"
         po._runs.clear()
         po._incremental_runs.clear()
-        po._chain_deep.clear()
+        po._explicit_runs.clear()
         po._force_from_start_runs.clear()
         pipeline_scheduler._slots.clear()
         pipeline_scheduler._queues.clear()

@@ -75,10 +75,14 @@ export type {
   PipelineProvenance,
   PipelineStatus,
   PipelineGroupRun,
+  PipelineGroupRuns,
+  PipelineLastRun,
+  PipelineLastRuns,
   ArcheologyStatus,
   ArcheologyClusterStatus,
   ArcheologyPreflight,
   ArcheologyAuthorizeArgs,
+  ArcheologySnapshot,
   CrashedPipelineRun,
   RulesStatus,
   ConceptsStatus,
@@ -106,6 +110,8 @@ export type {
   // Used by docs-site demos.tsx + AdvancedLLMSettings component
   ModelSlotType,
   AdvancedLLMSettings as AdvancedLLMSettingsValue,
+  PipelinePauseResult,
+  PipelineResumeResult,
 } from './types';
 
 // Components - Status

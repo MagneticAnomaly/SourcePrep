@@ -728,11 +728,15 @@ export type PrepTaskId =
   | 'deepening'
   | 'search_intent'
   | 'audit'
-  | 'augmentation';
+  | 'augmentation'
+  | 'archeology.subsystem'
+  | 'archeology.protocol'
+  | 'archeology.redteam';
 
 export const ALL_TASK_IDS: PrepTaskId[] = [
   'inferred_edges', 'catalogue', 'enrichment', 'group_reasoning', 'clustering',
   'atlas', 'deepening', 'search_intent', 'audit', 'augmentation',
+  'archeology.subsystem', 'archeology.protocol', 'archeology.redteam',
 ];
 
 export const TASK_LABELS: Record<PrepTaskId, string> = {
@@ -746,6 +750,9 @@ export const TASK_LABELS: Record<PrepTaskId, string> = {
   search_intent: 'Search Preprocessing',
   audit: 'Automated Audits',
   augmentation: 'Trace Augmentation',
+  'archeology.subsystem': 'Subsystem Archeologist',
+  'archeology.protocol': 'Archeology Coordinator',
+  'archeology.redteam': 'Archeology Red-Team',
 };
 
 export const TASK_TAGS: Record<PrepTaskId, string> = {
@@ -759,6 +766,9 @@ export const TASK_TAGS: Record<PrepTaskId, string> = {
   atlas: 'Reasoning (optional)',
   deepening: 'Reasoning (optional)',
   audit: 'Reasoning (optional)',
+  'archeology.subsystem': 'Frontier (recommended)',
+  'archeology.protocol': 'Frontier (recommended)',
+  'archeology.redteam': 'Frontier (recommended)',
 };
 
 export type CloudPreference = 'local-preferred' | 'cloud-preferred' | 'neutral';
@@ -774,6 +784,9 @@ export const TASK_CLOUD_PREF: Record<PrepTaskId, CloudPreference> = {
   atlas: 'cloud-preferred',
   deepening: 'cloud-preferred',
   audit: 'cloud-preferred',
+  'archeology.subsystem': 'cloud-preferred',
+  'archeology.protocol': 'cloud-preferred',
+  'archeology.redteam': 'cloud-preferred',
 };
 
 /**
@@ -898,6 +911,16 @@ export interface LLMConfig {
    * the swarm orchestrator falls back to `large_model` for planning/synthesis.
    */
   coordinator_model?: LLMSlotConfig & { inherit_from_large?: boolean };
+  /**
+   * Deep Codebase Archeology worker slot (`archeology.subsystem` task).
+   * Requires a large-context model — pre-flight refuses to launch without it.
+   */
+  frontier_archeology_model?: LLMSlotConfig;
+  /**
+   * Archeology coordinator slot (`archeology.protocol` + `archeology.redteam`).
+   * When unset (or `inherit_from_worker`), falls back to `frontier_archeology_model`.
+   */
+  frontier_archeology_coordinator_model?: LLMSlotConfig & { inherit_from_worker?: boolean };
   /** Advanced overrides — see {@link AdvancedLLMSettings}. */
   advanced?: AdvancedLLMSettings;
   saved_endpoints: SavedEndpoint[];
@@ -910,7 +933,14 @@ export interface LLMConfig {
 /**
  * Model slot type for UI
  */
-export type ModelSlotType = 'embedding' | 'small' | 'large' | 'code' | 'coordinator';
+export type ModelSlotType =
+  | 'embedding'
+  | 'small'
+  | 'large'
+  | 'code'
+  | 'coordinator'
+  | 'frontier_archeology'
+  | 'frontier_archeology_coordinator';
 
 /**
  * HuggingFace download status
@@ -1143,7 +1173,87 @@ export interface PipelineGroupRun {
   finished_at: number | null;
   error: string | null;
   stage_results: Record<string, string>;
+  /** Phase 145 v2 (M1): failure detail per stage (stage_results keeps "failed"). Absent on older daemons. */
+  stage_errors?: Record<string, string>;
+  /**
+   * Phase 145 P2 review: S1's count of accepted transitions in this run (1 at
+   * START). Never decreases within a run, so it orders two bodies of the run
+   * that share an index (pause, resume). Absent on older daemons.
+   */
+  transition_seq?: number;
+  /**
+   * Phase 145 P1 review (second round): the run's place among every run the
+   * daemon process started, and that process's id. Two runs of one group are
+   * ordered by run_ordinal when both carry the same boot_id, not by the wall
+   * clock (started_at). Absent on older daemons.
+   */
+  run_ordinal?: number;
+  boot_id?: string;
   is_queued?: boolean;
+}
+
+/**
+ * Phase 145 v2 (M1): the three live S1 group runs from /pipeline/status or SSE.
+ * Picked from PipelineStatus so the two declarations cannot drift.
+ */
+export type PipelineGroupRuns = Pick<PipelineStatus, 'fast_sync' | 'deep_enrichment' | 'finalize'>;
+
+/**
+ * POST /pipeline/pause. Phase 145 P1 review: the route waits out the worker
+ * flush, and a stage that finished during it can settle the run COMPLETED
+ * (in a rebuild, with the next group parked PAUSED). `paused` is false then;
+ * `phase` is the group's phase after the pause and `paused_group` the
+ * project's paused group, if any. Older daemons send only `paused: true`.
+ */
+export interface PipelinePauseResult {
+  paused: boolean;
+  group: string;
+  phase?: PipelineGroupRun['phase'] | null;
+  paused_group?: string | null;
+  /**
+   * The three group runs read after the pause (P1 review, second round), as
+   * /pipeline/status serves them: the dashboard applies them as a snapshot
+   * ordered by transition_seq. Absent on older daemons.
+   */
+  groups?: PipelineGroupRuns;
+}
+
+/** POST /pipeline/resume. `groups` as in PipelinePauseResult, read after RESUME. */
+export interface PipelineResumeResult {
+  resumed: boolean;
+  group: string;
+  groups?: PipelineGroupRuns;
+}
+
+/**
+ * Phase 145 v2 (M1): the newest journal run (store S10) of any status for a group
+ * with no in-memory run, served only if it finished (completed, failed or
+ * cancelled) and only while no group runs (A4). A newer paused, crashed, running
+ * or resolved-crash ('discarded' / 'resumed') row makes it null, even when an
+ * older finished run exists (A12). A run that finished at or before its group's
+ * rebuild wipe is null, and a verdict not newer than its stage's solo-Regenerate
+ * wipe is dropped (rebuild_wiped_at.json). For finalize, a stage's own latest
+ * journal row (a solo Regenerate) replaces the stage's verdict when it finished
+ * later (U1). Under a reset barrier stage_results keeps only "failed" verdicts
+ * (A9). In a legacy cancelled run a "failed" verdict is served as "user_stopped"
+ * (A2). status, error and finished_at describe the group's journal row as
+ * recorded and may refer to a verdict the wipe or barrier filter dropped or a
+ * newer solo run replaced, so UI code reads only stage_results.
+ */
+export interface PipelineLastRun {
+  source: 'journal';
+  run_id: string;
+  status: 'completed' | 'failed' | 'cancelled';
+  finished_at: number | null;
+  stage_results: Record<string, string>;
+  error: string | null;
+}
+
+/** Phase 145 v2 (M1): PipelineStatus.last_runs, every group key present, each null or a journal run. */
+export interface PipelineLastRuns {
+  fast_sync: PipelineLastRun | null;
+  deep_enrichment: PipelineLastRun | null;
+  finalize: PipelineLastRun | null;
 }
 
 /**
@@ -1343,6 +1453,11 @@ export interface ArcheologySnapshot {
 export interface PipelineStatus {
   fast_sync: PipelineGroupRun | null;
   deep_enrichment: PipelineGroupRun | null;
+  /**
+   * The finalize group run, or an active / paused solo Regenerate (group = its
+   * stage id). Phase 145 v2 (M1, U1): on a terminal group run, stage_results and
+   * stage_errors carry the verdict of any solo Regenerate that finished later.
+   */
   finalize: PipelineGroupRun | null;
   archeology?: ArcheologyStatus;
   stages: {
@@ -1375,6 +1490,28 @@ export interface PipelineStatus {
   branch_state?: any | null;
   /** barrier status included in live poll response */
   barrier?: BarrierStatus;
+  /**
+   * Phase 145 v2 (M1): journal verdicts for groups with no in-memory run. All null
+   * while any group runs (A4); under a reset barrier only failed verdicts are kept
+   * (A9); runs older than the last rebuild wipe are null. Absent on older daemons.
+   */
+  last_runs?: PipelineLastRuns;
+  /**
+   * Phase 145 v2 (M1): stages whose verdict (live, else journal) is completed or
+   * restored_from_backup and whose artifact is empty where empty is a defect
+   * (DEC-2). Absent on older daemons.
+   */
+  zero_output_stages?: string[];
+  /**
+   * Phase 145 P2 tidy-up: this body does not show the current state. It is the
+   * newest cached body, served because the build for the current state overran
+   * the request's wait, and it was built before a group run moved; or (review)
+   * a build the state moved under while it ran, or the "still building" stub,
+   * which reflects no state. The dashboard drops it once it holds a group run,
+   * a last run or a zero-output flag, and applies it while it holds none.
+   * Absent on a fresh body and on older daemons.
+   */
+  snapshot_superseded?: boolean;
 }
 
 /**
@@ -1565,7 +1702,8 @@ export interface RunningTask {
   project_name: string;
   group: string;
   stage: string;
-  model_slot?: 'small' | 'large' | 'code' | 'coordinator' | null;
+  model_slot?: 'small' | 'large' | 'code' | 'coordinator'
+    | 'frontier_archeology' | 'frontier_archeology_coordinator' | null;
   /** How many parallel LLM calls this stage makes (from scheduler budget) */
   concurrent_workers?: number;
   /** Which compute node this project is running on (e.g. "cloud:default_ollama") */
@@ -1618,6 +1756,8 @@ export interface LLMSlotsStatus {
   large_model: LLMSlotStatus;
   code_model: LLMSlotStatus;
   coordinator_model?: LLMSlotStatus;
+  frontier_archeology_model?: LLMSlotStatus;
+  frontier_archeology_coordinator_model?: LLMSlotStatus;
   assignment_blocks?: LLMBlockStatus[];
 }
 

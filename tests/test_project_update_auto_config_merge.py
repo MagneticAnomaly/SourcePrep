@@ -105,3 +105,59 @@ def test_partial_auto_config_update_preserves_other_keys(
     )
     # trace is unchanged
     assert result_cfg.get("trace", {}).get("enabled") is True
+
+
+def _create(client: TestClient, tmp_path: Path) -> str:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    resp = client.post(
+        "/projects",
+        json={"path": str(repo), "name": "test-project", "mode": "standalone"},
+    )
+    assert resp.status_code == 200, resp.text
+    return resp.json()["data"]["project"]["id"]
+
+
+def _config(client: TestClient, pid: str) -> dict:
+    resp = client.get(f"/projects/{pid}")
+    assert resp.status_code == 200, resp.text
+    return resp.json()["data"]["project"]["config"]
+
+
+def test_partial_advanced_update_preserves_other_limits(
+    client: TestClient, tmp_path: Path
+):
+    """Phase 145 review (dash-3): the trace limits are deep-merged too.
+
+    The dashboard's load dropped `advanced`, so Trace & Indexing sent the
+    one limit it edited, and the replace wiped the other two: the next
+    trace build read the defaults (workers/__init__.py) and stopped at 50k
+    files.
+    """
+    pid = _create(client, tmp_path)
+    limits = {"max_files": 120_000, "max_nodes": 300_000, "max_edges": 900_000}
+    assert client.put(f"/projects/{pid}", json={"config": {"advanced": limits}}).status_code == 200
+
+    resp = client.put(f"/projects/{pid}", json={"config": {"advanced": {"max_nodes": 400_000}}})
+    assert resp.status_code == 200, resp.text
+
+    assert _config(client, pid)["advanced"] == {**limits, "max_nodes": 400_000}
+
+
+def test_partial_auto_rebuild_update_preserves_debounce(
+    client: TestClient, tmp_path: Path
+):
+    """Phase 145 review (dash-6): auto_rebuild is deep-merged as well.
+
+    The dashboard's auto-run toggle writes only what it changes; with a
+    replace, {auto_rebuild: {enabled}} from any client dropped the
+    project's debounce_ms.
+    """
+    pid = _create(client, tmp_path)
+    put = {"auto_rebuild": {"enabled": True, "debounce_ms": 1234}}
+    assert client.put(f"/projects/{pid}", json={"config": put}).status_code == 200
+
+    resp = client.put(f"/projects/{pid}", json={"config": {"auto_rebuild": {"enabled": False}}})
+    assert resp.status_code == 200, resp.text
+
+    assert _config(client, pid)["auto_rebuild"] == {"enabled": False, "debounce_ms": 1234}

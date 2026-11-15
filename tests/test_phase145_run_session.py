@@ -57,7 +57,7 @@ from tools.playwright_smoke import (
     _advance_scheduled_actions,
     is_any_running,
 )
-from tools.phase145_uat.invariants import ACTIVE_PIPELINE_PHASES, GROUPS
+from tools.phase145_uat.invariants import ACTIVE_PIPELINE_PHASES, ALL_INVARIANTS, GROUPS
 
 
 # ── Fixture builders ──────────────────────────────────────────────
@@ -435,7 +435,8 @@ class TestRenderScorecard:
         assert f"**Iterations recorded:** 0/{3 * len(OPERATIONS)} (partial)" in md
         assert "NOTE: partial session" in md
         assert "Status legend:" in md
-        assert "| Op | Iter | Status | I1 | I2 | I3 | I13 | Notes |" in md
+        assert "| Op | Iter | Status | I1 | I2 | I3 | I13 | I14 | I15 | Notes |" in md
+        assert "|---|---:|:--:|:--:|:--:|:--:|:--:|:--:|:--:|---|" in md
         # No iterations recorded ⇒ explicit "none yet" fallback.
         assert "No iterations recorded yet" in md
 
@@ -445,7 +446,7 @@ class TestRenderScorecard:
                        status="pass", invariants={k: True for k in SHIPPED_INVARIANTS}),
         ])
         md = render_scorecard(m, today="2026-06-22")
-        assert "| Op-1 Rebuild All clean | 1 | pass | ✓ | ✓ | ✓ | ✓ | clean |" in md
+        assert "| Op-1 Rebuild All clean | 1 | pass | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | clean |" in md
 
     def test_fail_row_renders_with_x_and_failure_summary(self):
         m = _manifest_with([
@@ -464,6 +465,23 @@ class TestRenderScorecard:
         # Mapped-to-findings row also emitted.
         assert "Op-3 iter 2 I13" in md
         assert INV_TO_FINDING["I13"] in md
+
+    def test_every_registered_invariant_maps_to_a_finding(self):
+        # An invariant_failure's id comes from the events log, not from
+        # SHIPPED_INVARIANTS, so every registered invariant needs a mapping
+        # or its "Mapped to findings" row reads "?" (Phase 145 M1, I16).
+        registered = {fn.__name__.split("_", 1)[0] for fn in ALL_INVARIANTS}
+        assert registered <= set(INV_TO_FINDING)
+        m = _manifest_with([
+            IterResult(
+                op_id="Op-1", iter_num=1, run_dir="/tmp/run_c", status="fail",
+                invariants=dict.fromkeys(SHIPPED_INVARIANTS, True),
+                failures=[{"invariant_id": "I16", "count": 2,
+                           "first_evidence": {"stage_id": "antibodies"}}],
+            ),
+        ])
+        md = render_scorecard(m, today="2026-06-22")
+        assert f"| Op-1 iter 1 I16 | {INV_TO_FINDING['I16']} |" in md
 
     def test_trends_emit_per_op_per_invariant_failure_rate(self):
         m = _manifest_with([
@@ -771,10 +789,11 @@ class TestMdCellInScorecard:
         ])
         md = render_scorecard(m, today="2026-06-22")
         row = [line for line in md.splitlines() if line.startswith("| Op-1")][0]
-        # Eight columns means seven separators after the leading `|`.
+        # Op, Iter, Status, one column per shipped invariant, Notes: the
+        # unescaped `|` count is one more than the column count.
         # Escaping the embedded `|` is what keeps the count right.
-        # Counts include leading and trailing `|` so 7 separators + 2 = 9 segments.
-        assert row.count("|") - row.count("\\|") == 9
+        columns = 4 + len(SHIPPED_INVARIANTS)
+        assert row.count("|") - row.count("\\|") == columns + 1
 
 
 # ── Partial-session banner + bare-fail trend (Lens A #4, B #2) ───
@@ -3211,10 +3230,11 @@ class TestPauseResumeScheduledActions:
             def json(self):
                 return {"success": True, "data": {}}
 
-        monkeypatch.setattr(
-            api.http, "post",
-            lambda url, **kw: (calls.append((url, kw)), FakeResp())[1],
-        )
+        record = lambda url, **kw: (calls.append((url, kw)), FakeResp())[1]  # noqa: E731
+        monkeypatch.setattr(api.http, "post", record)
+        # The pause POST has its own client: it runs on the background
+        # thread while the watch loop polls on api.http (P1 review).
+        monkeypatch.setattr(api._pause_http, "post", record)
         api.pause("pid1", "deep_enrichment")
         api.resume("pid1", "deep_enrichment")
 
@@ -3391,10 +3411,9 @@ class TestPauseOpScrutinyFixes:
             def json(self):
                 return {"success": True, "data": {}}
 
-        monkeypatch.setattr(
-            api.http, "post",
-            lambda url, **kw: (calls.append(kw), FakeResp())[1],
-        )
+        record = lambda url, **kw: (calls.append(kw), FakeResp())[1]  # noqa: E731
+        monkeypatch.setattr(api.http, "post", record)
+        monkeypatch.setattr(api._pause_http, "post", record)
         api.pause("p", "fast_sync")
         api.resume("p", "fast_sync")
         assert calls[0].get("timeout") == ps.Api._HEAVY_POST_TIMEOUT_S
@@ -3552,3 +3571,1315 @@ class TestOrphanedBarrierDefenses:
         assert "expect_activity=True" in inspect.getsource(ps.run_initial)
         # Incremental legitimately no-ops; it must NOT set the flag.
         assert "expect_activity" not in inspect.getsource(ps.run_incremental)
+
+
+# ── M1 UAT harness follow-ups H1–H6 (SCORECARD_uat_m1_2026-10-18.md) ──
+#
+# Shared fakes for driving watch_until_idle without a browser or daemon:
+# a fake clock (sleep advances it), a page whose DOM the fake API rewrites
+# on every status poll, and an API that replays a scripted poll sequence.
+
+
+class _FakeClock:
+    def __init__(self) -> None:
+        self.t = 1000.0
+
+    def monotonic(self) -> float:
+        return self.t
+
+    def time(self) -> float:
+        return 1_760_000_000.0 + self.t
+
+    def sleep(self, s: float) -> None:
+        self.t += s
+
+
+class _FakeLocator:
+    def __init__(self, n: int) -> None:
+        self._n = n
+
+    def count(self) -> int:
+        return self._n
+
+
+class _FakePage:
+    """dom: {stage_id: {"state": str, "current": bool, "progress": int|None}}.
+    testids: data-testids present on the page (barrier banner, rebuilding row)."""
+
+    def __init__(self) -> None:
+        self.dom: dict = {}
+        self.testids: set = set()
+
+    def evaluate(self, script, *args):
+        if "percent_values" in script:  # invariants._scrape_rows
+            return [
+                {
+                    "stage_id": sid,
+                    "state": row["state"],
+                    "has_last_run_chip": False,
+                    "has_current_stage_indicator": bool(row.get("current")),
+                    "text": "",
+                    "percent_values": [],
+                }
+                for sid, row in self.dom.items()
+            ]
+        return {  # playwright_smoke.scrape_pipeline_dom
+            sid: {"state": row["state"], "progress": row.get("progress")}
+            for sid, row in self.dom.items()
+        }
+
+    def screenshot(self, **kw) -> None:
+        return None
+
+    def reload(self, **kw) -> None:
+        self.dom = {}
+
+    def locator(self, sel: str) -> _FakeLocator:
+        return _FakeLocator(sum(1 for t in self.testids if f'"{t}"' in sel))
+
+
+class _FakeApi:
+    """Replays [(status, dom, testids)] one entry per status poll; the last
+    entry repeats."""
+
+    def __init__(self, page: _FakePage, script: list) -> None:
+        self.page = page
+        self.script = script
+        self.i = 0
+        self.clock: "_FakeClock | None" = None
+        self.pause_blocks_s = 0.0  # the real pause route waits up to 30 s on the flush
+        # The pause route's body. {} is an older daemon's (no `paused`);
+        # since the P1 review the route reports paused / phase / paused_group.
+        self.pause_result: dict = {}
+        self.calls: list = []
+
+    def status(self, pid: str) -> dict:
+        status, dom, testids = self.script[min(self.i, len(self.script) - 1)]
+        self.i += 1
+        self.page.dom = dom
+        self.page.testids = set(testids)
+        return status
+
+    def queue(self) -> dict:
+        return {}
+
+    def pause(self, pid: str, group: str) -> dict:
+        # Runs as a background call (_FakeBackgroundCall): it returns
+        # pause_blocks_s of fake time after it was started.
+        self.calls.append(("pause", group))
+        return dict(self.pause_result)
+
+    def resume(self, pid: str, group: str) -> dict:
+        self.calls.append(("resume", group))
+        return {}
+
+
+def _fs_status(phase: str, *, current=None, results=None, finished_at=None, barrier=None) -> dict:
+    return {
+        "fast_sync": {
+            "phase": phase, "current_stage": current,
+            "stage_results": results or {}, "finished_at": finished_at,
+        },
+        "deep_enrichment": {"phase": "idle"},
+        "finalize": {"phase": "idle"},
+        "barrier": barrier or {"active": False},
+    }
+
+
+def _structural_script(bad_polls: set, *, bad_row: dict, running_polls: int = 14,
+                       done_polls: int = 8) -> list:
+    """fast_sync runs `structural` for `running_polls` polls (2 s apart), then
+    completes. On the poll indexes in `bad_polls` the structural row renders
+    `bad_row` instead of the agreeing running row."""
+    good = {"state": "running", "current": True}
+    script = []
+    for i in range(running_polls):
+        row = bad_row if i in bad_polls else good
+        script.append((_fs_status("running", current="structural"), {"structural": row}, ()))
+    done = _fs_status("completed", results={"structural": "completed"}, finished_at=1.0)
+    for _ in range(done_polls):
+        script.append((done, {"structural": {"state": "complete"}}, ()))
+    return script
+
+
+class _FakeBackgroundCall:
+    """playwright_smoke._start_background_call on the fake clock: done
+    `blocks_s` of fake time after it was started; `fn` runs when its result
+    is first read, so the call order stays deterministic."""
+
+    def __init__(self, clock: _FakeClock, fn, blocks_s: float) -> None:
+        self._clock, self._fn = clock, fn
+        self._ready_at = clock.t + blocks_s
+        self._ran = False
+        self._result = None
+        self._exc: BaseException | None = None
+
+    def done(self) -> bool:
+        return self._clock.t >= self._ready_at
+
+    def result(self, timeout=None):
+        if not self._ran:
+            self._ran = True
+            try:
+                self._result = self._fn()
+            except Exception as e:  # noqa: BLE001 — re-raised like a Future
+                self._exc = e
+        if self._exc is not None:
+            raise self._exc
+        return self._result
+
+
+def _rebuild_barrier_script(testids: tuple) -> list:
+    """`_structural_script` under a rebuild barrier (scope sync) that clears
+    when fast_sync completes, with `testids` on the page while it is up."""
+    rebuild = {"active": True, "reason": "rebuild", "scope": "sync"}
+    out = []
+    for s, dom, _ in _structural_script(set(), bad_row={}):
+        up = s["fast_sync"]["phase"] == "running"
+        out.append((dict(s, barrier=rebuild if up else {"active": False}), dom,
+                    testids if up else ()))
+    return out
+
+
+def _run_watch(monkeypatch, tmp_path, script, **kw):
+    import tools.playwright_smoke as ps
+
+    clock = _FakeClock()
+    monkeypatch.setattr(ps, "time", clock)
+    page = _FakePage()
+    api = _FakeApi(page, script)
+    api.clock = clock
+    api.pause_blocks_s = kw.pop("pause_blocks_s", 0.0)
+    monkeypatch.setattr(ps, "_start_background_call",
+                        lambda fn: _FakeBackgroundCall(clock, fn, api.pause_blocks_s))
+    api.pause_result = kw.pop("pause_result", {})
+    api_hook = kw.pop("api_hook", None)
+    if api_hook is not None:
+        api_hook(api)
+    ctx = ps.RunContext(tmp_path / "rebuild", "rebuild", verbose=False)
+    ok = ps.watch_until_idle(api, page, "pid", ctx, max_seconds=kw.pop("max_seconds", 120), **kw)
+    events = [json.loads(line) for line in ctx.events_path.read_text().splitlines()]
+    return ok, ctx, events
+
+
+def _kinds(events: list, kind: str) -> list:
+    return [e for e in events if e["kind"] == kind]
+
+
+class TestDesyncPersistenceGateH1:
+    """H1: a desync scores only when the same stage shows the same
+    disagreement on 2 consecutive polls (the invariant persistence gate).
+    A single-poll hit is logged as a non-failing `desync_transient`, so
+    sampling skew (D2–D4) and the P2 post-completion flicker (D1, D5)
+    stay countable without failing the iteration."""
+
+    def _ctx(self, tmp_path):
+        import tools.playwright_smoke as ps
+
+        return ps.RunContext(tmp_path / "rebuild", "rebuild", verbose=False)
+
+    @staticmethod
+    def _events(ctx, kind):
+        if not ctx.events_path.exists():
+            return []
+        rows = [json.loads(line) for line in ctx.events_path.read_text().splitlines()]
+        return [r for r in rows if r["kind"] == kind]
+
+    def _tick(self, ctx, gate, disagreement, *, stage="atlas", api_state=None,
+              dom_state="running", now=0.0):
+        import tools.playwright_smoke as ps
+
+        return ps._gate_desync(
+            ctx, _FakePage(), gate, stage, disagreement,
+            api_state=api_state, api_progress=None,
+            dom_row={"state": dom_state, "progress": 67},
+            group_phase={}, now=now,
+        )
+
+    def test_gate_threshold_is_the_invariant_persistence_threshold(self):
+        import inspect
+
+        import tools.playwright_smoke as ps
+
+        assert ps.INVARIANT_PERSISTENCE_TICKS == 2
+        assert "_should_emit_invariant_failure(" in inspect.getsource(ps._PersistenceGate)
+
+    def test_single_poll_disagreement_is_a_transient_not_a_desync(self, tmp_path):
+        import tools.playwright_smoke as ps
+
+        ctx, gate = self._ctx(tmp_path), ps._PersistenceGate()
+        d1 = ("dom_claims_running_while_api_idle", "running")
+        assert self._tick(ctx, gate, d1, now=1.0) is False
+        assert self._tick(ctx, gate, None, now=3.0) is False
+        assert ctx.summary.desync_count == 0
+        assert ctx.summary.desync_transient_count == 1
+        [t] = self._events(ctx, "desync_transient")
+        assert (t["stage"], t["subtype"], t["ticks"]) == ("atlas", d1[0], 1)
+        assert self._events(ctx, "desync") == []
+
+    def test_two_consecutive_polls_emit_exactly_one_desync(self, tmp_path):
+        import tools.playwright_smoke as ps
+
+        ctx, gate = self._ctx(tmp_path), ps._PersistenceGate()
+        d = ("api_running_dom_not_running", "idle")
+        emitted = [self._tick(ctx, gate, d, api_state="running", dom_state="idle", now=t)
+                   for t in (1.0, 3.0, 5.0)]
+        assert emitted == [False, True, False]
+        assert ctx.summary.desync_count == 1
+        assert ctx.summary.desync_transient_count == 0
+        [ev] = self._events(ctx, "desync")
+        assert ev["subtype"] == d[0] and ev["ticks"] == 2
+
+    def test_cleared_disagreement_clears_last_desync_sig(self, tmp_path):
+        # Pre-H1 the dedup signature was never cleared, so the same
+        # disagreement recurring after the stage agreed again was dropped.
+        import tools.playwright_smoke as ps
+
+        ctx, gate = self._ctx(tmp_path), ps._PersistenceGate()
+        d = ("api_running_dom_not_running", "idle")
+        seq = [d, d, None, d, d]
+        emitted = [self._tick(ctx, gate, x, api_state="running", dom_state="idle", now=float(i))
+                   for i, x in enumerate(seq)]
+        assert emitted == [False, True, False, False, True]
+        assert ctx.summary.desync_count == 2
+
+    def test_one_poll_disagreements_on_different_stages_are_transients(self, tmp_path):
+        # D3/D4 shape: a handoff lag on two stages in one tick, one poll each.
+        import tools.playwright_smoke as ps
+
+        ctx, gate = self._ctx(tmp_path), ps._PersistenceGate()
+        d3 = ("api_complete_dom_still_running", "rebuilding")
+        d4 = ("api_running_dom_not_running", "not_built")
+        assert self._tick(ctx, gate, d3, stage="concepts", api_state="complete", now=1.0) is False
+        assert self._tick(ctx, gate, d4, stage="audit", api_state="running", now=1.0) is False
+        assert self._tick(ctx, gate, None, stage="concepts", now=3.0) is False
+        assert self._tick(ctx, gate, None, stage="audit", now=3.0) is False
+        assert ctx.summary.desync_count == 0
+        assert [t["stage"] for t in self._events(ctx, "desync_transient")] == ["concepts", "audit"]
+
+    def test_a_stage_disagreeing_every_poll_scores_when_the_subtype_alternates(self, tmp_path):
+        # P1 review: the streak was keyed on (stage, subtype), so a stage
+        # alternating DOM idle / progress gap for 10 polls scored nothing
+        # (9 transients). The streak is the stage's now; a subtype change
+        # is not a new incident, and the score is not repeated every poll.
+        import tools.playwright_smoke as ps
+
+        ctx, gate = self._ctx(tmp_path), ps._PersistenceGate()
+        idle = ("api_running_dom_not_running", "idle")
+        gap = ("progress_gap", "api=40% dom=20%")
+        fired = [self._tick(ctx, gate, idle if i % 2 == 0 else gap, api_state="running",
+                            now=float(i)) for i in range(10)]
+        assert fired == [False, True] + [False] * 8
+        assert ctx.summary.desync_count == 1
+        assert ctx.summary.desync_transient_count == 0
+
+    def test_group_phase_anomaly_single_poll_is_transient(self, tmp_path):
+        # A2 (companion of D1/D5): finalize completed, atlas row spins for one poll.
+        import tools.playwright_smoke as ps
+
+        ctx, gate = self._ctx(tmp_path), ps._PersistenceGate()
+        gp = {"fast_sync": {}, "deep_enrichment": {},
+              "finalize": {"phase": "completed", "stage_results": {"atlas": "completed"}}}
+        ps._check_group_phase_consistency({}, gp, {"atlas": {"state": "running", "progress": 67}},
+                                          ctx, 1.0, gate)
+        ps._check_group_phase_consistency({}, gp, {"atlas": {"state": "complete", "progress": None}},
+                                          ctx, 3.0, gate)
+        assert ctx.summary.anomaly_count == 0
+        assert ctx.summary.anomaly_transient_count == 1
+        [t] = self._events(ctx, "anomaly_transient")
+        assert t["subtype"] == "group_completed_but_stage_dom_running"
+        assert t["stage"] == "atlas"
+
+    def test_group_phase_anomaly_persisting_two_polls_emits_once(self, tmp_path):
+        import tools.playwright_smoke as ps
+
+        ctx, gate = self._ctx(tmp_path), ps._PersistenceGate()
+        gp = {"fast_sync": {}, "deep_enrichment": {}, "finalize": {"phase": "completed"}}
+        for t in (1.0, 3.0, 5.0):
+            ps._check_group_phase_consistency(
+                {}, gp, {"antibodies": {"state": "rebuilding", "progress": None}}, ctx, t, gate)
+        assert ctx.summary.anomaly_count == 1
+        assert len(self._events(ctx, "anomaly")) == 1
+
+
+class TestWatchLoopTransientVsPersistentDesyncH1:
+    """End to end through watch_until_idle (fake page, API and clock): a
+    one-poll disagreement leaves the iteration passing, the same
+    disagreement held for 2+ polls still fails it."""
+
+    def test_one_poll_disagreement_passes_the_iteration(self, monkeypatch, tmp_path):
+        bad = {"state": "complete", "current": True}  # D2 shape: DOM ahead of a cached API sample
+        ok, ctx, events = _run_watch(monkeypatch, tmp_path, _structural_script({9}, bad_row=bad))
+        assert ok is True
+        assert ctx.summary.desync_count == 0
+        assert [e["subtype"] for e in _kinds(events, "desync_transient")] == [
+            "api_running_dom_not_running"]
+        assert _kinds(events, "desync") == []
+
+    def test_persistent_disagreement_still_fails_the_iteration(self, monkeypatch, tmp_path):
+        bad = {"state": "idle", "current": True}  # D7 shape held for 3 polls
+        ok, ctx, events = _run_watch(monkeypatch, tmp_path,
+                                     _structural_script({9, 10, 11}, bad_row=bad))
+        assert ok is False
+        assert ctx.summary.desync_count == 1
+        [d] = _kinds(events, "desync")
+        assert (d["stage"], d["subtype"]) == ("structural", "api_running_dom_not_running")
+        assert d["ticks"] == 2
+
+
+class TestSupersededStatusBodies:
+    """P2 tidy-up: when the daemon's status build overruns the request's wait
+    it serves its newest cached body, marked `snapshot_superseded` when that
+    body predates a run transition. The dashboard drops such a body, so the
+    DOM is ahead of it: scoring it reported the DOM as wrong."""
+
+    def test_a_superseded_body_is_not_scored(self, monkeypatch, tmp_path):
+        script = _structural_script(set(), bad_row={})
+        stale = dict(_fs_status("running", current="structural"), snapshot_superseded=True)
+        moved_on = {"structural": {"state": "complete"}}
+        for i in (9, 10, 11):
+            script[i] = (stale, moved_on, ())
+        ok, ctx, events = _run_watch(monkeypatch, tmp_path, script)
+        assert ok is True
+        assert ctx.summary.desync_count == 0
+        assert _kinds(events, "desync") == []
+        assert _kinds(events, "desync_transient") == []
+        notes = [e for e in _kinds(events, "note") if e.get("detail") == "status_superseded"]
+        assert len(notes) == 3
+
+
+class TestPausedVerdictH2:
+    """H2: the current stage of a paused group has the API verdict
+    `paused`, and a DOM `paused` row agrees with it. Before H2 every
+    correct REFERENCE §7.2 paused row raised api_running_dom_not_running
+    (D6 in SCORECARD_uat_m1_2026-10-18.md)."""
+
+    @staticmethod
+    def _gp(phase: str, current: str = "enrichment") -> dict:
+        return {"fast_sync": {}, "deep_enrichment": {"phase": phase, "current_stage": current,
+                                                     "progress": 100},
+                "finalize": {}}
+
+    def test_paused_groups_current_stage_verdict_is_paused(self):
+        import tools.playwright_smoke as ps
+
+        assert ps.api_stage_verdict({}, "enrichment", self._gp("paused")) == ("paused", None)
+
+    def test_paused_groups_other_stages_keep_positional_verdicts(self):
+        import tools.playwright_smoke as ps
+
+        gp = self._gp("paused", current="clustering")
+        assert ps.api_stage_verdict({}, "enrichment", gp) == ("complete", None)
+        assert ps.api_stage_verdict({}, "deepening", gp) == ("pending", None)
+
+    def test_running_groups_current_stage_is_still_running(self):
+        import tools.playwright_smoke as ps
+
+        assert ps.api_stage_verdict({}, "enrichment", self._gp("running")) == ("running", 100)
+
+    def test_d6_paused_row_agrees_with_paused_verdict(self):
+        # D6 verbatim: amber "Paused · 6 / 6 files" + Resume, the §7.2 render.
+        import tools.playwright_smoke as ps
+
+        state, progress = ps.api_stage_verdict({}, "enrichment", self._gp("paused"))
+        assert ps._stage_disagreement(
+            state, progress, {"state": "paused", "progress": 100}, any_running=True,
+        ) is None
+
+    @pytest.mark.parametrize("dom_state", ["rebuilding", "running", "complete", "idle"])
+    def test_non_paused_row_under_paused_verdict_disagrees(self, dom_state):
+        import tools.playwright_smoke as ps
+
+        d = ps._stage_disagreement("paused", None, {"state": dom_state}, any_running=True)
+        assert d == ("api_paused_dom_not_paused", dom_state)
+
+    def test_paused_row_under_running_verdict_still_disagrees(self):
+        # The resume handoff: API running again, DOM still painting paused.
+        import tools.playwright_smoke as ps
+
+        d = ps._stage_disagreement("running", 40, {"state": "paused", "progress": 40},
+                                   any_running=True)
+        assert d == ("api_running_dom_not_running", "paused")
+
+    def test_op5_pause_window_scores_no_desync(self, monkeypatch, tmp_path):
+        # A paused-for-30 s stage sampled every poll must not score: the
+        # whole Op-5 pause window is one agreeing paused row.
+        paused = {
+            "fast_sync": {"phase": "paused", "current_stage": "structural", "stage_results": {}},
+            "deep_enrichment": {"phase": "idle"}, "finalize": {"phase": "idle"},
+            "barrier": {"active": False},
+        }
+        script = _structural_script(set(), bad_row={}, running_polls=6, done_polls=0)
+        script += [(paused, {"structural": {"state": "paused", "current": True}}, ())] * 10
+        script += _structural_script(set(), bad_row={}, running_polls=2, done_polls=8)
+        ok, ctx, events = _run_watch(monkeypatch, tmp_path, script)
+        assert ok is True
+        assert _kinds(events, "desync") == []
+        assert _kinds(events, "desync_transient") == []
+
+
+class TestBarrierUiByReasonH3:
+    """H3: the barrier check follows the panel's design
+    (BarrierIndicator.tsx, GraphEnrichmentPipeline.tsx). A rebuild barrier
+    shows the sticky RebuildingRow and hides the banner; any other
+    barrier shows the banner unless a group is running. The dashboard
+    learns the barrier from its 10 s /pipeline/health poll, so nothing is
+    expected until the barrier has been active for longer than that.
+    Pre-H3 the check wanted the banner under every barrier and fired on
+    every rebuild poll (A1, 204 events)."""
+
+    REBUILD = {"active": True, "reason": "rebuild", "scope": "all"}
+    RESET = {"active": True, "reason": "full_reset", "scope": "all"}
+    RUNNING = {"fast_sync": {"phase": "running"}, "deep_enrichment": {"phase": "idle"},
+               "finalize": {"phase": "idle"}}
+    IDLE = {"fast_sync": {"phase": "completed"}, "deep_enrichment": {"phase": "idle"},
+            "finalize": {"phase": "idle"}}
+
+    def _v(self, barrier, gp, *, row=False, banner=False, age=60.0):
+        import tools.playwright_smoke as ps
+
+        return ps._barrier_ui_verdict(barrier, gp, rebuilding_row_present=row,
+                                      banner_present=banner, active_for_s=age)
+
+    def test_grace_outlasts_the_dashboard_health_poll(self):
+        import tools.playwright_smoke as ps
+
+        assert ps.BARRIER_UI_GRACE_SECONDS > 10
+
+    def test_inactive_barrier_expects_nothing(self):
+        assert self._v({"active": False}, self.RUNNING) is None
+
+    def test_a1_rebuild_barrier_with_rebuilding_row_and_no_banner_agrees(self):
+        assert self._v(self.REBUILD, self.RUNNING, row=True, banner=False) is None
+
+    def test_rebuild_barrier_without_rebuilding_row_disagrees_after_grace(self):
+        assert self._v(self.REBUILD, self.RUNNING, row=False) == (
+            "rebuild_barrier_but_rebuilding_row_absent")
+
+    def test_rebuild_barrier_without_rebuilding_row_inside_grace_agrees(self):
+        assert self._v(self.REBUILD, self.RUNNING, row=False, age=9.0) is None
+
+    def test_other_barrier_banner_hidden_while_a_group_runs_agrees(self):
+        assert self._v(self.RESET, self.RUNNING, banner=False) is None
+
+    def test_other_barrier_banner_shown_while_a_group_runs_disagrees(self):
+        assert self._v(self.RESET, self.RUNNING, banner=True) == (
+            "barrier_banner_shown_while_group_running")
+
+    def test_other_barrier_with_nothing_running_needs_the_banner(self):
+        assert self._v(self.RESET, self.IDLE, banner=True) is None
+        assert self._v(self.RESET, self.IDLE, banner=False) == (
+            "barrier_active_but_indicator_absent")
+
+    def test_other_barrier_while_paused_expects_nothing(self):
+        # A paused group runs no worker; the panel's per-stage running flags
+        # drop, so either banner state is defensible.
+        paused = {**self.IDLE, "fast_sync": {"phase": "paused"}}
+        assert self._v(self.RESET, paused, banner=False) is None
+        assert self._v(self.RESET, paused, banner=True) is None
+
+    def test_rebuild_run_with_rebuilding_row_logs_no_barrier_anomaly(self, monkeypatch, tmp_path):
+        script = _rebuild_barrier_script(("rebuilding-row",))
+        ok, ctx, events = _run_watch(monkeypatch, tmp_path, script)
+        assert ok is True
+        assert [e for e in events if e["kind"].startswith("anomaly")] == []
+
+    def test_rebuild_barrier_with_nothing_running_or_paused_disagrees(self):
+        # P1 review: a Pause that settled a Rebuild All between groups left
+        # the barrier up with no run; the RebuildingRow showing is the bug.
+        assert self._v(self.REBUILD, self.IDLE, row=True) == "rebuild_barrier_without_active_run"
+        assert self._v(self.REBUILD, self.IDLE, row=False) == "rebuild_barrier_without_active_run"
+        assert self._v(self.REBUILD, self.IDLE, row=True, age=9.0) is None
+
+    def test_a_failed_runs_rebuild_barrier_names_its_cause(self):
+        # P1 review, second round: STAGE_FAILED leaves the reset barrier up
+        # by design (REFERENCE §6.2, M3), and a barrier an earlier
+        # iteration's failed run left also scores here; triage must not read
+        # either as the pause-settle orphan.
+        failed = {**self.IDLE, "fast_sync": {"phase": "failed"}}
+        cancelled = {**self.IDLE, "deep_enrichment": {"phase": "cancelled"}}
+        assert self._v(self.REBUILD, failed, row=True) == "rebuild_barrier_after_failed_run"
+        assert self._v(self.REBUILD, cancelled, row=True) == "rebuild_barrier_after_failed_run"
+
+    def test_rebuild_barrier_over_a_paused_group_agrees(self):
+        paused = {**self.IDLE, "deep_enrichment": {"phase": "paused"}}
+        assert self._v(self.REBUILD, paused, row=True) is None
+
+    def test_orphaned_rebuild_barrier_scores_an_anomaly(self, monkeypatch, tmp_path):
+        script = [(dict(s, barrier=self.REBUILD), dom, ("rebuilding-row",))
+                  for s, dom, _ in _structural_script(set(), bad_row={}, done_polls=12)]
+        ok, ctx, events = _run_watch(monkeypatch, tmp_path, script)
+        assert [a["subtype"] for a in _kinds(events, "anomaly")] == [
+            "rebuild_barrier_without_active_run"]
+
+    def test_rebuild_run_missing_rebuilding_row_scores_one_anomaly(self, monkeypatch, tmp_path):
+        script = _rebuild_barrier_script(())
+        ok, ctx, events = _run_watch(monkeypatch, tmp_path, script)
+        anomalies = _kinds(events, "anomaly")
+        assert [a["subtype"] for a in anomalies] == ["rebuild_barrier_but_rebuilding_row_absent"]
+        assert ctx.summary.anomaly_count == 1
+        # Not before the barrier has been up for the grace window.
+        import tools.playwright_smoke as ps
+
+        assert anomalies[0]["barrier_active_for_s"] >= ps.BARRIER_UI_GRACE_SECONDS
+
+
+class TestInvariantObservabilityH4:
+    """H4: I16 (and every invariant) is observable from the artifacts:
+    per-invariant evaluated / vacuous / transient / emitted counters in
+    summary.json, an `invariant_transient` event when a failing streak
+    ends below the threshold, and a scorecard Notes line for invariants
+    without a Results column."""
+
+    def test_summary_counts_every_invariant_per_poll(self, monkeypatch, tmp_path):
+        ok, ctx, events = _run_watch(monkeypatch, tmp_path, _structural_script(set(), bad_row={}))
+        s = ctx.summary.to_json()
+        counters = s["invariant_counters"]
+        assert set(counters) == {"I1", "I2", "I3", "I13", "I14", "I15", "I16"}
+        polls_after_grace = sum(1 for e in events if e["kind"] == "queue") - 8  # polls at 0..14 s
+        assert s["poll_count"] == sum(1 for e in events if e["kind"] == "queue")
+        for inv_id, c in counters.items():
+            assert c["evaluated"] == polls_after_grace, inv_id
+            assert c["transient"] == 0 and c["emitted"] == 0, inv_id
+        # I16 compares nothing while fast_sync runs (no verdicts yet) and
+        # one row once it completes.
+        assert 0 < counters["I16"]["vacuous"] < counters["I16"]["evaluated"]
+
+    def test_one_poll_invariant_failure_is_an_invariant_transient(self, monkeypatch, tmp_path):
+        no_indicator = {"state": "running", "current": False}  # I13 for one poll
+        ok, ctx, events = _run_watch(monkeypatch, tmp_path,
+                                     _structural_script({9}, bad_row=no_indicator))
+        assert ok is True
+        [t] = _kinds(events, "invariant_transient")
+        assert t["invariant_id"] == "I13" and t["ticks"] == 1
+        assert ctx.summary.invariant_counters["I13"]["transient"] == 1
+        assert _kinds(events, "invariant_failure") == []
+
+    def test_persistent_invariant_failure_still_emits(self, monkeypatch, tmp_path):
+        no_indicator = {"state": "running", "current": False}
+        ok, ctx, events = _run_watch(monkeypatch, tmp_path,
+                                     _structural_script({9, 10, 11}, bad_row=no_indicator))
+        assert ok is False
+        assert [e["invariant_id"] for e in _kinds(events, "invariant_failure")] == ["I13"]
+        assert ctx.summary.invariant_counters["I13"]["emitted"] == 1
+
+    def _summary(self, **extra):
+        base = {"mode": "rebuild", "started_at": 1.0, "ended_at": 2.0, "pass": True,
+                "desync_count": 0, "anomaly_count": 0, "invariant_failure_count": 0,
+                "error_count": 0, "stages_seen": [], "trigger_reason": "", "notes": []}
+        base.update(extra)
+        return base
+
+    def test_parse_iter_result_carries_counters_and_transients(self, tmp_path):
+        counters = {"I16": {"evaluated": 44, "vacuous": 0, "transient": 1, "emitted": 0}}
+        run_dir = _write_smoke_output(
+            tmp_path, mode="rebuild",
+            summary=self._summary(invariant_counters=counters, poll_count=52),
+            events=[
+                {"ts": 1.0, "kind": "desync_transient", "stage": "atlas",
+                 "subtype": "dom_claims_running_while_api_idle", "ticks": 1},
+                {"ts": 2.0, "kind": "desync_transient", "stage": "audit",
+                 "subtype": "api_running_dom_not_running", "ticks": 1},
+                {"ts": 3.0, "kind": "anomaly_transient",
+                 "subtype": "group_completed_but_stage_dom_running", "ticks": 1},
+                {"ts": 4.0, "kind": "invariant_transient", "invariant_id": "I16", "ticks": 1},
+            ],
+        )
+        r = parse_iter_result(_op("Op-1"), 1, run_dir)
+        assert r.status == "pass"
+        assert r.invariant_counters == counters
+        assert r.poll_count == 52
+        assert r.transients == {
+            "desync": {"dom_claims_running_while_api_idle": 1, "api_running_dom_not_running": 1},
+            "anomaly": {"group_completed_but_stage_dom_running": 1},
+            "invariant": {"I16": 1},
+        }
+
+    def test_scorecard_notes_unshipped_invariant_counters(self):
+        r = IterResult(op_id="Op-1", iter_num=1, run_dir="/r", status="pass",
+                       invariants=dict.fromkeys(SHIPPED_INVARIANTS, True),
+                       invariant_counters={
+                           "I13": {"evaluated": 44, "vacuous": 3, "transient": 0, "emitted": 0},
+                           "I16": {"evaluated": 44, "vacuous": 2, "transient": 1, "emitted": 0}},
+                       poll_count=52)
+        md = render_scorecard(_manifest_with([r]), today="2026-10-18")
+        row = next(line for line in md.splitlines() if line.startswith("| Op-1 "))
+        assert "clean" in row
+        assert ("I16 evaluated 44 of 52 polls (grace/recovery skipped), vacuous 2, "
+                "transient 1") in row
+        assert "I13 evaluated" not in row  # shipped: it has a column
+
+    def test_scorecard_drops_the_note_once_shipped(self, monkeypatch):
+        import tools.phase145_uat.run_session as rs
+
+        monkeypatch.setattr(rs, "SHIPPED_INVARIANTS", (*rs.SHIPPED_INVARIANTS, "I16"))
+        r = IterResult(op_id="Op-1", iter_num=1, run_dir="/r", status="pass",
+                       invariants=dict.fromkeys(rs.SHIPPED_INVARIANTS, True),
+                       invariant_counters={
+                           "I16": {"evaluated": 44, "vacuous": 0, "transient": 0, "emitted": 0}},
+                       poll_count=52)
+        md = rs.render_scorecard(_manifest_with([r]), today="2026-10-18")
+        assert "I16 evaluated" not in md
+
+    def test_scorecard_counts_transients_on_passing_rows(self):
+        r = IterResult(op_id="Op-4", iter_num=1, run_dir="/r", status="pass",
+                       invariants=dict.fromkeys(SHIPPED_INVARIANTS, True),
+                       transients={"desync": {"api_running_dom_not_running": 2,
+                                              "dom_claims_running_while_api_idle": 1}})
+        md = render_scorecard(_manifest_with([r]), today="2026-10-18")
+        row = next(line for line in md.splitlines() if line.startswith("| Op-4 "))
+        assert "| pass |" in row
+        assert ("transient desync×3 (api_running_dom_not_running×2, "
+                "dom_claims_running_while_api_idle×1)") in row
+
+    def test_old_manifest_rows_still_load(self):
+        r = IterResult.from_json({"op_id": "Op-1", "iter_num": 1, "run_dir": "/r",
+                                  "status": "pass", "invariants": {}, "failures": [],
+                                  "started_at": "", "ended_at": "", "notes": ""})
+        assert r.invariant_counters == {} and r.transients == {} and r.poll_count == 0
+
+
+class TestPayloadContextH5:
+    """H5: desync and anomaly payloads carry the stage's stage_results
+    entry and its group's phase / finished_at (and journal_run_id), the
+    fields the M1 triage had to reconstruct from daemon logs to tell a
+    post-completion flicker (D1/D5) from sampling skew."""
+
+    GP = {
+        "fast_sync": {"phase": "idle"},
+        "deep_enrichment": {"phase": "idle"},
+        "finalize": {"phase": "completed", "finished_at": 1760000061.4,
+                     "journal_run_id": "run-7", "stage_results": {"atlas": "completed"}},
+    }
+
+    def test_stage_context_reads_the_stages_group_slot(self):
+        import tools.playwright_smoke as ps
+
+        assert ps._stage_context(self.GP, "atlas") == {
+            "group": "finalize", "group_phase": "completed",
+            "group_finished_at": 1760000061.4, "journal_run_id": "run-7",
+            "stage_result": "completed",
+        }
+
+    def test_stage_context_tolerates_an_empty_slot(self):
+        import tools.playwright_smoke as ps
+
+        assert ps._stage_context(self.GP, "structural") == {
+            "group": "fast_sync", "group_phase": "idle", "group_finished_at": None,
+            "journal_run_id": None, "stage_result": None,
+        }
+
+    def test_desync_and_transient_payloads_carry_context(self, monkeypatch, tmp_path):
+        bad = {"state": "idle", "current": True}
+        _, _, events = _run_watch(monkeypatch, tmp_path,
+                                  _structural_script({9, 10}, bad_row=bad))
+        [d] = _kinds(events, "desync")
+        assert d["group"] == "fast_sync" and d["group_phase"] == "running"
+        assert "group_finished_at" in d and "stage_result" in d
+        _, _, events = _run_watch(monkeypatch, tmp_path / "t", _structural_script({9}, bad_row=bad))
+        [t] = _kinds(events, "desync_transient")
+        assert t["group_phase"] == "running" and "stage_result" in t
+
+    def test_group_phase_anomaly_payload_carries_context(self, tmp_path):
+        import tools.playwright_smoke as ps
+
+        ctx = ps.RunContext(tmp_path / "rebuild", "rebuild", verbose=False)
+        gate = ps._PersistenceGate()
+        for t in (1.0, 3.0):
+            ps._check_group_phase_consistency(
+                {}, self.GP, {"atlas": {"state": "running", "progress": 67}}, ctx, t, gate)
+        [a] = [json.loads(line) for line in ctx.events_path.read_text().splitlines()
+               if json.loads(line)["kind"] == "anomaly"]
+        assert a["stage_result"] == "completed"
+        assert a["group_finished_at"] == 1760000061.4
+        assert a["journal_run_id"] == "run-7"
+
+    def test_disk_anomaly_payload_carries_context(self, tmp_path):
+        import tools.playwright_smoke as ps
+
+        (tmp_path / "repo" / ".sourceprep").mkdir(parents=True)
+        ctx = ps.RunContext(tmp_path / "rebuild", "rebuild", verbose=False)
+        gp = {"fast_sync": {"phase": "running", "current_stage": "catalogue",
+                            "stage_results": {"structural": "completed"}}}
+        ps._check_disk_consistency(tmp_path / "repo", {}, gp, ctx, 1.0)
+        [a] = [json.loads(line) for line in ctx.events_path.read_text().splitlines()]
+        assert a["subtype"] == "api_complete_disk_missing_manifest"
+        assert a["group_phase"] == "running" and a["stage_result"] == "completed"
+
+    def test_barrier_anomaly_payload_carries_group_phases(self, monkeypatch, tmp_path):
+        script = _rebuild_barrier_script(())
+        _, _, events = _run_watch(monkeypatch, tmp_path, script)
+        [a] = _kinds(events, "anomaly")
+        assert a["groups"]["fast_sync"] == {"phase": "running", "finished_at": None}
+        assert set(a["groups"]) == {"fast_sync", "deep_enrichment", "finalize"}
+
+
+class TestOp5IterationAdvisoryH6:
+    """H6: one Op-5 iteration samples one pause point, so a session with
+    fewer than RECOMMENDED_MIN_ITERATIONS Op-5 iterations says so at
+    start and in the scorecard header. The default --iterations (3) meets
+    it; an explicit lower value is still honoured."""
+
+    def test_op5_recommends_at_least_three_iterations(self):
+        import tools.phase145_uat.run_session as rs
+
+        assert rs.RECOMMENDED_MIN_ITERATIONS["Op-5"] >= 3
+
+    def test_default_iterations_meet_every_recommendation(self):
+        import tools.phase145_uat.run_session as rs
+
+        assert rs._iteration_advisories(3, [op.id for op in OPERATIONS]) == []
+
+    def test_low_iteration_count_with_op5_is_advised(self):
+        import tools.phase145_uat.run_session as rs
+
+        [note] = rs._iteration_advisories(1, ["Op-1", "Op-5"])
+        assert "Op-5" in note and "1 iteration" in note and "≥3" in note
+
+    def test_low_iteration_count_without_op5_is_not_advised(self):
+        import tools.phase145_uat.run_session as rs
+
+        assert rs._iteration_advisories(1, ["Op-1", "Op-2"]) == []
+
+    def test_scorecard_header_carries_the_advisory(self):
+        m = _manifest_with([])
+        m.iterations = 1
+        md = render_scorecard(m, today="2026-10-18")
+        header = md.split("## Results")[0]
+        assert "Op-5" in header and "≥3" in header
+
+    def test_main_prints_the_advisory_at_session_start(self):
+        import inspect
+
+        import tools.phase145_uat.run_session as rs
+
+        assert "_iteration_advisories(" in inspect.getsource(rs.main)
+
+
+def _with_dom(script: list, rows: dict, polls) -> list:
+    """Copy of `script` whose polls in `polls` render `rows` instead."""
+    out = list(script)
+    for i in polls:
+        status, _dom, testids = out[i]
+        out[i] = (status, rows, testids)
+    return out
+
+
+class TestGateReviewFixes:
+    """Fixes from the adversarial review of H1–H6 (2026-10-18)."""
+
+    SETTLE_POLL = 18  # _structural_script: completed from poll 14, settle 8 s later
+    IDLE_LIE = {"structural": {"state": "running", "current": True}}
+
+    def test_one_poll_hit_on_the_settle_poll_is_counted(self, monkeypatch, tmp_path):
+        # Pre-fix the watch returned on the settle poll and the pending
+        # streak vanished: no desync, no transient, an orphaned screenshot.
+        script = _with_dom(_structural_script(set(), bad_row={}), self.IDLE_LIE,
+                           [self.SETTLE_POLL])
+        ok, ctx, events = _run_watch(monkeypatch, tmp_path, script)
+        assert ok is True
+        assert [e["subtype"] for e in _kinds(events, "desync_transient")] == [
+            "dom_claims_running_while_api_idle"]
+
+    def test_disagreement_starting_on_the_settle_poll_still_fails(self, monkeypatch, tmp_path):
+        base = _structural_script(set(), bad_row={})
+        script = _with_dom(base, self.IDLE_LIE, range(self.SETTLE_POLL, len(base)))
+        ok, ctx, events = _run_watch(monkeypatch, tmp_path, script)
+        assert ok is False
+        assert [e["subtype"] for e in _kinds(events, "desync")] == [
+            "dom_claims_running_while_api_idle"]
+
+    def test_watch_timeout_flushes_pending_streaks(self, monkeypatch, tmp_path):
+        # fast_sync never finishes; the last poll before the budget runs out
+        # shows a one-poll lag. It must still be logged.
+        good = {"structural": {"state": "running", "current": True}}
+        bad = {"structural": {"state": "complete", "current": True}}
+        running = _fs_status("running", current="structural")
+        script = [(running, good, ())] * 15 + [(running, bad, ())] + [(running, good, ())] * 5
+        ok, ctx, events = _run_watch(monkeypatch, tmp_path, script, max_seconds=31)
+        assert ok is False  # the timeout itself
+        assert [e["subtype"] for e in _kinds(events, "desync_transient")] == [
+            "api_running_dom_not_running"]
+
+    def test_scheduled_refresh_breaks_a_desync_streak(self, monkeypatch, tmp_path):
+        # One-poll lag on the poll before an Op-3 reload and another on the
+        # first poll after it are two transients, not a 2-poll desync.
+        bad = {"structural": {"state": "complete", "current": True}}
+        script = _with_dom(_structural_script(set(), bad_row={}), bad, [9, 10])
+        script = [(s, d, (*t, "pipeline-panel")) for s, d, t in script]
+        ok, ctx, events = _run_watch(monkeypatch, tmp_path, script, refresh_at_secs=19.0)
+        assert ok is True
+        assert _kinds(events, "desync") == []
+        assert len(_kinds(events, "desync_transient")) == 2
+
+    def test_barrier_grace_restarts_after_a_scheduled_refresh(self, monkeypatch, tmp_path):
+        rebuild = {"active": True, "reason": "rebuild", "scope": "all"}
+        script = []
+        for i, (s, d, _t) in enumerate(_structural_script(set(), bad_row={})):
+            row = () if i in (10, 11, 12) else ("rebuilding-row",)  # remount gap
+            bar = rebuild if s["fast_sync"]["phase"] == "running" else {"active": False}
+            script.append((dict(s, barrier=bar), d, (*row, "pipeline-panel")))
+        ok, ctx, events = _run_watch(monkeypatch, tmp_path, script, refresh_at_secs=19.0)
+        assert [e for e in events if e["kind"] == "anomaly"] == []
+
+    def test_barrier_grace_restarts_when_the_reason_changes(self, monkeypatch, tmp_path):
+        reset = {"active": True, "reason": "full_reset", "scope": "all"}
+        rebuild = {"active": True, "reason": "rebuild", "scope": "all"}
+        script = []
+        for i, (s, d, _t) in enumerate(_structural_script(set(), bad_row={})):
+            if i < 10:
+                script.append((dict(s, barrier=reset), d, ()))  # running: banner hidden
+            else:
+                row = () if i in (10, 11, 12) else ("rebuilding-row",)
+                bar = rebuild if s["fast_sync"]["phase"] == "running" else {"active": False}
+                script.append((dict(s, barrier=bar), d, row))
+        ok, ctx, events = _run_watch(monkeypatch, tmp_path, script)
+        assert [e for e in events if e["kind"] == "anomaly"] == []
+
+    def test_progress_gap_with_moving_numbers_still_scores(self, tmp_path):
+        import tools.playwright_smoke as ps
+
+        ctx = ps.RunContext(tmp_path / "rebuild", "rebuild", verbose=False)
+        gate = ps._PersistenceGate()
+        fired = [
+            ps._gate_desync(ctx, _FakePage(), gate, "enrichment",
+                            ("progress_gap", f"api={40 + i}% dom={20 + i}%"),
+                            api_state="running", api_progress=40 + i,
+                            dom_row={"state": "running", "progress": 20 + i},
+                            group_phase={}, now=float(i))
+            for i in range(3)
+        ]
+        assert fired == [False, True, False]
+
+    def test_main_prints_the_op5_advisory(self, capsys, tmp_path):
+        import tools.phase145_uat.run_session as rs
+
+        rc = rs.main(["--project-id", "p", "--iterations", "1", "--operations", "Op-5",
+                      "--api-url", "http://127.0.0.1:1", "--out-root", str(tmp_path / "o"),
+                      "--output", str(tmp_path / "s.md")])
+        assert rc == 3  # unreachable daemon, after the advisory
+        assert "NOTE: Op-5 runs 1 iteration" in capsys.readouterr().out
+
+    def test_scorecard_legend_says_desyncs_are_two_poll_gated(self):
+        md = render_scorecard(_manifest_with([]), today="2026-10-18")
+        legend = md.split("## Results")[0]
+        assert "2 consecutive polls" in legend
+
+    def test_scorecard_counter_note_says_what_the_denominator_is(self):
+        r = IterResult(op_id="Op-1", iter_num=1, run_dir="/r", status="pass",
+                       invariants=dict.fromkeys(SHIPPED_INVARIANTS, True),
+                       invariant_counters={
+                           "I16": {"evaluated": 44, "vacuous": 0, "transient": 0, "emitted": 0}},
+                       poll_count=52)
+        md = render_scorecard(_manifest_with([r]), today="2026-10-18")
+        assert "I16 evaluated 44 of 52 polls (grace/recovery skipped)" in md
+
+    def test_iter_result_ignores_unknown_manifest_keys(self):
+        # A manifest written by a newer harness must still load here.
+        r = IterResult.from_json({"op_id": "Op-1", "iter_num": 1, "run_dir": "/r",
+                                  "status": "pass", "from_the_future": 1})
+        assert r.op_id == "Op-1"
+
+
+def _de_status(phase: str, current: str = "group_reasoning") -> dict:
+    return {
+        "fast_sync": {"phase": "completed", "stage_results": {}},
+        "deep_enrichment": {"phase": phase, "current_stage": current, "stage_results": {}},
+        "finalize": {"phase": "idle"},
+        "barrier": {"active": False},
+    }
+
+
+class TestOp5LiveRunFixes:
+    """Found by the live re-run on the final H1–H6 harness (Op-5,
+    run_20261018T191344Z): the pause POST blocked the loop 30.6 s (the
+    route waits up to 30 s on the worker flush), so the overdue resume
+    fired one poll after the pause landed. The one paused poll (panel not
+    yet painting paused) and the first post-resume poll (stale paused API
+    sample) chained into a scored api_paused_dom_not_paused."""
+
+    RUNNING = {"group_reasoning": {"state": "rebuilding", "current": True}}
+    PAUSED = {"group_reasoning": {"state": "paused", "current": True}}
+
+    def _script(self, *, lag_last_paused: bool) -> list:
+        # Polls are 2 s apart. Pause fires at 25 s (between polls 12 and 13),
+        # resume at 55 s (between polls 27 and 28).
+        s = [(_de_status("running"), self.RUNNING, ())] * 13
+        s += [(_de_status("paused"), self.PAUSED, ())] * 14            # polls 13-26
+        s += [(_de_status("paused"),
+               self.RUNNING if lag_last_paused else self.PAUSED, ())]  # poll 27
+        s += [(_de_status("paused"), self.RUNNING, ())]                 # 28: stale API sample
+        s += [(_de_status("running"), self.RUNNING, ())] * 4
+        done = {"fast_sync": {"phase": "completed"}, "deep_enrichment": {"phase": "completed"},
+                "finalize": {"phase": "idle"}, "barrier": {"active": False}}
+        s += [(done, {"group_reasoning": {"state": "complete"}}, ())] * 8
+        return s
+
+    def test_a_desync_streak_does_not_straddle_a_resume(self, monkeypatch, tmp_path):
+        ok, ctx, events = _run_watch(monkeypatch, tmp_path, self._script(lag_last_paused=True),
+                                     pause_at_secs=25.0, resume_at_secs=55.0)
+        assert [n["detail"] for n in _kinds(events, "note")
+                if n["detail"].endswith("_fired")] == [
+            "scheduled_pause_fired", "scheduled_resume_fired"]
+        assert _kinds(events, "desync") == []
+        assert [t["subtype"] for t in _kinds(events, "desync_transient")] == [
+            "api_paused_dom_not_paused", "api_paused_dom_not_paused"]
+        assert ok is True
+
+    def test_a_paused_row_that_never_paints_still_fails(self, monkeypatch, tmp_path):
+        # The rule is not weakened: a paused stage that keeps spinning for
+        # the pause window scores.
+        s = self._script(lag_last_paused=True)
+        s = [(st, self.RUNNING if st["deep_enrichment"]["phase"] == "paused" else d, t)
+             for st, d, t in s]
+        ok, ctx, events = _run_watch(monkeypatch, tmp_path, s,
+                                     pause_at_secs=25.0, resume_at_secs=55.0)
+        assert ok is False
+        assert [d["subtype"] for d in _kinds(events, "desync")] == ["api_paused_dom_not_paused"]
+
+    def test_resume_waits_the_planned_window_after_a_slow_pause(self, monkeypatch, tmp_path):
+        # The pause POST blocks 30 s: the planned 30 s paused window starts
+        # when it returns, so the resume lands about 30 s later, not at once.
+        s = [(_de_status("running"), self.RUNNING, ())] * 13
+        s += [(_de_status("paused"), self.PAUSED, ())] * 30
+        s += [(_de_status("running"), self.RUNNING, ())] * 4
+        done = {"fast_sync": {"phase": "completed"}, "deep_enrichment": {"phase": "completed"},
+                "finalize": {"phase": "idle"}, "barrier": {"active": False}}
+        s += [(done, {"group_reasoning": {"state": "complete"}}, ())] * 8
+        ok, ctx, events = _run_watch(monkeypatch, tmp_path, s, max_seconds=300,
+                                     pause_at_secs=25.0, resume_at_secs=55.0,
+                                     pause_blocks_s=30.0)
+        notes = {n["detail"]: n for n in _kinds(events, "note")}
+        pause_done = 25.0 + 30.0
+        assert notes["scheduled_resume_fired"]["elapsed_s"] >= pause_done + 30.0 - 0.5
+        assert notes["scheduled_resume_deferred"]["resume_at_s"] >= pause_done + 30.0 - 0.5
+
+
+class TestPauseObservedP1Review:
+    """P1 review: under P1 a Pause can settle the group COMPLETED (its last
+    stage finished during the flush), and the harness scored that as a
+    clean Op-5 pass: the 200 counted as a pause that fired, the
+    resume-never-fired note never reached the scorecard, and the iteration
+    counted as a pause sample. The pause POST also blocked the loop, so
+    PAUSING was never polled."""
+
+    REBUILD = {"active": True, "reason": "rebuild", "scope": "all"}
+    RUNNING = {"knowledge": {"state": "rebuilding", "current": True}}
+
+    def _running(self) -> dict:
+        return {
+            "fast_sync": {"phase": "running", "current_stage": "knowledge", "stage_results": {}},
+            "deep_enrichment": {"phase": "idle"}, "finalize": {"phase": "idle"},
+            "barrier": self.REBUILD,
+        }
+
+    def _settled(self, deep: dict) -> dict:
+        return {
+            "fast_sync": {"phase": "completed", "current_stage": None,
+                          "stage_results": {"knowledge": "completed"}, "finished_at": 60.0},
+            "deep_enrichment": deep, "finalize": {"phase": "idle"},
+            "barrier": self.REBUILD,
+        }
+
+    def test_a_pause_that_settles_the_run_is_noted_and_observes_no_paused_window(
+        self, monkeypatch, tmp_path,
+    ):
+        # The pre-fix product: fast_sync completes, nothing chained, the
+        # scope=all barrier stays up with no run.
+        s = [(self._running(), self.RUNNING, ("rebuilding-row",))] * 13
+        s += [(self._settled({"phase": "idle"}), {"knowledge": {"state": "complete"}},
+               ("rebuilding-row",))] * 20
+        ok, ctx, events = _run_watch(monkeypatch, tmp_path, s, max_seconds=200,
+                                     pause_at_secs=25.0, resume_at_secs=55.0)
+        notes = {n["detail"]: n for n in _kinds(events, "note")}
+        assert notes["scheduled_pause_settled"]["group"] == "fast_sync"
+        assert notes["scheduled_pause_settled"]["phase"] == "completed"
+        assert notes["scheduled_pause_settled"]["paused_group"] is None
+        assert ctx.summary.pause_scheduled is True
+        assert ctx.summary.paused_poll_count == 0
+        assert [a["subtype"] for a in _kinds(events, "anomaly")] == [
+            "rebuild_barrier_without_active_run"]
+        # P1 review, second round: the exact P1 regression is a §6.1
+        # violation, not a missed sample, so the iteration fails.
+        assert [e["detail"] for e in _kinds(events, "error")] == ["pause_settled_rebuild_not_parked"]
+        assert ok is False
+
+    def test_a_pause_parked_in_the_next_group_is_a_paused_window_and_resumed_there(
+        self, monkeypatch, tmp_path,
+    ):
+        # The fixed product: the rebuild's next group starts parked.
+        parked = {"phase": "paused", "current_stage": "enrichment", "stage_results": {}}
+        paused_rows = {"knowledge": {"state": "complete"},
+                       "enrichment": {"state": "paused", "current": True}}
+        s = [(self._running(), self.RUNNING, ("rebuilding-row",))] * 13
+        s += [(self._settled(parked), paused_rows, ("rebuilding-row",))] * 20
+        s += [(self._settled({"phase": "completed", "stage_results": {}}),
+               {"knowledge": {"state": "complete"}}, ())] * 8
+        captured: dict = {}
+        ok, ctx, events = _run_watch(monkeypatch, tmp_path, s, max_seconds=200,
+                                     pause_at_secs=25.0, resume_at_secs=55.0,
+                                     api_hook=lambda api: captured.setdefault("api", api))
+        [settled] = [n for n in _kinds(events, "note") if n["detail"] == "scheduled_pause_settled"]
+        assert settled["paused_group"] == "deep_enrichment"
+        assert ctx.summary.paused_poll_count > 0
+        assert captured["api"].calls == [("pause", "fast_sync"), ("resume", "deep_enrichment")]
+
+    PARKED = {"phase": "paused", "current_stage": "enrichment", "stage_results": {}}
+    PAUSED_ROWS = {"knowledge": {"state": "complete"},
+                   "enrichment": {"state": "paused", "current": True}}
+
+    def _parked_script(self, *, stale_pausing: int) -> list:
+        """The fixed product, with `stale_pausing` stale PAUSING bodies (the
+        status cache's 2 s timeout fallback) served right after the pause
+        POST returned."""
+        pausing = dict(self._running())
+        pausing["fast_sync"] = dict(pausing["fast_sync"], phase="pausing")
+        s = [(self._running(), self.RUNNING, ("rebuilding-row",))] * 13
+        s += [(pausing, self.RUNNING, ("rebuilding-row",))] * stale_pausing
+        s += [(self._settled(self.PARKED), self.PAUSED_ROWS, ("rebuilding-row",))] * 20
+        s += [(self._settled({"phase": "completed", "stage_results": {}}),
+               {"knowledge": {"state": "complete"}}, ())] * 8
+        return s
+
+    def test_the_pause_body_reports_the_settle_over_a_stale_pausing_poll(
+        self, monkeypatch, tmp_path,
+    ):
+        # P1 review, second round: the check after the POST ran once and
+        # took "pausing" as fine; after a 2xx only a stale body says so. It
+        # cleared itself, logged no settle and never retargeted: the resume
+        # went to fast_sync and the parked deep enrichment was never resumed.
+        captured: dict = {}
+        ok, ctx, events = _run_watch(
+            monkeypatch, tmp_path, self._parked_script(stale_pausing=1), max_seconds=200,
+            pause_at_secs=25.0, resume_at_secs=55.0,
+            pause_result={"paused": False, "group": "fast_sync", "phase": "completed",
+                          "paused_group": "deep_enrichment"},
+            api_hook=lambda api: captured.setdefault("api", api),
+        )
+        [settled] = [n for n in _kinds(events, "note") if n["detail"] == "scheduled_pause_settled"]
+        assert settled["source"] == "pause_response"
+        assert (settled["group"], settled["paused_group"]) == ("fast_sync", "deep_enrichment")
+        assert captured["api"].calls == [("pause", "fast_sync"), ("resume", "deep_enrichment")]
+        assert _kinds(events, "error") == []
+
+    def test_without_the_field_the_check_waits_out_a_stale_pausing_poll(
+        self, monkeypatch, tmp_path,
+    ):
+        captured: dict = {}
+        ok, ctx, events = _run_watch(
+            monkeypatch, tmp_path, self._parked_script(stale_pausing=2), max_seconds=200,
+            pause_at_secs=25.0, resume_at_secs=55.0,
+            api_hook=lambda api: captured.setdefault("api", api),
+        )
+        [settled] = [n for n in _kinds(events, "note") if n["detail"] == "scheduled_pause_settled"]
+        assert settled["source"] == "status_poll"
+        assert settled["paused_group"] == "deep_enrichment"
+        assert captured["api"].calls == [("pause", "fast_sync"), ("resume", "deep_enrichment")]
+
+    def test_a_reported_settle_that_parked_nothing_in_a_rebuild_all_fails(
+        self, monkeypatch, tmp_path,
+    ):
+        s = [(self._running(), self.RUNNING, ("rebuilding-row",))] * 13
+        s += [(self._settled({"phase": "idle"}), {"knowledge": {"state": "complete"}},
+               ("rebuilding-row",))] * 20
+        ok, ctx, events = _run_watch(
+            monkeypatch, tmp_path, s, max_seconds=200, pause_at_secs=25.0, resume_at_secs=55.0,
+            pause_result={"paused": False, "group": "fast_sync", "phase": "completed",
+                          "paused_group": None},
+        )
+        [err] = _kinds(events, "error")
+        assert err["detail"] == "pause_settled_rebuild_not_parked"
+        assert (err["group"], err["paused_group"]) == ("fast_sync", None)
+        assert err["barrier"] == {"active": True, "reason": "rebuild", "scope": "all"}
+        assert ok is False
+
+    def test_a_settle_outside_a_rebuild_all_is_not_a_violation(self, monkeypatch, tmp_path):
+        # A plain Run's pause that settles fast_sync chains nothing, by design.
+        plain = {"active": False}
+        s = [(dict(self._running(), barrier=plain), self.RUNNING, ())] * 13
+        s += [(dict(self._settled({"phase": "idle"}), barrier=plain),
+               {"knowledge": {"state": "complete"}}, ())] * 20
+        ok, ctx, events = _run_watch(
+            monkeypatch, tmp_path, s, max_seconds=200, pause_at_secs=25.0, resume_at_secs=55.0,
+            pause_result={"paused": False, "group": "fast_sync", "phase": "completed",
+                          "paused_group": None},
+        )
+        assert _kinds(events, "error") == []
+        assert any(n["detail"] == "scheduled_pause_settled" for n in _kinds(events, "note"))
+
+    def test_polling_continues_while_the_pause_post_waits_out_the_flush(
+        self, monkeypatch, tmp_path,
+    ):
+        pausing = dict(self._running(), barrier={"active": False})
+        pausing["fast_sync"] = dict(pausing["fast_sync"], phase="pausing")
+        paused = dict(pausing, fast_sync=dict(pausing["fast_sync"], phase="paused"))
+        s = [(dict(self._running(), barrier={"active": False}), self.RUNNING, ())] * 13
+        s += [(pausing, {"knowledge": {"state": "paused", "current": True}}, ())] * 10
+        s += [(paused, {"knowledge": {"state": "paused", "current": True}}, ())] * 40
+        ok, ctx, events = _run_watch(monkeypatch, tmp_path, s, max_seconds=200,
+                                     pause_at_secs=25.0, resume_at_secs=55.0,
+                                     pause_blocks_s=20.0)
+        fired = next(n for n in _kinds(events, "note") if n["detail"] == "scheduled_pause_fired")
+        returned = next(n for n in _kinds(events, "note")
+                        if n["detail"] == "scheduled_pause_returned")
+        polls_while_pending = [q for q in _kinds(events, "queue")
+                               if fired["ts"] < q["ts"] < returned["ts"]]
+        assert len(polls_while_pending) >= 9  # a poll every 2 s through the 20 s flush
+        assert ctx.summary.pausing_poll_count >= 9
+        assert ctx.summary.paused_poll_count > 0
+        assert not any(n["detail"] == "scheduled_pause_settled" for n in _kinds(events, "note"))
+
+    def test_resume_never_fires_while_the_pause_post_is_pending(self):
+        import tools.playwright_smoke as ps
+
+        _, resumed, actions = ps._advance_pause_actions(
+            80.0, pause_at_secs=25.0, resume_at_secs=55.0, pause_fired=True,
+            resume_fired=False, pause_target_available=False, polls_since_pause=5,
+            pause_pending=True,
+        )
+        assert actions == [] and resumed is False
+
+    def test_summary_carries_the_paused_window(self):
+        import tools.playwright_smoke as ps
+
+        s = ps.ModeSummary(mode="rebuild", started_at=1.0)
+        assert {"pause_scheduled", "paused_poll_count", "pausing_poll_count"} <= set(s.to_json())
+
+    # ── run_session ──
+
+    def _summary(self, **extra):
+        base = {"mode": "rebuild", "started_at": 1.0, "ended_at": 2.0, "pass": True,
+                "desync_count": 0, "anomaly_count": 0, "invariant_failure_count": 0,
+                "error_count": 0, "stages_seen": [], "trigger_reason": "", "notes": []}
+        base.update(extra)
+        return base
+
+    @pytest.mark.parametrize("detail", [
+        "scheduled_pause_settled", "scheduled_pause_never_fired",
+        "scheduled_resume_never_fired", "scheduled_pause_rejected", "scheduled_resume_rejected",
+    ])
+    def test_parse_iter_result_notes_a_pause_without_a_paused_window(self, tmp_path, detail):
+        run_dir = _write_smoke_output(
+            tmp_path, mode="rebuild",
+            summary=self._summary(pause_scheduled=True, paused_poll_count=0),
+            events=[{"ts": 1.0, "kind": "note", "detail": detail}],
+        )
+        r = parse_iter_result(_op("Op-5"), 1, run_dir)
+        assert r.status == "pass"
+        assert "no paused window observed" in r.notes
+        assert detail in r.notes
+        assert r.paused_polls == 0
+
+    def test_parse_iter_result_keeps_a_paused_iteration_clean(self, tmp_path):
+        run_dir = _write_smoke_output(
+            tmp_path, mode="rebuild",
+            summary=self._summary(pause_scheduled=True, paused_poll_count=14),
+            events=[{"ts": 1.0, "kind": "note", "detail": "scheduled_pause_returned"}],
+        )
+        r = parse_iter_result(_op("Op-5"), 1, run_dir)
+        assert r.notes == ""
+        assert r.paused_polls == 14
+
+    def test_parse_iter_result_notes_scored_anomalies(self, tmp_path):
+        run_dir = _write_smoke_output(
+            tmp_path, mode="rebuild", summary=self._summary(anomaly_count=1),
+            events=[{"ts": 1.0, "kind": "anomaly",
+                     "subtype": "rebuild_barrier_without_active_run"}],
+        )
+        r = parse_iter_result(_op("Op-1"), 1, run_dir)
+        assert r.status == "pass"
+        assert "anomaly×1 'rebuild_barrier_without_active_run'" in r.notes
+
+    def test_scorecard_does_not_call_a_pause_without_a_paused_window_clean(self):
+        r = IterResult(op_id="Op-5", iter_num=1, run_dir="/r", status="pass",
+                       invariants=dict.fromkeys(SHIPPED_INVARIANTS, True),
+                       notes="no paused window observed (scheduled_pause_settled)",
+                       paused_polls=0)
+        md = render_scorecard(_manifest_with([r]), today="2026-10-18")
+        row = next(line for line in md.splitlines() if line.startswith("| Op-5 "))
+        assert "clean" not in row
+        assert "no paused window observed" in row
+
+    def test_an_iteration_without_a_paused_window_is_not_a_pause_sample(self):
+        import tools.phase145_uat.run_session as rs
+
+        rows = [IterResult(op_id="Op-5", iter_num=i, run_dir="/r", status="pass",
+                           invariants=dict.fromkeys(SHIPPED_INVARIANTS, True),
+                           paused_polls=polls)
+                for i, polls in enumerate([12, 0, 9], start=1)]
+        m = _manifest_with(rows)
+        m.iterations = 3
+        m.operations = ["Op-5"]
+        [note] = rs._pause_sample_advisories(m)
+        assert "Op-5" in note and "2 of 3" in note and "≥3" in note
+        md = rs.render_scorecard(m, today="2026-10-18")
+        assert "2 of 3" in md.split("## Results")[0]
+
+    def test_the_settle_note_names_the_group_and_what_was_parked(self, tmp_path):
+        run_dir = _write_smoke_output(
+            tmp_path, mode="rebuild",
+            summary=self._summary(pause_scheduled=True, paused_poll_count=0),
+            events=[{"ts": 1.0, "kind": "note", "detail": "scheduled_pause_settled",
+                     "group": "fast_sync", "paused_group": None}],
+        )
+        r = parse_iter_result(_op("Op-5"), 1, run_dir)
+        assert "scheduled_pause_settled fast_sync→none" in r.notes
+
+    def test_a_failed_row_keeps_its_failure_summary_beside_other_notes(self, tmp_path):
+        # P1 review, second round: anomaly and pause notes filled r.notes, so
+        # render_scorecard's `r.notes or _summarise_failures(...)` dropped
+        # the failure summary; I16, which has no column, went unnamed.
+        inv = [{"ts": 1.0, "kind": "invariant_failure", "invariant_id": i, "evidence": {}}
+               for i in ("I13", "I13", "I16")]
+        run_dir = _write_smoke_output(
+            tmp_path, mode="rebuild",
+            summary=self._summary(**{"pass": False}, anomaly_count=1, pause_scheduled=True,
+                                  paused_poll_count=12),
+            events=[*inv,
+                    {"ts": 2.0, "kind": "anomaly", "subtype": "rebuild_barrier_without_active_run"},
+                    {"ts": 3.0, "kind": "note", "detail": "scheduled_resume_rejected"}],
+        )
+        r = parse_iter_result(_op("Op-5"), 1, run_dir)
+        assert r.status == "fail"
+        assert r.notes.startswith("I13 ×2; I16 ×1; anomaly×1")
+        md = render_scorecard(_manifest_with([r]), today="2026-10-18")
+        row = next(line for line in md.splitlines() if line.startswith("| Op-5 "))
+        assert "I13 ×2; I16 ×1" in row
+
+    def test_the_scorecard_names_the_failures_of_a_row_recorded_without_them(self):
+        r = IterResult(op_id="Op-5", iter_num=1, run_dir="/r", status="fail",
+                       invariants={**dict.fromkeys(SHIPPED_INVARIANTS, True), "I13": False},
+                       failures=[{"invariant_id": "I16", "count": 1, "first_evidence": {}}],
+                       notes="anomaly×1 'x'")
+        md = render_scorecard(_manifest_with([r]), today="2026-10-18")
+        row = next(line for line in md.splitlines() if line.startswith("| Op-5 "))
+        assert "I16 ×1; anomaly×1" in row
+
+    def test_err_and_skip_rows_are_not_pause_samples(self):
+        # P1 review, second round: rows with paused_polls None counted as
+        # samples, ERR (missing summary) and skip (daemon down) rows too.
+        import tools.phase145_uat.run_session as rs
+
+        def row(i, status, polls=None):
+            return IterResult(op_id="Op-5", iter_num=i, run_dir="/r", status=status,
+                              invariants=dict.fromkeys(SHIPPED_INVARIANTS, True),
+                              paused_polls=polls)
+
+        for rows in ([row(1, "error"), row(2, "error"), row(3, "error")],
+                     [row(1, "error"), row(2, "skipped"), row(3, "pass", 0)]):
+            m = _manifest_with(rows)
+            m.iterations = 3
+            m.operations = ["Op-5"]
+            [note] = rs._pause_sample_advisories(m)
+            assert "0 of 3" in note
+
+    def test_older_rows_without_the_count_still_count_as_samples(self):
+        import tools.phase145_uat.run_session as rs
+
+        rows = [IterResult(op_id="Op-5", iter_num=i, run_dir="/r", status="pass",
+                           invariants=dict.fromkeys(SHIPPED_INVARIANTS, True))
+                for i in (1, 2, 3)]
+        m = _manifest_with(rows)
+        m.iterations = 3
+        m.operations = ["Op-5"]
+        assert rs._pause_sample_advisories(m) == []

@@ -57,6 +57,17 @@ in [`01_REORIENTATION_2026-09-08.md`](01_REORIENTATION_2026-09-08.md).
 
 ---
 
+## Requirements handed over from Phase 145 (2026-10-06)
+
+From `docs/Phase145_Pipeline-UI-Reliability/ROADMAP_state-ownership_2026-10-06.md` §4 M5. They add requirements; Phase 150 still owns chrome, sidebar and Compact.
+
+- [ ] **Queue surface (S3/S9):** show every group whose S1 phase is `queued`, not only what the scheduler reports — closes Phase 145 §2f/§2p UI side (harness invariant I4).
+- [ ] **Global control bar:** reads Phase 148's S0 once it exists (roadmap M4).
+- [ ] **Compact (S4):** use the pipeline panel's resolved row states (`stageResolver.ts`, Phase 145 M1) so Compact and the full panel cannot disagree.
+- [ ] **Pipeline panel:** stage-row state stays owned by Phase 145; `resolveRow` is the only path to a row state. Archeology's three-wave view (S2, landed `2a12a97c`) is unaffected — it replaces the stage list when enabled.
+
+---
+
 ## Nothing blocking on Eric
 
 All four reorientation questions decided 2026-09-08 (README decision

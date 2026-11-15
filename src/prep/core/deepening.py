@@ -665,6 +665,13 @@ class DeepeningLoop:
             progress_callback("deepening_complete", result.iterations, self.max_iterations)
 
         if paused:
+            result.convergence = {
+                "paused": True,
+                "pause_info": {
+                    "project_id": pause_project,
+                    "endpoint_id": pause_endpoint,
+                },
+            }
             logger.info(
                 "Deepening paused: %d iterations, %d enriched, %d re-enriched in %.1fs "
                 "(project=%s endpoint=%s) — will resume next run",

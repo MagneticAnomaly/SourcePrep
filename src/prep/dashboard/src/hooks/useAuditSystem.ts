@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect } from 'react'
 import { useApiClient } from '@prep/ui'
 import type { AuditFinding, AuditStatus, AuditReport } from '@prep/ui'
 import { useStageRegenerate } from './useStageRegenerate'
+import { useProjectBoundState } from './useProjectBoundState'
 
 export interface UseAuditSystemReturn {
   auditStatus: AuditStatus | null
@@ -16,7 +17,7 @@ export interface UseAuditSystemReturn {
 
 export function useAuditSystem(
   selectedProjectId: string | null,
-  options?: { signal?: AbortSignal; isHydrating?: boolean }
+  options?: { signal?: AbortSignal; isHydrating?: boolean; visibleProjectId?: string | null }
 ): UseAuditSystemReturn {
   const api = useApiClient()
 
@@ -25,11 +26,14 @@ export function useAuditSystem(
   // handles completion polling).
   void options
 
-  const [auditStatus, setAuditStatus] = useState<AuditStatus | null>(null)
-  const [auditFindings, setAuditFindings] = useState<AuditFinding[]>([])
-  const [auditReports, setAuditReports] = useState<AuditReport[]>([])
-  const [auditReportContent, setAuditReportContent] = useState<string | null>(null)
-  const [viewingAuditReport, setViewingAuditReport] = useState<string | null>(null)
+  // Phase 145 P3: bound to the project they were fetched for, and hidden
+  // while another project is selected (useProjectBoundState).
+  const visible = options?.visibleProjectId
+  const [auditStatus, setAuditStatus] = useProjectBoundState<AuditStatus | null>(selectedProjectId, null, visible)
+  const [auditFindings, setAuditFindings] = useProjectBoundState<AuditFinding[]>(selectedProjectId, [], visible)
+  const [auditReports, setAuditReports] = useProjectBoundState<AuditReport[]>(selectedProjectId, [], visible)
+  const [auditReportContent, setAuditReportContent] = useProjectBoundState<string | null>(selectedProjectId, null, visible)
+  const [viewingAuditReport, setViewingAuditReport] = useProjectBoundState<string | null>(selectedProjectId, null, visible)
 
   // Hydrate audit data on project change
   useEffect(() => {
@@ -87,6 +91,7 @@ export function useAuditSystem(
     projectId: selectedProjectId,
     stageId: 'audit',
     onComplete: onAuditComplete,
+    visibleProjectId: visible,
   })
 
   // Keep auditStatus.running in sync with the orchestrator-reported state

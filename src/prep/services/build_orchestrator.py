@@ -113,6 +113,7 @@ class BuildSlot:
     progress_current: int = 0
     progress_total: int = 0
     progress_baseline: int = 0  # Items already complete from previous runs
+    pause_info: Optional[Dict[str, Any]] = None
     cancel_token: CancellationToken = field(default_factory=CancellationToken)
 
     @property
@@ -218,6 +219,7 @@ class BuildOrchestrator:
             slot.finished_at = None
             slot.error = None
             slot.result = None
+            slot.pause_info = None
             slot.progress_message = None
             slot.progress_current = 0
             slot.progress_total = 0
@@ -287,12 +289,20 @@ class BuildOrchestrator:
                         return True
             return False
 
-    def cancel(self, project_id: str, build_type: BuildType) -> bool:
+    def cancel(
+        self,
+        project_id: str,
+        build_type: BuildType,
+        reason: str = "Cancelled by user",
+    ) -> bool:
         """Request cancellation.  Signals the CancellationToken so the
         worker can cooperatively stop and flush partial results.
 
         Thread interruption is not supported (Python limitation).
         The worker checks ``cancel_token.is_cancelled`` to self-terminate.
+
+        *reason* becomes ``slot.error``. Listeners read it to tell a user
+        stop from the pipeline's own stuck-slot reset.
         """
         with self._lock:
             key = (project_id, build_type)
@@ -303,7 +313,7 @@ class BuildOrchestrator:
             slot.cancel_token.cancel()
             slot.phase = BuildPhase.FAILED
             slot.finished_at = time.time()
-            slot.error = "Cancelled by user"
+            slot.error = reason
 
         self._notify(project_id, build_type, old_phase, BuildPhase.FAILED)
         return True
@@ -380,8 +390,20 @@ class BuildOrchestrator:
         """Thread target: runs the worker and transitions the slot."""
         project_id = slot.project_id
         build_type = slot.build_type
+        me = threading.current_thread()
+
+        # A cancelled worker can outlive its cancel (the token is
+        # cooperative), and a start() after the cancel reuses the slot for a
+        # new worker; the pipeline's stuck-slot reset does exactly that.
+        # Once the slot holds a newer thread, this worker's progress and
+        # exit are not the slot's to report. The exits check it under the
+        # lock, which start() also holds while it sets ``slot.thread``.
+        def superseded() -> bool:
+            return slot.thread is not me
 
         def progress_cb(message: str, current: int, total: int, baseline: int = 0) -> None:
+            if superseded():
+                return
             slot.progress_message = message
             slot.progress_current = current
             slot.progress_total = total
@@ -390,9 +412,18 @@ class BuildOrchestrator:
 
         try:
             result = worker(slot, progress_cb)
+            if isinstance(result, dict) and result.get("paused") is True:
+                from prep.services.pipeline.holds import HoldPausedError
+                info = result.get("pause_info") or {}
+                raise HoldPausedError(
+                    str(info.get("project_id") or project_id),
+                    str(info.get("endpoint_id") or "<unresolved>"),
+                    reason=str(info.get("reason") or "manual"),
+                    pause_info=info,
+                )
             with self._lock:
                 # Check if we were cancelled while running
-                if slot.phase == BuildPhase.FAILED:
+                if superseded() or slot.phase == BuildPhase.FAILED:
                     return
                 old_phase = slot.phase
                 slot.phase = BuildPhase.COMPLETED
@@ -400,15 +431,25 @@ class BuildOrchestrator:
                 slot.result = result
             self._notify(project_id, build_type, old_phase, BuildPhase.COMPLETED)
 
-        except PipelinePausedError:
+        except PipelinePausedError as exc:
+            from prep.services.pipeline.holds import HoldPausedError
+            is_hold = isinstance(exc, HoldPausedError)
+            slot_error = str(exc) if is_hold else "Paused by user"
             logger.info("Build paused: %s/%s (partial results flushed)", project_id, build_type.value)
             with self._lock:
-                if slot.phase == BuildPhase.FAILED:
+                if superseded() or slot.phase == BuildPhase.FAILED:
                     return  # Cancel took priority over pause
                 old_phase = slot.phase
                 slot.phase = BuildPhase.FAILED  # Reuse FAILED for now; orchestrator distinguishes via cancel_token.is_pause
                 slot.finished_at = time.time()
-                slot.error = "Paused by user"
+                slot.error = slot_error
+                if is_hold:
+                    slot.pause_info = {
+                        "project_id": exc.project_id,
+                        "endpoint_id": exc.endpoint_id,
+                        "reason": exc.reason,
+                        **exc.pause_info,
+                    }
             self._notify(project_id, build_type, old_phase, BuildPhase.FAILED)
 
         except PipelineCancelledError:
@@ -418,7 +459,7 @@ class BuildOrchestrator:
         except Exception as e:
             logger.exception("Build failed: %s/%s", project_id, build_type.value)
             with self._lock:
-                if slot.phase == BuildPhase.FAILED:
+                if superseded() or slot.phase == BuildPhase.FAILED:
                     return  # Already cancelled
                 old_phase = slot.phase
                 slot.phase = BuildPhase.FAILED

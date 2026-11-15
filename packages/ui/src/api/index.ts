@@ -8,6 +8,8 @@ export type {
   VendorScanResult,
   ApplyVendorProposalsRequest,
   ApplyVendorProposalsResponse,
+  DaemonCodeFreshness,
+  HealthResponse,
 } from './client';
 export { MockApiClient } from './mock';
 export { ApiClientProvider, useApiClient } from './react';

@@ -5,8 +5,6 @@ import {
   type SavedEndpoint,
   type EndpointTestResult,
   type LLMSlotsStatus,
-  type AssignmentMode,
-  type LLMAssignmentBlock,
 } from '@prep/ui'
 import { useDebouncedAutoSave } from './useDebouncedAutoSave'
 import { stripModeFields } from '@prep/ui/components/llm/llmConfigHelpers'
@@ -74,7 +72,7 @@ export function useLLMConfig({ onDirty, onSwapModel, onWarnings }: UseLLMConfigO
   // Populated lazily when the user toggles "Show all cloud models" in a picker.
   const [cloudModels, setCloudModels] = useState<Record<string, string[]>>({})
   const [loadingCloudModels, setLoadingCloudModels] = useState<Record<string, boolean>>({})
-  const [testingSlot, setTestingSlot] = useState<'embedding' | 'small' | 'large' | 'code' | 'coordinator' | null>(null)
+  const [testingSlot, setTestingSlot] = useState<'embedding' | 'small' | 'large' | 'code' | 'coordinator' | 'frontier_archeology' | 'frontier_archeology_coordinator' | null>(null)
   const [testResults, setTestResults] = useState<Record<string, EndpointTestResult>>({})
 
   /** Merge context_tokens from fetched model details into the persisted model_context_cache. */
@@ -222,7 +220,7 @@ export function useLLMConfig({ onDirty, onSwapModel, onWarnings }: UseLLMConfigO
     }
   }, [llmConfig.saved_endpoints, cloudModels])
 
-  const handleTestModel = useCallback(async (slotType: 'embedding' | 'small' | 'large' | 'code' | 'coordinator') => {
+  const handleTestModel = useCallback(async (slotType: 'embedding' | 'small' | 'large' | 'code' | 'coordinator' | 'frontier_archeology' | 'frontier_archeology_coordinator') => {
     let endpointId: string | undefined
     let model: string | undefined
     let kind = 'completion'
@@ -234,6 +232,15 @@ export function useLLMConfig({ onDirty, onSwapModel, onWarnings }: UseLLMConfigO
       endpointId = llmConfig.code_model.endpoint_id; model = llmConfig.code_model.model
     } else if (slotType === 'coordinator') {
       endpointId = llmConfig.coordinator_model?.endpoint_id; model = llmConfig.coordinator_model?.model
+    } else if (slotType === 'frontier_archeology') {
+      endpointId = llmConfig.frontier_archeology_model?.endpoint_id; model = llmConfig.frontier_archeology_model?.model
+    } else if (slotType === 'frontier_archeology_coordinator') {
+      const slot = llmConfig.frontier_archeology_coordinator_model
+      // When inheriting, test the worker's resolved assignment instead
+      const effective = (slot?.inherit_from_worker !== false && !(slot?.endpoint_id && slot?.model))
+        ? llmConfig.frontier_archeology_model
+        : slot
+      endpointId = effective?.endpoint_id; model = effective?.model
     } else {
       endpointId = llmConfig.large_model.endpoint_id; model = llmConfig.large_model.model
     }
@@ -245,7 +252,7 @@ export function useLLMConfig({ onDirty, onSwapModel, onWarnings }: UseLLMConfigO
     }
     setTestingSlot(slotType)
     try {
-      const slotKey = slotType === 'small' ? 'small_model' : slotType === 'large' ? 'large_model' : slotType === 'code' ? 'code_model' : slotType === 'coordinator' ? 'coordinator_model' : undefined
+      const slotKey = slotType === 'small' ? 'small_model' : slotType === 'large' ? 'large_model' : slotType === 'code' ? 'code_model' : slotType === 'coordinator' ? 'coordinator_model' : slotType === 'frontier_archeology' ? 'frontier_archeology_model' : slotType === 'frontier_archeology_coordinator' ? 'frontier_archeology_coordinator_model' : undefined
       const r = await fetch('/api/llm/proxy/test-model', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -296,24 +303,6 @@ export function useLLMConfig({ onDirty, onSwapModel, onWarnings }: UseLLMConfigO
     }
   }, [api])
 
-  const handleModeSwitch = useCallback(async (mode: AssignmentMode, blocks?: LLMConfig['assignment_blocks']) => {
-    try {
-      const result = await api.switchAssignmentMode(mode, blocks as LLMAssignmentBlock[] | undefined)
-      // Update local config to reflect the switch
-      setLLMConfig((prev) => ({
-        ...prev,
-        assignment_mode: mode,
-        assignment_blocks: blocks ?? prev.assignment_blocks,
-      }))
-      // Refresh slot status to pick up new assignment_mode + running_task_id
-      void fetchLLMSlotsStatus()
-      return result
-    } catch (err) {
-      console.error('Mode switch failed:', err)
-      throw err
-    }
-  }, [api, fetchLLMSlotsStatus])
-
   // ── Debounced auto-save ─────────────────────────────────────
   // Gate auto-save until the backend config has been loaded and markLLMConfigClean() has run.
   const [autoSaveEnabled, setAutoSaveEnabled] = useState(false)
@@ -340,7 +329,9 @@ export function useLLMConfig({ onDirty, onSwapModel, onWarnings }: UseLLMConfigO
       pick(cfg.small_model),
       pick(cfg.large_model),
       pick(cfg.code_model),
-      pick((cfg as LLMConfig & { coordinator_model?: { endpoint_id?: string; model?: string; enabled?: boolean } }).coordinator_model),
+      pick(cfg.coordinator_model),
+      pick(cfg.frontier_archeology_model),
+      pick(cfg.frontier_archeology_coordinator_model),
     ].join('|')
   }
 
@@ -399,6 +390,8 @@ export function useLLMConfig({ onDirty, onSwapModel, onWarnings }: UseLLMConfigO
     if (llmConfig.small_model.endpoint_id) endpointIds.add(llmConfig.small_model.endpoint_id)
     if (llmConfig.large_model.endpoint_id) endpointIds.add(llmConfig.large_model.endpoint_id)
     if (llmConfig.coordinator_model?.endpoint_id) endpointIds.add(llmConfig.coordinator_model.endpoint_id)
+    if (llmConfig.frontier_archeology_model?.endpoint_id) endpointIds.add(llmConfig.frontier_archeology_model.endpoint_id)
+    if (llmConfig.frontier_archeology_coordinator_model?.endpoint_id) endpointIds.add(llmConfig.frontier_archeology_coordinator_model.endpoint_id)
 
     for (const epId of endpointIds) {
       if (!availableModels[epId]?.length) {
@@ -430,7 +423,6 @@ export function useLLMConfig({ onDirty, onSwapModel, onWarnings }: UseLLMConfigO
     handleTestModel,
     handleClearTestResult,
     handleDownloadModel,
-    handleModeSwitch,
     markLLMConfigClean,
     fetchLLMSlotsStatus,
     flushPendingSave,

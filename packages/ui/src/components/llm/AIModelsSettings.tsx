@@ -3,24 +3,27 @@ import { isLocalProvider } from './provider-utils';
 import { ModelCard } from './ModelCard';
 import { AdvancedLLMSettings } from './AdvancedLLMSettings';
 import { EndpointManager } from './EndpointManager';
-import { LLMAssignmentBlockCard } from './LLMAssignmentBlockCard';
-import { LLMAssignmentsPipeline } from './LLMAssignmentsPipeline';
 import { ConcurrencyResetPanel } from '../concurrency/ConcurrencyResetPanel';
 import { Select } from '../primitives/Select';
 import { Button } from '../primitives/Button';
 import { InfoTooltip } from '../primitives/InfoTooltip';
-import type { 
+import {
+  STACK_PRESETS,
+  applyStackPreset,
+  findRecommended,
+  modelInList,
+  type StackPresetId,
+} from '../../lib/llm-presets';
+import type {
   LLMConfig,
   SavedEndpoint,
   EndpointTestResult,
   ModelSource,
-  AssignmentMode,
-  PrepTaskId,
   ComputeNode,
   AdminPolicy,
 } from '../../types';
-import { Cpu, Info, Plus, Save, Trash2, Edit2 } from 'lucide-react';
-import { useState } from 'react';
+import { Cpu, Info, Plus, Trash2, Edit2 } from 'lucide-react';
+import { useEffect, useState } from 'react';
 
 export interface AIModelsSettingsProps {
   config: LLMConfig;
@@ -34,7 +37,7 @@ export interface AIModelsSettingsProps {
   
   // Model operations
   onFetchModels: (endpointId: string, slot?: string) => Promise<string[]>;
-  onTestModel: (slotType: 'embedding' | 'small' | 'large' | 'code' | 'coordinator') => Promise<EndpointTestResult>;
+  onTestModel: (slotType: 'embedding' | 'small' | 'large' | 'code' | 'coordinator' | 'frontier_archeology' | 'frontier_archeology_coordinator') => Promise<EndpointTestResult>;
   onClearTestResult?: (slot: string) => void;
   
   // HuggingFace operations
@@ -42,14 +45,14 @@ export interface AIModelsSettingsProps {
   
   // UI state
   availableModels?: Record<string, string[]>; // endpointId -> models
-  modelDetails?: Record<string, Array<{ name: string; context_window?: string; cost_tier?: string }>>;
+  modelDetails?: Record<string, Array<{ name: string; context_window?: string; context_tokens?: number; cost_tier?: string }>>;
   loadingModels?: Record<string, boolean>;
   // On-demand Ollama Cloud models not in /api/tags (Phase 145: cloud discovery).
   // Per-endpoint, lazy-fetched when the user toggles "Show all cloud models".
   cloudModels?: Record<string, string[]>;
   loadingCloudModels?: Record<string, boolean>;
   onFetchCloudModels?: (endpointId: string) => Promise<string[]>;
-  testingSlot?: 'embedding' | 'small' | 'large' | 'code' | 'coordinator' | null;
+  testingSlot?: 'embedding' | 'small' | 'large' | 'code' | 'coordinator' | 'frontier_archeology' | 'frontier_archeology_coordinator' | null;
   testResults?: Record<string, EndpointTestResult>;
   
   fileCount?: number;
@@ -67,23 +70,8 @@ export interface AIModelsSettingsProps {
   onComputeNodeDelete?: (nodeId: string) => void;
   onEndpointNodeChange?: (endpointId: string, nodeId: string | null) => void;
 
-  // Phase 44: Mapped mode operations
-  onAssignmentBlockAdd?: () => void;
-  onAssignmentBlockDelete?: (blockId: string) => void;
-  onAssignmentBlockEndpointChange?: (blockId: string, endpointId: string) => void;
-  onAssignmentBlockModelChange?: (blockId: string, model: string) => void;
-  onAssignmentBlockAddTask?: (blockId: string, taskId: PrepTaskId) => void;
-  onAssignmentBlockRemoveTask?: (blockId: string, taskId: PrepTaskId) => void;
-  onAssignmentBlockTest?: (blockId: string) => Promise<EndpointTestResult>;
-  assignmentBlockTestResults?: Record<string, EndpointTestResult>;
-  assignmentBlockTesting?: string | null;
-
   // EA-C10: Admin policy for provider/model restrictions
   adminPolicy?: AdminPolicy | null;
-
-  /** Fires when the user clicks "Apply [Structured|Assigned] mode".
-   *  Consumers should flush any pending debounced save, then call switchAssignmentMode. */
-  onModeApply?: (mode: AssignmentMode, blocks?: LLMConfig['assignment_blocks']) => Promise<void> | void;
 
   /** Phase 119 Task 16: Base URL for the SourcePrep daemon. When provided,
    *  the Pipeline Activity header surfaces a developer-mode wrench icon that
@@ -92,42 +80,16 @@ export interface AIModelsSettingsProps {
   baseUrl?: string;
 }
 
-// Recommended models per slot.
-// Phase 112: quality-first cloud-centric stack.
-// Small + Coordinator share gemini-3-flash-preview:cloud (JSON-reliable,
-// 1M ctx, no thinking overhead). Large = kimi-k2.5:cloud for deep reasoning.
-// qwen3 base family removed (8b/14b/30b) in favor of the cloud stack or
-// gemma3 for air-gapped fallback. qwen3-coder retained for code slot.
-// See docs/Phase112_Gemini/SWARM_UI_PLAN_v2.md §4.
-const RECOMMENDED_MODELS: Record<string, string[]> = {
-  embedding: ['nomic-embed-text', 'nomic-embed-code'],
-  small: ['gemini-3-flash-preview:cloud', 'gemma3:12b'],
-  large: ['kimi-k2.5:cloud', 'gemma3:27b'],
-  coordinator: ['gemini-3-flash-preview:cloud', 'gemma3:27b'],
-  code: ['qwen3-coder-next:cloud', 'qwen3-coder:30b'],
-};
+// ── Compute Node CRUD Panel (Phase 45D) ──────────────────────
 
-/** Check if a model name matches an entry in the available list (handles ':latest' suffix) */
-function modelInList(model: string, list: string[]): boolean {
-  return list.some(
-    (m) => m === model || m === `${model}:latest` || model === `${m}:latest`
-      || m.replace(/:latest$/, '') === model.replace(/:latest$/, '')
+function TierHeader({ title, description }: { title: string; description: string }) {
+  return (
+    <div className="flex items-baseline gap-3 border-b border-border/60 pb-2">
+      <h3 className="text-xs font-semibold uppercase tracking-wider text-text-subtle">{title}</h3>
+      <span className="text-[11px] text-text-muted">{description}</span>
+    </div>
   );
 }
-
-/** Find the first recommended model present in the available list */
-function findRecommended(slot: string, list: string[]): string | undefined {
-  const recs = RECOMMENDED_MODELS[slot] ?? [];
-  for (const rec of recs) {
-    const match = list.find(
-      (m) => m === rec || m === `${rec}:latest` || m.replace(/:latest$/, '') === rec.replace(/:latest$/, '')
-    );
-    if (match) return match;
-  }
-  return undefined;
-}
-
-// ── Compute Node CRUD Panel (Phase 45D) ──────────────────────
 
 function ComputeNodePanel({
   nodes,
@@ -374,7 +336,7 @@ export function AIModelsSettings({
   onFetchCloudModels,
   testingSlot,
   testResults = {},
-  fileCount = 0,
+  fileCount: _fileCount = 0,
   className,
   maxActiveProjects,
   onMaxActiveProjectsChange,
@@ -384,105 +346,38 @@ export function AIModelsSettings({
   onComputeNodeUpdate,
   onComputeNodeDelete,
   onEndpointNodeChange,
-  onAssignmentBlockTest,
-  assignmentBlockTestResults = {},
-  assignmentBlockTesting,
   adminPolicy,
-  onModeApply,
   baseUrl,
 }: AIModelsSettingsProps) {
-  const savedMode: AssignmentMode = config.assignment_mode ?? 'structured';
-  const [draftMode, setDraftMode] = useState<AssignmentMode>(savedMode);
-  const isDraftDirty = draftMode !== savedMode;
+  // Legacy mapped-mode configs are migrated to structured on load — the
+  // slot cards below are now the only assignment surface, and the backend
+  // resolves every task through TASK_TO_SLOT. Assignment blocks stay in
+  // the persisted config but are ignored in structured mode.
+  const [migratedFromMapped, setMigratedFromMapped] = useState(false);
+  useEffect(() => {
+    if (config.assignment_mode === 'mapped') {
+      onConfigChange({ ...config, assignment_mode: 'structured' });
+      setMigratedFromMapped(true);
+    }
+  }, [config]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const [presetNotice, setPresetNotice] = useState<string | null>(null);
+  const [applyingPreset, setApplyingPreset] = useState(false);
+
+  const handleStackPreset = async (presetId: StackPresetId) => {
+    setApplyingPreset(true);
+    try {
+      const { patch, warnings } = await applyStackPreset(presetId, config, onFetchModels);
+      onConfigChange({ ...config, ...patch });
+      const label = STACK_PRESETS.find((p) => p.value === presetId)?.label ?? presetId;
+      setPresetNotice(warnings.length > 0 ? warnings.join(' ') : `${label} applied — review each card, then it saves automatically.`);
+    } finally {
+      setApplyingPreset(false);
+    }
+  };
 
   const endpointProviderFor = (endpointId: string | undefined) =>
     config.saved_endpoints.find((e) => e.id === endpointId)?.provider;
-  // Ensure we always have at least one block in mapped mode to avoid an empty screen
-  const blocks = config.assignment_blocks?.length ? config.assignment_blocks : (draftMode === 'mapped' ? [{ id: `block-${Date.now()}`, endpoint_id: '', model: '', tasks: [] }] : []);
-
-  // Compute which tasks are assigned across all blocks
-  const assignedTasks: PrepTaskId[] = blocks.flatMap((b) => b.tasks);
-
-  // Mapped mode block handlers
-  const handleBlockAdd = () => {
-    onConfigChange({
-      ...config,
-      assignment_blocks: [
-        ...(config.assignment_blocks || []),
-        { id: `block-${Date.now()}`, endpoint_id: '', model: '', tasks: [] }
-      ]
-    });
-  };
-
-  const handleBlockDelete = (blockId: string) => {
-    onConfigChange({
-      ...config,
-      assignment_blocks: (config.assignment_blocks || []).filter(b => b.id !== blockId)
-    });
-  };
-
-  const handleBlockEndpointChange = (blockId: string, endpointId: string) => {
-    onConfigChange({
-      ...config,
-      assignment_blocks: (config.assignment_blocks || []).map(b => 
-        b.id === blockId ? { ...b, endpoint_id: endpointId, model: '' } : b
-      )
-    });
-  };
-
-  const handleBlockModelChange = (blockId: string, model: string) => {
-    onConfigChange({
-      ...config,
-      assignment_blocks: (config.assignment_blocks || []).map(b => 
-        b.id === blockId ? { ...b, model } : b
-      )
-    });
-  };
-
-  const handleBlockAddTask = (blockId: string, taskId: PrepTaskId) => {
-    onConfigChange({
-      ...config,
-      assignment_blocks: (config.assignment_blocks || []).map(b => 
-        b.id === blockId ? { ...b, tasks: [...b.tasks, taskId] } : b
-      )
-    });
-  };
-
-  const handleBlockRemoveTask = (blockId: string, taskId: PrepTaskId) => {
-    onConfigChange({
-      ...config,
-      assignment_blocks: (config.assignment_blocks || []).map(b => 
-        b.id === blockId ? { ...b, tasks: b.tasks.filter(t => t !== taskId) } : b
-      )
-    });
-  };
-
-  const handleBlockEnableReasoningChange = (blockId: string, enabled: boolean) => {
-    onConfigChange({
-      ...config,
-      assignment_blocks: (config.assignment_blocks || []).map(b => 
-        b.id === blockId ? { ...b, enable_reasoning: enabled } : b
-      )
-    });
-  };
-
-  const handleBlockAlwaysOnChange = (blockId: string, alwaysOn: boolean) => {
-    onConfigChange({
-      ...config,
-      assignment_blocks: (config.assignment_blocks || []).map(b => 
-        b.id === blockId ? { ...b, always_on: alwaysOn } : b
-      )
-    });
-  };
-
-  const handleBlockConcurrencyChange = (blockId: string, concurrency: number) => {
-    onConfigChange({
-      ...config,
-      assignment_blocks: (config.assignment_blocks || []).map(b => 
-        b.id === blockId ? { ...b, concurrency } : b
-      )
-    });
-  };
   
   const handleEmbeddingSourceChange = (source: ModelSource) => {
     onClearTestResult?.('embedding');
@@ -672,9 +567,100 @@ export function AIModelsSettings({
   };
 
 
+  // ── Archeology (frontier) handlers ─────────────────────────
+  // Tier 4: the subsystem worker fans out one call per cluster, so the
+  // worker slot wants the largest-context model available. The coordinator
+  // (protocol synthesis + red-team) defaults to inheriting the worker's
+  // assignment — the backend resolves inherit_from_worker server-side.
+  const frontierWorkerSlot = config.frontier_archeology_model ?? { enabled: false };
+  const frontierCoordinatorSlot = config.frontier_archeology_coordinator_model ?? { enabled: false, inherit_from_worker: true };
+  const frontierCoordinatorInherits = frontierCoordinatorSlot.inherit_from_worker !== false;
 
+  const handleFrontierWorkerEndpointChange = async (endpointId: string) => {
+    onClearTestResult?.('frontier_archeology');
+    if (!endpointId || endpointId === '__disconnect__') {
+      onConfigChange({
+        ...config,
+        frontier_archeology_model: { ...frontierWorkerSlot, endpoint_id: undefined, model: undefined, enabled: false },
+      });
+      return;
+    }
+    onConfigChange({
+      ...config,
+      frontier_archeology_model: { ...frontierWorkerSlot, endpoint_id: endpointId, model: undefined, enabled: true },
+    });
+    void onFetchModels(endpointId, 'frontier_archeology_model');
+  };
 
-  // Determine status for each slot
+  const handleFrontierWorkerModelChange = (model: string) => {
+    onClearTestResult?.('frontier_archeology');
+    onConfigChange({
+      ...config,
+      frontier_archeology_model: { ...frontierWorkerSlot, model, enabled: true },
+    });
+  };
+
+  const handleFrontierWorkerAlwaysOnChange = (always_on: boolean) => {
+    onConfigChange({
+      ...config,
+      frontier_archeology_model: { ...frontierWorkerSlot, always_on },
+    });
+  };
+
+  const handleFrontierCoordinatorInheritChange = (inherit: boolean) => {
+    onClearTestResult?.('frontier_archeology_coordinator');
+    onConfigChange({
+      ...config,
+      frontier_archeology_coordinator_model: { ...frontierCoordinatorSlot, inherit_from_worker: inherit },
+    });
+  };
+
+  const handleFrontierCoordinatorEndpointChange = async (endpointId: string) => {
+    onClearTestResult?.('frontier_archeology_coordinator');
+    if (!endpointId || endpointId === '__disconnect__') {
+      onConfigChange({
+        ...config,
+        frontier_archeology_coordinator_model: { ...frontierCoordinatorSlot, endpoint_id: undefined, model: undefined, enabled: false, inherit_from_worker: true },
+      });
+      return;
+    }
+    onConfigChange({
+      ...config,
+      frontier_archeology_coordinator_model: { ...frontierCoordinatorSlot, endpoint_id: endpointId, model: undefined, enabled: true, inherit_from_worker: false },
+    });
+    void onFetchModels(endpointId, 'frontier_archeology_coordinator_model');
+  };
+
+  const handleFrontierCoordinatorModelChange = (model: string) => {
+    onClearTestResult?.('frontier_archeology_coordinator');
+    onConfigChange({
+      ...config,
+      frontier_archeology_coordinator_model: { ...frontierCoordinatorSlot, model, enabled: true, inherit_from_worker: false },
+    });
+  };
+
+  const handleFrontierCoordinatorAlwaysOnChange = (always_on: boolean) => {
+    onConfigChange({
+      ...config,
+      frontier_archeology_coordinator_model: { ...frontierCoordinatorSlot, always_on },
+    });
+  };
+
+  /** Resolved context window (tokens) for a slot's selected model, or null
+   *  when the endpoint hasn't reported it. Archeology pre-flight measures
+   *  the true window server-side; this is the advisory badge. */
+  const contextTokensFor = (endpointId: string | undefined, model: string | undefined): number | null => {
+    if (!endpointId || !model) return null;
+    const details = modelDetails[endpointId] || [];
+    const d = details.find(
+      (x) => x.name === model || x.name === `${model}:latest`
+        || x.name.replace(/:latest$/, '') === model.replace(/:latest$/, '')
+    );
+    if (d?.context_tokens && d.context_tokens > 0) return d.context_tokens;
+    const cached = config.model_context_cache?.[model];
+    return cached && cached > 0 ? cached : null;
+  };
+// Determine status for each slot
   const getEmbeddingStatus = () => {
     // A successful test result always means connected
     if (testResults['embedding']?.success) return 'connected';
@@ -708,76 +694,54 @@ export function AIModelsSettings({
 
   return (
     <div className={cn('prep-ai-models-settings space-y-8', className)}>
-      {/* Header + Mode Toggle */}
+      {/* Header + Stack Presets */}
       <div className="flex flex-col gap-4">
         <div className="flex items-center justify-between">
           <div>
             <h2 className="text-xl font-semibold font-mono flex items-center gap-2 text-text">
               <Cpu className="w-6 h-6 text-primary" />
               AI Models
-              <InfoTooltip 
-                content="Learn how to choose and configure models." 
-                href="https://docs.sourceprep.io/guides/models" 
+              <InfoTooltip
+                content="Learn how to choose and configure models."
+                href="https://docs.sourceprep.io/guides/models"
               />
             </h2>
-            <p className="text-sm text-text-muted mt-1">Configure LLMs for embedding and analysis</p>
+            <p className="text-sm text-text-muted mt-1">Configure LLMs for embedding and analysis — changes save automatically</p>
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            <div className="p-1 bg-surface-raised rounded-lg flex items-center border border-border">
-              <div className="flex items-center gap-1 border-r border-border/50 pr-2 mr-2">
-                <button
-                  onClick={() => setDraftMode('structured')}
-                  className={cn(
-                    'px-4 py-1.5 text-xs rounded-md transition-all font-medium',
-                    draftMode === 'structured'
-                      ? 'bg-surface text-text shadow-sm'
-                      : 'text-text-muted hover:text-text hover:bg-surface/50'
-                  )}
-                >
-                  Structured
-                </button>
-                <button
-                  onClick={() => setDraftMode('mapped')}
-                  className={cn(
-                    'px-4 py-1.5 text-xs rounded-md transition-all font-medium',
-                    draftMode === 'mapped'
-                      ? 'bg-surface text-text shadow-sm'
-                      : 'text-text-muted hover:text-text hover:bg-surface/50'
-                  )}
-                >
-                  Assigned
-                </button>
-              </div>
-              <button
-                onClick={async () => {
-                  if (!isDraftDirty) return;
-                  const newBlocks =
-                    draftMode === 'mapped' && (config.assignment_blocks?.length ?? 0) === 0
-                      ? [{ id: `block-${Date.now()}`, endpoint_id: '', model: '', tasks: [] }]
-                      : (config.assignment_blocks ?? []);
-                  await onModeApply?.(draftMode, newBlocks);
-                }}
-                disabled={!isDraftDirty}
-                className={cn(
-                  'inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors',
-                  isDraftDirty
-                    ? 'bg-primary text-surface hover:bg-primary/90 shadow-sm'
-                    : 'bg-transparent text-text-muted cursor-not-allowed opacity-50'
-                )}
-              >
-                <Save className="w-3.5 h-3.5" />
-                Apply {draftMode === 'structured' ? 'Structured' : 'Assigned'} mode
-              </button>
-            </div>
+            <Select
+              size="sm"
+              value=""
+              disabled={applyingPreset}
+              onChange={(e) => {
+                const v = e.target.value as StackPresetId | '';
+                if (v) void handleStackPreset(v);
+              }}
+              options={[
+                { value: '', label: applyingPreset ? 'Applying preset…' : 'Apply a stack preset…' },
+                ...STACK_PRESETS.map((p) => ({ value: p.value, label: p.label })),
+              ]}
+              className="w-48"
+            />
           </div>
         </div>
+        {(presetNotice || migratedFromMapped) && (
+          <div className="rounded-md border border-info/30 bg-info-muted/20 px-3 py-2 text-[11px] text-text-muted leading-relaxed">
+            {migratedFromMapped && (
+              <p>Task-level assignment blocks were migrated — model assignment now follows the tier cards below. Your previous selections are preserved where possible.</p>
+            )}
+            {presetNotice && <p>{presetNotice}</p>}
+          </div>
+        )}
       </div>
 
-      {/* Two-column layout: Left (Embed) + Right (mode toggle + model cards OR assignment blocks) */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
-        {/* ══════ LEFT COLUMN — unchanged in both modes ══════ */}
-        <div className="flex flex-col gap-6">
-          {/* Embedding Model */}
+      {/* ══════ TIER 1 — Foundation ══════ */}
+      <section className="space-y-3">
+        <TierHeader
+          title="Tier 1 · Foundation"
+          description="Vector encoding for semantic search — required for every index"
+        />
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
           <ModelCard
             title="Embedding Model"
             description="Vector encoding for semantic search"
@@ -810,15 +774,18 @@ export function AIModelsSettings({
             testResult={testResults['embedding']}
             testingConnection={testingSlot === 'embedding'}
           />
-
         </div>
+      </section>
 
-        {/* ══════ RIGHT COLUMN — conditional content ══════ */}
-        <div className="flex flex-col gap-6">
-          {draftMode === 'structured' ? (
-            <>
-              {/* Fast Model */}
-              <ModelCard
+      {/* ══════ TIER 2 — Pipeline Core ══════ */}
+      <section className="space-y-3">
+        <TierHeader
+          title="Tier 2 · Pipeline Core"
+          description="The two models that drive every standard pipeline stage"
+        />
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+          {/* Fast Model */}
+          <ModelCard
                 title="Single / Fast Model"
                 description="Fast analysis & parsing"
                 icon={
@@ -848,39 +815,6 @@ export function AIModelsSettings({
                 onTest={() => onTestModel('small')}
                 testResult={testResults['small']}
                 testingConnection={testingSlot === 'small'}
-              />
-
-              {/* Code Model */}
-              <ModelCard
-                title="Code Model"
-                description="Code-aware edge discovery (Optional)"
-                icon={
-                  <svg className="w-5 h-5 text-success" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4" />
-                  </svg>
-                }
-                info="Optional code-specialized model for inferring cross-file relationships. Falls back to the Fast model if not configured. Best with code-tuned models like qwen2.5-coder or deepseek-coder."
-                infoLink="https://docs.sourceprep.io/guides/models"
-                endpoint={config.code_model?.endpoint_id}
-                model={config.code_model?.model}
-                alwaysOn={config.code_model?.always_on}
-                showAlwaysOn={isLocalProvider(endpointProviderFor(config.code_model?.endpoint_id))}
-                onAlwaysOnChange={handleCodeAlwaysOnChange}
-
-                endpoints={config.saved_endpoints}
-                onEndpointChange={handleCodeModelEndpointChange}
-                availableModels={availableModels[config.code_model?.endpoint_id || ''] || []}
-                modelDetails={modelDetails[config.code_model?.endpoint_id || '']}
-                onModelChange={handleCodeModelChange}
-                onRefreshModels={() => config.code_model?.endpoint_id && onFetchModels(config.code_model.endpoint_id)}
-                loadingModels={loadingModels[config.code_model?.endpoint_id || '']}
-                cloudModels={cloudModels[config.code_model?.endpoint_id || ''] || []}
-                loadingCloudModels={loadingCloudModels[config.code_model?.endpoint_id || '']}
-                onFetchCloudModels={onFetchCloudModels}
-                status={getSlotStatus(config.code_model ?? { enabled: false }, 'code')}
-                onTest={() => onTestModel('code')}
-                testResult={testResults['code']}
-                testingConnection={testingSlot === 'code'}
               />
 
               {/* Thinking Model (also Swarm Worker) */}
@@ -914,8 +848,49 @@ export function AIModelsSettings({
                 testResult={testResults['large']}
                 testingConnection={testingSlot === 'large'}
               />
+        </div>
+      </section>
 
-              {/* Swarm Coordinator — routes planning/synthesis to a fast, JSON-reliable model */}
+      {/* ══════ TIER 3 — Specialized Extensions (Optional) ══════ */}
+      <section className="space-y-3">
+        <TierHeader
+          title="Tier 3 · Specialized Extensions"
+          description="Optional — unset slots fall back to the pipeline core"
+        />
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+          {/* Code Model */}
+          <ModelCard
+            title="Code Model"
+            description="Code-aware edge discovery (Optional)"
+            icon={
+              <svg className="w-5 h-5 text-success" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4" />
+              </svg>
+            }
+            info="Optional code-specialized model for inferring cross-file relationships. Falls back to the Fast model if not configured. Best with code-tuned models like qwen2.5-coder or deepseek-coder."
+            infoLink="https://docs.sourceprep.io/guides/models"
+            endpoint={config.code_model?.endpoint_id}
+            model={config.code_model?.model}
+            alwaysOn={config.code_model?.always_on}
+            showAlwaysOn={isLocalProvider(endpointProviderFor(config.code_model?.endpoint_id))}
+            onAlwaysOnChange={handleCodeAlwaysOnChange}
+            endpoints={config.saved_endpoints}
+            onEndpointChange={handleCodeModelEndpointChange}
+            availableModels={availableModels[config.code_model?.endpoint_id || ''] || []}
+            modelDetails={modelDetails[config.code_model?.endpoint_id || '']}
+            onModelChange={handleCodeModelChange}
+            onRefreshModels={() => config.code_model?.endpoint_id && onFetchModels(config.code_model.endpoint_id)}
+            loadingModels={loadingModels[config.code_model?.endpoint_id || '']}
+            cloudModels={cloudModels[config.code_model?.endpoint_id || ''] || []}
+            loadingCloudModels={loadingCloudModels[config.code_model?.endpoint_id || '']}
+            onFetchCloudModels={onFetchCloudModels}
+            status={getSlotStatus(config.code_model ?? { enabled: false }, 'code')}
+            onTest={() => onTestModel('code')}
+            testResult={testResults['code']}
+            testingConnection={testingSlot === 'code'}
+          />
+
+          {/* Swarm Coordinator — routes planning/synthesis to a fast, JSON-reliable model */}
               <div className="flex flex-col gap-2">
                 <div className="rounded-md border border-border/60 bg-surface-raised/40 px-3 py-2 text-[11px] text-text-muted leading-relaxed">
                   <span className="font-medium text-text">Swarm Coordinator (Optional):</span>{' '}
@@ -969,52 +944,150 @@ export function AIModelsSettings({
                   <span className="text-text-muted">Inherit from Thinking Model (recommended for simple setups)</span>
                 </label>
               </div>
-            </>
-          ) : (
-            <>
-              {/* Mapped Mode: Unassigned Tasks Banner */}
-              <LLMAssignmentsPipeline blocks={blocks} fileCount={fileCount} />
-
-              {/* Assignment Blocks */}
-              {blocks.map((block) => (
-                <LLMAssignmentBlockCard
-                  key={block.id}
-                  id={block.id}
-                  endpointId={block.endpoint_id}
-                  model={block.model}
-                  tasks={block.tasks}
-                  enableReasoning={block.enable_reasoning}
-                  endpoints={config.saved_endpoints}
-                  availableModels={availableModels[block.endpoint_id] || []}
-                  loadingModels={loadingModels[block.endpoint_id]}
-                  assignedTasks={assignedTasks}
-                  onEndpointChange={handleBlockEndpointChange}
-                  onModelChange={handleBlockModelChange}
-                  onRefreshModels={(eid) => onFetchModels(eid)}
-                  onAddTask={handleBlockAddTask}
-                  onRemoveTask={handleBlockRemoveTask}
-                  onEnableReasoningChange={handleBlockEnableReasoningChange}
-                  onAlwaysOnChange={handleBlockAlwaysOnChange}
-                  onConcurrencyChange={handleBlockConcurrencyChange}
-                  onDelete={handleBlockDelete}
-                  onTest={onAssignmentBlockTest ? (bid) => onAssignmentBlockTest(bid) : undefined}
-                  testResult={assignmentBlockTestResults[block.id]}
-                  testingConnection={assignmentBlockTesting === block.id}
-                />
-              ))}
-
-              {/* Add Assignment Button */}
-              <button
-                onClick={handleBlockAdd}
-                className="w-full py-3 border border-dashed border-border rounded-lg text-sm text-text-muted hover:text-text hover:border-primary/50 hover:bg-surface-raised transition-all flex items-center justify-center gap-2 group"
-              >
-                <Plus className="w-4 h-4 group-hover:scale-110 transition-transform" />
-                Add LLM Assignment
-              </button>
-            </>
-          )}
         </div>
-      </div>
+      </section>
+
+      {/* ══════ TIER 4 — Deep Codebase Archeology ══════ */}
+      <section className="space-y-3">
+        <TierHeader
+          title="Tier 4 · Deep Codebase Archeology"
+          description="Optional — reverse-engineering subsystem blueprints, protocols, and workarounds"
+        />
+        <div className="rounded-md border border-border/60 bg-surface-raised/40 px-3 py-2 text-[11px] text-text-muted leading-relaxed">
+          <span className="font-medium text-text">Frontier models recommended:</span>{' '}
+          each archeology worker sends a whole subsystem's source in one call. Assign a large-context
+          model (hundreds of thousands of tokens) — the run's pre-flight will refuse to launch without
+          an archeology assignment, and warns when the measured window can't hold a cluster.
+        </div>
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+          {/* Subsystem Archeologist (worker) */}
+          <div className="flex flex-col gap-2">
+            <ModelCard
+              title="Subsystem Archeologist"
+              description="One worker per structural cluster"
+              icon={
+                <svg className="w-5 h-5 text-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-4.35-4.35M11 19a8 8 0 100-16 8 8 0 000 16z" />
+                </svg>
+              }
+              info="Drives the archeology worker wave — one large-context call per structural cluster produces a subsystem blueprint (state machine, invariants, workarounds). Pre-flight refuses the run while this slot is unassigned."
+              endpoint={frontierWorkerSlot.endpoint_id}
+              model={frontierWorkerSlot.model}
+              alwaysOn={frontierWorkerSlot.always_on}
+              showAlwaysOn={isLocalProvider(endpointProviderFor(frontierWorkerSlot.endpoint_id))}
+              onAlwaysOnChange={handleFrontierWorkerAlwaysOnChange}
+              endpoints={config.saved_endpoints}
+              onEndpointChange={handleFrontierWorkerEndpointChange}
+              availableModels={availableModels[frontierWorkerSlot.endpoint_id || ''] || []}
+              modelDetails={modelDetails[frontierWorkerSlot.endpoint_id || '']}
+              onModelChange={handleFrontierWorkerModelChange}
+              onRefreshModels={() => frontierWorkerSlot.endpoint_id && onFetchModels(frontierWorkerSlot.endpoint_id)}
+              loadingModels={loadingModels[frontierWorkerSlot.endpoint_id || '']}
+              cloudModels={cloudModels[frontierWorkerSlot.endpoint_id || ''] || []}
+              loadingCloudModels={loadingCloudModels[frontierWorkerSlot.endpoint_id || '']}
+              onFetchCloudModels={onFetchCloudModels}
+              status={getSlotStatus(frontierWorkerSlot, 'frontier_archeology')}
+              onTest={() => onTestModel('frontier_archeology')}
+              testResult={testResults['frontier_archeology']}
+              testingConnection={testingSlot === 'frontier_archeology'}
+            />
+            {(() => {
+              const tokens = contextTokensFor(frontierWorkerSlot.endpoint_id, frontierWorkerSlot.model);
+              if (!frontierWorkerSlot.model) return null;
+              return (
+                <div className="flex flex-wrap items-center gap-2 pl-1">
+                  {tokens !== null ? (
+                    <span className={cn(
+                      'inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] font-medium',
+                      tokens >= 200_000
+                        ? 'border-success/30 bg-success-muted/20 text-success'
+                        : 'border-warning/30 bg-warning-muted/20 text-warning'
+                    )}>
+                      {tokens.toLocaleString()} token context
+                    </span>
+                  ) : (
+                    <span className="text-[10px] text-text-muted">Context window unknown — measured at pre-flight.</span>
+                  )}
+                  {tokens !== null && tokens < 200_000 && (
+                    <span className="text-[10px] text-warning">
+                      A larger window is strongly recommended for archeology.
+                    </span>
+                  )}
+                </div>
+              );
+            })()}
+          </div>
+
+          {/* Archeology Coordinator (protocol synthesis + red-team) */}
+          <div className="flex flex-col gap-2">
+            <ModelCard
+              title="Archeology Coordinator"
+              description={frontierCoordinatorInherits ? 'Inheriting Subsystem Archeologist' : 'Protocol synthesis & red-team verification'}
+              disabled={!frontierWorkerSlot.model || frontierCoordinatorInherits}
+              icon={
+                <svg className="w-5 h-5 text-info" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
+                </svg>
+              }
+              info="Runs the coordinator pass — merges subsystem blueprints into cross-boundary protocols and adjudicates the reflexion red-team round. A fast JSON-reliable model with a large window works well; leave inherited to use the Subsystem Archeologist for both."
+              endpoint={frontierCoordinatorSlot.endpoint_id}
+              model={frontierCoordinatorSlot.model}
+              alwaysOn={frontierCoordinatorSlot.always_on}
+              showAlwaysOn={isLocalProvider(endpointProviderFor(frontierCoordinatorSlot.endpoint_id))}
+              onAlwaysOnChange={handleFrontierCoordinatorAlwaysOnChange}
+              endpoints={config.saved_endpoints}
+              onEndpointChange={handleFrontierCoordinatorEndpointChange}
+              availableModels={availableModels[frontierCoordinatorSlot.endpoint_id || ''] || []}
+              modelDetails={modelDetails[frontierCoordinatorSlot.endpoint_id || '']}
+              onModelChange={handleFrontierCoordinatorModelChange}
+              onRefreshModels={() => frontierCoordinatorSlot.endpoint_id && onFetchModels(frontierCoordinatorSlot.endpoint_id)}
+              loadingModels={loadingModels[frontierCoordinatorSlot.endpoint_id || '']}
+              cloudModels={cloudModels[frontierCoordinatorSlot.endpoint_id || ''] || []}
+              loadingCloudModels={loadingCloudModels[frontierCoordinatorSlot.endpoint_id || '']}
+              onFetchCloudModels={onFetchCloudModels}
+              status={frontierCoordinatorInherits ? 'not-configured' : getSlotStatus(frontierCoordinatorSlot, 'frontier_archeology_coordinator')}
+              onTest={() => onTestModel('frontier_archeology_coordinator')}
+              testResult={testResults['frontier_archeology_coordinator']}
+              testingConnection={testingSlot === 'frontier_archeology_coordinator'}
+            />
+            <label className={cn(
+              'flex items-center gap-2 text-xs select-none pl-1',
+              !frontierWorkerSlot.model ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
+            )}>
+              <input
+                type="checkbox"
+                className="w-3.5 h-3.5 rounded border-border bg-surface text-primary focus:ring-primary focus:ring-offset-surface cursor-pointer disabled:cursor-not-allowed"
+                checked={frontierCoordinatorInherits}
+                onChange={(e) => handleFrontierCoordinatorInheritChange(e.target.checked)}
+                disabled={!frontierWorkerSlot.model}
+              />
+              <span className="text-text-muted">Inherit from Subsystem Archeologist (recommended)</span>
+            </label>
+            {!frontierCoordinatorInherits && (() => {
+              const tokens = contextTokensFor(frontierCoordinatorSlot.endpoint_id, frontierCoordinatorSlot.model);
+              if (!frontierCoordinatorSlot.model || tokens === null) return null;
+              return (
+                <div className="flex flex-wrap items-center gap-2 pl-1">
+                  <span className={cn(
+                    'inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] font-medium',
+                    tokens >= 200_000
+                      ? 'border-success/30 bg-success-muted/20 text-success'
+                      : 'border-warning/30 bg-warning-muted/20 text-warning'
+                  )}>
+                    {tokens.toLocaleString()} token context
+                  </span>
+                  {tokens < 200_000 && (
+                    <span className="text-[10px] text-warning">
+                      A larger window is strongly recommended for archeology.
+                    </span>
+                  )}
+                </div>
+              );
+            })()}
+          </div>
+        </div>
+      </section>
+
 
       {/* Advanced LLM Settings */}
       <AdvancedLLMSettings

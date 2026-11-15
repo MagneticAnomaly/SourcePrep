@@ -130,6 +130,57 @@ class TestPauseResume:
         assert not sm.is_active
         assert sm.finished_at is not None
 
+    def test_stage_completed_while_pausing_records_and_stays_pausing(self):
+        """(PAUSING, STAGE_COMPLETED) → PAUSING: a worker that returned
+        instead of flushing finished its stage, so the event writes
+        "completed" and advances the index, and the run stays PAUSING for
+        the pause flush to settle (Phase 145 P1). Before, the event was
+        rejected, the index stayed, and the orchestrator re-dispatched the
+        stage."""
+        sm = make_sm(["s1", "s2"])
+        sm.transition(Event.START)
+        sm.transition(Event.PAUSE)
+
+        assert sm.transition(Event.STAGE_COMPLETED)
+        assert sm.state == PipelineState.PAUSING
+        assert sm.current_stage_index == 1
+        assert sm.stage_results == {"s1": "completed"}
+
+        assert sm.transition(Event.STAGE_FLUSHED)
+        assert sm.state == PipelineState.PAUSED
+        assert sm.current_stage == "s2"
+
+    def test_all_stages_done_while_pausing_completes_the_run(self):
+        """(PAUSING, ALL_STAGES_DONE) → COMPLETED: when the stage that
+        completed under PAUSING was the last, _pause_group settles the run
+        from PAUSING, so no reader sees a PAUSED run whose stages are all
+        done (P1 review)."""
+        sm = make_sm(["s1"])
+        sm.transition(Event.START)
+        sm.transition(Event.PAUSE)
+        assert sm.transition(Event.STAGE_COMPLETED)
+        assert sm.current_stage is None
+
+        assert sm.transition(Event.ALL_STAGES_DONE)
+        assert sm.state == PipelineState.COMPLETED
+        assert sm.finished_at is not None
+
+    def test_stage_completed_is_rejected_while_paused_or_cancelling(self):
+        """Only PAUSING gained a STAGE_COMPLETED rule: PAUSED and CANCELLING
+        still reject it, so the index stays."""
+        paused = make_sm(["s1", "s2"])
+        paused.transition(Event.START)
+        paused.transition(Event.PAUSE)
+        paused.transition(Event.STAGE_FLUSHED)
+        assert not paused.transition(Event.STAGE_COMPLETED)
+        assert paused.current_stage_index == 0
+
+        cancelling = make_sm(["s1", "s2"])
+        cancelling.transition(Event.START)
+        cancelling.transition(Event.CANCEL)
+        assert not cancelling.transition(Event.STAGE_COMPLETED)
+        assert cancelling.current_stage_index == 0
+
     def test_resume_from_paused(self):
         sm = make_sm(["s1", "s2", "s3"])
         sm.transition(Event.START)
@@ -693,3 +744,168 @@ class TestFinalizeGroup:
         assert sm.state == PipelineState.PAUSED
         sm.transition(Event.RESUME)
         assert sm.state == PipelineState.RUNNING
+
+
+# ── Phase 145 v2 M1 Task 1: stage_errors ─────────────────────────
+
+class TestStageErrors:
+    """stage_results keeps the canonical "failed"; the detail lives in
+    stage_errors (REFERENCE §1.1, EVIDENCE E11)."""
+
+    def test_stage_failed_records_detail_separately(self):
+        sm = make_sm()
+        sm.transition(Event.START)
+        sm.transition(Event.STAGE_FAILED, detail="Stage structural failed: boom")
+        assert sm.stage_results["structural"] == "failed"
+        assert sm.stage_errors["structural"] == "Stage structural failed: boom"
+
+    def test_stage_failed_without_detail_records_default(self):
+        sm = make_sm()
+        sm.transition(Event.START)
+        sm.transition(Event.STAGE_FAILED)
+        assert sm.stage_errors["structural"] == "Stage structural failed"
+
+    def test_start_and_reset_clear_stage_errors(self):
+        sm = make_sm()
+        sm.transition(Event.START)
+        sm.transition(Event.STAGE_FAILED, detail="x")
+        sm.transition(Event.RESET)
+        assert sm.stage_errors == {}
+        sm.transition(Event.START)
+        sm.transition(Event.STAGE_FAILED, detail="y")
+        sm.transition(Event.RESET)
+        sm.transition(Event.START)
+        assert sm.stage_errors == {}
+
+    def test_start_clears_stage_errors(self):
+        """START is only reachable from IDLE, where RESET has normally
+        emptied the map already; seed it to exercise START's own clear."""
+        sm = make_sm()
+        sm.stage_errors = {"structural": "stale"}
+        sm.transition(Event.START)
+        assert sm.stage_errors == {}
+
+    def test_to_dict_exposes_stage_errors(self):
+        sm = make_sm()
+        sm.transition(Event.START)
+        sm.transition(Event.STAGE_FAILED, detail="x")
+        d = sm.to_dict()
+        assert d["stage_results"] == {"structural": "failed"}
+        assert d["stage_errors"] == {"structural": "x"}
+
+
+# ── Phase 145 P2 review: transition_seq ─────────────────────────────
+
+class TestTransitionSeq:
+    """A per-run count of accepted transitions, served in to_dict: the
+    dashboard orders two bodies of one run that share an index by it."""
+
+    def test_counts_accepted_transitions_from_start(self):
+        sm = make_sm(["s1", "s2"])
+        assert sm.to_dict()["transition_seq"] == 0
+        sm.transition(Event.START)
+        assert sm.transition_seq == 1
+        sm.transition(Event.PAUSE)
+        sm.transition(Event.STAGE_FLUSHED)
+        sm.transition(Event.RESUME)
+        assert sm.to_dict()["transition_seq"] == 4
+
+    def test_a_rejected_transition_does_not_count(self):
+        sm = make_sm(["s1", "s2"])
+        sm.transition(Event.START)
+        assert not sm.transition(Event.RESUME)
+        assert sm.transition_seq == 1
+
+    def test_start_restarts_the_count(self):
+        sm = make_sm(["s1"])
+        sm.transition(Event.START)
+        sm.transition(Event.CANCEL)
+        sm.transition(Event.STAGE_STOPPED)
+        sm.transition(Event.RESET)
+        sm.transition(Event.START)
+        assert sm.transition_seq == 1
+
+
+# ── Phase 145 P1 review, second round: settle_pause, from_states ────
+
+class TestSettlePause:
+    """settle_pause picks the settling event and fires it under one hold of
+    the lock: a completion of the last stage cannot land in between."""
+
+    def test_no_stage_left_settles_completed(self):
+        sm = make_sm(["s1"])
+        sm.transition(Event.START)
+        sm.transition(Event.PAUSE)
+        sm.transition(Event.STAGE_COMPLETED)
+        assert sm.settle_pause() == Event.ALL_STAGES_DONE
+        assert sm.state == PipelineState.COMPLETED
+
+    def test_a_stage_left_settles_paused_there(self):
+        sm = make_sm(["s1", "s2"])
+        sm.transition(Event.START)
+        sm.transition(Event.PAUSE)
+        sm.transition(Event.STAGE_COMPLETED)
+        assert sm.settle_pause() == Event.STAGE_FLUSHED
+        assert sm.state == PipelineState.PAUSED
+        assert sm.current_stage == "s2"
+
+    def test_a_run_that_is_not_pausing_is_left_alone(self):
+        sm = make_sm(["s1"])
+        sm.transition(Event.START)
+        sm.transition(Event.PAUSE)
+        sm.transition(Event.CANCEL)
+        sm.transition(Event.STAGE_STOPPED)
+        seq = sm.transition_seq
+        assert sm.settle_pause() is None
+        assert sm.state == PipelineState.CANCELLED
+        assert sm.transition_seq == seq
+
+
+class TestTransitionFromStates:
+    def test_rejected_outside_the_given_states(self):
+        sm = make_sm(["s1"])
+        sm.transition(Event.START)
+        sm.transition(Event.PAUSE)
+        sm.transition(Event.STAGE_COMPLETED)
+        # (PAUSING, ALL_STAGES_DONE) has a rule, but not from these states.
+        assert not sm.transition(
+            Event.ALL_STAGES_DONE,
+            from_states=(PipelineState.RUNNING, PipelineState.QUEUED),
+        )
+        assert sm.state == PipelineState.PAUSING
+
+    def test_accepted_inside_them(self):
+        sm = make_sm(["s1"])
+        sm.transition(Event.START)
+        sm.transition(Event.STAGE_COMPLETED)
+        assert sm.transition(Event.ALL_STAGES_DONE, from_states=(PipelineState.RUNNING,))
+        assert sm.state == PipelineState.COMPLETED
+
+
+class TestRunOrdinal:
+    """A daemon-issued order of runs, served with the process's boot id, so
+    the dashboard orders two runs of one group without the wall clock (P1
+    review, second round: a clock stepping back made every body of the newer
+    run read as stale)."""
+
+    def test_each_start_takes_a_later_ordinal(self):
+        from prep.services.pipeline.state_machine import BOOT_ID
+
+        first, second = make_sm(["s1"]), make_sm(["s1"])
+        assert first.to_dict()["run_ordinal"] == 0
+        first.transition(Event.START)
+        second.transition(Event.START)
+        assert 0 < first.run_ordinal < second.run_ordinal
+        d = second.to_dict()
+        assert d["run_ordinal"] == second.run_ordinal
+        assert d["boot_id"] == BOOT_ID
+
+    def test_a_restart_of_the_machine_is_a_new_run(self):
+        sm = make_sm(["s1"])
+        sm.transition(Event.START)
+        before = sm.run_ordinal
+        sm.transition(Event.CANCEL)
+        sm.transition(Event.STAGE_STOPPED)
+        sm.transition(Event.RESET)
+        sm.transition(Event.START)
+        assert sm.run_ordinal > before

@@ -13,6 +13,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AtlasStatus } from '@prep/ui';
 import { useStageRegenerate } from './useStageRegenerate';
+import { useProjectBoundState } from './useProjectBoundState';
 
 const ROLE_DEBOUNCE_MS = 200;
 
@@ -39,9 +40,13 @@ export function useAtlasLens(
   projectId: string | null,
   opts: { signal?: AbortSignal } = {},
 ): UseAtlasLensReturn {
-  const [atlasStatus, setAtlasStatus] = useState<AtlasStatus | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  // Phase 145 P3: bound to the project they were fetched for
+  // (useProjectBoundState). Nothing cleared these on a project change, and a
+  // slower response for the previous project could land last. The panel is
+  // remounted per project in the dashboard, which hid it there.
+  const [atlasStatus, setAtlasStatus] = useProjectBoundState<AtlasStatus | null>(projectId, null);
+  const [loading, setLoading] = useProjectBoundState(projectId, false);
+  const [error, setError] = useProjectBoundState<string | null>(projectId, null);
   const [role, setRoleState] = useState<string | null>(null);
 
   // Abort role-projection requests when a newer role is selected.

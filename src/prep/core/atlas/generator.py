@@ -438,6 +438,14 @@ class CodebaseAtlas(Worker):
             # Atlas's sequential fallback path below CAN produce a
             # complete result, so fall through to it rather than raising
             # — wasted swarm work, but the user gets a complete atlas.
+            if swarm_result is not None and swarm_result.paused:
+                from prep.services.pipeline.holds import HoldPausedError
+                info = swarm_result.pause_info or {}
+                raise HoldPausedError(
+                    info.get("project_id") or self.project_id or "<unset>",
+                    info.get("endpoint_id") or "<unresolved>",
+                    pause_info=info,
+                )
             swarm_complete = (
                 swarm_result is not None
                 and not swarm_result.paused

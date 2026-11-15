@@ -433,17 +433,24 @@ def mode_switch(req: ModeSwitchRequest) -> Dict[str, Any]:
         for project in registry.list_projects():
             status = pipeline_orchestrator.status(project.id)
 
-            # Pause fast_sync if active
+            # Pause fast_sync if active. A system pause: if the flush
+            # finishes the group, the pipeline continues into the next group,
+            # parked until the resume below (Phase 145 P1 follow-up). Only a
+            # group the pause took is listed for that resume: a refused one
+            # (a user's Pause in flight, say) is the user's, and resuming it
+            # undid their pause (P1 follow-up review).
             fast = status.get("fast_sync")
-            if fast and fast.get("is_active"):
-                pipeline_orchestrator.pause_fast_sync(project.id)
+            if fast and fast.get("is_active") and pipeline_orchestrator.system_pause(
+                project.id, "fast_sync",
+            ):
                 paused_groups.append({"project_id": project.id, "group": "fast_sync"})
                 logger.info("Mode switch: paused fast_sync for %s", project.id)
 
             # Pause deep_enrichment if active
             deep = status.get("deep_enrichment")
-            if deep and deep.get("is_active"):
-                pipeline_orchestrator.pause_deep_enrichment(project.id)
+            if deep and deep.get("is_active") and pipeline_orchestrator.system_pause(
+                project.id, "deep_enrichment",
+            ):
                 paused_groups.append({"project_id": project.id, "group": "deep_enrichment"})
                 logger.info("Mode switch: paused deep_enrichment for %s", project.id)
     except Exception as e:
@@ -543,10 +550,13 @@ def mode_switch(req: ModeSwitchRequest) -> Dict[str, Any]:
                             next_task, acq_err,
                         )
 
-            # Resume the paused group
-            pipeline_orchestrator.resume_paused(pg["project_id"], pg["group"])
-            resumed.append(pg)
-            logger.info("Mode switch: resumed %s/%s", pg["project_id"], pg["group"])
+            # Resume the paused group (or the group the pipeline continued
+            # into, if the pause flush finished this one). False when the
+            # pause left nothing paused, or the run it left was resumed,
+            # cancelled or dropped since: nothing was resumed then.
+            if pipeline_orchestrator.system_resume(pg["project_id"], pg["group"]):
+                resumed.append(pg)
+                logger.info("Mode switch: resumed %s/%s", pg["project_id"], pg["group"])
         except Exception as e:
             logger.warning(
                 "Mode switch: failed to resume %s/%s: %s",
@@ -1082,6 +1092,17 @@ def _build_llm_slots_sync() -> Dict[str, Any]:
             {"configured": False, "status": "inheriting"}
             if bool((llm_cfg.get("coordinator_model") or {}).get("inherit_from_large", True))
             else _check_slot("coordinator_model")
+        ),
+        "frontier_archeology_model": _check_slot("frontier_archeology_model"),
+        # Same inherit pattern as coordinator→large: the archeology
+        # coordinator defaults to the subsystem worker's assignment.
+        "frontier_archeology_coordinator_model": (
+            {"configured": False, "status": "inheriting"}
+            if bool(
+                (llm_cfg.get("frontier_archeology_coordinator_model") or {})
+                .get("inherit_from_worker", True)
+            )
+            else _check_slot("frontier_archeology_coordinator_model")
         ),
     }
     if block_statuses is not None:

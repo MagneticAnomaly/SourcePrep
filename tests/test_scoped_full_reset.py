@@ -497,6 +497,51 @@ def test_finalize_reset_preserves_enrichment_outputs(client, tmp_path):
     assert not (idx_dir / "rules_manifest.json").exists()
 
 
+@pytest.mark.parametrize("scope", ["enrichment", "finalize"])
+def test_scoped_reset_reverts_no_rebuild_over_the_outputs_it_keeps(client, tmp_path, scope):
+    """Integration review BACK-2: the reset stops in-flight work with the
+    orchestrator's clear_project, whose cancels took the F-84 revert when
+    the project carried the rebuild flag (a rebuild's run, or a Regenerate's
+    flag left over). The revert overlaid _golden onto the index before the
+    allowlist wipe, so the outputs the reset keeps were the backup's older
+    copies: after a Rebuild Enrichment, Reset finalize rolled the rebuilt
+    deep-enrichment outputs back."""
+    from prep.services.pipeline import PipelineGroupStateMachine
+    from prep.services.pipeline.state_machine import Event
+    from prep.services.pipeline_orchestrator import FAST_SYNC_STAGES, pipeline_orchestrator
+
+    repo_root = tmp_path / "repo"
+    repo_root.mkdir()
+    pid = _add_embedded_project(client, repo_root)
+    idx_dir = _idx_dir(client, pid)
+    idx_dir.mkdir(parents=True, exist_ok=True)
+    kept = ["trace_nodes.jsonl"]
+    if scope == "finalize":
+        kept.append("trace_epistemic.jsonl")
+    golden = idx_dir / ".checkpoints" / "_golden"
+    golden.mkdir(parents=True)
+    for name in kept:
+        (idx_dir / name).write_text("CURRENT\n")
+        (golden / name).write_text("BACKUP\n")
+    # A rebuild's paused run for the reset's cancel to find, and its flag.
+    paused = PipelineGroupStateMachine(
+        project_id=pid, group="fast_sync", stages=[s.value for s in FAST_SYNC_STAGES],
+    )
+    for event in (Event.START, Event.PAUSE, Event.STAGE_FLUSHED):
+        assert paused.transition(event)
+    pipeline_orchestrator._runs[(pid, "fast_sync")] = paused
+    pipeline_orchestrator._force_from_start_runs.add(pid)
+    try:
+        res = client.delete(f"/projects/{pid}/{scope}/full-reset")
+    finally:
+        pipeline_orchestrator._runs.pop((pid, "fast_sync"), None)
+        pipeline_orchestrator._force_from_start_runs.discard(pid)
+
+    assert res.status_code in (200, 207)
+    for name in kept:
+        assert (idx_dir / name).read_text() == "CURRENT\n", f"{name} was reverted to the backup"
+
+
 def test_all_data_files_covers_every_stage_output():
     """Parity test (2026-05-17). The full-reset wipe iterates
     ALL_DATA_FILES (TRACE_FILES + INDEX_FILES + RECOVERY_MARKERS); if a

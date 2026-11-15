@@ -191,17 +191,30 @@ async def run_http(
         async def event_generator():
             endpoint = f"/message?sessionId={session_id}"
             yield f"event: endpoint\ndata: {endpoint}\n\n"
-            
+            # Same idle-body-timeout defense as the daemon's mcp_sse.py: push
+            # a sentinel every 60s so the stream emits an SSE comment frame.
+            # queue.get() is never cancelled (bpo-42130 race).
+            async def _keepalive_pump() -> None:
+                while True:
+                    await asyncio.sleep(60.0)
+                    await queue.put(None)
+
+            pump = asyncio.create_task(_keepalive_pump())
             try:
                 while True:
-                    # Keep connection alive with periodic comments if needed,
-                    # but typically just wait for messages.
-                    # uvicorn/starlette handles disconnects via cancelled error.
                     message = await queue.get()
+                    if message is None:
+                        yield ": keepalive\n\n"
+                        continue
                     yield f"event: message\ndata: {json.dumps(message)}\n\n"
             except asyncio.CancelledError:
                 pass
             finally:
+                pump.cancel()
+                try:
+                    await pump
+                except BaseException:
+                    pass
                 await server.close()
                 if session_id in sessions:
                     del sessions[session_id]

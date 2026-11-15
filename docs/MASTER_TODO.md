@@ -106,6 +106,15 @@ per-phase RESULTS.md is authoritative.
   Status vs Graph Scope contradiction" — two denominators by design;
   it is a labeling issue for D1.
   **Largest untouched area:** accessibility — nothing was audited.
+- **Phase 145 (Pipeline-UI-Reliability) — state ownership roadmap
+  2026-10-06.** The June state-machine re-centering was diagnosed but
+  never executed; corpus re-verified against code (28 corrections),
+  REFERENCE re-derived, executable v2 plan written and dry-run verified.
+  Roadmap: `docs/Phase145_Pipeline-UI-Reliability/ROADMAP_state-ownership_2026-10-06.md`
+  (milestones M0–M6, sequences Phases 145/148/150). Next: one
+  independent scrutiny pass on `PROPOSAL_state-machine-re-centering-v2.md`
+  (M1); M1.5 (Run button never reaches finalize, mislabels its 409) can
+  ship first. Seven decisions for Eric in roadmap §7.
 - Phase 82 (MCP-Dogfooding) — methodology baseline; reused as
   rubric template by Phase 124
 - Phase 104 (SubAtlas) — role lens panel + per-role overrides

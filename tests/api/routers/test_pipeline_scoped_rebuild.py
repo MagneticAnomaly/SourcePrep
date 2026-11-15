@@ -172,3 +172,133 @@ def test_pipeline_deep_clears_barrier_when_orchestrator_refuses(
     assert resp.status_code == 409
     assert write_calls == [(fake_project, "rebuild", "enrichment")]
     assert clear_calls == [fake_project]
+
+
+# ── A forced rebuild never starts over a live run (2026-10-16) ───────────
+#
+# Live repro: POST /pipeline/fast {"force_from_start": true} while finalize
+# was mid-`concepts` deleted the finalize state machine and started fast_sync
+# alongside it. These use a real PipelineOrchestrator so the route and the
+# orchestrator's guard are exercised together (no mocked seam).
+
+
+@pytest.fixture
+def live_finalize(monkeypatch, fake_project):
+    from prep.services.build_orchestrator import BuildOrchestrator
+    from prep.services.pipeline.orchestrator import PipelineOrchestrator
+    from prep.services.pipeline.state_machine import (
+        PipelineGroupStateMachine,
+        PipelineState,
+    )
+
+    po = PipelineOrchestrator(orchestrator=BuildOrchestrator())
+    fin = PipelineGroupStateMachine(
+        project_id=fake_project, group="finalize", stages=["atlas", "concepts"],
+    )
+    fin.state = PipelineState.RUNNING
+    po._runs[(fake_project, "finalize")] = fin
+    monkeypatch.setattr("prep.services.pipeline_orchestrator.pipeline_orchestrator", po)
+    return po, fin
+
+
+@pytest.fixture
+def barrier_calls(monkeypatch):
+    from prep.services.pipeline import recovery
+
+    calls: list[tuple] = []
+    monkeypatch.setattr(
+        recovery, "write_reset_barrier",
+        lambda pid, reason, scope="all": calls.append(("write", pid, scope)) or True,
+    )
+    monkeypatch.setattr(
+        recovery, "clear_reset_barrier",
+        lambda pid: calls.append(("clear", pid)) or True,
+    )
+    return calls
+
+
+@pytest.mark.parametrize("route", ["fast", "deep"])
+def test_forced_rebuild_over_a_running_group_is_409_and_leaves_it_alone(
+    client, fake_project, live_finalize, barrier_calls, route,
+):
+    po, fin = live_finalize
+
+    resp = client.post(
+        f"/projects/{fake_project}/pipeline/{route}",
+        json={"force_from_start": True},
+    )
+
+    assert resp.status_code == 409, resp.text[:300]
+    error = resp.json()["error"]
+    assert error["code"] == "PIPELINE_ALREADY_RUNNING"
+    assert "Finalize" in error["message"]
+    # The running run's barrier is neither overwritten nor cleared.
+    assert barrier_calls == []
+    assert po._runs.get((fake_project, "finalize")) is fin
+    assert fin.state.value == "running"
+    assert [k for k in po._runs if k[0] == fake_project] == [(fake_project, "finalize")]
+
+
+def test_forced_fast_over_a_paused_fast_sync_is_409_paused(
+    client, fake_project, live_finalize, barrier_calls,
+):
+    from prep.services.pipeline.state_machine import PipelineState
+
+    po, fin = live_finalize
+    fin.state = PipelineState.PAUSED
+    fast = type(fin)(project_id=fake_project, group="fast_sync", stages=["structural"])
+    fast.state = PipelineState.PAUSED
+    po._runs[(fake_project, "fast_sync")] = fast
+
+    resp = client.post(
+        f"/projects/{fake_project}/pipeline/fast",
+        json={"force_from_start": True},
+    )
+
+    assert resp.status_code == 409, resp.text[:300]
+    assert resp.json()["error"]["code"] == "PIPELINE_PAUSED"
+    assert barrier_calls == []
+    assert po._runs.get((fake_project, "finalize")) is fin
+
+
+# ── Rebuild all follows the same rule (2026-10-17) ───────────────────────
+#
+# /pipeline/rebuild wrote its barrier before asking whether anything was
+# live, and start_pipeline refused a paused downstream run that the
+# rebuild redoes (F-87b drops those on the Fast Sync and Deep paths).
+
+
+def test_rebuild_all_over_a_running_group_is_409_and_leaves_it_alone(
+    client, fake_project, live_finalize, barrier_calls,
+):
+    po, fin = live_finalize
+
+    resp = client.post(f"/projects/{fake_project}/pipeline/rebuild")
+
+    assert resp.status_code == 409, resp.text[:300]
+    error = resp.json()["error"]
+    assert error["code"] == "PIPELINE_ALREADY_RUNNING"
+    assert "Finalize" in error["message"]
+    assert barrier_calls == []
+    assert po._runs.get((fake_project, "finalize")) is fin
+    assert fin.state.value == "running"
+
+
+def test_rebuild_all_drops_a_paused_downstream_run_instead_of_refusing(
+    client, fake_project, live_finalize, barrier_calls, monkeypatch,
+):
+    from prep.services.pipeline.state_machine import PipelineState
+
+    po, fin = live_finalize
+    fin.state = PipelineState.PAUSED
+    started: list[tuple[str, bool]] = []
+    monkeypatch.setattr(
+        po, "run_fast_sync",
+        lambda pid, force_from_start=False: started.append((pid, force_from_start)) or True,
+    )
+
+    resp = client.post(f"/projects/{fake_project}/pipeline/rebuild")
+
+    assert resp.status_code == 200, resp.text[:300]
+    assert started == [(fake_project, True)]
+    assert barrier_calls == [("write", fake_project, "all")]

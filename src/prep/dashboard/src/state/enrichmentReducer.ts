@@ -11,6 +11,8 @@ import type {
   AuditPipelineStatus,
   AntibodiesStatus,
   ArcheologyStatus,
+  PipelineGroupRuns,
+  PipelineLastRuns,
 } from '@prep/ui'
 
 // ── State ─────────────────────────────────────────────────────
@@ -69,6 +71,15 @@ export interface EnrichmentState {
   fastSyncPhase: string | undefined
   deepEnrichmentPhase: string | undefined
   finalizePhase: string | undefined
+  // Phase 145 v2 (M1): raw S1 group runs (hydrate, poll and SSE), the
+  // journal's last finished run per group (hydrate and poll only — SSE
+  // carries no last_runs) and the backend zero-output list, which hydrate
+  // and poll set; an SSE PIPELINE_GROUPS can only drop the entries whose
+  // verdict, or the run carrying it, changed. The pipeline panel resolves
+  // every row from these (packages/ui stageResolver.ts).
+  pipelineGroups: PipelineGroupRuns
+  pipelineLastRuns: PipelineLastRuns | undefined
+  zeroOutputStages: string[]
   // Finalize stage statuses (Phase 96)
   rulesStatus?: RulesStatus
   conceptsStatus?: ConceptsStatus
@@ -112,6 +123,9 @@ export const initialEnrichmentState: EnrichmentState = {
   fastSyncPhase: undefined,
   deepEnrichmentPhase: undefined,
   finalizePhase: undefined,
+  pipelineGroups: { fast_sync: null, deep_enrichment: null, finalize: null },
+  pipelineLastRuns: undefined,
+  zeroOutputStages: [],
   fastPausedStage: undefined,
   deepPausedStage: undefined,
   finalizePausedStage: undefined,
@@ -138,6 +152,21 @@ export type EnrichmentAction =
   | { type: 'SYNC_RUNNING'; inferredEdgesRunning: boolean; augmenting: boolean; validating: boolean; epistemicRunning: boolean; groupReasoningRunning: boolean; clusterRunning: boolean; atlasRunning: boolean; deepeningRunning: boolean; fastKnowledgeBuilding: boolean; deepKnowledgeBuilding: boolean; fastCurrentStage?: string; deepCurrentStage?: string; fastSyncPhase?: string; deepEnrichmentPhase?: string; finalizePhase?: string }
   // Sync paused flags (from pipeline phase: paused | pausing | legacy failed)
   | { type: 'SYNC_PAUSED'; fastPaused: boolean; deepPaused: boolean; finalizePaused: boolean; fastPausedStage?: string; deepPausedStage?: string; finalizePausedStage?: string }
+  // Phase 145 P1 review (second round): one group's paused flag, for a pause
+  // or resume POST answered by a daemon that sends no group runs. Leaves the
+  // other groups' flags alone (SYNC_PAUSED rewrites all three).
+  | { type: 'SET_GROUP_PAUSED'; group: 'fast_sync' | 'deep_enrichment' | 'finalize'; paused: boolean; stage?: string }
+  // Phase 145 v2 (M1): raw S1 group runs (hydrate, poll and SSE); drops any
+  // zero-output flag whose verdict it replaces
+  | { type: 'PIPELINE_GROUPS'; payload: PipelineGroupRuns }
+  // Phase 145 v2 (M1): journal last runs + zero-output list (hydrate and poll
+  // only — a separate action so an SSE event cannot wipe them)
+  | { type: 'PIPELINE_DURABLE'; lastRuns: PipelineLastRuns | undefined; zeroOutputStages: string[] }
+  // Phase 145 M1 follow-up P2: everything one /pipeline/status body or SSE
+  // event derives, applied in order unless a group run in it is older than
+  // the one held (isStaleGroupRun), or the daemon marked the body superseded
+  // and pipeline data is held (holdsPipelineData), in which case none of it is
+  | { type: 'PIPELINE_SNAPSHOT'; groups: PipelineGroupRuns; actions: EnrichmentAction[]; superseded?: boolean }
   // Manual stage start (optimistic UI feedback)
   | { type: 'STAGE_STARTED'; stage: StageName }
   // Manual stage failure (revert optimistic flag)
@@ -164,8 +193,106 @@ export type EnrichmentAction =
 
 // ── Reducer ───────────────────────────────────────────────────
 
+/**
+ * Phase 145 M1 (Task 5 review): the run and verdict a stage's zero-output
+ * flag is paired with. Stage ids are unique across groups, so the first slot
+ * whose run holds a verdict for the stage is the one (a solo finalize-stage
+ * run included: its `group` is the stage id).
+ */
+function verdictKey(groups: PipelineGroupRuns, stageId: string): string | undefined {
+  for (const run of [groups.fast_sync, groups.deep_enrichment, groups.finalize]) {
+    const verdict = run?.stage_results?.[stageId]
+    if (run && verdict !== undefined) return `${run.group}|${run.started_at}|${verdict}`
+  }
+  return undefined
+}
+
+/** S1 TERMINAL_STATES. Only RESET leaves them, and RESET clears started_at. */
+const TERMINAL_PHASES: ReadonlySet<string> = new Set(['completed', 'failed', 'cancelled'])
+
+type GroupRun = PipelineGroupRuns['finalize']
+
+/**
+ * Phase 145 M1 follow-up P2: true when `incoming` is an older view of the
+ * run `held` describes. Within one run (same group and started_at; a new run
+ * is a new state machine with a new started_at, even after a restart),
+ * terminal states are absorbing, and neither current_stage_index nor
+ * transition_seq (S1's accepted transitions, served since the P2 review)
+ * ever decreases. So a non-terminal phase after a terminal one, a lower
+ * index or a lower transition_seq can only come from a snapshot taken
+ * earlier: a cached /pipeline/status body (SCORECARD_uat_m1_2026-10-18
+ * D1/D5), the 2 s timeout fallback, or an SSE event a poll overtook. The
+ * transition_seq covers a run that changes phase at one index: a paused
+ * body in flight before a resume, or a running one before the pause.
+ *
+ * Across runs, only a run of the same group is ordered: the daemon holds one
+ * run per (project, group) and every start makes a new one. A daemon that
+ * serves run_ordinal and boot_id orders them by the ordinal, within one
+ * daemon process only: across a restart nothing is ordered. An older daemon's
+ * runs are ordered by started_at, which assumes its wall clock never steps
+ * back between runs; when it did, every body of the newer run read as stale
+ * and nothing undid it (P1 review, second round). The finalize slot
+ * legitimately goes back to an older group run after a solo Regenerate ends
+ * (A6): the solo run's group is its stage id, so that is not ordered.
+ */
+export function isStaleGroupRun(held: GroupRun | undefined, incoming: GroupRun | undefined): boolean {
+  if (!held || !incoming || held.group !== incoming.group) return false
+  if (held.started_at == null || incoming.started_at == null) return false
+  if (incoming.started_at !== held.started_at) return isOlderRun(held, incoming)
+  if (TERMINAL_PHASES.has(incoming.phase)) return false
+  if (TERMINAL_PHASES.has(held.phase) || incoming.current_stage_index < held.current_stage_index) {
+    return true
+  }
+  return held.transition_seq != null && incoming.transition_seq != null
+    && incoming.transition_seq < held.transition_seq
+}
+
+/** True when `incoming` is a run of `held`'s group that started before it. */
+function isOlderRun(held: NonNullable<GroupRun>, incoming: NonNullable<GroupRun>): boolean {
+  if (held.boot_id != null || incoming.boot_id != null) {
+    return held.boot_id === incoming.boot_id
+      && held.run_ordinal != null && incoming.run_ordinal != null
+      && incoming.run_ordinal < held.run_ordinal
+  }
+  return (incoming.started_at ?? 0) < (held.started_at ?? 0)
+}
+
+function holdsAnyRun(groups: PipelineGroupRuns): boolean {
+  return groups.fast_sync != null || groups.deep_enrichment != null || groups.finalize != null
+}
+
+/**
+ * Phase 145 review: true when a status body would overwrite something held:
+ * a group run, a journal last run or a zero-output flag. An idle dashboard
+ * after a restart holds the last two only.
+ */
+function holdsPipelineData(state: EnrichmentState): boolean {
+  const last = state.pipelineLastRuns
+  return holdsAnyRun(state.pipelineGroups)
+    || (last != null && (last.fast_sync != null || last.deep_enrichment != null || last.finalize != null))
+    || state.zeroOutputStages.length > 0
+}
+
+function isStaleSnapshot(held: PipelineGroupRuns, incoming: PipelineGroupRuns): boolean {
+  return isStaleGroupRun(held.fast_sync, incoming.fast_sync)
+    || isStaleGroupRun(held.deep_enrichment, incoming.deep_enrichment)
+    || isStaleGroupRun(held.finalize, incoming.finalize)
+}
+
 export function enrichmentReducer(state: EnrichmentState, action: EnrichmentAction): EnrichmentState {
   switch (action.type) {
+    case 'PIPELINE_SNAPSHOT':
+      // P2 tidy-up: a body the daemon marked superseded does not show the
+      // current state: a fallback built before a run transition, a build the
+      // state moved under (review) or the "still building" stub, every slot
+      // null (review). The run-order guard cannot see that a body with an
+      // empty slot predates the run held there, so it is dropped once a group
+      // run, a last run or a zero-output flag is held (the stub wiped the last
+      // two); while nothing is held it is the best there is.
+      if (action.superseded && holdsPipelineData(state)) return state
+      if (isStaleSnapshot(state.pipelineGroups, action.groups)) return state
+      return action.actions.reduce(enrichmentReducer, state)
+
     // ── Status updates ──
     case 'INFERRED_EDGES_STATUS':
       return { ...state, inferredEdgesStatus: action.payload }
@@ -222,6 +349,27 @@ export function enrichmentReducer(state: EnrichmentState, action: EnrichmentActi
         finalizePhase: action.finalizePhase,
       }
 
+    case 'PIPELINE_GROUPS': {
+      // Phase 145 M1 (Task 5 review): the backend pairs zero_output_stages
+      // with the verdicts of the same /pipeline/status snapshot (A5), but SSE
+      // replaces the verdicts between polls, and keeps doing so while a
+      // hidden tab stops polling. A stage whose verdict, or the run carrying
+      // it, has changed since loses its flag until the next poll brings a
+      // fresh list. Otherwise a re-run that now has output keeps the
+      // previous run's warning.
+      const zero = state.zeroOutputStages.filter(
+        (sid) => verdictKey(state.pipelineGroups, sid) === verdictKey(action.payload, sid),
+      )
+      return {
+        ...state,
+        pipelineGroups: action.payload,
+        zeroOutputStages: zero.length === state.zeroOutputStages.length ? state.zeroOutputStages : zero,
+      }
+    }
+
+    case 'PIPELINE_DURABLE':
+      return { ...state, pipelineLastRuns: action.lastRuns, zeroOutputStages: action.zeroOutputStages }
+
     case 'SYNC_PAUSED':
       return {
         ...state,
@@ -232,6 +380,16 @@ export function enrichmentReducer(state: EnrichmentState, action: EnrichmentActi
         deepPausedStage: action.deepPausedStage,
         finalizePausedStage: action.finalizePausedStage,
       }
+
+    case 'SET_GROUP_PAUSED': {
+      const stage = action.paused ? action.stage : undefined
+      switch (action.group) {
+        case 'fast_sync': return { ...state, fastPaused: action.paused, fastPausedStage: stage }
+        case 'deep_enrichment': return { ...state, deepPaused: action.paused, deepPausedStage: stage }
+        case 'finalize': return { ...state, finalizePaused: action.paused, finalizePausedStage: stage }
+        default: return state
+      }
+    }
 
     // ── Optimistic stage start ──
     case 'STAGE_STARTED':

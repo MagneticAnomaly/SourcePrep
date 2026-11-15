@@ -7,6 +7,9 @@ import json
 import logging
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, Iterable, Optional
 
@@ -44,6 +47,7 @@ from .stages import (
     StageId,
 )
 from .state_machine import (
+    TERMINAL_STATES,
     ActiveProjectGuard,
     Event,
     PipelineGroupStateMachine,
@@ -65,6 +69,102 @@ logger = logging.getLogger(__name__)
 # case shrunk by 2.9% (836/861). The destructive-data-loss tests
 # (50%+ shrink) still block.
 _BASELINE_SHRINK_TOLERANCE = 0.10
+
+# Records which changeset the last full finalize run processed, so the
+# Phase 145 incremental hatch in run_finalize fires once per changeset.
+_FINALIZE_CONSUMED_FILENAME = "finalize_consumed_changeset.json"
+
+
+def _read_finalize_consumed_changeset(idx_dir: Path) -> str | None:
+    try:
+        raw = json.loads((Path(idx_dir) / _FINALIZE_CONSUMED_FILENAME).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    run_id = raw.get("changeset_run_id") if isinstance(raw, dict) else None
+    return run_id if isinstance(run_id, str) and run_id else None
+
+
+# Records when a forced rebuild last wiped each group's outputs, as
+# {group: epoch}, and when a forced solo Regenerate wiped one stage's, as
+# {"<group>.<stage>": epoch}, so /pipeline/status stops serving journal
+# runs, or stage verdicts, that finished before the wipe (Phase 145 M1
+# Task 2 follow-up).
+REBUILD_WIPED_AT_FILENAME = "rebuild_wiped_at.json"
+
+# Groups whose last finished run no longer describes disk once
+# _wipe_rebuild_caches has run. For both scopes it empties finalize's
+# concept and antibody stores and drops finalize's state machine. The
+# rebuilt group is not listed: U15 defers its file wipes to each stage's
+# start inside the new run, whose own journal row is newer than the
+# marker. A fast_sync rebuild also drops deep_enrichment's state machine,
+# and touches none of its outputs except the deep-typed docs in
+# knowledge_documents.json (wiped with fast knowledge); status counts
+# deep_knowledge from deep_knowledge_manifest.json, so its verdict and
+# cold state agree. A forced solo finalize-stage run stamps only its own
+# stage, as "finalize.<stage>" (U15 call site in _advance_pipeline).
+_REBUILD_WIPED_GROUPS: tuple[str, ...] = ("finalize",)
+
+
+def read_rebuild_wiped_at(idx_dir: Path) -> dict[str, float]:
+    """``{group or group.stage: epoch}`` from the rebuild wipe marker.
+
+    ``{}`` if absent or garbled; entries without a numeric value are dropped.
+    """
+    try:
+        raw = json.loads((Path(idx_dir) / REBUILD_WIPED_AT_FILENAME).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    return {
+        str(key): float(ts) for key, ts in raw.items()
+        if isinstance(ts, (int, float)) and not isinstance(ts, bool)
+    }
+
+
+_TERMINAL_PHASES: frozenset[str] = frozenset(s.value for s in TERMINAL_STATES)
+
+
+def _overlay_newer_solo_verdicts(
+    group_view: dict[str, Any], solo_views: Iterable[dict[str, Any]],
+) -> dict[str, Any]:
+    """A terminal finalize group run's ``to_dict()``, with each stage's
+    verdict taken from the newest finished run that covered it.
+
+    Phase 145 M1 (U1): a solo Regenerate runs under its stage id as the
+    group key and leaves status() once it ends, so the finalize slot kept
+    serving the group run's older verdict for that stage: a retry that
+    fixed a failed atlas still read failed, and a failed forced Regenerate
+    (U15 deleted the stage's files) still read completed until a restart.
+    A terminal solo run that finished after the group run replaces the
+    verdict for its stage; its failure detail replaces ``stage_errors``,
+    and any other verdict drops the old detail. When several such solo
+    runs cover one stage, the one that finished last wins (a tie keeps the
+    first seen). Read-side only, on copies:
+    the group run's own record and phase are unchanged. A group run that
+    is not terminal is returned as is.
+    """
+    if group_view.get("phase") not in _TERMINAL_PHASES:
+        return group_view
+    results = dict(group_view.get("stage_results") or {})
+    errors = dict(group_view.get("stage_errors") or {})
+    newest: dict[str, float] = {}
+    group_finished = group_view.get("finished_at") or 0.0
+    for solo in solo_views:
+        finished = solo.get("finished_at") or 0.0
+        if solo.get("phase") not in _TERMINAL_PHASES or finished <= group_finished:
+            continue
+        solo_errors = solo.get("stage_errors") or {}
+        for sid, verdict in (solo.get("stage_results") or {}).items():
+            if finished <= newest.get(sid, group_finished):
+                continue
+            newest[sid] = finished
+            results[sid] = verdict
+            if sid in solo_errors:
+                errors[sid] = solo_errors[sid]
+            else:
+                errors.pop(sid, None)
+    return {**group_view, "stage_results": results, "stage_errors": errors}
 
 
 def _apply_worker_quality_overrides(
@@ -179,6 +279,59 @@ def _copy_safe_worker_result_keys(
             snapshot_data[key] = worker_result[key]
 
 
+def _worker_skip_reason(worker_result: Any) -> str | None:
+    """Phase 145 M1 (A3): why a worker reported a skip, or None if it did not.
+
+    Workers with nothing to do (no LLM, no concepts, atlas already current)
+    return ``{"skipped": True, "reason": ...}``. Only the bool True counts.
+    """
+    if isinstance(worker_result, dict) and worker_result.get("skipped") is True:
+        return str(worker_result.get("reason") or "skipped by worker")
+    return None
+
+
+# Phase 145 P1: the slot error ``_advance_pipeline``'s stuck-slot reset
+# cancels with. ``_on_build_transition`` ignores a FAILED slot that carries
+# it, so the reset is never read as a user stop. It must not contain a
+# user-stop marker ("paused by user" / "cancelled by user").
+_SLOT_RESET_ERROR = "Stuck slot force-reset for a re-dispatch"
+
+
+# The groups in pipeline order. A run that is started continues through every
+# later group (2026-10-16, FINDING_pipeline-stops-at-group-boundaries); the
+# groups remain only as rebuild scopes and display headers.
+PIPELINE_GROUP_ORDER: tuple[str, ...] = ("fast_sync", "deep_enrichment", "finalize")
+
+GROUP_LABELS: dict[str, str] = {
+    "fast_sync": "Fast Sync",
+    "deep_enrichment": "Deep Enrichment",
+    "finalize": "Finalize",
+}
+
+
+@dataclass(frozen=True)
+class PipelineStart:
+    """What happened when the pipeline was asked to continue.
+
+    ``outcome`` is one of:
+
+    - ``started``: ``group`` started; the rest chains from its completion.
+    - ``up_to_date``: every group asked had nothing to do.
+    - ``running`` / ``paused``: ``group`` is active or paused and owns the
+      project's files, so nothing was started.
+    - ``refused``: the locality gate (``detail`` says why) or an archived
+      project stopped it.
+    """
+
+    outcome: str
+    group: str | None = None
+    detail: str = ""
+
+    @property
+    def started(self) -> bool:
+        return self.outcome == "started"
+
+
 class PipelineOrchestrator:
     """Sequences the 15-stage pipeline in three groups.
 
@@ -196,6 +349,7 @@ class PipelineOrchestrator:
         pipeline.run_deep_enrichment("proj-1")
         pipeline.run_finalize("proj-1")
         pipeline.run_all("proj-1")  # fast sync → deep enrichment → finalize
+        pipeline.start_pipeline("proj-1")  # same, returns a PipelineStart
 
         status = pipeline.status("proj-1")
     """
@@ -223,12 +377,23 @@ class PipelineOrchestrator:
         self._incremental_runs: set[str] = set()
         # Phase 53+: changed file paths for incremental structural rebuilds
         self._changed_paths: dict[str, set[str]] = {}
-        # Explicit chain flag: run_all() sets this so deep_enrichment chains after fast_sync
-        self._chain_deep: dict[str, bool] = {}
-        # Explicit chain flag: run_all() sets this so finalize chains after deep_enrichment
-        self._chain_finalize: dict[str, bool] = {}
+        # Projects whose current fast_sync was started by an explicit Run
+        # (start_pipeline). Read once by the fast_sync completion handler so
+        # an explicit run is not throttled by the Phase 26 budget. Chaining
+        # itself never depends on it: every run continues to stage 15.
+        self._explicit_runs: set[str] = set()
         # Phase 89: Track force_from_start for chain propagation to deep enrichment
         self._force_from_start_runs: set[str] = set()
+        # Phase 145 P1 review: the project whose group start, on this
+        # thread, lands PAUSED at its first stage instead of dispatching it
+        # (``_parked_starts``, ``_park_started_run``), and, while a system
+        # pause settles, the key that pause records the parked run under.
+        self._parking = threading.local()
+        # What each system pause left paused, keyed by the (project_id,
+        # group) it paused: that run, or the run its settle parked. Popped
+        # by system_resume, which resumes only that run (P1 follow-up
+        # review).
+        self._system_paused: dict[tuple[str, str], PipelineGroupStateMachine] = {}
         # Phase 91: Drain timeout checker (runs every 30s while swarm window is active)
         self._drain_timer: threading.Timer | None = None
 
@@ -253,7 +418,7 @@ class PipelineOrchestrator:
                         # Drain timeout: infrastructure-initiated cancel, NOT user_action.
                         # The UI's repeat-click heuristic only counts cancels that arrive
                         # via the HTTP cancel endpoint with reason="user_action".
-                        strong_self.cancel(pid)
+                        strong_self.cancel_live_runs(pid, revert=False)
                     except Exception:
                         logger.warning(
                             "Failed to cancel drained project %s",
@@ -621,6 +786,13 @@ class PipelineOrchestrator:
         """
         if not self._check_project_active(project_id):
             return False
+        # Before the force flag, the wipe or any store clear: a refused
+        # rebuild must leave a live run exactly as it was.
+        if force_from_start and self._rebuild_refused(project_id, "fast_sync"):
+            return False
+        if force_from_start and not self._rebuild_barrier_up(project_id):
+            from .recovery import write_reset_barrier
+            write_reset_barrier(project_id, reason="rebuild", scope="sync")
         incremental = False
         # Phase 98: Selfheal pre-flight — resurrect missing stage data from backups
         if not force_from_start:
@@ -635,11 +807,11 @@ class PipelineOrchestrator:
         # Phase 60A: Log the trigger decision to pipeline file logger
         pfl = self._get_file_logger(project_id)
 
-        # Phase 89: Track force_from_start so chain to deep enrichment preserves it
-        if force_from_start:
-            self._force_from_start_runs.add(project_id)
-        else:
-            self._force_from_start_runs.discard(project_id)
+        # Phase 89: force_from_start is tracked (_force_from_start_runs) so
+        # the chain to deep enrichment preserves it. A rebuild's flag is set
+        # with its run, by _start_group.
+        if not force_from_start:
+            self._drop_leftover_rebuild_flag(project_id)
 
         if force_from_start and pfl:
             pfl.decision("mode_selection", "force_from_start", {
@@ -854,6 +1026,8 @@ class PipelineOrchestrator:
                             "was_state": blocking_run[1],
                         })
                     blocking_run = None
+                    # The reset run owned any rebuild flag kept for it above.
+                    self._drop_leftover_rebuild_flag(project_id)
 
             if downstream_partial or blocking_run is not None:
                 reason_parts = []
@@ -1048,13 +1222,45 @@ class PipelineOrchestrator:
             except Exception:
                 logger.debug("Pre-build orphan prune failed (non-fatal)", exc_info=True)
 
-        # 2026-10-05 (Halbert stall at stage 5): the fast→deep chain is
-        # unconditional as of this date — see the completion handler in
-        # _advance_pipeline ("deep enrichment ALWAYS chains"). Callers no
-        # longer gate the chain on _chain_deep / auto_run; that flag is kept
-        # only so run_all()'s explicit chain still bypasses the Phase 26
-        # budget throttle and for chain-reason telemetry.
-        return self._start_group(project_id, "fast_sync", FAST_SYNC_STAGES, resume_from=resume)
+        # The completion handler continues to deep enrichment and finalize
+        # whoever started this run (_continue_pipeline in _advance_pipeline).
+        return self._start_group(
+            project_id, "fast_sync", FAST_SYNC_STAGES, resume_from=resume,
+            rebuild=force_from_start,
+        )
+
+    def _drop_leftover_rebuild_flag(self, project_id: str) -> None:
+        """Forget the rebuild flag unless a live run may still own it.
+
+        Called where forced work ends (a forced run, or the chain it
+        continued into, completing or failing; integration review BACK-2)
+        and before a non-forced fast_sync, which would otherwise run with
+        rebuild semantics. A flag that outlived its work made a later cancel
+        revert the project to a backup (F-84). While any group is active or
+        paused the flag may be that run's: the file watcher calls
+        run_fast_sync on every save without an active-run check, and
+        stripping the flag from a rebuild still in deep enrichment or
+        finalize made its later stages skip the per-stage wipe (U15) and a
+        cancel skip the revert. Such a start is refused anyway, and a chain
+        that continued (or parked) into the next group hands the flag on, so
+        the flag stays. A forced start's own flag is set as its run
+        registers (_start_group), in a hold of our lock, as this check and
+        discard are, so a run ending while that start is still in its setup
+        cannot take the flag from it.
+
+        A failed run ends its forced work too, a Rebuild All's included,
+        whose barrier stays up: Stop rebuild then finds no flag and no live
+        run, so it clears the barrier and leaves the failed rebuild's
+        outputs in place, without the F-84 revert. After a restart, U22
+        re-marks the flag from the barrier, and the same Stop does revert.
+        """
+        with self._lock:
+            if not any(
+                run.is_active or run.is_paused
+                for key, run in self._runs.items()
+                if key[0] == project_id
+            ):
+                self._force_from_start_runs.discard(project_id)
 
     def _locality_gate_blocks(self, project_id: str, group: str) -> bool:
         """True when this project must run local models and a slot is not one.
@@ -1139,6 +1345,13 @@ class PipelineOrchestrator:
             return False
         if self._locality_gate_blocks(project_id, "deep_enrichment"):
             return False
+        # Before the force flag, the wipe or any store clear: a refused
+        # rebuild must leave a live run exactly as it was.
+        if force_from_start and self._rebuild_refused(project_id, "deep_enrichment"):
+            return False
+        if force_from_start and not self._rebuild_barrier_up(project_id):
+            from .recovery import write_reset_barrier
+            write_reset_barrier(project_id, reason="rebuild", scope="enrichment")
         # Phase 93: Don't start deep enrichment while fast_sync is active.
         # _start_group already has a cross-group guard (line ~1229), but that
         # check can miss timing windows when fast_sync and deep_enrichment
@@ -1189,11 +1402,11 @@ class PipelineOrchestrator:
 
         # F-87: If Deep Enrichment was started directly with force_from_start=True
         # (not via the fast_sync chain, which already wiped), ensure the rebuild
-        # flag + deep-stage cache wipe happen here too.
+        # flag (set with the run, by _start_group) + deep-stage cache wipe
+        # happen here too.
         # Scope is "deep_enrichment" so trace_augmented.jsonl (Stage 5 output)
         # is preserved — Stage 5 won't run to regenerate it, and Stage 6 reads it.
         if force_from_start:
-            self._force_from_start_runs.add(project_id)
             self._wipe_rebuild_caches(
                 project_id,
                 self._get_file_logger(project_id),
@@ -1242,23 +1455,12 @@ class PipelineOrchestrator:
                 project_id, resume, len(DEEP_ENRICHMENT_STAGES),
                 DEEP_ENRICHMENT_STAGES[resume].value,
             )
-        # 2026-10-05 fix (Halbert stall at stage 5): a direct deep-enrichment
-        # start (POST /pipeline/deep, dashboard Deep button, watcher deep
-        # completion check) must chain finalize when it finishes — same
-        # promise run_all() makes via _chain_deep/_chain_finalize. Without
-        # this, the deep→finalize chain fires only when auto_run is on, so a
-        # manual deep run stalls at stage 10 with finalize manifests a month
-        # old. Set BEFORE _start_group so the completion handler sees it, and
-        # pop it back off if the start is refused so the flag never leaks to
-        # an unrelated completion.
-        self._chain_finalize[project_id] = True
-        started = self._start_group(
+        # The completion handler continues to finalize whoever started this
+        # run (_continue_pipeline in _advance_pipeline).
+        return self._start_group(
             project_id, "deep_enrichment", DEEP_ENRICHMENT_STAGES,
-            resume_from=resume,
+            resume_from=resume, rebuild=force_from_start,
         )
-        if not started:
-            self._chain_finalize.pop(project_id, None)
-        return started
 
     def run_finalize(self, project_id: str, force_from_start: bool = False) -> bool:
         """Start the Finalize group (stages 11-15).
@@ -1367,18 +1569,20 @@ class PipelineOrchestrator:
 
         if not force:
             self._selfheal_group(project_id, [stage_id])
-        else:
-            # force=True must also bypass the per-stage freshness check
-            # (_should_skip_stage_freshness at line ~2972). Mirrors the
-            # Rebuild flow (_start_group F-82 path). The flag is cleared by
-            # the orchestrator when the run terminates. Without this,
-            # clicking Regenerate when outputs are newer than inputs
-            # silently no-ops in <50ms and looks like the button did
-            # nothing — exactly the symptom seen on HomeColab.
-            self._force_from_start_runs.add(project_id)
-
+            return self._start_group(
+                project_id, stage_id.value, [stage_id], resume_from=0,
+            )
+        # force=True must also bypass the per-stage freshness check
+        # (_should_skip_stage_freshness at line ~2972). Mirrors the
+        # Rebuild flow (_start_group F-82 path) with the rebuild flag,
+        # which _start_group sets as the run registers (a refused start
+        # sets none) and which is cleared when the run completes or fails
+        # (_drop_leftover_rebuild_flag) or is cancelled. Without this,
+        # clicking Regenerate when outputs are newer than inputs silently
+        # no-ops in <50ms and looks like the button did nothing — exactly
+        # the symptom seen on HomeColab.
         return self._start_group(
-            project_id, stage_id.value, [stage_id], resume_from=0,
+            project_id, stage_id.value, [stage_id], resume_from=0, rebuild=True,
         )
 
     def run_deepening_only(self, project_id: str) -> bool:
@@ -1404,7 +1608,7 @@ class PipelineOrchestrator:
             paused_stage = run.current_stage
 
         # Pause → flush partial results
-        paused = self._pause_group(project_id, group)
+        paused = self.system_pause(project_id, group)
         if not paused:
             return {"swapped": False, "reason": "pause_failed"}
 
@@ -1413,8 +1617,10 @@ class PipelineOrchestrator:
             project_id, group, paused_stage,
         )
 
-        # Resume from the same stage — worker re-reads LLM config at start
-        resumed = self.resume_paused(project_id, group)
+        # Resume from the same stage — worker re-reads LLM config at start.
+        # (Or the group the pipeline continued into, parked, if the paused
+        # stage was this group's last; nothing, if nothing was left paused.)
+        resumed = self.system_resume(project_id, group)
         return {
             "swapped": resumed,
             "paused_at_stage": paused_stage,
@@ -1460,7 +1666,7 @@ class PipelineOrchestrator:
         )
 
         # Step 1: Pause the running stage
-        paused = self._pause_group(project_id, active_group)
+        paused = self.system_pause(project_id, active_group)
         if not paused:
             return {"reloaded": False, "reason": "pause_failed"}
 
@@ -1487,11 +1693,12 @@ class PipelineOrchestrator:
         except Exception as e:
             logger.error("Hot scope reload: trace rebuild failed: %s — resuming with old data", e)
             # Resume anyway — better to continue with stale data than stay paused
-            self.resume_paused(project_id, active_group)
+            self.system_resume(project_id, active_group)
             return {"reloaded": False, "reason": f"rebuild_failed: {e}"}
 
-        # Step 3: Resume the paused stage
-        resumed = self.resume_paused(project_id, active_group)
+        # Step 3: Resume the paused stage (or the group the pipeline
+        # continued into, parked, if the paused stage was this group's last)
+        resumed = self.system_resume(project_id, active_group)
 
         return {
             "reloaded": resumed,
@@ -1501,37 +1708,155 @@ class PipelineOrchestrator:
         }
 
     def run_all(self, project_id: str, force_from_start: bool = False) -> bool:
-        """Start Fast Sync, then chain Deep Enrichment, then Finalize.
+        """Run stages 1-15. True if any group started; see start_pipeline."""
+        return self.start_pipeline(project_id, force_from_start=force_from_start).started
 
-        Phase 61B: If fast_sync is already up-to-date (returns False),
-        directly calls run_deep_enrichment() instead of relying on the
-        completion-handler chain — which never fires if fast_sync didn't run.
+    def start_pipeline(
+        self, project_id: str, force_from_start: bool = False,
+    ) -> PipelineStart:
+        """Run stages 1-15 from the first group that has work (the Run button).
 
-        Phase 96: Also chains finalize after deep enrichment completes.
+        Groups that are up to date are passed over, so a stop after stage 10
+        resumes at finalize instead of reporting nothing to do (Phase 145
+        M1.5). The returned PipelineStart says why nothing started, for the
+        API to report it as itself.
         """
-        # Start fast sync; deep enrichment will be chained via the listener
-        with self._lock:
-            key = (project_id, "fast_sync")
-            run = self._runs.get(key)
-            if run and run.is_active:
-                return False
-            # Mark that deep should chain after fast, and finalize after deep
-            self._chain_deep[project_id] = True
-            self._chain_finalize[project_id] = True
-        fast_started = self.run_fast_sync(project_id, force_from_start=force_from_start)
-        if fast_started:
-            return True  # Deep will chain via completion handler
-
-        # Phase 61B: Fast sync is already up-to-date — chain deep directly.
-        # Without this, the completion handler never fires and deep enrichment
-        # is orphaned with _chain_deep set but never consumed.
-        logger.info(
-            "Fast sync up-to-date for %s — directly calling run_deep_enrichment",
-            project_id,
+        self._explicit_runs.add(project_id)
+        result = self._continue_pipeline(
+            project_id, PIPELINE_GROUP_ORDER,
+            force_from_start=force_from_start, reason="explicit",
         )
-        # Clean up the chain_deep flag since we're handling it directly
-        self._chain_deep.pop(project_id, None)
-        return self.run_deep_enrichment(project_id, force_from_start=force_from_start)
+        if not (result.started and result.group == "fast_sync"):
+            # Only the fast_sync completion handler reads the flag.
+            self._explicit_runs.discard(project_id)
+        return result
+
+    def _start_blocker(self, project_id: str) -> PipelineStart | None:
+        """Why no group can start for this project right now, or None.
+
+        An active or paused group owns the project's files (F-64), so the
+        pipeline waits for it — or for Resume — instead of starting around it.
+        Checked before each group so a blocked continuation never runs a
+        starter's selfheal pre-flight against files another run owns.
+        """
+        from prep.services.auto_run import is_project_locked
+
+        with self._lock:
+            runs = [(key[1], run) for key, run in self._runs.items() if key[0] == project_id]
+        # A PAUSED run whose stages all finished is done, not paused — the
+        # same reconciliation status() applies. Outside our lock: it takes
+        # the run's own lock via transition().
+        for _group, run in runs:
+            run.reconcile_if_settled()
+        for group, run in runs:
+            if run.is_active:
+                return PipelineStart("running", group)
+        for group, run in runs:
+            if run.is_paused:
+                return PipelineStart("paused", group)
+        if is_project_locked(project_id):
+            return PipelineStart("refused", detail="This project is archived.")
+        return None
+
+    def rebuild_blocker(self, project_id: str, group: str) -> PipelineStart | None:
+        """Why a forced rebuild of ``group`` cannot start, or None.
+
+        A forced Fast Sync or Deep rebuild clears the concept/antibody stores
+        and build slots and drops the other groups' state machines
+        (_wipe_rebuild_caches). Done over a live run, that deleted the run
+        out from under its worker and started the rebuild beside it
+        (2026-10-16, FINDING_pipeline-stops-at-group-boundaries §8), so an
+        active run of any group refuses the rebuild before any of that work.
+
+        A paused run is dropped instead (F-87b): the rebuild redoes its
+        stages, so it is a stale card, not a claim on the files. The one
+        exception is a paused fast_sync, which _start_group will not
+        replace and a Deep rebuild does not redo (F-64) — cancel it to
+        start over. A Deep rebuild discards a hydration snapshot of it
+        (Phase 118 G3), so that one does not count.
+        """
+        blocker = self._start_blocker(project_id)
+        if blocker is None or blocker.outcome == "refused":
+            # The archived case is _check_project_active's to report.
+            return None
+        if blocker.outcome == "running":
+            return blocker
+        with self._lock:
+            fast = self._runs.get((project_id, "fast_sync"))
+        if fast is not None and fast.is_paused and not (
+            group == "deep_enrichment" and self._is_synthetic_paused(fast)
+        ):
+            return PipelineStart("paused", "fast_sync")
+        return None
+
+    def _rebuild_refused(self, project_id: str, group: str) -> bool:
+        """Log and report a forced rebuild that rebuild_blocker refuses."""
+        blocker = self.rebuild_blocker(project_id, group)
+        if blocker is None:
+            return False
+        logger.warning(
+            "[%s] Refusing forced %s rebuild — %s is %s",
+            project_id, group, blocker.group, blocker.outcome,
+        )
+        pfl = self._get_file_logger(project_id)
+        if pfl:
+            pfl.decision("rebuild_refused", blocker.outcome, {
+                "group": group,
+                "blocking_group": blocker.group,
+            })
+        return True
+
+    def _continue_pipeline(
+        self,
+        project_id: str,
+        groups: Iterable[str],
+        *,
+        force_from_start: bool = False,
+        reason: str = "chain",
+    ) -> PipelineStart:
+        """Start the first of ``groups`` (in order) that has work.
+
+        The one rule for crossing a group boundary (2026-10-16): a group
+        with nothing to do hands on to the next one, and only a real blocker
+        stops the pipeline before stage 15. Used by start_pipeline and by
+        both completion handlers in _advance_pipeline; before this, three
+        paths crossed boundaries with different rules and the pipeline
+        stopped after stage 5 or 10 (FINDING_pipeline-stops-at-group-
+        boundaries).
+        """
+        starters = {
+            "fast_sync": self.run_fast_sync,
+            "deep_enrichment": self.run_deep_enrichment,
+            "finalize": self.run_finalize,
+        }
+        # A refusal recorded by an earlier, unrelated attempt must not be
+        # read as this one's.
+        self._gate_refusals.pop(project_id, None)
+        last_group: str | None = None
+        for group in groups:
+            # A forced rebuild redoes a paused run's stages, so it drops that
+            # run (F-87b) and refuses only a live one; a normal start waits
+            # for Resume as well.
+            blocker = (
+                self.rebuild_blocker(project_id, group) if force_from_start
+                else self._start_blocker(project_id)
+            )
+            if blocker is not None:
+                logger.info(
+                    "[%s] Pipeline stops before %s: %s %s (reason=%s)",
+                    project_id, group, blocker.group or "", blocker.outcome, reason,
+                )
+                return blocker
+            if starters[group](project_id, force_from_start=force_from_start):
+                logger.info("[%s] Pipeline continues with %s (reason=%s)", project_id, group, reason)
+                return PipelineStart("started", group)
+            refusal = self._gate_refusals.pop(project_id, None)
+            if refusal:
+                return PipelineStart("refused", group, refusal)
+            logger.info("[%s] %s has nothing to do — continuing", project_id, group)
+            last_group = group
+        blocker = self._start_blocker(project_id)
+        return blocker or PipelineStart("up_to_date", last_group)
 
     def _emit_pipeline_status(self, project_id: str) -> None:
         """Emit a pipeline_status SSE event for the given project.
@@ -1564,6 +1889,53 @@ class PipelineOrchestrator:
                 for key, run in self._runs.items()
                 if key[0] == project_id
             )
+
+    def status_version(self, project_id: str) -> tuple[Any, ...]:
+        """A token that changes whenever one of the project's group runs moves.
+
+        Phase 145 M1 follow-up P2: /pipeline/status caches its payload
+        (``_cached_status`` in api/routers/pipeline.py) and tags each entry,
+        and each in-flight build, with this token read before the build. A
+        request whose token differs takes neither, so a snapshot read before a
+        run started, advanced, settled or got a verdict is never served after
+        it: the dashboard's completion refresh was served the pre-completion
+        snapshot (SCORECARD_uat_m1_2026-10-18 D1/D5). It covers the run's
+        state, index, timestamps, verdicts, journal run id and error. Progress
+        inside a stage does not move it, so polls between transitions still
+        hit the cache.
+
+        The last transition's timestamp is part of it: RESUME clears
+        finished_at, so pause-then-resume otherwise returns the token from
+        before the pause, and a build that read the paused run would be
+        served as fresh for the resumed one.
+
+        Lock-free, since it runs on the event loop: a torn read of a run that
+        is mid-transition costs one cache miss, never a stale hit, because
+        started_at only moves forward. Never raises: if a run cannot be read
+        the token is constant, which is the TTL-only cache of before.
+        """
+        try:
+            runs = [(key[1], run) for key, run in list(self._runs.items()) if key[0] == project_id]
+            return tuple(sorted(
+                (
+                    group,
+                    run.state.value,
+                    run.current_stage_index,
+                    run.started_at,
+                    run.finished_at,
+                    run.history[-1].timestamp if run.history else None,
+                    tuple(sorted(dict(run.stage_results).items())),
+                    # Set after START, outside the lock (_start_group opens
+                    # the journal row once the run is registered), and on a
+                    # failure or stop; neither is a transition of its own.
+                    run.journal_run_id,
+                    run.error,
+                )
+                for group, run in runs
+            ))
+        except Exception:
+            logger.debug("status_version failed for %s (non-fatal)", project_id, exc_info=True)
+            return ("unversioned",)
 
     def status(self, project_id: str) -> dict[str, Any]:
         """Get pipeline status for a project."""
@@ -1607,6 +1979,16 @@ class PipelineOrchestrator:
                 paused_solo = next((r for r in solo_runs if r.is_paused), None)
                 if active_solo or paused_solo:
                     fin_run = active_solo or paused_solo
+
+        # Phase 145 M1 (U1): once both have ended, a finalize stage's verdict
+        # is the newest finished run's, the group run's or a solo
+        # Regenerate's. An active or paused solo run took the slot above
+        # (A6), so this only ever overlays onto the group run.
+        finalize_view = fin_run.to_dict() if fin_run else None
+        if finalize_view is not None and finalize_view.get("group") == "finalize" and solo_runs:
+            finalize_view = _overlay_newer_solo_verdicts(
+                finalize_view, [r.to_dict() for r in solo_runs],
+            )
 
         # F-41: walk the 15 stages via lock-free snapshots instead of
         # ``BuildOrchestrator.status()``.  The previous implementation
@@ -1653,7 +2035,7 @@ class PipelineOrchestrator:
             "run_id": active_run_id,
             "fast_sync": fast_run.to_dict() if fast_run else None,
             "deep_enrichment": deep_run.to_dict() if deep_run else None,
-            "finalize": fin_run.to_dict() if fin_run else None,
+            "finalize": finalize_view,
             "stages": stage_statuses,
             "any_running": (
                 (fast_run.is_active if fast_run else False) or
@@ -1674,6 +2056,68 @@ class PipelineOrchestrator:
             },
             **self._get_branch_info(project_id),
         }
+
+    def record_stage_restored(self, project_id: str, stage: StageId) -> bool:
+        """Record that the Recover panel restored ``stage`` from a snapshot.
+
+        Phase 145 M1 (review): ``POST /pipeline/stages/{id}/restore`` only
+        copies the stage's files, and rows resolve from the stage's verdict
+        before its files (REFERENCE §7.1). A failed stage kept rendering
+        'error' over the restored output, and kept offering Recover, until
+        its group ran again; after a restart the journal served the same
+        failure. The stage's verdict becomes ``"restored_from_backup"``
+        (REFERENCE §1.1), which the dashboard renders complete:
+
+        - in each ended in-memory run that covers it: the group's slot and,
+          for a finalize stage, its solo Regenerate run (keyed by the stage
+          id), so ``status()``'s overlay agrees whichever finished last;
+        - in the latest journal row of each of those keys, if that row
+          finished and its key holds no active or paused run: the rows
+          ``last_runs`` serves.
+
+        An active or paused run is left alone; it decides the stage itself.
+        Emits ``pipeline_status`` when an in-memory run changed. Returns
+        whether any verdict was written. Journal errors are non-fatal.
+        """
+        from .stages import ENRICH_STAGES, FAST_SYNC_STAGES, FINALIZE_STAGES
+
+        if stage in FAST_SYNC_STAGES:
+            keys = ["fast_sync"]
+        elif stage in ENRICH_STAGES:
+            keys = ["deep_enrichment"]
+        elif stage in FINALIZE_STAGES:
+            keys = ["finalize", stage.value]
+        else:
+            return False
+        with self._lock:
+            runs = {key: self._runs.get((project_id, key)) for key in keys}
+
+        live_changed = False
+        for run in runs.values():
+            if run is not None and run.record_restored_from_backup(stage.value):
+                live_changed = True
+
+        journal_changed = False
+        try:
+            from prep.services.pipeline_journal import journal
+
+            for key, run in runs.items():
+                if run is not None and not run.is_terminal:
+                    continue
+                entry = journal.get_latest_run(project_id, key)
+                if entry is None or entry.status not in ("completed", "failed", "cancelled"):
+                    continue
+                journal.stage_restored(entry.run_id, stage.value)
+                journal_changed = True
+        except Exception:
+            logger.debug(
+                "Journal restore write failed for %s/%s (non-fatal)",
+                project_id, stage.value, exc_info=True,
+            )
+
+        if live_changed:
+            self._emit_pipeline_status(project_id)
+        return live_changed or journal_changed
 
     def cancel_fast_sync(self, project_id: str) -> bool:
         """Cancel the Fast Sync group."""
@@ -1748,6 +2192,38 @@ class PipelineOrchestrator:
         """Cancel the Finalize group."""
         return self._cancel_group(project_id, "finalize")
 
+    def cancel_live_runs(self, project_id: str, *, revert: bool = True) -> bool:
+        """Cancel the project's active or paused runs, whichever groups hold
+        them (a solo finalize stage's too). True when one was cancelled.
+        ``revert=False`` is an infrastructure cancel: no F-84 revert.
+
+        Integration review BACK-1: Stop rebuild and the forced full reset
+        cancelled fast_sync, then deep enrichment, then finalize. After a
+        restart mid-Rebuild-All only a later group has a run, and fast_sync's
+        cancel, finding none, reverted the rebuild and dropped that run with
+        its worker still running. Active runs go first, so a rebuild's live
+        run is stopped by its own cancel, whose revert retires the paused
+        rest (hydration can bring back more than one paused group). The
+        order is not what guards the overlay: the revert tells every running
+        run's worker to stop before it copies (_cancel_running_runs_for_revert).
+        With no live run, a rebuild nothing runs for is still reverted, as
+        the old chain's no-run cancels did.
+        """
+        with self._lock:
+            live = [
+                (key[1], run) for key, run in self._runs.items()
+                if key[0] == project_id and (run.is_active or run.is_paused)
+            ]
+        if not live:
+            if revert:
+                self._revert_runless_rebuild(project_id)
+            return False
+        live.sort(key=lambda entry: not entry[1].is_active)
+        cancelled = False
+        for group, _run in live:
+            cancelled = self._cancel_group(project_id, group, revert=revert) or cancelled
+        return cancelled
+
     def cancel_archeology(self, project_id: str) -> bool:
         """Cancel a running archeology build (Plan 2026-09-08, addendum D2).
 
@@ -1775,6 +2251,74 @@ class PipelineOrchestrator:
         """Pause the Finalize group."""
         return self._pause_group(project_id, "finalize")
 
+    def pause_outcome(self, project_id: str, group: str) -> dict[str, Any]:
+        """What a pause of ``group`` that returned True left behind.
+
+        Phase 145 P1 review: when the flush finished the run's last stage the
+        run settles COMPLETED (``_pause_group``), and inside a rebuild the
+        next group starts parked instead; the pause route reports that, so
+        the dashboard does not mark ``group`` paused over a finished run.
+        ``paused_group`` is the project's paused group, if any.
+
+        ``paused`` is True only while ``group``'s run is PAUSED: another
+        actor can move it between ``_pause_group``'s return and this read
+        (a cancel, a Resume from another tab), and the run can be dropped.
+        Before, anything but COMPLETED read as paused, and the dashboard set
+        its paused flag over a cancelled or running run (P1 review).
+        """
+        with self._lock:
+            runs = {key[1]: run for key, run in self._runs.items() if key[0] == project_id}
+        run = runs.get(group)
+        phase = run.state.value if run is not None else None
+        paused_group = next(
+            (g for g in (group, *PIPELINE_GROUP_ORDER) if g in runs and runs[g].is_paused),
+            None,
+        )
+        return {
+            "paused": phase == PipelineState.PAUSED.value,
+            "phase": phase,
+            "paused_group": paused_group,
+        }
+
+    def system_pause(self, project_id: str, group: str) -> bool:
+        """Pause ``group`` for a change its stages read, to be resumed with
+        ``system_resume`` once the change is in.
+
+        The daemon's own pause-then-resume: ``swap_model`` and the LLM mode
+        switch change the LLM config, ``hot_scope_reload`` the trace scope.
+        It lands like a user's Pause, except when the flush finished the
+        group's last stage: a user's Pause then ends the pipeline there, and
+        this one continues it into the next group, parked at its first stage
+        until ``system_resume`` (Phase 145 P1 follow-up; ROADMAP §9).
+        """
+        return self._pause_group(project_id, group, resuming=True)
+
+    def system_resume(self, project_id: str, group: str) -> bool:
+        """Resume what ``system_pause(project_id, group)`` left paused:
+        ``group``'s run, or, when the pause flush finished ``group``'s last
+        stage, the run the pipeline continued into, parked at its first
+        stage. False, resuming nothing, when that pause left nothing paused
+        (the pipeline had nothing left to run, or stopped before a group
+        another actor holds), when the run it left is no longer the
+        registered run of its group, PAUSED by that pause (it was resumed,
+        cancelled or dropped since, or paused again), or when the resume
+        was refused.
+
+        Only the pause's own record counts (P1 follow-up review): another
+        group of the project can be paused as well, since hydration brings
+        back every group with partial state on disk, and resuming the
+        project's first paused group started a run nobody had resumed.
+        """
+        with self._lock:
+            run = self._system_paused.pop((project_id, group), None)
+            if (
+                run is None
+                or self._runs.get((project_id, run.group)) is not run
+                or not run.is_paused
+            ):
+                return False
+        return self.resume_paused(project_id, run.group)
+
     def resume_paused(self, project_id: str, group: str) -> bool:
         """Resume a paused pipeline group from the stage it was paused at.
 
@@ -1793,17 +2337,52 @@ class PipelineOrchestrator:
         with self._lock:
             key = (project_id, group)
             run = self._runs.get(key)
-            if not run or not run.is_paused:
+            if not run or not (run.is_paused or (run.is_queued and run.queued_by_hold)):
                 return False
+            if run.current_stage:
+                hold = pipeline_scheduler.hold_refusal(
+                    project_id, self._stage_endpoints(
+                        run, StageId(run.current_stage),
+                        self._resolve_node_for_stage(project_id, StageId(run.current_stage)),
+                    ),
+                )
+                if hold is not None:
+                    logger.info(
+                        "Resume refused for %s/%s: %s hold on %s remains",
+                        project_id, group, hold.reason, hold.endpoint_id,
+                    )
+                    return False
 
-            # Transition PAUSED → RUNNING on the existing state machine
-            if not run.transition(Event.RESUME):
+            # A hold can leave a run QUEUED before a worker starts. An explicit
+            # Resume releases that held queue entry only after the hold clears.
+            if run.is_queued:
+                pipeline_scheduler.release_queued_stage(
+                    project_id, StageId(run.current_stage),
+                    self._resolve_node_for_stage(project_id, StageId(run.current_stage)),
+                )
+                event = Event.CAPACITY_AVAILABLE
+            else:
+                event = Event.RESUME
+            if run.rebuild is None:
+                run.rebuild = self._rebuild_barrier_up(project_id)
+            if not run.transition(event):
                 logger.warning(
                     "Resume transition rejected for %s/%s (state=%s)",
                     project_id, group, run.state.value,
                 )
                 return False
+            if event == Event.RESUME and run.journal_run_id:
+                try:
+                    from prep.services.pipeline_journal import journal
+                    journal.run_resumed(run.journal_run_id)
+                except Exception:
+                    logger.debug("Journal resume write failed", exc_info=True)
 
+        # A successful hold retry has left the pause; later stages wipe normally.
+        run.hold_retry_pending = run.pause_origin == "soft_hold"
+        run.pause_origin = None
+        run.pause_info = {}
+        run.queued_by_hold = False
         # User chose to resume — clear the pause-intent marker so a
         # subsequent restart does not re-pause this run.
         try:
@@ -1832,9 +2411,53 @@ class PipelineOrchestrator:
             run.current_stage or "?",
         )
 
+        # Phase 145 M1 (review): a run hydrated at startup has no journal
+        # row, so none of its verdicts reached the journal and, after a
+        # later restart, last_runs served the group's previous row (often a
+        # failure over stages this run completed).
+        if run.journal_run_id is None:
+            self._open_journal_for_resumed_run(run)
+
         # Re-start the current stage — worker will skip already-done items
-        self._advance_pipeline(run)
+        try:
+            self._advance_pipeline(run)
+        except Exception as exc:
+            if run.current_stage:
+                self._fail_run(run, StageId(run.current_stage), f"Failed to resume stage: {exc}")
+            logger.exception("Pipeline %s/%s failed to resume", project_id, group)
+            return False
         return True
+
+    @staticmethod
+    def _open_journal_for_resumed_run(run: PipelineGroupStateMachine) -> None:
+        """Open a journal row for a resumed run that has none.
+
+        Only a run hydrated at startup (``hydrate_paused_runs_from_disk``)
+        reaches Resume without one. Like ``_start_group``'s resume branch,
+        the row records the verdicts of the stages before the current one;
+        once ``journal_run_id`` is set the usual helpers journal the rest,
+        and ``_advance_pipeline`` journals the current stage's start.
+        Non-fatal.
+        """
+        try:
+            from prep.services.pipeline_journal import journal
+
+            run_id = journal.start_run(run.project_id, run.group, list(run.stages))
+            run.journal_run_id = run_id
+            writers = {
+                "completed": journal.stage_completed,
+                "skipped": journal.stage_skipped,
+                "restored_from_backup": journal.stage_restored,
+            }
+            for stage_val in run.stages[:run.current_stage_index]:
+                write = writers.get(run.stage_results.get(stage_val, ""))
+                if write is not None:
+                    write(run_id, stage_val)
+        except Exception:
+            logger.debug(
+                "Journal open for resumed %s/%s failed (non-fatal)",
+                run.project_id, run.group, exc_info=True,
+            )
 
     def force_reset_stale_runs(self, project_id: str, max_age_seconds: float = 600) -> list[str]:
         """Force-reset pipeline runs whose current stage worker has crashed.
@@ -1886,7 +2509,15 @@ class PipelineOrchestrator:
                     # Transition to FAILED so it's a clean terminal state
                     run.transition(Event.STAGE_FAILED,
                                    detail=f"Force-reset: worker crashed (slot idle for {int(elapsed)}s)")
+                    if current_stage:
+                        self._journal_stage_failed(run, current_stage, run.error or "Force-reset")
+                    self._stop_heartbeat_timer(run)
+                    self._release_group_models_via_sm(run)
+                    self._finalize_run_metadata(run, "failed")
                     reset_groups.append(group)
+        if reset_groups:
+            # A run reset as failed ends its forced work (BACK-2).
+            self._drop_leftover_rebuild_flag(project_id)
         return reset_groups
 
     def clear_project(self, project_id: str) -> None:
@@ -1896,12 +2527,19 @@ class PipelineOrchestrator:
         # Infrastructure-initiated cancel (project teardown), NOT user_action.
         # The UI's repeat-click heuristic only counts cancels that arrive
         # via the HTTP cancel endpoint with reason="user_action".
-        self.cancel_fast_sync(project_id)
-        self.cancel_deep_enrichment(project_id)
+        #
+        # And never through the F-84 revert (integration review BACK-2): the
+        # resets that call this wipe the outputs themselves, and a scoped
+        # one keeps stages 1-5 or 1-10, which the revert overlaid with the
+        # backup's older copies. Every live run is cancelled, finalize's and
+        # a solo stage's too, so none is dropped below with its worker on.
+        self.cancel_live_runs(project_id, revert=False)
         with self._lock:
             keys = [k for k in self._runs if k[0] == project_id]
             for k in keys:
                 del self._runs[k]
+        # No run is left for the rebuild flag to belong to.
+        self._force_from_start_runs.discard(project_id)
         self._orchestrator.clear_project(project_id)
         # Clear cached file logger so it doesn't reference stale paths
         self._file_loggers.pop(project_id, None)
@@ -2110,6 +2748,11 @@ class PipelineOrchestrator:
         finalize is only triggered by a deep completion (or explicit request),
         so this cannot self-trigger; finalize workers are idempotent via
         ``should_process``.
+
+        2026-10-17: a changeset a full finalize run already processed is not
+        work. Nothing recorded that before, so once Run could reach finalize
+        (357f9123) every Run re-ran all five finalize stages, LLM calls
+        included, for the same changes.
         """
         try:
             from prep.core.project_registry import project_index_dir
@@ -2119,9 +2762,59 @@ class PipelineOrchestrator:
             project = require_project(project_id)
             idx_dir = Path(project_index_dir(project))
             cs = read_changeset(idx_dir)
-            return bool(cs and (cs.added or cs.modified))
+            if not (cs and (cs.added or cs.modified)):
+                return False
+            return cs.run_id != _read_finalize_consumed_changeset(idx_dir)
         except Exception:
             return False
+
+    @staticmethod
+    def _record_finalize_consumed_changeset(project_id: str) -> None:
+        """Mark the current changeset as processed by a full finalize run."""
+        try:
+            from prep.core.project_registry import project_index_dir
+            from prep.services.pipeline.changeset import read_changeset
+            from prep.services.project_helpers import require_project
+
+            idx_dir = Path(project_index_dir(require_project(project_id)))
+            cs = read_changeset(idx_dir)
+            if cs is None or not cs.run_id:
+                return
+            path = idx_dir / _FINALIZE_CONSUMED_FILENAME
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps({"changeset_run_id": cs.run_id}), encoding="utf-8")
+            tmp.replace(path)
+        except Exception:
+            logger.debug(
+                "Recording finalize's consumed changeset failed for %s (non-fatal)",
+                project_id, exc_info=True,
+            )
+
+    @staticmethod
+    def _record_rebuild_wiped(project_id: str, keys: tuple[str, ...]) -> None:
+        """Stamp ``keys`` (groups, or ``<group>.<stage>``) as wiped now in the
+        rebuild wipe marker.
+
+        Merges into the existing marker; a garbled one is replaced.
+        """
+        try:
+            from prep.core.project_registry import project_index_dir
+            from prep.services.project_helpers import require_project
+
+            idx_dir = Path(project_index_dir(require_project(project_id)))
+            marker: dict[str, float] = read_rebuild_wiped_at(idx_dir)
+            now = time.time()
+            for key in keys:
+                marker[key] = now
+            path = idx_dir / REBUILD_WIPED_AT_FILENAME
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(marker), encoding="utf-8")
+            tmp.replace(path)
+        except Exception:
+            logger.debug(
+                "Recording the rebuild wipe failed for %s (non-fatal)",
+                project_id, exc_info=True,
+            )
 
     @staticmethod
     def _is_finalize_auto(project_id: str) -> bool:
@@ -2132,7 +2825,7 @@ class PipelineOrchestrator:
 
     def _start_group(
         self, project_id: str, group: str, stages: list[StageId],
-        chain_deep: bool = False, resume_from: int = 0,
+        chain_deep: bool = False, resume_from: int = 0, *, rebuild: bool = False,
     ) -> bool:
         """Start a group of stages sequentially.
 
@@ -2142,6 +2835,10 @@ class PipelineOrchestrator:
 
         Uses ``PipelineGroupStateMachine`` with ``ActiveProjectGuard``
         to enforce activity checks and formal state transitions.
+
+        ``rebuild`` marks a forced start (force_from_start): the project
+        gets the rebuild flag (``_force_from_start_runs``) as the run
+        registers, and a refused start gets none.
         """
         # Choke point for the locality gate. run_deep_enrichment and
         # run_finalize check earlier so they refuse before any setup work,
@@ -2232,15 +2929,27 @@ class PipelineOrchestrator:
                 project_id=project_id,
                 group=group,
                 stages=[s.value for s in stages],
+                rebuild=rebuild,
             )
             sm.add_guard(self._default_guard)
             sm.current_stage_index = resume_from
+            sm.resumed_from = resume_from
 
             # Attempt START transition (ActiveProjectGuard may block)
             if not sm.transition(Event.START):
                 return False
 
             self._runs[key] = sm
+            if rebuild:
+                # In the same hold as the registration (integration review,
+                # BACK-2 follow-up): the starters set the flag before their
+                # setup, seconds before the run registered on a big repo, and
+                # a run that ended in between dropped it as left over
+                # (_drop_leftover_rebuild_flag), so the rebuild ran as a
+                # plain run; and a start refused here left the flag on the
+                # run that blocked it. Nothing reads the flag before the
+                # run's first stage.
+                self._force_from_start_runs.add(project_id)
 
         # Start pipeline file logger for this run
         pfl = self._get_file_logger(project_id)
@@ -2344,251 +3053,472 @@ class PipelineOrchestrator:
                     project_id, exc_info=True,
                 )
 
+        # Phase 145 P1 review: a start that carries a user's Pause over a
+        # group boundary (``_parked_starts``) waits for Resume.
+        parking = getattr(self, "_parking", None)
+        if parking is not None and getattr(parking, "project_id", None) == project_id:
+            self._park_started_run(sm)
+            return True
+
+        # Another actor (a pause or a cancel) may have ended the run while
+        # the journal row, run metadata and rules files were written; it
+        # owns the outcome, so nothing is dispatched (P1 review).
+        if sm.state != PipelineState.RUNNING:
+            self._journal_overtaken_start(sm)
+            logger.info(
+                "Pipeline %s/%s: not dispatching — the run is already %s",
+                project_id, group, sm.state.value,
+            )
+            return True
+
         # Start the first (or resumed) stage
-        self._advance_pipeline(sm)
+        try:
+            self._advance_pipeline(sm)
+        except Exception as exc:
+            if sm.current_stage:
+                self._fail_run(sm, StageId(sm.current_stage), f"Failed to start stage: {exc}")
+            logger.exception("Pipeline %s/%s failed to start", project_id, group)
+            return False
         return True
+
+    @staticmethod
+    def _journal_overtaken_start(sm: PipelineGroupStateMachine) -> None:
+        """Journal the end of a run another actor stopped while
+        ``_start_group`` was still opening its journal row.
+
+        A pause or cancel that lands before ``journal_run_id`` is set has
+        no row to record against, so the row stayed ``running`` (its
+        heartbeat beating) under a PAUSED or CANCELLED run. Non-fatal.
+        """
+        if not sm.journal_run_id:
+            return
+        try:
+            from prep.services.pipeline_journal import journal
+
+            if sm.state == PipelineState.PAUSED:
+                journal.run_paused(sm.journal_run_id)
+            elif sm.state == PipelineState.CANCELLED:
+                journal.run_cancelled(sm.journal_run_id)
+        except Exception:
+            logger.debug("Journal write for an overtaken start failed", exc_info=True)
+
+    @contextmanager
+    def _parked_starts(self, project_id: str, park: bool = True) -> Iterator[None]:
+        """Within the block, a group started for ``project_id`` on this
+        thread lands PAUSED at its first stage instead of running it.
+
+        Phase 145 P1 review: ``_pause_group`` settles a run whose last stage
+        finished during the pause flush COMPLETED. When a rebuild barrier
+        clears only past that group (Rebuild All's clears at finalize), the
+        rebuild must not stop there: nothing would run or be paused, the
+        barrier would stay up (the panel keeps its rebuilding row with
+        nothing to resume) and a later Run would keep the next group's old
+        outputs. So the rebuild continues into its next group as usual,
+        with the same start gates, force flag and manifest invalidation,
+        but that group waits for Resume, as the user's pause asked.
+        """
+        if not park:
+            yield
+            return
+        self._parking.project_id = project_id
+        try:
+            yield
+        finally:
+            self._parking.project_id = None
+
+    def _park_started_run(self, sm: PipelineGroupStateMachine) -> None:
+        """Land a run ``_start_group`` just started PAUSED at its first stage.
+
+        Nothing is dispatched, so nothing holds a build or scheduler slot;
+        the pause marker names the stage, so a restart hydrates the run
+        there, and ``resume_paused`` starts it.
+        """
+        project_id, group = sm.project_id, sm.group
+        with self._lock:
+            parked = (
+                sm.transition(Event.PAUSE, detail="parked: the user's pause carried over")
+                and sm.transition(Event.STAGE_FLUSHED)
+            )
+            # Record the park in the same hold, and only on the registered
+            # run, as _pause_group records a pause (P1 follow-up review):
+            # written after the hold, a cancel or a rebuild's drop (F-87b)
+            # could land in between and have its writes overwritten, and a
+            # run dropped since _start_group registered it still had its
+            # pause recorded, so a restart hydrated it PAUSED.
+            recorded = parked and self._runs.get((project_id, group)) is sm
+            if recorded:
+                try:
+                    RecoveryManager.write_user_pause_marker(
+                        project_id, group, sm.current_stage, run_id=sm.journal_run_id,
+                    )
+                except Exception:
+                    logger.debug("User pause marker write failed", exc_info=True)
+                if sm.journal_run_id:
+                    try:
+                        from prep.services.pipeline_journal import journal
+                        journal.run_paused(sm.journal_run_id)
+                    except Exception:
+                        logger.debug("Journal pause write failed", exc_info=True)
+                # A system pause settling on this thread leaves this run for
+                # system_resume (_pause_group), recorded in this hold too: the
+                # run is the user's to resume once the hold ends, and a
+                # Resume and Pause of it must find the record to spend.
+                # Recorded after _finish_completed_run returned, the record
+                # then named a run the user had paused, and the system resume
+                # undid that pause (P1 follow-up review).
+                system_pause_key = getattr(self._parking, "system_pause_key", None)
+                if system_pause_key is not None:
+                    self._system_paused[system_pause_key] = sm
+        if not parked:
+            # Another actor moved the run between START and here (a pause,
+            # a cancel or a failure during the journal, metadata and rules
+            # writes): it owns the outcome, so dispatch nothing. Before,
+            # this fell through to _advance_pipeline and started stage 1's
+            # worker under PAUSED, or after a cancel's F-84 revert, holding
+            # a scheduler slot no listener released (P1 review).
+            if sm.state != PipelineState.RUNNING:
+                self._journal_overtaken_start(sm)
+                logger.info(
+                    "Not parking %s/%s: the run is %s",
+                    project_id, group, sm.state.value,
+                )
+                return
+            # Never leave a started run with nothing dispatched.
+            logger.warning(
+                "Could not park %s/%s (state=%s); starting it",
+                project_id, group, sm.state.value,
+            )
+            self._advance_pipeline(sm)
+            return
+        if not recorded:
+            self._close_unrecorded_pause_row(sm)
+            logger.info(
+                "Not recording the park of %s/%s: the run was dropped",
+                project_id, group,
+            )
+            return
+        self._emit_pipeline_status(project_id)
+        logger.info(
+            "Pipeline %s/%s started paused at stage %s: the pause carried "
+            "over the group boundary",
+            project_id, group, sm.current_stage or "?",
+        )
+
+    def _rebuild_continues_past(self, project_id: str, group: str) -> bool:
+        """True when a reset barrier clears only at a group after ``group``
+        (Rebuild All's, scope ``all``, clears at finalize)."""
+        try:
+            from prep.services.pipeline.recovery import _SCOPE_BOUNDARY, read_reset_barrier
+
+            info = read_reset_barrier(project_id)
+        except Exception:
+            logger.debug("Reset barrier read failed for %s", project_id, exc_info=True)
+            return False
+        if not info or group not in PIPELINE_GROUP_ORDER:
+            return False
+        boundary = _SCOPE_BOUNDARY.get(info.get("scope") or "all")
+        if boundary not in PIPELINE_GROUP_ORDER:
+            return False
+        return PIPELINE_GROUP_ORDER.index(boundary) > PIPELINE_GROUP_ORDER.index(group)
+
+    def _finish_completed_run(
+        self, run: PipelineGroupStateMachine, continue_pipeline: bool = True,
+        park_next: bool = False,
+    ) -> None:
+        """The completion bookkeeping of a run that just reached COMPLETED
+        (``_advance_pipeline``, or ``_pause_group``'s settle): journal, run
+        metadata, models, scheduler slot, scoped barrier, and the chain.
+
+        ``continue_pipeline=False`` finishes a group without starting more
+        work after it (the next group, deepening or coverage re-triggers):
+        ``_pause_group`` passes it when the run's last stage finished during
+        a user's pause flush (Phase 145 P1). ``park_next`` makes the next
+        group, when one starts, land PAUSED at its first stage
+        (``_parked_starts``). With ``continue_pipeline=False`` it still
+        starts that group: a rebuild whose barrier clears past this group.
+        With ``continue_pipeline`` left on, everything else continues as
+        usual: a system pause (``system_pause``) that found the run finished.
+        """
+        pfl = self._get_file_logger(run.project_id)
+        logger.info(
+            "Pipeline %s/%s completed in %.1fs",
+            run.project_id, run.group,
+            (run.finished_at or 0) - (run.started_at or 0),
+        )
+        if pfl:
+            pfl.end_run("completed")
+
+        # Phase 89: Release scheduler lock on pipeline completion.
+        # When all stages are done (including via skip/freshness),
+        # release any held lock so queued pipelines can proceed.
+        # The release-after-advance block in _on_build_transition()
+        # only handles the normal stage completion path — this
+        # handles the "all stages done" path (skip, restore, chain).
+        if pipeline_scheduler.is_held_by(run.project_id):
+            _release_node = getattr(run, '_current_node_id', None)
+            # Find the last stage to release (current_stage_index points past end)
+            _last_stage_idx = len(run.stages) - 1
+            if _last_stage_idx >= 0:
+                _last_stage = StageId(run.stages[_last_stage_idx])
+                _deferred = pipeline_scheduler.release(
+                    run.project_id, _last_stage, _release_node,
+                )
+                if _deferred:
+                    self._resume_queued_pipeline(
+                        _deferred.project_id, _deferred.stage,
+                    )
+
+        # Phase 61B: Stop heartbeat timer — run is complete
+        self._stop_heartbeat_timer(run)
+        # VRAM lifecycle: release group models via state machine (falls back to legacy)
+        self._release_group_models_via_sm(run)
+        # Phase 25: journal — mark run completed + cleanup checkpoint
+        self._journal_run_completed(run)
+        # Phase 49: finalize run metadata + record in history
+        self._finalize_run_metadata(run, "completed")
+        # Phase 128: refresh build-success marker for groups that prove
+        # deep_enrichment data is healthy. The helper itself is a no-op
+        # for fast_sync (which only updates structural, not deep manifests).
+        try:
+            from prep.services.pipeline.recovery import record_group_completion
+            record_group_completion(run.project_id, run.group)
+        except Exception:
+            logger.debug(
+                "build-success marker refresh failed for %s "
+                "(non-fatal)",
+                run.project_id, exc_info=True,
+            )
+        # Phase 66: Notify Pi agent that a pipeline group completed.
+        # Pi decides whether to run Watchdog/Dispatcher based on its
+        # own config and cooldown timers.  Runs in a background thread
+        # so it never blocks the pipeline.  Non-fatal.
+        try:
+            from prep.services.pi_agent import get_pi_agent
+            pi = get_pi_agent()
+            if pi is not None:
+                pi.on_pipeline_complete(run.group)
+        except Exception:
+            logger.debug("Pi agent notification failed (non-fatal)", exc_info=True)
+        # After deep enrichment completes, trigger CodeIndex build so
+        # /context search works and file tree status badges update.
+        # Note: fast_sync does NOT trigger CodeIndex — it only builds
+        # the trace graph.  CodeIndex rebuilds are heavyweight (re-embed
+        # all files) and should only happen after deep enrichment or
+        # when the user explicitly clicks Rebuild.
+        if run.group == "deep_enrichment":
+            self._trigger_code_index_build(run.project_id, pfl)
+            # Phase 74: Concept seeding now handled by Stage 13 (CONCEPTS) in Finalize group
+        # Phase 48 (P48-F5): After deep enrichment completes in auto mode,
+        # check if deepening has converged. If not, re-trigger.
+        if run.group == "deep_enrichment" and continue_pipeline:
+            self._maybe_retrigger_deepening(run.project_id, pfl)
+
+        # Phase 117: Clear barrier if scope="enrichment" (deep_enrichment boundary)
+        if run.group == "deep_enrichment":
+            try:
+                from prep.services.pipeline.recovery import maybe_clear_scoped_barrier
+                maybe_clear_scoped_barrier(run.project_id, completed_group="deep_enrichment")
+            except Exception:
+                logger.debug(
+                    "maybe_clear_scoped_barrier failed (non-fatal) for %s",
+                    run.project_id, exc_info=True,
+                )
+
+        # Continue to finalize, whoever started this run (2026-10-05,
+        # 3596543a; one rule since 2026-10-16). run_finalize's own
+        # up-to-date gate still no-ops a genuinely fresh finalize.
+        if run.group == "deep_enrichment" and (continue_pipeline or park_next):
+            try:
+                with self._parked_starts(run.project_id, park=park_next):
+                    result = self._continue_pipeline(
+                        run.project_id, ("finalize",),
+                        reason="deep_completed" if continue_pipeline else "paused",
+                    )
+                if pfl:
+                    pfl.log("deep_knowledge", f"Continue to finalize: {result.outcome}")
+            except Exception:
+                logger.exception(
+                    "Continuing to finalize failed for %s", run.project_id,
+                )
+
+        # Log finalize group completion
+        if run.group == "finalize":
+            logger.info("Finalize complete for %s", run.project_id)
+            # Only a run that started at stage 11 put every finalize
+            # stage through the current changeset.
+            if run.resumed_from == 0:
+                self._record_finalize_consumed_changeset(run.project_id)
+            # Clear the reset barrier: every stage now has a genuine
+            # manifest, so subsequent selfheal runs can safely consider
+            # orphan outputs and backup sources again.
+            try:
+                from prep.services.pipeline.recovery import maybe_clear_scoped_barrier
+                maybe_clear_scoped_barrier(run.project_id, completed_group="finalize")
+            except Exception:
+                logger.debug(
+                    "maybe_clear_scoped_barrier failed (non-fatal) for %s",
+                    run.project_id, exc_info=True,
+                )
+
+        # Phase 117: Clear barrier if scope="sync" (fast_sync boundary)
+        if run.group == "fast_sync":
+            try:
+                from prep.services.pipeline.recovery import maybe_clear_scoped_barrier
+                maybe_clear_scoped_barrier(run.project_id, completed_group="fast_sync")
+            except Exception:
+                logger.debug(
+                    "maybe_clear_scoped_barrier failed (non-fatal) for %s",
+                    run.project_id, exc_info=True,
+                )
+
+        # Continue to deep enrichment, then finalize, whoever started
+        # this run (2026-10-05, 3596543a). If deep has nothing to do the
+        # continuation moves on to finalize instead of stopping after
+        # stage 5 (2026-10-16, Gap A). The up-to-date gates in
+        # run_deep_enrichment / run_finalize still no-op fresh groups.
+        if run.group == "fast_sync":
+            should_chain = True
+            chain_reason = "chain"
+            # An explicit Run (start_pipeline) is not budget-throttled.
+            if run.project_id in self._explicit_runs:
+                self._explicit_runs.discard(run.project_id)
+                chain_reason = "explicit"
+            # A pause landed as the last stage finished: stop here, or,
+            # inside a rebuild that clears past fast_sync, start deep
+            # enrichment parked (park_next).
+            if not continue_pipeline:
+                should_chain = park_next
+                chain_reason = "paused"
+            # Phase 26 (S-26.5): Budget throttle — skip chain if budget
+            # exhausted. Not for a chain that only parks the next group: it
+            # dispatches nothing and spends no tokens, and skipping it left
+            # a Rebuild All's barrier up with nothing to resume (P1 review).
+            if should_chain and continue_pipeline and chain_reason != "explicit":
+                try:
+                    from prep.services.pipeline_budget import budget as _budget
+                    if not _budget.check_allowed(run.project_id):
+                        usage = _budget.get_usage(run.project_id)
+                        logger.info(
+                            "Budget exhausted for %s — skipping auto-chain "
+                            "(used %d/%d tokens, resets in %ds)",
+                            run.project_id,
+                            usage["tokens_used"], usage["max_tokens"],
+                            usage["window_resets_in"],
+                        )
+                        if pfl:
+                            pfl.log("fast_sync", f"Auto-chain SKIPPED: budget exhausted ({usage['tokens_used']}/{usage['max_tokens']} tokens)")
+                        should_chain = False
+                        chain_reason = "budget_exhausted"
+                except Exception:
+                    pass  # Budget module unavailable — allow chain
+
+            if should_chain:
+                # Phase 72 fix: If fast_sync was incremental (new/stale files),
+                # invalidate deep enrichment manifests so run_deep_enrichment()
+                # doesn't see "all_complete" and skip.  Without this, new files
+                # added during incremental fast_sync are never processed by
+                # deep enrichment stages (6-11).
+                # Phase 89: Also invalidate for force_from_start (rebuild) —
+                # deep enrichment must also rebuild from scratch.
+                _should_invalidate = (
+                    run.project_id in self._incremental_runs
+                    or run.project_id in self._force_from_start_runs
+                )
+                if _should_invalidate:
+                    try:
+                        self._invalidate_deep_manifests_for_incremental(
+                            run.project_id, pfl,
+                        )
+                    except Exception:
+                        logger.debug(
+                            "Deep manifest invalidation failed for %s (non-fatal)",
+                            run.project_id, exc_info=True,
+                        )
+
+                # Phase 89: Propagate force_from_start to deep enrichment chain
+                _chain_force = run.project_id in self._force_from_start_runs
+
+                logger.info(
+                    "Continuing after fast sync for %s (reason=%s, force=%s)",
+                    run.project_id, chain_reason, _chain_force,
+                )
+                try:
+                    with self._parked_starts(run.project_id, park=park_next):
+                        result = self._continue_pipeline(
+                            run.project_id, ("deep_enrichment", "finalize"),
+                            force_from_start=_chain_force, reason=chain_reason,
+                        )
+                    if pfl:
+                        pfl.log("fast_sync", (
+                            f"Continue after fast sync: {result.outcome} "
+                            f"{result.group or ''}, reason={chain_reason}"
+                        ))
+                except Exception as chain_exc:
+                    logger.exception(
+                        "Failed to continue after fast sync for %s: %s",
+                        run.project_id, chain_exc,
+                    )
+                    if pfl:
+                        pfl.log("fast_sync", f"Continue after fast sync FAILED: {chain_exc}")
+            else:
+                logger.info(
+                    "NOT chaining deep enrichment for %s (reason=%s)",
+                    run.project_id, chain_reason,
+                )
+
+            # Phase 48-F8: After fast_sync completes, schedule a
+            # coverage gap check.  If there are still untraced or
+            # stale files (e.g. Rust engine missed them, or new files
+            # appeared during the run), auto-retrigger fast_sync.
+            if continue_pipeline:
+                self._maybe_retrigger_for_coverage(
+                    run.project_id, "fast_sync", pfl,
+                )
+
+        # Integration review BACK-2: forced work ends here unless the
+        # pipeline continued (or parked) into another group above, which
+        # then holds the flag: a solo Regenerate, finalize at a rebuild's
+        # end, or a chain that stopped because the next group had nothing
+        # to do. Left set, the flag made any later cancel revert the project
+        # to a backup.
+        self._drop_leftover_rebuild_flag(run.project_id)
 
     def _advance_pipeline(self, run: PipelineGroupStateMachine) -> None:
         """Advance to the next stage in the pipeline, or finish."""
         pfl = self._get_file_logger(run.project_id)
         if run.current_stage_index >= len(run.stages):
-            # All stages complete — formal transition
-            run.transition(Event.ALL_STAGES_DONE)
+            # All stages complete — formal transition, from RUNNING (or
+            # QUEUED) only. Rejected when another actor ended the run first
+            # (a cancel, say): that actor owns the outcome, so none of the
+            # completion bookkeeping runs. Before, a rejected ALL_STAGES_DONE
+            # still journaled the run completed, finalized its metadata,
+            # cleared a scoped barrier and chained (or parked) the next group
+            # (P1 review). A pause owns a PAUSING or PAUSED run the same way:
+            # _pause_group settles it (settle_pause, _finish_completed_run)
+            # with nothing chained, or Resume completes it.
+            if not run.transition(
+                Event.ALL_STAGES_DONE,
+                from_states=(PipelineState.RUNNING, PipelineState.QUEUED),
+            ):
+                logger.info(
+                    "Pipeline %s/%s: not completing — the run is %s",
+                    run.project_id, run.group, run.state.value,
+                )
+                return
+            self._finish_completed_run(run)
+            return
+
+        # Dispatch only while RUNNING (or QUEUED, being dequeued). A pause,
+        # cancel or failure that lands between a caller's transition and
+        # this call (START in _start_group, a park that lost to a cancel,
+        # a freshness skip's recursive advance under PAUSING) owns the run:
+        # dispatching here ran a worker under PAUSED or after a cancel's
+        # F-84 revert (Phase 145 P1 review).
+        if run.state not in (PipelineState.RUNNING, PipelineState.QUEUED):
             logger.info(
-                "Pipeline %s/%s completed in %.1fs",
-                run.project_id, run.group,
-                (run.finished_at or 0) - (run.started_at or 0),
+                "Pipeline %s/%s: not dispatching %s — the run is %s",
+                run.project_id, run.group, run.current_stage or "?", run.state.value,
             )
-            if pfl:
-                pfl.end_run("completed")
-
-            # Phase 89: Release scheduler lock on pipeline completion.
-            # When all stages are done (including via skip/freshness),
-            # release any held lock so queued pipelines can proceed.
-            # The release-after-advance block in _on_build_transition()
-            # only handles the normal stage completion path — this
-            # handles the "all stages done" path (skip, restore, chain).
-            if pipeline_scheduler.is_held_by(run.project_id):
-                _release_node = getattr(run, '_current_node_id', None)
-                # Find the last stage to release (current_stage_index points past end)
-                _last_stage_idx = len(run.stages) - 1
-                if _last_stage_idx >= 0:
-                    _last_stage = StageId(run.stages[_last_stage_idx])
-                    _deferred = pipeline_scheduler.release(
-                        run.project_id, _last_stage, _release_node,
-                    )
-                    if _deferred:
-                        self._resume_queued_pipeline(
-                            _deferred.project_id, _deferred.stage,
-                        )
-
-            # Phase 61B: Stop heartbeat timer — run is complete
-            self._stop_heartbeat_timer(run)
-            # VRAM lifecycle: release group models via state machine (falls back to legacy)
-            self._release_group_models_via_sm(run)
-            # Phase 25: journal — mark run completed + cleanup checkpoint
-            self._journal_run_completed(run)
-            # Phase 49: finalize run metadata + record in history
-            self._finalize_run_metadata(run, "completed")
-            # Phase 128: refresh build-success marker for groups that prove
-            # deep_enrichment data is healthy. The helper itself is a no-op
-            # for fast_sync (which only updates structural, not deep manifests).
-            try:
-                from prep.services.pipeline.recovery import record_group_completion
-                record_group_completion(run.project_id, run.group)
-            except Exception:
-                logger.debug(
-                    "build-success marker refresh failed for %s "
-                    "(non-fatal)",
-                    run.project_id, exc_info=True,
-                )
-            # Phase 66: Notify Pi agent that a pipeline group completed.
-            # Pi decides whether to run Watchdog/Dispatcher based on its
-            # own config and cooldown timers.  Runs in a background thread
-            # so it never blocks the pipeline.  Non-fatal.
-            try:
-                from prep.services.pi_agent import get_pi_agent
-                pi = get_pi_agent()
-                if pi is not None:
-                    pi.on_pipeline_complete(run.group)
-            except Exception:
-                logger.debug("Pi agent notification failed (non-fatal)", exc_info=True)
-            # After deep enrichment completes, trigger CodeIndex build so
-            # /context search works and file tree status badges update.
-            # Note: fast_sync does NOT trigger CodeIndex — it only builds
-            # the trace graph.  CodeIndex rebuilds are heavyweight (re-embed
-            # all files) and should only happen after deep enrichment or
-            # when the user explicitly clicks Rebuild.
-            if run.group == "deep_enrichment":
-                self._trigger_code_index_build(run.project_id, pfl)
-                # Phase 74: Concept seeding now handled by Stage 13 (CONCEPTS) in Finalize group
-            # Phase 48 (P48-F5): After deep enrichment completes in auto mode,
-            # check if deepening has converged. If not, re-trigger.
-            if run.group == "deep_enrichment":
-                self._maybe_retrigger_deepening(run.project_id, pfl)
-
-            # Phase 117: Clear barrier if scope="enrichment" (deep_enrichment boundary)
-            if run.group == "deep_enrichment":
-                try:
-                    from prep.services.pipeline.recovery import maybe_clear_scoped_barrier
-                    maybe_clear_scoped_barrier(run.project_id, completed_group="deep_enrichment")
-                except Exception:
-                    logger.debug(
-                        "maybe_clear_scoped_barrier failed (non-fatal) for %s",
-                        run.project_id, exc_info=True,
-                    )
-
-            # Chain finalize after deep enrichment. 2026-10-05 (Halbert
-            # stall at stage 5/10): ALWAYS chain — a pipeline that is set
-            # running must continue to the end, whoever started it. Before
-            # this fix only run_all() (via _chain_finalize) or an auto_run-
-            # enabled project got the deep→finalize chain, so a manual deep
-            # run stopped at stage 10 (observed live: finalize manifests a
-            # month old after a manual deep run). run_finalize's own
-            # up-to-date gate still applies — if finalize is genuinely fresh,
-            # it no-ops with a log line instead of burning LLM calls.
-            if run.group == "deep_enrichment":
-                should_chain_fin = True
-                chain_fin_reason = "always"
-                if self._chain_finalize.pop(run.project_id, False):
-                    chain_fin_reason = "explicit_run_all"
-                if should_chain_fin:
-                    logger.info(
-                        "Chaining finalize for %s after enrich completed (reason=%s)",
-                        run.project_id, chain_fin_reason,
-                    )
-                    try:
-                        self.run_finalize(run.project_id)
-                    except Exception:
-                        logger.debug(
-                            "Finalize chain failed for %s (non-fatal)",
-                            run.project_id, exc_info=True,
-                        )
-
-            # Log finalize group completion
-            if run.group == "finalize":
-                logger.info("Finalize complete for %s", run.project_id)
-                # Clear the reset barrier: every stage now has a genuine
-                # manifest, so subsequent selfheal runs can safely consider
-                # orphan outputs and backup sources again.
-                try:
-                    from prep.services.pipeline.recovery import maybe_clear_scoped_barrier
-                    maybe_clear_scoped_barrier(run.project_id, completed_group="finalize")
-                except Exception:
-                    logger.debug(
-                        "maybe_clear_scoped_barrier failed (non-fatal) for %s",
-                        run.project_id, exc_info=True,
-                    )
-
-            # Phase 117: Clear barrier if scope="sync" (fast_sync boundary)
-            if run.group == "fast_sync":
-                try:
-                    from prep.services.pipeline.recovery import maybe_clear_scoped_barrier
-                    maybe_clear_scoped_barrier(run.project_id, completed_group="fast_sync")
-                except Exception:
-                    logger.debug(
-                        "maybe_clear_scoped_barrier failed (non-fatal) for %s",
-                        run.project_id, exc_info=True,
-                    )
-
-            # Chain deep enrichment after fast sync. 2026-10-05 (Halbert
-            # stall at stage 5/10): ALWAYS chain — same policy as the
-            # deep→finalize chain above. Before this fix the chain fired
-            # only for run_all() or auto_run projects, so an incremental
-            # fast_sync (POST /pipeline/fast, watcher, coverage retrigger)
-            # stopped at stage 5 and deep/finalize outputs aged out
-            # (observed live on Halbert). run_deep_enrichment's own
-            # all-complete gate still applies: if deep is genuinely fresh
-            # (up-to-date manifests, no incremental changeset) it no-ops
-            # with a log line instead of burning LLM calls.
-            if run.group == "fast_sync":
-                should_chain = True
-                chain_reason = "always"
-                # 1. Explicit chain from run_all() — kept for telemetry and
-                # for the Phase 26 budget bypass below.
-                chain_deep = self._chain_deep
-                if chain_deep.pop(run.project_id, False):
-                    chain_reason = "explicit_run_all"
-                # Phase 26 (S-26.5): Budget throttle — skip chain if budget exhausted
-                if chain_reason != "explicit_run_all":
-                    try:
-                        from prep.services.pipeline_budget import budget as _budget
-                        if not _budget.check_allowed(run.project_id):
-                            usage = _budget.get_usage(run.project_id)
-                            logger.info(
-                                "Budget exhausted for %s — skipping auto-chain "
-                                "(used %d/%d tokens, resets in %ds)",
-                                run.project_id,
-                                usage["tokens_used"], usage["max_tokens"],
-                                usage["window_resets_in"],
-                            )
-                            if pfl:
-                                pfl.log("fast_sync", f"Auto-chain SKIPPED: budget exhausted ({usage['tokens_used']}/{usage['max_tokens']} tokens)")
-                            should_chain = False
-                            chain_reason = "budget_exhausted"
-                    except Exception:
-                        pass  # Budget module unavailable — allow chain
-
-                if should_chain:
-                    # Phase 72 fix: If fast_sync was incremental (new/stale files),
-                    # invalidate deep enrichment manifests so run_deep_enrichment()
-                    # doesn't see "all_complete" and skip.  Without this, new files
-                    # added during incremental fast_sync are never processed by
-                    # deep enrichment stages (6-11).
-                    # Phase 89: Also invalidate for force_from_start (rebuild) —
-                    # deep enrichment must also rebuild from scratch.
-                    _should_invalidate = (
-                        run.project_id in self._incremental_runs
-                        or run.project_id in self._force_from_start_runs
-                    )
-                    if _should_invalidate:
-                        try:
-                            self._invalidate_deep_manifests_for_incremental(
-                                run.project_id, pfl,
-                            )
-                        except Exception:
-                            logger.debug(
-                                "Deep manifest invalidation failed for %s (non-fatal)",
-                                run.project_id, exc_info=True,
-                            )
-
-                    # Phase 89: Propagate force_from_start to deep enrichment chain
-                    _chain_force = run.project_id in self._force_from_start_runs
-
-                    logger.info(
-                        "Chaining deep enrichment after fast sync for %s (reason=%s, force=%s)",
-                        run.project_id, chain_reason, _chain_force,
-                    )
-                    try:
-                        started = self.run_deep_enrichment(
-                            run.project_id, force_from_start=_chain_force,
-                        )
-                        logger.info(
-                            "Deep enrichment chain result for %s: started=%s",
-                            run.project_id, started,
-                        )
-                        if pfl:
-                            pfl.log("fast_sync", f"Auto-chained deep enrichment: started={started}, reason={chain_reason}")
-                    except Exception as chain_exc:
-                        logger.exception(
-                            "Failed to chain deep enrichment for %s: %s",
-                            run.project_id, chain_exc,
-                        )
-                        if pfl:
-                            pfl.log("fast_sync", f"Auto-chain FAILED: {chain_exc}")
-                else:
-                    logger.info(
-                        "NOT chaining deep enrichment for %s (reason=%s)",
-                        run.project_id, chain_reason,
-                    )
-
-                # Phase 48-F8: After fast_sync completes, schedule a
-                # coverage gap check.  If there are still untraced or
-                # stale files (e.g. Rust engine missed them, or new files
-                # appeared during the run), auto-retrigger fast_sync.
-                self._maybe_retrigger_for_coverage(
-                    run.project_id, "fast_sync", pfl,
-                )
             return
 
         stage_str = run.stages[run.current_stage_index]
@@ -2611,6 +3541,23 @@ class PipelineOrchestrator:
         # If the compute node is full, park the pipeline in QUEUED state.
         # Phase 56: resolve which compute node this stage's model runs on.
         node_id = self._resolve_node_for_stage(run.project_id, stage)
+        hold = pipeline_scheduler.hold_refusal(run.project_id, self._stage_endpoints(run, stage, node_id))
+        if hold is not None:
+            if run.state == PipelineState.RUNNING and run.pause_origin != "soft_hold":
+                logger.warning(
+                    "Pipeline %s/%s — stage %s is held on %s; waiting for Resume",
+                    run.project_id, run.group, stage.value, hold.endpoint_id,
+                )
+                return
+            run.queued_by_hold = True
+            if run.state == PipelineState.RUNNING:
+                run.transition(Event.ENQUEUE, detail=f"dispatch held on {hold.endpoint_id}")
+            pipeline_scheduler.enqueue(run.project_id, stage, node_id)
+            logger.info(
+                "Pipeline %s/%s — stage %s held on %s (%s)",
+                run.project_id, run.group, stage.value, hold.endpoint_id, hold.reason,
+            )
+            return
 
         # Atomic acquire: acquire() checks capacity and grabs the slot
         # in one locked operation, avoiding the TOCTOU race that existed
@@ -2683,12 +3630,25 @@ class PipelineOrchestrator:
         # have their prior data — exactly the "no stage should be
         # reset until new data is ready to replace it" semantics the
         # user explicitly asked for.
-        if run.project_id in self._force_from_start_runs:
+        if run.project_id in self._force_from_start_runs and not run.hold_retry_pending:
+            # Phase 145 M1 (Task 2 follow-up): a forced solo Regenerate is
+            # journaled under its stage id (R8) and leaves status() once it
+            # ends, so if its worker fails nothing restores the files wiped
+            # here and /pipeline/status would serve finalize's older verdict
+            # for this stage over them. Stamp first, the same safe direction
+            # as _wipe_rebuild_caches. Only this stage: the other finalize
+            # verdicts (an unrelated failure included) still describe their
+            # outputs. A finalize group run needs no stamp: its own journal
+            # row is newer than any wipe it does.
+            if run.group == stage.value:
+                self._record_rebuild_wiped(run.project_id, (f"finalize.{stage.value}",))
             try:
                 pfl_for_wipe = self._get_file_logger(run.project_id)
                 self._wipe_stage_files_for_rebuild(run.project_id, stage.value, pfl_for_wipe)
             except Exception:
                 logger.debug("U15 per-stage wipe failed (non-fatal)", exc_info=True)
+
+        run.hold_retry_pending = False
 
         # Phase 91: Open swarm window if this is a swarm-eligible stage.
         # This blocks other projects from acquiring slots on this node,
@@ -2872,11 +3832,16 @@ class PipelineOrchestrator:
         started = self._orchestrator.start(run.project_id, build_type, worker)
 
         if not started:
+            # A reset, not a stop: the stage re-dispatches on the slot under
+            # the scheduler slot, heartbeat timer and journal start it holds
+            # already. The marker keeps _on_build_transition from reading
+            # the cancel as a user stop (Phase 145 P1). If the retry cannot
+            # start either, the RuntimeError fails the stage.
             logger.warning(
                 "Stage %s slot already active for %s — force-resetting stuck slot",
                 stage.value, run.project_id,
             )
-            self._orchestrator.cancel(run.project_id, build_type)
+            self._orchestrator.cancel(run.project_id, build_type, reason=_SLOT_RESET_ERROR)
             time.sleep(0.1)
             started = self._orchestrator.start(run.project_id, build_type, worker)
             if not started:
@@ -2884,6 +3849,84 @@ class PipelineOrchestrator:
                     f"Cannot start stage {stage.value}: build slot {build_type.value} "
                     f"is stuck for project {run.project_id}"
                 )
+
+    def _stage_endpoints(
+        self, run: PipelineGroupStateMachine, stage: StageId,
+        node_id: str | None,
+    ) -> tuple[str, ...]:
+        """Resolve the stage's dispatch endpoints before acquiring or wiping."""
+        if not node_id:
+            return ()
+        endpoints = {node_id}
+        try:
+            from .scheduler import is_swarm_active_for_stage
+            provider, model = self._resolve_model_for_stage(run.project_id, stage)
+            if provider and model and is_swarm_active_for_stage(stage.value, provider, model):
+                from prep.server import _get_llm_client_for_slot
+                for slot_name in ("large", "coordinator"):
+                    try:
+                        client = _get_llm_client_for_slot(slot_name)
+                        resolver = getattr(client, "_resolve_scheduler_node_id", None)
+                        endpoint = resolver() if callable(resolver) else None
+                        if endpoint:
+                            endpoints.add(str(endpoint))
+                    except Exception:
+                        logger.debug("Hold endpoint resolution failed for %s", stage.value, exc_info=True)
+        except Exception:
+            logger.debug("Swarm hold endpoint resolution failed", exc_info=True)
+        return tuple(sorted(endpoints))
+
+    def _hold_pause_for_slot(
+        self, project_id: str, build_type: BuildType, new_phase: BuildPhase,
+    ) -> bool:
+        """Record an already-flushed soft-hold as a resumable pause."""
+        if new_phase != BuildPhase.FAILED:
+            return False
+        slot = self._orchestrator.snapshot(project_id, build_type)
+        error = getattr(slot, "error", "") or ""
+        if "Dispatch paused on soft-hold" not in error or not getattr(slot, "pause_info", None):
+            return False
+        with self._lock:
+            run = next((
+                candidate for (key, candidate) in self._runs.items()
+                if key[0] == project_id
+                and candidate.state == PipelineState.RUNNING
+                and candidate.current_stage in STAGE_BUILD_TYPE
+                and STAGE_BUILD_TYPE[StageId(candidate.current_stage)] == build_type
+            ), None)
+            if run is None:
+                return True
+            stage = StageId(run.current_stage)
+            if not run.transition(Event.PAUSE):
+                return True
+            run.pause_origin = "soft_hold"
+            run.hold_retry_pending = True
+            run.pause_info = dict(slot.pause_info or {})
+            run.transition(Event.STAGE_FLUSHED)
+        self._create_checkpoint_if_needed(run, stage)
+        try:
+            RecoveryManager.write_user_pause_marker(
+                project_id, run.group, stage.value,
+                origin="soft_hold", run_id=run.journal_run_id,
+                pause_info=run.pause_info,
+            )
+        except Exception:
+            logger.debug("Soft-hold pause marker failed", exc_info=True)
+        if run.journal_run_id:
+            try:
+                from prep.services.pipeline_journal import journal
+                journal.run_paused(run.journal_run_id)
+            except Exception:
+                logger.debug("Soft-hold journal pause failed", exc_info=True)
+        self._stop_heartbeat_timer(run)
+        self._release_group_models_via_sm(run)
+        next_entry = None
+        if pipeline_scheduler.is_held_by(project_id):
+            next_entry = pipeline_scheduler.release(project_id, stage, getattr(run, "_current_node_id", None))
+        self._emit_pipeline_status(project_id)
+        if next_entry is not None:
+            self._resume_queued_pipeline(next_entry.project_id, next_entry.stage)
+        return True
 
     def _on_build_transition(
         self,
@@ -2897,6 +3940,9 @@ class PipelineOrchestrator:
         Advances the pipeline if the completed build matches the current stage.
         Uses state machine events for formal state tracking.
         """
+        if self._hold_pause_for_slot(project_id, build_type, new_phase):
+            return
+
         if new_phase not in (BuildPhase.COMPLETED, BuildPhase.FAILED):
             return
 
@@ -2955,6 +4001,15 @@ class PipelineOrchestrator:
                 # Fetch build slot for file logger + manifest writer
                 slot = self._orchestrator.status(project_id, build_type)
 
+                # Phase 145 M1 (A3): a worker with nothing to do (no LLM, no
+                # concepts, atlas already current) returns {"skipped": True}.
+                # That is a skip, not a completion: S1, the journal and run
+                # metadata say "skipped", as they already do for freshness
+                # and config-disabled skips. The run advances as before.
+                worker_skip_reason = _worker_skip_reason(slot.result)
+                if worker_skip_reason is not None:
+                    matching_run.stage_results[stage.value] = "skipped"
+
                 pfl = self._get_file_logger(project_id)
                 if pfl:
                     pfl.stage_end(stage.value, "completed", data={
@@ -2964,8 +4019,12 @@ class PipelineOrchestrator:
                     pfl.transition(build_type.value, old_phase.value, new_phase.value,
                                    f"Stage {stage.value} completed")
                 # Phase 25: journal
-                self._journal_stage_completed(matching_run, stage)
+                if worker_skip_reason is not None:
+                    self._journal_stage_skipped(matching_run, stage)
+                else:
+                    self._journal_stage_completed(matching_run, stage)
                 # Phase 49: write stage manifest + update run metadata
+                # (run metadata records a worker skip as "skipped").
                 self._write_stage_manifest_and_update_run(
                     matching_run, stage, slot,
                 )
@@ -3008,11 +4067,15 @@ class PipelineOrchestrator:
                 self._journal_run_failed(
                     matching_run, stage, f"WRITE GUARD BLOCKED: {wgb}",
                 )
+                self._stop_heartbeat_timer(matching_run)
+                self._finalize_run_metadata(matching_run, "failed")
                 # Phase 89: Release scheduler slot on write guard failure
                 _release_node = getattr(matching_run, '_current_node_id', None)
                 _deferred = pipeline_scheduler.release(project_id, stage, _release_node)
                 if _deferred:
                     self._resume_queued_pipeline(_deferred.project_id, _deferred.stage)
+                # A failed run ends its forced work (BACK-2).
+                self._drop_leftover_rebuild_flag(project_id)
                 return
             except Exception:
                 logger.exception(
@@ -3024,6 +4087,20 @@ class PipelineOrchestrator:
         elif new_phase == BuildPhase.FAILED:
             slot = self._orchestrator.status(project_id, build_type)
             error_msg = f"Stage {stage.value} failed: {slot.error}"
+
+            # Phase 145 P1: _advance_pipeline's stuck-slot reset cancelled
+            # the slot to re-dispatch this stage on it at once. That is not
+            # a verdict: record nothing, and keep the scheduler slot,
+            # heartbeat timer and journal row the retried stage runs under.
+            # Before, the cancel's "Cancelled by user" text landed on the
+            # user-stop row below, so S1 said user_stopped (rendered idle)
+            # while the retried worker ran.
+            if slot.error == _SLOT_RESET_ERROR:
+                logger.info(
+                    "Pipeline %s/%s — stage %s slot force-reset; re-dispatching",
+                    project_id, matching_run.group, stage.value,
+                )
+                return
 
             if matching_run.state in (PipelineState.PAUSING, PipelineState.PAUSED, PipelineState.QUEUED):
                 logger.info(
@@ -3051,11 +4128,22 @@ class PipelineOrchestrator:
             # to FAILED as part of the cancel/pause flow itself — there's no
             # additional action needed; the state machine has already moved
             # via the explicit endpoint path.
+            #
+            # Phase 145 M1 (review): a failure that lands while the run is
+            # CANCELLING is the stop too. Only a user cancel moves a run
+            # there, and a worker can fail between its CANCEL and the slot
+            # cancel; (CANCELLING, STAGE_FAILED) has no rule, so S1 would
+            # record nothing while the journal said "failed" (served as
+            # "user_stopped" once run_cancelled marked the row, A2).
             err_text = (slot.error or "").lower()
-            user_initiated = "paused by user" in err_text or "cancelled by user" in err_text
+            user_initiated = (
+                "paused by user" in err_text
+                or "cancelled by user" in err_text
+                or matching_run.state == PipelineState.CANCELLING
+            )
             if user_initiated:
                 logger.info(
-                    "Pipeline %s/%s — stage %s ended with user-initiated marker %r; "
+                    "Pipeline %s/%s — stage %s ended by a user stop (%r); "
                     "no additional state transition (already handled by pause/cancel endpoint)",
                     project_id, matching_run.group, stage.value, slot.error,
                 )
@@ -3066,7 +4154,6 @@ class PipelineOrchestrator:
                     "Pipeline %s/%s — stage %s failed: %s",
                     project_id, matching_run.group, stage.value, slot.error,
                 )
-                matching_run.stage_results[stage.value] = f"failed: {slot.error}"
 
             # Release scheduler slot (outside lock)
             _release_node = getattr(matching_run, '_current_node_id', None)
@@ -3095,9 +4182,21 @@ class PipelineOrchestrator:
                     "duration": slot.duration_seconds,
                 })
                 pfl.end_run("failed", error=slot.error)
-            self._journal_stage_failed(matching_run, stage, slot.error or "Unknown error")
+            # Phase 145 M1 (A2): a user stop journals the same "user_stopped"
+            # verdict live S1 holds. stage_failed would also mark the run
+            # failed until _cancel_group's run_cancelled overwrote it, and
+            # leave the stage "failed" in the journal for good.
+            if user_initiated:
+                self._journal_stage_stopped(matching_run, stage)
+            else:
+                self._journal_stage_failed(matching_run, stage, slot.error or "Unknown error")
+                self._finalize_run_metadata(matching_run, "failed")
             self._stop_heartbeat_timer(matching_run)
             self._release_group_models_via_sm(matching_run)
+            if not user_initiated:
+                # A failed run ends its forced work (BACK-2); a user stop's
+                # cancel or pause owns the run and its flag.
+                self._drop_leftover_rebuild_flag(project_id)
             return
 
         # Phase 48-F8: Post-structural sanity check.
@@ -3163,6 +4262,10 @@ class PipelineOrchestrator:
                             matching_run.transition(
                                 Event.STAGE_FAILED, detail=_detail,
                             )
+                            self._journal_stage_failed(matching_run, stage, _detail)
+                            self._stop_heartbeat_timer(matching_run)
+                            self._release_group_models_via_sm(matching_run)
+                            self._finalize_run_metadata(matching_run, "failed")
             except Exception:
                 logger.debug(
                     "Post-structural sanity check failed (non-fatal)",
@@ -3180,8 +4283,14 @@ class PipelineOrchestrator:
         if new_phase == BuildPhase.COMPLETED:
             _deferred_resume = pipeline_scheduler.release(project_id, stage, _old_release_node)
 
-        # Advance outside the lock
-        if matching_run and matching_run.is_active and not _abort:
+        # Advance outside the lock, and only while RUNNING. Phase 145 P1:
+        # PAUSING and CANCELLING are active too, but a stop is in flight;
+        # dispatching here started the next stage (or, before PAUSING
+        # recorded completions, the same stage again with a fresh unpaused
+        # token) under the stop, and the worker could outlive PAUSED. Under
+        # PAUSING, STAGE_COMPLETED above has recorded the stage and moved
+        # the index; _pause_group (or _cancel_group) settles the run.
+        if matching_run and matching_run.state == PipelineState.RUNNING and not _abort:
             try:
                 self._advance_pipeline(matching_run)
             except Exception as exc:
@@ -3199,6 +4308,16 @@ class PipelineOrchestrator:
                     Event.STAGE_FAILED,
                     detail=f"Failed to advance after {stage.value if stage else '?'}: {exc}",
                 )
+                self._journal_stage_failed(
+                    matching_run, stage, f"Failed to advance after {stage.value}: {exc}",
+                )
+                self._stop_heartbeat_timer(matching_run)
+                self._release_group_models_via_sm(matching_run)
+                self._finalize_run_metadata(matching_run, "failed")
+        # A run failed by the sanity check or its advance ends its forced
+        # work (BACK-2).
+        if matching_run is not None and matching_run.state == PipelineState.FAILED:
+            self._drop_leftover_rebuild_flag(project_id)
 
         # Resume any pipeline that was waiting for the slot we just released.
         # Done after advance so the current pipeline gets first crack at the slot.
@@ -3213,7 +4332,7 @@ class PipelineOrchestrator:
             except Exception:
                 pass
 
-    def _cancel_group(self, project_id: str, group: str) -> bool:
+    def _cancel_group(self, project_id: str, group: str, *, revert: bool = True) -> bool:
         """Cancel a running group using state machine events.
 
         F-84: If the group being cancelled was a REBUILD (force_from_start),
@@ -3221,24 +4340,34 @@ class PipelineOrchestrator:
         backup. Without this, cancelling mid-rebuild leaves the index in a
         torn state (fresh structural + stale deep enrichment). The branch
         snapshot captured at fast_sync start holds the pre-rebuild state.
+        ``revert=False`` cancels without it.
+
+        A group with no run is the dashboard dismissing a zombie card: that
+        reverts only a rebuild no run is left for (``_revert_runless_rebuild``).
         """
-        was_rebuild = project_id in self._force_from_start_runs
         with self._lock:
+            # Read in the hold that finds and cancels the run: a forced start
+            # sets the flag in the hold that registers its run, so a read
+            # before the lock could miss the flag of the run cancelled here.
             key = (project_id, group)
             run = self._runs.get(key)
-            if not run:
-                # Still handle rebuild flag cleanup + revert if caller is
-                # dismissing a zombie cancelled card.
-                if was_rebuild:
-                    self._force_from_start_runs.discard(project_id)
-                    self._revert_rebuild_to_backup(project_id)
-                return False
+            was_rebuild = bool(
+                run is not None
+                and project_id in self._force_from_start_runs
+                and group in PIPELINE_GROUP_ORDER
+                and self._rebuild_barrier_up(project_id)
+            )
+            if run:
+                current_str = run.current_stage
 
-            current_str = run.current_stage
+                # CANCEL from RUNNING → CANCELLING, from PAUSED → CANCELLED directly
+                if not run.transition(Event.CANCEL):
+                    return False
 
-            # CANCEL from RUNNING → CANCELLING, from PAUSED → CANCELLED directly
-            if not run.transition(Event.CANCEL):
-                return False
+        if not run:
+            if revert:
+                self._revert_runless_rebuild(project_id)
+            return False
 
         # Cancel the current stage's build
         if current_str:
@@ -3256,6 +4385,14 @@ class PipelineOrchestrator:
                 journal.run_cancelled(run.journal_run_id)
             except Exception:
                 logger.debug("Journal cancel write failed", exc_info=True)
+        else:
+            # Phase 145 P1 review: a run hydrated at startup has no row of
+            # its own, so nothing was journaled and the row of the pause it
+            # was hydrated from (a park's, or the user's) stayed paused.
+            # The U23 backstop rebuilt a marker from it on the next
+            # restart, and the cancelled run came back PAUSED (finalize
+            # too, since it hydrates on a recorded pause).
+            self._close_paused_journal_row(project_id, group, None)
 
         # Phase 89 WS2: Release scheduler lock so other projects can proceed.
         # The _on_build_transition FAILED handler may also release, so check
@@ -3272,7 +4409,8 @@ class PipelineOrchestrator:
         # by a queued worker starting immediately.
         if was_rebuild:
             self._force_from_start_runs.discard(project_id)
-            self._revert_rebuild_to_backup(project_id)
+            if revert:
+                self._revert_rebuild_to_backup(project_id)
 
         # Cancel discards the run — clear the user-pause marker so a
         # subsequent restart does not resurrect the cancelled run as
@@ -3572,6 +4710,13 @@ class PipelineOrchestrator:
         except Exception:
             logger.debug("cache wipe failed (non-fatal)", exc_info=True)
 
+        # Phase 145 M1 (Task 2 follow-up): record the wipe before it happens,
+        # the safe direction (as Phase 128 drops the success marker first).
+        # If the chain stops before finalize runs again, nothing is running
+        # and the scoped barrier has cleared, so /pipeline/status would
+        # otherwise serve finalize's last journal run over emptied stores.
+        self._record_rebuild_wiped(project_id, _REBUILD_WIPED_GROUPS)
+
         # Clear derived finalize-stage SQLite stores so the rebuild
         # doesn't inherit stale concepts/antibodies. The files wiped
         # above are re-generated by the rebuild run, but the SQLite
@@ -3602,12 +4747,23 @@ class PipelineOrchestrator:
                 # Drop deep_enrichment + finalize runs from a prior paused/cancelled
                 # state. fast_sync is about to be overwritten in _start_group so
                 # leave it alone — removing here would lose the new run's key.
+                # Never an active run: rebuild_blocker refuses the rebuild
+                # over one, and one that started since must keep its state
+                # machine so _start_group's guard sees it.
                 doomed = [
-                    k for k in self._runs.keys()
-                    if k[0] == project_id and k[1] != "fast_sync"
+                    (k, run) for k, run in self._runs.items()
+                    if k[0] == project_id and k[1] != "fast_sync" and not run.is_active
                 ]
-                for k in doomed:
+                for k, _run in doomed:
                     del self._runs[k]
+            # Phase 145 P1 review: a dropped run's pause must not outlive
+            # it. Its marker and its journal row (paused) would make a
+            # restart during this rebuild hydrate it again beside the new
+            # run (two paused groups, F-64), and Resume on it would run the
+            # group over a half-rebuilt one. Parking made this common: the
+            # natural reaction to a parked rebuild is Rebuild All again.
+            for k, dropped in doomed:
+                self._retire_dropped_run(project_id, k[1], dropped)
         except Exception:
             logger.debug("Stale run cleanup failed (non-fatal)", exc_info=True)
 
@@ -3617,6 +4773,120 @@ class PipelineOrchestrator:
             self._emit_pipeline_status(project_id)
         except Exception:
             pass
+
+    @staticmethod
+    def _retire_dropped_run(
+        project_id: str, group: str, run: PipelineGroupStateMachine,
+    ) -> None:
+        """Retire the pause of a run a rebuild drops (F-87b): clear its
+        pause marker, and close its journal row as cancelled when it is the
+        paused one. Non-fatal."""
+        try:
+            RecoveryManager.clear_user_pause_marker(project_id, group)
+        except Exception:
+            logger.debug("User pause marker clear failed", exc_info=True)
+        if run.is_paused:
+            PipelineOrchestrator._close_paused_journal_row(
+                project_id, group, run.journal_run_id,
+            )
+
+    @staticmethod
+    def _close_paused_journal_row(
+        project_id: str, group: str, run_id: str | None,
+    ) -> None:
+        """Close as cancelled the journal row that records a discarded
+        run's pause, so the U23 backstop cannot rebuild a pause marker from
+        it on the next restart and hydrate the run PAUSED again.
+
+        ``run_id`` is the run's own row. A run hydrated at startup has none
+        (``None``); its group's latest row, if paused, is the one the
+        backstop would read. A row that is not paused is left alone.
+        Non-fatal."""
+        try:
+            from prep.services.pipeline_journal import journal
+
+            if run_id is None:
+                latest = journal.get_latest_run(project_id, group)
+                if latest is not None and latest.status == "paused":
+                    run_id = latest.run_id
+            if run_id is not None:
+                entry = journal.get_run(run_id)
+                if entry is not None and entry.status == "paused":
+                    journal.run_cancelled(run_id)
+        except Exception:
+            logger.debug(
+                "Journal close for discarded %s/%s failed", project_id, group, exc_info=True,
+            )
+
+    @staticmethod
+    def _close_unrecorded_pause_row(run: PipelineGroupStateMachine) -> None:
+        """Close as cancelled the journal row of a PAUSED run that was
+        dropped before its pause (or park) recorded itself.
+
+        P1 follow-up review: such a pause records nothing, so ``run_paused``
+        never reached the row, ``_retire_dropped_run`` (F-87b's drop) closes
+        only a paused row, and the F-84 revert none: it stayed running, its
+        heartbeat thread beating, until a restart's sweep marked it crashed
+        and the dashboard offered to resume a run the rebuild had discarded.
+        Only a running row is closed here and only a paused one there, so
+        whichever of F-87b's drop and the pause comes last, the row is
+        closed once. Non-fatal."""
+        if not run.journal_run_id:
+            return
+        try:
+            from prep.services.pipeline_journal import journal
+
+            entry = journal.get_run(run.journal_run_id)
+            if entry is not None and entry.status == "running":
+                journal.run_cancelled(run.journal_run_id)
+        except Exception:
+            logger.debug(
+                "Journal close for dropped %s/%s failed", run.project_id, run.group,
+                exc_info=True,
+            )
+
+    def _revert_runless_rebuild(self, project_id: str) -> None:
+        """F-84 for a rebuild whose cancel finds no run: the dashboard
+        dismissing a zombie card, or a restart that hydrated nothing.
+
+        Integration review BACK-1: this reverted whenever the rebuild flag
+        was set. After a restart mid-Rebuild-All fast_sync has no run, so
+        Stop rebuild's cancel of fast_sync reverted, and the revert dropped
+        the live deep enrichment run without cancelling it. BACK-2: the flag
+        also outlived a Regenerate or a Rebuild Enrichment, and a later
+        cancel overlaid a backup onto the index. Now it reverts only while a
+        rebuild is in flight (its barrier is up) and the project has no
+        registered run at all, decided under our lock with the flag's
+        discard. Otherwise the flag stays for the live run's own cancel,
+        which reverts the usual way.
+        """
+        if project_id not in self._force_from_start_runs:
+            return
+        if not self._rebuild_barrier_up(project_id):
+            return
+        with self._lock:
+            if project_id not in self._force_from_start_runs:
+                return  # another cancel has reverted it
+            if any(key[0] == project_id for key in self._runs):
+                return
+            self._force_from_start_runs.discard(project_id)
+        # Outside the lock: the revert takes it to drop the project's runs,
+        # and it is not reentrant (the cancel deadlocked whenever a backup
+        # existed).
+        self._revert_rebuild_to_backup(project_id)
+
+    @staticmethod
+    def _rebuild_barrier_up(project_id: str) -> bool:
+        """True while a rebuild's reset barrier is up. The rebuild routes
+        write reason ``rebuild``; the resets write their own reasons."""
+        try:
+            from prep.services.pipeline.recovery import read_reset_barrier
+
+            info = read_reset_barrier(project_id)
+        except Exception:
+            logger.debug("Reset barrier read failed for %s", project_id, exc_info=True)
+            return False
+        return info is not None and info.get("reason") == "rebuild"
 
     def _revert_rebuild_to_backup(self, project_id: str) -> None:
         """Restore a project's pipeline data from the most recent backup.
@@ -3688,6 +4958,12 @@ class PipelineOrchestrator:
                     pfl.log("cancel_revert", "No backup source available")
                 return
 
+            # Tell the project's running workers to stop before the backup
+            # is copied over the index (integration review BACK-1). The
+            # stop is cooperative, so this narrows the overlap and does not
+            # close it (_cancel_running_runs_for_revert).
+            self._cancel_running_runs_for_revert(project_id)
+
             import shutil
             restored = []
             for src in best.iterdir():
@@ -3722,11 +4998,20 @@ class PipelineOrchestrator:
         # keeps the per-stage paused styling. The backup data on disk is
         # now authoritative — the stale state machines have nothing to
         # contribute and would confuse resume detection.
+        #
+        # Integration review BACK-1: retire what the drop would orphan. A
+        # running or queued run was cancelled before the copy, and is here
+        # if the restore raised before it; a paused one is retired as
+        # F-87b's drop retires one.
+        self._cancel_running_runs_for_revert(project_id)
         try:
             with self._lock:
-                stale_keys = [k for k in self._runs.keys() if k[0] == project_id]
-                for k in stale_keys:
+                dropped = [(k, run) for k, run in self._runs.items() if k[0] == project_id]
+                for k, _run in dropped:
                     del self._runs[k]
+            for k, run in dropped:
+                if run.is_paused:
+                    self._retire_dropped_run(project_id, k[1], run)
         except Exception:
             logger.debug("Failed to clear stale runs after revert", exc_info=True)
 
@@ -3740,13 +5025,57 @@ class PipelineOrchestrator:
         except Exception:
             logger.debug("SSE emit after revert failed (non-fatal)", exc_info=True)
 
-    def _pause_group(self, project_id: str, group: str) -> bool:
+    def _cancel_running_runs_for_revert(self, project_id: str) -> None:
+        """Cancel the project's running or queued runs before the F-84
+        revert copies its backup over the index. Non-fatal.
+
+        Integration review BACK-1: the revert drops every run of the
+        project, and dropped bare, a running one went on writing into the
+        reverted index with the scheduler held; cancelled only after the
+        copy, its worker could still write, or finish its stage and have the
+        next one dispatched, into the reverted files. Each is cancelled the
+        usual way while it is still registered, so its slot's FAILED
+        listener finds it: the worker is told to stop and the scheduler
+        slot, heartbeat and journal row are released and closed. The caller
+        has discarded the rebuild flag, and the cancel passes revert=False
+        besides, so it does not revert again. The caller's own run is
+        cancelled already, and a pausing or cancelling run is the pause's or
+        cancel's in flight to settle (_pause_group handles the drop).
+
+        Nothing here waits for a worker to exit, and a worker flushes its
+        partial results on a cancel as on a pause (cancellation.py), so one
+        mid-batch, or a pausing run's flush, can still write after the copy,
+        as the cancelled caller's own worker can. The window is the worker's
+        last batch, no longer the rest of its stage.
+        """
+        try:
+            with self._lock:
+                live = [
+                    key[1] for key, run in self._runs.items()
+                    if key[0] == project_id
+                    and run.state in (PipelineState.RUNNING, PipelineState.QUEUED)
+                ]
+            for group in live:
+                self._cancel_group(project_id, group, revert=False)
+        except Exception:
+            logger.debug("Cancelling live runs before a revert failed", exc_info=True)
+
+    def _pause_group(self, project_id: str, group: str, resuming: bool = False) -> bool:
         """Pause a running group using state machine events.
 
         RUNNING → PAUSING → PAUSED (proper first-class state).
         The current stage's worker cooperatively flushes partial results
         before stopping.  ``resume_paused()`` restarts from the paused
         stage — incremental workers skip already-done items.
+
+        ``resuming`` marks a system pause (``system_pause``): the caller
+        changes something and resumes right after, so a pause that finds the
+        run finished continues the pipeline instead of ending it there. It
+        records what it left paused for ``system_resume``.
+
+        False when the group was not running, when a cancel or a failure
+        ended the run before the pause recorded itself, or when a rebuild's
+        drop (F-87b) or a revert (F-84) discarded the run before then.
 
         **Important**: We wait for the worker to actually finish flushing
         before transitioning to PAUSED.  Without this, the checkpoint
@@ -3763,6 +5092,16 @@ class PipelineOrchestrator:
             # RUNNING → PAUSING
             if not run.transition(Event.PAUSE):
                 return False
+            # A system pause's record of this run is spent: the run ran
+            # again since, so it is this pause's now, and a system resume
+            # must not undo a user's pause of it.
+            for spent in [k for k, r in self._system_paused.items() if r is run]:
+                del self._system_paused[spent]
+            if resuming:
+                # This pause's record replaces an earlier one's, set only when
+                # it leaves something paused: below, or by the park of the
+                # group it continues into (_park_started_run).
+                self._system_paused.pop(key, None)
 
         # Phase 118 U23: persist the pause marker IMMEDIATELY, before any
         # worker interaction or wait. The original code wrote the marker
@@ -3796,6 +5135,7 @@ class PipelineOrchestrator:
             import time as _time
             slot = self._orchestrator._slots.get((project_id, bt))
             if slot:
+                _slot_was_active = slot.is_active
                 _deadline = _time.monotonic() + 30  # 30s max wait
                 while slot.is_active and _time.monotonic() < _deadline:
                     _time.sleep(0.5)
@@ -3805,12 +5145,79 @@ class PipelineOrchestrator:
                         "— forcing PAUSED transition (data may be partially flushed)",
                         project_id, group,
                     )
+                elif _slot_was_active and slot.phase == BuildPhase.COMPLETED:
+                    # The worker returned instead of flushing. The slot reads
+                    # COMPLETED before its listener (_on_build_transition)
+                    # records the stage, so give it a moment to: settled
+                    # first, the run would pause at a stage that finished
+                    # and Resume would run it again (P1 review). Bounded,
+                    # since a listener that finds no matching run never
+                    # moves the index.
+                    _listener_deadline = _time.monotonic() + 2
+                    while (
+                        run.state == PipelineState.PAUSING
+                        and run.current_stage == current_str
+                        and _time.monotonic() < _listener_deadline
+                    ):
+                        _time.sleep(0.05)
 
             # Create a file-level checkpoint AFTER worker has flushed
             self._create_checkpoint_if_needed(run, stage)
 
-        # PAUSING → PAUSED
-        run.transition(Event.STAGE_FLUSHED)
+        # PAUSING settles in one step under the state machine's lock
+        # (settle_pause): PAUSED at the current stage, or, when no stage is
+        # left, COMPLETED. Rejected when a cancel or a stage failure ended
+        # the run during the flush wait.
+        #
+        # Phase 145 P1: a worker that returned instead of flushing completed
+        # its stage under PAUSING; _on_build_transition recorded it and
+        # moved the index without dispatching. When that was the run's last
+        # stage there is nothing left to pause: finish the run as completed
+        # (journal, run metadata, models, scheduler slot), but start nothing
+        # after it, since a pause asks for no more work. Settled straight
+        # from PAUSING (P1 review): through PAUSED, a status read in between
+        # reconciled the PAUSED-but-done run COMPLETED (reconcile_if_settled)
+        # without that bookkeeping, and this call then recorded a pause at
+        # the last stage. The choice and the transition are one step, so a
+        # completion that lands in between can neither leave a PAUSED run
+        # whose stages are all done nor let a cancel in the marker and
+        # barrier I/O below be journaled completed. Inside a rebuild whose
+        # barrier clears past this group, the next group starts parked at
+        # its first stage, so the rebuild stays resumable (_parked_starts).
+        #
+        # A system pause (resuming) asked for no stop, only for a moment to
+        # change something: the run completes and continues as it would
+        # have without the pause, except that the group it continues into
+        # starts parked, so none of its stages runs before the caller's
+        # change; system_resume then resumes that group. Ending the pipeline
+        # here left their resume nothing to resume (P1 follow-up; ROADMAP §9).
+        settled = run.settle_pause()
+        if settled == Event.ALL_STAGES_DONE:
+            try:
+                RecoveryManager.clear_user_pause_marker(project_id, group)
+            except Exception:
+                logger.debug("User pause marker clear failed", exc_info=True)
+            # A system pause records the run its continuation parks under
+            # its key, which _park_started_run reads on this thread. None is
+            # parked when the pipeline had nothing left to run or stopped
+            # before a group another actor holds (a group hydrated paused,
+            # say), and then system_resume resumes nothing.
+            self._parking.system_pause_key = key if resuming else None
+            try:
+                self._finish_completed_run(
+                    run, continue_pipeline=resuming,
+                    park_next=resuming or self._rebuild_continues_past(project_id, group),
+                )
+            finally:
+                self._parking.system_pause_key = None
+            self._emit_pipeline_status(project_id)
+            logger.info(
+                "Pipeline %s/%s: every stage finished during the pause flush "
+                "— completed, not paused",
+                project_id, group,
+            )
+            return True
+        landed = settled == Event.STAGE_FLUSHED
 
         # Phase 89 WS3: Release scheduler lock so other projects can run
         # while this pipeline is paused. Resume will re-acquire via
@@ -3822,32 +5229,111 @@ class PipelineOrchestrator:
             if next_entry:
                 self._resume_queued_pipeline(next_entry.project_id, next_entry.stage)
 
-        # Persist the user's pause intent to disk so it survives daemon
-        # restart. Without this marker, hydration in auto mode skips
-        # creating a PAUSED state machine and the pipeline auto-resumes
-        # past the stage the user explicitly stopped on.
-        try:
-            RecoveryManager.write_user_pause_marker(project_id, group, current_str)
-        except Exception:
-            logger.debug("User pause marker write failed", exc_info=True)
+        # The pause did not land, so it must not record one: rewriting the
+        # marker and journaling run_paused over the cancel made a restart
+        # hydrate the run as paused (found in P1; ROADMAP §9).
+        if not landed:
+            try:
+                RecoveryManager.clear_user_pause_marker(project_id, group)
+            except Exception:
+                logger.debug("User pause marker clear failed", exc_info=True)
+            logger.info(
+                "Pipeline %s/%s: pause did not land — the run is %s",
+                project_id, group, run.state.value,
+            )
+            return False
+
+        # The run may have moved past the stage it was paused at (above).
+        paused_at = run.current_stage or current_str
+
+        # Record the pause only on a run that is still PAUSED, under the lock
+        # _cancel_group transitions under. A Cancel accepted since
+        # STAGE_FLUSHED has journaled run_cancelled and cleared the marker,
+        # and writing them again made a restart hydrate the cancelled run as
+        # paused (P1 follow-up; ROADMAP §9). Either the cancel transitioned
+        # first and nothing is written here, or its writes follow these.
+        #
+        # And only on the registered run: a forced rebuild drops a PAUSED
+        # run (F-87b), and a rebuild's revert (F-84) every run of the
+        # project, a PAUSING one too, under this lock without moving it out
+        # of its state, and a pause recorded after the drop made a restart
+        # hydrate the dropped run (P1 follow-up review). Either the drop came
+        # first, nothing is written here and the row and the early marker
+        # are closed and cleared below, or the drop finds the pause recorded:
+        # F-87b's or the revert's then retires it (_retire_dropped_run; the
+        # revert retired none until integration review BACK-1).
+        with self._lock:
+            dropped = self._runs.get(key) is not run
+            recorded = run.is_paused and not dropped
+            if recorded:
+                # Persist the user's pause intent to disk so it survives
+                # daemon restart. Without this marker, hydration in auto mode
+                # skips creating a PAUSED state machine and the pipeline
+                # auto-resumes past the stage the user explicitly stopped on.
+                try:
+                    RecoveryManager.write_user_pause_marker(
+                        project_id, group, paused_at, run_id=run.journal_run_id,
+                    )
+                except Exception:
+                    logger.debug("User pause marker write failed", exc_info=True)
+
+                # Journal: record pause (distinct from cancel — Phase 118 U23)
+                if run.journal_run_id:
+                    try:
+                        from prep.services.pipeline_journal import journal
+                        journal.run_paused(run.journal_run_id)
+                    except Exception:
+                        logger.debug("Journal pause write failed", exc_info=True)
+                if resuming:
+                    self._system_paused[key] = run
+        if not recorded and dropped and run.is_paused:
+            # F-87b's drop and the revert's close the row only when it reads
+            # paused, which this pause never journaled, so close it here
+            # while it is running. Nothing moves a dropped run any further.
+            self._close_unrecorded_pause_row(run)
+            # And clear the early U23 marker this pause wrote (P1 follow-up
+            # review, round 2): F-87b's drop clears the group's marker, but
+            # the revert leaves a pausing run to this pause, and a restart
+            # hydrated the dropped run PAUSED from it. Not when a newer run
+            # of the group, registered since, is pausing or paused: the
+            # marker is that run's then (a pausing one writes its early
+            # marker right after its PAUSE transition, outside this lock).
+            # Checked and cleared in one hold, since that run's pause and
+            # park transition under this lock, and its park and its record
+            # write the marker in it: a newer run seen running here writes
+            # its marker after the clear.
+            with self._lock:
+                newer = self._runs.get(key)
+                if newer is None or newer.state not in (
+                    PipelineState.PAUSING, PipelineState.PAUSED,
+                ):
+                    try:
+                        RecoveryManager.clear_user_pause_marker(project_id, group)
+                    except Exception:
+                        logger.debug("User pause marker clear failed", exc_info=True)
+            logger.info(
+                "Pipeline %s/%s: the run was dropped before the pause recorded "
+                "itself",
+                project_id, group,
+            )
+            return False
+        if not recorded:
+            logger.info(
+                "Pipeline %s/%s: the run left PAUSED before the pause recorded "
+                "itself — the run is %s",
+                project_id, group, run.state.value,
+            )
+            return False
 
         # Emit SSE so the frontend sees the PAUSED state immediately
         # (the build_orchestrator's FAILED event only triggers pipeline_status
         # with phase="pausing" — this emits the final "paused" phase).
         self._emit_pipeline_status(project_id)
 
-        # Journal: record pause (distinct from cancel — Phase 118 U23)
-        if run.journal_run_id:
-            try:
-                from prep.services.pipeline_journal import journal
-                journal.run_paused(run.journal_run_id)
-            except Exception:
-                logger.debug("Journal pause write failed", exc_info=True)
-
         logger.info(
             "Pipeline paused: %s/%s at stage %s (index %d)",
             project_id, group,
-            current_str or "?",
+            paused_at or "?",
             run.current_stage_index,
         )
         return True
@@ -4126,6 +5612,15 @@ class PipelineOrchestrator:
         except Exception:
             logger.debug("Journal stage_completed write failed", exc_info=True)
 
+    def _journal_stage_skipped(self, run: PipelineGroupStateMachine, stage: StageId) -> None:
+        if not run.journal_run_id:
+            return
+        try:
+            from prep.services.pipeline_journal import journal
+            journal.stage_skipped(run.journal_run_id, stage.value)
+        except Exception:
+            logger.debug("Journal stage_skipped write failed", exc_info=True)
+
     def _journal_stage_failed(self, run: PipelineGroupStateMachine, stage: StageId, error: str) -> None:
         if not run.journal_run_id:
             return
@@ -4134,6 +5629,45 @@ class PipelineOrchestrator:
             journal.stage_failed(run.journal_run_id, stage.value, error)
         except Exception:
             logger.debug("Journal stage_failed write failed", exc_info=True)
+
+    def _journal_stage_stopped(self, run: PipelineGroupStateMachine, stage: StageId) -> None:
+        if not run.journal_run_id:
+            return
+        try:
+            from prep.services.pipeline_journal import journal
+            journal.stage_stopped(run.journal_run_id, stage.value)
+        except Exception:
+            logger.debug("Journal stage_stopped write failed", exc_info=True)
+
+    def _fail_run(
+        self,
+        run: PipelineGroupStateMachine,
+        stage: StageId,
+        error: str,
+    ) -> bool:
+        """Close every owner of a run's failure without inventing a verdict."""
+        if self._runs.get((run.project_id, run.group)) is not run:
+            return False
+        if run.state == PipelineState.FAILED:
+            return True
+        if not run.transition(Event.STAGE_FAILED, detail=error):
+            return False
+        self._journal_stage_failed(run, stage, error)
+        self._stop_heartbeat_timer(run)
+        self._release_group_models_via_sm(run)
+        if run.current_stage and pipeline_scheduler.is_held_by(run.project_id):
+            next_entry = pipeline_scheduler.release(
+                run.project_id, StageId(run.current_stage),
+                getattr(run, "_current_node_id", None),
+            )
+            if next_entry:
+                self._resume_queued_pipeline(next_entry.project_id, next_entry.stage)
+        pfl = self._get_file_logger(run.project_id)
+        if pfl:
+            pfl.end_run("failed", error=error)
+        self._finalize_run_metadata(run, "failed")
+        self._drop_leftover_rebuild_flag(run.project_id)
+        return True
 
     def _journal_run_failed(
         self,
@@ -4362,6 +5896,8 @@ class PipelineOrchestrator:
         if pfl:
             pfl.log(stage.value, f"SKIPPED (disabled by config): {reason}")
         run.stage_results[stage.value] = "skipped"
+        # Phase 145 M1 (A3): the journal mirrors S1 for every skip.
+        self._journal_stage_skipped(run, stage)
 
         try:
             from datetime import datetime
@@ -4422,6 +5958,8 @@ class PipelineOrchestrator:
             if pfl:
                 pfl.log(stage.value, f"SKIPPED (freshness): {reason}")
             run.stage_results[stage.value] = "skipped"
+            # Phase 145 M1 (A3): the journal mirrors S1 for every skip.
+            self._journal_stage_skipped(run, stage)
 
             # Persist the skip to pipeline_run_metadata.json so the dashboard
             # can distinguish "skipped because already current" from "still
@@ -5021,7 +6559,10 @@ class PipelineOrchestrator:
             registry = get_registry()
             for project in registry.list_projects():
                 binfo = read_reset_barrier(project.id)
-                if binfo and binfo.get("scope") in ("all", "sync", "enrichment"):
+                if (
+                    binfo and binfo.get("reason") == "rebuild"
+                    and binfo.get("scope") in ("all", "sync", "enrichment")
+                ):
                     self._force_from_start_runs.add(project.id)
                     logger.info(
                         "re-marked %s as force_from_start "
@@ -5327,11 +6868,15 @@ class PipelineOrchestrator:
         worker_result: Any,
         manifest_filename: str,
     ) -> None:
-        """Update the in-memory run metadata after a stage completes."""
+        """Update the in-memory run metadata after a stage's worker returns.
+
+        A worker that reported ``{"skipped": True}`` is recorded as skipped.
+        """
         try:
             from prep.core.project_registry import project_index_dir
             from prep.services.pipeline_metadata import (
                 mark_stage_completed,
+                mark_stage_skipped,
                 save_run_metadata,
             )
             from prep.services.project_helpers import require_project
@@ -5341,12 +6886,25 @@ class PipelineOrchestrator:
             if not run_meta:
                 return
 
-            mark_stage_completed(
-                run_meta,
-                stage.value,
-                worker_result=worker_result if isinstance(worker_result, dict) else None,
-                manifest_file=manifest_filename,
-            )
+            skip_reason = _worker_skip_reason(worker_result)
+            if skip_reason is not None:
+                # Phase 145 M1 (A3): the worker ran and reported a skip. Keep
+                # what a completion records (elapsed, result keys, manifest)
+                # under a "skipped" status, in this one save.
+                mark_stage_skipped(
+                    run_meta,
+                    stage.value,
+                    reason=skip_reason,
+                    worker_result=worker_result,
+                    manifest_file=manifest_filename,
+                )
+            else:
+                mark_stage_completed(
+                    run_meta,
+                    stage.value,
+                    worker_result=worker_result if isinstance(worker_result, dict) else None,
+                    manifest_file=manifest_filename,
+                )
 
             project = require_project(run.project_id)
             idx_dir = project_index_dir(project)
@@ -5360,16 +6918,20 @@ class PipelineOrchestrator:
         stage: StageId,
         reason: str,
     ) -> None:
-        """Mark a freshness-skipped stage as ``skipped`` in run metadata.
+        """Mark a freshness- or config-disabled-skipped stage as ``skipped``
+        in run metadata.
 
-        The normal completion path goes through
-        ``_update_run_metadata_for_stage`` after a worker finishes.
-        Freshness-skipped stages never launch a worker, so this helper
-        flushes the same on-disk state with a ``"skipped"`` status and
-        the reason string surfaced by ``ResumeStrategy.should_skip_stage_freshness``.
-        Without it, ``pipeline_run_metadata.json`` keeps the initial
-        ``"pending"`` entry forever and the UI renders the skipped stage
-        as still running.
+        Those two skips never launch a worker, so nothing reaches
+        ``_update_run_metadata_for_stage``. This helper flushes the same
+        on-disk state with a ``"skipped"`` status and the skip's reason
+        (from ``ResumeStrategy.should_skip_stage_freshness`` or the
+        ``disabled_stages`` config). Without it,
+        ``pipeline_run_metadata.json`` keeps the initial ``"pending"`` entry
+        forever and the UI renders the skipped stage as still running.
+
+        A worker that runs and reports ``{"skipped": True}`` is handled in
+        ``_update_run_metadata_for_stage`` instead (Phase 145 M1, A3), which
+        keeps the worker's elapsed time and result.
         """
         try:
             from prep.core.project_registry import project_index_dir

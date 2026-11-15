@@ -44,7 +44,10 @@ class HoldEntry:
         }
 
 
-class HoldPausedError(Exception):
+from prep.services.cancellation import PipelinePausedError
+
+
+class HoldPausedError(PipelinePausedError):
     """Raised when an LLM dispatch is paused due to a soft-hold.
 
     Callers should catch this at a run-loop boundary and treat it as
@@ -53,9 +56,14 @@ class HoldPausedError(Exception):
     so callers can log a single descriptive message.
     """
 
-    def __init__(self, project_id: str, endpoint_id: str):
+    def __init__(
+        self, project_id: str, endpoint_id: str, *, reason: str = "manual",
+        pause_info: Optional[dict[str, Any]] = None,
+    ):
         self.project_id = project_id
         self.endpoint_id = endpoint_id
+        self.reason = reason
+        self.pause_info = dict(pause_info or {})
         super().__init__(
             f"Dispatch paused on soft-hold (project={project_id!r}, endpoint={endpoint_id!r})"
         )

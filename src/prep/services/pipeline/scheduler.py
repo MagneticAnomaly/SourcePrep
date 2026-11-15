@@ -36,7 +36,7 @@ import time
 from collections import deque
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import Any, Callable, Deque, Dict, List, Literal, Mapping, Optional, Set, Tuple
+from typing import Any, Callable, Deque, Dict, Iterable, List, Literal, Mapping, Optional, Set, Tuple
 
 # Priority levels for the star system (three-tier)
 PriorityLevel = Literal["none", "boost", "exclusive"]
@@ -268,6 +268,13 @@ class ComputeSlot:
             if current != expected_stage:
                 return False  # Stage was overwritten by advance — don't release
         return self.active_stages.pop(project_id, None) is not None
+
+
+@dataclass(frozen=True)
+class HoldRefusal:
+    """A scheduler hold prevents acquisition on a required endpoint."""
+    endpoint_id: str
+    reason: HoldReason
 
 
 @dataclass
@@ -854,6 +861,17 @@ class PipelineScheduler:
         ]
         for k in to_clear:
             del self._holds[k]
+
+    def hold_refusal(
+        self, project_id: str, endpoint_ids: Iterable[str],
+    ) -> Optional[HoldRefusal]:
+        """Return a blocking hold from the endpoints a stage may use."""
+        with self._lock:
+            for endpoint_id in endpoint_ids:
+                entry = self._holds.get(HoldKey(project_id, endpoint_id))
+                if entry is not None:
+                    return HoldRefusal(endpoint_id, entry.reason)
+        return None
 
     def is_held(self, project_id: str, endpoint_id: str) -> bool:
         """Return True if (project_id, endpoint_id) currently has a hold."""
@@ -1749,6 +1767,8 @@ class PipelineScheduler:
         for i, e in enumerate(queue):
             if node_id and self._is_blocked_by_swarm(e.project_id, node_id):
                 continue  # swarm-gate blocks this candidate
+            if self.hold_refusal(e.project_id, (node_id or self._default_node_id,)):
+                continue  # Keep held entries for a later eligible release.
             level = self._priority_projects.get(e.project_id, "none")
             candidates.append((i, e, level))
         if not candidates:
@@ -2091,6 +2111,8 @@ class PipelineScheduler:
         if not self._needs_slot(stage):
             return True
         resolved = self._resolve_node_for_stage(stage, node_id)
+        if self.hold_refusal(project_id, (resolved,)) is not None:
+            return False
         with self._lock:
             slot = self._get_slot(resolved)
             if not slot.has_capacity:
@@ -2127,6 +2149,8 @@ class PipelineScheduler:
             return True  # No slot needed
         resolved = self._resolve_node_for_stage(stage, node_id)
         with self._lock:
+            if self.hold_refusal(project_id, (resolved,)) is not None:
+                return False
             slot = self._get_slot(resolved)
             # Phase 119: demand-gated recovery — if no backoff has fired
             # in the last 30s, the recovery interval has elapsed, AND
@@ -2277,6 +2301,17 @@ class PipelineScheduler:
                     project_id, resolved,
                     stage.value, len(queue),
                 )
+
+    def release_queued_stage(self, project_id: str, stage: StageId, node_id: Optional[str] = None) -> bool:
+        """Remove only this run's queue entry after an explicit unblocked resume."""
+        resolved = self._resolve_node_for_stage(stage, node_id)
+        with self._lock:
+            queue = self._get_queue(resolved)
+            for index, entry in enumerate(queue):
+                if entry.project_id == project_id and entry.stage == stage:
+                    del queue[index]
+                    return True
+        return False
 
     def cancel(self, project_id: str) -> None:
         """Remove a project from all queues (e.g., user cancelled the pipeline)."""

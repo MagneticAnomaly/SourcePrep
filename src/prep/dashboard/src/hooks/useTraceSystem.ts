@@ -1,10 +1,12 @@
-import { useState, useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 import {
+  ApiClientError,
   useApiClient,
   type ProjectConfig,
   type PipelineStatus,
   type CrashedPipelineRun,
 } from '@prep/ui'
+import { useProjectBoundState } from './useProjectBoundState'
 
 // ── Inline types (not exported from @prep/ui as named types) ──
 
@@ -38,6 +40,14 @@ export interface UseTraceSystemDeps {
   projectConfig: ProjectConfig
   setProjectConfig: (cfg: ProjectConfig) => void
   setConfigDirty: (dirty: boolean) => void
+  /** The project whose server config projectConfig holds (useProjectManager);
+   *  null while the selection's config loads. Required: ensureTraceEnabled
+   *  never turns trace on until it names the selection. */
+  configLoadedFor: string | null
+  /** useProjectManager's trackConfigWrite: registers a config write to a
+   *  project, so the project's config load waits for it (and loads again
+   *  when it started while the load's GET was out). */
+  trackConfigWrite?: (projectId: string, write: Promise<unknown>) => unknown
   resetDeepAnalysisStatus: () => void
   refreshStatus: (projectId: string) => void
   onResetSearch: () => void
@@ -79,6 +89,10 @@ export interface UseTraceSystemDeps {
 
 // ── Hook ─────────────────────────────────────────────────────
 
+/** How long the hydration waits before asking again for a /pipeline/status
+ * body the daemon marked superseded (its build wait is 2 s). */
+const SUPERSEDED_RETRY_MS = 2000
+
 /**
  * Manages trace pipeline: trace build, coverage, SSE reactions for trace status,
  * auto-config persistence, crash recovery, and graph/index destroy operations.
@@ -116,20 +130,45 @@ export function useTraceSystem(selectedProjectId: string | null, deps: UseTraceS
   fetchProvenanceRef.current = deps.fetchProvenance
   const pausePipelineRef = useRef(deps.pausePipeline)
   pausePipelineRef.current = deps.pausePipeline
+  const trackConfigWriteRef = useRef(deps.trackConfigWrite)
+  trackConfigWriteRef.current = deps.trackConfigWrite
+  // The selection as of the latest render, for the file-tree refreshes
+  // below that run on a timer.
+  const latestProjectIdRef = useRef(selectedProjectId)
+  latestProjectIdRef.current = selectedProjectId
+  /** Refreshes `pid`'s file tree, unless the selection has moved on since:
+   *  Phase 145 review (dash-2), the completion timers (+2 to +15 s) put the
+   *  previous project's tree in the next one's FolderTree. */
+  const refreshFileTreeFor = useCallback((pid: string) => {
+    if (latestProjectIdRef.current === pid) void refreshFileTreeRef.current?.(pid)
+  }, [])
 
   // ── State ───────────────────────────────────────────────────
   /** True while the initial hydration API calls are in-flight after a project switch.
-   *  Used by the pipeline panel to show a loading state instead of the "Initialize" hero. */
-  const [projectLoading, setProjectLoading] = useState(false)
+   *  Used by the pipeline panel to show a loading state instead of the "Initialize" hero.
+   *
+   *  Phase 145 review: bound to its project with an initial true. traceStatus
+   *  reads as its empty initial on the render that changes project; a plain
+   *  false here (the previous project's, until the effect below ran) made
+   *  that render the "Initialize Trace Graph" hero, and the first mount too. */
+  const [projectLoading, setProjectLoading] = useProjectBoundState(selectedProjectId, true)
 
 
   // Phase 25: Crash Protection
-  const [crashedRuns, setCrashedRuns] = useState<CrashedPipelineRun[]>([])
+  // Phase 145 review: bound to its project like the trace data below. The
+  // hydration skips a body marked superseded, so when both of the next
+  // project's answers came back marked it kept the previous one's runs.
+  const [crashedRuns, setCrashedRuns] = useProjectBoundState<CrashedPipelineRun[]>(selectedProjectId, [])
 
-  const [traceStatus, setTraceStatus] = useState<TraceStatus>({
+  // Phase 145 review: bound to the project they were fetched for
+  // (useProjectBoundState). The SSE completion refreshes (+0/+1/+3 s, never
+  // cleared) and fetchTraceCoverage (1-45 s) wrote the previous project's
+  // trace data into the next one's panel after a switch. Every writer below
+  // uses the setter of the render that started it, so its project's.
+  const [traceStatus, setTraceStatus] = useProjectBoundState<TraceStatus>(selectedProjectId, {
     enabled: false, exists: false, building: false, counts: { nodes: 0, edges: 0 },
   })
-  const [traceCoverage, setTraceCoverage] = useState<TraceCoverage>({
+  const [traceCoverage, setTraceCoverage] = useProjectBoundState<TraceCoverage>(selectedProjectId, {
     summary: null, untraced: [], stale: [], traced: [], excluded: [], building: false, loading: false,
   })
 
@@ -145,11 +184,14 @@ export function useTraceSystem(selectedProjectId: string | null, deps: UseTraceS
     if (!selectedProjectId) { setProjectLoading(false); return }
     const signal = deps.signal
     let unmounted = false
+    // The wait before the next attempt; the cleanup cancels it.
+    let retryTimer: ReturnType<typeof setTimeout> | undefined
+    const wait = (ms: number) => new Promise<void>((r) => { retryTimer = setTimeout(r, ms) })
 
     // Hydrate trace status with retry — daemon may be busy with pipeline work.
     const hydrateTrace = async (pid: string) => {
       const delays = [2000, 4000] // retry after 2s, then 4s
-      for (let attempt = 0; attempt <= delays.length; attempt++) {
+      for (let attempt = 0; ; attempt++) {
         if (signal?.aborted || unmounted) return
         try {
           const data = await api.getTraceStatus(pid)
@@ -205,40 +247,52 @@ export function useTraceSystem(selectedProjectId: string | null, deps: UseTraceS
           }
           // Pipeline status — runs AFTER trace status so its `building`
           // flag takes precedence (Phase 24 + Phase 25 crash recovery).
+          //
+          // Phase 145 review: a body marked snapshot_superseded does not show
+          // the current state (a fallback or a build from before a run
+          // transition, or the "still building" stub). On an idle project an
+          // old "fast_sync running" body set building, and nothing cleared it
+          // (no SSE comes for an idle project), so the 8 s coverage scan poll
+          // ran on. Ask once more after the daemon's build has had its 2 s;
+          // apply only an unmarked answer.
           try {
-            const ps = await api.getPipelineStatus(pid)
+            let ps = await api.getPipelineStatus(pid)
             if (signal?.aborted || unmounted) return
-            const fastRunning = ps.fast_sync?.phase === 'running'
-            if (fastRunning) {
-              setTraceStatus(p => ({ ...p, building: true }))
+            if (ps.snapshot_superseded === true) {
+              await new Promise(r => setTimeout(r, SUPERSEDED_RETRY_MS))
+              if (signal?.aborted || unmounted) return
+              ps = await api.getPipelineStatus(pid)
+              if (signal?.aborted || unmounted) return
             }
-            setCrashedRuns(ps.crashed_runs ?? [])
+            if (ps.snapshot_superseded !== true) {
+              const fastRunning = ps.fast_sync?.phase === 'running'
+              if (fastRunning) {
+                setTraceStatus(p => ({ ...p, building: true }))
+              }
+              setCrashedRuns(ps.crashed_runs ?? [])
+            }
           } catch { /* pipeline status is supplementary — don't retry */ }
           return // success
         } catch {
-          if (attempt < delays.length && !signal?.aborted && !unmounted) {
-            await new Promise(r => setTimeout(r, delays[attempt]))
-          }
+          if (signal?.aborted || unmounted) return
+          // Phase 60D: the daemon is under heavy load. Until it answers, the
+          // project's trace status is unknown, not "no graph": projectLoading
+          // stays true (the panel's loading state), since exists=false would
+          // show the "Initialize Trace Graph" hero. Phase 145 review (dash-8):
+          // after the third failure it did show it, with a Build button, for
+          // a project that has a graph, and nothing asked again. Past the
+          // quick retries the attempts back off from 5 s to every 30 s,
+          // until one succeeds or the project changes.
+          await wait(attempt < delays.length
+            ? delays[attempt]
+            : Math.min(5000 * 2 ** (attempt - delays.length), 30_000))
         }
-      }
-      // Phase 60D: All retry attempts failed (daemon under heavy load).
-      // DON'T reset exists=false — that shows the misleading "Initialize
-      // Trace Graph" hero.  Keep projectLoading=true so the user sees
-      // a loading spinner instead.  The next polling cycle will retry.
-      if (!signal?.aborted && !unmounted) {
-        // Only reset if we've never successfully loaded trace data.
-        // This prevents flashing "Initialize" when daemon is just slow.
-        setTraceStatus(prev => {
-          if (prev.exists) return prev  // Keep known-good state
-          return { enabled: false, exists: false, building: false, counts: { nodes: 0, edges: 0 } }
-        })
-        setProjectLoading(false)
       }
     }
 
     void hydrateTrace(selectedProjectId)
 
-    return () => { unmounted = true }
+    return () => { unmounted = true; clearTimeout(retryTimer) }
   }, [api, selectedProjectId])
 
   // ── Fetch functions ─────────────────────────────────────────
@@ -261,7 +315,11 @@ export function useTraceSystem(selectedProjectId: string | null, deps: UseTraceS
     }).catch(() => {
       setTraceCoverage(prev => ({ ...prev, loading: false }))
     })
-  }, [api, selectedProjectId, traceStatus.enabled])
+    // Both gate fields, not only `enabled` (Phase 145 review, dash-4): made
+    // on the render that changes project, where traceStatus reads as its
+    // initial exists=false, it kept that while trace stayed off, and on a
+    // trace-off project with a graph Refresh and exclude edits did nothing.
+  }, [api, selectedProjectId, traceStatus.enabled, traceStatus.exists])
 
   // ── Trace handlers ──────────────────────────────────────────
 
@@ -323,57 +381,79 @@ export function useTraceSystem(selectedProjectId: string | null, deps: UseTraceS
 
   // ── Pipeline handlers ──────────────────────────────────────
 
+  // Auto-enable trace in project config when launching the pipeline.
+  // F-39 fixed the daemon-side false-negative on `exists`, so this is no
+  // longer needed for status correctness — but we still flip the flag so
+  // the watcher and the auto-trigger paths (which DO gate on enabled by
+  // design) pick up future file changes.
+  //
+  // The diff write is the whole save, so the local config is updated without
+  // marking it dirty: that armed App's whole-config autosave, which wrote
+  // DEFAULT_CONFIG over the project when its config had not loaded. While it
+  // loads, the placeholder's trace.enabled=false says nothing about the
+  // project, so the placeholder is left alone, but the diff is still sent:
+  // crud.py deep-merges trace, so it needs no loaded config. Phase 145
+  // review (dash-5): a Run click in that window sent nothing, trace stayed
+  // off, and Build Trace was refused (409 TRACE_DISABLED) without a word.
+  // The write is registered with useProjectManager's write tracking, so the
+  // load already out cannot show trace off as loaded and clean.
+  const ensureTraceEnabled = useCallback(() => {
+    if (!selectedProjectId) return
+    const loaded = deps.configLoadedFor === selectedProjectId
+    if (loaded && deps.projectConfig?.trace?.enabled) return
+    // Diff-only update — see handleEnableTrace.
+    const write = api.updateProject(selectedProjectId, { config: { trace: { enabled: true } } })
+    trackConfigWriteRef.current?.(selectedProjectId, write)
+    write.catch(() => { })
+    if (loaded) {
+      deps.setProjectConfig({ ...deps.projectConfig, trace: { ...deps.projectConfig?.trace, enabled: true } })
+    }
+  }, [api, selectedProjectId, deps.configLoadedFor, deps.projectConfig, deps.setProjectConfig])
+
   const handleRunFastSync = useCallback(async () => {
     if (!selectedProjectId) return
     try {
-      // Auto-enable trace in project config when launching the pipeline.
-      // F-39 fixed the daemon-side false-negative on `exists`, so this is no
-      // longer needed for status correctness — but we still flip the flag so
-      // the watcher and the auto-trigger paths (which DO gate on enabled by
-      // design) pick up future file changes.
-      if (!deps.projectConfig?.trace?.enabled) {
-        const newConfig = { ...deps.projectConfig, trace: { ...deps.projectConfig?.trace, enabled: true } }
-        deps.setProjectConfig(newConfig)
-        deps.setConfigDirty(true)
-        // Diff-only update — see handleEnableTrace.
-        api.updateProject(selectedProjectId, { config: { trace: { ...deps.projectConfig?.trace, enabled: true } } }).catch(() => { })
-      }
+      ensureTraceEnabled()
       setTraceStatus(prev => ({ ...prev, enabled: true, building: true }))
       await api.runPipelineFast(selectedProjectId)
     } catch (e) {
       setTraceStatus(prev => ({ ...prev, building: false }))
       onErrorRef.current(e instanceof Error ? e.message : 'Fast Sync encountered an issue. Check AI Gateway for model availability.', 'warning')
     }
-  }, [api, selectedProjectId, deps.projectConfig, deps.setProjectConfig, deps.setConfigDirty])
+  }, [api, selectedProjectId, ensureTraceEnabled])
 
-  // Run stages 1–15 (fast sync → deep enrichment → finalize). The manual
-  // path when auto-run is off; the daemon chains the groups itself.
+  // Run stages 1–15 (fast sync → deep enrichment → finalize). The daemon
+  // starts at the first stage with work and continues to stage 15, so a
+  // run that stopped after stage 10 picks up at finalize.
   const handleRunAll = useCallback(async () => {
     if (!selectedProjectId) return
     try {
-      setTraceStatus(prev => ({ ...prev, building: true }))
+      ensureTraceEnabled()
+      setTraceStatus(prev => ({ ...prev, enabled: true, building: true }))
       await api.runPipelineAll(selectedProjectId)
     } catch (e) {
       setTraceStatus(prev => ({ ...prev, building: false }))
+      if (e instanceof ApiClientError && e.code === 'PIPELINE_UP_TO_DATE') {
+        onErrorRef.current(e.message, 'info')
+        return
+      }
       onErrorRef.current(e instanceof Error ? e.message : 'Run encountered an issue. Check AI Gateway for model availability.', 'warning')
     }
-  }, [api, selectedProjectId])
+  }, [api, selectedProjectId, ensureTraceEnabled])
 
-  // handleTraceAll / handleRetraceStale — MUST be declared after
-  // handleRunFastSync since they delegate to the pipeline orchestrator.
+  // handleTraceAll / handleRetraceStale — the "Update" pill. MUST be
+  // declared after handleRunAll since they delegate to it: queued files go
+  // through all 15 stages, the same path as Run (2026-10-16 — the pill
+  // used to start Fast Sync alone).
   const handleTraceAll = useCallback(() => {
-    // Use the pipeline orchestrator (Fast Sync) instead of the legacy
-    // buildTrace endpoint.  The legacy endpoint only runs Stage 1
-    // (Rust parser) and never chains to stages 2-5 (edge discovery,
-    // catalogue, validation, knowledge embedding).
-    handleRunFastSync()
-  }, [handleRunFastSync])
+    handleRunAll()
+  }, [handleRunAll])
 
   const handleRetraceStale = useCallback(() => {
-    // Same as handleTraceAll — pipeline orchestrator detects stale files
-    // via check_coverage_gap() and runs them through all stages incrementally.
-    handleRunFastSync()
-  }, [handleRunFastSync])
+    // Same as handleTraceAll — the daemon detects stale files via
+    // check_coverage_gap() and runs them through all stages incrementally.
+    handleRunAll()
+  }, [handleRunAll])
 
   // ── Phase 25: Crash Recovery handlers ───────────────────────
 
@@ -397,7 +477,7 @@ export function useTraceSystem(selectedProjectId: string | null, deps: UseTraceS
     } catch (e) {
       onErrorRef.current(e instanceof Error ? e.message : 'Couldn\u2019t discard crashed run.', 'warning')
     }
-  }, [api])
+  }, [api, setCrashedRuns])
 
   // ── Destroy handlers ────────────────────────────────────────
   // Reset Graph removed — use handleDestroyIndex for a full clean wipe
@@ -421,7 +501,7 @@ export function useTraceSystem(selectedProjectId: string | null, deps: UseTraceS
       void fetchProvenanceRef.current?.()
       // Re-fetch file tree after a short delay so backend caches are cleared
       setTimeout(() => {
-        refreshFileTreeRef.current?.(selectedProjectId)
+        refreshFileTreeFor(selectedProjectId)
         api.getTraceCoverage(selectedProjectId).then((data) => {
           setTraceCoverage({ summary: data.summary, untraced: data.untraced, stale: data.stale, traced: (data as any).traced ?? [], excluded: data.excluded ?? [], building: false, loading: false })
         }).catch(() => { })
@@ -439,7 +519,7 @@ export function useTraceSystem(selectedProjectId: string | null, deps: UseTraceS
         : (msg || 'Couldn\u2019t reset project data.')
       onErrorRef.current(friendly, 'error')
     }
-  }, [api, selectedProjectId])
+  }, [api, selectedProjectId, refreshFileTreeFor])
 
   const handleRebuildPipeline = useCallback(async () => {
     if (!selectedProjectId) return
@@ -540,11 +620,11 @@ export function useTraceSystem(selectedProjectId: string | null, deps: UseTraceS
     if (indexTask && prevStatus === 'running' && indexTask.status === 'completed' && selectedProjectId) {
       // Code index build just finished — refresh the file tree so
       // status badges transition from Pending → Indexed.
-      refreshFileTreeRef.current?.(selectedProjectId)
+      refreshFileTreeFor(selectedProjectId)
       // Retry after a short delay in case the index hasn't fully flushed
-      setTimeout(() => refreshFileTreeRef.current?.(selectedProjectId), 2000)
+      setTimeout(() => refreshFileTreeFor(selectedProjectId), 2000)
     }
-  }, [deps.findActiveTask, selectedProjectId])
+  }, [deps.findActiveTask, selectedProjectId, refreshFileTreeFor])
 
   // ── SSE: reactive pipeline status updates (Phase 24) ────────
   // Trace-related SSE reactions only. Enrichment SSE is handled by useEnrichment.
@@ -624,7 +704,7 @@ export function useTraceSystem(selectedProjectId: string | null, deps: UseTraceS
       setTimeout(refreshTraceOnComplete, 1000)
       setTimeout(refreshTraceOnComplete, 3000)
       // Refresh file tree so status badges (Pending→Indexed) update
-      setTimeout(() => refreshFileTreeRef.current?.(selectedProjectId), 2000)
+      setTimeout(() => refreshFileTreeFor(selectedProjectId), 2000)
     }
 
     if (fast?.phase === 'failed' && prevFastWasActive) {
@@ -638,8 +718,8 @@ export function useTraceSystem(selectedProjectId: string | null, deps: UseTraceS
     if (deep?.phase === 'completed' && prevDeepPhase === 'running') {
       void fetchTraceCoverage()
       // CodeIndex build fires after deep enrichment; give it time to finish
-      setTimeout(() => refreshFileTreeRef.current?.(selectedProjectId), 5000)
-      setTimeout(() => refreshFileTreeRef.current?.(selectedProjectId), 15000)
+      setTimeout(() => refreshFileTreeFor(selectedProjectId), 5000)
+      setTimeout(() => refreshFileTreeFor(selectedProjectId), 15000)
     }
 
     // Phase 118 U1: finalize completed → re-fetch trace status. Without
@@ -669,7 +749,7 @@ export function useTraceSystem(selectedProjectId: string | null, deps: UseTraceS
       setTimeout(refreshTraceOnFinalize, 1000)
       setTimeout(refreshTraceOnFinalize, 3000)
     }
-  }, [pipelineEvent, selectedProjectId, api, fetchTraceCoverage])
+  }, [pipelineEvent, selectedProjectId, api, fetchTraceCoverage, refreshFileTreeFor])
 
   // ── Ensure watcher is running when Auto is on (hydration) ────
   // The watcher runs in-memory on the backend.  If the daemon restarts,

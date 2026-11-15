@@ -1,3 +1,4 @@
+import { Button } from '@prep/ui';
 import type { AdvancedConfig, DeepAnalysisSchedule, LicenseStatus, LicenseTier, ProjectConfig, UserRole } from '@prep/ui';
 import type { SettingsPageId } from '../routeParser';
 import { SettingsPage } from '../SettingsPage';
@@ -21,7 +22,12 @@ export interface PageHostProps {
   // Autosave — onProjectChange persists on change via debounced useEffect
   // in App.tsx. projectSaving drives the "Saving…" indicator in the page header.
   projectName: string | null;
+  /** The selected project's config; null while it loads (or with none selected). */
   projectConfigTyped: ProjectConfig | null;
+  /** Every attempt to load the selected project's config failed; the project
+   *  pages say so in place of their loading state, with a Retry. */
+  projectConfigLoadFailed: boolean;
+  onRetryProjectConfig: () => void;
   projectSaving: boolean;
   onProjectChange: (next: ProjectConfig) => void;
   onDetectStack?: () => Promise<{
@@ -34,7 +40,8 @@ export interface PageHostProps {
   // Autosave — onDeepAnalysisScheduleChange persists immediately via
   // setDeepAnalysisSchedule in App.tsx, so no Save/Discard
   // wiring is needed for this page.
-  deepAnalysisSchedule: DeepAnalysisSchedule;
+  /** The selected project's schedule; null while its config loads. */
+  deepAnalysisSchedule: DeepAnalysisSchedule | null;
   onDeepAnalysisScheduleChange: (next: DeepAnalysisSchedule) => void;
   largeModelConfigured: boolean;
   fastModelConfigured: boolean;
@@ -113,6 +120,19 @@ export interface PageHostProps {
   onDestroyDeepEnrichment: () => void;
 }
 
+/** What the project pages show until the selected project's config loads. */
+function ProjectSettingsLoading({ host }: { host: PageHostProps }) {
+  if (!host.projectConfigLoadFailed) return <>{'Loading this project\u2019s settings\u2026'}</>;
+  return (
+    <div className="flex items-center gap-3">
+      <span>{'Couldn\u2019t load this project\u2019s settings.'}</span>
+      <Button variant="outline" size="sm" onClick={host.onRetryProjectConfig}>
+        Retry
+      </Button>
+    </div>
+  );
+}
+
 export function renderSettingsPage(id: SettingsPageId, host: PageHostProps) {
   switch (id) {
     case 'sources':
@@ -127,7 +147,9 @@ export function renderSettingsPage(id: SettingsPageId, host: PageHostProps) {
       ) : (
         <SettingsPage title="Sources & Scope" scope="project">
           <div className="text-sm text-text-muted">
-            Select a project to configure sources.
+            {host.activeProjectId
+              ? <ProjectSettingsLoading host={host} />
+              : 'Select a project to configure sources.'}
           </div>
         </SettingsPage>
       );
@@ -142,12 +164,14 @@ export function renderSettingsPage(id: SettingsPageId, host: PageHostProps) {
       ) : (
         <SettingsPage title="Trace & Indexing" scope="project">
           <div className="text-sm text-text-muted">
-            Select a project to configure trace settings.
+            {host.activeProjectId
+              ? <ProjectSettingsLoading host={host} />
+              : 'Select a project to configure trace settings.'}
           </div>
         </SettingsPage>
       );
     case 'deep-analysis':
-      return (
+      return host.deepAnalysisSchedule ? (
         <DeepAnalysisPage
           projectName={host.projectName}
           schedule={host.deepAnalysisSchedule}
@@ -155,6 +179,12 @@ export function renderSettingsPage(id: SettingsPageId, host: PageHostProps) {
           largeModelConfigured={host.largeModelConfigured}
           fastModelConfigured={host.fastModelConfigured}
         />
+      ) : (
+        <SettingsPage title="Deep Analysis" scope="project">
+          <div className="text-sm text-text-muted">
+            <ProjectSettingsLoading host={host} />
+          </div>
+        </SettingsPage>
       );
     case 'danger-zone':
       return (

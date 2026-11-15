@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { FileText, Settings, AlertCircle, AlertTriangle, X, GitBranch } from 'lucide-react'
-import type { AdvancedConfig, AtlasStatus, ActivityHeatmapData, UserRole, PipelineProvenance, AssignmentMode, LLMConfig } from '@prep/ui'
+import type { AdvancedConfig, AtlasStatus, ActivityHeatmapData, UserRole, PipelineProvenance, DaemonCodeFreshness } from '@prep/ui'
 import {
   // API
   useApiClient,
@@ -50,6 +50,7 @@ import { useSearchContext } from './hooks/useSearchContext'
 import { useFileSystem } from './hooks/useFileSystem'
 import { useProjectManager } from './hooks/useProjectManager'
 import { useHydrationController } from './hooks/useHydrationController'
+import { useProjectScopedState } from './hooks/useProjectScopedState'
 import { useDashboardPanels } from './hooks/useDashboardPanels'
 import { useAuditSystem } from './hooks/useAuditSystem'
 import { useSpaghettiSystem } from './hooks/useSpaghettiSystem'
@@ -69,6 +70,11 @@ function App() {
   // ── Connection state ───────────────────────────────────────
   const [isConnected, setIsConnected] = useState(false)
   const [isDaemonUnhealthy, setIsDaemonUnhealthy] = useState(false)
+  // Stale-daemon guard: /health says when loaded sources changed on disk
+  // under the running daemon (no hot reload). Dismissal lasts until the
+  // set of changed files grows.
+  const [staleCode, setStaleCode] = useState<DaemonCodeFreshness | null>(null)
+  const [staleCodeDismissedAt, setStaleCodeDismissedAt] = useState(0)
 
   // Health polling: visibility-aware with grace period to prevent
   // flicker when Chrome throttles background tabs.
@@ -84,7 +90,8 @@ function App() {
       if (document.hidden) return
 
       try {
-        await api.getHealth()
+        const health = await api.getHealth()
+        setStaleCode(health.code?.stale ? health.code : null)
         if (!isConnected) setIsConnected(true)
         failCount = 0
         setIsDaemonUnhealthy(false)
@@ -232,9 +239,10 @@ function App() {
   // ── Project manager (hook — SM-1 Phase C1) ─────────────────
   // Owns: projects, selectedProjectId, projectStatuses, buildingProjects,
   // transientCompleteProjects, projectConfig, configDirty, and related actions.
-  // Signal/isHydrating refs — populated by useHydrationController below,
-  // but available to useProjectManager's effects which run after all hooks.
-  const hydrationSignalRef = useRef<AbortSignal | undefined>(undefined)
+  // isHydrating ref — populated by useHydrationController below, but
+  // available to useProjectManager's effects which run after all hooks.
+  // (Not the controller's signal: the controller replaces it, aborting the
+  // old one, during the switch render, after this hook has read it.)
   const hydrationIsHydratingRef = useRef(false)
 
   const project = useProjectManager({
@@ -243,20 +251,19 @@ function App() {
     refreshWatchStatus: async (pid) => { await watchHookPlaceholder.current?.refreshWatchStatus?.(pid) },
     fetchFileTree: async (pid) => { await fetchFileTreeRef.current?.(pid) },
     includedPaths: includedPathsRef.current,
-    signal: hydrationSignalRef.current,
     isHydrating: hydrationIsHydratingRef.current,
   })
   // (includedPathsRef.current is updated below after useFileSystem runs)
   const {
     selectedProjectId, selectedProject, projectStatus, projectStatusUnreachable, projectSummaries,
-    projectConfig, configDirty, transientCompleteProjects,
+    projectConfig, configLoadedFor, configLoadFailed, configDirty, configEditRev, transientCompleteProjects,
     setSelectedProjectId, refreshProjects, refreshStatus,
     handleAddProject, handleArchiveProject, handleUnarchiveProject, handleDeleteProject, handleBuild,
-    handleSaveConfig, handleProjectConfigChange, handleDetectStack,
-    handleToggleActive, handleSetAutoBuild, handleSetPriority,
+    handleSaveConfig, handleProjectConfigChange, retryConfigLoad, handleDetectStack,
+    handleToggleActive, handleSetAutoBuild, handleSetPriority, handleSetPipelineMode,
     gateState, vendorScan,
     handleGate1FixFirst, handleGate1ForceExclude, handleGate1Continue,
-    setProjectConfig, setConfigDirty,
+    setProjectConfig, setConfigDirty, trackConfigWrite,
   } = project
 
   // ⌘, (Ctrl+, on non-Mac) opens the settings overlay at the default page.
@@ -301,11 +308,29 @@ function App() {
     onError: (msg, variant) => showToast(msg, variant),
   })
 
+  // Selected-project archeology controls for the pipeline panel. Rerun
+  // re-enters the same pre-flight consent flow (openPreflight accepts a
+  // target override — the measured project is what authorize posts
+  // against, so consent still cannot cross projects).
+  const handleCancelArcheology = useCallback(() => {
+    if (!selectedProjectId) return
+    void api.cancelPipeline(selectedProjectId, 'archeology')
+  }, [api, selectedProjectId])
+
+  const handleDiscardArcheology = useCallback(() => {
+    if (!selectedProjectId) return
+    void api.discardArcheology(selectedProjectId)
+  }, [api, selectedProjectId])
+
+  const handleRerunArcheology = useCallback(() => {
+    if (!selectedProjectId) return
+    void openPreflight(selectedProjectId)
+  }, [openPreflight, selectedProjectId])
+
   // ── Hydration controller (Phase 70) ────────────────────────
   // Coordinates project-switch: debounces ID, manages AbortController,
   // tracks hydration progress to suppress polls during transition.
   const hydration = useHydrationController(selectedProjectId)
-  hydrationSignalRef.current = hydration.signal
   hydrationIsHydratingRef.current = hydration.isHydrating
 
   // Derive which project (if any) holds exclusive priority
@@ -373,30 +398,33 @@ function App() {
     onError: (msg, variant) => showToast(msg, variant),
     // F-56: per-project deep analysis schedule scoping.
     projectConfig,
+    configLoadedFor,
     setProjectConfig,
-    setConfigDirty,
   })
 
   // ── Audit system (Phase 43) ────────────────────────────────
-  const audit = useAuditSystem(hydration.hydratedProjectId, { signal: hydration.signal, isHydrating: hydration.isHydrating })
+  // Phase 145 P3: these hooks fetch for the debounced hydrated id, but their
+  // panels render the raw selection. visibleProjectId hides a hook's data
+  // while it still belongs to the previous project (useProjectBoundState).
+  const audit = useAuditSystem(hydration.hydratedProjectId, { signal: hydration.signal, isHydrating: hydration.isHydrating, visibleProjectId: selectedProjectId })
 
   // ── Spaghetti Finder (Phase 52) ─────────────────────────────
-  const spaghetti = useSpaghettiSystem(hydration.hydratedProjectId, { signal: hydration.signal })
+  const spaghetti = useSpaghettiSystem(hydration.hydratedProjectId, { signal: hydration.signal, visibleProjectId: selectedProjectId })
 
   // ── Goalposts (Phase 57) ────────────────────────────────────
-  const goalposts = useGoalpostsSystem(hydration.hydratedProjectId, { signal: hydration.signal, isHydrating: hydration.isHydrating })
+  const goalposts = useGoalpostsSystem(hydration.hydratedProjectId, { signal: hydration.signal, isHydrating: hydration.isHydrating, visibleProjectId: selectedProjectId })
 
   // ── Roadmap (Phase 59) ──────────────────────────────────────
-  const roadmap = useRoadmapSystem(hydration.hydratedProjectId, { signal: hydration.signal, isHydrating: hydration.isHydrating })
+  const roadmap = useRoadmapSystem(hydration.hydratedProjectId, { signal: hydration.signal, isHydrating: hydration.isHydrating, visibleProjectId: selectedProjectId })
 
   // ── Opportunities (Phase 63) ───────────────────────────────
-  const opportunities = useOpportunitiesSystem(hydration.hydratedProjectId, { signal: hydration.signal, isHydrating: hydration.isHydrating })
+  const opportunities = useOpportunitiesSystem(hydration.hydratedProjectId, { signal: hydration.signal, isHydrating: hydration.isHydrating, visibleProjectId: selectedProjectId })
 
   // ── Architecture Diagram (Phase 71) ────────────────────────
-  const architecture = useArchitectureSystem(hydration.hydratedProjectId, { signal: hydration.signal })
+  const architecture = useArchitectureSystem(hydration.hydratedProjectId, { signal: hydration.signal, visibleProjectId: selectedProjectId })
 
   // ── Concepts (Phase 74) ────────────────────────────────────
-  const concepts = useConceptSystem(hydration.hydratedProjectId, { signal: hydration.signal })
+  const concepts = useConceptSystem(hydration.hydratedProjectId, { signal: hydration.signal, visibleProjectId: selectedProjectId })
 
   // ── Event Stream ───────────────────────────────────────────
   const eventsUrl = import.meta.env.DEV
@@ -463,6 +491,10 @@ function App() {
     fastSyncPhase,
     deepEnrichmentPhase,
     finalizePhase,
+    // Phase 145 v2 (M1): raw group runs + journal verdicts for the row resolver.
+    pipelineGroups,
+    pipelineLastRuns,
+    zeroOutputStages,
     handleRunAugmentation, handleRunEpistemic, handleRunModuleSynthesis,
     handleRunDeepening, handleRunKnowledgeBuild,
     handlePausePipeline, handleResumePipeline, handleSwapModel,
@@ -499,20 +531,24 @@ function App() {
   })
 
   // ── Atlas (Phase 29) ─────────────────────────────────────────
-  const [atlasStatus, setAtlasStatus] = useState<AtlasStatus | null>(null)
-  const [activityData, setActivityData] = useState<ActivityHeatmapData | null>(null)
+  // Phase 145 M1 follow-up P3: project-scoped, so none of these payloads is
+  // read for the next project during the hydration debounce (the project-
+  // change effect below resets them only once hydratedProjectId catches up).
+  const [atlasStatus, setAtlasStatus] = useProjectScopedState<AtlasStatus>(selectedProjectId)
+  const [activityData, setActivityData] = useProjectScopedState<ActivityHeatmapData>(selectedProjectId)
 
   // ── Pipeline Provenance (Phase 49) ──────────────────────────
-  const [pipelineProvenance, setPipelineProvenance] = useState<PipelineProvenance | null>(null)
+  const [pipelineProvenance, setPipelineProvenance] = useProjectScopedState<PipelineProvenance>(selectedProjectId)
 
   const fetchProvenance = useCallback(async (signal?: AbortSignal) => {
     if (!selectedProjectId || signal?.aborted) return
+    const pid = selectedProjectId
     try {
-      const data = await api.getPipelineProvenance(selectedProjectId)
+      const data = await api.getPipelineProvenance(pid)
       if (signal?.aborted) return
-      setPipelineProvenance(data)
+      setPipelineProvenance(pid, data)
     } catch { /* Provenance not available yet */ }
-  }, [api, selectedProjectId])
+  }, [api, selectedProjectId, setPipelineProvenance])
 
   // ── Trace system (hook) ───────────────────────────────────────
   const {
@@ -532,6 +568,8 @@ function App() {
     projectConfig,
     setProjectConfig,
     setConfigDirty,
+    configLoadedFor,
+    trackConfigWrite,
     resetDeepAnalysisStatus: () => setDeepAnalysisStatus({} as any),
     refreshStatus,
     onResetSearch: resetSearch,
@@ -544,7 +582,7 @@ function App() {
     refreshFileTree: fetchFileTree,
     clearIncludedPaths,
     resetEnrichment,
-    resetAtlas: () => setAtlasStatus(null),
+    resetAtlas: () => setAtlasStatus(selectedProjectId, null),
     rehydrateEnrichment,
     fetchProvenance,
     pausePipeline: handlePausePipeline,
@@ -554,25 +592,30 @@ function App() {
 
   const fetchAtlas = useCallback(async (signal?: AbortSignal) => {
     if (!selectedProjectId || signal?.aborted) return
+    const pid = selectedProjectId
     try {
-      const data = await api.getAtlas(selectedProjectId)
+      const data = await api.getAtlas(pid)
       if (signal?.aborted) return  // Don't update state if project switched
-      setAtlasStatus(data)
+      setAtlasStatus(pid, data)
     } catch { /* Atlas not available yet */ }
-  }, [api, selectedProjectId])
+  }, [api, selectedProjectId, setAtlasStatus])
 
 
   // ── Settings v2: Project autosave wiring ────────────────────
   // Project pages autosave on change (debounced). No explicit Save/Discard.
+  // handleSaveConfig saves the pending edit to the project it was made on;
+  // a switch inside the debounce saves it at once (useProjectManager).
+  // Never armed on the placeholder shown while the selection's config loads.
+  // configEditRev restarts the debounce on every edit (a trailing debounce).
   const [projectSaving, setProjectSaving] = useState(false)
   useEffect(() => {
-    if (!configDirty || !selectedProjectId) return
+    if (!configDirty || !selectedProjectId || configLoadedFor !== selectedProjectId) return
     const t = window.setTimeout(() => {
       setProjectSaving(true)
       void handleSaveConfig().finally(() => setProjectSaving(false))
     }, 500)
     return () => window.clearTimeout(t)
-  }, [configDirty, selectedProjectId, handleSaveConfig])
+  }, [configDirty, configEditRev, selectedProjectId, configLoadedFor, handleSaveConfig])
 
   // ── LLM config (hook) ───────────────────────────────────────
   const {
@@ -582,8 +625,8 @@ function App() {
     llmSlotsStatus,
     handleLLMConfigChange, handleAddEndpoint, handleEditEndpoint, handleDeleteEndpoint,
     handleTestEndpoint, handleFetchModels, handleFetchCloudModels, handleTestModel, handleClearTestResult,
-    handleDownloadModel, handleModeSwitch,
-    markLLMConfigClean, flushPendingSave,
+    handleDownloadModel,
+    markLLMConfigClean,
     fetchLLMSlotsStatus,
   } = useLLMConfig({
     // Intentionally no onDirty: LLM has its own useDebouncedAutoSave + flushPendingSave.
@@ -598,16 +641,6 @@ function App() {
       for (const w of warnings) showToast(w, 'warning', 7000)
     },
   })
-
-  // Apply mode switch: flush any pending debounced slot save first so the
-  // mode-switch sees the latest config, then switch modes.
-  const handleModeApply = useCallback(
-    async (mode: AssignmentMode, blocks?: LLMConfig['assignment_blocks']) => {
-      await flushPendingSave()
-      await handleModeSwitch(mode, blocks)
-    },
-    [flushPendingSave, handleModeSwitch]
-  )
 
   // ── Theme effect ───────────────────────────────────────────
   useEffect(() => {
@@ -803,7 +836,10 @@ function App() {
           // Arm auto-save regardless of whether the backend had a saved llm_config —
           // fresh installs start with llm_config: null but still need the dirty baseline set.
           setTimeout(() => markLLMConfigClean(), 100)
-          if (globalCfg.deep_analysis) setDeepAnalysisSchedule((prev) => ({ ...prev, ...globalCfg.deep_analysis } as any))
+          // The deep-analysis schedule is useDeepAnalysis's to load: the
+          // project's own, else this global default. Merging the global one
+          // in here went through the user-edit setter, so it overrode the
+          // selected project's schedule and saved the result to it.
           if (globalCfg.ui_preferences) {
             const prefs = globalCfg.ui_preferences
             if (prefs.mode) setUiMode(prefs.mode)
@@ -905,15 +941,15 @@ function App() {
     if (!pid) return
     const signal = hydration.signal
     // Reset stale data immediately to prevent cross-project contamination
-    setAtlasStatus(null)
-    setActivityData(null)
-    setPipelineProvenance(null)
+    setAtlasStatus(pid, null)
+    setActivityData(pid, null)
+    setPipelineProvenance(pid, null)
     void refreshWatchStatus(pid)
     void fetchDeepAnalysisStatus()
     void fetchAtlas(signal)
     void fetchProvenance(signal)
     api.getProjectActivity(pid, 12)
-      .then((data) => { if (!signal.aborted) setActivityData(data) })
+      .then((data) => { if (!signal.aborted) setActivityData(pid, data) })
       .catch(() => { })
   }, [hydration.hydratedProjectId]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -1023,16 +1059,24 @@ function App() {
       fastSyncPhase,
       deepEnrichmentPhase,
       finalizePhase,
+      pipelineGroups,
+      pipelineLastRuns,
+      zeroOutputStages,
       refreshStageDataFromPipeline,
       // Phase 117: scoped rebuild + stop handlers
       triggerRebuild,
       stopRebuild,
+      // Plan 2026-09-08 (O6): archeology waves inside the pipeline panel —
+      // status from /pipeline/status, controls bound to the selected project.
+      archeologyStatus,
+      onCancelArcheology: handleCancelArcheology,
+      onDiscardArcheology: handleDiscardArcheology,
+      onRerunArcheology: handleRerunArcheology,
     },
     llm: {
       llmConfig, llmSlotsStatus,
       handleLLMConfigChange, handleAddEndpoint, handleEditEndpoint, handleDeleteEndpoint,
       handleTestEndpoint, handleFetchModels, handleFetchCloudModels, handleTestModel, handleClearTestResult, handleDownloadModel,
-      handleModeApply,
       availableModels, modelDetails, loadingModels, testingSlot, testResults,
       cloudModels, loadingCloudModels,
       maxActiveProjects, onMaxActiveProjectsChange: handleMaxActiveProjectsChange,
@@ -1135,6 +1179,27 @@ function App() {
           </button>
         </div>
       )}
+      {staleCode && staleCode.changed_count > staleCodeDismissedAt && !isDaemonUnhealthy && (
+        <div
+          data-testid="stale-daemon-banner"
+          className="fixed inset-x-0 top-0 z-[96] bg-amber-500/90 backdrop-blur text-white px-4 py-2 text-sm font-medium flex items-center justify-center gap-2 shadow-lg"
+        >
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          <span>
+            The SourcePrep daemon is running older code than what is on disk:{' '}
+            {staleCode.changed_count} source file{staleCode.changed_count === 1 ? '' : 's'} changed since it started
+            {staleCode.changed[0] ? ` (${staleCode.changed[0]}${staleCode.changed_count > 1 ? ', …' : ''})` : ''}.
+            Restart the daemon to load them.
+          </span>
+          <button
+            onClick={() => setStaleCodeDismissedAt(staleCode.changed_count)}
+            className="ml-2 p-1 hover:bg-white/20 rounded transition-colors"
+            title="Dismiss"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
       {isDaemonUnhealthy && (
         <div className="fixed inset-x-0 top-0 z-[100] bg-error text-white px-4 py-2 text-sm font-bold flex items-center justify-center gap-2 shadow-lg">
           <AlertCircle className="w-4 h-4" />
@@ -1146,11 +1211,18 @@ function App() {
           globalConfig,
           activeProjectId: selectedProjectId,
           projectName: selectedProject?.name ?? null,
-          projectConfigTyped: selectedProjectId ? projectConfig : null,
+          // Only the selected project's own config: the pages show a loading
+          // state while it loads, so the placeholder cannot be edited.
+          projectConfigTyped: selectedProjectId && configLoadedFor === selectedProjectId ? projectConfig : null,
+          // Every attempt failed: the pages offer a Retry in its place.
+          projectConfigLoadFailed: configLoadFailed,
+          onRetryProjectConfig: retryConfigLoad,
           projectSaving,
           onProjectChange: handleProjectConfigChange,
           onDetectStack: selectedProjectId ? handleDetectStack : undefined,
-          deepAnalysisSchedule,
+          // The same gate: until then the schedule is a placeholder, and
+          // useDeepAnalysis refuses edits to it.
+          deepAnalysisSchedule: selectedProjectId && configLoadedFor !== selectedProjectId ? null : deepAnalysisSchedule,
           onDeepAnalysisScheduleChange: setDeepAnalysisSchedule,
           largeModelConfigured: !!(llmConfig.large_model?.endpoint_id && llmConfig.large_model?.model),
           fastModelConfigured: !!(llmConfig.small_model?.endpoint_id && llmConfig.small_model?.model),
@@ -1311,6 +1383,7 @@ function App() {
                 onSetActive={(active) => handleToggleActive(projectId, active, !isPro)}
                 onSetAutoBuild={(enabled) => handleSetAutoBuild(projectId, enabled)}
                 onSetPriority={(level) => handleSetPriority(projectId, level)}
+                onSetPipelineMode={(mode) => { void handleSetPipelineMode(projectId, mode) }}
                 onArchive={() => { handleArchiveProject(projectId).catch(() => {}) }}
                 onUnarchive={() => { handleUnarchiveProject(projectId).catch(() => {}) }}
                 onDelete={(purge) => handleDeleteProject(projectId, purge)}
@@ -1375,12 +1448,11 @@ function App() {
                       ).then(() => showToast('MCP prompt snippet copied', 'success'))
                         .catch(() => showToast('Copy failed', 'error'))
                     } : undefined}
-                    /* The pre-flight modal is built and wired (Task 11) — but from the
-                       operations panel, which binds to opsProjectId. This badge reports
-                       archeologyStatus for the SELECTED project, so handing it that
-                       opener would launch a run on a different project than the badge
-                       describes. Re-run needs its own selected-project-bound opener. */
-                    onRerun={undefined}
+                    /* Re-run re-enters the same pre-flight consent flow, targeted at
+                       the SELECTED project via openPreflight's override. The measured
+                       project is recorded at measure time, so authorize always posts
+                       against the project the estimate described. */
+                    onRerun={selectedProjectId ? handleRerunArcheology : undefined}
                   />
                   {selectedProjectId && pipelineEvents?.[selectedProjectId]?.branch && (
                     <div className="flex items-center gap-1.5 px-2 py-1 text-xs font-medium rounded-md bg-stone-100 dark:bg-stone-800/80 text-stone-600 dark:text-stone-300 border border-stone-200 dark:border-stone-700">

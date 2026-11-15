@@ -1,6 +1,7 @@
-import { useState, useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 import { useApiClient } from '@prep/ui'
 import type { RoadmapResponse, RoadmapTier, VelocityResponse, SprintSuggestion } from '@prep/ui'
+import { useProjectBoundState } from './useProjectBoundState'
 
 export interface UseRoadmapSystemReturn {
   state: RoadmapResponse | null
@@ -24,11 +25,14 @@ export interface UseRoadmapSystemReturn {
 
 export function useRoadmapSystem(
   selectedProjectId: string | null,
-  options?: { signal?: AbortSignal; isHydrating?: boolean }
+  options?: { signal?: AbortSignal; isHydrating?: boolean; visibleProjectId?: string | null }
 ): UseRoadmapSystemReturn {
   const api = useApiClient()
 
-  const [state, setState] = useState<RoadmapResponse | null>(null)
+  // Phase 145 P3: this hook's data is bound to the project it was fetched
+  // for, and hidden while another project is selected (useProjectBoundState).
+  const visible = options?.visibleProjectId
+  const [state, setState] = useProjectBoundState<RoadmapResponse | null>(selectedProjectId, null, visible)
   const pollRef = useRef<NodeJS.Timeout | null>(null)
   const isHydratingRef = useRef(options?.isHydrating)
   isHydratingRef.current = options?.isHydrating
@@ -217,9 +221,12 @@ export function useRoadmapSystem(
   }, [selectedProjectId, api, startPolling])
 
 
-  const [velocityData, setVelocityData] = useState<VelocityResponse | null>(null)
-  const [sprintSuggestion, setSprintSuggestion] = useState<SprintSuggestion | null>(null)
-  const [loadingSprint, setLoadingSprint] = useState(false)
+  const [velocityData, setVelocityData] = useProjectBoundState<VelocityResponse | null>(selectedProjectId, null, visible)
+  const [sprintSuggestion, setSprintSuggestion] = useProjectBoundState<SprintSuggestion | null>(selectedProjectId, null, visible)
+  // Phase 145 P3: handleSuggestSprint's finally clears the flag with the
+  // reset, not the setter, so a suggestion that resolves while another
+  // project is shown does not read as loading on returning to it.
+  const [loadingSprint, setLoadingSprint, resetLoadingSprint] = useProjectBoundState(selectedProjectId, false, visible)
 
   // Fetch velocity whenever project changes
   useEffect(() => {
@@ -241,7 +248,7 @@ export function useRoadmapSystem(
     api.suggestSprint(selectedProjectId)
       .then(setSprintSuggestion)
       .catch(() => {})
-      .finally(() => setLoadingSprint(false))
+      .finally(() => resetLoadingSprint())
   }, [selectedProjectId, api])
 
   const handlePushNodeToGitHub = useCallback((nodeId: string) => {

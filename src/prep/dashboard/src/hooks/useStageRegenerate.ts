@@ -14,7 +14,8 @@
  *   });
  *   return <StageRegenerateButton regenerating={regenerating} onRegenerate={runStage} />;
  */
-import { useCallback, useState } from 'react';
+import { useCallback } from 'react';
+import { useProjectBoundState } from './useProjectBoundState';
 
 export interface UseStageRegenerateOptions {
   projectId: string | null;
@@ -22,6 +23,9 @@ export interface UseStageRegenerateOptions {
   /** Called after the pipeline stage finishes (or short-circuits).
    *  Typically refreshes the panel's underlying data. */
   onComplete?: () => Promise<void> | void;
+  /** Phase 145 P3: the raw selection, when `projectId` is the debounced
+   *  hydrated id; `regenerating` and `error` read clear for any other. */
+  visibleProjectId?: string | null;
 }
 
 export interface UseStageRegenerateReturn {
@@ -87,9 +91,13 @@ async function pollUntilStageDone(
 export function useStageRegenerate(
   opts: UseStageRegenerateOptions,
 ): UseStageRegenerateReturn {
-  const { projectId, stageId, onComplete } = opts;
-  const [regenerating, setRegenerating] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { projectId, stageId, onComplete, visibleProjectId } = opts;
+  // Phase 145 P3: a run started for one project does not show as running,
+  // or failed, on the next one (useProjectBoundState). The finally clears
+  // the flag with the reset, not the setter: a run that ends while another
+  // project is shown would otherwise read as running on returning to it.
+  const [regenerating, setRegenerating, resetRegenerating] = useProjectBoundState(projectId, false, visibleProjectId);
+  const [error, setError] = useProjectBoundState<string | null>(projectId, null, visibleProjectId);
 
   const runStage = useCallback(async () => {
     if (!projectId) return;
@@ -116,9 +124,9 @@ export function useStageRegenerate(
     } catch (e) {
       setError((e as Error).message);
     } finally {
-      setRegenerating(false);
+      resetRegenerating();
     }
-  }, [projectId, stageId, onComplete]);
+  }, [projectId, stageId, onComplete, setRegenerating, resetRegenerating, setError]);
 
   return { regenerating, error, runStage };
 }

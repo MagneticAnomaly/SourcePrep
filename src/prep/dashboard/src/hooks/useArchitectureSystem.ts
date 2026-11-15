@@ -6,6 +6,7 @@ import type {
   ACR, ACRCreate, LinkedIssue, LinkIssueRequest,
 } from '@prep/ui';
 import type { Viewport } from '@xyflow/react';
+import { useProjectBoundState } from './useProjectBoundState';
 
 export interface UseArchitectureSystemReturn {
   summary: ArchSummaryResponse | null;
@@ -37,19 +38,24 @@ export interface UseArchitectureSystemReturn {
 
 export function useArchitectureSystem(
   selectedProjectId: string | null,
-  options?: { signal?: AbortSignal },
+  options?: { signal?: AbortSignal; visibleProjectId?: string | null },
 ): UseArchitectureSystemReturn {
   const api = useApiClient();
 
-  const [summary, setSummary] = useState<ArchSummaryResponse | null>(null);
-  const [graph, setGraph] = useState<ArchGraphResponse | null>(null);
-  const [notes, setNotes] = useState<ArchNote[]>([]);
-  const [acrs, setACRs] = useState<ACR[]>([]);
-  const [issueLinks, setIssueLinks] = useState<LinkedIssue[]>([]);
-  const [archState, setArchState] = useState<ArchState | null>(null);
+  // Phase 145 P3: the project's data is bound to the project it was fetched
+  // for, and hidden while another project is selected (useProjectBoundState).
+  // Layer path, selected node and the orphans toggle are view state the
+  // project switch resets.
+  const visible = options?.visibleProjectId;
+  const [summary, setSummary] = useProjectBoundState<ArchSummaryResponse | null>(selectedProjectId, null, visible);
+  const [graph, setGraph] = useProjectBoundState<ArchGraphResponse | null>(selectedProjectId, null, visible);
+  const [notes, setNotes] = useProjectBoundState<ArchNote[]>(selectedProjectId, [], visible);
+  const [acrs, setACRs] = useProjectBoundState<ACR[]>(selectedProjectId, [], visible);
+  const [issueLinks, setIssueLinks] = useProjectBoundState<LinkedIssue[]>(selectedProjectId, [], visible);
+  const [archState, setArchState] = useProjectBoundState<ArchState | null>(selectedProjectId, null, visible);
   const [layerPath, setLayerPath] = useState<string[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useProjectBoundState(selectedProjectId, false, visible);
+  const [error, setError] = useProjectBoundState<string | null>(selectedProjectId, null, visible);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [showOrphans, setShowOrphans] = useState(false);
 
