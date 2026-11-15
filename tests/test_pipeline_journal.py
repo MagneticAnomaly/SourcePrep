@@ -265,11 +265,20 @@ class TestPipelineCheckpoint:
         assert (cp / "trace_epistemic.jsonl").exists()
         assert (cp / "trace_manifest.json").exists()
 
-    def test_no_checkpoint_for_safe_stage(self):
+    def test_checkpoint_for_structural_stage(self):
+        """Every pipeline stage has had pause/stop backup coverage since Phase 72."""
         from prep.services.pipeline_checkpoint import create_checkpoint
 
         cp_path = create_checkpoint(self.index_dir, "run-abc", "structural")
+        assert cp_path is not None
+        assert (Path(cp_path) / "trace_nodes.jsonl").exists()
+
+    def test_no_checkpoint_for_unknown_stage(self):
+        from prep.services.pipeline_checkpoint import create_checkpoint
+
+        cp_path = create_checkpoint(self.index_dir, "run-abc", "not_a_stage")
         assert cp_path is None
+        assert not (self.index_dir / ".checkpoints" / "run-abc").exists()
 
     def test_verify_valid_files(self):
         from prep.services.pipeline_checkpoint import verify_trace_files
@@ -362,27 +371,59 @@ class TestOrchestratorJournalIntegration:
             "prep.services.pipeline_journal.journal", self.journal
         )
         self._journal_patch.start()
+        # Register a real temporary project: an unregistered id is locked and
+        # ActiveProjectGuard rejects START before any journal write.
+        from prep.core.project_registry import ProjectRegistry
+        import prep.services.project_helpers as ph
+
+        self.registry = ProjectRegistry(db_path=tmp_path / "registry.db")
+        self._registry_patch = patch.object(ph, "_registry", self.registry)
+        self._registry_patch.start()
+        self.project = self.registry.add_project(
+            path=tmp_path / "repo", name="journal-integration", mode="embedded",
+        )
+        # Only the worker is a stand-in. The orchestrator, scheduler and
+        # journal are real so the integration assertions exercise their contract.
+        self._worker_patch = patch(
+            "prep.services.pipeline_orchestrator.WorkerFactory.create_worker",
+            return_value=MagicMock(return_value={"stage": "structural"}),
+        )
+        self._worker_patch.start()
         yield
+        self._worker_patch.stop()
+        self._registry_patch.stop()
         self._journal_patch.stop()
+        if hasattr(self, "build_orchestrator"):
+            for slot in self.build_orchestrator.all_slots():
+                if slot.thread is not None:
+                    slot.thread.join(timeout=5)
         self.journal.close()
+
+    @property
+    def project_id(self):
+        return self.project.id
+
+    def test_worker_factory_legacy_name_is_canonical(self):
+        from prep.services.pipeline import orchestrator as canonical
+        from prep.services.pipeline_orchestrator import WorkerFactory
+
+        assert WorkerFactory is canonical.WorkerFactory
+        self._worker_patch.stop()
+        with patch(
+            "prep.services.pipeline_orchestrator.WorkerFactory.create_worker"
+        ) as legacy_mock:
+            assert canonical.WorkerFactory.create_worker is legacy_mock
+        self._worker_patch.start()
 
     def test_start_group_writes_journal(self):
         from prep.services.build_orchestrator import BuildOrchestrator
-        from prep.services.pipeline_orchestrator import (
-            PipelineOrchestrator, FAST_SYNC_STAGES,
-        )
+        from prep.services.pipeline_orchestrator import PipelineOrchestrator
 
-        orch = BuildOrchestrator()
-        pipeline = PipelineOrchestrator(orchestrator=orch)
+        self.build_orchestrator = BuildOrchestrator()
+        pipeline = PipelineOrchestrator(orchestrator=self.build_orchestrator)
+        assert pipeline.run_fast_sync(self.project_id)
 
-        # Mock the worker to not actually run
-        with patch("prep.services.pipeline_orchestrator.WorkerFactory.create_worker") as mock_worker:
-            mock_fn = MagicMock(return_value={"stage": "structural"})
-            mock_worker.return_value = mock_fn
-            pipeline.run_fast_sync("proj-1")
-
-        # Check journal has an entry
-        runs = self.journal.get_project_runs("proj-1")
+        runs = self.journal.get_project_runs(self.project_id)
         assert len(runs) == 1
         assert runs[0].group == "fast_sync"
         assert runs[0].status == "running"
@@ -391,17 +432,12 @@ class TestOrchestratorJournalIntegration:
         from prep.services.build_orchestrator import BuildOrchestrator
         from prep.services.pipeline_orchestrator import PipelineOrchestrator
 
-        orch = BuildOrchestrator()
-        pipeline = PipelineOrchestrator(orchestrator=orch)
+        self.build_orchestrator = BuildOrchestrator()
+        pipeline = PipelineOrchestrator(orchestrator=self.build_orchestrator)
+        assert pipeline.run_fast_sync(self.project_id)
+        assert pipeline.cancel_fast_sync(self.project_id)
 
-        with patch("prep.services.pipeline_orchestrator.WorkerFactory.create_worker") as mock_worker:
-            mock_fn = MagicMock(return_value={"stage": "structural"})
-            mock_worker.return_value = mock_fn
-            pipeline.run_fast_sync("proj-1")
-
-        pipeline.cancel_fast_sync("proj-1")
-
-        runs = self.journal.get_project_runs("proj-1")
+        runs = self.journal.get_project_runs(self.project_id)
         assert len(runs) == 1
         assert runs[0].status == "cancelled"
 
@@ -410,12 +446,12 @@ class TestOrchestratorJournalIntegration:
         from prep.services.build_orchestrator import BuildOrchestrator
         from prep.services.pipeline_orchestrator import PipelineOrchestrator
 
-        orch = BuildOrchestrator()
-        pipeline = PipelineOrchestrator(orchestrator=orch)
+        self.build_orchestrator = BuildOrchestrator()
+        pipeline = PipelineOrchestrator(orchestrator=self.build_orchestrator)
 
         # Create a crashed entry manually
         run_id = self.journal.start_run(
-            "proj-1", "fast_sync",
+            self.project_id, "fast_sync",
             ["structural", "catalogue", "validation", "knowledge"],
         )
         self.journal.stage_completed(run_id, "structural")
@@ -430,10 +466,7 @@ class TestOrchestratorJournalIntegration:
         self.journal._stop_heartbeat(run_id)
 
         # Resume
-        with patch("prep.services.pipeline_orchestrator.WorkerFactory.create_worker") as mock_worker:
-            mock_fn = MagicMock(return_value={"stage": "catalogue"})
-            mock_worker.return_value = mock_fn
-            result = pipeline.resume_crashed_run(run_id)
+        result = pipeline.resume_crashed_run(run_id)
 
         assert result is True
 
@@ -442,7 +475,7 @@ class TestOrchestratorJournalIntegration:
         assert original.status == "resumed"
 
         # A new run should exist
-        runs = self.journal.get_project_runs("proj-1")
+        runs = self.journal.get_project_runs(self.project_id)
         assert len(runs) == 2
         new_run = [r for r in runs if r.run_id != run_id][0]
         assert new_run.status == "running"
