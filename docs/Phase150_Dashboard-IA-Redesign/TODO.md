@@ -22,6 +22,27 @@ in [`01_REORIENTATION_2026-09-08.md`](01_REORIENTATION_2026-09-08.md).
       on all three in-flight items; Phase 150 owns chrome/sidebar/Compact
       (S0); merged Compact set confirmed (R3 + Pause All); Storybook is the
       spec home for new components (S8)
+- [x] 2026-11-06 — **D1b — panel-grid spec** → `D1b_SPEC_panel-grid.md`.
+      Paned surface (whole shell), hybrid scroll (pinned monitor band +
+      scrolling explore region), five container-query tiers T0–T4 (cap 5
+      cols, then widen), focus mode replaces arrangement, explore panels
+      promoted into extra columns, stat rail absorbs status/token-budget,
+      incident drawer absorbs logs. Eight decisions recorded in the README
+      decision log. **D1's competing-options mandate is superseded for
+      the panel grid; the next session builds the implementation plan
+      from D1b §9.3.**
+- [x] 2026-11-07 — **D1b Rev 2** — critique + options round. Rev 1 scored
+      27/40 (dual-agent critique; snapshot in `.impeccable/critique/`) with
+      5 P1s and 8 under-varied decisions; an ultracode options round
+      (3 packages: Glance / Stability / Convention, each adversarially
+      refuted with repo access) generated competing treatments; Eric
+      resolved 6 forks. Outcome: rail→top chrome; band height =
+      viewport−chrome−peek; pinwheel + row-height grammar; per-axis
+      collapse; Cmd+number/F6/Esc-stack keyboard; situation cell with
+      deferred agent branch; state strips from the real enum;
+      symptom-triggered drawer; 10 Rev-2 decision-log rows. **Rev 2
+      supersedes Rev 1 in place; the next session builds the
+      implementation plan from D1b Rev 2 §10.3.**
 
 ---
 
@@ -72,15 +93,19 @@ reorientation §6; everything below "Can proceed now" is docs.
 
 ## Then
 
-- [ ] **S6 — D1 design pass.** As briefed, plus: inherit S2/S3/S4 specs;
-      place `subsystem-blueprints`; resolve the three-graph-renderer
-      question with R5 (`TraceGraph`, `ArchitectureDiagramDetail`,
-      `SubsystemBlueprintsPanel`); fold the scope-vs-coverage labeling
-      fix into the rename table. Must return competing options.
-- [ ] **S9 — Build.** Header + banner stack; queue → pill + drawer;
-      sidebar per S3; `BannerStack`; delete `SyncStatusCard`; prune
-      `PanelPicker` / `ProjectTabs`; replace `react-grid-layout` with
-      fixed CSS Grid per R4 B/E; Phase 118 smoke coverage for all of it.
+- [ ] **S6 — D1 design pass — remaining scope.** The panel grid is
+      decided (D1b, 2026-11-06). What remains: inherit S2/S3/S4 specs;
+      place `subsystem-blueprints` (its D1b explore-band slot is the
+      landing place); resolve the three-graph-renderer question with R5
+      (`TraceGraph`, `ArchitectureDiagramDetail`, `SubsystemBlueprintsPanel`);
+      fold the scope-vs-coverage labeling fix into the stat rail
+      (already specified — D1b §4). Competing options now apply only to
+      what is left, not the grid.
+- [ ] **S9 — Build.** Per D1b §9.3 (grid, pane chrome, stat rail, focus
+      layer, incident drawer, smoke invariants) plus the chrome/sidebar
+      items: header + banner stack; queue → pill + drawer; sidebar per
+      S3; `BannerStack`; delete `SyncStatusCard`; prune
+      `PanelPicker` / `ProjectTabs`; Phase 118 smoke coverage for all of it.
 
 ---
 
