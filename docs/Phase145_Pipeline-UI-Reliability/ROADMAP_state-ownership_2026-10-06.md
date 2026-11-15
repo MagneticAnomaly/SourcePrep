@@ -210,7 +210,9 @@ def test_pipeline_all_reports_already_running_when_a_run_is_active(monkeypatch):
 
 Error bodies use the envelope `{"success": false, "data": null, "error": {"code", "message"}}` (`src/prep/api/envelope.py:103`), the same path `tests/test_api_envelope.py` asserts. The UAT harness is unaffected: it treats any 409 as a note, and its Op-4 fires during an active rebuild, so it still receives `PIPELINE_ALREADY_RUNNING`.
 
-### M2 — Every `stage_results` change goes through the state machine · **needs a proposal**
+### M2 — Every `stage_results` change goes through the state machine · **implemented 2026-11-15**
+
+Writer-side half of the contract. The direct orchestrator/recovery writers now call locked S1 methods that append `STAGE_RECORDED` history: `mark_stage_skipped`, `mark_user_stopped`, `mark_restored_from_backup`, and `mark_prior_stages_completed`. The event table is unchanged: worker completion still advances through `STAGE_COMPLETED`, and a worker skip replaces that verdict after it. Resume/hydration writes happen before journal mirroring. RECOVERING removal and the dashboard vocabulary cleanup remain separate M2 items.
 
 Writer-side half of the contract. None of these change what the user sees; they make S1 actually own what its docstring claims. Line cites are at `7a8f6157`.
 

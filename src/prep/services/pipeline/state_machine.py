@@ -181,6 +181,7 @@ class PipelineState(str, enum.Enum):
 
 class Event(str, enum.Enum):
     START = "start"
+    STAGE_RECORDED = "stage_recorded"
     ENQUEUE = "enqueue"                    # No compute capacity → wait in queue
     CAPACITY_AVAILABLE = "capacity_available"  # Slot freed → can start running
     STAGE_COMPLETED = "stage_completed"
@@ -450,6 +451,54 @@ class PipelineGroupStateMachine:
             detail="reconciled: paused with all stages complete",
         )
 
+    def _record_stage_result(
+        self, stage: str, result: str, *, detail: str | None = None,
+        advance: bool = False, terminal_only: bool = False,
+    ) -> bool:
+        """Write a stage verdict under S1's lock and append its history."""
+        with self._lock:
+            if stage not in self.stages or (terminal_only and self.state not in TERMINAL_STATES):
+                return False
+            if advance and self.state in TERMINAL_STATES:
+                return False
+            old_state = self.state
+            self.stage_results[stage] = result
+            self.stage_errors.pop(stage, None)
+            if advance:
+                self.current_stage_index += 1
+            record = TransitionRecord(
+                timestamp=time.time(), from_state=old_state, to_state=self.state,
+                event=Event.STAGE_RECORDED, stage_index=self.current_stage_index,
+                detail=detail or f"{stage}={result}",
+            )
+            self.history.append(record)
+            if len(self.history) > self._max_history:
+                self.history = self.history[-self._max_history:]
+        self._notify_transition(record)
+        return True
+
+    def mark_stage_skipped(self, stage: str, *, advance: bool = False) -> bool:
+        return self._record_stage_result(stage, "skipped", advance=advance)
+
+    def mark_user_stopped(self, stage: str) -> bool:
+        return self._record_stage_result(stage, "user_stopped")
+
+    def mark_restored_from_backup(self, stage: str, *, advance: bool = False) -> bool:
+        return self._record_stage_result(stage, "restored_from_backup", advance=advance)
+
+    def mark_prior_stages_completed(self, count: int) -> None:
+        """Record the stages before a resume/hydration frontier in one lock hold."""
+        with self._lock:
+            for stage in self.stages[:max(0, min(count, len(self.stages)))]:
+                self.stage_results[stage] = "completed"
+                self.history.append(TransitionRecord(
+                    timestamp=time.time(), from_state=self.state, to_state=self.state,
+                    event=Event.STAGE_RECORDED, stage_index=self.current_stage_index,
+                    detail=f"{stage}=completed",
+                ))
+            if len(self.history) > self._max_history:
+                self.history = self.history[-self._max_history:]
+
     def record_restored_from_backup(self, stage: str) -> bool:
         """Mark ``stage`` ``"restored_from_backup"`` in a run that has ended.
 
@@ -460,12 +509,9 @@ class PipelineGroupStateMachine:
         (module docstring, Known gaps). Returns False, writing nothing, for
         a run that is not terminal or does not cover ``stage``.
         """
-        with self._lock:
-            if self.state not in TERMINAL_STATES or stage not in self.stages:
-                return False
-            self.stage_results[stage] = "restored_from_backup"
-            self.stage_errors.pop(stage, None)
-            return True
+        return self._record_stage_result(
+            stage, "restored_from_backup", terminal_only=True,
+        )
 
     def can_transition(self, event: Event) -> bool:
         """Check if a transition is valid without performing it."""

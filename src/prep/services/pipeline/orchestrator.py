@@ -2967,9 +2967,8 @@ class PipelineOrchestrator:
             sm.journal_run_id = run_id
             # If resuming, mark already-completed stages
             if resume_from > 0:
-                for i in range(resume_from):
-                    stage_val = stages[i].value
-                    sm.stage_results[stage_val] = "completed"
+                sm.mark_prior_stages_completed(resume_from)
+                for stage_val in [s.value for s in stages[:resume_from]]:
                     journal.stage_completed(run_id, stage_val)
                 journal.stage_started(run_id, stages[resume_from].value, resume_from)
         except Exception:
@@ -4008,7 +4007,7 @@ class PipelineOrchestrator:
                 # and config-disabled skips. The run advances as before.
                 worker_skip_reason = _worker_skip_reason(slot.result)
                 if worker_skip_reason is not None:
-                    matching_run.stage_results[stage.value] = "skipped"
+                    matching_run.mark_stage_skipped(stage.value)
 
                 pfl = self._get_file_logger(project_id)
                 if pfl:
@@ -4147,7 +4146,7 @@ class PipelineOrchestrator:
                     "no additional state transition (already handled by pause/cancel endpoint)",
                     project_id, matching_run.group, stage.value, slot.error,
                 )
-                matching_run.stage_results[stage.value] = "user_stopped"
+                matching_run.mark_user_stopped(stage.value)
             else:
                 matching_run.transition(Event.STAGE_FAILED, detail=error_msg)
                 logger.error(
@@ -5895,8 +5894,7 @@ class PipelineOrchestrator:
         )
         if pfl:
             pfl.log(stage.value, f"SKIPPED (disabled by config): {reason}")
-        run.stage_results[stage.value] = "skipped"
-        # Phase 145 M1 (A3): the journal mirrors S1 for every skip.
+        run.mark_stage_skipped(stage.value, advance=True)
         self._journal_stage_skipped(run, stage)
 
         try:
@@ -5957,9 +5955,10 @@ class PipelineOrchestrator:
             logger.info("Stage %s skipped for %s: %s", stage.value, run.project_id, reason)
             if pfl:
                 pfl.log(stage.value, f"SKIPPED (freshness): {reason}")
-            run.stage_results[stage.value] = "skipped"
-            # Phase 145 M1 (A3): the journal mirrors S1 for every skip.
+            run.mark_stage_skipped(stage.value, advance=True)
             self._journal_stage_skipped(run, stage)
+
+            # Persist the skip to pipeline_run_metadata.json
 
             # Persist the skip to pipeline_run_metadata.json so the dashboard
             # can distinguish "skipped because already current" from "still
@@ -5986,10 +5985,7 @@ class PipelineOrchestrator:
                         _deferred.project_id, _deferred.stage,
                     )
 
-            # Manually advance stage index (not via transition, since this
-            # isn't a STAGE_COMPLETED event — it's a skip). The caller
-            # (_advance_pipeline) will start the next stage.
-            run.current_stage_index += 1
+            # The locked stage-result write owns the skip's index advance.
             self._advance_pipeline(run)
         return should_skip
     def _compute_allowed_shrink_ratio(

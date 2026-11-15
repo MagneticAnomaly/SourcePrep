@@ -138,7 +138,7 @@ From `_TRANSITIONS`. Anything absent is rejected (`transition()` returns False; 
 | RECOVERING | RECOVERY_FAILED | FAILED | **unreachable** |
 | COMPLETED / FAILED / CANCELLED / PAUSED / QUEUED | RESET | IDLE | |
 
-**Not transitions, but state changes:** the skip paths and the resume/hydration paths change `current_stage_index` and `stage_results` by direct assignment (§1.1). They produce no `TransitionRecord` and no `_on_transition` callback. **(target, M2)**: an `Event.STAGE_SKIPPED` and a `mark_prior_stages_completed()` method so every change goes through the lock and the history.
+**Not transitions, but state changes:** the skip paths and the resume/hydration paths use S1's locked recording methods. `mark_stage_skipped`, `mark_user_stopped`, `mark_restored_from_backup` and `mark_prior_stages_completed` append a `STAGE_RECORDED` history entry under S1's lock; skip paths retain their explicit index advance, while worker completion retains `STAGE_COMPLETED` ordering. This is M2's writer-side ownership boundary.
 
 **Not representable:** `(QUEUED, PAUSE)`. A queued run can only be cancelled or reset. Phase 148's `pause_all()` must account for this (EVIDENCE E20).
 

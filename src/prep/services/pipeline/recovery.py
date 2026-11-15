@@ -864,8 +864,7 @@ class RecoveryManager:
             )
 
             # Mark as restored — the orchestrator wrapper handles advancing
-            run.stage_results[stage.value] = "restored_from_backup"
-            run.current_stage_index += 1
+            run.mark_restored_from_backup(stage.value, advance=True)
             return True
 
         except Exception:
@@ -1564,8 +1563,7 @@ class RecoveryManager:
                 sm.pause_info = dict((user_pause_payload or {}).get("pause_info") or {})
                 sm.hold_retry_pending = sm.pause_origin == "soft_hold"
                 sm.current_stage_index = resume
-                for i in range(resume):
-                    sm.stage_results[stages[i].value] = "completed"
+                sm.mark_prior_stages_completed(resume)
                 sm.transition(Event.PAUSE)
                 sm.transition(Event.STAGE_FLUSHED)
                 register_run_fn(pid, group, sm)
