@@ -5925,7 +5925,7 @@ class PipelineOrchestrator:
             )
 
         self._update_run_metadata_for_skip(run, stage, reason)
-        run.current_stage_index += 1
+        # mark_stage_skipped(advance=True) above already moved the index.
         self._advance_pipeline(run)
 
     def _should_skip_stage_freshness(
