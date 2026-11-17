@@ -14,7 +14,22 @@ from prep.core.ids import (
     stable_symbol_node_id,
 )
 from ..models import TraceNode, TraceEdge
-from ..utils import _to_posix
+
+# Package roots, relative to the repository root, that absolute imports
+# resolve from: "" for flat layouts, "src" for the src layout. Must equal
+# PYTHON_SOURCE_ROOTS in engine/crates/prep-parser/src/python.rs, because
+# tests/test_import_analyzer_parity.py holds the two analyzers to the same
+# import edges.
+PYTHON_SOURCE_ROOTS = ("", "src")
+
+
+def _rel_join(*parts: str) -> str:
+    """Join repo-relative parts with "/", skipping empty and "." parts.
+
+    A file at the repository root has an empty package directory; skipping
+    it keeps candidates such as ``x.py`` instead of ``/x.py`` or ``./x.py``.
+    """
+    return "/".join(p for p in parts if p and p != ".")
 
 
 class PythonAnalyzer:
@@ -147,27 +162,54 @@ class PythonAnalyzer:
                     self._add_import_edge(alias.name, node.lineno)
             elif isinstance(node, ast.ImportFrom):
                 module = node.module or ""
-                level = node.level
-                if level > 0:
-                    self._add_relative_import(module, level, node.lineno)
+                # A __future__ import is a compiler directive, not a
+                # dependency; tree-sitter parses it as a separate statement
+                # kind and the Rust analyzer emits no edge for it.
+                if node.level == 0 and module == "__future__":
+                    continue
+                names = list(dict.fromkeys(a.name for a in node.names if a.name != "*"))
+                if node.level > 0:
+                    self._add_relative_import(module, node.level, node.lineno, names)
                 else:
-                    self._add_import_edge(module, node.lineno)
+                    self._add_from_import(module, names, node.lineno)
+
+    def _add_from_import(self, module: str, names: list[str], lineno: int) -> None:
+        """``from pkg import name`` binds ``name`` to the submodule
+        ``pkg/name.py`` when that file exists and to an attribute of ``pkg``
+        otherwise, so each name is tried as a submodule first and the
+        module gets one edge for the rest (or for a wildcard)."""
+        module_needed = not names
+        for name in names:
+            submodule = f"{module}.{name}"
+            resolved = self._resolve_import(submodule)
+            if resolved:
+                self._add_resolved_edge(submodule, resolved, lineno, relative=False)
+            else:
+                module_needed = True
+        if module_needed:
+            self._add_import_edge(module, lineno)
+
+    def _add_resolved_edge(self, import_str: str, resolved: str, lineno: int, relative: bool) -> None:
+        target_id = stable_file_node_id(resolved)
+        disambiguator = f"{import_str}:{lineno}"
+        edge_id = stable_edge_id("imports", self._file_node_id, target_id, disambiguator)
+        metadata: dict[str, Any] = {"confidence": 1.0, "import": import_str, "line": lineno}
+        if relative:
+            metadata["relative"] = True
+        self.edges.append(
+            TraceEdge(
+                id=edge_id,
+                kind="imports",
+                source=self._file_node_id,
+                target=target_id,
+                metadata=metadata,
+            )
+        )
 
     def _add_import_edge(self, module: str, lineno: int) -> None:
         resolved_path = self._resolve_import(module)
         if resolved_path:
-            target_id = stable_file_node_id(resolved_path)
-            disambiguator = f"{module}:{lineno}"
-            edge_id = stable_edge_id("imports", self._file_node_id, target_id, disambiguator)
-            self.edges.append(
-                TraceEdge(
-                    id=edge_id,
-                    kind="imports",
-                    source=self._file_node_id,
-                    target=target_id,
-                    metadata={"confidence": 1.0, "import": module, "line": lineno},
-                )
-            )
+            self._add_resolved_edge(module, resolved_path, lineno, relative=False)
         else:
             ext_id = stable_external_module_id(module)
             disambiguator = f"{module}:{lineno}"
@@ -182,54 +224,61 @@ class PythonAnalyzer:
                 )
             )
 
-    def _add_relative_import(self, module: str, level: int, lineno: int) -> None:
-        file_dir = Path(self.file_path).parent
+    def _first_existing(self, candidates: list[str]) -> str | None:
+        for candidate in candidates:
+            if (self.repo_root / candidate).is_file():
+                return candidate
+        return None
+
+    def _add_relative_import(self, module: str, level: int, lineno: int, names: list[str]) -> None:
+        """Edges for ``from .m import a`` and ``from . import a``.
+
+        ``level`` dots name the importing file's package, then one parent
+        per extra dot. Names are tried as submodules first, as in
+        ``_add_from_import``. An unresolved relative import emits no edge,
+        because it cannot name a third-party package.
+        """
+        # file_path is repo-relative POSIX; string parts keep "." out of ids.
+        package = self.file_path.split("/")[:-1]
         for _ in range(level - 1):
-            file_dir = file_dir.parent
+            if package:
+                package.pop()
+        module_path = module.replace(".", "/")
+        base_dir = _rel_join("/".join(package), module_path)
+        prefix = "." * level
 
+        module_needed = not names
+        for name in names:
+            name_path = name.replace(".", "/")
+            resolved = self._first_existing([
+                _rel_join(base_dir, f"{name_path}.py"),
+                _rel_join(base_dir, name_path, "__init__.py"),
+            ])
+            if resolved:
+                dotted = f"{module}.{name}" if module else name
+                self._add_resolved_edge(prefix + dotted, resolved, lineno, relative=True)
+            else:
+                module_needed = True
+        if not module_needed:
+            return
+
+        # `from . import x` names the package itself, whose code is its
+        # __init__.py; a sibling `<package>.py` is a different module.
         if module:
-            parts = module.split(".")
-            target_rel = file_dir / "/".join(parts)
+            candidates = [f"{base_dir}.py", _rel_join(base_dir, "__init__.py")]
         else:
-            target_rel = file_dir
-
-        candidates = [
-            f"{target_rel}.py",
-            f"{target_rel}/__init__.py",
-        ]
-
-        resolved = None
-        for c in candidates:
-            c_posix = _to_posix(str(c))
-            full = self.repo_root / c_posix
-            if full.exists():
-                resolved = c_posix
-                break
-
+            candidates = [_rel_join(base_dir, "__init__.py")]
+        resolved = self._first_existing(candidates)
         if resolved:
-            target_id = stable_file_node_id(resolved)
-            import_str = "." * level + (module or "")
-            disambiguator = f"{import_str}:{lineno}"
-            edge_id = stable_edge_id("imports", self._file_node_id, target_id, disambiguator)
-            self.edges.append(
-                TraceEdge(
-                    id=edge_id,
-                    kind="imports",
-                    source=self._file_node_id,
-                    target=target_id,
-                    metadata={"confidence": 1.0, "import": import_str, "line": lineno, "relative": True},
-                )
-            )
+            self._add_resolved_edge(prefix + module, resolved, lineno, relative=True)
 
     def _resolve_import(self, module: str) -> Optional[str]:
-        parts = module.split(".")
-        candidates = [
-            "/".join(parts) + ".py",
-            "/".join(parts) + "/__init__.py",
-        ]
-
-        for c in candidates:
-            full = self.repo_root / c
-            if full.exists():
-                return c
+        module_path = module.replace(".", "/")
+        for root in PYTHON_SOURCE_ROOTS:
+            resolved = self._first_existing([
+                _rel_join(root, f"{module_path}.py"),
+                _rel_join(root, module_path, "__init__.py"),
+            ])
+            if resolved:
+                return resolved
         return None
