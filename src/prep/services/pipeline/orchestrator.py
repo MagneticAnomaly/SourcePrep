@@ -4935,7 +4935,9 @@ class PipelineOrchestrator:
             cleared = concept_store.clear_project(project_id)
             attempt = self._rebuild_attempts.get(project_id)
             if attempt is not None and cleared:
-                attempt.shared_store_evidence.append("concepts: pre-rebuild SQLite rows were not snapshotted")
+                attempt.mark_store_cleared(
+                    "concepts", "concepts: pre-rebuild SQLite rows were not snapshotted",
+                )
                 attempt.save(idx_dir)
         except Exception:
             logger.debug("concept_store.clear_project failed during rebuild (non-fatal)", exc_info=True)
@@ -4944,7 +4946,9 @@ class PipelineOrchestrator:
             cleared = antibody_store.clear_project(project_id)
             attempt = self._rebuild_attempts.get(project_id)
             if attempt is not None and cleared:
-                attempt.shared_store_evidence.append("antibodies: pre-rebuild SQLite rows were not snapshotted")
+                attempt.mark_store_cleared(
+                    "antibodies", "antibodies: pre-rebuild SQLite rows were not snapshotted",
+                )
                 attempt.save(idx_dir)
         except Exception:
             logger.debug("antibody_store.clear_project failed during rebuild (non-fatal)", exc_info=True)
@@ -5187,7 +5191,10 @@ class PipelineOrchestrator:
         idx_dir = Path(project_index_dir(require_project(project_id)))
         attempt = self._load_rebuild_attempt(project_id, idx_dir)
         if attempt is None:
-            return {"attempt_id": None, "files": [], "conflicts": [], "missing_evidence": [], "missing_checkpoint": True}
+            return {
+                "attempt_id": None, "files": [], "conflicts": [], "missing_evidence": [],
+                "missing_checkpoint": True, "rerun_stages": [],
+            }
         return attempt.preview(idx_dir)
 
     def confirm_rebuild_rollback(self, project_id: str, attempt_id: str) -> dict[str, Any]:

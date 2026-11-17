@@ -991,7 +991,7 @@ def test_created_file_with_complete_evidence_is_removed(tmp_path: Path):
     assert not path.exists()
     assert result == {
         "restored": ["trace_modules.jsonl"], "preserved_conflicts": [],
-        "missing_evidence": [], "restore_failures": [], "complete": True,
+        "missing_evidence": [], "restore_failures": [], "rerun_stages": [], "complete": True,
     }
 
 
@@ -2049,3 +2049,87 @@ def test_drift_between_the_checkpoint_and_the_first_record_is_a_conflict(tmp_pat
     assert preview["conflicts"] == ["trace_epistemic.jsonl"]
     assert result["preserved_conflicts"] == ["trace_epistemic.jsonl"]
     assert path.read_text() == "attempt"
+
+
+# ── Round 2: stores cleared without a snapshot ────────────────────────────
+
+
+def _cleared_store_attempt(pipeline, idx_dir: Path, concepts: int = 40, antibodies: int = 12):
+    """A Rebuild All whose setup cleared concept and antibody rows. Uses the
+    fixture's store mocks (never monkeypatch over a fixture's patch)."""
+    from prep.services.antibody_store import antibody_store
+    from prep.services.concept_store import concept_store
+    from prep.services.pipeline.recovery import write_reset_barrier
+
+    concept_store.clear_project.return_value = concepts
+    antibody_store.clear_project.return_value = antibodies
+    assert write_reset_barrier("attempt-project", "rebuild", "all")
+    pipeline._wipe_rebuild_caches("attempt-project", scope="all")
+    return pipeline._rebuild_attempts["attempt-project"]
+
+
+def test_rollback_never_restores_a_manifest_over_rows_it_cleared(attempt_pipeline, monkeypatch):
+    """Review round 2, finding 2 (the reviewer's probe): the rebuild's setup
+    cleared the concept and antibody rows, then finalize's dispatch wiped
+    their manifests. Rollback restored the manifests from the checkpoint,
+    claiming 40 concepts over an empty store. Those manifests stay absent,
+    so the stages re-run, and the result names them in rerun_stages."""
+    pipeline, idx_dir = attempt_pipeline
+    pid = "attempt-project"
+    (idx_dir / "concepts_manifest.json").write_text('{"stage": "concepts", "count": 40}')
+    (idx_dir / "antibodies_manifest.json").write_text('{"stage": "antibodies", "count": 12}')
+    attempt = _cleared_store_attempt(pipeline, idx_dir)
+    pipeline._wipe_stage_files_for_rebuild(pid, "concepts", attempt=attempt)
+    pipeline._wipe_stage_files_for_rebuild(pid, "antibodies", attempt=attempt)
+    assert not (idx_dir / "concepts_manifest.json").exists()
+    monkeypatch.setattr(pipeline, "_emit_pipeline_status", lambda project_id: None)
+
+    preview = pipeline.rebuild_rollback_preview(pid)
+    result = pipeline.confirm_rebuild_rollback(pid, attempt.attempt_id)
+
+    assert not (idx_dir / "concepts_manifest.json").exists()
+    assert not (idx_dir / "antibodies_manifest.json").exists()
+    assert preview["rerun_stages"] == result["rerun_stages"] == ["antibodies", "concepts"]
+    assert result["complete"] is False
+    assert result["preserved_conflicts"] == [] and result["restore_failures"] == []
+    assert len(result["missing_evidence"]) == 2
+
+
+def test_a_cleared_stores_untouched_manifest_is_removed_so_the_stage_reruns(
+    attempt_pipeline, monkeypatch,
+):
+    """The rebuild failed before finalize ran: the concepts manifest is the
+    pre-attempt one, untouched, and still describes 40 rows the setup
+    deleted. Rollback removes it (it matches the checkpoint copy), never
+    marks the stage restored, and reports it to re-run."""
+    pipeline, idx_dir = attempt_pipeline
+    pid = "attempt-project"
+    (idx_dir / "concepts_manifest.json").write_text('{"stage": "concepts", "count": 40}')
+    attempt = _cleared_store_attempt(pipeline, idx_dir, antibodies=0)
+    restored_stages = []
+    monkeypatch.setattr(
+        pipeline, "record_stage_restored",
+        lambda project_id, stage: restored_stages.append(stage.value),
+    )
+    monkeypatch.setattr(pipeline, "_emit_pipeline_status", lambda project_id: None)
+
+    result = pipeline.confirm_rebuild_rollback(pid, attempt.attempt_id)
+
+    assert not (idx_dir / "concepts_manifest.json").exists()
+    assert result["rerun_stages"] == ["concepts"]
+    assert "concepts_manifest.json" not in result["restored"]
+    assert "concepts" not in restored_stages
+
+
+def test_a_foreign_manifest_of_a_cleared_store_is_a_conflict(attempt_pipeline, monkeypatch):
+    pipeline, idx_dir = attempt_pipeline
+    pid = "attempt-project"
+    (idx_dir / "concepts_manifest.json").write_text('{"stage": "concepts", "count": 40}')
+    attempt = _cleared_store_attempt(pipeline, idx_dir, antibodies=0)
+    (idx_dir / "concepts_manifest.json").write_text('{"written": "by someone else"}')
+    monkeypatch.setattr(pipeline, "_emit_pipeline_status", lambda project_id: None)
+
+    result = pipeline.confirm_rebuild_rollback(pid, attempt.attempt_id)
+
+    assert (idx_dir / "concepts_manifest.json").read_text() == '{"written": "by someone else"}'
+    assert result["preserved_conflicts"] == ["concepts_manifest.json"]

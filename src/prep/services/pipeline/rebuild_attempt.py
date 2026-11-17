@@ -28,6 +28,10 @@ class RebuildAttempt:
     created_at: float = field(default_factory=time.time)
     files: dict[str, dict[str, Any]] = field(default_factory=dict)
     shared_store_evidence: list[str] = field(default_factory=list)
+    # Stages whose derived store (SQLite rows) the rebuild's setup cleared
+    # without a snapshot. Their manifests are never restored: left absent,
+    # the stages re-run and rebuild the rows (review round 2, finding 2).
+    rerun_stages: list[str] = field(default_factory=list)
     # Journal run IDs by group. Hydration uses these, not the barrier alone,
     # to decide whether a paused run belongs to this attempt.
     run_ids: dict[str, str] = field(default_factory=dict)
@@ -160,6 +164,26 @@ class RebuildAttempt:
         filenames.update((STAGE_OUTPUT_FILE.get(stage_id), STAGE_MANIFEST_FILE.get(stage_id)))
         return {filename for filename in filenames if filename}
 
+    def mark_store_cleared(self, stage: str, evidence: str) -> None:
+        """Record that the rebuild cleared ``stage``'s rows with no snapshot."""
+        if evidence not in self.shared_store_evidence:
+            self.shared_store_evidence.append(evidence)
+        if stage not in self.rerun_stages:
+            self.rerun_stages.append(stage)
+
+    def _rerun_manifests(self) -> set[str]:
+        from .stages import STAGE_MANIFEST_FILE, StageId
+
+        names = set()
+        for stage in self.rerun_stages:
+            try:
+                name = STAGE_MANIFEST_FILE.get(StageId(stage))
+            except ValueError:
+                continue
+            if name:
+                names.add(name)
+        return names
+
     def record_stage_outputs(self, root: Path, stage: str) -> None:
         """Capture the pre-attempt state of a stage's declared output allowlist."""
         for filename in self.stage_files(stage):
@@ -177,6 +201,7 @@ class RebuildAttempt:
             "created_at": self.created_at,
             "files": self.files,
             "shared_store_evidence": self.shared_store_evidence,
+            "rerun_stages": self.rerun_stages,
             "run_ids": self.run_ids,
         }, indent=2), encoding="utf-8")
         temp.replace(path)
@@ -203,6 +228,18 @@ class RebuildAttempt:
                 for group, run_id in run_ids.items()
             ):
                 return None
+            evidence = data.get("shared_store_evidence", [])
+            rerun_stages = data.get("rerun_stages")
+            if rerun_stages is None:
+                # A manifest from before rerun_stages: its evidence says which.
+                rerun_stages = [
+                    stage for stage in ("concepts", "antibodies")
+                    if any(str(item).startswith(f"{stage}:") for item in evidence)
+                ]
+            if not isinstance(rerun_stages, list) or not all(
+                isinstance(stage, str) for stage in rerun_stages
+            ):
+                return None
             checkpoint_id = data["checkpoint_id"]
             return cls(
                 attempt_id=data["attempt_id"], scope=data["scope"],
@@ -211,7 +248,8 @@ class RebuildAttempt:
                     isinstance(checkpoint_id, str) and _CHECKPOINT_ID.fullmatch(checkpoint_id)
                 ),
                 files=files,
-                shared_store_evidence=data.get("shared_store_evidence", []),
+                shared_store_evidence=evidence,
+                rerun_stages=rerun_stages,
                 run_ids=run_ids,
             )
         except (OSError, ValueError, KeyError, TypeError):
@@ -268,7 +306,10 @@ class RebuildAttempt:
         conflicts: list[str] = []
         missing: list[str] = []
         actions: dict[str, Path | None] = {}
+        rerun_manifests = self._rerun_manifests()
         for relative, entry in self.files.items():
+            if relative in rerun_manifests:
+                continue
             current = root / relative
             snapshot = checkpoint / relative
             last_write = entry.get("last_write_sha256")
@@ -322,6 +363,25 @@ class RebuildAttempt:
                 # the attempt saw it: the bytes may be foreign work. Leave
                 # them alone and report them.
                 conflicts.append(relative)
+        for relative in sorted(rerun_manifests):
+            # A cleared store's manifest describes rows that no longer exist:
+            # removed when it holds the pre-attempt bytes or the attempt's
+            # write, so the stage re-runs. Never restored. Other bytes are
+            # another actor's: a conflict.
+            current = root / relative
+            if not current.exists():
+                continue
+            entry = self.files.get(relative, {})
+            snapshot = checkpoint / relative
+            current_digest = digest(current) if current.is_file() else None
+            if current_digest is not None and (
+                current_digest == entry.get("last_write_sha256")
+                or (not self.checkpoint_untrusted and snapshot.is_file()
+                    and current_digest == digest(snapshot))
+            ):
+                actions[relative] = None
+            else:
+                conflicts.append(relative)
         return conflicts, missing, actions, checkpoint_missing
 
     def preview(self, root: Path) -> dict[str, Any]:
@@ -335,6 +395,7 @@ class RebuildAttempt:
             "conflicts": conflicts,
             "missing_checkpoint": checkpoint_missing,
             "missing_evidence": sorted(missing + self.shared_store_evidence),
+            "rerun_stages": sorted(self.rerun_stages),
         }
 
     def restore(self, root: Path) -> dict[str, Any]:
@@ -347,6 +408,7 @@ class RebuildAttempt:
         makes the result incomplete; it is never raised.
         """
         conflicts, missing, actions, _checkpoint_missing = self._restoration_plan(root)
+        rerun_manifests = self._rerun_manifests()
         restored: list[str] = []
         failures: list[str] = []
         for relative, source in actions.items():
@@ -361,6 +423,9 @@ class RebuildAttempt:
             except OSError:
                 failures.append(relative)
                 continue
+            if relative in rerun_manifests:
+                # Removed so its stage re-runs; never reported as restored.
+                continue
             restored.append(relative)
             # Kept in the manifest an incomplete restore retains, so the pass
             # that completes can mark every restored stage, not only its own.
@@ -370,6 +435,7 @@ class RebuildAttempt:
             "preserved_conflicts": conflicts,
             "missing_evidence": sorted(missing + self.shared_store_evidence),
             "restore_failures": sorted(failures),
+            "rerun_stages": sorted(self.rerun_stages),
             "complete": (
                 not conflicts and not missing and not failures
                 and not self.shared_store_evidence
