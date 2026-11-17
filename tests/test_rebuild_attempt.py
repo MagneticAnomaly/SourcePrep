@@ -3469,3 +3469,137 @@ def test_an_earlier_manifest_snapshot_never_overwrites_a_later_one(tmp_path: Pat
     attempt.save(tmp_path)
     assert RebuildAttempt.load(tmp_path).rerun_stages == ["concepts"]
     assert not list(tmp_path.glob("rebuild_attempt.json.*.tmp"))
+
+
+# ── Round 4, item 1: a restart mid-stage ──────────────────────────────────
+
+
+def _crash_during_enrichment(po, project, monkeypatch):
+    """A forced deep rebuild whose enrichment worker has checkpointed
+    partial output when the daemon dies: its exit is never recorded, and
+    what it wrote last is on disk. Returns the attempt id and index."""
+    pid = project.id
+    idx = _seed_index(project)
+    (idx / "trace_epistemic.jsonl").write_text("BEFORE-EPISTEMIC")
+    p1._no_post_deep_side_work(po, monkeypatch)
+    assert write_reset_barrier(pid, "rebuild", "all")
+    started = threading.Event()
+    p1._use_workers(monkeypatch, _partial_writer(idx, "enrichment", ["trace_epistemic.jsonl"], started))
+    assert po.run_deep_enrichment(pid, force_from_start=True)
+    assert started.wait(timeout=5)
+    attempt_id = po._rebuild_attempts[pid].attempt_id
+    # The process dies here: nothing the old daemon does afterwards counts.
+    real_exit = po._record_attempt_stage_exit
+    monkeypatch.setattr(po, "_record_attempt_stage_exit", lambda *a, **k: None)
+    for slot in po._orchestrator.all_slots(pid):
+        if slot.thread is not None and slot.thread.is_alive():
+            slot.cancel_token.cancel()
+            slot.thread.join(timeout=5)
+    (idx / "trace_epistemic.jsonl").write_text("PARTIAL-AT-CRASH")
+    monkeypatch.setattr(po, "_record_attempt_stage_exit", real_exit)
+    assert RebuildAttempt.load(idx).stage_progress["enrichment"] == "dispatched"
+    # Partial deep state on disk: the deep group hydrates PAUSED.
+    _real_restart(po, project, monkeypatch, detected={
+        p1.FAST[0]: len(p1.FAST), p1.DEEP[0]: 1, p1.FINALIZE[0]: 0,
+    })
+    monkeypatch.setattr(po, "_emit_pipeline_status", lambda project_id: None)
+    return attempt_id, idx
+
+
+def test_a_restart_mid_stage_records_the_dead_workers_output(live_pipeline, monkeypatch):
+    """Review round 4, item 1 (the reviewer's probe; DEC-8's invariant 8:
+    the same behaviour after a restart). The worker's exit is recorded only
+    in a live daemon, so after a crash the stage stayed "dispatched" with
+    its partial output unrecorded: a permanent conflict. Startup records
+    and freezes it before anything can start: the dead worker was the last
+    in-daemon writer of those files."""
+    po, project, j = live_pipeline
+    pid = project.id
+    attempt_id, idx = _crash_during_enrichment(po, project, monkeypatch)
+
+    assert RebuildAttempt.load(idx).stage_progress["enrichment"] == "stopped"
+    preview = po.rebuild_rollback_preview(pid)
+    result = po.confirm_rebuild_rollback(pid, attempt_id)
+
+    assert preview["conflicts"] == [] == result["preserved_conflicts"]
+    assert result["complete"] is True, result
+    assert (idx / "trace_epistemic.jsonl").read_text() == "BEFORE-EPISTEMIC"
+
+
+def test_a_write_by_another_run_after_the_restart_stays_a_conflict(live_pipeline, monkeypatch):
+    from prep.services.pipeline.orchestrator import PipelineStart
+
+    po, project, j = live_pipeline
+    pid = project.id
+    attempt_id, idx = _crash_during_enrichment(po, project, monkeypatch)
+    # The user cancels the hydrated run and runs Deep Enrichment plainly.
+    assert po._cancel_group(pid, "deep_enrichment", revert=False)
+
+    def plain(stage, slot):
+        if stage == "enrichment":
+            (idx / "trace_epistemic.jsonl").write_text("PLAIN-RUN")
+        return {"ok": True}
+
+    p1._use_workers(monkeypatch, _stage_workers(plain))
+    monkeypatch.setattr(po, "_continue_pipeline", lambda *a, **k: PipelineStart("up_to_date", None))
+    monkeypatch.setattr(po, "_detect_resume_point", lambda *a, **k: 0)
+    assert po.run_deep_enrichment(pid)
+    assert po._runs[(pid, "deep_enrichment")].rebuild_attempt_id is None
+    p1._wait_completed(po, pid, "deep_enrichment")
+
+    preview = po.rebuild_rollback_preview(pid)
+    result = po.confirm_rebuild_rollback(pid, attempt_id)
+
+    assert (idx / "trace_epistemic.jsonl").read_text() == "PLAIN-RUN"
+    assert "trace_epistemic.jsonl" in result["preserved_conflicts"]
+    assert preview["conflicts"] == result["preserved_conflicts"]
+
+
+def test_resume_then_stop_after_a_restart_still_completes(live_pipeline, monkeypatch):
+    """The reviewer's workaround probe: resuming the hydrated run re-runs
+    the interrupted stage (dispatched again), and stopping it restores."""
+    po, project, j = live_pipeline
+    pid = project.id
+    attempt_id, idx = _crash_during_enrichment(po, project, monkeypatch)
+    run = po._runs[(pid, "deep_enrichment")]
+    assert run.rebuild_attempt_id == attempt_id
+    run.current_stage_index = 0  # resume at the interrupted stage, as the probe does
+    started = threading.Event()
+    p1._use_workers(monkeypatch, _partial_writer(idx, "enrichment", ["trace_epistemic.jsonl"], started))
+    assert po.resume_paused(pid, "deep_enrichment")
+    assert started.wait(timeout=5)
+
+    result = po.confirm_rebuild_rollback(pid, attempt_id)
+
+    assert result["complete"] is True, result
+    assert (idx / "trace_epistemic.jsonl").read_text() == "BEFORE-EPISTEMIC"
+
+
+@pytest.mark.parametrize("manifest", ["untrusted-checkpoint", "corrupt"])
+def test_the_startup_freeze_leaves_an_untrusted_manifest_alone(
+    attempt_pipeline, monkeypatch, manifest,
+):
+    import json
+
+    from prep.services.project_helpers import require_project
+
+    pipeline, idx_dir = attempt_pipeline
+    project = require_project("attempt-project")
+    monkeypatch.setattr(
+        "prep.services.project_helpers.get_registry",
+        lambda: SimpleNamespace(list_projects=lambda: [project]),
+    )
+    attempt = RebuildAttempt.create("all")
+    (idx_dir / "trace_epistemic.jsonl").write_text("partial")
+    attempt.record_stage_outputs(idx_dir, "enrichment")
+    data = json.loads((idx_dir / "rebuild_attempt.json").read_text())
+    if manifest == "corrupt":
+        (idx_dir / "rebuild_attempt.json").write_text("{not json")
+    else:
+        data["checkpoint_id"] = "_golden"
+        (idx_dir / "rebuild_attempt.json").write_text(json.dumps(data))
+    before = (idx_dir / "rebuild_attempt.json").read_text()
+
+    pipeline._freeze_interrupted_attempt_stages()
+
+    assert (idx_dir / "rebuild_attempt.json").read_text() == before

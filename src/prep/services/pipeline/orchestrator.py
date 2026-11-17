@@ -7432,6 +7432,10 @@ class PipelineOrchestrator:
 
     def startup_recovery(self) -> list[Any]:
         """Delegates to RecoveryManager.startup_recovery with orchestrator callbacks."""
+        # DEC-8 review round 4, item 1: before anything can be admitted,
+        # resumed or dispatched, record what a previous daemon's attempt
+        # workers left in stages they never finished.
+        self._freeze_interrupted_attempt_stages()
         # Phase 118 U22: re-hydrate force_from_start state from any active
         # reset_barrier. _force_from_start_runs is in-memory only, so it is
         # empty after every daemon restart — even when a rebuild is genuinely
@@ -7487,6 +7491,53 @@ class PipelineOrchestrator:
                 get_file_logger_fn=self._get_file_logger,
             ),
         )
+
+    def _freeze_interrupted_attempt_stages(self) -> None:
+        """At startup, record and freeze every stage a persisted attempt
+        still has "dispatched".
+
+        An attempt worker's exit is recorded only inside a live daemon
+        (_recording_attempt_exit). After a crash or a restart mid-stage, the
+        stage stayed "dispatched" with its partial output unrecorded, a
+        permanent conflict, so the restart broke DEC-8's "same behaviour
+        after a restart". The dead worker was the last in-daemon writer of
+        those files, and nothing has started since: their current bytes
+        are the attempt's last write. Runs once per startup, before the U22
+        re-mark, hydration or any auto-recovery. A missing, corrupt or
+        untrusted manifest is left to the existing refusal path.
+        """
+        try:
+            from prep.core.project_registry import project_index_dir
+            from prep.services.project_helpers import get_registry, require_project
+
+            from .rebuild_attempt import RebuildAttempt
+
+            projects = get_registry().list_projects()
+        except Exception:
+            logger.exception("Startup freeze of interrupted rebuild stages failed")
+            return
+        for project in projects:
+            try:
+                idx_dir = Path(project_index_dir(require_project(project.id)))
+                attempt = RebuildAttempt.load(idx_dir)
+                if attempt is None or attempt.checkpoint_untrusted:
+                    continue
+                frozen = [
+                    stage for stage in attempt.interrupted_stages()
+                    if attempt.record_stage_exit(
+                        idx_dir, stage, self._attempt_stage_files(attempt, stage),
+                    )
+                ]
+                if frozen:
+                    attempt.save(idx_dir)
+                    logger.info(
+                        "[%s] Recorded the interrupted stages %s of rebuild attempt %s at startup",
+                        project.id, ", ".join(frozen), attempt.attempt_id,
+                    )
+            except Exception:
+                logger.exception(
+                    "Startup freeze of interrupted rebuild stages failed for %s", project.id,
+                )
 
     def _hydrate_paused_runs_from_disk(self) -> None:
         """Delegates to RecoveryManager.hydrate_paused_runs_from_disk."""
