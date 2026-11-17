@@ -65,6 +65,7 @@ From `docs/Phase145_Pipeline-UI-Reliability/ROADMAP_state-ownership_2026-10-06.m
 - [ ] **Global control bar:** reads Phase 148's S0 once it exists (roadmap M4).
 - [ ] **Compact (S4):** use the pipeline panel's resolved row states (`stageResolver.ts`, Phase 145 M1) so Compact and the full panel cannot disagree.
 - [ ] **Pipeline panel:** stage-row state stays owned by Phase 145; `resolveRow` is the only path to a row state. Archeology's three-wave view (S2, landed `2a12a97c`) is unaffected — it replaces the stage list when enabled.
+- [ ] **Pipeline strip (D1b Task 8, added 2026-11-17):** `stripConfig.pipelineStrip` reads the same group views as the panel (`groupRunViewsFrom` in `stageResolver.ts`), not its own reading of the raw status; "STALLED" is defined in Phase 145 REFERENCE §7 first. Amendment recorded under Task 8 in `D1b_PLAN_panel-grid.md`.
 
 ---
 

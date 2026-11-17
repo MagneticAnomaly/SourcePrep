@@ -187,6 +187,14 @@ row-count / size heuristics; losers preserved as
 Per-project indexes (embedded mode's `.sourceprep/`, standalone mode's
 `<data_dir>/projects/<id>/`) are unchanged.
 
+## Pipeline state contract (must-update)
+
+`docs/Phase145_Pipeline-UI-Reliability/REFERENCE_canonical-pipeline-behavior.md`
+says which store owns each pipeline question and what every action and
+event does. Update it, with a changelog row, in the same change whenever
+you add or alter a pipeline state, event, `stage_results` value, status
+field, or the dashboard's row resolution (`stageResolver.ts`).
+
 ## Embedder behavior and memory (Phase 139, 2026-05-15)
 
 The local embedder (`NativeEmbedder`, ONNX `nomic-embed-text-v1.5`) is
