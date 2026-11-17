@@ -343,3 +343,59 @@ def test_lookalike_localhost_origin_is_refused_on_daemon_mcp_routes(
     assert daemon.get("/mcp/sse", headers={"Origin": lookalike}).status_code == 403
     res = daemon.post("/mcp/message?sessionId=nope", headers={"Origin": lookalike}, json={})
     assert res.status_code == 403
+
+
+# ── The standalone MCP HTTP transport (prep mcp --transport http) ──
+
+
+@pytest.fixture()
+def transport(monkeypatch: pytest.MonkeyPatch) -> TestClient:
+    import prep.mcp.server as mcp_server
+    from prep.mcp.transport import build_http_app
+
+    def _must_not_open(*_a: Any, **_k: Any) -> Any:
+        raise AssertionError("the Origin check let an SSE session open")
+
+    # build_http_app imports MCPServer when it builds the app; a request that
+    # gets past the checks fails here instead of streaming forever.
+    monkeypatch.setattr(mcp_server, "MCPServer", _must_not_open)
+    monkeypatch.delenv("PREP_ALLOWED_HOSTS", raising=False)
+    monkeypatch.delenv("PREP_DEV_ORIGINS", raising=False)
+    app = build_http_app(daemon_url=DAEMON, project_id=None, auto_detect=True)
+    return TestClient(app, base_url="http://127.0.0.1:8401")
+
+
+def test_lookalike_localhost_origin_is_refused_on_standalone_transport(
+    transport: TestClient,
+) -> None:
+    for origin in ("http://localhost.evil.com", "http://127.0.0.1.evil.tld", "null", EVIL):
+        assert transport.get("/sse", headers={"Origin": origin}).status_code == 403, origin
+        res = transport.post("/message?sessionId=nope", headers={"Origin": origin}, json={})
+        assert res.status_code == 403, origin
+
+    # Native clients send no Origin and reach the route.
+    assert transport.post("/message?sessionId=nope", json={}).status_code == 404
+    # The transport's own origin is same-origin.
+    res = transport.post(
+        "/message?sessionId=nope", headers={"Origin": "http://127.0.0.1:8401"}, json={}
+    )
+    assert res.status_code == 404
+
+
+def test_standalone_transport_accepts_listed_dev_origin(
+    transport: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PREP_DEV_ORIGINS", "http://localhost:5274")
+    res = transport.post(
+        "/message?sessionId=nope", headers={"Origin": "http://localhost:5274"}, json={}
+    )
+    assert res.status_code == 404
+
+
+def test_standalone_transport_rejects_foreign_host(transport: TestClient) -> None:
+    res = transport.post(
+        "/message?sessionId=nope", headers={"Host": "attacker.example:8401"}, json={}
+    )
+    assert res.status_code == 403
+    res = transport.post("/message?sessionId=nope", headers={"Host": "localhost:8401"}, json={})
+    assert res.status_code == 404

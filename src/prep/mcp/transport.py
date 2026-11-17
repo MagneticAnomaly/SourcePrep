@@ -9,17 +9,26 @@ import logging
 import signal
 import sys
 import uuid
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
 try:
     from fastapi import FastAPI, Request, Response
     from fastapi.responses import StreamingResponse
-    from starlette.middleware.base import BaseHTTPMiddleware
     import uvicorn
 except ImportError:
     FastAPI = None
     uvicorn = None
-    BaseHTTPMiddleware = object  # type: ignore
+
+# Separate from the FastAPI guard so an ImportError here cannot null out
+# FastAPI and uvicorn and report the whole HTTP transport as missing.
+try:
+    from starlette.types import ASGIApp
+
+    from prep.api.security import LoopbackHostMiddleware, OriginGuardMiddleware
+except ImportError:
+    # Starlette ships with FastAPI; without it run_http exits before any app
+    # is built, so the stub only lets the class statement below run.
+    OriginGuardMiddleware = object  # type: ignore
 
 from typing import TYPE_CHECKING
 
@@ -118,55 +127,39 @@ async def run_stdio(server: "MCPServer") -> None:
         await server.close()
 
 
-class TrustedOriginMiddleware(BaseHTTPMiddleware):
-    def __init__(self, app, allowed_origins: List[str]):
-        super().__init__(app)
-        self.allowed_origins = allowed_origins
+class TrustedOriginMiddleware(OriginGuardMiddleware):
+    """Origin check for the standalone transport, on every HTTP method.
 
-    async def dispatch(self, request: Request, call_next):
-        origin = request.headers.get("origin")
-        # If origin is present, it must be in allowed list
-        # If no origin (e.g. curl/native apps), we allow it (assuming local binding protection)
-        # Note: Browsers ALWAYS send Origin for CORS requests (like SSE)
-        if origin:
-            # Simple exact match check
-            # For robust production use, this might need wildcard support
-            if origin not in self.allowed_origins:
-                # Check for localhost/loopback variations if configured
-                is_local = origin.startswith("http://localhost") or origin.startswith("http://127.0.0.1")
-                if not is_local:
-                    return Response(status_code=403, content="Forbidden: Origin not allowed")
-        
-        return await call_next(request)
+    It applies the daemon's policy (``prep.api.security.origin_allowed``):
+    no Origin, the request's own origin, the desktop app or a
+    ``PREP_DEV_ORIGINS`` entry. The comparison is on the full origin, so
+    ``http://localhost.evil.com`` and other localhost ports do not pass.
+    Unlike the daemon, GET is checked too, because ``GET /sse`` opens an MCP
+    session.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        super().__init__(app, methods=None)
 
 
-async def run_http(
+def build_http_app(
     daemon_url: str,
-    project_id: Optional[str],
+    project_id: str | None,
     auto_detect: bool,
-    host: str,
-    port: int
-) -> None:
-    """Run the MCP server over HTTP SSE transport."""
-    if not FastAPI or not uvicorn:
-        logger.error("FastAPI/Uvicorn not installed. Cannot run HTTP transport.")
-        sys.exit(1)
+) -> FastAPI:
+    """Build the HTTP SSE app that ``run_http`` serves.
 
+    Separate from ``run_http`` so tests can drive the app, including its
+    Host and Origin checks, without binding a port.
+    """
     app = FastAPI()
-    
-    # P05-R6: Implement Origin validation
-    # By default, allow localhost origins since this is a local tool
-    # In a future remote deployment, this should be configurable
-    app.add_middleware(
-        TrustedOriginMiddleware, 
-        allowed_origins=[
-            f"http://{host}:{port}",
-            f"http://127.0.0.1:{port}",
-            f"http://localhost:{port}",
-            "null"  # Some local tools send null origin
-        ]
-    )
-    
+
+    # The daemon's Host and Origin policy (prep.api.security). The Host check
+    # is added last so it runs first and refuses a DNS-rebound request before
+    # anything else sees it.
+    app.add_middleware(TrustedOriginMiddleware)
+    app.add_middleware(LoopbackHostMiddleware)
+
     # Session state: sessionId -> {"queue": asyncio.Queue, "server": MCPServer}
     from .server import MCPServer  # runtime import to avoid circular
     sessions: Dict[str, Dict[str, Any]] = {}
@@ -247,6 +240,23 @@ async def run_http(
         except Exception as e:
             logger.error(f"Error handling message: {e}")
             return Response(status_code=500, content=str(e))
+
+    return app
+
+
+async def run_http(
+    daemon_url: str,
+    project_id: Optional[str],
+    auto_detect: bool,
+    host: str,
+    port: int
+) -> None:
+    """Run the MCP server over HTTP SSE transport."""
+    if not FastAPI or not uvicorn:
+        logger.error("FastAPI/Uvicorn not installed. Cannot run HTTP transport.")
+        sys.exit(1)
+
+    app = build_http_app(daemon_url, project_id, auto_detect)
 
     print(f"[prep] Starting MCP HTTP server at http://{host}:{port}/sse", file=sys.stderr)
     config = uvicorn.Config(app, host=host, port=port, log_level="warning")
