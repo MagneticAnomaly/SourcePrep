@@ -3603,3 +3603,66 @@ def test_the_startup_freeze_leaves_an_untrusted_manifest_alone(
     pipeline._freeze_interrupted_attempt_stages()
 
     assert (idx_dir / "rebuild_attempt.json").read_text() == before
+
+
+# ── Round 4, item 3: a fenced forced start leaves no barrier ──────────────
+
+
+@pytest.mark.parametrize("starter", ["fast_sync", "deep_enrichment"])
+@pytest.mark.parametrize("fence_taken", ["before-the-write", "after-the-write"])
+def test_a_forced_start_refused_by_the_fence_leaves_no_barrier(
+    attempt_pipeline, monkeypatch, starter, fence_taken,
+):
+    """Review round 4, item 3: a forced start that passed its fence checks
+    while a confirmation had cleared the barrier but still held the fence
+    wrote a new barrier, then its setup refused on the fence: a barrier
+    with no attempt. The starter re-checks the fence before writing, and
+    removes the barrier it wrote if the setup then refuses."""
+    from prep.services.pipeline import recovery
+
+    pipeline, idx_dir = attempt_pipeline
+    pid = "attempt-project"
+    (idx_dir / "trace_nodes.jsonl").write_text("nodes")
+    # The earlier checks passed before the confirmation took the fence.
+    monkeypatch.setattr(pipeline, "_rollback_refuses_start", lambda *a: False)
+    monkeypatch.setattr(pipeline, "_rebuild_refused", lambda *a: False)
+    monkeypatch.setattr(pipeline, "_locality_gate_blocks", lambda *a: False)
+    real_write = recovery.write_reset_barrier
+    if fence_taken == "before-the-write":
+        pipeline._rollback_fences.add(pid)
+    else:
+        def write_then_fence(*args, **kwargs):
+            written = real_write(*args, **kwargs)
+            pipeline._rollback_fences.add(pid)
+            return written
+
+        monkeypatch.setattr(recovery, "write_reset_barrier", write_then_fence)
+    start = pipeline.run_fast_sync if starter == "fast_sync" else pipeline.run_deep_enrichment
+    try:
+        assert start(pid, force_from_start=True) is False
+    finally:
+        pipeline._rollback_fences.discard(pid)
+
+    assert recovery.read_reset_barrier(pid) is None, "an orphan barrier was left"
+    assert pid not in pipeline._rebuild_attempts
+    assert RebuildAttempt.load(idx_dir) is None
+
+
+def test_a_refused_forced_start_leaves_a_barrier_it_did_not_write(attempt_pipeline, monkeypatch):
+    """Only the barrier this start wrote is removed: one already up (the
+    attempt's own, still owned by its rollback) stays."""
+    from prep.services.pipeline import recovery
+
+    pipeline, idx_dir = attempt_pipeline
+    pid = "attempt-project"
+    assert recovery.write_reset_barrier(pid, "rebuild", "all")
+    before = recovery.read_reset_barrier(pid)
+    monkeypatch.setattr(pipeline, "_rollback_refuses_start", lambda *a: False)
+    monkeypatch.setattr(pipeline, "_rebuild_refused", lambda *a: False)
+    pipeline._rollback_fences.add(pid)
+    try:
+        assert pipeline.run_fast_sync(pid, force_from_start=True) is False
+    finally:
+        pipeline._rollback_fences.discard(pid)
+
+    assert recovery.read_reset_barrier(pid)["written_at"] == before["written_at"]

@@ -445,6 +445,33 @@ class PipelineOrchestrator:
         with self._lock:
             return project_id in self._rollback_fences
 
+    @staticmethod
+    def _write_own_rebuild_barrier(project_id: str, scope: str) -> float | None:
+        """Write a forced start's rebuild barrier; its written_at identifies
+        it as this start's for a later removal."""
+        from .recovery import read_reset_barrier, write_reset_barrier
+
+        if not write_reset_barrier(project_id, reason="rebuild", scope=scope):
+            return None
+        info = read_reset_barrier(project_id)
+        return info.get("written_at") if info else None
+
+    @staticmethod
+    def _remove_own_rebuild_barrier(project_id: str, written_at: float | None) -> None:
+        """A forced start refused after writing its barrier (its setup found
+        the rollback fence held, review round 4, item 3) removes that
+        barrier, and only while it is still the one it wrote."""
+        if written_at is None:
+            return
+        from .recovery import clear_reset_barrier, read_reset_barrier
+
+        try:
+            info = read_reset_barrier(project_id)
+            if info is not None and info.get("written_at") == written_at:
+                clear_reset_barrier(project_id)
+        except Exception:
+            logger.exception("Removing a refused rebuild's barrier failed for %s", project_id)
+
     def _rollback_refuses_start(self, project_id: str, what: str) -> bool:
         """Refuse a start decided while the project's rollback fence is held,
         before any destructive pre-start work (selfheal, wipe, barrier)."""
@@ -848,9 +875,14 @@ class PipelineOrchestrator:
         # rebuild must leave a live run exactly as it was.
         if force_from_start and self._rebuild_refused(project_id, "fast_sync"):
             return False
+        own_barrier: float | None = None
         if force_from_start and not self._rebuild_barrier_up(project_id):
-            from .recovery import write_reset_barrier
-            write_reset_barrier(project_id, reason="rebuild", scope="sync")
+            # Re-checked just before the write: a rollback that took the
+            # fence after the checks above has cleared its barrier, and a
+            # barrier written now would be left with no attempt.
+            if self.rollback_in_progress(project_id):
+                return False
+            own_barrier = self._write_own_rebuild_barrier(project_id, "sync")
         incremental = False
         # Phase 98: Selfheal pre-flight — resurrect missing stage data from backups
         if not force_from_start:
@@ -887,6 +919,7 @@ class PipelineOrchestrator:
         # data, so F-84 cancel-revert is unaffected.
         if force_from_start:
             if not self._wipe_rebuild_caches(project_id, pfl, scope="fast_sync"):
+                self._remove_own_rebuild_barrier(project_id, own_barrier)
                 return False
             # Phase 118 U16: clear any leftover watcher-derived
             # changed_paths set BEFORE the structural worker pops it.
@@ -1410,9 +1443,14 @@ class PipelineOrchestrator:
         # rebuild must leave a live run exactly as it was.
         if force_from_start and self._rebuild_refused(project_id, "deep_enrichment"):
             return False
+        own_barrier: float | None = None
         if force_from_start and not self._rebuild_barrier_up(project_id):
-            from .recovery import write_reset_barrier
-            write_reset_barrier(project_id, reason="rebuild", scope="enrichment")
+            # Re-checked just before the write: a rollback that took the
+            # fence after the checks above has cleared its barrier, and a
+            # barrier written now would be left with no attempt.
+            if self.rollback_in_progress(project_id):
+                return False
+            own_barrier = self._write_own_rebuild_barrier(project_id, "enrichment")
         # Phase 93: Don't start deep enrichment while fast_sync is active.
         # _start_group already has a cross-group guard (line ~1229), but that
         # check can miss timing windows when fast_sync and deep_enrichment
@@ -1473,6 +1511,7 @@ class PipelineOrchestrator:
                 self._get_file_logger(project_id),
                 scope="deep_enrichment",
             ):
+                self._remove_own_rebuild_barrier(project_id, own_barrier)
                 return False
 
         # Phase 60D: Always skip mtime cascade.  If data exists, it's valid.
