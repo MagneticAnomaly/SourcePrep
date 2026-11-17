@@ -1322,6 +1322,95 @@ def test_confirmation_leaves_another_operations_barrier_alone(attempt_pipeline, 
     assert RebuildAttempt.load(idx_dir) is None
 
 
+# ── DEC-8's main case: Stop after a stage failed mid-rebuild ──────────────
+
+
+def _writing_workers(idx: Path, writes: dict[str, dict[str, str]], fail: str):
+    """Stub workers: each stage writes ``writes[stage]`` (filename -> bytes),
+    as a real worker's atomic swap leaves them; ``fail``'s worker raises."""
+    def worker_factory(project_id, stage):
+        def worker(slot, progress_cb):
+            if stage.value == fail:
+                raise RuntimeError(f"{fail} failed")
+            for filename, text in writes.get(stage.value, {}).items():
+                (idx / filename).write_text(text)
+            return {"ok": True}
+        return worker
+    return worker_factory
+
+
+def test_stop_after_a_failed_stage_restores_the_outputs_its_wipe_deleted(
+    live_pipeline, monkeypatch,
+):
+    """DEC-8's primary case. The failing stage's per-stage wipe deleted its
+    pre-existing outputs and the worker failed before writing new ones.
+    The attempt's own deletion is a recorded write: Stop restores those
+    outputs from the attempt's checkpoint instead of calling them conflicts
+    and leaving the stage empty."""
+    po, project, j = live_pipeline
+    pid = project.id
+    idx = _seed_index(project)
+    before = {
+        "trace_modules.jsonl": "BEFORE-MODULES",
+        "trace_modules_manifest.json": "BEFORE-MODULES-MANIFEST",
+        "trace_cluster_swarm_synthesis.json": "BEFORE-SYNTHESIS",
+    }
+    for filename, text in before.items():
+        (idx / filename).write_text(text)
+    p1._no_post_deep_side_work(po, monkeypatch)
+    assert write_reset_barrier(pid, "rebuild", "all")
+    p1._use_workers(monkeypatch, _writing_workers(idx, {}, fail=p1.DEEP[2]))
+    assert po.run_deep_enrichment(pid, force_from_start=True)
+    assert _settle(po, pid, "deep_enrichment")["phase"] == "failed"
+    attempt = po._rebuild_attempts[pid]
+    assert not (idx / "trace_modules.jsonl").exists(), "the stage's wipe did not run"
+    monkeypatch.setattr(po, "_emit_pipeline_status", lambda project_id: None)
+
+    preview = po.rebuild_rollback_preview(pid)
+    result = po.confirm_rebuild_rollback(pid, attempt.attempt_id)
+
+    assert preview["conflicts"] == [] and preview["missing_evidence"] == []
+    assert result["complete"] is True, result
+    for filename, text in before.items():
+        assert (idx / filename).read_text() == text
+    assert read_reset_barrier(pid) is None
+
+
+def test_stop_restores_every_output_a_completed_stage_rewrote(live_pipeline, monkeypatch):
+    """A stage writes more than its one STAGE_OUTPUT_FILE: clustering also
+    rewrites its swarm synthesis, which only the wipe map lists. Each file
+    a completed stage leaves in its declared set is the attempt's recorded
+    write, so Stop restores it rather than reporting the attempt's own
+    bytes as another actor's conflict."""
+    po, project, j = live_pipeline
+    pid = project.id
+    idx = _seed_index(project)
+    before = {
+        "trace_modules.jsonl": "BEFORE-MODULES",
+        "trace_cluster_swarm_synthesis.json": "BEFORE-SYNTHESIS",
+    }
+    for filename, text in before.items():
+        (idx / filename).write_text(text)
+    p1._no_post_deep_side_work(po, monkeypatch)
+    assert write_reset_barrier(pid, "rebuild", "all")
+    p1._use_workers(monkeypatch, _writing_workers(idx, {
+        p1.DEEP[2]: {
+            "trace_modules.jsonl": "NEW-MODULES",
+            "trace_cluster_swarm_synthesis.json": "NEW-SYNTHESIS",
+        },
+    }, fail=p1.DEEP[3]))
+    assert po.run_deep_enrichment(pid, force_from_start=True)
+    assert _settle(po, pid, "deep_enrichment")["phase"] == "failed"
+    assert (idx / "trace_cluster_swarm_synthesis.json").read_text() == "NEW-SYNTHESIS"
+    attempt = po._rebuild_attempts[pid]
+    monkeypatch.setattr(po, "_emit_pipeline_status", lambda project_id: None)
+
+    result = po.confirm_rebuild_rollback(pid, attempt.attempt_id)
+
+    assert result["complete"] is True, result
+    for filename, text in before.items():
+        assert (idx / filename).read_text() == text
+
 
 def test_recording_a_write_makes_no_copy_of_the_file(tmp_path: Path):
     """Restore reads the attempt's checkpoint, never a copy of its writes.
@@ -1378,3 +1467,55 @@ def test_checkpoint_pruning_keeps_the_live_attempts_checkpoint(tmp_path: Path):
     (tmp_path / "rebuild_attempt.json").unlink()
     assert prune_old_checkpoints(tmp_path, keep=3) == 1
     assert not (cp_root / "pre_rebuild_pruned").exists()
+
+
+def test_a_later_record_keeps_the_first_pre_attempt_observation(tmp_path: Path):
+    """deepening records enrichment's manifest, which the attempt created
+    and wrote earlier. That second record must not turn the attempt's file
+    into a 'pre-existing' one with the attempt's bytes as its pre-attempt
+    hash and no checkpoint (permanent missing evidence)."""
+    attempt = _attempt_with_checkpoint(tmp_path, "rerecord")
+    path = tmp_path / "trace_epistemic_manifest.json"
+    attempt.record(path, tmp_path)
+    path.write_text("attempt manifest")
+    attempt.record_write(path, tmp_path)
+    first = dict(attempt.files["trace_epistemic_manifest.json"])
+
+    attempt.record_stage_outputs(tmp_path, "deepening")
+
+    assert attempt.files["trace_epistemic_manifest.json"] == first
+    result = attempt.restore(tmp_path)
+    assert result["complete"] is True and not path.exists()
+
+
+def test_a_file_recreated_after_the_attempts_deletion_is_a_conflict(tmp_path: Path):
+    attempt = _attempt_with_checkpoint(tmp_path, "recreated")
+    path = tmp_path / "trace_modules.jsonl"
+    path.write_text("before")
+    (tmp_path / attempt.checkpoint_path / "trace_modules.jsonl").write_text("before")
+    attempt.record(path, tmp_path)
+    path.unlink()
+    attempt.record_deletion(path, tmp_path)
+    path.write_text("another actor")
+
+    result = attempt.restore(tmp_path)
+
+    assert path.read_text() == "another actor"
+    assert result["preserved_conflicts"] == ["trace_modules.jsonl"]
+
+
+def test_a_deletion_the_attempt_did_not_record_is_still_a_conflict(tmp_path: Path):
+    """record_deletion only marks a file the attempt recorded and that is
+    actually gone; an unrecorded deletion stays a conflict."""
+    attempt = _attempt_with_checkpoint(tmp_path, "unrecorded-delete")
+    path = tmp_path / "trace_modules.jsonl"
+    path.write_text("before")
+    (tmp_path / attempt.checkpoint_path / "trace_modules.jsonl").write_text("before")
+    attempt.record(path, tmp_path)
+    attempt.record_deletion(path, tmp_path)  # still present: not a deletion
+    path.unlink()
+
+    result = attempt.restore(tmp_path)
+
+    assert not path.exists()
+    assert result["preserved_conflicts"] == ["trace_modules.jsonl"]

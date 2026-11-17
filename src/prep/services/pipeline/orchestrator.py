@@ -4708,6 +4708,9 @@ class PipelineOrchestrator:
                     deleted.append(fname)
                 except Exception:
                     pass
+                if attempt is not None:
+                    attempt.record_deletion(fpath, idx_dir)
+                    attempt.save(idx_dir)
         if deleted:
             logger.info(
                 "[%s] U15 per-stage wipe (stage=%s): removed %d files",
@@ -7224,9 +7227,12 @@ class PipelineOrchestrator:
             store.write_provenance(stage, manifest.to_dict())
             attempt = self._attempt_for_run(run)
             if attempt is not None:
-                for filename in {STAGE_OUTPUT_FILE.get(stage), manifest_filename}:
-                    if filename:
-                        attempt.record_write(Path(idx_dir) / filename, Path(idx_dir))
+                # Every file the stage owns, not only its STAGE_OUTPUT_FILE:
+                # an unrecorded rewrite reads as another actor's conflict.
+                stage_files = attempt.stage_files(stage.value)
+                stage_files.update(self._STAGE_WIPE_FILES_BY_STAGE.get(stage.value, []))
+                stage_files.add(manifest_filename)
+                attempt.record_stage_result(Path(idx_dir), stage_files)
                 attempt.save(Path(idx_dir))
 
             # Update run metadata

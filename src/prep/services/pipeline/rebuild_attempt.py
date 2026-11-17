@@ -10,6 +10,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+# Runtime metadata and the manifest itself are never attempt outputs.
+_UNTRACKED = frozenset({"pipeline_run_metadata.json", "rebuild_attempt.json"})
+
 
 @dataclass
 class RebuildAttempt:
@@ -49,13 +52,12 @@ class RebuildAttempt:
         restores from a checkpoint outside its own namespace.
         """
         relative = path.relative_to(root).as_posix()
-        if relative in {"pipeline_run_metadata.json", "rebuild_attempt.json"}:
+        if relative in _UNTRACKED:
             return
-        if (
-            relative in self.files
-            and self.files[relative].get("restoration_pending")
-            and checkpoint is None
-        ):
+        if relative in self.files and checkpoint is None:
+            # The first record is the pre-attempt observation. A later stage
+            # that records the same file (deepening records enrichment's
+            # manifest) sees the attempt's own bytes, not pre-attempt ones.
             return
         existed = path.is_file()
         entry: dict[str, Any] = {
@@ -99,16 +101,44 @@ class RebuildAttempt:
     def record_write(self, path: Path, root: Path) -> None:
         """Mark the bytes this attempt wrote for conflict detection at Stop."""
         relative = path.relative_to(root).as_posix()
+        if relative in _UNTRACKED:
+            return
         if relative not in self.files:
             self.record(path, root)
         if path.is_file():
             # The hash is the evidence restore compares; it never needs a
             # copy of the attempt's bytes (restore reads the checkpoint).
             self.files[relative]["last_write_sha256"] = digest(path)
+            self.files[relative]["last_write_deleted"] = False
             self.files[relative]["restoration_pending"] = False
 
-    def record_stage_outputs(self, root: Path, stage: str) -> None:
-        """Capture the pre-attempt state of a stage's declared output allowlist."""
+    def record_deletion(self, path: Path, root: Path) -> None:
+        """Mark that this attempt deleted a file it recorded (a stage wipe).
+
+        Absence is then the attempt's last write: a file still absent at
+        Stop restores its pre-attempt bytes from the checkpoint.
+        """
+        relative = path.relative_to(root).as_posix()
+        if relative in _UNTRACKED or relative not in self.files or path.exists():
+            return
+        self.files[relative]["last_write_sha256"] = None
+        self.files[relative]["last_write_deleted"] = True
+        self.files[relative]["restoration_pending"] = False
+
+    def record_stage_result(self, root: Path, filenames: set[str]) -> None:
+        """Record what a completed stage left in its files: present bytes
+        are the attempt's writes, and a recorded pre-existing file that is
+        gone is the attempt's deletion."""
+        for filename in sorted(filenames):
+            path = root / filename
+            if path.is_file():
+                self.record_write(path, root)
+            elif self.files.get(filename, {}).get("existed"):
+                self.record_deletion(path, root)
+
+    @staticmethod
+    def stage_files(stage: str) -> set[str]:
+        """A stage's declared outputs, output file and manifest."""
         from ..pipeline_checkpoint import STAGE_OUTPUTS
         from .stages import STAGE_MANIFEST_FILE, STAGE_OUTPUT_FILE, StageId
 
@@ -119,9 +149,12 @@ class RebuildAttempt:
             "deep_knowledge": ["knowledge_documents.json", "knowledge_embeddings.npy"],
         }.get(stage, []))
         filenames.update((STAGE_OUTPUT_FILE.get(stage_id), STAGE_MANIFEST_FILE.get(stage_id)))
-        for filename in filenames:
-            if filename:
-                self.record(root / filename, root)
+        return {filename for filename in filenames if filename}
+
+    def record_stage_outputs(self, root: Path, stage: str) -> None:
+        """Capture the pre-attempt state of a stage's declared output allowlist."""
+        for filename in self.stage_files(stage):
+            self.record(root / filename, root)
         self.save(root)
 
     def save(self, root: Path) -> None:
@@ -209,8 +242,9 @@ class RebuildAttempt:
           copy. Without it, the file is missing evidence. A file already
           holding those bytes needs no action (a retry after an incomplete
           restore finds the first pass's work this way). A file holding the
-          attempt's last recorded write is restored. A deleted file, or any
-          other bytes, is a conflict.
+          attempt's last recorded write is restored, and so is an absent
+          file the attempt recorded deleting. Any other absence or bytes is
+          a conflict.
         """
         checkpoint = root / self.checkpoint_path
         checkpoint_missing = bool(self.files) and not checkpoint.is_dir()
@@ -247,9 +281,13 @@ class RebuildAttempt:
             ):
                 missing.append(relative)
             elif not current.is_file():
-                # A deleted pre-existing output cannot be distinguished from
-                # external work without a current hash to compare.
-                conflicts.append(relative)
+                # Absent: restorable only when deleting it was the attempt's
+                # last recorded write. Otherwise another actor may have
+                # deleted it, which only a conflict report can surface.
+                if entry.get("last_write_deleted") and not current.exists():
+                    actions[relative] = snapshot
+                else:
+                    conflicts.append(relative)
             else:
                 current_digest = digest(current)
                 if current_digest == digest(snapshot):
