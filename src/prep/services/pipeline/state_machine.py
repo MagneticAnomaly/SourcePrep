@@ -513,6 +513,30 @@ class PipelineGroupStateMachine:
             stage, "restored_from_backup", terminal_only=True,
         )
 
+    def fail_completed_stage(self, stage: str, detail: str) -> bool:
+        """Fail ``stage`` after ``STAGE_COMPLETED`` has already moved past it.
+
+        The write guard and the post-structural check reject a stage's
+        output in its completion handler, after ``STAGE_COMPLETED`` recorded
+        the stage and advanced the index. A plain ``STAGE_FAILED`` there
+        failed the next stage (or, after a group's last stage, none) while
+        the journal failed the guarded one. This moves the index back to
+        ``stage`` and fails it in one lock hold, so S1 and the journal name
+        the same stage. Returns False, changing nothing, when the run cannot
+        take ``STAGE_FAILED`` or ``stage`` is not one of its stages.
+        """
+        with self._lock:
+            if stage not in self.stages or (self.state, Event.STAGE_FAILED) not in _TRANSITIONS:
+                return False
+            frontier = self.current_stage_index
+            self.current_stage_index = self.stages.index(stage)
+            record = self._transition_locked(Event.STAGE_FAILED, detail)
+            if record is None:
+                self.current_stage_index = frontier
+                return False
+        self._notify_transition(record)
+        return True
+
     def can_transition(self, event: Event) -> bool:
         """Check if a transition is valid without performing it."""
         return (self.state, event) in _TRANSITIONS

@@ -2255,6 +2255,45 @@ def test_a_regenerate_failed_by_the_write_guard_leaves_no_rebuild_flag(pipeline,
     _a_later_plain_cancel_reverts_nothing(po, project, monkeypatch)
 
 
+@pytest.mark.parametrize("guarded", ["atlas", "antibodies"])
+def test_the_write_guard_fails_the_stage_it_guards(pipeline, monkeypatch, guarded):
+    """A write-guard block fails the guarded stage in S1, as the journal
+    does. STAGE_COMPLETED had already moved the index, so the failure used
+    to land on the next stage (atlas → rules) or, after a group's last
+    stage (antibodies), on none, leaving the guarded stage "completed"."""
+    po, project, _ = pipeline
+    pid = project.id
+    _no_post_completion_side_work(po, monkeypatch)
+
+    def check(run, stage, pfl):
+        if stage.value == guarded:
+            raise _WriteGuardBlocked(f"{guarded} output shrank by 90%")
+
+    monkeypatch.setattr(po, "_write_guard_check", check)
+    _use_workers(monkeypatch, _recording([]))
+    assert po.run_finalize(pid)
+    run = _settle_run(po, pid, "finalize")
+    assert run.state.value == "failed"
+    assert run.stage_results.get(guarded) == "failed"
+    assert "WRITE GUARD BLOCKED" in run.stage_errors.get(guarded, "")
+    assert run.current_stage == guarded
+    later = run.stages[run.stages.index(guarded) + 1:]
+    assert not any(run.stage_results.get(s) == "failed" for s in later)
+
+
+def test_fail_completed_stage_refuses_a_terminal_run():
+    """A cancelled run cannot take STAGE_FAILED; the method changes nothing."""
+    sm = PipelineGroupStateMachine(project_id="p", group="finalize", stages=["atlas", "rules"])
+    assert sm.transition(Event.START)
+    assert sm.transition(Event.STAGE_COMPLETED)
+    assert sm.transition(Event.CANCEL)
+    frontier = sm.current_stage_index
+    assert not sm.fail_completed_stage("atlas", "late guard")
+    assert sm.current_stage_index == frontier
+    assert sm.stage_results.get("atlas") == "completed"
+    assert not sm.fail_completed_stage("unknown", "x")
+
+
 @pytest.mark.parametrize("failure", ["zero-nodes", "advance-raises"])
 def test_a_run_failed_after_its_stage_completed_leaves_no_rebuild_flag(
     pipeline, monkeypatch, failure,
@@ -2293,7 +2332,14 @@ def test_a_run_failed_after_its_stage_completed_leaves_no_rebuild_flag(
         group = "atlas"
     run = _settle_run(po, pid, group)
     assert run.state.value == "failed"
-    assert run.stage_results.get(run.stages[0]) == "completed"
+    if failure == "zero-nodes":
+        # The check rejects structural's own output, so structural fails,
+        # not the stage after it (REFERENCE §6.2, 2026-11-17).
+        assert run.stage_results.get("structural") == "failed"
+        assert "inferred_edges" not in run.stage_results
+    else:
+        # The stage completed; the advance after it failed.
+        assert run.stage_results.get(run.stages[0]) == "completed"
     assert ("produced 0 nodes" if failure == "zero-nodes" else "Failed to advance") in run.error
 
     if failure == "advance-raises":

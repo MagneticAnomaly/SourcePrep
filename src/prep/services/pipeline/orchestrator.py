@@ -4054,8 +4054,9 @@ class PipelineOrchestrator:
                 pfl = self._get_file_logger(project_id)
                 if pfl:
                     pfl.log(stage.value, f"WRITE GUARD BLOCKED: {wgb}")
-                if matching_run.can_transition(Event.STAGE_FAILED):
-                    matching_run.transition(Event.STAGE_FAILED, detail=f"WRITE GUARD BLOCKED: {wgb}")
+                # STAGE_COMPLETED has moved past the guarded stage; fail
+                # that stage, not the next one (REFERENCE §6.2).
+                matching_run.fail_completed_stage(stage.value, f"WRITE GUARD BLOCKED: {wgb}")
                 self._unload_group_models(matching_run)
                 # 2026-05-27 (Phase 141): record this run as failed in
                 # the journal — do NOT use ``_journal_run_completed``
@@ -4258,9 +4259,9 @@ class PipelineOrchestrator:
                             if pfl:
                                 pfl.log("structural", _detail)
                                 pfl.end_run("failed", error=_detail)
-                            matching_run.transition(
-                                Event.STAGE_FAILED, detail=_detail,
-                            )
+                            # Fail structural itself, which STAGE_COMPLETED
+                            # has already moved past.
+                            matching_run.fail_completed_stage(stage.value, _detail)
                             self._journal_stage_failed(matching_run, stage, _detail)
                             self._stop_heartbeat_timer(matching_run)
                             self._release_group_models_via_sm(matching_run)
