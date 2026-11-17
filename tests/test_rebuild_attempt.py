@@ -225,7 +225,7 @@ def test_rollback_refuses_to_restore_while_attempt_worker_is_alive(attempt_pipel
     )]
 
     try:
-        with patch("prep.services.pipeline.orchestrator.time.monotonic", side_effect=[0, 0, 31, 31]):
+        with patch("prep.services.pipeline.orchestrator.time.monotonic", side_effect=[0, 31, 31, 31]):
             with pytest.raises(RuntimeError, match="worker"):
                 pipeline.confirm_rebuild_rollback("attempt-project", attempt.attempt_id)
     finally:
