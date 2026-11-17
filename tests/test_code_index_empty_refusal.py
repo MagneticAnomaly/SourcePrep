@@ -115,7 +115,9 @@ def test_scope_build_fn_passes_allow_empty_scope(dummy_project_in_registry, monk
         so_mod.scope_orchestrator, "register_build_fn",
         lambda project_id, fn: registered.__setitem__(project_id, fn),
     )
-    scope_router_mod._registered_projects.discard(pid)
+    # A fresh set, restored afterwards, so no later test finds this project
+    # marked as registered with a build function the real orchestrator lacks.
+    monkeypatch.setattr(scope_router_mod, "_registered_projects", set())
 
     scope_router_mod._ensure_build_fn_registered(pid)
     assert registered[pid](added=[], removed=[], changed=[]) is True
