@@ -2649,3 +2649,48 @@ def test_a_manifest_that_cannot_be_retired_after_a_restore_says_files_were_resto
     assert "trace_augmented.jsonl" in error["details"]["rollback"]["restored"]
     assert (idx_dir / "trace_augmented.jsonl").read_text() == "before"
     assert read_reset_barrier(pid) is None
+
+
+def test_a_completion_racing_its_runs_retirement_still_closes_its_journal_row(
+    live_pipeline, monkeypatch,
+):
+    """Review round 2, finding 6: an attempt's run reached COMPLETED, and
+    before its completion handler ran, _drop_terminal_attempt_runs (another
+    group's cancel, or a confirmation) retired it. The handler then skipped
+    everything: the journal row stayed 'running' with its heartbeat on, for
+    a restart to call it crashed and hydrate it. The run's own bookkeeping
+    (heartbeat and journal row) is closed; nothing project- or group-wide
+    runs for it (no barrier, chain, golden checkpoint or metadata)."""
+    po, project, j = live_pipeline
+    pid = project.id
+    idx = _seed_index(project)
+    attempt = RebuildAttempt.create("all")
+    attempt.save(idx)
+    po._rebuild_attempts[pid] = attempt
+    assert write_reset_barrier(pid, "rebuild", "all")
+    run = PipelineGroupStateMachine(
+        project_id=pid, group="deep_enrichment", stages=p1.DEEP,
+        rebuild_attempt_id=attempt.attempt_id,
+    )
+    run.transition(Event.START)
+    run.transition(Event.ALL_STAGES_DONE)
+    run.journal_run_id = j.start_run(pid, "deep_enrichment", p1.DEEP)
+    stopped = []
+    monkeypatch.setattr(po, "_stop_heartbeat_timer", lambda r: stopped.append(r))
+    monkeypatch.setattr(
+        po, "_continue_pipeline", lambda *a, **k: pytest.fail("a retired run chained"),
+    )
+    monkeypatch.setattr(
+        po, "_journal_run_completed", lambda r: pytest.fail("golden/prune ran for a retired run"),
+    )
+    monkeypatch.setattr(
+        po, "_finalize_run_metadata", lambda *a, **k: pytest.fail("group metadata finalized"),
+    )
+    assert (pid, "deep_enrichment") not in po._runs  # retired before its handler
+
+    po._finish_completed_run(run)
+
+    assert j.get_run(run.journal_run_id).status == "completed"
+    assert stopped == [run]
+    assert read_reset_barrier(pid) is not None
+    assert RebuildAttempt.load(idx).attempt_id == attempt.attempt_id

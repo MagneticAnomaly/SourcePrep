@@ -3360,15 +3360,32 @@ class PipelineOrchestrator:
         if run.rebuild_attempt_id is not None:
             with self._lock:
                 current = self._rebuild_attempts.get(run.project_id)
-                if (
+                superseded = (
                     current is not None
                     and current.attempt_id != run.rebuild_attempt_id
-                ) or self._runs.get((run.project_id, run.group)) is not run:
-                    logger.info(
-                        "Ignoring completion of superseded rebuild attempt %s for %s/%s",
-                        run.rebuild_attempt_id, run.project_id, run.group,
-                    )
-                    return
+                ) or self._runs.get((run.project_id, run.group)) is not run
+            if superseded:
+                # Superseded by a newer attempt, or retired before this
+                # handler ran (_drop_terminal_attempt_runs). Only the run's
+                # own bookkeeping closes; the project- and group-wide steps
+                # (scheduler, models, metadata, golden checkpoint, barrier,
+                # chain) may belong to a newer run (review round 2, finding 6).
+                logger.info(
+                    "Completion of superseded or retired rebuild attempt %s for %s/%s: "
+                    "closing its own journal row only",
+                    run.rebuild_attempt_id, run.project_id, run.group,
+                )
+                self._stop_heartbeat_timer(run)
+                if run.journal_run_id:
+                    try:
+                        from prep.services.pipeline_journal import journal
+
+                        journal.run_completed(run.journal_run_id)
+                    except Exception:
+                        logger.exception(
+                            "Journal close failed for retired run %s", run.journal_run_id,
+                        )
+                return
         pfl = self._get_file_logger(run.project_id)
         logger.info(
             "Pipeline %s/%s completed in %.1fs",
