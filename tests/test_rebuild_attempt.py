@@ -1186,8 +1186,16 @@ def test_cleared_shared_store_rows_make_the_rollback_incomplete(attempt_pipeline
     pipeline, idx_dir = attempt_pipeline
     pid = "attempt-project"
     (idx_dir / "trace_augmented.jsonl").write_text("before")
-    monkeypatch.setattr("prep.services.concept_store.concept_store.clear_project", lambda p: 4)
-    monkeypatch.setattr("prep.services.antibody_store.antibody_store.clear_project", lambda p: 2)
+    from prep.services.antibody_store import antibody_store
+    from prep.services.concept_store import concept_store
+
+    # Configure the fixture's mocks rather than monkeypatching over them:
+    # an autouse fixture creates monkeypatch before attempt_pipeline, so its
+    # undo ran after the fixture's patch exit and left the fixture's mock on
+    # the store singletons for every later test (the reset-zombie tests then
+    # purged nothing).
+    concept_store.clear_project.return_value = 4
+    antibody_store.clear_project.return_value = 2
     assert write_reset_barrier(pid, "rebuild", "all")
     pipeline._wipe_rebuild_caches(pid, scope="all")
     attempt = pipeline._rebuild_attempts[pid]
