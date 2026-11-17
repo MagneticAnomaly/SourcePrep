@@ -451,7 +451,10 @@ def prune_old_checkpoints(index_dir: Path, keep: int = 3) -> int:
     if not cp_root.is_dir():
         return 0
     attempt = RebuildAttempt.load(index_dir)
-    attempt_checkpoint = attempt.checkpoint_id if attempt is not None else None
+    attempt_checkpoint = (
+        attempt.checkpoint_id
+        if attempt is not None and not attempt.checkpoint_untrusted else None
+    )
 
     # Collect run checkpoint dirs (exclude _golden and other special dirs)
     run_dirs: List[Path] = []

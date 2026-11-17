@@ -1458,7 +1458,8 @@ def test_checkpoint_pruning_keeps_the_live_attempts_checkpoint(tmp_path: Path):
 
     from prep.services.pipeline_checkpoint import prune_old_checkpoints
 
-    attempt = _attempt_with_checkpoint(tmp_path, "pruned")
+    attempt = RebuildAttempt.create("all")
+    (tmp_path / attempt.checkpoint_path).mkdir(parents=True)
     changed = tmp_path / "trace_epistemic.jsonl"
     changed.write_text("before")
     (tmp_path / attempt.checkpoint_path / "trace_epistemic.jsonl").write_text("before")
@@ -1467,7 +1468,7 @@ def test_checkpoint_pruning_keeps_the_live_attempts_checkpoint(tmp_path: Path):
     attempt.record_write(changed, tmp_path)
     attempt.save(tmp_path)
     cp_root = tmp_path / ".checkpoints"
-    os.utime(cp_root / "pre_rebuild_pruned", (1, 1))
+    os.utime(cp_root / attempt.checkpoint_id, (1, 1))
     for n in range(4):
         run_dir = cp_root / f"run-{n}"
         run_dir.mkdir()
@@ -1477,16 +1478,16 @@ def test_checkpoint_pruning_keeps_the_live_attempts_checkpoint(tmp_path: Path):
     removed = prune_old_checkpoints(tmp_path, keep=3)
 
     assert removed == 1
-    assert (cp_root / "pre_rebuild_pruned").is_dir()
-    assert sorted(d.name for d in cp_root.iterdir()) == [
-        "pre_rebuild_pruned", "run-1", "run-2", "run-3",
-    ]
+    assert (cp_root / attempt.checkpoint_id).is_dir()
+    assert sorted(d.name for d in cp_root.iterdir()) == sorted([
+        attempt.checkpoint_id, "run-1", "run-2", "run-3",
+    ])
     result = attempt.restore(tmp_path)
     assert result["complete"] is True and changed.read_text() == "before"
 
     (tmp_path / "rebuild_attempt.json").unlink()
     assert prune_old_checkpoints(tmp_path, keep=3) == 1
-    assert not (cp_root / "pre_rebuild_pruned").exists()
+    assert not (cp_root / attempt.checkpoint_id).exists()
 
 
 def test_a_later_record_keeps_the_first_pre_attempt_observation(tmp_path: Path):
@@ -1966,3 +1967,85 @@ def test_an_unexpected_os_error_in_confirmation_is_a_typed_error(attempt_pipelin
         )
     assert response.status_code == 500
     assert response.json()["error"]["code"] == "REBUILD_ROLLBACK_IO_ERROR"
+
+
+# ── Round 2: checkpoint identity and drift ────────────────────────────────
+
+
+@pytest.mark.parametrize("checkpoint_id", [
+    "../outside", "pre_rebuild_test", "pre_rebuild_" + "A" * 32, "_golden", "run-0123",
+])
+def test_a_loaded_manifest_with_a_foreign_checkpoint_id_restores_nothing(
+    tmp_path: Path, checkpoint_id,
+):
+    """Review round 2, finding 7: load() accepted any checkpoint_id, so an
+    edited manifest could point restore at another checkpoint (or outside
+    the index). Only the form create() writes is trusted; anything else is
+    missing evidence and nothing is read from it."""
+    import json
+
+    idx = tmp_path / "index"
+    idx.mkdir()
+    attempt = RebuildAttempt.create("all")
+    path = idx / "trace_epistemic.jsonl"
+    path.write_text("before")
+    for source in (idx / ".checkpoints" / checkpoint_id, idx / attempt.checkpoint_path):
+        source.mkdir(parents=True, exist_ok=True)
+        (source / "trace_epistemic.jsonl").write_text("FOREIGN")
+    attempt.record(path, idx)
+    path.write_text("attempt")
+    attempt.record_write(path, idx)
+    attempt.save(idx)
+    manifest = json.loads((idx / "rebuild_attempt.json").read_text())
+    manifest["checkpoint_id"] = checkpoint_id
+    for entry in manifest["files"].values():
+        entry["checkpoint"] = f".checkpoints/{checkpoint_id}/trace_epistemic.jsonl"
+    (idx / "rebuild_attempt.json").write_text(json.dumps(manifest))
+
+    loaded = RebuildAttempt.load(idx)
+    preview = loaded.preview(idx)
+    result = loaded.restore(idx)
+
+    assert preview["missing_checkpoint"] is True
+    assert result["restored"] == [] and result["complete"] is False
+    assert result["missing_evidence"] == ["trace_epistemic.jsonl"]
+    assert path.read_text() == "attempt"
+
+
+def test_a_loaded_manifest_with_the_created_checkpoint_id_is_trusted(tmp_path: Path):
+    attempt = RebuildAttempt.create("all")
+    checkpoint = tmp_path / attempt.checkpoint_path
+    checkpoint.mkdir(parents=True)
+    path = tmp_path / "trace_epistemic.jsonl"
+    path.write_text("before")
+    (checkpoint / "trace_epistemic.jsonl").write_text("before")
+    attempt.record(path, tmp_path)
+    path.write_text("attempt")
+    attempt.record_write(path, tmp_path)
+    attempt.save(tmp_path)
+
+    result = RebuildAttempt.load(tmp_path).restore(tmp_path)
+
+    assert result["complete"] is True and path.read_text() == "before"
+
+
+def test_drift_between_the_checkpoint_and_the_first_record_is_a_conflict(tmp_path: Path):
+    """Review round 2, finding 9: the file changed after the checkpoint and
+    before the attempt first recorded it, and the attempt then wrote it.
+    Which bytes predate the attempt is ambiguous, so restore preserves the
+    file and reports a conflict rather than overwriting it with the
+    checkpoint."""
+    attempt = _attempt_with_checkpoint(tmp_path, "drift-then-write")
+    path = tmp_path / "trace_epistemic.jsonl"
+    (tmp_path / attempt.checkpoint_path / "trace_epistemic.jsonl").write_text("before")
+    path.write_text("changed after the checkpoint")
+    attempt.record(path, tmp_path)
+    path.write_text("attempt")
+    attempt.record_write(path, tmp_path)
+
+    preview = attempt.preview(tmp_path)
+    result = attempt.restore(tmp_path)
+
+    assert preview["conflicts"] == ["trace_epistemic.jsonl"]
+    assert result["preserved_conflicts"] == ["trace_epistemic.jsonl"]
+    assert path.read_text() == "attempt"

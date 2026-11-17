@@ -1777,10 +1777,13 @@ def _confirm_rebuild_rollback(po, pid: str, monkeypatch) -> None:
     checkpoint = idx / attempt.checkpoint_path
     checkpoint.mkdir(parents=True, exist_ok=True)
     (checkpoint / "trace_nodes.jsonl").write_text("BACKUP")
-    if not nodes.exists():
-        nodes.write_text("CURRENT")
+    current = nodes.read_text() if nodes.exists() else "CURRENT"
+    # Consistent evidence: the attempt first saw the checkpoint's bytes,
+    # then wrote the current ones.
+    nodes.write_text("BACKUP")
     attempt.files.clear()
     attempt.record(nodes, idx, checkpoint=checkpoint)
+    nodes.write_text(current)
     attempt.record_write(nodes, idx)
     for run in po._runs.values():
         if run.project_id == pid and (run.is_active or run.is_paused):

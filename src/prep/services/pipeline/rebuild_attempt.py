@@ -5,6 +5,7 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 import shutil
 import time
 import uuid
@@ -14,6 +15,9 @@ from typing import Any
 
 # Runtime metadata and the manifest itself are never attempt outputs.
 _UNTRACKED = frozenset({"pipeline_run_metadata.json", "rebuild_attempt.json"})
+# The only checkpoint ids create() writes. A manifest naming anything else
+# (another checkpoint, a path outside the index) has no trusted evidence.
+_CHECKPOINT_ID = re.compile(r"pre_rebuild_[0-9a-f]{32}")
 
 
 @dataclass
@@ -27,6 +31,9 @@ class RebuildAttempt:
     # Journal run IDs by group. Hydration uses these, not the barrier alone,
     # to decide whether a paused run belongs to this attempt.
     run_ids: dict[str, str] = field(default_factory=dict)
+    # Set by load() for a checkpoint_id create() could not have written:
+    # nothing is read from it and every file is missing evidence.
+    checkpoint_untrusted: bool = field(default=False, compare=False, repr=False)
 
     @classmethod
     def create(cls, scope: str) -> RebuildAttempt:
@@ -196,9 +203,13 @@ class RebuildAttempt:
                 for group, run_id in run_ids.items()
             ):
                 return None
+            checkpoint_id = data["checkpoint_id"]
             return cls(
                 attempt_id=data["attempt_id"], scope=data["scope"],
-                checkpoint_id=data["checkpoint_id"], created_at=data["created_at"],
+                checkpoint_id=checkpoint_id, created_at=data["created_at"],
+                checkpoint_untrusted=not (
+                    isinstance(checkpoint_id, str) and _CHECKPOINT_ID.fullmatch(checkpoint_id)
+                ),
                 files=files,
                 shared_store_evidence=data.get("shared_store_evidence", []),
                 run_ids=run_ids,
@@ -248,8 +259,12 @@ class RebuildAttempt:
           file the attempt recorded deleting. Any other absence or bytes is
           a conflict.
         """
-        checkpoint = root / self.checkpoint_path
-        checkpoint_missing = bool(self.files) and not checkpoint.is_dir()
+        if self.checkpoint_untrusted:
+            checkpoint = root / ".checkpoints" / "untrusted-checkpoint-id"
+            checkpoint_missing = bool(self.files)
+        else:
+            checkpoint = root / self.checkpoint_path
+            checkpoint_missing = bool(self.files) and not checkpoint.is_dir()
         conflicts: list[str] = []
         missing: list[str] = []
         actions: dict[str, Path | None] = {}
@@ -282,24 +297,31 @@ class RebuildAttempt:
                 or not snapshot.is_file()
             ):
                 missing.append(relative)
-            elif not current.is_file():
+                continue
+            snapshot_digest = digest(snapshot)
+            # The file changed between the checkpoint and the attempt's first
+            # record of it: which bytes predate the attempt is ambiguous.
+            pre_attempt = entry.get("pre_attempt_sha256")
+            drifted = isinstance(pre_attempt, str) and pre_attempt != snapshot_digest
+            if not current.is_file():
                 # Absent: restorable only when deleting it was the attempt's
                 # last recorded write. Otherwise another actor may have
                 # deleted it, which only a conflict report can surface.
-                if entry.get("last_write_deleted") and not current.exists():
+                if entry.get("last_write_deleted") and not current.exists() and not drifted:
                     actions[relative] = snapshot
                 else:
                     conflicts.append(relative)
+                continue
+            current_digest = digest(current)
+            if current_digest == snapshot_digest:
+                continue
+            if has_recorded_write and current_digest == last_write and not drifted:
+                actions[relative] = snapshot
             else:
-                current_digest = digest(current)
-                if current_digest == digest(snapshot):
-                    continue
-                if has_recorded_write and current_digest == last_write:
-                    actions[relative] = snapshot
-                else:
-                    # Changed without a matching attempt write: the bytes may
-                    # be foreign work. Leave them alone and report them.
-                    conflicts.append(relative)
+                # Changed without a matching attempt write, or drifted before
+                # the attempt saw it: the bytes may be foreign work. Leave
+                # them alone and report them.
+                conflicts.append(relative)
         return conflicts, missing, actions, checkpoint_missing
 
     def preview(self, root: Path) -> dict[str, Any]:
