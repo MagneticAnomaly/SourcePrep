@@ -216,9 +216,9 @@ def test_pipeline_all_reports_already_running_when_a_run_is_active(monkeypatch):
 
 Error bodies use the envelope `{"success": false, "data": null, "error": {"code", "message"}}` (`src/prep/api/envelope.py:103`), the same path `tests/test_api_envelope.py` asserts. The UAT harness is unaffected: it treats any 409 as a note, and its Op-4 fires during an active rebuild, so it still receives `PIPELINE_ALREADY_RUNNING`.
 
-### M2 — Every `stage_results` change goes through the state machine · **implemented 2026-11-15**
+### M2 — Every `stage_results` change goes through the state machine · **implemented 2026-11-15; remainder done 2026-11-17**
 
-Writer-side half of the contract. The direct orchestrator/recovery writers now call locked S1 methods that append `STAGE_RECORDED` history: `mark_stage_skipped`, `mark_user_stopped`, `mark_restored_from_backup`, and `mark_prior_stages_completed`. The event table is unchanged: worker completion still advances through `STAGE_COMPLETED`, and a worker skip replaces that verdict after it. Resume/hydration writes happen before journal mirroring. RECOVERING removal and the vocabulary cleanup (items 4 and 5) followed on 2026-11-17; item 6 (`atlasRunning`) is the last M2 item.
+Writer-side half of the contract. The direct orchestrator/recovery writers now call locked S1 methods that append `STAGE_RECORDED` history: `mark_stage_skipped`, `mark_user_stopped`, `mark_restored_from_backup`, and `mark_prior_stages_completed`. The event table is unchanged: worker completion still advances through `STAGE_COMPLETED`, and a worker skip replaces that verdict after it. Resume/hydration writes happen before journal mirroring. RECOVERING removal and the vocabulary cleanup (items 4 and 5) followed on 2026-11-17; item 6 (`atlasRunning`) the same day. All six M2 items are done. Exit check (2026-11-17): the only `stage_results[...] =` outside `state_machine.py` is a local dict the status route builds from journal rows (`api/routers/pipeline.py`, last-run verdicts), not an S1 write.
 
 **Fixed 2026-11-17:** `_skip_stage_disabled_by_config` kept its old `run.current_stage_index += 1` after `mark_stage_skipped(..., advance=True)`, so a disabled stage also skipped the next one. The hand advance is gone (`test_disabled_stages.py`, 3 of 3).
 
@@ -229,7 +229,7 @@ Writer-side half of the contract. The direct orchestrator/recovery writers now c
 3. A method for `restored_from_backup` (`recovery.py:859`). The Recover restore already writes through one, `record_restored_from_backup` (M1 final review), which takes the lock but records no history; M2 gives both writers a history record.
 4. ~~**RECOVERING (DEC-6):**~~ **Done 2026-11-17** (deleted from S1, the UI phase type, the resolver, the dashboard and the harness). Was: delete the state and the three events, or wire them to the journal crash path. Recommendation: delete — the crashed-runs banner and `recover_crashed_runs` are the real mechanism, and dead states mislead every reader (they misled the June corpus).
 5. ~~**"Active" vocabulary (E15):**~~ **Done 2026-11-17** (REFERENCE §1 table of five sets; the dashboard's four copies are one `RUNNING_FLAG_PHASES`). Was: document the four sets (S1 `ACTIVE_STATES`, dashboard `ACTIVE`, harness `ACTIVE_PIPELINE_PHASES`, resolver `POSITIONAL_PHASES`) side by side in REFERENCE; rename the dashboard's three local `ACTIVE` sets to say what they gate.
-6. Remove the dead `atlasRunning` deep-group wiring (E16).
+6. ~~Remove the dead `atlasRunning` deep-group wiring (E16).~~ **Done 2026-11-17**: removed from the reducer, `useEnrichment`, `App.tsx`, `useDashboardPanels` and `GraphEnrichmentPipeline`; the atlas row's running signal is its own status.
 
 **Entry:** M1 merged (the resolver tolerates both old and new writer behavior, so order is safe either way, but M1 first gives the harness I16 as a regression net). **Exit:** grep finds no `stage_results[...] =` outside `state_machine.py`; history records every stage change.
 

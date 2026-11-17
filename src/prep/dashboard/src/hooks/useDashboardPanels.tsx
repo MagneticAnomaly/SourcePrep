@@ -188,7 +188,6 @@ export interface PanelEnrichmentProps {
   moduleStatus: ModuleStatus
   clusterRunning: boolean
   handleRunModuleSynthesis: () => void
-  atlasRunning: boolean
   deepeningStatus: DeepeningStatus
   deepeningRunning: boolean
   handleRunDeepening: () => void
@@ -778,7 +777,6 @@ export function useDashboardPanels(props: DashboardPanelsProps) {
             epistemic_running: p.epistemicRunning,
             modules: p.moduleStatus,
             cluster_running: p.clusterRunning,
-            atlas_running: p.atlasRunning,
             deepening: p.deepeningStatus,
             deepening_running: p.deepeningRunning,
             knowledge: p.knowledgeStatus,
@@ -1082,7 +1080,6 @@ export function useDashboardPanels(props: DashboardPanelsProps) {
           epistemicRunning={p.epistemicRunning}
           groupReasoningRunning={p.groupReasoningRunning}
           clusterRunning={p.clusterRunning}
-          atlasRunning={p.atlasRunning}
           deepeningRunning={p.deepeningRunning}
           fastKnowledgeBuilding={p.fastKnowledgeBuilding}
           deepKnowledgeBuilding={p.deepKnowledgeBuilding}

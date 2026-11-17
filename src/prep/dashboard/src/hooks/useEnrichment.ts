@@ -115,7 +115,6 @@ function _hydratePipelineStatus(
     epistemicRunning: deepActive && (_isStageActive(stages.enrichment) || ps.deep_enrichment?.current_stage === 'enrichment'),
     groupReasoningRunning: deepActive && (_isStageActive(stages.group_reasoning) || ps.deep_enrichment?.current_stage === 'group_reasoning'),
     clusterRunning: deepActive && (_isStageActive(stages.clustering) || ps.deep_enrichment?.current_stage === 'clustering'),
-    atlasRunning: deepActive && (_isStageActive(stages.atlas) || ps.deep_enrichment?.current_stage === 'atlas'),
     deepeningRunning: deepActive && (_isStageActive(stages.deepening) || ps.deep_enrichment?.current_stage === 'deepening'),
     fastKnowledgeBuilding: fastActive && (_isStageActive(stages.knowledge) || ps.fast_sync?.current_stage === 'knowledge'),
     deepKnowledgeBuilding: deepActive && (_isStageActive(stages.deep_knowledge) || ps.deep_enrichment?.current_stage === 'deep_knowledge'),
@@ -325,7 +324,6 @@ export function useEnrichment(selectedProjectId: string | null, deps: UseEnrichm
         epistemicRunning: deepActivePoll && (_isStageActive(pollStages.enrichment) || deepStage === 'enrichment'),
         groupReasoningRunning: deepActivePoll && (_isStageActive(pollStages.group_reasoning) || deepStage === 'group_reasoning'),
         clusterRunning: deepActivePoll && (_isStageActive(pollStages.clustering) || deepStage === 'clustering'),
-        atlasRunning: deepActivePoll && (_isStageActive(pollStages.atlas) || deepStage === 'atlas'),
         deepeningRunning: deepActivePoll && (_isStageActive(pollStages.deepening) || deepStage === 'deepening'),
         fastKnowledgeBuilding: fastActivePoll && (_isStageActive(pollStages.knowledge) || fastStage === 'knowledge'),
         deepKnowledgeBuilding: deepActivePoll && (_isStageActive(pollStages.deep_knowledge) || deepStage === 'deep_knowledge'),
@@ -553,7 +551,7 @@ export function useEnrichment(selectedProjectId: string | null, deps: UseEnrichm
       ? [group]
       : [
         ...(state.augmenting || state.inferredEdgesRunning || state.fastKnowledgeBuilding ? ['fast_sync' as const] : []),
-        ...(state.epistemicRunning || state.groupReasoningRunning || state.clusterRunning || state.atlasRunning || state.deepeningRunning || state.deepKnowledgeBuilding ? ['deep_enrichment' as const] : []),
+        ...(state.epistemicRunning || state.groupReasoningRunning || state.clusterRunning || state.deepeningRunning || state.deepKnowledgeBuilding ? ['deep_enrichment' as const] : []),
       ]
     for (const g of groups) {
       try {
@@ -739,7 +737,6 @@ export function useEnrichment(selectedProjectId: string | null, deps: UseEnrichm
       epistemicRunning: deepActive && (_isStageActive(sseStages.enrichment) || deep?.current_stage === 'enrichment'),
       groupReasoningRunning: deepActive && (_isStageActive(sseStages.group_reasoning) || deep?.current_stage === 'group_reasoning'),
       clusterRunning: deepActive && (_isStageActive(sseStages.clustering) || deep?.current_stage === 'clustering'),
-      atlasRunning: deepActive && (_isStageActive(sseStages.atlas) || deep?.current_stage === 'atlas'),
       deepeningRunning: deepActive && (_isStageActive(sseStages.deepening) || deep?.current_stage === 'deepening'),
       fastKnowledgeBuilding: fastActive && (_isStageActive(sseStages.knowledge) || fast?.current_stage === 'knowledge'),
       deepKnowledgeBuilding: deepActive && (_isStageActive(sseStages.deep_knowledge) || deep?.current_stage === 'deep_knowledge'),
@@ -924,7 +921,6 @@ export function useEnrichment(selectedProjectId: string | null, deps: UseEnrichm
     epistemicRunning: state.epistemicRunning,
     groupReasoningRunning: state.groupReasoningRunning,
     clusterRunning: state.clusterRunning,
-    atlasRunning: state.atlasRunning,
     deepeningRunning: state.deepeningRunning,
     fastKnowledgeBuilding: state.fastKnowledgeBuilding,
     deepKnowledgeBuilding: state.deepKnowledgeBuilding,
@@ -936,7 +932,6 @@ export function useEnrichment(selectedProjectId: string | null, deps: UseEnrichm
     epistemicRunning: state.epistemicRunning,
     groupReasoningRunning: state.groupReasoningRunning,
     clusterRunning: state.clusterRunning,
-    atlasRunning: state.atlasRunning,
     deepeningRunning: state.deepeningRunning,
     fastKnowledgeBuilding: state.fastKnowledgeBuilding,
     deepKnowledgeBuilding: state.deepKnowledgeBuilding,
@@ -982,7 +977,7 @@ export function useEnrichment(selectedProjectId: string | null, deps: UseEnrichm
         const fx = fetchersRef.current
         const anyRunning =
           rs.inferredEdgesRunning || rs.augmenting || rs.epistemicRunning ||
-          rs.groupReasoningRunning || rs.clusterRunning || rs.atlasRunning ||
+          rs.groupReasoningRunning || rs.clusterRunning ||
           rs.deepeningRunning || rs.fastKnowledgeBuilding || rs.deepKnowledgeBuilding ||
           rs.finalizeRunning
 

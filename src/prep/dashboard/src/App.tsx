@@ -461,7 +461,6 @@ function App() {
     epistemicStatus, epistemicRunning,
     groupReasoningRunning,
     moduleStatus, clusterRunning,
-    atlasRunning,
     // Reducer's atlasStatus carries progress_current/progress_total merged
     // in from /pipeline/status.stages.atlas. The dashboard panels prop
     // chain (atlas: { atlasStatus }) defaults to the standalone /atlas
@@ -957,7 +956,7 @@ function App() {
   // Refreshes every 10s so the UI updates as each stage completes.
   const anyPipelineRunning = augmenting || validating || inferredEdgesRunning ||
     epistemicRunning || groupReasoningRunning || clusterRunning ||
-    atlasRunning || deepeningRunning || fastKnowledgeBuilding || deepKnowledgeBuilding ||
+    deepeningRunning || fastKnowledgeBuilding || deepKnowledgeBuilding ||
     finalizeRunning
 
   useEffect(() => {
@@ -1033,7 +1032,6 @@ function App() {
       epistemicStatus, epistemicRunning, handleRunEpistemic,
       groupReasoningRunning,
       moduleStatus, clusterRunning, handleRunModuleSynthesis,
-      atlasRunning,
       deepeningStatus, deepeningRunning, handleRunDeepening,
       knowledgeStatus, deepKnowledgeStatus, fastKnowledgeBuilding, deepKnowledgeBuilding, handleRunKnowledgeBuild,
       handlePausePipeline, handleResumePipeline,
@@ -1135,7 +1133,7 @@ function App() {
   // during active runs). Extracted so both code paths see the same value.
   const settingsPipelineRunning =
     inferredEdgesRunning || augmenting || validating || epistemicRunning ||
-    groupReasoningRunning || clusterRunning || atlasRunning || deepeningRunning ||
+    groupReasoningRunning || clusterRunning || deepeningRunning ||
     fastKnowledgeBuilding || deepKnowledgeBuilding
 
   // ── Loading state ──────────────────────────────────────────

@@ -28,7 +28,6 @@ export interface EnrichmentState {
   moduleStatus: ModuleStatus
   clusterRunning: boolean
   atlasStatus: AtlasStatus | null
-  atlasRunning: boolean
   deepeningStatus: DeepeningStatus
   deepeningRunning: boolean
   knowledgeStatus: KnowledgeEmbeddingStatus
@@ -104,7 +103,6 @@ export const initialEnrichmentState: EnrichmentState = {
   moduleStatus: { enabled: false, module_count: 0, total_files_clustered: 0, running: false },
   clusterRunning: false,
   atlasStatus: null,
-  atlasRunning: false,
   deepeningStatus: { running: false, total_scored: 0, settled_count: 0, settled_ratio: 0, avg_score: 0 },
   deepeningRunning: false,
   knowledgeStatus: { enabled: false, running: false, chunks_embedded: 0, deep_chunks_embedded: 0, last_run_at: null },
@@ -149,7 +147,7 @@ export type EnrichmentAction =
   // Sync all running flags at once (from SSE or initial hydration). Phase
   // 145 I3 added fastCurrentStage/deepCurrentStage so the rebuild freeze-
   // green helper has a per-group anchor for "downstream of current".
-  | { type: 'SYNC_RUNNING'; inferredEdgesRunning: boolean; augmenting: boolean; validating: boolean; epistemicRunning: boolean; groupReasoningRunning: boolean; clusterRunning: boolean; atlasRunning: boolean; deepeningRunning: boolean; fastKnowledgeBuilding: boolean; deepKnowledgeBuilding: boolean; fastCurrentStage?: string; deepCurrentStage?: string; fastSyncPhase?: string; deepEnrichmentPhase?: string; finalizePhase?: string }
+  | { type: 'SYNC_RUNNING'; inferredEdgesRunning: boolean; augmenting: boolean; validating: boolean; epistemicRunning: boolean; groupReasoningRunning: boolean; clusterRunning: boolean; deepeningRunning: boolean; fastKnowledgeBuilding: boolean; deepKnowledgeBuilding: boolean; fastCurrentStage?: string; deepCurrentStage?: string; fastSyncPhase?: string; deepEnrichmentPhase?: string; finalizePhase?: string }
   // Sync paused flags (from pipeline phase: paused | pausing | legacy failed)
   | { type: 'SYNC_PAUSED'; fastPaused: boolean; deepPaused: boolean; finalizePaused: boolean; fastPausedStage?: string; deepPausedStage?: string; finalizePausedStage?: string }
   // Phase 145 P1 review (second round): one group's paused flag, for a pause
@@ -338,7 +336,6 @@ export function enrichmentReducer(state: EnrichmentState, action: EnrichmentActi
         epistemicRunning: action.epistemicRunning,
         groupReasoningRunning: action.groupReasoningRunning,
         clusterRunning: action.clusterRunning,
-        atlasRunning: action.atlasRunning,
         deepeningRunning: action.deepeningRunning,
         fastKnowledgeBuilding: action.fastKnowledgeBuilding,
         deepKnowledgeBuilding: action.deepKnowledgeBuilding,
@@ -432,7 +429,7 @@ export function enrichmentReducer(state: EnrichmentState, action: EnrichmentActi
     case 'DEEP_FAILED':
       return {
         ...state,
-        epistemicRunning: false, groupReasoningRunning: false, clusterRunning: false, atlasRunning: false, deepeningRunning: false, deepKnowledgeBuilding: false, deepPaused: false, deepPausedStage: undefined,
+        epistemicRunning: false, groupReasoningRunning: false, clusterRunning: false, deepeningRunning: false, deepKnowledgeBuilding: false, deepPaused: false, deepPausedStage: undefined,
         deepCurrentStage: undefined,
         epistemicStatus: { ...state.epistemicStatus, progress_current: undefined, progress_total: undefined, progress_baseline: undefined },
       }
