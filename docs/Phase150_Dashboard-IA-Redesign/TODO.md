@@ -98,7 +98,15 @@ From `docs/Phase145_Pipeline-UI-Reliability/ROADMAP_state-ownership_2026-10-06.m
 
 Nothing is blocking on Eric. The path is **specs → stories → build**:
 
-1. [ ] **S4 — Compact spec** → `04_SPEC_compact.md`. This is the truth
+1. [p] **S4 — Compact spec** → `04_SPEC_compact.md`. *2026-11-17:* the
+       groundwork evidence is committed (`00c_EVIDENCE_shape-groundwork_2026-11-17.md`).
+       PRODUCT.md is written (impeccable init). Form, scope and controls are decided
+       (README decision log). Next: the impeccable concept round, then the brief.
+       **New prerequisite surfaced:** the Tauri desktop shell can't build (missing
+       sidecar, devPath 5174≠5274, stale Info.plist, v1 with no `minWidth`/`minimumSystemVersion`).
+       Compact-as-a-mode works in the browser without it; repairing the shell is a
+       separate task before any desktop release.
+   Original step text: This is the truth
        contract: fresh · running · agent · alerts, with one
        `pipelineHeadline()` built on `groupRunViewsFrom`. Pause All is
        **deferred** until Phase 148's S0 exists. Window size: note that the
