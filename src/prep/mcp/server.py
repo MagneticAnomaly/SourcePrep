@@ -1890,8 +1890,14 @@ class MCPServer:
         max_hops: int = 1,
         scope: Optional[str] = None,  # Phase 120: named scope (informational only for trace)
         project_override: Optional[str] = None,
+        edge_kinds: list[str] | str | None = None,
     ) -> Dict[str, Any]:
-        """Analyze what depends on a file or symbol — blast radius analysis."""
+        """Analyze what depends on a file or symbol — blast radius analysis.
+
+        ``edge_kinds`` overrides the daemon's default of dependency edges;
+        a comma-separated string is accepted because agents send one even
+        when the schema declares an array.
+        """
         if not file_path and not symbol:
             raise InvalidParamsError("Either file_path or symbol is required")
 
@@ -1908,9 +1914,14 @@ class MCPServer:
         except Exception:
             max_hops = 1
 
-        data = await self._api_get(
-            f"/projects/{project_id}/trace/impact/{node_id}?max_hops={max_hops}&max_nodes=30"
-        )
+        query = f"max_hops={max_hops}&max_nodes=30"
+        if isinstance(edge_kinds, str):
+            edge_kinds = edge_kinds.split(",")
+        kinds = [str(k).strip() for k in (edge_kinds or []) if str(k).strip()]
+        if kinds:
+            query += f"&edge_kinds={','.join(kinds)}"
+
+        data = await self._api_get(f"/projects/{project_id}/trace/impact/{node_id}?{query}")
 
         if not isinstance(data, dict):
             return {"project_id": project_id, "error": "No impact data available"}
@@ -1946,7 +1957,27 @@ class MCPServer:
         else:
             lines.append(f"Impact analysis for: {target_name or node_id}")
         lines.append(f"Total dependents found: {len(dependents)}")
+        # Documents are counted apart from dependents: a document that
+        # mentions a file does not break when the file changes.
+        try:
+            doc_references = int(data.get("doc_references") or 0)
+        except (TypeError, ValueError):
+            doc_references = 0
+        if doc_references > 0:
+            lines.append(f"Docs that reference this file: {doc_references}")
         lines.append("")
+
+        # The daemon sets language_parsed=False for a file whose language
+        # the graph extracts no imports from; only an explicit False counts,
+        # so an older daemon without the field keeps the plain wording.
+        language_parsed = data.get("language_parsed") is not False
+        unparsed_note = ""
+        if not language_parsed:
+            language = target.get("language") or "unknown"
+            unparsed_note = (
+                f"language not parsed (language: {language}): the graph extracts no "
+                "imports from this file type, so files that depend on it cannot be listed."
+            )
 
         if dependents:
             d1 = [d for d in dependents if d.get("distance") == 1]
@@ -1973,6 +2004,10 @@ class MCPServer:
                     "\nShowing direct dependents only (depth 1). "
                     "Call again with max_hops=2 to include transitive dependents."
                 )
+            if unparsed_note:
+                lines.append(f"\nNote: {unparsed_note}")
+        elif unparsed_note:
+            lines.append(f"No dependents reported: {unparsed_note}")
         else:
             lines.append("No dependents found — this node has no reverse dependencies.")
 
@@ -1996,6 +2031,8 @@ class MCPServer:
             "target": target,
             "dependents": dependents,
             "total_dependents": len(dependents),
+            "doc_references": doc_references,
+            "language_parsed": language_parsed,
             "applied_scope": _impact_applied_scope,
             "applied_role": None,
             "_to_markdown": summary,
@@ -4805,6 +4842,7 @@ class MCPServer:
                         max_hops=args.get("max_hops", 1),
                         scope=args.get("scope"),  # Phase 120
                         project_override=project_override,
+                        edge_kinds=args.get("edge_kinds"),
                     )
                 # Phase 50: Nudge if prep hasn't been called yet
                 if not self._prep_called and isinstance(result, dict):

@@ -7,12 +7,22 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from .models import SUPPORTED_LANGUAGES
+from .models import (
+    DEPENDENCY_EDGE_KINDS,
+    DEPENDENCY_PARSED_LANGUAGES,
+    DOC_REFERENCE_EDGE_KINDS,
+    SUPPORTED_LANGUAGES,
+)
 
 logger = logging.getLogger(__name__)
+
+# Upper bound on the document in-edges read to count doc references; a
+# count above it is reported as the bound.
+_MAX_DOC_REFERENCE_SCAN = 500
 
 # --- Rust engine availability (set in core/__init__.py) ---
 try:
@@ -568,24 +578,32 @@ class TraceIndex:
         node_id: str,
         max_hops: int = 2,
         max_nodes: int = 30,
+        edge_kinds: Sequence[str] | None = DEPENDENCY_EDGE_KINDS,
     ) -> Dict[str, Any]:
         """BFS reverse traversal: everything that depends on ``node_id``.
 
-        Follows in-edges only (callers, importers) up to ``max_hops`` hops.
-        Returns LOD-compressed result: distance-1 nodes get full signature,
-        distance-2+ nodes get file path + name only.
+        Follows in-edges of ``edge_kinds`` only (importers, callers,
+        subclasses by default; ``None`` follows every kind) up to
+        ``max_hops`` hops. Returns LOD-compressed result: distance-1 nodes
+        get full signature, distance-2+ nodes get file path + name only.
 
         Returns::
 
             {
-                "target": {node info},
+                "target": {node info, including "language"},
                 "dependents": [{"path", "name", "kind", "distance", "signature"}],
                 "total_dependents": int,
+                "doc_references": int,   # documents mentioning the target,
+                                         # unless edge_kinds already lists them
+                "language_parsed": bool, # False: the graph cannot see this
+                                         # file's dependents, so none is not
+                                         # evidence of none
             }
         """
         if not self._loaded:
             self.load()
 
+        kinds: list[str] | None = list(edge_kinds) if edge_kinds else None
         target_node = self._nodes.get(node_id) or {}
 
         visited: Set[str] = {node_id}
@@ -597,8 +615,11 @@ class TraceIndex:
             if dist >= max_hops:
                 continue
 
-            # Get in-edges (callers/importers of current node)
-            neighbors = self.get_neighbors(current_id, direction="in", max_nodes=50)
+            # Get in-edges (callers/importers of current node). Filtering
+            # before the 50-edge cap keeps documents from crowding out code.
+            neighbors = self.get_neighbors(
+                current_id, direction="in", edge_kinds=kinds, max_nodes=50
+            )
             for edge, node in zip(
                 neighbors.get("in_edges", []),
                 neighbors.get("in_nodes", []),
@@ -643,16 +664,35 @@ class TraceIndex:
                 # Enqueue for further traversal
                 queue.append((nid, next_dist))
 
+        # Documents that mention the target, counted by distinct source so
+        # a file mentioned twice by one document counts once.
+        doc_references = 0
+        doc_kinds = [k for k in DOC_REFERENCE_EDGE_KINDS if kinds is not None and k not in kinds]
+        if doc_kinds:
+            doc_neighbors = self.get_neighbors(
+                node_id, direction="in", edge_kinds=doc_kinds, max_nodes=_MAX_DOC_REFERENCE_SCAN
+            )
+            doc_references = len({e.get("source") for e in doc_neighbors.get("in_edges", [])})
+
+        target_kind = target_node.get("kind", "")
+        target_language = target_node.get("language")
+        language_parsed = (
+            target_kind != "file" or target_language in DEPENDENCY_PARSED_LANGUAGES
+        )
+
         return {
             "target": {
                 "id": node_id,
                 "name": target_node.get("name", ""),
                 "file_path": target_node.get("file_path", ""),
-                "kind": target_node.get("kind", ""),
+                "kind": target_kind,
+                "language": target_language,
             },
             "dependents": dependents,
             "total_dependents": len(dependents),
             "max_hops": max_hops,
+            "doc_references": doc_references,
+            "language_parsed": language_parsed,
         }
 
     def get_hub_files(

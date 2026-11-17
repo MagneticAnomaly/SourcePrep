@@ -12,6 +12,28 @@ from typing import Any, Dict, List, Optional
 
 TRACE_MANIFEST_VERSION = "1.0"
 
+# Edge kinds where the source depends on the target: changing the target can
+# break the source. Impact analysis (prep_impact, the pre-edit brief) follows
+# only these by default, because documentation edges ("references",
+# "links_to") outnumber imports in a doc-heavy repository and pushed real
+# importers past the result caps. "configures" is the federated-graph edge
+# from a config file to the runtime discovery it configures (Phase 151).
+DEPENDENCY_EDGE_KINDS: tuple[str, ...] = (
+    "imports", "calls", "inherits", "implements", "configures",
+)
+
+# Edge kinds from documentation to the files it mentions. Impact reports
+# them as a count beside the dependents instead of mixing them in.
+DOC_REFERENCE_EDGE_KINDS: tuple[str, ...] = ("references", "links_to")
+
+# Languages whose Rust analyzer (prep_parser::parse_file) extracts the edges
+# a file's dependents come from: imports for code, links and references for
+# markdown. A file in any other language has no dependents in the graph even
+# when other files use it, so an empty impact list is not evidence.
+DEPENDENCY_PARSED_LANGUAGES = frozenset({
+    "python", "typescript", "javascript", "go", "rust", "java", "c", "cpp", "markdown",
+})
+
 PYTHON_EXTENSIONS = {".py"}
 TYPESCRIPT_EXTENSIONS = {".ts", ".tsx", ".js", ".jsx"}
 GO_EXTENSIONS = {".go"}

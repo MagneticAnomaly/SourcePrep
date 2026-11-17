@@ -35,11 +35,6 @@ _MAX_CONCEPT_TITLES = 3
 _MAX_DEPENDENT_NAMES = 4
 _MAX_OBS_SNIPPET = 90
 
-# Edge kinds that are documentation, not dependency (bug-6.2 class):
-# counting them as "direct dependents" would have docs dominate the
-# brief — and the HUB threshold — in a 46%-markdown corpus.
-_NON_DEPENDENCY_EDGE_KINDS = {"references", "links_to", "contains"}
-
 # Cap for the neighbor query; counts above this are reported as N+ ("50+
 # direct dependents") rather than traversed further.
 _MAX_DEPENDENT_SCAN = 200
@@ -95,6 +90,7 @@ def _anchored_observations(project_id: str, rel_path: str) -> dict[str, Any]:
 def _direct_dependents(project_id: str, rel_path: str) -> dict[str, Any]:
     """In-edge count and a sample of names from the trace graph."""
     from prep.core.ids import stable_file_node_id
+    from prep.core.trace.models import DEPENDENCY_EDGE_KINDS
     from prep.server import _get_project_trace_index
     from prep.services.project_helpers import require_project
 
@@ -109,19 +105,22 @@ def _direct_dependents(project_id: str, rel_path: str) -> dict[str, Any]:
     if node is None:
         return {"count": 0, "names": [], "hub": False}
 
+    # The same edge kinds prep_impact follows, so the brief and the tool
+    # report the same dependents. Documents are excluded by construction
+    # (bug-6.2 class — a live corpus has thousands of doc->code
+    # 'references' edges that would dominate the brief and the HUB test).
     neighbors = trace_idx.get_neighbors(
-        node_id, direction="in", max_nodes=_MAX_DEPENDENT_SCAN
+        node_id,
+        direction="in",
+        edge_kinds=list(DEPENDENCY_EDGE_KINDS),
+        max_nodes=_MAX_DEPENDENT_SCAN,
     )
-    sources = []
+    sources: list[str] = []
     for edge in neighbors.get("in_edges", []):
-        # Doc cross-references and intra-file containment are not
-        # dependencies (bug-6.2 class — a live corpus has thousands of
-        # doc->code 'references' edges).
-        if edge.get("kind", "") in _NON_DEPENDENCY_EDGE_KINDS:
-            continue
         src = edge.get("source", "")
-        # Only file-level sources are actionable dependents.
-        if src.startswith("file:"):
+        # Only file-level sources are actionable dependents, and a file
+        # that imports the target on two lines is one dependent.
+        if src.startswith("file:") and src[5:] not in sources:
             sources.append(src[5:])
     count = min(len(sources), _MAX_DEPENDENT_SCAN)
     return {
