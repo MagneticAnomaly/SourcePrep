@@ -1336,3 +1336,45 @@ def test_recording_a_write_makes_no_copy_of_the_file(tmp_path: Path):
 
     assert not (tmp_path / ".rebuild_attempt").exists()
     assert attempt.files["knowledge_embeddings.npy"]["last_write_sha256"]
+
+
+def test_checkpoint_pruning_keeps_the_live_attempts_checkpoint(tmp_path: Path):
+    """The pre-rebuild checkpoint is the only evidence restore accepts. The
+    generic prune (each group completion, every daemon start) kept the three
+    newest checkpoint directories, so failed runs' run-* checkpoints pushed
+    the attempt's out and its rollback was permanently incomplete. The
+    checkpoint the current manifest names is never pruned and does not
+    count against the kept ones; a retired attempt's is pruned as before."""
+    import os
+
+    from prep.services.pipeline_checkpoint import prune_old_checkpoints
+
+    attempt = _attempt_with_checkpoint(tmp_path, "pruned")
+    changed = tmp_path / "trace_epistemic.jsonl"
+    changed.write_text("before")
+    (tmp_path / attempt.checkpoint_path / "trace_epistemic.jsonl").write_text("before")
+    attempt.record(changed, tmp_path)
+    changed.write_text("attempt")
+    attempt.record_write(changed, tmp_path)
+    attempt.save(tmp_path)
+    cp_root = tmp_path / ".checkpoints"
+    os.utime(cp_root / "pre_rebuild_pruned", (1, 1))
+    for n in range(4):
+        run_dir = cp_root / f"run-{n}"
+        run_dir.mkdir()
+        (run_dir / "trace_nodes.jsonl").write_text(str(n))
+        os.utime(run_dir, (100 + n, 100 + n))
+
+    removed = prune_old_checkpoints(tmp_path, keep=3)
+
+    assert removed == 1
+    assert (cp_root / "pre_rebuild_pruned").is_dir()
+    assert sorted(d.name for d in cp_root.iterdir()) == [
+        "pre_rebuild_pruned", "run-1", "run-2", "run-3",
+    ]
+    result = attempt.restore(tmp_path)
+    assert result["complete"] is True and changed.read_text() == "before"
+
+    (tmp_path / "rebuild_attempt.json").unlink()
+    assert prune_old_checkpoints(tmp_path, keep=3) == 1
+    assert not (cp_root / "pre_rebuild_pruned").exists()

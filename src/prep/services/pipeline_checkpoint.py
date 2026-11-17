@@ -437,14 +437,21 @@ def create_golden_checkpoint(index_dir: Path) -> Optional[str]:
 def prune_old_checkpoints(index_dir: Path, keep: int = 3) -> int:
     """Remove old run checkpoints, keeping only the N most recent.
 
-    The golden checkpoint (`_golden`) is never removed.
+    The golden checkpoint (`_golden`) is never removed, nor is the
+    pre-rebuild checkpoint of the index's current rebuild attempt: DEC-8
+    rollback restores only from that attempt's own checkpoint. Neither
+    counts against ``keep``.
     Checkpoints are sorted by directory modification time (newest first).
 
     Returns the number of directories removed.
     """
+    from .pipeline.rebuild_attempt import RebuildAttempt
+
     cp_root = index_dir / ".checkpoints"
     if not cp_root.is_dir():
         return 0
+    attempt = RebuildAttempt.load(index_dir)
+    attempt_checkpoint = attempt.checkpoint_id if attempt is not None else None
 
     # Collect run checkpoint dirs (exclude _golden and other special dirs)
     run_dirs: List[Path] = []
@@ -453,6 +460,8 @@ def prune_old_checkpoints(index_dir: Path, keep: int = 3) -> int:
             continue
         if d.name.startswith("_"):
             continue  # Skip _golden and any future protected dirs
+        if d.name == attempt_checkpoint:
+            continue
         run_dirs.append(d)
 
     if len(run_dirs) <= keep:
