@@ -888,12 +888,16 @@ def test_a_rebuild_revert_that_drops_the_run_during_the_pause_leaves_no_pause_be
     _no_post_completion_side_work(po, monkeypatch)
     assert write_reset_barrier(pid, "rebuild", "all")
     # A restart during the rebuild brings back both groups PAUSED, and the
-    # rebuild with them (U22).
+    # rebuild with them (U22). Its manifest recorded both groups' runs.
+    attempt = _attempt_owns_restarted_runs(po, project, ["fast_sync", "deep_enrichment"])
     _restart(po, project, monkeypatch, detected={FAST[0]: 2, DEEP[0]: 2, FINALIZE[0]: 0})
     st = po.status(pid)
     assert st["fast_sync"]["phase"] == "paused"
     assert st["deep_enrichment"]["phase"] == "paused"
     assert pid in po._force_from_start_runs
+    assert {po._runs[(pid, g)].rebuild_attempt_id for g in ("fast_sync", "deep_enrichment")} == {
+        attempt.attempt_id,
+    }
     # The revert's backup source (F-87c's pre-rebuild checkpoint).
     (Path(project.path) / ".sourceprep" / ".checkpoints" / "pre_rebuild_0").mkdir(parents=True)
     real_checkpoint = po._create_checkpoint_if_needed
@@ -1736,8 +1740,29 @@ def test_a_cancel_with_no_run_outside_a_rebuild_reverts_nothing(pipeline, barrie
 # ── 7. Stop rebuild after a restart mid-Rebuild-All ──────────────────
 
 
+def _attempt_owns_restarted_runs(po, project, groups: list[str]):
+    """Persist, before a restart, the evidence DEC-8 hydration reads: a
+    rebuild attempt manifest recording the journal row of each group the
+    restart will hydrate. Hydration then restores the attempt's ownership
+    from that identity; nothing assigns it later."""
+    from prep.services.pipeline.rebuild_attempt import RebuildAttempt
+    from prep.services.pipeline_journal import journal
+
+    idx = Path(project.path) / ".sourceprep"
+    idx.mkdir(parents=True, exist_ok=True)
+    attempt = RebuildAttempt.create("all")
+    for group in groups:
+        stages = {"fast_sync": FAST, "deep_enrichment": DEEP, "finalize": FINALIZE}[group]
+        attempt.bind_run(group, journal.start_run(project.id, group, stages))
+    attempt.save(idx)
+    po._rebuild_attempts[project.id] = attempt
+    return attempt
+
+
 def _confirm_rebuild_rollback(po, pid: str, monkeypatch) -> None:
-    """Use DEC-8's explicit manifest restore, never the legacy F-84 overlay."""
+    """Use DEC-8's explicit manifest restore, never the legacy F-84 overlay.
+    Every live run must already belong to the attempt: confirmation refuses
+    unknown ownership, and this helper never assigns it."""
     idx = Path(_project_path_for_test(po, pid)) / ".sourceprep"
     from prep.services.pipeline.rebuild_attempt import RebuildAttempt
 
@@ -1758,8 +1783,9 @@ def _confirm_rebuild_rollback(po, pid: str, monkeypatch) -> None:
     attempt.record(nodes, idx, checkpoint=checkpoint)
     attempt.record_write(nodes, idx)
     for run in po._runs.values():
-        if run.project_id == pid and run.rebuild_attempt_id is None:
-            run.rebuild_attempt_id = attempt.attempt_id
+        if run.project_id == pid and (run.is_active or run.is_paused):
+            assert run.rebuild_attempt_id == attempt.attempt_id, (run.group, run.state)
+        if run.project_id == pid and run.rebuild_attempt_id == attempt.attempt_id:
             attempt.bind_run(run.group, run.journal_run_id)
     attempt.save(idx)
     monkeypatch.setattr(po, "_emit_pipeline_status", lambda project_id: None)
@@ -1881,10 +1907,12 @@ def test_stop_rebuild_after_a_restart_cancels_the_resumed_deep_run(pipeline, mon
     po, project, j = pipeline
     pid = project.id
     _no_post_deep_side_work(po, monkeypatch)
+    attempt = _attempt_owns_restarted_runs(po, project, ["deep_enrichment"])
     _restart_mid_rebuild_all(po, project, monkeypatch)
     nodes = _rebuild_backup(project, po)
     reverts = _count_reverts(po, monkeypatch)
     deep, slot = _resume_deep_worker(po, pid, monkeypatch)
+    assert deep.rebuild_attempt_id == attempt.attempt_id
 
     stopped = _stop_rebuild(po, pid, monkeypatch)
 

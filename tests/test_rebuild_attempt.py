@@ -6,10 +6,16 @@ from unittest.mock import patch
 
 import pytest
 
-from prep.services.build_orchestrator import BuildOrchestrator
+from prep.services.build_orchestrator import BuildOrchestrator, BuildType
 from prep.services.pipeline.rebuild_attempt import RebuildAttempt
+from prep.services.pipeline.recovery import (
+    RecoveryManager,
+    read_reset_barrier,
+    write_reset_barrier,
+)
 from prep.services.pipeline.state_machine import Event, PipelineGroupStateMachine
 from prep.services.pipeline_orchestrator import PipelineOrchestrator
+from tests import test_phase145_p1_pausing_and_slot_reset as p1
 
 
 def test_restore_only_attempt_owned_files(tmp_path: Path):
@@ -367,9 +373,13 @@ def _live_run(project_id: str, group: str, attempt_id: str | None):
 def test_confirmation_refuses_unowned_or_different_live_run(
     attempt_pipeline, monkeypatch, ownership,
 ):
+    from prep.services.pipeline.recovery import read_reset_barrier, write_reset_barrier
+
     pipeline, idx_dir = attempt_pipeline
     pipeline._wipe_rebuild_caches("attempt-project", scope="all")
     attempt = pipeline._rebuild_attempts["attempt-project"]
+    assert write_reset_barrier("attempt-project", "rebuild", "all")
+    pipeline._force_from_start_runs.add("attempt-project")
     run = _live_run("attempt-project", "fast_sync", ownership)
     pipeline._runs[("attempt-project", "fast_sync")] = run
     cancelled = []
@@ -386,6 +396,9 @@ def test_confirmation_refuses_unowned_or_different_live_run(
     assert run.state.value == "running"
     assert run.rebuild_attempt_id == ownership
     assert RebuildAttempt.load(idx_dir).attempt_id == attempt.attempt_id
+    # The other run's barrier and rebuild flag are untouched as well.
+    assert read_reset_barrier("attempt-project") is not None
+    assert "attempt-project" in pipeline._force_from_start_runs
 
 
 def test_cancel_cleanup_preserves_other_attempt_terminal_history(
@@ -653,3 +666,175 @@ def test_old_attempt_manifest_writer_cannot_claim_new_attempt(
     assert pipeline._attempt_for_run(old_run) is None
     assert called == []
     assert RebuildAttempt.load(idx_dir).attempt_id == new.attempt_id
+
+
+# ── Review rows on the real orchestrator, journal and build slots ─────────
+# ``live_pipeline`` is the P1 suite's fixture: a temporary project and
+# PipelineJournal, a real BuildOrchestrator, stub workers only.
+
+
+@pytest.fixture
+def live_pipeline(tmp_path: Path, monkeypatch):
+    yield from p1.pipeline.__wrapped__(tmp_path, monkeypatch)
+
+
+def _seed_index(project) -> Path:
+    """An indexed project: the pre-rebuild checkpoint has bytes to hold."""
+    idx = Path(project.path) / ".sourceprep"
+    idx.mkdir(parents=True, exist_ok=True)
+    (idx / "trace_nodes.jsonl").write_text("BEFORE-NODES")
+    return idx
+
+
+def _fail_at(stage_value: str):
+    """Stub workers that return at once, except ``stage_value``'s, which raises."""
+    def worker_factory(project_id, stage):
+        def worker(slot, progress_cb):
+            if stage.value == stage_value:
+                raise RuntimeError(f"{stage_value} failed")
+            return {"ok": True}
+        return worker
+    return worker_factory
+
+
+def _settle(po, pid, group, phases=("failed",), timeout=10.0):
+    import time as _time
+
+    deadline = _time.monotonic() + timeout
+    while _time.monotonic() < deadline:
+        g = po.status(pid).get(group)
+        if g and g["phase"] in phases:
+            break
+        _time.sleep(0.05)
+    for slot in po._orchestrator.all_slots():
+        if slot.thread is not None:
+            slot.thread.join(timeout=5)
+    return po.status(pid).get(group)
+
+
+def _real_restart(po, project, monkeypatch, detected: dict[str, int]) -> None:
+    """A daemon restart: every in-memory run, flag and attempt is gone. The
+    real startup steps run: journal crash detection, U22's manifest-checked
+    re-mark, and ``hydrate_paused_runs_from_disk``."""
+    from prep.services import pipeline_journal as pj_mod
+
+    po._runs.clear()
+    po._force_from_start_runs.clear()
+    po._rebuild_attempts.clear()
+    one = p1._OneProject(project)
+    monkeypatch.setattr("prep.services.project_helpers.get_registry", lambda: one)
+    monkeypatch.setattr("prep.services.settings_store.settings", one)
+    monkeypatch.setattr(
+        po, "_detect_resume_point",
+        lambda pid, stages, skip_mtime_cascade=False: detected[stages[0].value],
+    )
+    pj_mod.journal.recover_crashed_runs(timeout_s=0)
+    monkeypatch.setattr(
+        "prep.services.pipeline.recovery.RecoveryManager.startup_recovery",
+        staticmethod(lambda hydrate_fn, **kwargs: hydrate_fn() or []),
+    )
+    po.startup_recovery()
+
+
+def _failed_deep_rebuild(po, project, monkeypatch) -> tuple[RebuildAttempt, str]:
+    """A forced deep rebuild whose third stage fails, on an indexed project.
+    Returns its attempt and its journal row."""
+    pid = project.id
+    _seed_index(project)
+    p1._no_post_deep_side_work(po, monkeypatch)
+    assert write_reset_barrier(pid, "rebuild", "all")
+    p1._use_workers(monkeypatch, _fail_at(p1.DEEP[2]))
+    assert po.run_deep_enrichment(pid, force_from_start=True)
+    run = po._runs[(pid, "deep_enrichment")]
+    assert _settle(po, pid, "deep_enrichment")["phase"] == "failed"
+    attempt = po._rebuild_attempts[pid]
+    assert run.rebuild_attempt_id == attempt.attempt_id
+    assert attempt.owns_run("deep_enrichment", run.journal_run_id)
+    return attempt, run.journal_run_id
+
+
+def test_restart_after_a_failed_rebuild_restores_the_hydrated_runs_ownership(
+    live_pipeline, monkeypatch,
+):
+    """Row 8, failed/crashed variant: no pause marker records the run, so
+    only the journal row the manifest names proves the hydrated run is the
+    attempt's. Ownership is restored from that identity, and confirmation
+    cancels only that run before restoring."""
+    po, project, j = live_pipeline
+    pid = project.id
+    attempt, row = _failed_deep_rebuild(po, project, monkeypatch)
+    assert RecoveryManager.read_user_pause_marker(pid, "deep_enrichment") is None
+
+    _real_restart(po, project, monkeypatch, detected={
+        p1.FAST[0]: len(p1.FAST), p1.DEEP[0]: 2, p1.FINALIZE[0]: 0,
+    })
+
+    hydrated = po._runs[(pid, "deep_enrichment")]
+    assert hydrated.is_paused
+    assert hydrated.rebuild_attempt_id == attempt.attempt_id
+    monkeypatch.setattr(po, "_emit_pipeline_status", lambda project_id: None)
+    po.confirm_rebuild_rollback(pid, attempt.attempt_id)
+
+    assert hydrated.state.value == "cancelled"
+    assert (pid, "deep_enrichment") not in po._runs
+    assert (Path(project.path) / ".sourceprep" / "trace_nodes.jsonl").read_text() == "BEFORE-NODES"
+
+
+def test_restart_does_not_give_an_unrecorded_journal_row_the_attempt(
+    live_pipeline, monkeypatch,
+):
+    """Row 8/1 negative: the group's latest journal row is not the run the
+    manifest recorded (a later, ordinary run). The hydrated run stays
+    unowned and confirmation refuses without touching it."""
+    po, project, j = live_pipeline
+    pid = project.id
+    attempt, row = _failed_deep_rebuild(po, project, monkeypatch)
+    other_row = j.start_run(pid, "deep_enrichment", p1.DEEP)
+
+    _real_restart(po, project, monkeypatch, detected={
+        p1.FAST[0]: len(p1.FAST), p1.DEEP[0]: 2, p1.FINALIZE[0]: 0,
+    })
+
+    hydrated = po._runs[(pid, "deep_enrichment")]
+    assert hydrated.is_paused and hydrated.rebuild_attempt_id is None
+    with pytest.raises(RuntimeError, match="unknown or different attempt ownership"):
+        po.confirm_rebuild_rollback(pid, attempt.attempt_id)
+    assert po._runs[(pid, "deep_enrichment")] is hydrated and hydrated.is_paused
+    assert hydrated.rebuild_attempt_id is None
+    assert j.get_run(other_row).status in {"running", "crashed"}
+    assert RebuildAttempt.load(Path(project.path) / ".sourceprep").attempt_id == attempt.attempt_id
+    assert read_reset_barrier(pid) is not None
+
+
+def test_confirmation_refuses_a_live_worker_of_unknown_ownership(live_pipeline, monkeypatch):
+    """Row 1, worker half: a failed attempt's manifest sits beside a live
+    build on the same project that no attempt dispatched. Confirmation
+    refuses before cancelling anything: the worker keeps running on its own
+    token, and the manifest and barrier stay for a later retry."""
+    po, project, j = live_pipeline
+    pid = project.id
+    attempt, _row = _failed_deep_rebuild(po, project, monkeypatch)
+    started, release = threading.Event(), threading.Event()
+
+    def unrelated_worker(slot, progress_cb):
+        started.set()
+        release.wait(timeout=10)
+        return {"ok": True}
+
+    assert po._orchestrator.start(pid, BuildType.ARCHEOLOGY, unrelated_worker)
+    assert started.wait(timeout=5)
+    slot = po._orchestrator.status(pid, BuildType.ARCHEOLOGY)
+    assert slot.cancel_token.attempt_id is None
+    try:
+        with pytest.raises(RuntimeError, match="worker has unknown or different attempt"):
+            po.confirm_rebuild_rollback(pid, attempt.attempt_id)
+        assert slot.thread.is_alive()
+        assert not slot.cancel_token.is_cancelled
+        assert slot.cancel_token.attempt_id is None
+    finally:
+        release.set()
+        slot.thread.join(timeout=5)
+    idx = Path(project.path) / ".sourceprep"
+    assert RebuildAttempt.load(idx).attempt_id == attempt.attempt_id
+    assert read_reset_barrier(pid) is not None
+    assert po._runs[(pid, "deep_enrichment")].state.value == "failed"

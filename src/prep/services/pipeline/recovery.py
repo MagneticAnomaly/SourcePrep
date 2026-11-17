@@ -372,6 +372,29 @@ def is_reuse_blocked(project_id: str, *, stage_group: str) -> bool:
     return stage_group in blocks
 
 
+def _hydrated_run_identity(
+    project_id: str, group: str, pause_payload: dict[str, Any] | None,
+) -> str | None:
+    """The journal run a hydrated group continues, for attempt ownership.
+
+    A recorded pause names its run. A crashed or failed run leaves no pause
+    marker, so the group's latest journal row is the run whose partial state
+    hydrates. Ownership still requires the attempt manifest to have recorded
+    that exact run ID; this only supplies the identity to compare.
+    """
+    run_id = (pause_payload or {}).get("run_id")
+    if isinstance(run_id, str) and run_id:
+        return run_id
+    try:
+        from prep.services.pipeline_journal import journal
+
+        latest = journal.get_latest_run(project_id, group)
+    except Exception:
+        logger.exception("Journal read failed while hydrating %s/%s", project_id, group)
+        return None
+    return getattr(latest, "run_id", None) if latest is not None else None
+
+
 def maybe_clear_scoped_barrier(
     project_id: str, completed_group: str, *, expected_attempt_id: str | None = None,
 ) -> bool:
@@ -1568,7 +1591,7 @@ class RecoveryManager:
                     rebuild_attempt_id=(
                         rebuild_attempt.attempt_id
                         if rebuild_attempt is not None and rebuild_attempt.owns_run(
-                            group, (user_pause_payload or {}).get("run_id"),
+                            group, _hydrated_run_identity(pid, group, user_pause_payload),
                         )
                         else None
                     ),
