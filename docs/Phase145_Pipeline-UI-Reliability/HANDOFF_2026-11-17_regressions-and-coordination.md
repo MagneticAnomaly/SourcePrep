@@ -5,7 +5,7 @@ Written 2026-11-17 for Eric and for the agent working on the pipeline state mach
 ## Read this first
 
 * **Do not push local `main` yet.** `7198b96e` (M2, local only) has a bug that silently skips a stage (below). Pushing it would ship that bug.
-* **The live daemon on :8400 carries a production regression.** Since `8d67ff94` (2026-11-15, already on `origin/main`), every swarm coordinator and synthesis call fails with `NameError` and silently falls back. The fix is on branch `fix/p145-nov15-regressions` (`2fcdecb7`), not yet merged.
+* **The live daemon on :8400 carries a production regression.** Since `8d67ff94` (2026-11-15, already on `origin/main`), every swarm coordinator and synthesis call fails with `NameError` and silently falls back. The fix is `c3f74e66`, merged to local `main` the same day after a full-suite run (17 fixed, none newly failing); the daemon needs a restart on that code to pick it up.
 * **The uncommitted DEC-8 rollback draft is loaded by the live daemon.** The daemon started 2026-11-17 08:33, after `rebuild_attempt.py`, `orchestrator.py` and `recovery.py` were last written, and `/health` reports only the cloud-retry files as changed since. Its four review findings ([repair plan](../handoffs/2026-11-16-phase145-review-and-repair-plan.md)) are unfixed, so do not confirm a Stop rollback on a real project.
 
 ## How the regressions were found
@@ -51,7 +51,7 @@ Whoever owns the main checkout's pipeline edits should take these, or commit the
 
 ## Before pushing
 
-1. Merge `fix/p145-nov15-regressions` into `main` (the 2026-11-17 session merges it once its full-suite run confirms the 17 fixes and no new failures).
+1. ~~Merge `fix/p145-nov15-regressions` into `main`.~~ Done 2026-11-17 (`c3f74e66`). M3d followed (`8c6dcd33`).
 2. Apply the held one-line fix and run the tests above.
 3. Run the full suite and compare by test id with the baseline.
 4. Push only on Eric's word.

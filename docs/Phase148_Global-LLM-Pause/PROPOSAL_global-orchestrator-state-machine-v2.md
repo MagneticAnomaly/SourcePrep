@@ -1,6 +1,6 @@
 # Proposal: Global orchestrator state machine (S0), v2
 
-Status: draft for scrutiny, 2026-11-14. Not approved for external review or implementation.
+Status: draft, 2026-11-14. **Scrutinized 2026-11-17: needs a v3** ([`SCRUTINY_v2_global-orchestrator-state-machine.md`](SCRUTINY_v2_global-orchestrator-state-machine.md)). Not approved for external review or implementation.
 Type: explanation of the global pause contract and its integration choices.
 Code baseline: `46ad74e9`.
 Supersedes: `PROPOSAL_global-orchestrator-state-machine.md` (v1, 2026-09-08).
