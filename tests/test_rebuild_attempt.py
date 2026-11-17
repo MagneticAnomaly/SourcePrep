@@ -401,9 +401,13 @@ def test_confirmation_refuses_unowned_or_different_live_run(
     assert "attempt-project" in pipeline._force_from_start_runs
 
 
+@pytest.mark.parametrize("revert", [False, True], ids=["infrastructure", "user"])
 def test_cancel_cleanup_preserves_other_attempt_terminal_history(
-    attempt_pipeline, monkeypatch,
+    attempt_pipeline, monkeypatch, revert,
 ):
+    """Row 3: cancelling an attempt's run retires only that attempt's
+    terminal runs. Another attempt's failed run and a historical run no
+    attempt owns stay registered with their history and pause markers."""
     from prep.services.pipeline.recovery import write_reset_barrier
     from prep.services.pipeline.state_machine import Event
 
@@ -417,19 +421,70 @@ def test_cancel_cleanup_preserves_other_attempt_terminal_history(
     cancelled = _live_run(pid, "fast_sync", attempt.attempt_id)
     unrelated = _live_run(pid, "deep_enrichment", "another-attempt")
     unrelated.transition(Event.STAGE_FAILED)
+    historical = _live_run(pid, "finalize", None)
+    historical.transition(Event.ALL_STAGES_DONE)
+    unrelated_history = list(unrelated.history)
+    historical_history = list(historical.history)
     pipeline._runs[(pid, "fast_sync")] = cancelled
     pipeline._runs[(pid, "deep_enrichment")] = unrelated
+    pipeline._runs[(pid, "finalize")] = historical
     retired = []
     monkeypatch.setattr(
         pipeline, "_retire_dropped_run",
         lambda project_id, group, run: retired.append((group, run)),
     )
+    cleared_markers = []
+    monkeypatch.setattr(
+        RecoveryManager, "clear_user_pause_marker",
+        staticmethod(lambda project_id, group: cleared_markers.append(group)),
+    )
 
-    assert pipeline._cancel_group(pid, "fast_sync", revert=False)
+    assert pipeline._cancel_group(pid, "fast_sync", revert=revert)
+
+    assert cancelled.state.value == "cancelled"
+    assert (pid, "fast_sync") not in pipeline._runs
+    assert pipeline._runs[(pid, "deep_enrichment")] is unrelated
+    assert pipeline._runs[(pid, "finalize")] is historical
+    assert unrelated.history == unrelated_history
+    assert historical.history == historical_history
+    assert [(group, run) for group, run in retired] == [("fast_sync", cancelled)]
+    assert "deep_enrichment" not in cleared_markers
+    assert "finalize" not in cleared_markers
+
+
+def test_confirmation_cleanup_preserves_other_attempt_terminal_history(
+    attempt_pipeline, monkeypatch,
+):
+    """Row 3, confirmation path: the same ownership predicate retires the
+    confirmed attempt's terminal run and nothing else."""
+    from prep.services.pipeline.state_machine import Event
+
+    pipeline, idx_dir = attempt_pipeline
+    pid = "attempt-project"
+    pipeline._wipe_rebuild_caches(pid, scope="all")
+    attempt = pipeline._rebuild_attempts[pid]
+    owned = _live_run(pid, "fast_sync", attempt.attempt_id)
+    owned.transition(Event.STAGE_FAILED)
+    unrelated = _live_run(pid, "deep_enrichment", "another-attempt")
+    unrelated.transition(Event.STAGE_FAILED)
+    historical = _live_run(pid, "finalize", None)
+    historical.transition(Event.ALL_STAGES_DONE)
+    pipeline._runs[(pid, "fast_sync")] = owned
+    pipeline._runs[(pid, "deep_enrichment")] = unrelated
+    pipeline._runs[(pid, "finalize")] = historical
+    retired = []
+    monkeypatch.setattr(
+        pipeline, "_retire_dropped_run",
+        lambda project_id, group, run: retired.append((group, run)),
+    )
+    monkeypatch.setattr(pipeline, "_emit_pipeline_status", lambda project_id: None)
+
+    pipeline.confirm_rebuild_rollback(pid, attempt.attempt_id)
 
     assert (pid, "fast_sync") not in pipeline._runs
     assert pipeline._runs[(pid, "deep_enrichment")] is unrelated
-    assert [(group, run) for group, run in retired] == [("fast_sync", cancelled)]
+    assert pipeline._runs[(pid, "finalize")] is historical
+    assert [group for group, _run in retired] == ["fast_sync"]
 
 
 def test_hydration_restores_only_persisted_run_ownership(
