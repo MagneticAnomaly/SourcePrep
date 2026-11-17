@@ -1,8 +1,10 @@
 """Durable file ownership for an explicit rebuild Stop operation."""
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
+import os
 import shutil
 import time
 import uuid
@@ -314,17 +316,29 @@ class RebuildAttempt:
         }
 
     def restore(self, root: Path) -> dict[str, Any]:
-        """Apply only the preview's evidence-backed restoration actions."""
+        """Apply only the preview's evidence-backed restoration actions.
+
+        Each copy goes to a temporary file beside its target and replaces it
+        atomically, so an interrupted copy (a full disk, an I/O error) leaves
+        the file holding the attempt's bytes, still restorable on a retry.
+        A failed copy or deletion is reported in ``restore_failures`` and
+        makes the result incomplete; it is never raised.
+        """
         conflicts, missing, actions, _checkpoint_missing = self._restoration_plan(root)
         restored: list[str] = []
+        failures: list[str] = []
         for relative, source in actions.items():
-            if relative in {"pipeline_run_metadata.json", "rebuild_attempt.json"}:
+            if relative in _UNTRACKED:
                 continue
             current = root / relative
-            if source is None:
-                current.unlink()
-            else:
-                shutil.copy2(source, current)
+            try:
+                if source is None:
+                    current.unlink()
+                else:
+                    _replace_atomically(source, current)
+            except OSError:
+                failures.append(relative)
+                continue
             restored.append(relative)
             # Kept in the manifest an incomplete restore retains, so the pass
             # that completes can mark every restored stage, not only its own.
@@ -333,8 +347,23 @@ class RebuildAttempt:
             "restored": restored,
             "preserved_conflicts": conflicts,
             "missing_evidence": sorted(missing + self.shared_store_evidence),
-            "complete": not conflicts and not missing and not self.shared_store_evidence,
+            "restore_failures": sorted(failures),
+            "complete": (
+                not conflicts and not missing and not failures
+                and not self.shared_store_evidence
+            ),
         }
+
+
+def _replace_atomically(source: Path, target: Path) -> None:
+    """Copy ``source`` over ``target`` through a temporary sibling file."""
+    temp = target.with_name(f".{target.name}.rollback-{uuid.uuid4().hex}.tmp")
+    try:
+        shutil.copy2(source, temp)
+        os.replace(temp, target)
+    finally:
+        with contextlib.suppress(OSError):
+            temp.unlink(missing_ok=True)
 
 
 def digest(path: Path) -> str:

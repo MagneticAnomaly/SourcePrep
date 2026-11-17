@@ -2067,8 +2067,10 @@ def test_a_rebuild_revert_stops_the_live_worker_before_its_overlay(pipeline, mon
 
     def copy2(src, dst, *args, **kwargs):
         # Evidence-store copies are not overlays. Only the checkpoint's copy
-        # onto the live index file is the restore this test is ordering.
-        if Path(dst) != nodes:
+        # onto the live index file is the restore this test is ordering; it
+        # goes through a temporary sibling of that file, then os.replace.
+        target = Path(dst)
+        if target.parent != nodes.parent or nodes.name not in target.name:
             return real_copy2(src, dst, *args, **kwargs)
         at_overlay.append((slot.cancel_token.is_cancelled, deep.state.value))
         return real_copy2(src, dst, *args, **kwargs)

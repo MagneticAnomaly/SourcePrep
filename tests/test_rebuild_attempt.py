@@ -991,7 +991,7 @@ def test_created_file_with_complete_evidence_is_removed(tmp_path: Path):
     assert not path.exists()
     assert result == {
         "restored": ["trace_modules.jsonl"], "preserved_conflicts": [],
-        "missing_evidence": [], "complete": True,
+        "missing_evidence": [], "restore_failures": [], "complete": True,
     }
 
 
@@ -1823,3 +1823,146 @@ def test_rebuild_routes_answer_a_typed_409_during_a_rollback_before_any_barrier_
         assert response.status_code == 409, (name, response.json())
         assert response.json()["error"]["code"] == "REBUILD_ROLLBACK_IN_PROGRESS", name
     assert writes == []
+
+
+# ── Round 2: an interrupted copy ──────────────────────────────────────────
+
+
+@pytest.mark.parametrize("failure", ["copy", "replace"])
+def test_an_interrupted_restore_leaves_the_file_whole_and_a_retry_completes(
+    tmp_path: Path, monkeypatch, failure,
+):
+    """Review round 2, finding 5: restore copied the checkpoint over the
+    file in place. A copy that died midway (disk full) left a truncated
+    file matching neither the checkpoint nor the attempt's write, a
+    conflict no retry could repair, and raised out of the rollback. The
+    copy now goes to a temporary file beside the target and replaces it
+    atomically. A failure leaves the attempt's bytes, is reported as
+    incomplete, and a retry completes."""
+    import shutil
+
+    attempt = _attempt_with_checkpoint(tmp_path, "interrupted")
+    path = tmp_path / "trace_epistemic.jsonl"
+    path.write_text("BEFORE" * 100)
+    (tmp_path / attempt.checkpoint_path / "trace_epistemic.jsonl").write_text("BEFORE" * 100)
+    attempt.record(path, tmp_path)
+    path.write_text("AFTER")
+    attempt.record_write(path, tmp_path)
+    real_copy, real_replace = shutil.copy2, __import__("os").replace
+
+    def interrupted_copy(src, dst, *args, **kwargs):
+        Path(dst).write_text("BEF")  # died mid-copy
+        raise OSError(28, "No space left on device")
+
+    def failed_replace(src, dst):
+        raise OSError(5, "Input/output error")
+
+    if failure == "copy":
+        monkeypatch.setattr("prep.services.pipeline.rebuild_attempt.shutil.copy2", interrupted_copy)
+    else:
+        monkeypatch.setattr("prep.services.pipeline.rebuild_attempt.os.replace", failed_replace)
+
+    first = attempt.restore(tmp_path)
+
+    assert first["complete"] is False
+    assert first["restore_failures"] == ["trace_epistemic.jsonl"]
+    assert path.read_text() == "AFTER"
+    assert not [p.name for p in tmp_path.iterdir() if ".rollback-" in p.name], (
+        "the temporary copy was left behind"
+    )
+
+    monkeypatch.setattr("prep.services.pipeline.rebuild_attempt.shutil.copy2", real_copy)
+    monkeypatch.setattr("prep.services.pipeline.rebuild_attempt.os.replace", real_replace)
+    retry = attempt.restore(tmp_path)
+
+    assert retry["complete"] is True, retry
+    assert path.read_text() == "BEFORE" * 100
+
+
+def test_a_failed_deletion_is_reported_not_raised(tmp_path: Path, monkeypatch):
+    attempt = _attempt_with_checkpoint(tmp_path, "undeletable")
+    path = tmp_path / "trace_modules.jsonl"
+    attempt.record(path, tmp_path)
+    path.write_text("attempt")
+    attempt.record_write(path, tmp_path)
+    monkeypatch.setattr(Path, "unlink", lambda self, missing_ok=False: (_ for _ in ()).throw(
+        PermissionError(13, "Permission denied")))
+
+    result = attempt.restore(tmp_path)
+
+    assert result["complete"] is False
+    assert result["restore_failures"] == ["trace_modules.jsonl"]
+    assert path.read_text() == "attempt"
+
+
+def test_a_confirmation_whose_copy_fails_keeps_the_attempt_for_a_retry(
+    attempt_pipeline, monkeypatch,
+):
+    """Through the route: the failed copy is an incomplete 409 with its
+    report, the manifest and barrier stay, and the retry completes."""
+    import shutil
+
+    from fastapi.testclient import TestClient
+
+    from prep.server import app
+    from prep.services.pipeline.recovery import read_reset_barrier, write_reset_barrier
+
+    pipeline, idx_dir = attempt_pipeline
+    pid = "attempt-project"
+    (idx_dir / "trace_augmented.jsonl").write_text("before")
+    assert write_reset_barrier(pid, "rebuild", "all")
+    pipeline._wipe_rebuild_caches(pid, scope="all")
+    attempt = pipeline._rebuild_attempts[pid]
+    pipeline._wipe_stage_files_for_rebuild(pid, "catalogue", attempt=attempt)
+    (idx_dir / "trace_augmented.jsonl").write_text("after")
+    attempt.record_write(idx_dir / "trace_augmented.jsonl", idx_dir)
+    attempt.save(idx_dir)
+    monkeypatch.setattr(pipeline, "_emit_pipeline_status", lambda project_id: None)
+    real_copy = shutil.copy2
+    monkeypatch.setattr(
+        "prep.services.pipeline.rebuild_attempt.shutil.copy2",
+        lambda *a, **k: (_ for _ in ()).throw(OSError(28, "No space left on device")),
+    )
+    client = TestClient(app)
+    with patch("prep.services.pipeline_orchestrator.pipeline_orchestrator", pipeline), patch(
+        "prep.services.project_helpers.require_project_writable",
+    ):
+        first = client.post(
+            f"/projects/{pid}/pipeline/rebuild/stop", json={"confirm_attempt_id": attempt.attempt_id},
+        )
+        assert first.status_code == 409, first.json()
+        assert first.json()["error"]["code"] == "REBUILD_ROLLBACK_INCOMPLETE"
+        assert first.json()["error"]["details"]["rollback"]["restore_failures"] == [
+            "trace_augmented.jsonl",
+        ]
+        assert read_reset_barrier(pid) is not None
+        assert RebuildAttempt.load(idx_dir).attempt_id == attempt.attempt_id
+
+        monkeypatch.setattr("prep.services.pipeline.rebuild_attempt.shutil.copy2", real_copy)
+        second = client.post(
+            f"/projects/{pid}/pipeline/rebuild/stop", json={"confirm_attempt_id": attempt.attempt_id},
+        )
+    assert second.status_code == 200, second.json()
+    assert (idx_dir / "trace_augmented.jsonl").read_text() == "before"
+
+
+def test_an_unexpected_os_error_in_confirmation_is_a_typed_error(attempt_pipeline, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from prep.server import app
+
+    pipeline, idx_dir = attempt_pipeline
+    pid = "attempt-project"
+
+    def broken_confirm(project_id, attempt_id):
+        raise OSError(30, "Read-only file system")
+
+    monkeypatch.setattr(pipeline, "confirm_rebuild_rollback", broken_confirm)
+    with patch("prep.services.pipeline_orchestrator.pipeline_orchestrator", pipeline), patch(
+        "prep.services.project_helpers.require_project_writable",
+    ):
+        response = TestClient(app).post(
+            f"/projects/{pid}/pipeline/rebuild/stop", json={"confirm_attempt_id": "a" * 32},
+        )
+    assert response.status_code == 500
+    assert response.json()["error"]["code"] == "REBUILD_ROLLBACK_IO_ERROR"

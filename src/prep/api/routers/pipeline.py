@@ -1864,6 +1864,14 @@ def pipeline_rebuild_stop(project_id: str, req: RebuildStopRequest | None = None
             _raise_rollback_in_progress(str(exc))
         except (ValueError, RuntimeError) as exc:
             raise ApiException(status_code=409, code="REBUILD_ROLLBACK_REFUSED", message=str(exc)) from exc
+        except OSError as exc:
+            # File copies report their own failures; this is the manifest or
+            # an index read failing. The attempt and barrier are left as they
+            # were found or as the last successful step left them.
+            raise ApiException(
+                status_code=500, code="REBUILD_ROLLBACK_IO_ERROR",
+                message=f"The rollback could not read or write the index: {exc}",
+            ) from exc
         if not result.get("complete", False):
             raise ApiException(
                 status_code=409,
