@@ -1041,15 +1041,15 @@ fn first_party_roots(file_paths: &[String]) -> std::collections::HashSet<String>
 /// names a package, and a dotted specifier counts only when its first
 /// segment is a first-party root. `node:` specifiers are rejected before
 /// this is consulted.
-fn points_into_project(
-    module_name: &str,
-    first_party: &std::collections::HashSet<String>,
-) -> bool {
-    if ["./", "../", "@/", "~/"].iter().any(|p| module_name.starts_with(p)) {
+fn points_into_project(module_name: &str, first_party: &std::collections::HashSet<String>) -> bool {
+    if ["./", "../", "@/", "~/"]
+        .iter()
+        .any(|p| module_name.starts_with(p))
+    {
         return true;
     }
     let segments: Vec<&str> = module_name
-        .split(|c: char| c == '.' || c == '/' || c == '\\' || c == ':')
+        .split(['.', '/', '\\', ':'])
         .filter(|s| !s.is_empty())
         .collect();
     segments.len() >= 2 && first_party.contains(&segments[0].to_lowercase())
@@ -1905,7 +1905,10 @@ mod tests {
             kind: "symbol".to_string(),
             name: name.to_string(),
             file_path: path.to_string(),
-            span: Some(Span { start_line: line, end_line: line + 1 }),
+            span: Some(Span {
+                start_line: line,
+                end_line: line + 1,
+            }),
             language: Some("python".to_string()),
             metadata: prep_parser::NodeMetadata {
                 is_public: Some(true),
@@ -2023,7 +2026,10 @@ mod tests {
 
         let first = build();
         for (_, target) in &first {
-            assert!(target.starts_with("ext:"), "ambiguous symbol resolved to {target}");
+            assert!(
+                target.starts_with("ext:"),
+                "ambiguous symbol resolved to {target}"
+            );
         }
         for _ in 0..20 {
             assert_eq!(build(), first, "two builds of the same graph disagree");

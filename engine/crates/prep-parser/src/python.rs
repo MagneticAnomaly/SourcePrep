@@ -549,7 +549,9 @@ fn add_from_import_edges(
     for name in names {
         let submodule = format!("{}.{}", module, name);
         match resolve_import(&submodule, repo_root) {
-            Some(path) => push_resolved_import_edge(&submodule, &path, line, false, file_node_id, result),
+            Some(path) => {
+                push_resolved_import_edge(&submodule, &path, line, false, file_node_id, result)
+            }
             None => module_needed = true,
         }
     }
@@ -844,7 +846,10 @@ class MyClass:
         let import_edges: Vec<_> = result.edges.iter().filter(|e| e.kind == "imports").collect();
         assert_eq!(import_edges.len(), 1);
         assert_eq!(import_edges[0].metadata.external, Some(true));
-        assert_eq!(import_edges[0].metadata.import_str.as_deref(), Some("os.path"));
+        assert_eq!(
+            import_edges[0].metadata.import_str.as_deref(),
+            Some("os.path")
+        );
         assert_eq!(import_edges[0].target, "ext:os.path");
     }
 
@@ -862,7 +867,11 @@ class MyClass:
     }
 
     fn import_edges(result: &ParseResult) -> Vec<&ParsedEdge> {
-        result.edges.iter().filter(|e| e.kind == "imports").collect()
+        result
+            .edges
+            .iter()
+            .filter(|e| e.kind == "imports")
+            .collect()
     }
 
     #[test]
@@ -942,7 +951,10 @@ class MyClass:
             "pkg/m.py",
             "from . import x, helper\n",
         );
-        let mut targets: Vec<&str> = import_edges(&result).iter().map(|e| e.target.as_str()).collect();
+        let mut targets: Vec<&str> = import_edges(&result)
+            .iter()
+            .map(|e| e.target.as_str())
+            .collect();
         targets.sort();
         assert_eq!(targets, vec!["file:pkg/__init__.py", "file:pkg/x.py"]);
     }
@@ -963,7 +975,10 @@ class MyClass:
         assert_eq!(edges.len(), 2, "{edges:?}");
         for edge in &edges {
             assert_eq!(edge.target, "file:src/prep/core/llm_client.py");
-            assert_eq!(edge.metadata.import_str.as_deref(), Some("prep.core.llm_client"));
+            assert_eq!(
+                edge.metadata.import_str.as_deref(),
+                Some("prep.core.llm_client")
+            );
         }
     }
 
@@ -982,7 +997,10 @@ class MyClass:
         let edges = import_edges(&result);
         assert_eq!(edges.len(), 1, "{edges:?}");
         assert_eq!(edges[0].target, "file:src/prep/core/llm_client.py");
-        assert_eq!(edges[0].metadata.import_str.as_deref(), Some("prep.core.llm_client"));
+        assert_eq!(
+            edges[0].metadata.import_str.as_deref(),
+            Some("prep.core.llm_client")
+        );
     }
 
     #[test]
