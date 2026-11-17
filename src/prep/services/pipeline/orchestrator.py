@@ -321,6 +321,8 @@ class PipelineStart:
       project's files, so nothing was started.
     - ``refused``: the locality gate (``detail`` says why) or an archived
       project stopped it.
+    - ``rollback``: a rebuild rollback (or its discard) holds the project's
+      fence, so no run may start until it has finished.
     """
 
     outcome: str
@@ -330,6 +332,15 @@ class PipelineStart:
     @property
     def started(self) -> bool:
         return self.outcome == "started"
+
+
+class RebuildRollbackInProgress(RuntimeError):
+    """A rebuild rollback or discard holds this project's fence."""
+
+
+ROLLBACK_IN_PROGRESS_DETAIL = (
+    "A rebuild rollback is in progress for this project; start again once it has finished."
+)
 
 
 class PipelineOrchestrator:
@@ -397,6 +408,38 @@ class PipelineOrchestrator:
         # Phase 91: Drain timeout checker (runs every 30s while swarm window is active)
         self._drain_timer: threading.Timer | None = None
         self._rebuild_attempts: dict[str, Any] = {}
+        # Projects whose rebuild rollback (or discard) is under way: from its
+        # ownership check through the barrier clear and manifest retirement,
+        # no run of the project may be admitted (review round 2, finding 3).
+        self._rollback_fences: set[str] = set()
+
+    @contextmanager
+    def _rollback_fence(self, project_id: str) -> Iterator[None]:
+        """Hold the project's rollback fence, or refuse a second holder."""
+        with self._lock:
+            if project_id in self._rollback_fences:
+                raise RebuildRollbackInProgress(
+                    "A rebuild rollback is already in progress for this project",
+                )
+            self._rollback_fences.add(project_id)
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._rollback_fences.discard(project_id)
+
+    def rollback_in_progress(self, project_id: str) -> bool:
+        """Whether a rebuild rollback or discard holds the project's fence."""
+        with self._lock:
+            return project_id in self._rollback_fences
+
+    def _rollback_refuses_start(self, project_id: str, what: str) -> bool:
+        """Refuse a start decided while the project's rollback fence is held,
+        before any destructive pre-start work (selfheal, wipe, barrier)."""
+        if not self.rollback_in_progress(project_id):
+            return False
+        logger.info("[%s] Refusing %s: a rebuild rollback is in progress", project_id, what)
+        return True
 
     def _start_drain_timer(self) -> None:
         """Start a periodic timer to check for drain timeouts."""
@@ -786,6 +829,8 @@ class PipelineOrchestrator:
            UI action, never automatically.
         """
         if not self._check_project_active(project_id):
+            return False
+        if self._rollback_refuses_start(project_id, "fast_sync"):
             return False
         # Before the force flag, the wipe or any store clear: a refused
         # rebuild must leave a live run exactly as it was.
@@ -1344,6 +1389,8 @@ class PipelineOrchestrator:
         """
         if not self._check_project_active(project_id):
             return False
+        if self._rollback_refuses_start(project_id, "deep_enrichment"):
+            return False
         if self._locality_gate_blocks(project_id, "deep_enrichment"):
             return False
         # Before the force flag, the wipe or any store clear: a refused
@@ -1471,6 +1518,8 @@ class PipelineOrchestrator:
         """
         if not self._check_project_active(project_id):
             return False
+        if self._rollback_refuses_start(project_id, "finalize"):
+            return False
         if self._locality_gate_blocks(project_id, "finalize"):
             return False
         from .stages import FINALIZE_STAGES
@@ -1551,6 +1600,8 @@ class PipelineOrchestrator:
             )
 
         if not self._check_project_active(project_id):
+            return False
+        if self._rollback_refuses_start(project_id, stage_id.value):
             return False
 
         # Don't start a solo finalize stage while sync OR enrich is active
@@ -1743,6 +1794,8 @@ class PipelineOrchestrator:
         from prep.services.auto_run import is_project_locked
 
         with self._lock:
+            if project_id in self._rollback_fences:
+                return PipelineStart("rollback", None, ROLLBACK_IN_PROGRESS_DETAIL)
             runs = [(key[1], run) for key, run in self._runs.items() if key[0] == project_id]
         # A PAUSED run whose stages all finished is done, not paused — the
         # same reconciliation status() applies. Outside our lock: it takes
@@ -1780,7 +1833,7 @@ class PipelineOrchestrator:
         if blocker is None or blocker.outcome == "refused":
             # The archived case is _check_project_active's to report.
             return None
-        if blocker.outcome == "running":
+        if blocker.outcome in ("running", "rollback"):
             return blocker
         with self._lock:
             fast = self._runs.get((project_id, "fast_sync"))
@@ -2355,6 +2408,10 @@ class PipelineOrchestrator:
             return False
 
         with self._lock:
+            if project_id in self._rollback_fences:
+                logger.info("[%s] Refusing resume of %s: a rebuild rollback is in progress",
+                            project_id, group)
+                return False
             key = (project_id, group)
             run = self._runs.get(key)
             if not run or not (run.is_paused or (run.is_queued and run.queued_by_hold)):
@@ -2884,6 +2941,12 @@ class PipelineOrchestrator:
             # must first cancel the paused run; resume_paused() is the
             # supported path for continuing.
             key = (project_id, group)
+            if project_id in self._rollback_fences:
+                logger.info(
+                    "[%s] Not registering %s: a rebuild rollback is in progress",
+                    project_id, group,
+                )
+                return False
             existing = self._runs.get(key)
             if existing and (existing.is_active or existing.is_paused):
                 if existing.is_paused:
@@ -2954,6 +3017,12 @@ class PipelineOrchestrator:
             sm.add_guard(self._default_guard)
             sm.current_stage_index = resume_from
             sm.resumed_from = resume_from
+
+            # The registering hold decides against the rollback fence too:
+            # a confirmation that took the fence sees this run, or it is
+            # refused here.
+            if project_id in self._rollback_fences:
+                return False
 
             # Attempt START transition (ActiveProjectGuard may block)
             if not sm.transition(Event.START):
@@ -5127,7 +5196,16 @@ class PipelineOrchestrator:
         Unknown run or worker ownership is a refusal, never an invitation to
         assign the requested attempt ID. The caller retains the barrier for a
         refusal or incomplete restore so recovery evidence remains available.
+
+        The project's rollback fence is held throughout, from the ownership
+        check through the barrier clear and manifest retirement: no run of
+        the project is admitted meanwhile, and a second confirmation or
+        discard is refused with RebuildRollbackInProgress.
         """
+        with self._rollback_fence(project_id):
+            return self._confirm_rebuild_rollback(project_id, attempt_id)
+
+    def _confirm_rebuild_rollback(self, project_id: str, attempt_id: str) -> dict[str, Any]:
         from prep.core.project_registry import project_index_dir
         from prep.services.project_helpers import require_project
 

@@ -1706,3 +1706,120 @@ def test_a_solo_regenerate_after_a_failed_rebuild_is_not_the_attempts(
     persisted = RebuildAttempt.load(Path(project.path) / ".sourceprep")
     assert persisted.attempt_id == attempt.attempt_id
     assert persisted.files == files_before
+
+
+# ── Round 2: the rollback fence ───────────────────────────────────────────
+
+
+def test_no_start_is_admitted_while_confirmation_restores(live_pipeline, monkeypatch):
+    """Review round 2, finding 3: once confirmation has cancelled the
+    attempt's runs, nothing fenced new starts. A watcher's plain fast_sync
+    (or a user's Run, or a new Rebuild) registered and dispatched while the
+    rollback was copying files over the index. A start decided during the
+    rollback is refused, at every entry: the starters, _start_blocker,
+    rebuild_blocker and _start_group itself."""
+    from prep.services.pipeline.orchestrator import PipelineStart
+
+    po, project, j = live_pipeline
+    pid = project.id
+    attempt, _row = _failed_deep_rebuild(po, project, monkeypatch)
+    p1._no_post_completion_side_work(po, monkeypatch)
+    monkeypatch.setattr(po, "_emit_pipeline_status", lambda project_id: None)
+    dispatched: list[str] = []
+
+    def factory(project_id, stage):
+        dispatched.append(stage.value)
+        return lambda slot, progress_cb: {"ok": True}
+
+    p1._use_workers(monkeypatch, factory)
+    real_restore = RebuildAttempt.restore
+    seen: dict = {}
+
+    def restore_with_concurrent_starts(self, root):
+        seen["fast"] = po.run_fast_sync(pid)
+        seen["forced"] = po.run_fast_sync(pid, force_from_start=True)
+        seen["deep"] = po.run_deep_enrichment(pid)
+        seen["blocker"] = po._start_blocker(pid)
+        seen["rebuild_blocker"] = po.rebuild_blocker(pid, "fast_sync")
+        seen["start_pipeline"] = po.start_pipeline(pid)
+        seen["registered"] = po._start_group(pid, "fast_sync", p1.FAST_SYNC_STAGES)
+        seen["attempt"] = po._rebuild_attempts.get(pid)
+        return real_restore(self, root)
+
+    monkeypatch.setattr(RebuildAttempt, "restore", restore_with_concurrent_starts)
+
+    result = po.confirm_rebuild_rollback(pid, attempt.attempt_id)
+
+    assert result["complete"] is True, result
+    assert seen["fast"] is False and seen["forced"] is False and seen["deep"] is False
+    assert seen["registered"] is False
+    assert seen["blocker"] == PipelineStart("rollback", None, seen["blocker"].detail)
+    assert seen["rebuild_blocker"].outcome == "rollback"
+    assert seen["start_pipeline"].outcome == "rollback"
+    assert seen["attempt"] is attempt, "a forced start replaced the attempt mid-rollback"
+    assert dispatched == []
+    assert (pid, "fast_sync") not in po._runs
+    # The fence is released once the rollback has finished.
+    assert po._start_blocker(pid) is None
+
+
+def test_a_second_confirmation_during_a_rollback_is_a_typed_refusal(
+    live_pipeline, monkeypatch,
+):
+    from prep.services.pipeline.orchestrator import RebuildRollbackInProgress
+
+    po, project, j = live_pipeline
+    pid = project.id
+    attempt, _row = _failed_deep_rebuild(po, project, monkeypatch)
+    monkeypatch.setattr(po, "_emit_pipeline_status", lambda project_id: None)
+    real_restore = RebuildAttempt.restore
+    seen: dict = {}
+
+    def restore_with_a_second_confirm(self, root):
+        try:
+            po.confirm_rebuild_rollback(pid, attempt.attempt_id)
+        except RebuildRollbackInProgress as exc:
+            seen["refused"] = exc
+        return real_restore(self, root)
+
+    monkeypatch.setattr(RebuildAttempt, "restore", restore_with_a_second_confirm)
+
+    assert po.confirm_rebuild_rollback(pid, attempt.attempt_id)["complete"] is True
+    assert isinstance(seen.get("refused"), RebuildRollbackInProgress)
+
+
+def test_rebuild_routes_answer_a_typed_409_during_a_rollback_before_any_barrier_write(
+    attempt_pipeline, monkeypatch,
+):
+    """The rebuild route writes its barrier before the orchestrator runs.
+    During a rollback that write would replace the rolled-back attempt's
+    barrier, so the route refuses first, with its own code."""
+    from fastapi.testclient import TestClient
+
+    from prep.server import app
+    from prep.services.pipeline import recovery
+
+    pipeline, idx_dir = attempt_pipeline
+    pid = "attempt-project"
+    writes = []
+    monkeypatch.setattr(recovery, "write_reset_barrier", lambda *a, **k: writes.append(a) or True)
+    pipeline._rollback_fences.add(pid)
+    client = TestClient(app)
+    with patch("prep.services.pipeline_orchestrator.pipeline_orchestrator", pipeline), patch(
+        "prep.services.project_helpers.require_project_writable",
+    ):
+        responses = {
+            "fast": client.post(f"/projects/{pid}/pipeline/fast", json={"force_from_start": True}),
+            "deep": client.post(f"/projects/{pid}/pipeline/deep", json={"force_from_start": True}),
+            "all": client.post(f"/projects/{pid}/pipeline/rebuild"),
+            "run": client.post(f"/projects/{pid}/pipeline/all"),
+            "stop": client.post(f"/projects/{pid}/pipeline/rebuild/stop"),
+            "confirm": client.post(
+                f"/projects/{pid}/pipeline/rebuild/stop", json={"confirm_attempt_id": "x" * 32},
+            ),
+            "clear": client.delete(f"/projects/{pid}/pipeline/reset-barrier"),
+        }
+    for name, response in responses.items():
+        assert response.status_code == 409, (name, response.json())
+        assert response.json()["error"]["code"] == "REBUILD_ROLLBACK_IN_PROGRESS", name
+    assert writes == []

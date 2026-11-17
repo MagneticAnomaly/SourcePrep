@@ -333,6 +333,8 @@ def _raise_for_unstarted(result: Any) -> None:
     from prep.services.pipeline.orchestrator import GROUP_LABELS
 
     label = GROUP_LABELS.get(result.group or "", result.group or "A pipeline group")
+    if result.outcome == "rollback":
+        _raise_rollback_in_progress(result.detail or None)
     if result.outcome == "refused":
         raise ApiException(
             status_code=403,
@@ -355,6 +357,26 @@ def _raise_for_unstarted(result: Any) -> None:
         status_code=409,
         code="PIPELINE_UP_TO_DATE",
         message="Everything is already up to date.",
+    )
+
+
+def _raise_if_rollback_in_progress(project_id: str) -> None:
+    """Refuse a start or barrier change while a rebuild rollback holds the
+    project's fence (review round 2, finding 3). Checked before the route
+    writes or clears a barrier, so a refused request changes nothing."""
+    from prep.services.pipeline_orchestrator import pipeline_orchestrator
+
+    if pipeline_orchestrator.rollback_in_progress(project_id) is True:
+        _raise_rollback_in_progress()
+
+
+def _raise_rollback_in_progress(message: str | None = None) -> None:
+    from prep.services.pipeline.orchestrator import ROLLBACK_IN_PROGRESS_DETAIL
+
+    raise ApiException(
+        status_code=409,
+        code="REBUILD_ROLLBACK_IN_PROGRESS",
+        message=message or ROLLBACK_IN_PROGRESS_DETAIL,
     )
 
 
@@ -460,6 +482,7 @@ def pipeline_run_fast(
     """
     from prep.services.project_helpers import require_project_writable
     require_project_writable(project_id)
+    _raise_if_rollback_in_progress(project_id)
 
     force = bool(req.force_from_start) if req else False
 
@@ -540,6 +563,7 @@ def pipeline_run_deep(
     """
     from prep.services.project_helpers import require_project_writable
     require_project_writable(project_id)
+    _raise_if_rollback_in_progress(project_id)
 
     force = bool(req.force_from_start) if req else False
 
@@ -620,6 +644,7 @@ def pipeline_run_finalize(project_id: str, force: bool = False) -> dict[str, Any
     """
     from prep.services.project_helpers import require_project_writable
     require_project_writable(project_id)
+    _raise_if_rollback_in_progress(project_id)
 
     from prep.services.pipeline_orchestrator import pipeline_orchestrator
     started = pipeline_orchestrator.run_finalize(project_id, force_from_start=force)
@@ -655,6 +680,7 @@ def pipeline_run_single_stage(
     """
     from prep.services.project_helpers import require_project_writable
     require_project_writable(project_id)
+    _raise_if_rollback_in_progress(project_id)
 
     from prep.services.pipeline_orchestrator import (
         FINALIZE_STAGES,
@@ -708,6 +734,7 @@ def pipeline_run_all(project_id: str) -> dict[str, Any]:
     """
     from prep.services.project_helpers import require_project_writable
     require_project_writable(project_id)
+    _raise_if_rollback_in_progress(project_id)
 
     from prep.services.pipeline_orchestrator import pipeline_orchestrator
     result = pipeline_orchestrator.start_pipeline(project_id)
@@ -730,6 +757,7 @@ def pipeline_rebuild(project_id: str) -> dict[str, Any]:
     """
     from prep.services.project_helpers import require_project_writable
     require_project_writable(project_id)
+    _raise_if_rollback_in_progress(project_id)
 
     # Before the barrier, as on the forced Fast Sync and Deep routes: a
     # refused rebuild must not overwrite the barrier a live run owns.
@@ -1826,11 +1854,14 @@ def pipeline_rebuild_stop(project_id: str, req: RebuildStopRequest | None = None
     require_project_writable(project_id)
 
     from prep.services.pipeline import recovery
+    from prep.services.pipeline.orchestrator import RebuildRollbackInProgress
     from prep.services.pipeline_orchestrator import pipeline_orchestrator
 
     if req is not None and req.confirm_attempt_id:
         try:
             result = pipeline_orchestrator.confirm_rebuild_rollback(project_id, req.confirm_attempt_id)
+        except RebuildRollbackInProgress as exc:
+            _raise_rollback_in_progress(str(exc))
         except (ValueError, RuntimeError) as exc:
             raise ApiException(status_code=409, code="REBUILD_ROLLBACK_REFUSED", message=str(exc)) from exc
         if not result.get("complete", False):
@@ -1857,6 +1888,7 @@ def pipeline_rebuild_stop(project_id: str, req: RebuildStopRequest | None = None
     if req is not None and req.preview:
         return ok(pipeline_orchestrator.rebuild_rollback_preview(project_id))
 
+    _raise_if_rollback_in_progress(project_id)
     info = recovery.read_reset_barrier(project_id)
     was_active = info is not None and info.get("reason") == "rebuild"
 
@@ -1986,6 +2018,7 @@ def pipeline_resume_group(project_id: str, req: ResumeGroupRequest) -> dict[str,
     """
     from prep.server import _require_project
     _require_project(project_id)
+    _raise_if_rollback_in_progress(project_id)
 
     from prep.services.pipeline_orchestrator import pipeline_orchestrator
 
@@ -2064,6 +2097,7 @@ def clear_pipeline_reset_barrier(project_id: str) -> dict[str, Any]:
         read_reset_barrier,
     )
 
+    _raise_if_rollback_in_progress(project_id)
     barrier = read_reset_barrier(project_id)
     previous_reason = barrier["reason"] if barrier else None
     cleared = clear_reset_barrier(project_id)
@@ -2265,6 +2299,8 @@ async def restore_stage_from_snapshot(
 
     project = require_project(project_id)
     idx_dir = project_index_dir(project)
+    # A stage restore copies files: never under a rebuild rollback's restore.
+    _raise_if_rollback_in_progress(project_id)
 
     # Resolve source dir (golden sentinel vs. branch dir_name).
     if req.snapshot_id == "golden":
