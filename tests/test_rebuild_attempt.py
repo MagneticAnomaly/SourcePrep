@@ -3319,3 +3319,34 @@ def test_a_forced_setup_rechecks_the_fence_where_it_installs_the_attempt(attempt
     concept_store.clear_project.assert_not_called()
     antibody_store.clear_project.assert_not_called()
     assert pipeline._wipe_rebuild_caches(pid, scope="fast_sync") is True
+
+
+@pytest.mark.parametrize("operation", ["confirm", "discard"])
+def test_the_rollback_fence_is_released_when_its_operation_raises(
+    attempt_pipeline, monkeypatch, operation,
+):
+    """The reviewer's n4 probe: an unexpected error inside a confirmation
+    (or a discard) must not leave the project fenced, refusing every start."""
+    from prep.services.pipeline.recovery import write_reset_barrier
+
+    pipeline, idx_dir = attempt_pipeline
+    pid = "attempt-project"
+    assert write_reset_barrier(pid, "rebuild", "all")
+    pipeline._wipe_rebuild_caches(pid, scope="fast_sync")
+    attempt = pipeline._rebuild_attempts[pid]
+    if operation == "confirm":
+        monkeypatch.setattr(
+            RebuildAttempt, "restore", lambda self, root: (_ for _ in ()).throw(KeyError("boom")),
+        )
+        call = pipeline.confirm_rebuild_rollback
+    else:
+        monkeypatch.setattr(
+            pipeline, "_clear_attempt_barrier", lambda *a: (_ for _ in ()).throw(KeyError("boom")),
+        )
+        call = pipeline.discard_rebuild_attempt
+
+    with pytest.raises(KeyError):
+        call(pid, attempt.attempt_id)
+
+    assert not pipeline.rollback_in_progress(pid)
+    assert pipeline._start_blocker(pid) is None
