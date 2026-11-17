@@ -1,7 +1,9 @@
 # Phase 150 — TODO
 
-Execution tracker. Scope in [`README.md`](README.md); current sequencing
-in [`01_REORIENTATION_2026-09-08.md`](01_REORIENTATION_2026-09-08.md).
+Execution tracker. Scope in [`README.md`](README.md). **Current state and
+next-step options: [`02_REVIEW_2026-11-17_plan-critique.md`](02_REVIEW_2026-11-17_plan-critique.md).**
+The sequencing in [`01_REORIENTATION_2026-09-08.md`](01_REORIENTATION_2026-09-08.md)
+was overtaken: D1a shipped, then D1b was specified and planned before S2/S3/S4.
 
 **Status key:** `[ ]` incomplete · `[p]` in-progress · `[x]` complete
 
@@ -54,6 +56,29 @@ in [`01_REORIENTATION_2026-09-08.md`](01_REORIENTATION_2026-09-08.md).
       payloads); polling gates invert at the cutover for the always-visible
       rail; FAB → header slot now; pinned panes keep. **S9 (the grid build)
       now executes from this plan; the next session runs it task-by-task.**
+- [x] 2026-09-11 — **D1a shipped** (recorded 2026-11-17): passive project-row
+      indicators, `ProjectOperationsPanel` in AppShell's `overlay` slot,
+      row controls moved into the panel (`42de36d2`…`308778c2`); Amendment
+      A1, two independent toggles — Serve over MCP + Auto-run (`50e4a85c`);
+      collapsed sidebar keeps the project list, `sidebarCollapsed` persisted
+      (`37e98267`).
+- [x] 2026-09-16 — **Auto-run single authority** (recorded 2026-11-17):
+      Serve = MCP exposure only; `auto_rebuild.enabled` drives every gate;
+      one Run button (spec `acdf82bf`; `dc5b234c`, `2339bb0e`, `1421d7b7`).
+- [x] 2026-09-10 → 2026-10-26 — **Archeology launch / progress / resting
+      states wired** (recorded 2026-11-17): ops panel → preflight
+      (`c9bb5548`), three-wave view (`2a12a97c`), freeze badge with re-run
+      and "View blueprints" (`09d9e4cc`); blueprints panel `8a2e36be`.
+- [p] 2026-11-15 — **D1b Task 0 — partial.** The merge landed (`5864bc6e`).
+      Not done: root `npm install`, the six §1 baselines, the boot check.
+      The commit recording the merge (`a4fe5ee9`) is on branch
+      `claude/adjustable-panel-layout-ab3a77` only; main's plan copy still
+      shows Task 0 unstarted.
+- [x] 2026-11-17 — **Plan review** → `02_REVIEW_2026-11-17_plan-critique.md`.
+      Impeccable critique of D1b Rev 2 + the plan + phase composition:
+      22/40, 5 verified P1s; 25 drifted/false plan claims confirmed; per-task
+      readiness ruling (T4, T5, T14 go; T7, T12 blocked; the rest revise).
+      **The plan is not ready to execute as written.**
 
 ---
 
@@ -64,23 +89,37 @@ From `docs/Phase145_Pipeline-UI-Reliability/ROADMAP_state-ownership_2026-10-06.m
 - [ ] **Queue surface (S3/S9):** show every group whose S1 phase is `queued`, not only what the scheduler reports — closes Phase 145 §2f/§2p UI side (harness invariant I4).
 - [ ] **Global control bar:** reads Phase 148's S0 once it exists (roadmap M4).
 - [ ] **Compact (S4):** use the pipeline panel's resolved row states (`stageResolver.ts`, Phase 145 M1) so Compact and the full panel cannot disagree.
-- [ ] **Pipeline panel:** stage-row state stays owned by Phase 145; `resolveRow` is the only path to a row state. Archeology's three-wave view (S2, landed `2a12a97c`) is unaffected — it replaces the stage list when enabled.
+- [ ] **Pipeline panel:** stage-row state stays owned by Phase 145; `resolveRow` is the only path to a row state. Archeology's three-wave view (S2, landed `2a12a97c`) is unaffected. *(Correction 2026-11-17: the waves render **above** the stage list, which still renders; they do not replace it. A Pipeline strip that reports wave state would disagree with the visible rows — review §5, T8.)*
 - [ ] **Pipeline strip (D1b Task 8, added 2026-11-17):** `stripConfig.pipelineStrip` reads the same group views as the panel (`groupRunViewsFrom` in `stageResolver.ts`), not its own reading of the raw status; "STALLED" is defined in Phase 145 REFERENCE §7 first. Amendment recorded under Task 8 in `D1b_PLAN_panel-grid.md`.
 
 ---
 
-## Nothing blocking on Eric
+## Blocking on Eric (from the 2026-11-17 review, §6)
 
-All four reorientation questions decided 2026-09-08 (README decision
-log). The gate on **code merges** is the three in-flight items in
-reorientation §6; everything below "Can proceed now" is docs.
+- [ ] **Sequencing:** write S2 + S4 first and refresh the plan, or refresh
+      and build now?
+- [ ] **Agent pane:** build it from existing Serve state + MCP telemetry +
+      observations, keep the reserved slot, or drop it from the band?
+- [ ] **Search:** minimal rebuilt Search + Impact seated visible, or shrink
+      Explore to what exists?
+- [ ] **The 2026-09-08 merge gate** (wait for Phase 148's external review):
+      items 1 and 3 landed; the review never happened, and code merged
+      anyway (D1a, T0). Lift it formally, or keep it?
+
+*Superseded 2026-11-17 — the text below was true on 2026-09-08:* All four
+reorientation questions decided 2026-09-08 (README decision log). The
+gate on **code merges** is the three in-flight items in reorientation §6;
+everything below "Can proceed now" is docs.
 
 ---
 
 ## Can proceed now — docs only, no worktree, no collision
 
 - [x] **S7 — Registry rule.** Decided; in the README decision log and
-      noted in the archeology Sonnet handoff for S3.
+      noted in the archeology Sonnet handoff for S3. **Not honored
+      (2026-11-17):** `subsystem-blueprints` landed un-gated (`8a2e36be`)
+      and is now live wiring (`09d9e4cc`). D1b T2 would gate it, which hides
+      archeology's resting surface for users — review §3.2 / §5 (T2).
 - [ ] **S2 — Chrome layer spec** → `02_SPEC_chrome-layer.md`. One header
       + banner stack absorbing: 148 §7.1 control bar · R6 Option 2
       activity pill + drawer · handoff §4 banner stack + Settings entry ·
@@ -91,26 +130,35 @@ reorientation §6; everything below "Can proceed now" is docs.
       spec supplies layout, window dimensions, and what each item reads.
       Stories per S8.
 - [ ] **S5 — Reworks.**
-  - [ ] R2 — where does the Queue list land? Its `graph-structure` kill
-        collides with the panel Eric enlarged +73% (`00b` §3.5).
-  - [ ] R3 — forward-looking search verdict (dashboard search vs MCP).
+  - [ ] R2 — where does the Queue list land? D1b §6 dissolves
+        `graph-structure` into Pipeline + Scope, but no plan task moves its
+        queue, exclude patterns or Retrace-stale (review §3.3). Still open.
+  - [x] R3 — forward-looking search verdict: answered 2026-11-06 (D-e,
+        "yes, built properly this time"). **But** plan T1 hides Search and
+        `results` is killed with no merge task — review §3.3.
 - [ ] **S3 — Sidebar spec** → `03_SPEC_sidebar.md`. After S2 decides
-      queue placement. Honors 148's Serve/Build *requirement* regardless
-      of shape; one-line refresh of R6's affordance map for the split.
+      queue placement. *(2026-11-17: the sidebar shape was set by the D1a
+      directive and shipped; 148's Serve/Build requirement was delivered as
+      A1 + auto-run single authority. What remains for S3 is queue
+      placement, the `beforeActions` slot, and many-project behavior.)*
 
 ---
 
-## Quick wins — design now, merge when Q1 clears
+## Quick wins — superseded by D1b (status 2026-11-17)
 
-- [ ] **S1a — Grid initial width.** `DashboardGrid.tsx:34`
-      `useState(1200)` → measure before paint; `:93` `overflow-x-hidden`
-      → `overflow-x-auto`. One defect, two headline symptoms (1280 clip,
-      2560 under-use). Highest-leverage change in the phase.
-- [ ] **S1b — `devOnly: true` on the 11 ungated panels**
-      (`00_EVIDENCE` §1.3). Reversible; deletion waits on R2.
-- [ ] **S1c — Dead code.** `AppShell.tabs`; `ProjectList.beforeActions`
-      (when queue moves); persist `sidebarCollapsed` to `localStorage`;
-      fix collapsed-sidebar unmounting `ProjectList` (handoff §2.4).
+- [ ] **S1a — Grid initial width.** *Superseded:* D1b T9 replaces the
+      engine and T16 deletes `DashboardGrid.tsx`. **Do not patch it.** The
+      1280px clip and 2560px under-use stay live until the T10 cutover.
+- [ ] **S1b — `devOnly: true` on the 11 ungated panels.** *Superseded by
+      D1b §6 / T2:* four become survivor panes, `usage-guide` dies at T10,
+      only `architecture` + `subsystem-blueprints` get gated. **Gap:** the
+      five killed un-gated panels (`context-options`, `results`,
+      `context-output`, `index-health`, `deep-analysis`) are neither
+      deleted nor gated by any task.
+- [ ] **S1c — Dead code.** *Half done:* `sidebarCollapsed` persistence and
+      the collapsed-sidebar unmount shipped in `37e98267`. `AppShell.tabs`
+      becomes D1b T6's header slot. `ProjectList.beforeActions` is
+      load-bearing until the queue moves (S2/S3).
 
 ---
 
@@ -170,15 +218,16 @@ Carried from `00_EVIDENCE` §8; none measured. Do not assume covered.
       whether 148's resource toggles belong in `SidebarAIGateway` or the
       header spine (S2/S3); Storybook's role (Q4).
 
-## D1a — two-left-panel addendum (2026-09-10)
+## D1a — two-left-panel addendum (2026-09-10) — *done; shipped 2026-09-11*
 
-- [ ] **Draft UI proposals for the two-panel left edge.** Brief:
+- [x] **Draft UI proposals for the two-panel left edge.** Brief:
   [`D1a_ADDENDUM_two-left-panels.md`](D1a_ADDENDUM_two-left-panels.md).
   Return `D1a_PROPOSALS_two-left-panels.md` + assets. 2-3 competing readings,
   no single recommendation.
   Founder directive dated 2026-09-10; **it contradicts R6's four disposition
   verdicts** (R6 says empty the sidebar into the header). The addendum's §1
   says how to hold both.
-- [ ] Decide where archeology's launch / progress / resting states sit. The
-  backend shipped 2026-09-08; `ArcheologyFreezeBadge` only renders once a
-  snapshot exists, so nothing can start the first run.
+- [x] Decide where archeology's launch / progress / resting states sit.
+  *Done:* launch = ops panel → preflight (`c9bb5548`); progress = three-wave
+  view (`2a12a97c`); resting = freeze badge with re-run + "View blueprints"
+  (`09d9e4cc`).

@@ -1,5 +1,12 @@
 # D1 — Design Pass: Standard & Compact
 
+> **Superseded in part (noted 2026-11-17).** The panel grid was designed as
+> a single committed spec, [`D1b_SPEC_panel-grid.md`](D1b_SPEC_panel-grid.md),
+> on 2026-11-06; the competing-options mandate below no longer applies to
+> the grid (README decision log). `D1_DESIGN_standard-and-compact.md` was
+> never written. What remains of this brief — Compact, chrome, sidebar —
+> lives in S2/S3/S4. **Do not redesign the grid from this brief.**
+
 **Needs:** all six findings docs (`R1_FINDINGS_*` … `R6_FINDINGS_*`) plus
 the evidence pack. Repo access. **Do not start until R1–R6 are done.**
 **Output:** `D1_DESIGN_standard-and-compact.md` in this directory, plus
