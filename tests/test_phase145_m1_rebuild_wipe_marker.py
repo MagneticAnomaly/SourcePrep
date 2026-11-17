@@ -33,7 +33,7 @@ from prep.services.pipeline.orchestrator import (
     PipelineOrchestrator,
     read_rebuild_wiped_at,
 )
-from prep.services.pipeline.recovery import read_reset_barrier
+from prep.services.pipeline.recovery import clear_reset_barrier, read_reset_barrier
 from prep.services.pipeline_journal import PipelineJournal
 
 
@@ -161,16 +161,22 @@ def test_rebuild_stopped_before_finalize_hides_the_pre_wipe_finalize_run(project
         assert pipeline.run_fast_sync(pid, force_from_start=True) is True
         _settle(pipeline, pid)
     state = pipeline.status(pid)
-    # The scenario itself: deep failed, finalize never ran, and the scoped
-    # barrier has cleared, so neither A4 nor A9 hides the old run.
+    # The scenario itself: deep failed and finalize never ran.
     assert not state["any_running"]
     assert state["deep_enrichment"]["phase"] == "failed"
     assert state["finalize"] is None
+    # Since M3a (8d67ff94) the chained forced deep run registers its own
+    # rebuild barrier, and a failed rebuild keeps it until Stop or Clear
+    # (DEC-8's rollback window). While it is up it already hides the run.
     barrier = read_reset_barrier(pid)
-    assert barrier is None
-    last = _journal_last_runs(
-        pid, state, barrier_active=barrier is not None, idx_dir=idx_dir,
-    )
+    assert barrier is not None and barrier["reason"] == "rebuild"
+    last = _journal_last_runs(pid, state, barrier_active=True, idx_dir=idx_dir)
+    assert last["finalize"] is None
+    # The gap the wipe marker closes: once the barrier is cleared, neither
+    # A4 nor A9 hides the old run, so only the marker keeps it unserved.
+    assert clear_reset_barrier(pid)
+    assert read_reset_barrier(pid) is None
+    last = _journal_last_runs(pid, state, barrier_active=False, idx_dir=idx_dir)
     assert last["finalize"] is None
 
 
