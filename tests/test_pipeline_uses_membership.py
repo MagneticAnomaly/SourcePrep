@@ -90,7 +90,7 @@ def test_scope_build_fn_reads_membership(
 
     def fake_start(project, roots, include_globs, exclude_globs,
                    max_file_bytes, hard_limit_bytes, *,
-                   use_gitignore=False, included_paths=None):
+                   use_gitignore=False, included_paths=None, allow_empty_scope=False):
         captured.append(list(included_paths or []))
         return True
 

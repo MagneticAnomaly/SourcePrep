@@ -100,6 +100,8 @@ def test_post_flight_build_for_unscoped_project_embeds_whole_repo(
     assert len(captured) == 1
     # Compared raw: None and [] mean opposite things to CodeIndex.build.
     assert captured[0]["included_paths"] is None
+    # An automatic trigger never earns the right to empty a populated index.
+    assert captured[0].get("allow_empty_scope", False) is False
 
 
 def _capture_watch_trigger(proj: Any) -> Any:
@@ -139,6 +141,7 @@ def test_watch_trigger_honours_named_scopes(never_scoped_project, monkeypatch):
 
     assert srv._start_project_build.call_count == 1
     assert srv._start_project_build.call_args.kwargs["included_paths"] == ["docs/"]
+    assert srv._start_project_build.call_args.kwargs.get("allow_empty_scope", False) is False
 
 
 def test_build_endpoint_derives_scope_from_resolver_and_keeps_body_override(

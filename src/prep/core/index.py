@@ -105,6 +105,16 @@ class SearchResult:
     score: float
 
 
+def _manifest_files_total(manifest: dict[str, Any]) -> int:
+    build = manifest.get("build")
+    if not isinstance(build, dict):
+        return 0
+    try:
+        return int(build.get("files_total") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
 class CodeIndex:
     """
     A hybrid semantic + keyword search index for code and documentation.
@@ -220,6 +230,7 @@ class CodeIndex:
         use_gitignore: bool = True,
         progress_callback: Optional[Callable[[str, int, int], None]] = None,
         included_paths: Optional[List[str]] = None,
+        allow_empty_scope: bool = False,
     ) -> Dict[str, Any]:
         """
         Build the index from a repository.
@@ -234,9 +245,16 @@ class CodeIndex:
             included_paths: Optional list of relative paths (files/folders) to restrict indexing to.
                            When provided and non-empty, only files whose relative path is in this
                            set (or under a folder in this set) will be indexed.
+            allow_empty_scope: Whether a build that matches no files may replace a
+                           populated index with an empty one. Only a user's explicit
+                           Knowledge Scope clear passes True. Automatic triggers leave it
+                           False, because a wrongly computed empty scope would otherwise
+                           wipe the index silently (Phase 154, C2); such a build keeps the
+                           index, logs a WARNING and records ``code_index_empty_refused``.
 
         Returns:
-            Build metadata
+            Build metadata. When an empty build is refused, the manifest of the
+            index that was kept.
         """
         # P07-I6: Check disk space (need ~500MB free for safety during atomic swap)
         try:
@@ -713,8 +731,21 @@ class CodeIndex:
         #   2. Files were scanned but every read errored (`total_files > 0`
         #      but `docs == []`). Surface that as before — it indicates an
         #      embedder/IO problem, not an empty scope.
+        #
+        # Case 1 replaces the live index, so only a caller acting on a user's
+        # explicit clear may do it to a populated one (`allow_empty_scope`).
+        # An automatic trigger can compute an empty set by mistake, and the
+        # wipe that follows is silent (Phase 154, C2); refusing keeps the
+        # index and makes the miss loud.
         if not docs:
             if total_files == 0:
+                live_manifest = self._live_manifest()
+                live_files_total = _manifest_files_total(live_manifest)
+                if live_files_total > 0 and not allow_empty_scope:
+                    self._record_empty_build_refused(
+                        live_files_total, included_paths, selected_roots,
+                    )
+                    return live_manifest
                 emb_dim = int(getattr(self.embedder, "dim", 0) or 0)
                 empty_embeddings = (
                     np.zeros((0, emb_dim), dtype=np.float32)
@@ -883,6 +914,47 @@ class CodeIndex:
         self._manifest = manifest
 
         return manifest
+
+    def _live_manifest(self) -> dict[str, Any]:
+        """The manifest on disk: it describes the index an empty build would
+        replace, even when this instance loaded before another build ran."""
+        try:
+            with open(self.manifest_path) as f:
+                data = json.load(f)
+        except FileNotFoundError:
+            return {}
+        except Exception:
+            return dict(self._manifest)
+        return data if isinstance(data, dict) else dict(self._manifest)
+
+    def _record_empty_build_refused(
+        self,
+        live_files_total: int,
+        included_paths: list[str] | None,
+        selected_roots: list[str] | None,
+    ) -> None:
+        scope = "unset" if included_paths is None else f"{len(included_paths)} path(s)"
+        message = (
+            f"Kept the CodeIndex at {self.index_dir} ({live_files_total} files) instead of "
+            f"replacing it with an empty one: this build matched 0 files "
+            f"(included_paths={scope}, roots={selected_roots or 'all'}) and did not come "
+            f"from an explicit Knowledge Scope clear. Clear the scope to empty the index "
+            f"on purpose."
+        )
+        logger.warning("code_index_empty_refused: %s", message)
+        try:
+            from prep.core.audit_log import get_audit_log
+            get_audit_log().record(
+                event_type="code_index_empty_refused",
+                severity="warning",
+                message=message,
+                index_dir=str(self.index_dir),
+                files_total=live_files_total,
+                included_paths_count=None if included_paths is None else len(included_paths),
+                roots=list(selected_roots or []),
+            )
+        except Exception:
+            logger.debug("Could not record code_index_empty_refused audit event", exc_info=True)
 
     def _swap_index_dir(self, new_dir: Path) -> None:
         """Atomically swap the new index directory with the current one.

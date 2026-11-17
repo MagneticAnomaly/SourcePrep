@@ -204,7 +204,9 @@ class PostFlightActions:
             # an explicit clear. A sorted membership set cannot express
             # "never set": it gives [], which empties the CodeIndex of every
             # never-scoped project after each deep-enrichment run (Phase 154,
-            # C2).
+            # C2). Post-flight is an automatic trigger, so it leaves
+            # allow_empty_scope at False: an empty result keeps a populated
+            # index instead of replacing it.
             included_paths = resolve_included_paths(project_id, cfg)
             use_gitignore = bool(cfg.get("use_gitignore", True))
 

@@ -48,6 +48,10 @@ def _ensure_build_fn_registered(project_id: str) -> None:
             # union (Phase 154, C2).
             included_paths = resolve_included_paths(project_id, cfg)
             use_gitignore = bool(cfg.get("use_gitignore", True))
+            # Every route into this function is a user's scope edit (the
+            # /scope and /scopes endpoints and PUT included_paths), so an
+            # empty result is the user's choice and may empty the index.
+            # Automatic triggers never pass this.
             started = build_manager.start_project_build(
                 project,
                 None,
@@ -57,6 +61,7 @@ def _ensure_build_fn_registered(project_id: str) -> None:
                 int(cfg.get("hard_limit_bytes") or 100_000_000),
                 use_gitignore=use_gitignore,
                 included_paths=included_paths,
+                allow_empty_scope=True,
             )
             logger.info("Scope build for %s: started=%s (included_paths=%s)",
                         project_id, started,
