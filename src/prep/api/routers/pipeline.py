@@ -2149,6 +2149,7 @@ def pipeline_force_reset(project_id: str) -> dict[str, Any]:
     """
     from prep.server import _require_project
     _require_project(project_id)
+    _raise_if_rollback_in_progress(project_id)
 
     from prep.services.pipeline_orchestrator import pipeline_orchestrator
     reset = pipeline_orchestrator.force_reset_stale_runs(project_id)

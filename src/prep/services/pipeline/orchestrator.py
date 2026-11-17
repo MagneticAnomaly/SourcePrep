@@ -2606,8 +2606,27 @@ class PipelineOrchestrator:
             self._drop_leftover_rebuild_flag(project_id)
         return reset_groups
 
-    def clear_project(self, project_id: str) -> None:
-        """Remove all pipeline state for a project."""
+    def wait_for_rollback_fence(self, project_id: str, timeout: float) -> bool:
+        """Wait up to ``timeout`` seconds for a rebuild rollback or discard
+        holding the project's fence to finish. True when none holds it."""
+        deadline = time.monotonic() + timeout
+        while self.rollback_in_progress(project_id):
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.05)
+        return True
+
+    def clear_project(self, project_id: str, *, fence_wait: float = 60.0) -> None:
+        """Remove all pipeline state for a project.
+
+        A reset admitted while a rebuild rollback restores files waits for
+        it (bounded by ``fence_wait``) and then proceeds; one that outlasts
+        the wait raises RebuildRollbackInProgress before touching anything
+        (review round 3, finding 4)."""
+        if not self.wait_for_rollback_fence(project_id, fence_wait):
+            raise RebuildRollbackInProgress(
+                "A rebuild rollback is in progress for this project; reset it once it has finished",
+            )
         # Phase 89 WS4: Cancel running builds before clearing state.
         # This ensures scheduler locks are released (via WS2 cancel fix).
         # Infrastructure-initiated cancel (project teardown), NOT user_action.

@@ -884,6 +884,18 @@ def _selective_delete(project_id: str, file_list: list, label: str, dirs: list |
     return ok(result)
 
 
+def _raise_if_rollback_in_progress(project_id: str) -> None:
+    from prep.api.routers.pipeline import _raise_if_rollback_in_progress as check
+
+    check(project_id)
+
+
+def _raise_rollback_in_progress(message: str | None = None) -> None:
+    from prep.api.routers.pipeline import _raise_rollback_in_progress as refuse
+
+    refuse(message)
+
+
 @router.delete("/projects/{project_id}/atlas/destroy")
 def atlas_destroy(project_id: str) -> Dict[str, Any]:
     """Delete only the atlas data for a project.
@@ -1016,6 +1028,8 @@ def _scoped_full_reset(
         _project_trace_indexes,
     )
     proj = _require_project_writable(project_id)
+    # Before any write: never under a rebuild rollback's restore.
+    _raise_if_rollback_in_progress(project_id)
 
     # ── 1. PRE-FLIGHT ──────────────────────────────────────────────
     if _is_project_trace_building(project_id):
@@ -1055,9 +1069,15 @@ def _scoped_full_reset(
     RecoveryManager.invalidate_build_success_marker(project_id)
 
     # ── 3. STOP IN-FLIGHT WORK ─────────────────────────────────────
+    from prep.services.pipeline.orchestrator import RebuildRollbackInProgress
+
     try:
         from prep.services.pipeline_orchestrator import pipeline_orchestrator
         pipeline_orchestrator.clear_project(project_id)
+    except RebuildRollbackInProgress as exc:
+        # A rollback took the fence after the check above and outlasted the
+        # wait: refuse before the wipe rather than wipe under its restore.
+        _raise_rollback_in_progress(str(exc))
     except Exception as e:
         logger.warning(
             "orchestrator.clear_project failed (continuing): %s", e, exc_info=True,
@@ -1403,6 +1423,8 @@ def index_destroy_project(project_id: str, force: bool = False) -> Dict[str, Any
         _project_indexes, _project_trace_indexes, _project_knowledge_indexes,
     )
     proj = _require_project_writable(project_id)
+    # Before any write: never under a rebuild rollback's restore.
+    _raise_if_rollback_in_progress(project_id)
 
     if not force:
         # Refuse if anything is running
@@ -1468,6 +1490,12 @@ def index_destroy_project(project_id: str, force: bool = False) -> Dict[str, Any
             _project_build_threads.pop(project_id, None)
 
     idx_dir = project_index_dir(proj)
+
+    # The deletions below precede this route's clear_project: a rollback
+    # that took the fence since the check above finishes first (bounded).
+    from prep.services.pipeline_orchestrator import pipeline_orchestrator as _po
+    if not _po.wait_for_rollback_fence(project_id, timeout=60.0):
+        _raise_rollback_in_progress()
 
     # Phase 128: Invalidate the build-success marker BEFORE the watcher /
     # data wipe. If anything below fails, the marker is already gone — the

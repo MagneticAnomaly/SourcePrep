@@ -3123,3 +3123,89 @@ def test_an_unowned_completion_still_finishes_the_scope_it_ran_under(attempt_pip
     assert pipeline._complete_rebuild_scope(plain) is True
     assert read_reset_barrier(pid) is None
     assert RebuildAttempt.load(idx_dir) is None and pid not in pipeline._rebuild_attempts
+
+
+# ── Round 3, finding 4: resets during a rollback ──────────────────────────
+
+
+@pytest.fixture
+def reset_client(tmp_path: Path, monkeypatch):
+    """A real registry with one embedded project, as the scoped-reset tests
+    build it; the module globals are monkeypatched so nothing leaks."""
+    from fastapi.testclient import TestClient
+
+    import prep.server as server
+    import prep.services.project_helpers as ph
+    from prep.core.project_registry import ProjectRegistry, project_index_dir
+    from prep.server import app
+    from prep.services.project_helpers import require_project
+
+    reg = ProjectRegistry(db_path=tmp_path / "registry.db")
+    monkeypatch.setattr(server, "_registry", reg)
+    monkeypatch.setattr(ph, "_registry", reg)
+    client = TestClient(app)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    res = client.post("/projects", json={"path": str(repo), "name": "t", "mode": "embedded"})
+    assert res.status_code == 200
+    pid = str(res.json()["data"]["project"]["id"])
+    idx = Path(project_index_dir(require_project(pid)))
+    idx.mkdir(parents=True, exist_ok=True)
+    return client, pid, idx
+
+
+@pytest.mark.parametrize(("method", "path"), [
+    ("delete", "/projects/{pid}/enrichment/full-reset"),
+    ("delete", "/projects/{pid}/finalize/full-reset"),
+    # atlas, group-reasoning and deep-enrichment destroy pass a file_list
+    # _scoped_full_reset does not take: a pre-existing TypeError before any
+    # write. Once fixed they get the check inside _scoped_full_reset.
+    ("delete", "/projects/{pid}/index/destroy?force=true"),
+    ("post", "/projects/{pid}/pipeline/force-reset"),
+])
+def test_a_reset_during_a_rollback_is_refused_before_it_writes(reset_client, method, path):
+    """Review round 3, finding 4: a reset admitted during the restore wiped
+    the index and .checkpoints and retired the attempt under it. Every reset
+    route refuses with the typed 409 before any write."""
+    from prep.services.pipeline.recovery import read_reset_barrier, write_reset_barrier
+    from prep.services.pipeline_orchestrator import pipeline_orchestrator
+
+    client, pid, idx = reset_client
+    for name in ("trace_nodes.jsonl", "trace_epistemic.jsonl", "atlas.json", "concepts_manifest.json"):
+        (idx / name).write_text("kept")
+    assert write_reset_barrier(pid, "rebuild", "all")
+    before = read_reset_barrier(pid)
+    pipeline_orchestrator._rollback_fences.add(pid)
+    try:
+        response = getattr(client, method)(path.format(pid=pid))
+    finally:
+        pipeline_orchestrator._rollback_fences.discard(pid)
+
+    assert response.status_code == 409, response.json()
+    assert response.json()["error"]["code"] == "REBUILD_ROLLBACK_IN_PROGRESS"
+    assert read_reset_barrier(pid)["written_at"] == before["written_at"]
+    for name in ("trace_nodes.jsonl", "trace_epistemic.jsonl", "atlas.json", "concepts_manifest.json"):
+        assert (idx / name).read_text() == "kept"
+
+
+def test_clear_project_waits_for_a_rollback_and_refuses_if_it_outlasts_the_wait(
+    attempt_pipeline,
+):
+    from prep.services.pipeline.orchestrator import RebuildRollbackInProgress
+
+    pipeline, idx_dir = attempt_pipeline
+    pid = "attempt-project"
+    pipeline._rollback_fences.add(pid)
+    try:
+        with pytest.raises(RebuildRollbackInProgress):
+            pipeline.clear_project(pid, fence_wait=0.1)
+    finally:
+        pipeline._rollback_fences.discard(pid)
+
+    pipeline._rollback_fences.add(pid)
+    released = threading.Timer(0.3, lambda: pipeline._rollback_fences.discard(pid))
+    released.start()
+    started = time.monotonic()
+    pipeline.clear_project(pid, fence_wait=5)
+    assert 0.2 < time.monotonic() - started < 5
+    released.join()
