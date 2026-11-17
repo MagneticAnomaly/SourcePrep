@@ -1822,6 +1822,9 @@ def test_rebuild_routes_answer_a_typed_409_during_a_rollback_before_any_barrier_
             "confirm": client.post(
                 f"/projects/{pid}/pipeline/rebuild/stop", json={"confirm_attempt_id": "x" * 32},
             ),
+            "discard": client.post(
+                f"/projects/{pid}/pipeline/rebuild/stop", json={"discard_attempt_id": "x" * 32},
+            ),
             "clear": client.delete(f"/projects/{pid}/pipeline/reset-barrier"),
         }
     for name, response in responses.items():
@@ -2491,3 +2494,158 @@ def test_startup_retires_a_manifest_no_rebuild_barrier_stands_for(live_pipeline,
     assert pid not in po._rebuild_attempts
     assert RebuildAttempt.load(Path(project.path) / ".sourceprep") is None
     assert po._runs[(pid, "deep_enrichment")].rebuild_attempt_id is None
+
+
+# ── Round 2, decision D1: keep the current data ───────────────────────────
+
+
+def _route(pipeline):
+    """The rebuild/stop route against ``pipeline``, without the app's
+    lifespan (its shutdown would close a test's journal)."""
+    from fastapi.testclient import TestClient
+
+    from prep.server import app
+
+    return TestClient(app)
+
+
+def test_rollback_on_a_project_with_concepts_then_keep_current_data_finishes(
+    attempt_pipeline, monkeypatch,
+):
+    """Acceptance: with concept rows cleared, confirmation restores every
+    file, answers incomplete with rerun_stages, and keeps the barrier.
+    Keeping the current data then clears the barrier, retires the attempt,
+    restores nothing more, and leaves the cleared stores' manifests absent
+    so those stages re-run."""
+    from prep.services.pipeline.recovery import read_reset_barrier
+
+    pipeline, idx_dir = attempt_pipeline
+    pid = "attempt-project"
+    (idx_dir / "trace_augmented.jsonl").write_text("before")
+    (idx_dir / "concepts_manifest.json").write_text('{"count": 40}')
+    attempt = _cleared_store_attempt(pipeline, idx_dir, antibodies=0)
+    pipeline._wipe_stage_files_for_rebuild(pid, "catalogue", attempt=attempt)
+    (idx_dir / "trace_augmented.jsonl").write_text("after")
+    attempt.record_write(idx_dir / "trace_augmented.jsonl", idx_dir)
+    attempt.save(idx_dir)
+    monkeypatch.setattr(pipeline, "_emit_pipeline_status", lambda project_id: None)
+    client = _route(pipeline)
+    with patch("prep.services.pipeline_orchestrator.pipeline_orchestrator", pipeline), patch(
+        "prep.services.project_helpers.require_project_writable",
+    ), patch("prep.services.embedder_factory.close_shared_embedders", return_value=0):
+        restore = client.post(
+            f"/projects/{pid}/pipeline/rebuild/stop", json={"confirm_attempt_id": attempt.attempt_id},
+        )
+        assert restore.status_code == 409
+        report = restore.json()["error"]["details"]["rollback"]
+        assert report["preserved_conflicts"] == [] and report["restore_failures"] == []
+        assert report["rerun_stages"] == ["concepts"]
+        assert (idx_dir / "trace_augmented.jsonl").read_text() == "before"
+        assert not (idx_dir / "concepts_manifest.json").exists()
+        assert read_reset_barrier(pid) is not None
+
+        keep = client.post(
+            f"/projects/{pid}/pipeline/rebuild/stop", json={"discard_attempt_id": attempt.attempt_id},
+        )
+
+    assert keep.status_code == 200, keep.json()
+    data = keep.json()["data"]
+    assert data["discarded"] is True and data["rerun_stages"] == ["concepts"]
+    assert read_reset_barrier(pid) is None
+    assert RebuildAttempt.load(idx_dir) is None and pid not in pipeline._rebuild_attempts
+    assert (idx_dir / "trace_augmented.jsonl").read_text() == "before"
+    assert not (idx_dir / "concepts_manifest.json").exists()
+
+
+def test_keep_current_data_stops_an_active_rebuild_without_restoring(live_pipeline, monkeypatch):
+    po, project, j = live_pipeline
+    pid = project.id
+    idx = _seed_index(project)
+    (idx / "trace_modules.jsonl").write_text("BEFORE-MODULES")
+    p1._no_post_deep_side_work(po, monkeypatch)
+    assert write_reset_barrier(pid, "rebuild", "all")
+    started = threading.Event()
+    p1._use_workers(monkeypatch, p1._blocks_until_cancelled(started, only=p1.DEEP[2]))
+    assert po.run_deep_enrichment(pid, force_from_start=True)
+    assert started.wait(timeout=5)
+    run = po._runs[(pid, "deep_enrichment")]
+    attempt = po._rebuild_attempts[pid]
+    slot = po._orchestrator.status(pid, BuildType.CLUSTER)
+    monkeypatch.setattr(po, "_emit_pipeline_status", lambda project_id: None)
+
+    result = po.discard_rebuild_attempt(pid, attempt.attempt_id)
+
+    assert result["discarded"] is True and result["barrier_cleared"] is True
+    assert slot.cancel_token.is_cancelled and not slot.thread.is_alive()
+    assert run.state.value == "cancelled"
+    assert not (idx / "trace_modules.jsonl").exists(), "keeping current data restored a file"
+    assert read_reset_barrier(pid) is None
+    assert RebuildAttempt.load(idx) is None
+    assert pid not in po._force_from_start_runs
+    assert po._start_blocker(pid) is None
+
+
+def test_keep_current_data_refuses_a_stale_attempt_and_leaves_other_runs(
+    live_pipeline, monkeypatch,
+):
+    po, project, j = live_pipeline
+    pid = project.id
+    attempt, _row = _failed_deep_rebuild(po, project, monkeypatch)
+    with pytest.raises(ValueError, match="no longer current"):
+        po.discard_rebuild_attempt(pid, "0" * 32)
+    started, release = threading.Event(), threading.Event()
+
+    def unrelated(slot, progress_cb):
+        started.set()
+        release.wait(timeout=10)
+        return {"ok": True}
+
+    assert po._orchestrator.start(pid, BuildType.ARCHEOLOGY, unrelated)
+    assert started.wait(timeout=5)
+    slot = po._orchestrator.status(pid, BuildType.ARCHEOLOGY)
+    monkeypatch.setattr(po, "_emit_pipeline_status", lambda project_id: None)
+    try:
+        result = po.discard_rebuild_attempt(pid, attempt.attempt_id)
+        assert result["discarded"] is True
+        assert slot.thread.is_alive() and not slot.cancel_token.is_cancelled
+    finally:
+        release.set()
+        slot.thread.join(timeout=5)
+    assert read_reset_barrier(pid) is None
+
+
+def test_a_manifest_that_cannot_be_retired_after_a_restore_says_files_were_restored(
+    attempt_pipeline, monkeypatch,
+):
+    """Review round 2, finding 8: once the files are restored and the
+    barrier cleared, failing to retire the manifest was answered 409
+    REBUILD_ROLLBACK_REFUSED, as if nothing had happened. It is its own
+    outcome, with the rollback report."""
+    from prep.services.pipeline.recovery import read_reset_barrier, write_reset_barrier
+
+    pipeline, idx_dir = attempt_pipeline
+    pid = "attempt-project"
+    (idx_dir / "trace_augmented.jsonl").write_text("before")
+    assert write_reset_barrier(pid, "rebuild", "all")
+    pipeline._wipe_rebuild_caches(pid, scope="all")
+    attempt = pipeline._rebuild_attempts[pid]
+    pipeline._wipe_stage_files_for_rebuild(pid, "catalogue", attempt=attempt)
+    (idx_dir / "trace_augmented.jsonl").write_text("after")
+    attempt.record_write(idx_dir / "trace_augmented.jsonl", idx_dir)
+    attempt.save(idx_dir)
+    monkeypatch.setattr(pipeline, "_emit_pipeline_status", lambda project_id: None)
+    monkeypatch.setattr(pipeline, "_finish_rebuild_attempt", lambda *a, **k: False)
+    with patch("prep.services.pipeline_orchestrator.pipeline_orchestrator", pipeline), patch(
+        "prep.services.project_helpers.require_project_writable",
+    ):
+        response = _route(pipeline).post(
+            f"/projects/{pid}/pipeline/rebuild/stop", json={"confirm_attempt_id": attempt.attempt_id},
+        )
+
+    assert response.status_code == 500
+    error = response.json()["error"]
+    assert error["code"] == "REBUILD_ATTEMPT_NOT_RETIRED"
+    assert error["details"]["rollback"]["complete"] is True
+    assert "trace_augmented.jsonl" in error["details"]["rollback"]["restored"]
+    assert (idx_dir / "trace_augmented.jsonl").read_text() == "before"
+    assert read_reset_barrier(pid) is None

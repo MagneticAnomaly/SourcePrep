@@ -338,6 +338,15 @@ class RebuildRollbackInProgress(RuntimeError):
     """A rebuild rollback or discard holds this project's fence."""
 
 
+class RebuildAttemptNotRetired(Exception):
+    """Files were handled and the barrier cleared, but the attempt's
+    manifest could not be retired. ``result`` is the operation's report."""
+
+    def __init__(self, message: str, result: dict[str, Any]) -> None:
+        super().__init__(message)
+        self.result = result
+
+
 ROLLBACK_IN_PROGRESS_DETAIL = (
     "A rebuild rollback is in progress for this project; start again once it has finished."
 )
@@ -5406,9 +5415,94 @@ class PipelineOrchestrator:
                 attempt.save(idx_dir)
             return result
         if not self._finish_rebuild_attempt(project_id, attempt_id=attempt_id):
-            raise RuntimeError("Rebuild attempt changed during rollback; its manifest was retained")
+            raise RebuildAttemptNotRetired(
+                "Files were restored and the barrier cleared, but the rebuild attempt "
+                "record could not be retired",
+                result,
+            )
         with self._lock:
             # A newer rebuild admitted meanwhile owns the flag now.
+            if project_id not in self._rebuild_attempts:
+                self._force_from_start_runs.discard(project_id)
+        self._emit_pipeline_status(project_id)
+        return result
+
+    def discard_rebuild_attempt(self, project_id: str, attempt_id: str) -> dict[str, Any]:
+        """Keep the current data: end the attempt without restoring anything.
+
+        Decision D1, the explicit exit beside Restore (and after an
+        incomplete one). Under the rollback fence and only for the current
+        attempt: cancels the attempt's own live runs without revert and
+        waits (bounded) for its workers, leaves every other run and worker
+        alone, clears the barrier while the manifest still names the
+        attempt, then retires the attempt. A cleared store's manifest is
+        removed (as a restore would) so its stage re-runs; nothing else on
+        disk changes.
+        """
+        with self._rollback_fence(project_id):
+            return self._discard_rebuild_attempt(project_id, attempt_id)
+
+    def _discard_rebuild_attempt(self, project_id: str, attempt_id: str) -> dict[str, Any]:
+        from prep.core.project_registry import project_index_dir
+        from prep.services.project_helpers import require_project
+
+        idx_dir = Path(project_index_dir(require_project(project_id)))
+        attempt = self._load_rebuild_attempt(project_id, idx_dir)
+        if attempt is None or attempt.attempt_id != attempt_id:
+            raise ValueError("Rebuild attempt is no longer current or its manifest is unreadable")
+
+        with self._lock:
+            owned = [
+                run.group for key, run in self._runs.items()
+                if key[0] == project_id and (run.is_active or run.is_paused)
+                and run.rebuild_attempt_id == attempt_id
+            ]
+        for group in owned:
+            self._cancel_group(project_id, group, revert=False, rebuild_attempt_id=attempt_id)
+        deadline = time.monotonic() + 30
+        for slot in self._orchestrator.all_slots(project_id):
+            if (
+                slot.thread is not None and slot.thread.is_alive()
+                and getattr(slot.cancel_token, "attempt_id", None) == attempt_id
+            ):
+                slot.thread.join(timeout=max(0, deadline - time.monotonic()))
+                if slot.thread.is_alive():
+                    logger.warning(
+                        "[%s] A cancelled worker of discarded attempt %s is still stopping",
+                        project_id, attempt_id,
+                    )
+
+        # A cleared store's manifest describes rows that no longer exist:
+        # the same rule as a restore removes it, so the stage re-runs.
+        _conflicts, _missing, actions, _cp = attempt._restoration_plan(idx_dir)
+        for relative in attempt._rerun_manifests():
+            if relative in actions and actions[relative] is None:
+                try:
+                    (idx_dir / relative).unlink()
+                except OSError:
+                    logger.exception("[%s] Could not remove %s", project_id, relative)
+        # Stages an earlier, incomplete confirmation restored are restored.
+        restored = [rel for rel, entry in attempt.files.items() if entry.get("restored")]
+        for stage in attempt.restored_stages(restored):
+            try:
+                self.record_stage_restored(project_id, StageId(stage))
+            except (ValueError, KeyError):
+                continue
+
+        result: dict[str, Any] = {
+            "discarded": False,
+            "barrier_cleared": self._clear_attempt_barrier(project_id, attempt_id),
+            "rerun_stages": sorted(attempt.rerun_stages),
+        }
+        if not result["barrier_cleared"]:
+            return result
+        if not self._finish_rebuild_attempt(project_id, attempt_id=attempt_id):
+            raise RebuildAttemptNotRetired(
+                "The barrier was cleared but the rebuild attempt record could not be retired",
+                result,
+            )
+        result["discarded"] = True
+        with self._lock:
             if project_id not in self._rebuild_attempts:
                 self._force_from_start_runs.discard(project_id)
         self._emit_pipeline_status(project_id)

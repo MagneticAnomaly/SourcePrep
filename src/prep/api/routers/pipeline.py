@@ -1789,6 +1789,9 @@ async def pipeline_status(project_id: str) -> dict[str, Any]:
 class RebuildStopRequest(BaseModel):
     preview: bool = False
     confirm_attempt_id: str | None = None
+    # Decision D1: keep the current data, ending this attempt without
+    # restoring anything.
+    discard_attempt_id: str | None = None
 
 
 @router.post("/projects/{project_id}/pipeline/cancel")
@@ -1850,23 +1853,33 @@ def pipeline_cancel(project_id: str, req: CancelRequest) -> dict[str, Any]:
 
 @router.post("/projects/{project_id}/pipeline/rebuild/stop")
 def pipeline_rebuild_stop(project_id: str, req: RebuildStopRequest | None = None) -> dict[str, Any]:
-    """Phase 117: atomically cancel an active rebuild and clear the barrier.
+    """Stop a rebuild: preview, restore (DEC-8), keep current data, or plain.
 
-    Behavior:
-    - Reads the barrier to learn whether a rebuild (sync / enrichment / all)
-      is in flight.
-    - Cancels the project's live run, active or paused, whichever group
-      holds it, and the cancel reverts the rebuild (F-84). The temp files
-      the stage wrote never swap in (atomic-swap guarantee), so the
-      pre-rebuild data for the currently-running stage remains the live copy.
-    - Clears the barrier.
-    - Idempotent: succeeds even if no rebuild is active.
+    One request body field selects the mode:
+
+    - ``preview``: describe the current rebuild attempt's restoration
+      (files, conflicts, missing evidence, rerun_stages). Read-only.
+    - ``confirm_attempt_id``: restore that attempt's files under the
+      rollback fence (``confirm_rebuild_rollback``). An incomplete result
+      is 409 REBUILD_ROLLBACK_INCOMPLETE and keeps the attempt and barrier.
+    - ``discard_attempt_id`` (decision D1): keep the current data. Cancels
+      the attempt's own runs, restores nothing, clears the barrier and
+      retires the attempt (``discard_rebuild_attempt``).
+    - none (plain Stop, for a rebuild with no attempt): cancels the
+      project's live runs without any restore, clears the barrier and
+      retires any attempt. Idempotent when no rebuild is active.
+
+    Every mode but preview answers 409 REBUILD_ROLLBACK_IN_PROGRESS while
+    another rollback or discard holds the project's fence.
     """
     from prep.services.project_helpers import require_project_writable
     require_project_writable(project_id)
 
     from prep.services.pipeline import recovery
-    from prep.services.pipeline.orchestrator import RebuildRollbackInProgress
+    from prep.services.pipeline.orchestrator import (
+        RebuildAttemptNotRetired,
+        RebuildRollbackInProgress,
+    )
     from prep.services.pipeline_orchestrator import pipeline_orchestrator
 
     if req is not None and req.confirm_attempt_id:
@@ -1874,6 +1887,11 @@ def pipeline_rebuild_stop(project_id: str, req: RebuildStopRequest | None = None
             result = pipeline_orchestrator.confirm_rebuild_rollback(project_id, req.confirm_attempt_id)
         except RebuildRollbackInProgress as exc:
             _raise_rollback_in_progress(str(exc))
+        except RebuildAttemptNotRetired as exc:
+            raise ApiException(
+                status_code=500, code="REBUILD_ATTEMPT_NOT_RETIRED", message=str(exc),
+                details={"rollback": exc.result},
+            ) from exc
         except (ValueError, RuntimeError) as exc:
             raise ApiException(status_code=409, code="REBUILD_ROLLBACK_REFUSED", message=str(exc)) from exc
         except OSError as exc:
@@ -1904,6 +1922,38 @@ def pipeline_rebuild_stop(project_id: str, req: RebuildStopRequest | None = None
                 details={"rollback": result},
             )
         return ok({"stopped": True, "rollback": result})
+
+    if req is not None and req.discard_attempt_id:
+        try:
+            discarded = pipeline_orchestrator.discard_rebuild_attempt(
+                project_id, req.discard_attempt_id,
+            )
+        except RebuildRollbackInProgress as exc:
+            _raise_rollback_in_progress(str(exc))
+        except RebuildAttemptNotRetired as exc:
+            raise ApiException(
+                status_code=500, code="REBUILD_ATTEMPT_NOT_RETIRED", message=str(exc),
+                details={"discard": exc.result},
+            ) from exc
+        except (ValueError, RuntimeError) as exc:
+            raise ApiException(status_code=409, code="REBUILD_ROLLBACK_REFUSED", message=str(exc)) from exc
+        except OSError as exc:
+            raise ApiException(
+                status_code=500, code="REBUILD_ROLLBACK_IO_ERROR",
+                message=f"The rebuild attempt could not be read or retired: {exc}",
+            ) from exc
+        if not discarded.get("barrier_cleared", False):
+            raise ApiException(
+                status_code=500, code="REBUILD_STOP_INCOMPLETE",
+                message="The rebuild barrier could not be removed; the attempt was kept",
+                details={"discard": discarded},
+            )
+        try:
+            from prep.services.embedder_factory import close_shared_embedders
+            close_shared_embedders(active_project_id=project_id)
+        except Exception:
+            logger.debug("rebuild/stop: close_shared_embedders failed (non-fatal)", exc_info=True)
+        return ok({"stopped": True, **discarded})
 
     if req is not None and req.preview:
         return ok(pipeline_orchestrator.rebuild_rollback_preview(project_id))
