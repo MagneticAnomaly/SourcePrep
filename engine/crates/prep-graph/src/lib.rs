@@ -707,6 +707,20 @@ impl TraceGraph {
             return None;
         }
 
+        // From a Python or JS/TS importer, a specifier that does not point
+        // into the project names a package: the Python parser has already
+        // tried every source root, and JS/TS reach project files through
+        // relative paths or aliases. Matching such a leaf against project
+        // file stems wired `from unittest.mock import patch` to mock.ts and
+        // `import React from 'react'` to react.tsx. Other languages keep
+        // the stem fallback, because their in-project module paths (Java
+        // packages under src/main/java, Go module paths) do not start at a
+        // first-party root.
+        let in_project = points_into_project(module_name, first_party);
+        if !in_project && importer_names_packages_by_specifier(importer_path) {
+            return None;
+        }
+
         let leaf = module_name
             .rsplit(|c: char| c == '.' || c == '/' || c == '\\' || c == ':')
             .next()
@@ -720,7 +734,7 @@ impl TraceGraph {
             // `pathlib` or `typing.List` is a third-party name, and matching
             // it against project symbols wired `from pathlib import Path` to
             // whichever file defined a public `path`.
-            if symbol_lookup_allowed(module_name, first_party) {
+            if in_project {
                 if let Some(file_path) = symbol_to_file.get(&leaf_lower) {
                     return Some(file_path.clone());
                 }
@@ -1019,16 +1033,19 @@ fn first_party_roots(file_paths: &[String]) -> std::collections::HashSet<String>
     roots
 }
 
-/// Whether `module_name` may be resolved through the project's symbol
-/// table. Relative specifiers point into the project by construction. A
-/// bare name (one segment, such as `path` or `react`) names a package, and
-/// a dotted specifier counts only when its first segment is a first-party
-/// root; `node:` specifiers are rejected before this is consulted.
-fn symbol_lookup_allowed(
+/// Whether `module_name` points into the project, which gates resolving it
+/// through the symbol table (always) and through file stems (for Python
+/// and JS/TS importers). Relative specifiers and the `@/` and `~/` path
+/// aliases point into the project by construction; an npm scope always has
+/// a name after `@`. A bare name (one segment, such as `path` or `react`)
+/// names a package, and a dotted specifier counts only when its first
+/// segment is a first-party root. `node:` specifiers are rejected before
+/// this is consulted.
+fn points_into_project(
     module_name: &str,
     first_party: &std::collections::HashSet<String>,
 ) -> bool {
-    if module_name.starts_with("./") || module_name.starts_with("../") {
+    if ["./", "../", "@/", "~/"].iter().any(|p| module_name.starts_with(p)) {
         return true;
     }
     let segments: Vec<&str> = module_name
@@ -1036,6 +1053,22 @@ fn symbol_lookup_allowed(
         .filter(|s| !s.is_empty())
         .collect();
     segments.len() >= 2 && first_party.contains(&segments[0].to_lowercase())
+}
+
+/// Whether the importing file's language names packages by specifier: in
+/// Python and JS/TS a specifier that does not point into the project is a
+/// package name, never a project file.
+fn importer_names_packages_by_specifier(importer_path: Option<&str>) -> bool {
+    let Some(ext) = importer_path
+        .and_then(|p| Path::new(p).extension())
+        .and_then(|e| e.to_str())
+    else {
+        return false;
+    };
+    matches!(
+        ext,
+        "py" | "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" | "mts" | "cts"
+    )
 }
 
 /// Normalize a relative path by resolving `.` and `..` components.
@@ -2017,6 +2050,81 @@ mod tests {
                 "file:app/main.py".to_string(),
                 "file:app/widgets/core.py".to_string(),
             )],
+        );
+    }
+
+    #[test]
+    fn test_package_specifiers_do_not_resolve_by_file_stem() {
+        // With the Python parser recording `unittest.mock` instead of the
+        // imported name, its leaf matched the unique stem of mock.ts and
+        // made it a hub of 168 Python test files. npm packages have the
+        // same shape: `react` and `@storybook/react` matched react.tsx.
+        let nodes = vec![
+            file_node("packages/ui/src/api/mock.ts"),
+            file_node("packages/ui/src/api/react.tsx"),
+            file_node("tests/test_a.py"),
+            file_node("packages/ui/src/view.tsx"),
+            external_module("unittest.mock"),
+            external_module("react"),
+            external_module("@storybook/react"),
+        ];
+        let edges = vec![
+            external_import("tests/test_a.py", "unittest.mock", 1),
+            external_import("packages/ui/src/view.tsx", "react", 1),
+            external_import("packages/ui/src/view.tsx", "@storybook/react", 2),
+        ];
+        let mut graph = TraceGraph::from_parts(nodes, edges);
+        graph.resolve_imports(Path::new("."));
+
+        for (source, target) in import_targets(&graph) {
+            assert!(target.starts_with("ext:"), "{source} -> {target}");
+        }
+    }
+
+    #[test]
+    fn test_path_alias_specifier_still_resolves_by_file_stem() {
+        // `@/` is a tsconfig path alias, not an npm scope; when the alias
+        // config is not at the repository root the stem fallback is what
+        // resolves it.
+        let nodes = vec![
+            file_node("websites/apps/marketing/src/lib/links.ts"),
+            file_node("websites/apps/marketing/src/app/page.tsx"),
+            external_module("@/lib/links"),
+        ];
+        let edges = vec![external_import(
+            "websites/apps/marketing/src/app/page.tsx",
+            "@/lib/links",
+            1,
+        )];
+        let mut graph = TraceGraph::from_parts(nodes, edges);
+        graph.resolve_imports(Path::new("."));
+
+        assert_eq!(
+            import_targets(&graph)[0].1,
+            "file:websites/apps/marketing/src/lib/links.ts",
+        );
+    }
+
+    #[test]
+    fn test_java_package_specifier_still_resolves_by_file_stem() {
+        // Java packages live under src/main/java, so `com` is not a
+        // first-party root; the stem fallback keeps resolving them.
+        let nodes = vec![
+            file_node("src/main/java/com/example/Foo.java"),
+            file_node("src/main/java/com/example/App.java"),
+            external_module("com.example.Foo"),
+        ];
+        let edges = vec![external_import(
+            "src/main/java/com/example/App.java",
+            "com.example.Foo",
+            3,
+        )];
+        let mut graph = TraceGraph::from_parts(nodes, edges);
+        graph.resolve_imports(Path::new("."));
+
+        assert_eq!(
+            import_targets(&graph)[0].1,
+            "file:src/main/java/com/example/Foo.java",
         );
     }
 }
