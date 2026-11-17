@@ -163,7 +163,7 @@ describe('GraphEnrichmentPipeline — rows resolve from S1 (Phase 145 v2 M1)', (
     // knowledge still have the prior run's data, so their cold state is
     // 'complete'. No barrier: this is the resolver itself, not freeze-green.
     // useEnrichment sets fastCurrentStage only for running / queued /
-    // pausing / recovering, so a paused run reaches the legacy props as a
+    // pausing, so a paused run reaches the legacy props as a
     // phase and a paused stage alone.
     render(
       <GraphEnrichmentPipeline

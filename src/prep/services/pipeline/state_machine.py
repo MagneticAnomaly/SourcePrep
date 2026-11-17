@@ -16,7 +16,6 @@ States:
     CANCELLED   — Cancelled by user
     COMPLETED   — All stages finished successfully
     FAILED      — A stage failed (actual error, not pause/cancel)
-    RECOVERING  — Crash detected, restoring from checkpoint
 
 Valid transitions::
 
@@ -33,10 +32,6 @@ Valid transitions::
       │         CANCELLING ──→ CANCELLED
       │
       │         FAILED ←── (stage error from RUNNING)
-      │
-      └──── RECOVERING ──→ RUNNING (resume from checkpoint)
-                   │
-                   └──→ FAILED (recovery failed)
 
 Ownership (Phase 145, 2026-10-06):
     This machine is the canonical store for "is the group's run active",
@@ -93,7 +88,10 @@ Ownership (Phase 145, 2026-10-06):
       ``POST /pipeline/stages/{id}/restore``; Phase 145 M1 review). Takes
       the lock; no event, no history. Journaled (``stage_restored``).
 
-    RECOVERING and CRASH_DETECTED / RECOVERY_* have no callers.
+    Crash recovery is not an S1 state: the journal marks a run whose
+    heartbeat stopped ``crashed`` and the crashed-runs banner offers
+    ``recover_crashed_runs``. RECOVERING and its three events were never
+    fired and were deleted 2026-11-17 (Phase 145 DEC-6).
 """
 
 from __future__ import annotations
@@ -171,7 +169,6 @@ class PipelineState(str, enum.Enum):
     CANCELLED = "cancelled"
     COMPLETED = "completed"
     FAILED = "failed"
-    RECOVERING = "recovering"
 
 
 # ── Transition table ─────────────────────────────────────────────
@@ -192,9 +189,6 @@ class Event(str, enum.Enum):
     CANCEL = "cancel"
     STAGE_STOPPED = "stage_stopped"
     STAGE_FAILED = "stage_failed"
-    CRASH_DETECTED = "crash_detected"
-    RECOVERY_SUCCEEDED = "recovery_succeeded"
-    RECOVERY_FAILED = "recovery_failed"
     RESET = "reset"
 
 
@@ -259,11 +253,6 @@ _TRANSITIONS: Dict[tuple, PipelineState] = {
     (PipelineState.RUNNING, Event.STAGE_FAILED): PipelineState.FAILED,
     (PipelineState.PAUSING, Event.STAGE_FAILED): PipelineState.FAILED,
 
-    # Crash recovery
-    (PipelineState.IDLE, Event.CRASH_DETECTED): PipelineState.RECOVERING,
-    (PipelineState.RECOVERING, Event.RECOVERY_SUCCEEDED): PipelineState.RUNNING,
-    (PipelineState.RECOVERING, Event.RECOVERY_FAILED): PipelineState.FAILED,
-
     # Reset (return to idle from any terminal state)
     (PipelineState.COMPLETED, Event.RESET): PipelineState.IDLE,
     (PipelineState.FAILED, Event.RESET): PipelineState.IDLE,
@@ -285,7 +274,6 @@ ACTIVE_STATES: Set[PipelineState] = {
     PipelineState.RUNNING,
     PipelineState.PAUSING,
     PipelineState.CANCELLING,
-    PipelineState.RECOVERING,
 }
 
 
@@ -662,10 +650,6 @@ class PipelineGroupStateMachine:
         elif event == Event.RESUME:
             self.finished_at = None
             self.error = None
-
-        elif event == Event.RECOVERY_FAILED:
-            self.error = detail or "Crash recovery failed"
-            self.finished_at = now
 
         elif event == Event.RESET:
             self.current_stage_index = 0

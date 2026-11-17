@@ -1142,17 +1142,6 @@ class TestWaitForPipelineIdleStrictness:
         }))
         assert wait_for_pipeline_idle("http://x", "pid", max_seconds=0.3) is False
 
-    def test_recovering_treated_as_busy(self, monkeypatch):
-        """recovering means daemon-restart mid-stage; the run is still in
-        flight and the next /pipeline/rebuild WILL conflict if we proceed.
-        """
-        import tools.phase145_uat.run_session as rs
-        monkeypatch.setattr(rs.httpx, "get", self._mk_fake_get({
-            "fast_sync": "completed", "deep_enrichment": "recovering",
-            "finalize": "idle",
-        }))
-        assert wait_for_pipeline_idle("http://x", "pid", max_seconds=0.3) is False
-
     def test_cancelling_treated_as_busy(self, monkeypatch):
         """We just posted cancel; daemon is acknowledging. Waiting through
         cancelling → cancelled is the WHOLE POINT of the helper.
@@ -1467,9 +1456,6 @@ class TestIsAnyRunningStrictness:
         in-flight so watch_until_idle keeps polling."""
         assert is_any_running(self._wrap("paused")) is True
 
-    def test_recovering_is_running(self):
-        assert is_any_running(self._wrap("recovering")) is True
-
     def test_cancelling_is_running(self):
         assert is_any_running(self._wrap("cancelling")) is True
 
@@ -1560,7 +1546,8 @@ class TestActivePipelinePhasesPinnedToCanonical:
     claimed it was, but no test existed. Pin it now.
 
     Per state_machine.py:202-208, canonical `ACTIVE_STATES` is
-    {QUEUED, RUNNING, PAUSING, CANCELLING, RECOVERING}. The harness's
+    {QUEUED, RUNNING, PAUSING, CANCELLING} (RECOVERING was deleted
+    2026-11-17, DEC-6). The harness's
     `ACTIVE_PIPELINE_PHASES` INTENTIONALLY diverges by:
       - EXCLUDING `queued` (no current_stage to anchor against)
       - INCLUDING `paused` (still holds a stage row, observable)
@@ -1568,10 +1555,10 @@ class TestActivePipelinePhasesPinnedToCanonical:
     """
 
     def test_active_pipeline_phases_matches_documented_set(self):
-        # Pin the exact 5-phase set. If invariants.py is edited, this
+        # Pin the exact 4-phase set. If invariants.py is edited, this
         # forces the editor to also update the rationale comment.
         assert ACTIVE_PIPELINE_PHASES == frozenset({
-            "running", "pausing", "paused", "recovering", "cancelling",
+            "running", "pausing", "paused", "cancelling",
         }), (
             f"ACTIVE_PIPELINE_PHASES drifted from documented set. "
             f"Current: {ACTIVE_PIPELINE_PHASES}. If this is intentional, "
@@ -1652,7 +1639,7 @@ class TestVerdictEligiblePhases:
         refactor adds these phases, this test fails — forcing the
         author to revisit the false-positive concern.
         """
-        for transitional in ("pausing", "cancelling", "recovering"):
+        for transitional in ("pausing", "cancelling"):
             assert transitional not in _VERDICT_ELIGIBLE_PHASES, (
                 f"{transitional!r} has a TRANSITIONAL current_stage; "
                 f"emitting verdicts would produce false positives. "

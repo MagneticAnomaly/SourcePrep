@@ -54,6 +54,7 @@
 | 2026-10-28 | Integration review of the 3e5f6924 merge (`wf_e878fd63`, code at `961c096a`). §5.3: a cancel for a group with no run reverts only a rebuild no run is left for (`_revert_runless_rebuild`: the flag, a barrier with reason `rebuild`, no registered run of the project), and otherwise leaves the flag for the cancel of the live group; Stop rebuild, the forced full reset and `clear_project` cancel the project's live runs (`cancel_live_runs`), and the maintenance cancels pass `revert=False`; the F-84 revert cancels the project's running or queued runs before it copies (slot cancelled, scheduler released, row closed; the worker is told to stop and nothing waits for it) and retires a paused run it drops (marker cleared, row closed); a cancel reads the rebuild flag in the hold that cancels the run; the main-path revert is not gated on a rebuild barrier (gap). §5.2 follows: the revert retires a PAUSED run it drops, and leaves a PAUSING one to its pause (gap). §5.4 and §4: the rebuild flag is set in the hold that registers its forced run and discarded where the forced work ends (completion unless it continued or parked, every failure path, a cancel, `clear_project`); a Rebuild All that fails in-session loses the flag, and its failed and completed runs stay registered, so its Stop rebuild does not revert, while after a restart U22 re-marks the flag, no terminal run is registered and the same Stop does (owner decision, ROADMAP §9); Stop rebuild gets a bullet. §7.1 "Project switch": the toggles update the selected project's loaded config from refs, send diff-only writes and put the config back when the write fails; `PUT /projects/{id}` deep-merges `advanced` and `auto_rebuild`; the config load keeps every server field over `DEFAULT_CONFIG`; the config writes of `saveConfig`, the toggles and the Run click's trace diff are tracked per project and a load that overlapped one loads again; a Run click before the config loads still sends the trace diff; `fetchTraceCoverage` reads the current trace status; a trace hydration whose attempts all fail keeps loading and retries with backoff; file-tree refreshes, fetches and folder expands are bound to the selected project. | test_phase145_p1_pausing_and_slot_reset.py, test_scoped_full_reset.py, tests/api/routers/test_pipeline_rebuild_stop.py, test_pipeline_orchestrator.py (`TestRebuildFlagOwnership`), test_orchestrator_single_stage.py, test_project_update_auto_config_merge.py, useProjectManagerConfig.test.tsx, useTraceSystemRun.test.tsx, projectScopedHooks.test.tsx |
 | 2026-11-17 | §6.5: M3d shipped. `/projects/{id}/watch/status` serves the watcher's last 20 decisions (source, action, reason, detail) and `consecutive_trigger_failures`; the target note is replaced by the decision table. Records the coverage-check deadlock on the pending-changes path (`16de446f` → M3d) and its fix. | `watcher.py` `_record_decision`; `test_phase145_m3d_watcher_decisions.py` |
 | 2026-11-17 | §6.2: a write-guard block and the post-structural 0-nodes check fail the stage they reject (`fail_completed_stage`), not the stage after it; S1 and the journal now name the same stage. Records that the post-structural site journals its failure since `8d67ff94`. §6.3: a stage disabled by config advances the run once (the M2 double advance from `7198b96e` is fixed). | `test_phase145_p1_pausing_and_slot_reset.py` (`test_the_write_guard_fails_the_stage_it_guards`, `test_fail_completed_stage_refuses_a_terminal_run`, the zero-nodes case); `test_disabled_stages.py` |
+| 2026-11-17 | M2 remainder. §1: RECOVERING and `CRASH_DETECTED` / `RECOVERY_SUCCEEDED` / `RECOVERY_FAILED` deleted (DEC-6), `STAGE_RECORDED` added to the event list, and the five "active" sets documented side by side with what each gates (E15). §2: the three unreachable RECOVERING rows removed. §6.7 rewritten as the journal path only. §7.1: `ACTIVE_PHASES` loses `recovering`. The dashboard's four local copies of its running-flag set are one constant, `RUNNING_FLAG_PHASES`. | `state_machine.py`; `test_pipeline_state_machine.py` (`TestNoRecoveringState`); `stageResolver.ts`; `hooks/pipelinePhases.ts` |
 
 ---
 
@@ -73,19 +74,28 @@
 `src/prep/services/pipeline/state_machine.py` — one `PipelineGroupStateMachine` per (project, group) run.
 
 ```
-PipelineState (10):
-    IDLE  QUEUED  RUNNING  PAUSING  PAUSED  CANCELLING  CANCELLED  COMPLETED  FAILED  RECOVERING
+PipelineState (9):
+    IDLE  QUEUED  RUNNING  PAUSING  PAUSED  CANCELLING  CANCELLED  COMPLETED  FAILED
 
-Event (15):
-    START  ENQUEUE  CAPACITY_AVAILABLE  STAGE_COMPLETED  ALL_STAGES_DONE  STAGE_FAILED
-    PAUSE  STAGE_FLUSHED  RESUME  CANCEL  STAGE_STOPPED
-    CRASH_DETECTED  RECOVERY_SUCCEEDED  RECOVERY_FAILED  RESET
+Event (13):
+    START  STAGE_RECORDED  ENQUEUE  CAPACITY_AVAILABLE  STAGE_COMPLETED  ALL_STAGES_DONE
+    STAGE_FAILED  PAUSE  STAGE_FLUSHED  RESUME  CANCEL  STAGE_STOPPED  RESET
 
-TERMINAL_STATES = {COMPLETED, FAILED, CANCELLED}                        (:195)
-ACTIVE_STATES   = {QUEUED, RUNNING, PAUSING, CANCELLING, RECOVERING}    (:202)
+TERMINAL_STATES = {COMPLETED, FAILED, CANCELLED}                (:265)
+ACTIVE_STATES   = {QUEUED, RUNNING, PAUSING, CANCELLING}        (:272)
 ```
 
-PAUSED is neither active nor terminal. `is_paused` is its own property.
+PAUSED is neither active nor terminal. `is_paused` is its own property. RECOVERING and its three events (`CRASH_DETECTED`, `RECOVERY_SUCCEEDED`, `RECOVERY_FAILED`) were never fired and were deleted on 2026-11-17 (DEC-6); crash recovery runs through the journal (§6.7). `STAGE_RECORDED` is a history-only event: the `mark_*` writers append it, and it has no row in the transition table (M2).
+
+**"Active" means different things in different places.** Each set below gates something different. Cite the one you mean:
+
+| Set | Where | Phases | What it gates |
+|---|---|---|---|
+| `ACTIVE_STATES` | S1, `state_machine.py:272` | queued, running, pausing, cancelling | `is_active`; `/pipeline/status` `any_running`; whether a new start is refused |
+| `ACTIVE_PHASES` | `@prep/ui` `stageResolver.ts:67` | the same four | no journal view while a live run is in one of them (A4, §7.1) |
+| `POSITIONAL_PHASES` | `stageResolver.ts:59` | queued, running, pausing, paused, cancelling | which runs anchor positional rules (downstream rows not_built); PAUSED is included because a paused run has not reached its downstream stages |
+| `RUNNING_FLAG_PHASES` | dashboard `hooks/pipelinePhases.ts` | queued, running, pausing | whether a group's running flags (SYNC_RUNNING, trace `building`) stay set; a cancelling run drops them |
+| `ACTIVE_PIPELINE_PHASES` | harness `tools/phase145_uat/invariants.py:103` | running, pausing, paused, cancelling | which groups invariants I1/I3/I13 check (a current stage exists); queued has none yet |
 
 ### 1.1 Stage-result vocabulary (`stage_results: Dict[str, str]`)
 
@@ -135,9 +145,6 @@ From `_TRANSITIONS`. Anything absent is rejected (`transition()` returns False; 
 | PAUSED | ALL_STAGES_DONE | COMPLETED | self-heal for settled paused runs (`reconcile_if_settled`) |
 | PAUSED | CANCEL | CANCELLED | |
 | CANCELLING | STAGE_STOPPED | CANCELLED | `_cancel_group` fires this synchronously after CANCEL |
-| IDLE | CRASH_DETECTED | RECOVERING | **unreachable: no caller fires CRASH_DETECTED** |
-| RECOVERING | RECOVERY_SUCCEEDED | RUNNING | **unreachable** |
-| RECOVERING | RECOVERY_FAILED | FAILED | **unreachable** |
 | COMPLETED / FAILED / CANCELLED / PAUSED / QUEUED | RESET | IDLE | |
 
 **Not transitions, but state changes:** the skip paths and the resume/hydration paths use S1's locked recording methods. `mark_stage_skipped`, `mark_user_stopped`, `mark_restored_from_backup` and `mark_prior_stages_completed` append a `STAGE_RECORDED` history entry under S1's lock; skip paths retain their explicit index advance, while worker completion retains `STAGE_COMPLETED` ordering. This is M2's writer-side ownership boundary.
@@ -376,7 +383,7 @@ The live side applies rule 7 too. Once a solo Regenerate and the finalize group 
 
 ### 6.7 Crash detected mid-run
 
-**Unreachable today.** Nothing fires `CRASH_DETECTED`. Crash handling actually runs through the journal (`recover_crashed_runs`) and the crashed-runs banner. **(decision, M2)**: delete the RECOVERING state and its three events, or wire them to the journal path.
+Not an S1 transition. The journal marks a run whose heartbeat stopped `crashed`, and the crashed-runs banner offers `recover_crashed_runs`. S1's RECOVERING state and its three events were never fired and were deleted on 2026-11-17 (DEC-6).
 
 ---
 
@@ -403,7 +410,7 @@ The live side applies rule 7 too. Once a solo Regenerate and the finalize group 
 **How the panel resolves a row (M1 Task 6).** `GraphEnrichmentPipeline` builds one group view per group with `groupRunViewsFrom` and sends every row's state and stats line through `resolveRow` → `resolveStageState` (`GraphEnrichmentPipeline.tsx:1114–1128`); `i3SafeStageState` and `promoteForRebuild` are gone. The group view, per group (`stageResolver.ts:116–160`):
 
 - a live S1 run in the group's slot → `{phase, currentStage, stageResults, source: 'live'}`. A live run whose `group` differs from its slot key (a solo finalize-stage run surfaced through the `finalize` slot) contributes **verdicts only**, `{stageResults, source: 'live'}` with no phase, so no positional rules (A6, `:135`). While it is active or paused `status()` puts only that run in the slot (§6.6), so the other finalize rows get no verdict from it and resolve from cold state;
-- else `last_runs.<group>` → `{stageResults, source: 'journal'}`, verdicts only. **No journal view while any live run is in an S1 active phase** (`ACTIVE_PHASES` = queued, running, pausing, cancelling, recovering, `:68–70`; A4, `:126`, `:143`): live runs arrive by SSE and `last_runs` only by poll, so without this a run that just started would pair with the previous poll's journal verdicts;
+- else `last_runs.<group>` → `{stageResults, source: 'journal'}`, verdicts only. **No journal view while any live run is in an S1 active phase** (`ACTIVE_PHASES` = queued, running, pausing, cancelling, `:67–69`; A4, `:126`, `:143`): live runs arrive by SSE and `last_runs` only by poll, so without this a run that just started would pair with the previous poll's journal verdicts;
 - else, only for a caller that passes no `pipelineGroups` at all (Storybook, older tests), the legacy phase and current-stage props (`:145–152`);
 - else an empty view, so the row keeps its cold state.
 

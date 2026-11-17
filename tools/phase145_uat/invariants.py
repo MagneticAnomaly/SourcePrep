@@ -36,7 +36,7 @@ State vocabulary the invariants treat as "running": running, rerunning,
 rebuilding (mirrors ``DOM_STATE_TO_CANON``).
 
 Group phases the invariants treat as "active" (a current_stage exists):
-    running, pausing, paused, recovering, cancelling.
+    running, pausing, paused, cancelling.
 See ``ACTIVE_PIPELINE_PHASES`` below for the canonical set + rationale.
 
 Findings each invariant targets (per PROPOSAL §3 table + 2026-06-22 review):
@@ -89,21 +89,22 @@ COMPLETE_DOM_STATES: frozenset[str] = frozenset(
 # PROPOSAL §3 originally said "phase != idle" for I13; that wording captured
 # terminal phases (completed, cancelled, failed) that have no active stage.
 # The adversarial review (2026-06-22) flagged that an even narrower draft
-# (only "running") missed pausing/paused/recovering/cancelling — phases where
+# (only "running") missed pausing/paused/cancelling — phases where
 # the §2u/§6.2 bug class is still observable.
 #
 # - running:    worker actively processing current_stage
 # - pausing:    pause requested, worker flushing current_stage
 # - paused:     worker stopped at current_stage, checkpoint saved
-# - recovering: daemon restart mid-stage, recovery picking up at current_stage
 # - cancelling: cancel requested, worker unwinding current_stage
 #
 # Excluded — terminal or pre-work:
 # - idle, queued (no current_stage yet)
 # - completed, cancelled, failed (terminal, no current_stage)
 ACTIVE_PIPELINE_PHASES: frozenset[str] = frozenset({
-    "running", "pausing", "paused", "recovering", "cancelling",
+    "running", "pausing", "paused", "cancelling",
 })
+# "recovering" was dropped 2026-11-17: S1 never entered it and Phase 145
+# DEC-6 deleted the state.
 
 # Group phases where the dashboard may paint the group's paused stage
 # "paused" in place of its resolved state. I16 uses this set.
@@ -307,11 +308,8 @@ def I3_downstream_not_complete(page: Page, api: dict[str, Any]) -> InvariantResu
     violation (active phase ⇒ current_stage present per REFERENCE §4) is
     NOT detected here; flag as a known gap in PROPOSAL §9.1.
 
-    Edge case: during phase=recovering the API's current_stage may be stale
-    (it reflects the pre-crash stage). Including recovering catches real
-    leaks at the cost of a possible false positive if recovery has already
-    moved past the reported current_stage. The harness's persistence gate
-    suppresses single-tick races; only failures that persist across the
+    The harness's persistence gate suppresses single-tick races; only
+    failures that persist across the
     persistence window are emitted.
 
     Edge case (Phase 145 M1, A6): a slot whose group differs from its key
@@ -401,8 +399,7 @@ def I13_current_stage_decoration_exists(page: Page, api: dict[str, Any]) -> Inva
 
     Persistence is enforced by the harness, not this function — the smoke
     driver requires the same failure to be observed across N consecutive
-    polls before emitting an event, which absorbs pause→resume and
-    recovering→running tick races.
+    polls before emitting an event, which absorbs pause→resume tick races.
     """
     label = "exactly one current-stage indicator per group with an active stage"
     failures = []

@@ -293,36 +293,22 @@ class TestFailure:
         assert sm.state == PipelineState.FAILED
 
 
-# ── Crash recovery tests ────────────────────────────────────────
+# ── Crash recovery is not an S1 state ──────────────────────────
 
-class TestCrashRecovery:
-    """Test crash detection and recovery."""
+class TestNoRecoveringState:
+    """DEC-6 (2026-11-17): RECOVERING and CRASH_DETECTED / RECOVERY_* were
+    never fired and were deleted. Crash recovery belongs to the journal
+    (``crashed`` runs) and ``recover_crashed_runs``."""
 
-    def test_crash_detected_from_idle(self):
-        sm = make_sm(["s1", "s2", "s3"])
-        ok = sm.transition(Event.CRASH_DETECTED)
-        assert ok
-        assert sm.state == PipelineState.RECOVERING
+    def test_the_state_and_its_events_are_gone(self):
+        assert "recovering" not in {s.value for s in PipelineState}
+        assert not {"crash_detected", "recovery_succeeded", "recovery_failed"} & {
+            e.value for e in Event
+        }
 
-    def test_recovery_succeeded(self):
-        sm = make_sm(["s1", "s2", "s3"])
-        sm.current_stage_index = 2  # Was on s3 when crashed
-        sm.stage_results = {"s1": "completed", "s2": "completed"}
-
-        sm.transition(Event.CRASH_DETECTED)
-        ok = sm.transition(Event.RECOVERY_SUCCEEDED)
-        assert ok
-        assert sm.state == PipelineState.RUNNING
-        assert sm.current_stage == "s3"  # Resumes at s3
-
-    def test_recovery_failed(self):
-        sm = make_sm(["s1", "s2"])
-        sm.transition(Event.CRASH_DETECTED)
-
-        ok = sm.transition(Event.RECOVERY_FAILED, detail="Checkpoint corrupted")
-        assert ok
-        assert sm.state == PipelineState.FAILED
-        assert sm.error == "Checkpoint corrupted"
+    def test_active_states_are_the_four_live_phases(self):
+        from prep.services.pipeline.state_machine import ACTIVE_STATES
+        assert {s.value for s in ACTIVE_STATES} == {"queued", "running", "pausing", "cancelling"}
 
 
 # ── Reset tests ──────────────────────────────────────────────────

@@ -7,6 +7,7 @@ import {
   type CrashedPipelineRun,
 } from '@prep/ui'
 import { useProjectBoundState } from './useProjectBoundState'
+import { RUNNING_FLAG_PHASES } from './pipelinePhases'
 
 // ── Inline types (not exported from @prep/ui as named types) ──
 
@@ -643,8 +644,7 @@ export function useTraceSystem(selectedProjectId: string | null, deps: UseTraceS
     // Broad "active" — pipeline is doing something (including waiting for
     // compute slots between stages).  Keeps building=true during transient
     // states so the UI doesn't momentarily show idle stage evaluations.
-    const ACTIVE_PHASES = new Set(['running', 'queued', 'pausing', 'recovering'])
-    const fastActive = ACTIVE_PHASES.has(fast?.phase ?? '')
+    const fastActive = RUNNING_FLAG_PHASES.has(fast?.phase ?? '')
     const prevFastPhase = prev?.fast_sync?.phase
 
     // When fast sync transitions to a terminal state, don't clear building yet;

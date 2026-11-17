@@ -54,8 +54,7 @@ const COMPLETE: ReadonlySet<StageState> = new Set<StageState>(['complete', 'stal
 /**
  * Phases in which a live run's current_stage anchors positional rules:
  * S1 ACTIVE_STATES plus PAUSED (a paused run has not reached its
- * downstream stages either). RECOVERING is omitted — nothing fires
- * CRASH_DETECTED.
+ * downstream stages either).
  */
 export const POSITIONAL_PHASES: ReadonlySet<string> = new Set([
   'queued', 'running', 'pausing', 'paused', 'cancelling',
@@ -66,7 +65,7 @@ export const POSITIONAL_PHASES: ReadonlySet<string> = new Set([
  * true. PAUSED is not active.
  */
 export const ACTIVE_PHASES: ReadonlySet<string> = new Set([
-  'queued', 'running', 'pausing', 'cancelling', 'recovering',
+  'queued', 'running', 'pausing', 'cancelling',
 ]);
 
 export function normalizeVerdict(raw: string | undefined): StageVerdict | undefined {
@@ -101,7 +100,7 @@ export function hasTerminalVerdict(stageId: string, views: GroupRunViews): boole
 /**
  * The stage a group's positional rules anchor on: the live run's current
  * stage while its phase is in POSITIONAL_PHASES, else undefined (journal
- * views, A6 solo runs, settled or recovering runs). The panel's rebuild
+ * views, A6 solo runs, settled runs). The panel's rebuild
  * freeze-green guard anchors on this same value, so it cannot repaint a
  * row these rules left not_built. Phase 145 M1 (A7): a paused or
  * cancelling run has no legacy current-stage prop to anchor on.

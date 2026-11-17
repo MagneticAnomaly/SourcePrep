@@ -297,8 +297,8 @@ def wait_for_pipeline_idle(
     keep going" rather than abort.
 
     §9.3 #17 fix — the original code only treated `phase == "running"` as
-    busy. A daemon mid-transition (queued / pausing / recovering /
-    cancelling) reported as idle and the next iter cascade-failed (Op-2
+    busy. A daemon mid-transition (queued / pausing / cancelling)
+    reported as idle and the next iter cascade-failed (Op-2
     iter 3 → 409; Op-3/Op-4 → httpx 30s timeout). Now any phase OUTSIDE
     `_TERMINAL_PHASES` is treated as still-busy and the poll continues.
     Missing groups (null in payload) are treated as terminal — a group
@@ -338,7 +338,7 @@ def wait_for_pipeline_idle(
 # queue). Anything else is a no-op we don't want to bother the daemon
 # with.
 _CANCELLABLE_PHASES: frozenset[str] = frozenset({
-    "running", "pausing", "paused", "recovering", "cancelling", "queued",
+    "running", "pausing", "paused", "cancelling", "queued",
 })
 
 
@@ -1503,8 +1503,8 @@ def main(argv: list[str]) -> int:
             # rest of the session. Cancel + wait for idle before moving on.
             if result.status in ("error", "fail") or rc != 0:
                 # Scrutiny fix #2: pre-fix default was 30s which is too
-                # tight for a daemon mid-`recovering` (60-90s is normal
-                # post-crash hydrate). 90s matches the heavy-endpoint
+                # tight for a daemon still hydrating after a restart
+                # (60-90s is normal). 90s matches the heavy-endpoint
                 # timeout philosophy without blocking the runner forever.
                 quiesced, detail = cancel_and_quiesce(
                     args.api_url, args.project_id, max_seconds=90.0,

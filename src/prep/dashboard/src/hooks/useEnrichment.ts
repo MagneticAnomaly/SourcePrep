@@ -5,6 +5,7 @@ import {
   initialEnrichmentState,
   type EnrichmentAction,
 } from '../state/enrichmentReducer'
+import { RUNNING_FLAG_PHASES } from './pipelinePhases'
 
 // ── Dependencies ──────────────────────────────────────────────
 
@@ -75,15 +76,14 @@ function _hydratePipelineStatus(
   dispatch: React.Dispatch<EnrichmentAction>,
 ): void {
   const actions: EnrichmentAction[] = []
-  // "Active" includes transient states (queued between stages, pausing,
-  // recovering). During these phases the pipeline is still doing
+  // Running flags stay set through transient phases (queued between
+  // stages, pausing). During these phases the pipeline is still doing
   // something — dropping all running flags would cause the UI to
   // erroneously evaluate idle-state logic and show 0-item stages as
   // "complete".
-  const ACTIVE_PHASES = new Set(['running', 'queued', 'pausing', 'recovering'])
-  const fastActive = ACTIVE_PHASES.has(ps.fast_sync?.phase ?? '')
-  const deepActive = ACTIVE_PHASES.has(ps.deep_enrichment?.phase ?? '')
-  const finActive = ACTIVE_PHASES.has(ps.finalize?.phase ?? '')
+  const fastActive = RUNNING_FLAG_PHASES.has(ps.fast_sync?.phase ?? '')
+  const deepActive = RUNNING_FLAG_PHASES.has(ps.deep_enrichment?.phase ?? '')
+  const finActive = RUNNING_FLAG_PHASES.has(ps.finalize?.phase ?? '')
   const stages = (ps.stages ?? {}) as Record<string, unknown>
   // Phase 118 F-NEW-6 (extension): gate the per-stage fallback on the
   // finalize GROUP being active. Without this, a stale per-stage
@@ -308,10 +308,9 @@ export function useEnrichment(selectedProjectId: string | null, deps: UseEnrichm
       // faster than SSE. Keeping the running flags in sync via both
       // paths ensures "later stage started → earlier stage shows green"
       // works regardless of SSE lag.
-      const ACTIVE = new Set(['running', 'queued', 'pausing', 'recovering'])
-      const fastActivePoll = ACTIVE.has(ps.fast_sync?.phase ?? '')
-      const deepActivePoll = ACTIVE.has(ps.deep_enrichment?.phase ?? '')
-      const finActivePoll = ACTIVE.has(ps.finalize?.phase ?? '')
+      const fastActivePoll = RUNNING_FLAG_PHASES.has(ps.fast_sync?.phase ?? '')
+      const deepActivePoll = RUNNING_FLAG_PHASES.has(ps.deep_enrichment?.phase ?? '')
+      const finActivePoll = RUNNING_FLAG_PHASES.has(ps.finalize?.phase ?? '')
       const fastStage = ps.fast_sync?.current_stage ?? undefined
       const deepStage = ps.deep_enrichment?.current_stage ?? undefined
       const pollStages = (ps.stages ?? {}) as Record<string, unknown>
@@ -718,9 +717,8 @@ export function useEnrichment(selectedProjectId: string | null, deps: UseEnrichm
     // Broad "active" for SYNC_RUNNING — keeps UI flags alive during
     // transient states so compute*State functions don't erroneously
     // evaluate idle-state logic (showing 0-item stages as "complete").
-    const ACTIVE_PHASES = new Set(['running', 'queued', 'pausing', 'recovering'])
-    const fastActive = ACTIVE_PHASES.has(fast?.phase ?? '')
-    const deepActive = ACTIVE_PHASES.has(deep?.phase ?? '')
+    const fastActive = RUNNING_FLAG_PHASES.has(fast?.phase ?? '')
+    const deepActive = RUNNING_FLAG_PHASES.has(deep?.phase ?? '')
 
     // Phase 145 M1 follow-up P2: the event's state lands as one
     // PIPELINE_SNAPSHOT, dropped whole if a poll already brought a newer view
@@ -766,13 +764,13 @@ export function useEnrichment(selectedProjectId: string | null, deps: UseEnrichm
     // GraphEnrichmentPipeline can show a spinner + "Running..." on the
     // active finalize stage instead of static "Not generated / Not seeded".
     //
-    // Widen the phase check to include queued/pausing/recovering (matching
-    // the hydrate path's ACTIVE_PHASES — SSE was narrower and left stages
+    // Widen the phase check to include queued/pausing (RUNNING_FLAG_PHASES,
+    // as the hydrate path does — SSE was narrower and left stages
     // grey while the group was queued). Also accept a per-stage slot_phase
     // signal as a fallback when the group hasn't flipped to phase:"running"
     // yet (observed during rebuild: finalize stage worker already live but
     // the group run object briefly reports phase:"queued").
-    const finalizePhaseActive = ACTIVE_PHASES.has(finSSE?.phase ?? '')
+    const finalizePhaseActive = RUNNING_FLAG_PHASES.has(finSSE?.phase ?? '')
     // Phase 118 F-NEW-6: gate per-stage fallback on group active.
     const finalizeIds = ['atlas', 'rules', 'concepts', 'audit', 'antibodies']
     const activeFinStage = finalizePhaseActive
@@ -895,7 +893,7 @@ export function useEnrichment(selectedProjectId: string | null, deps: UseEnrichm
     // a cancel passes through it.
     const leftActive = (['fast_sync', 'deep_enrichment', 'finalize'] as const).some((g) => {
       const before = prev?.[g]?.phase ?? ''
-      return (ACTIVE_PHASES.has(before) || before === 'cancelling') && !pipelineEvent[g]
+      return (RUNNING_FLAG_PHASES.has(before) || before === 'cancelling') && !pipelineEvent[g]
     })
     if (leftActive) void refreshStageDataFromPipeline()
   }, [pipelineEvent, selectedProjectId,
