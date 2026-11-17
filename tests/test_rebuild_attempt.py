@@ -1,5 +1,6 @@
 """Attempt-scoped rollback: preserve unrelated and externally changed work."""
 import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -2739,3 +2740,227 @@ def test_preview_survives_a_dispatch_recording_files_meanwhile(tmp_path: Path, m
         assert not blocked.wait(timeout=0.2), "a mutation did not wait for the attempt's lock"
     worker.join(timeout=2)
     assert blocked.is_set()
+
+
+# ── Round 3, finding 1: only the attempt's own worker, until it exits ─────
+
+
+def _stage_workers(fn):
+    def factory(project_id, stage):
+        return lambda slot, progress_cb: fn(stage.value, slot)
+    return factory
+
+
+def _failed_catalogue_rebuild_then_a_plain_run(po, project, monkeypatch, plain_writes):
+    """A Rebuild All fails in catalogue (its wipe removed catalogue's
+    output). Then the watcher's plain incremental fast_sync rebuilds
+    catalogue, writing ``plain_writes``. Returns the attempt."""
+    from prep.services.pipeline.orchestrator import PipelineStart
+
+    pid = project.id
+    idx = Path(project.path) / ".sourceprep"
+    p1._no_post_completion_side_work(po, monkeypatch)
+    monkeypatch.setattr(po, "_emit_pipeline_status", lambda project_id: None)
+    assert write_reset_barrier(pid, "rebuild", "all")
+
+    def failing(stage, slot):
+        if stage == "catalogue":
+            raise RuntimeError("catalogue failed")
+        return {"ok": True}
+
+    p1._use_workers(monkeypatch, _stage_workers(failing))
+    assert po.run_fast_sync(pid, force_from_start=True)
+    assert _settle(po, pid, "fast_sync")["phase"] == "failed"
+    attempt = po._rebuild_attempts[pid]
+    assert attempt.stage_progress["catalogue"] == "stopped", "the failed worker's exit froze it"
+
+    def plain(stage, slot):
+        if stage == "catalogue":
+            for filename, text in plain_writes.items():
+                (idx / filename).write_text(text)
+        return {"ok": True}
+
+    p1._use_workers(monkeypatch, _stage_workers(plain))
+    monkeypatch.setattr(po, "_continue_pipeline", lambda *a, **k: PipelineStart("up_to_date", None))
+    monkeypatch.setattr(po, "_detect_resume_point", lambda *a, **k: 2)
+    assert po.run_fast_sync(pid)
+    assert po._runs[(pid, "fast_sync")].rebuild_attempt_id is None
+    p1._wait_completed(po, pid, "fast_sync")
+    assert RebuildAttempt.load(idx).attempt_id == attempt.attempt_id
+    return attempt
+
+
+def test_a_plain_runs_rewrite_after_the_failed_stage_is_preserved(live_pipeline, monkeypatch):
+    """Review round 3, finding 1 (CRITICAL; the reviewer's n1 probe): a
+    stage stayed "dispatched" after its worker failed, so a confirmation
+    recorded a later plain run's catalogue output as the attempt's write,
+    overwrote it and answered complete. The failed worker's exit froze the
+    stage; the plain run's bytes are foreign: preserved and reported, as
+    the preview said."""
+    po, project, j = live_pipeline
+    pid = project.id
+    idx = _seed_index(project)
+    (idx / "trace_augmented.jsonl").write_text("BEFORE-AUG")
+    attempt = _failed_catalogue_rebuild_then_a_plain_run(
+        po, project, monkeypatch, {"trace_augmented.jsonl": "WATCHER-RUN-AUG"},
+    )
+
+    preview = po.rebuild_rollback_preview(pid)
+    result = po.confirm_rebuild_rollback(pid, attempt.attempt_id)
+
+    assert (idx / "trace_augmented.jsonl").read_text() == "WATCHER-RUN-AUG"
+    assert "trace_augmented.jsonl" in result["preserved_conflicts"]
+    assert result["complete"] is False and result["barrier_cleared"] is False
+    assert preview["conflicts"] == result["preserved_conflicts"]
+    assert preview["in_flight"] == []
+
+
+def test_a_file_another_run_created_after_the_failure_is_not_deleted(live_pipeline, monkeypatch):
+    """The reviewer's n1b probe: a file that did not exist before the
+    attempt, created by the later plain run, was deleted as the attempt's."""
+    po, project, j = live_pipeline
+    pid = project.id
+    idx = _seed_index(project)
+    attempt = _failed_catalogue_rebuild_then_a_plain_run(
+        po, project, monkeypatch, {"trace_augmented.jsonl": "WATCHER-CREATED"},
+    )
+
+    preview = po.rebuild_rollback_preview(pid)
+    result = po.confirm_rebuild_rollback(pid, attempt.attempt_id)
+
+    assert (idx / "trace_augmented.jsonl").read_text() == "WATCHER-CREATED"
+    assert "trace_augmented.jsonl" in result["preserved_conflicts"]
+    assert preview["conflicts"] == result["preserved_conflicts"]
+
+
+def test_an_active_stop_previews_the_running_stage_as_in_flight(live_pipeline, monkeypatch):
+    """Preview of an active Stop listed the running stage's partial files
+    as preserved conflicts, and the confirmation then restored them. They
+    are reported as in_flight (restored once the running stage stops), and
+    the confirmation does exactly that."""
+    po, project, j = live_pipeline
+    pid = project.id
+    idx = _seed_index(project)
+    (idx / "trace_epistemic.jsonl").write_text("BEFORE-EPISTEMIC")
+    p1._no_post_deep_side_work(po, monkeypatch)
+    assert write_reset_barrier(pid, "rebuild", "all")
+    started = threading.Event()
+    p1._use_workers(monkeypatch, _partial_writer(idx, "enrichment", ["trace_epistemic.jsonl"], started))
+    assert po.run_deep_enrichment(pid, force_from_start=True)
+    assert started.wait(timeout=5)
+    attempt = po._rebuild_attempts[pid]
+    monkeypatch.setattr(po, "_emit_pipeline_status", lambda project_id: None)
+
+    preview = po.rebuild_rollback_preview(pid)
+    result = po.confirm_rebuild_rollback(pid, attempt.attempt_id)
+
+    assert "trace_epistemic.jsonl" in preview["in_flight"]
+    assert preview["conflicts"] == [] == result["preserved_conflicts"]
+    assert "trace_epistemic.jsonl" in result["restored"]
+    assert result["complete"] is True
+    assert (idx / "trace_epistemic.jsonl").read_text() == "BEFORE-EPISTEMIC"
+
+
+def test_a_late_flush_after_another_run_is_admitted_is_not_the_attempts(
+    live_pipeline, monkeypatch,
+):
+    """A cancelled attempt worker can outlive its run. Once a run outside
+    the attempt has been admitted, nothing written afterwards is the
+    attempt's: the admission froze the stage, so the late flush is a
+    preserved conflict, not a restored attempt write."""
+    from prep.services.pipeline.orchestrator import PipelineStart
+
+    po, project, j = live_pipeline
+    pid = project.id
+    idx = _seed_index(project)
+    (idx / "trace_epistemic.jsonl").write_text("BEFORE-EPISTEMIC")
+    p1._no_post_deep_side_work(po, monkeypatch)
+    p1._no_post_completion_side_work(po, monkeypatch)
+    monkeypatch.setattr(po, "_emit_pipeline_status", lambda project_id: None)
+    assert write_reset_barrier(pid, "rebuild", "all")
+    started, cancelled, release = threading.Event(), threading.Event(), threading.Event()
+
+    def worker_fn(stage, slot):
+        if stage != "enrichment":
+            return {"ok": True}
+        (idx / "trace_epistemic.jsonl").write_text("PARTIAL")
+        started.set()
+        deadline = time.monotonic() + 10
+        while not slot.cancel_token.is_cancelled and time.monotonic() < deadline:
+            time.sleep(0.02)
+        cancelled.set()
+        release.wait(timeout=10)
+        (idx / "trace_epistemic.jsonl").write_text("LATE-FLUSH")
+        slot.cancel_token.raise_if_cancelled()
+        return {"ok": True}
+
+    p1._use_workers(monkeypatch, _stage_workers(worker_fn))
+    assert po.run_deep_enrichment(pid, force_from_start=True)
+    assert started.wait(timeout=5)
+    attempt = po._rebuild_attempts[pid]
+    slot = po._orchestrator.status(pid, BuildType.EPISTEMIC)
+    assert po._cancel_group(pid, "deep_enrichment", revert=False)
+    assert cancelled.wait(timeout=5)
+    # A plain run is admitted while the cancelled worker is still draining.
+    monkeypatch.setattr(po, "_continue_pipeline", lambda *a, **k: PipelineStart("up_to_date", None))
+    monkeypatch.setattr(po, "_detect_resume_point", lambda *a, **k: 4)
+    assert po.run_fast_sync(pid)
+    assert attempt.stage_progress["enrichment"] == "stopped"
+    release.set()
+    slot.thread.join(timeout=5)
+    p1._wait_completed(po, pid, "fast_sync")
+
+    preview = po.rebuild_rollback_preview(pid)
+    result = po.confirm_rebuild_rollback(pid, attempt.attempt_id)
+
+    assert (idx / "trace_epistemic.jsonl").read_text() == "LATE-FLUSH"
+    assert "trace_epistemic.jsonl" in result["preserved_conflicts"]
+    assert preview["conflicts"] == result["preserved_conflicts"]
+
+
+@pytest.mark.parametrize("scenario", [
+    "clean", "foreign-bytes", "cleared-store", "drift", "missing-snapshot", "deleted-by-another",
+])
+def test_preview_plans_exactly_what_confirmation_does(attempt_pipeline, monkeypatch, scenario):
+    """Review round 3: a file the user is told will be preserved is never
+    overwritten by the confirmation that follows. With no worker running,
+    preview and confirmation compute one plan: the same conflicts, missing
+    evidence and stages to re-run, and preview's in_flight is empty."""
+    pipeline, idx_dir = attempt_pipeline
+    pid = "attempt-project"
+    (idx_dir / "trace_augmented.jsonl").write_text("before")
+    (idx_dir / "trace_epistemic.jsonl").write_text("before-epistemic")
+    if scenario == "cleared-store":
+        (idx_dir / "concepts_manifest.json").write_text('{"count": 40}')
+        attempt = _cleared_store_attempt(pipeline, idx_dir, antibodies=0)
+    else:
+        assert write_reset_barrier(pid, "rebuild", "all")
+        pipeline._wipe_rebuild_caches(pid, scope="all")
+        attempt = pipeline._rebuild_attempts[pid]
+    if scenario == "drift":
+        (idx_dir / "trace_epistemic.jsonl").write_text("changed before the record")
+    if scenario == "missing-snapshot":
+        (idx_dir / attempt.checkpoint_path / "trace_epistemic.jsonl").unlink()
+    pipeline._wipe_stage_files_for_rebuild(pid, "catalogue", attempt=attempt)
+    attempt.record_stage_outputs(idx_dir, "enrichment")
+    (idx_dir / "trace_augmented.jsonl").write_text("after")
+    attempt.record_write(idx_dir / "trace_augmented.jsonl", idx_dir)
+    (idx_dir / "trace_epistemic.jsonl").write_text("attempt-epistemic")
+    attempt.record_write(idx_dir / "trace_epistemic.jsonl", idx_dir)
+    if scenario == "foreign-bytes":
+        (idx_dir / "trace_epistemic.jsonl").write_text("another actor")
+    if scenario == "deleted-by-another":
+        (idx_dir / "trace_epistemic.jsonl").unlink()
+    attempt.save(idx_dir)
+    monkeypatch.setattr(pipeline, "_emit_pipeline_status", lambda project_id: None)
+
+    preview = pipeline.rebuild_rollback_preview(pid)
+    result = pipeline.confirm_rebuild_rollback(pid, attempt.attempt_id)
+
+    assert preview["in_flight"] == []
+    assert preview["conflicts"] == result["preserved_conflicts"]
+    assert preview["missing_evidence"] == result["missing_evidence"]
+    assert preview["rerun_stages"] == result["rerun_stages"]
+    expected_conflict = scenario in {"foreign-bytes", "drift", "deleted-by-another"}
+    assert ("trace_epistemic.jsonl" in result["preserved_conflicts"]) is expected_conflict
+    assert result["complete"] is (scenario == "clean")

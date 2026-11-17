@@ -263,6 +263,31 @@ class RebuildAttempt:
         self.stage_progress[stage] = "stopped"
 
     @_locked
+    def record_stage_exit(self, root: Path, stage: str, filenames: set[str]) -> bool:
+        """The attempt's own worker for ``stage`` has exited: what it left in
+        the stage's files is the attempt's last write, and the stage is
+        frozen ("stopped"). Only a stage still "dispatched" is recorded;
+        once frozen, any later change to its files is foreign (review
+        round 3, finding 1)."""
+        if self.stage_progress.get(stage) != "dispatched":
+            return False
+        self.record_stage_result(root, filenames)
+        self.stage_progress[stage] = "stopped"
+        return True
+
+    @_locked
+    def stop_dispatched_stages(self) -> bool:
+        """A run outside the attempt was admitted: freeze every stage still
+        "dispatched" without recording anything, so nothing written from
+        now on can be attributed to the attempt."""
+        changed = False
+        for stage, state in self.stage_progress.items():
+            if state == "dispatched":
+                self.stage_progress[stage] = "stopped"
+                changed = True
+        return changed
+
+    @_locked
     def save(self, root: Path) -> None:
         """Persist the manifest atomically for the same ownership rules after restart."""
         path = root / "rebuild_attempt.json"
@@ -354,8 +379,8 @@ class RebuildAttempt:
         return sorted({stage for stage, filenames in stage_files.items() if filenames.intersection(restored)})
 
     def _restoration_plan(
-        self, root: Path,
-    ) -> tuple[list[str], list[str], dict[str, Path | None], bool]:
+        self, root: Path, in_flight_files: frozenset[str] = frozenset(),
+    ) -> tuple[list[str], list[str], dict[str, Path | None], bool, list[str]]:
         """Classify every file and return only actions justified by its evidence.
 
         Preview and restore both call this, so a preview never advertises an
@@ -377,6 +402,13 @@ class RebuildAttempt:
           attempt's last recorded write is restored, and so is an absent
           file the attempt recorded deleting. Any other absence or bytes is
           a conflict.
+
+        ``in_flight_files`` are the files of stages whose attempt worker is
+        still running (a preview of an active Stop). The confirmation will
+        record them when that worker exits, so they are classified as if it
+        had exited now; one the confirmation would then restore or remove
+        is reported in the last returned list (``in_flight``), not acted on.
+        Without it, preview and confirmation compute the same plan.
         """
         files, _evidence, rerun_stages = self._snapshot()
         if self.checkpoint_untrusted:
@@ -392,6 +424,8 @@ class RebuildAttempt:
         for relative, entry in files.items():
             if relative in rerun_manifests:
                 continue
+            if relative in in_flight_files:
+                entry = _as_recorded_at_exit(entry, root / relative)
             current = root / relative
             snapshot = checkpoint / relative
             last_write = entry.get("last_write_sha256")
@@ -464,13 +498,25 @@ class RebuildAttempt:
                 actions[relative] = None
             else:
                 conflicts.append(relative)
-        return conflicts, missing, actions, checkpoint_missing
+        in_flight = sorted(relative for relative in actions if relative in in_flight_files)
+        for relative in in_flight:
+            del actions[relative]
+        return conflicts, missing, actions, checkpoint_missing, in_flight
 
-    def preview(self, root: Path) -> dict[str, Any]:
-        """Report the exact actions and conflicts restore would apply."""
-        conflicts, missing, _actions, checkpoint_missing = self._restoration_plan(root)
+    def preview(
+        self, root: Path, in_flight_files: frozenset[str] = frozenset(),
+    ) -> dict[str, Any]:
+        """Report the exact actions and conflicts restore would apply.
+
+        ``in_flight`` lists the running stage's files that the confirmation
+        restores once that stage's worker has stopped (an active Stop).
+        """
+        conflicts, missing, _actions, checkpoint_missing, in_flight = self._restoration_plan(
+            root, in_flight_files,
+        )
         files, evidence, rerun_stages = self._snapshot()
         return {
+            "in_flight": in_flight,
             "attempt_id": self.attempt_id,
             "scope": self.scope,
             "checkpoint": self.checkpoint_path,
@@ -490,7 +536,7 @@ class RebuildAttempt:
         A failed copy or deletion is reported in ``restore_failures`` and
         makes the result incomplete; it is never raised.
         """
-        conflicts, missing, actions, _checkpoint_missing = self._restoration_plan(root)
+        conflicts, missing, actions, _checkpoint_missing, _in_flight = self._restoration_plan(root)
         _files, evidence, rerun_stages = self._snapshot()
         rerun_manifests = self._rerun_manifests(rerun_stages)
         restored: list[str] = []
@@ -523,6 +569,18 @@ class RebuildAttempt:
             "rerun_stages": sorted(rerun_stages),
             "complete": not conflicts and not missing and not failures and not evidence,
         }
+
+
+def _as_recorded_at_exit(entry: dict[str, Any], current: Path) -> dict[str, Any]:
+    """An entry as record_stage_result would leave it if the file's stage
+    worker exited now: present bytes are the last write; a recorded
+    pre-existing file now absent is the attempt's deletion."""
+    simulated = dict(entry)
+    if current.is_file():
+        simulated.update(last_write_sha256=digest(current), last_write_deleted=False)
+    elif entry.get("existed") and not current.exists():
+        simulated.update(last_write_sha256=None, last_write_deleted=True)
+    return simulated
 
 
 def _replace_atomically(source: Path, target: Path) -> None:

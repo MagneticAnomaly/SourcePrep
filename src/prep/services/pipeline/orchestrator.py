@@ -3057,6 +3057,16 @@ class PipelineOrchestrator:
                 )
             ):
                 sm.rebuild_attempt_id = attempt.attempt_id
+            # Review round 3, finding 1: a run outside the attempt is being
+            # admitted. Freeze the attempt's stages still "dispatched" (a
+            # cancelled worker may still be draining) without recording:
+            # nothing written from now on can be attributed to the attempt.
+            outside_admitted = (
+                attempt if attempt is not None and sm.rebuild_attempt_id != attempt.attempt_id
+                else None
+            )
+            if outside_admitted is not None and not outside_admitted.stop_dispatched_stages():
+                outside_admitted = None
             if rebuild:
                 # In the same hold as the registration (integration review,
                 # BACK-2 follow-up): the starters set the flag before their
@@ -3067,6 +3077,15 @@ class PipelineOrchestrator:
                 # run that blocked it. Nothing reads the flag before the
                 # run's first stage.
                 self._force_from_start_runs.add(project_id)
+
+        if outside_admitted is not None:
+            try:
+                from prep.core.project_registry import project_index_dir
+                from prep.services.project_helpers import require_project
+
+                outside_admitted.save(Path(project_index_dir(require_project(project_id))))
+            except Exception:
+                logger.exception("Saving the frozen rebuild attempt of %s failed", project_id)
 
         # Start pipeline file logger for this run
         pfl = self._get_file_logger(project_id)
@@ -3988,6 +4007,8 @@ class PipelineOrchestrator:
         # Bound inside start(), before the worker thread runs: binding after
         # it returned left a window in which a Stop saw an unowned worker.
         attempt_id = attempt.attempt_id if attempt is not None else None
+        if attempt_id is not None:
+            worker = self._recording_attempt_exit(worker, run.project_id, attempt_id, stage.value)
         started = self._orchestrator.start(
             run.project_id, build_type, worker, attempt_id=attempt_id,
         )
@@ -5183,21 +5204,63 @@ class PipelineOrchestrator:
                 stage.value, attempt.attempt_id,
             )
 
-    def _record_interrupted_stage_writes(self, attempt: Any, idx_dir: Path) -> None:
-        """Decision D3: record what the attempt's interrupted stages left.
+    def _recording_attempt_exit(
+        self, worker: Any, project_id: str, attempt_id: str, stage: str,
+    ) -> Any:
+        """Wrap an attempt-owned stage worker so its own exit is recorded.
 
-        A stage the attempt dispatched but did not complete (stopped,
-        failed or paused) checkpointed partial output and flushed it on
-        cancel or pause, none of which passed through the completion
-        record. Called by a confirmation after the attempt's workers have
-        drained, under the rollback fence, so nothing of the attempt writes
-        afterwards. Each stage is recorded once ("stopped"): a retry never
-        attributes later writes to the attempt.
+        Review round 3, finding 1: an interrupted stage's files belong to
+        the attempt only up to the moment the attempt's worker for that
+        stage exits. The wrapper's ``finally`` runs on the worker thread as
+        the worker function returns or raises (a failure, a cooperative
+        cancel after its flush, a pause flush, or completion), before the
+        thread ends, so a confirmation that joins the thread has seen it.
+        A worker superseded by a stuck-slot retry leaves the stage to the
+        retry.
         """
+        def attempt_worker(slot: Any, progress_cb: Any) -> Any:
+            try:
+                return worker(slot, progress_cb)
+            finally:
+                if getattr(slot, "thread", None) is threading.current_thread():
+                    self._record_attempt_stage_exit(project_id, attempt_id, stage)
+
+        return attempt_worker
+
+    def _record_attempt_stage_exit(self, project_id: str, attempt_id: str, stage: str) -> None:
+        """Record and freeze ``stage`` for the attempt whose worker exited."""
+        with self._lock:
+            attempt = self._rebuild_attempts.get(project_id)
+        if attempt is None or attempt.attempt_id != attempt_id:
+            return
+        try:
+            from prep.core.project_registry import project_index_dir
+            from prep.services.project_helpers import require_project
+
+            idx_dir = Path(project_index_dir(require_project(project_id)))
+            if attempt.record_stage_exit(idx_dir, stage, self._attempt_stage_files(attempt, stage)):
+                attempt.save(idx_dir)
+        except Exception:
+            logger.exception(
+                "Recording the exit of %s for rebuild attempt %s failed", stage, attempt_id,
+            )
+
+    def _in_flight_stage_files(self, project_id: str, attempt: Any) -> frozenset[str]:
+        """Files of the attempt's stages whose worker is running now."""
+        live_types = {
+            slot.build_type for slot in self._orchestrator.all_slots(project_id)
+            if slot.thread is not None and slot.thread.is_alive()
+            and getattr(slot.cancel_token, "attempt_id", None) == attempt.attempt_id
+        }
+        files: set[str] = set()
         for stage in attempt.interrupted_stages():
-            attempt.record_stage_result(idx_dir, self._attempt_stage_files(attempt, stage))
-            attempt.mark_stage_stopped(stage)
-        attempt.save(idx_dir)
+            try:
+                build_type = STAGE_BUILD_TYPE[StageId(stage)]
+            except (KeyError, ValueError):
+                continue
+            if build_type in live_types:
+                files |= self._attempt_stage_files(attempt, stage)
+        return frozenset(files)
 
     def _attempt_for_run(self, run: PipelineGroupStateMachine) -> Any:
         """Return the attempt only while this registered run still owns it."""
@@ -5322,9 +5385,9 @@ class PipelineOrchestrator:
         if attempt is None:
             return {
                 "attempt_id": None, "files": [], "conflicts": [], "missing_evidence": [],
-                "missing_checkpoint": True, "rerun_stages": [],
+                "missing_checkpoint": True, "rerun_stages": [], "in_flight": [],
             }
-        return attempt.preview(idx_dir)
+        return attempt.preview(idx_dir, self._in_flight_stage_files(project_id, attempt))
 
     def confirm_rebuild_rollback(self, project_id: str, attempt_id: str) -> dict[str, Any]:
         """Cancel and drain only this attempt before restoring its owned files.
@@ -5397,7 +5460,8 @@ class PipelineOrchestrator:
         if current is None or current.attempt_id != attempt_id:
             raise RuntimeError("Rebuild attempt changed before rollback; no files were restored")
         self._drop_terminal_attempt_runs(project_id, attempt_id)
-        self._record_interrupted_stage_writes(attempt, idx_dir)
+        # The workers this confirmation cancelled and drained recorded their
+        # own exits (_recording_attempt_exit); nothing else is recorded here.
         result = attempt.restore(idx_dir)
         if {"atlas", "rules"}.intersection(attempt.restored_stages(result["restored"])):
             # The atlas signal is never restored (it is untracked): a fresh
@@ -5491,7 +5555,7 @@ class PipelineOrchestrator:
 
         # A cleared store's manifest describes rows that no longer exist:
         # the same rule as a restore removes it, so the stage re-runs.
-        _conflicts, _missing, actions, _cp = attempt._restoration_plan(idx_dir)
+        _conflicts, _missing, actions, _cp, _in_flight = attempt._restoration_plan(idx_dir)
         for relative in attempt._rerun_manifests():
             if relative in actions and actions[relative] is None:
                 try:
