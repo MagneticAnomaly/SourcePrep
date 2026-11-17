@@ -3350,3 +3350,122 @@ def test_the_rollback_fence_is_released_when_its_operation_raises(
 
     assert not pipeline.rollback_in_progress(pid)
     assert pipeline._start_blocker(pid) is None
+
+
+# ── Round 4, item 2: no orchestrator call waits on the attempt's I/O ──────
+
+
+def test_status_does_not_wait_while_an_outside_run_is_admitted(live_pipeline, monkeypatch):
+    """Review round 4, item 2 (the reviewer's probe): _start_group froze
+    the attempt's stages under self._lock, taking the attempt's lock, which
+    a worker's exit held across hashing. Every self._lock user, status()
+    included, then waited for that hashing. The freeze now runs after the
+    registering hold, still before the new run dispatches."""
+    po, project, j = live_pipeline
+    pid = project.id
+    _seed_index(project)
+    p1._no_post_completion_side_work(po, monkeypatch)
+    assert write_reset_barrier(pid, "rebuild", "all")
+
+    def failing(stage, slot):
+        if stage == "catalogue":
+            raise RuntimeError("catalogue failed")
+        return {"ok": True}
+
+    p1._use_workers(monkeypatch, _stage_workers(failing))
+    assert po.run_fast_sync(pid, force_from_start=True)
+    assert _settle(po, pid, "fast_sync")["phase"] == "failed"
+    attempt = po._rebuild_attempts[pid]
+    gate = threading.Event()
+    p1._use_workers(monkeypatch, _stage_workers(lambda stage, slot: (gate.wait(5), {"ok": True})[1]))
+    monkeypatch.setattr(po, "_detect_resume_point", lambda *a, **k: 2)
+    holding = threading.Event()
+
+    def hold_attempt_lock():
+        with attempt._lock:
+            holding.set()
+            time.sleep(1.5)
+
+    holder = threading.Thread(target=hold_attempt_lock)
+    holder.start()
+    assert holding.wait(2)
+    starter = threading.Thread(target=lambda: po.run_fast_sync(pid))
+    starter.start()
+    time.sleep(0.3)
+    try:
+        started = time.monotonic()
+        po.status(pid)
+        assert time.monotonic() - started < 0.5, "status() waited behind the attempt's lock"
+    finally:
+        gate.set()
+        holder.join()
+        starter.join(5)
+
+
+def test_a_workers_exit_hashes_without_holding_the_attempts_lock(tmp_path: Path, monkeypatch):
+    from prep.services.pipeline import rebuild_attempt as module
+
+    attempt = _attempt_with_checkpoint(tmp_path, "exit-hash")
+    path = tmp_path / "trace_epistemic.jsonl"
+    path.write_text("before")
+    (tmp_path / attempt.checkpoint_path / "trace_epistemic.jsonl").write_text("before")
+    attempt.record_stage_outputs(tmp_path, "enrichment")
+    path.write_text("partial")
+    hashing, real_digest = threading.Event(), module.digest
+
+    def slow_digest(target):
+        hashing.set()
+        time.sleep(0.5)
+        return real_digest(target)
+
+    monkeypatch.setattr(module, "digest", slow_digest)
+    exit_thread = threading.Thread(
+        target=lambda: attempt.record_stage_exit(tmp_path, "enrichment", {"trace_epistemic.jsonl"}),
+    )
+    exit_thread.start()
+    assert hashing.wait(2)
+    acquired = attempt._lock.acquire(timeout=0.1)
+    if acquired:
+        attempt._lock.release()
+    exit_thread.join(5)
+
+    assert acquired, "the attempt's lock was held across hashing"
+    assert attempt.stage_progress["enrichment"] == "stopped"
+    assert attempt.files["trace_epistemic.jsonl"]["last_write_sha256"] == real_digest(path)
+
+
+def test_a_freeze_during_the_exit_hashing_wins(tmp_path: Path, monkeypatch):
+    """The exit commits only if the stage is still "dispatched" after its
+    unlocked hashing: an outside run admitted meanwhile froze it first."""
+    from prep.services.pipeline import rebuild_attempt as module
+
+    attempt = _attempt_with_checkpoint(tmp_path, "exit-race")
+    path = tmp_path / "trace_epistemic.jsonl"
+    path.write_text("before")
+    (tmp_path / attempt.checkpoint_path / "trace_epistemic.jsonl").write_text("before")
+    attempt.record_stage_outputs(tmp_path, "enrichment")
+    path.write_text("partial")
+    real_digest = module.digest
+
+    def digest_then_freeze(target):
+        attempt.stop_dispatched_stages()
+        return real_digest(target)
+
+    monkeypatch.setattr(module, "digest", digest_then_freeze)
+
+    assert attempt.record_stage_exit(tmp_path, "enrichment", {"trace_epistemic.jsonl"}) is False
+    assert attempt.files["trace_epistemic.jsonl"].get("last_write_sha256") is None
+
+
+def test_an_earlier_manifest_snapshot_never_overwrites_a_later_one(tmp_path: Path):
+    attempt = RebuildAttempt.create("all")
+    attempt.save(tmp_path)
+    attempt.mark_store_cleared("concepts", "concepts: later")
+    # A later snapshot has already been written by another thread.
+    attempt._written_seq = attempt._save_seq + 5
+    attempt.save(tmp_path)
+    assert RebuildAttempt.load(tmp_path).rerun_stages == []
+    attempt._written_seq = 0
+    attempt.save(tmp_path)
+    assert RebuildAttempt.load(tmp_path).rerun_stages == ["concepts"]
+    assert not list(tmp_path.glob("rebuild_attempt.json.*.tmp"))

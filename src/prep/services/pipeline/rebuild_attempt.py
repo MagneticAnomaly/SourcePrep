@@ -48,6 +48,18 @@ def _untracked(relative: str) -> bool:
 _CHECKPOINT_ID = re.compile(r"pre_rebuild_[0-9a-f]{32}")
 
 
+@dataclass(frozen=True)
+class _Observation:
+    """A file's state, read without the attempt's lock."""
+
+    relative: str
+    present: bool
+    exists: bool
+    sha256: str | None
+    snapshot: str
+    snapshot_present: bool
+
+
 @dataclass
 class RebuildAttempt:
     attempt_id: str
@@ -76,6 +88,13 @@ class RebuildAttempt:
     _lock: threading.RLock = field(
         default_factory=threading.RLock, init=False, compare=False, repr=False,
     )
+    # save() serializes a snapshot under _lock and writes it outside, in
+    # order: a later snapshot is never overwritten by an earlier one.
+    _write_lock: threading.Lock = field(
+        default_factory=threading.Lock, init=False, compare=False, repr=False,
+    )
+    _save_seq: int = field(default=0, init=False, compare=False, repr=False)
+    _written_seq: int = field(default=0, init=False, compare=False, repr=False)
 
     @classmethod
     def create(cls, scope: str) -> RebuildAttempt:
@@ -97,76 +116,98 @@ class RebuildAttempt:
         """Whether a persisted journal identity belongs to this attempt."""
         return bool(run_id) and self.run_ids.get(group) == run_id
 
-    @_locked
+    # File I/O and hashing happen outside _lock (review round 4, item 2):
+    # each recorder observes the files first, then takes the lock only to
+    # commit the observation to the in-memory manifest.
+
+    def _observe(self, path: Path, root: Path, checkpoint: Path | None = None) -> _Observation:
+        relative = path.relative_to(root).as_posix()
+        present = path.is_file()
+        if checkpoint is not None:
+            snapshot = checkpoint if checkpoint.is_file() else checkpoint / relative
+        else:
+            snapshot = root / ".checkpoints" / self.checkpoint_id / relative
+        return _Observation(
+            relative=relative,
+            present=present,
+            exists=present or path.exists(),
+            sha256=digest(path) if present else None,
+            snapshot=str(snapshot.relative_to(root)) if snapshot.is_relative_to(root) else "",
+            snapshot_present=snapshot.is_file() if present else False,
+        )
+
+    def _commit_record(self, obs: _Observation, explicit_checkpoint: bool) -> None:
+        """Under _lock: the first record of a file is its pre-attempt state."""
+        relative = obs.relative
+        entry: dict[str, Any] = {
+            "existed": obs.present,
+            "created_by_attempt": not obs.present,
+            "checkpoint": None,
+            "attempt_backup": None,
+            "last_write_sha256": None,
+            "pre_attempt_sha256": obs.sha256,
+            "restoration_pending": not obs.present,
+        }
+        if obs.present:
+            entry["checkpoint"] = obs.snapshot
+            entry["evidence"] = (
+                "pre_rebuild_checkpoint" if obs.snapshot_present
+                else "missing_pre_attempt_checkpoint"
+            )
+        current = self.files.get(relative)
+        if current is None:
+            self.files[relative] = entry
+            return
+        if not explicit_checkpoint:
+            return
+        if obs.present and not current.get("existed"):
+            current["existed"] = True
+            current["created_by_attempt"] = False
+            current["pre_attempt_sha256"] = obs.sha256
+        current.update({"checkpoint": entry["checkpoint"], "evidence": entry.get("evidence")})
+
+    def _commit_write(self, obs: _Observation) -> None:
+        """Under _lock: the observed bytes (or absence) are the attempt's."""
+        if obs.relative not in self.files:
+            self._commit_record(obs, explicit_checkpoint=False)
+        entry = self.files[obs.relative]
+        if obs.present:
+            entry["last_write_sha256"] = obs.sha256
+            entry["last_write_deleted"] = False
+            entry["restoration_pending"] = False
+        elif entry.get("existed") and not obs.exists:
+            entry["last_write_sha256"] = None
+            entry["last_write_deleted"] = True
+            entry["restoration_pending"] = False
+
     def record(self, path: Path, root: Path, *, checkpoint: Path | None = None) -> None:
         """Capture pre-attempt bytes or record an attempt-created file.
 
         Only files beneath the index root are eligible. An attempt never
-        restores from a checkpoint outside its own namespace.
+        restores from a checkpoint outside its own namespace. The first
+        record is the pre-attempt observation: a later stage that records
+        the same file (deepening records enrichment's manifest) sees the
+        attempt's own bytes, not pre-attempt ones.
         """
         relative = path.relative_to(root).as_posix()
         if _untracked(relative):
             return
-        if relative in self.files and checkpoint is None:
-            # The first record is the pre-attempt observation. A later stage
-            # that records the same file (deepening records enrichment's
-            # manifest) sees the attempt's own bytes, not pre-attempt ones.
-            return
-        existed = path.is_file()
-        entry: dict[str, Any] = {
-            "existed": existed,
-            "created_by_attempt": not existed,
-            "checkpoint": None,
-            "attempt_backup": None,
-            "last_write_sha256": None,
-            "pre_attempt_sha256": None,
-            "restoration_pending": not existed,
-        }
-        if existed:
-            entry["pre_attempt_sha256"] = digest(path)
-            if checkpoint is not None:
-                snapshot_path = checkpoint if checkpoint.is_file() else checkpoint / relative
-                entry["checkpoint"] = str(snapshot_path.relative_to(root))
-                entry["evidence"] = (
-                    "pre_rebuild_checkpoint" if snapshot_path.is_file()
-                    else "missing_pre_attempt_checkpoint"
-                )
-            else:
-                entry["checkpoint"] = f".checkpoints/{self.checkpoint_id}/{relative}"
-                snapshot = root / entry["checkpoint"]
-                if snapshot.is_file():
-                    entry["evidence"] = "pre_rebuild_checkpoint"
-                else:
-                    entry["evidence"] = "missing_pre_attempt_checkpoint"
-        if relative in self.files:
-            if existed and not self.files[relative].get("existed"):
-                self.files[relative]["existed"] = True
-                self.files[relative]["created_by_attempt"] = False
-                self.files[relative]["pre_attempt_sha256"] = digest(path)
-            if checkpoint is not None:
-                self.files[relative].update({
-                    "checkpoint": entry["checkpoint"],
-                    "evidence": entry["evidence"],
-                })
-            return
-        self.files[relative] = entry
+        with self._lock:
+            if relative in self.files and checkpoint is None:
+                return
+        obs = self._observe(path, root, checkpoint)
+        with self._lock:
+            self._commit_record(obs, explicit_checkpoint=checkpoint is not None)
 
-    @_locked
     def record_write(self, path: Path, root: Path) -> None:
         """Mark the bytes this attempt wrote for conflict detection at Stop."""
         relative = path.relative_to(root).as_posix()
-        if _untracked(relative):
+        if _untracked(relative) or not path.is_file():
             return
-        if relative not in self.files:
-            self.record(path, root)
-        if path.is_file():
-            # The hash is the evidence restore compares; it never needs a
-            # copy of the attempt's bytes (restore reads the checkpoint).
-            self.files[relative]["last_write_sha256"] = digest(path)
-            self.files[relative]["last_write_deleted"] = False
-            self.files[relative]["restoration_pending"] = False
+        obs = self._observe(path, root)
+        with self._lock:
+            self._commit_write(obs)
 
-    @_locked
     def record_deletion(self, path: Path, root: Path) -> None:
         """Mark that this attempt deleted a file it recorded (a stage wipe).
 
@@ -174,23 +215,31 @@ class RebuildAttempt:
         Stop restores its pre-attempt bytes from the checkpoint.
         """
         relative = path.relative_to(root).as_posix()
-        if _untracked(relative) or relative not in self.files or path.exists():
+        if _untracked(relative) or path.exists():
             return
-        self.files[relative]["last_write_sha256"] = None
-        self.files[relative]["last_write_deleted"] = True
-        self.files[relative]["restoration_pending"] = False
+        with self._lock:
+            entry = self.files.get(relative)
+            if entry is None or path.exists():
+                return
+            entry["last_write_sha256"] = None
+            entry["last_write_deleted"] = True
+            entry["restoration_pending"] = False
 
-    @_locked
+    def _observe_stage(self, root: Path, filenames: set[str]) -> list[_Observation]:
+        return [
+            self._observe(root / filename, root)
+            for filename in sorted(filenames) if not _untracked(filename)
+        ]
+
     def record_stage_result(self, root: Path, filenames: set[str]) -> None:
         """Record what a completed stage left in its files: present bytes
         are the attempt's writes, and a recorded pre-existing file that is
         gone is the attempt's deletion."""
-        for filename in sorted(filenames):
-            path = root / filename
-            if path.is_file():
-                self.record_write(path, root)
-            elif self.files.get(filename, {}).get("existed"):
-                self.record_deletion(path, root)
+        observations = self._observe_stage(root, filenames)
+        with self._lock:
+            for obs in observations:
+                if obs.present or obs.relative in self.files:
+                    self._commit_write(obs)
 
     @staticmethod
     def stage_files(stage: str) -> set[str]:
@@ -238,13 +287,18 @@ class RebuildAttempt:
                 names.add(name)
         return names
 
-    @_locked
     def record_stage_outputs(self, root: Path, stage: str) -> None:
         """Capture the pre-attempt state of a stage's declared output allowlist
         as the attempt dispatches it."""
-        for filename in self.stage_files(stage):
-            self.record(root / filename, root)
-        self.stage_progress[stage] = "dispatched"
+        with self._lock:
+            unrecorded = {
+                filename for filename in self.stage_files(stage) if filename not in self.files
+            }
+        observations = self._observe_stage(root, unrecorded)
+        with self._lock:
+            for obs in observations:
+                self._commit_record(obs, explicit_checkpoint=False)
+            self.stage_progress[stage] = "dispatched"
         self.save(root)
 
     @_locked
@@ -262,17 +316,25 @@ class RebuildAttempt:
     def mark_stage_stopped(self, stage: str) -> None:
         self.stage_progress[stage] = "stopped"
 
-    @_locked
     def record_stage_exit(self, root: Path, stage: str, filenames: set[str]) -> bool:
         """The attempt's own worker for ``stage`` has exited: what it left in
         the stage's files is the attempt's last write, and the stage is
         frozen ("stopped"). Only a stage still "dispatched" is recorded;
         once frozen, any later change to its files is foreign (review
-        round 3, finding 1)."""
-        if self.stage_progress.get(stage) != "dispatched":
-            return False
-        self.record_stage_result(root, filenames)
-        self.stage_progress[stage] = "stopped"
+        round 3, finding 1). The files are hashed outside the lock and the
+        result committed only if the stage is still "dispatched" then: a
+        freeze in between (another run admitted) wins."""
+        with self._lock:
+            if self.stage_progress.get(stage) != "dispatched":
+                return False
+        observations = self._observe_stage(root, filenames)
+        with self._lock:
+            if self.stage_progress.get(stage) != "dispatched":
+                return False
+            for obs in observations:
+                if obs.present or obs.relative in self.files:
+                    self._commit_write(obs)
+            self.stage_progress[stage] = "stopped"
         return True
 
     @_locked
@@ -287,23 +349,40 @@ class RebuildAttempt:
                 changed = True
         return changed
 
-    @_locked
     def save(self, root: Path) -> None:
-        """Persist the manifest atomically for the same ownership rules after restart."""
-        path = root / "rebuild_attempt.json"
-        temp = root / "rebuild_attempt.json.tmp"
-        temp.write_text(json.dumps({
-            "attempt_id": self.attempt_id,
-            "scope": self.scope,
-            "checkpoint_id": self.checkpoint_id,
-            "created_at": self.created_at,
-            "files": self.files,
-            "shared_store_evidence": self.shared_store_evidence,
-            "rerun_stages": self.rerun_stages,
-            "stage_progress": self.stage_progress,
-            "run_ids": self.run_ids,
-        }, indent=2), encoding="utf-8")
-        temp.replace(path)
+        """Persist the manifest atomically for the same ownership rules after restart.
+
+        The snapshot is serialized under _lock and written outside it (a
+        temporary file, then os.replace). Writes are ordered by a sequence
+        number taken with the snapshot: a later snapshot already on disk is
+        never overwritten by an earlier one.
+        """
+        with self._lock:
+            self._save_seq += 1
+            sequence = self._save_seq
+            payload = json.dumps({
+                "attempt_id": self.attempt_id,
+                "scope": self.scope,
+                "checkpoint_id": self.checkpoint_id,
+                "created_at": self.created_at,
+                "files": self.files,
+                "shared_store_evidence": self.shared_store_evidence,
+                "rerun_stages": self.rerun_stages,
+                "stage_progress": self.stage_progress,
+                "run_ids": self.run_ids,
+            }, indent=2)
+        with self._write_lock:
+            if sequence <= self._written_seq:
+                return
+            path = root / "rebuild_attempt.json"
+            temp = root / f"rebuild_attempt.json.{uuid.uuid4().hex}.tmp"
+            try:
+                temp.write_text(payload, encoding="utf-8")
+                os.replace(temp, path)
+            finally:
+                with contextlib.suppress(OSError):
+                    temp.unlink(missing_ok=True)
+            self._written_seq = sequence
 
     @classmethod
     def load(cls, root: Path) -> RebuildAttempt | None:
