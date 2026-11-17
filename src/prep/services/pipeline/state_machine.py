@@ -340,6 +340,11 @@ class PipelineGroupStateMachine:
     # Opaque forced-rebuild owner. Stop checks this before cancelling a run;
     # an older confirmation must never cancel or roll back a newer attempt.
     rebuild_attempt_id: Optional[str] = None
+    # For a run no attempt owns: the reset barrier's written_at and the
+    # project's rebuild attempt id when the run was admitted. Its completion
+    # clears only that barrier and retires only that attempt, never a newer
+    # one admitted meanwhile (DEC-8 review round 3, finding 2).
+    scope_owner: tuple[float | None, str | None] | None = None
     started_at: Optional[float] = None
     finished_at: Optional[float] = None
     error: Optional[str] = None

@@ -2403,6 +2403,9 @@ def test_a_plain_run_completing_a_rebuilds_scope_clears_it_and_retires_the_attem
     pipeline._wipe_rebuild_caches(pid, scope="fast_sync")
     run = PipelineGroupStateMachine(project_id=pid, group="fast_sync", stages=["catalogue"])
     pipeline._runs[(pid, "fast_sync")] = run
+    # Admitted under the failed rebuild's barrier and attempt, as
+    # registration records it.
+    run.scope_owner = pipeline._scope_owner_now(pid)
 
     assert pipeline._complete_rebuild_scope(run) is True
 
@@ -3049,3 +3052,74 @@ def test_the_attempts_preliminary_atlas_is_an_attempt_write(live_pipeline, monke
     assert result["complete"] is True, result
     assert (idx / "atlas.json").read_text() == "BEFORE-ATLAS"
     assert (idx / "atlas_prev.json").read_text() == "BEFORE-ATLAS-PREV"
+
+
+# ── Round 3, finding 2: an unowned completion and a newer attempt ─────────
+
+
+def _completed_plain_run(pipeline, pid: str, group: str = "finalize"):
+    run = PipelineGroupStateMachine(project_id=pid, group=group, stages=["atlas"])
+    run.transition(Event.START)
+    run.transition(Event.ALL_STAGES_DONE)
+    pipeline._runs[(pid, group)] = run
+    return run
+
+
+@pytest.mark.parametrize("admitted", ["registered-before", "unknown-owner"])
+def test_an_unowned_completion_never_retires_a_newer_attempt(attempt_pipeline, admitted):
+    """Review round 3, finding 2 (the reviewer's n3 probe): a plain finalize
+    run reached COMPLETED; while its handler worked, a new Rebuild All (B)
+    was admitted. Its scope step then cleared B's barrier and retired B.
+    A run of no attempt clears only the barrier, and retires only the
+    attempt, that stood when it was admitted."""
+    from prep.services.pipeline.recovery import read_reset_barrier, write_reset_barrier
+
+    pipeline, idx_dir = attempt_pipeline
+    pid = "attempt-project"
+    plain = _completed_plain_run(pipeline, pid)
+    if admitted == "registered-before":
+        plain.scope_owner = pipeline._scope_owner_now(pid)
+    assert write_reset_barrier(pid, "rebuild", "all")
+    pipeline._wipe_rebuild_caches(pid, scope="fast_sync")
+    b = pipeline._rebuild_attempts[pid]
+
+    assert pipeline._complete_rebuild_scope(plain) is False
+
+    assert RebuildAttempt.load(idx_dir).attempt_id == b.attempt_id
+    assert pipeline._rebuild_attempts[pid] is b
+    assert read_reset_barrier(pid) is not None
+
+
+def test_an_unowned_completion_spares_a_barrier_written_after_its_admission(attempt_pipeline):
+    """B's route has written its barrier but its setup has not created the
+    attempt yet: the barrier is newer than the run's admission."""
+    from prep.services.pipeline.recovery import read_reset_barrier, write_reset_barrier
+
+    pipeline, idx_dir = attempt_pipeline
+    pid = "attempt-project"
+    plain = _completed_plain_run(pipeline, pid)
+    plain.scope_owner = pipeline._scope_owner_now(pid)
+    assert write_reset_barrier(pid, "rebuild", "all")
+
+    assert pipeline._complete_rebuild_scope(plain) is False
+    assert read_reset_barrier(pid) is not None
+
+
+def test_an_unowned_completion_still_finishes_the_scope_it_ran_under(attempt_pipeline):
+    """The round-2 behaviour stays for the barrier and attempt the run was
+    admitted under: a failed rebuild's scope finished by a plain run clears
+    and retires that attempt, by its id."""
+    from prep.services.pipeline.recovery import read_reset_barrier, write_reset_barrier
+
+    pipeline, idx_dir = attempt_pipeline
+    pid = "attempt-project"
+    assert write_reset_barrier(pid, "rebuild", "all")
+    pipeline._wipe_rebuild_caches(pid, scope="fast_sync")
+    a = pipeline._rebuild_attempts[pid]
+    plain = _completed_plain_run(pipeline, pid)
+    plain.scope_owner = pipeline._scope_owner_now(pid)
+    assert plain.scope_owner[1] == a.attempt_id
+
+    assert pipeline._complete_rebuild_scope(plain) is True
+    assert read_reset_barrier(pid) is None
+    assert RebuildAttempt.load(idx_dir) is None and pid not in pipeline._rebuild_attempts

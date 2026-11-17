@@ -3061,6 +3061,8 @@ class PipelineOrchestrator:
             # admitted. Freeze the attempt's stages still "dispatched" (a
             # cancelled worker may still be draining) without recording:
             # nothing written from now on can be attributed to the attempt.
+            if sm.rebuild_attempt_id is None:
+                sm.scope_owner = self._scope_owner_locked(project_id)
             outside_admitted = (
                 attempt if attempt is not None and sm.rebuild_attempt_id != attempt.attempt_id
                 else None
@@ -4922,18 +4924,23 @@ class PipelineOrchestrator:
             idx_dir = Path(project_index_dir(project))
             from .rebuild_attempt import RebuildAttempt
             continuation_id = getattr(self._parking, "rebuild_attempt_id", None)
-            existing = self._rebuild_attempts.get(project_id)
-            if (
-                existing is not None
-                and existing.attempt_id == continuation_id
-                and project_id in self._force_from_start_runs
-                and self._rebuild_barrier_up(project_id)
-            ):
-                attempt = existing
-            else:
-                attempt = RebuildAttempt.create(scope)
-                fresh_attempt = True
-                self._rebuild_attempts[project_id] = attempt
+            barrier_up = self._rebuild_barrier_up(project_id)
+            # Installed under self._lock: a run's scope completion decides
+            # against the attempt standing in the same lock (finding 2).
+            with self._lock:
+                existing = self._rebuild_attempts.get(project_id)
+                if (
+                    existing is not None
+                    and existing.attempt_id == continuation_id
+                    and project_id in self._force_from_start_runs
+                    and barrier_up
+                ):
+                    attempt = existing
+                else:
+                    attempt = RebuildAttempt.create(scope)
+                    fresh_attempt = True
+                    self._rebuild_attempts[project_id] = attempt
+            if fresh_attempt:
                 attempt.save(idx_dir)
 
             # F-87c: A fresh attempt snapshots before its first wipe. A
@@ -5334,11 +5341,25 @@ class PipelineOrchestrator:
 
         attempt_id = run.rebuild_attempt_id
         if attempt_id is None:
-            info = read_reset_barrier(run.project_id)
-            if not maybe_clear_scoped_barrier(run.project_id, completed_group=run.group):
-                return False
-            if info is not None and info.get("reason") == "rebuild":
-                self.retire_rebuild_attempt(run.project_id)
+            with self._lock:
+                # Atomic with attempt installation (_wipe_rebuild_caches takes
+                # this lock): the barrier and attempt that stand now must be
+                # the ones that stood when this run was admitted.
+                info = read_reset_barrier(run.project_id)
+                if info is None:
+                    return False
+                owner = self._scope_owner_locked(run.project_id)
+                if run.scope_owner is None:
+                    # Admitted without a record of it: only a barrier no
+                    # attempt claims may be cleared.
+                    if owner[1] is not None:
+                        return False
+                elif owner != run.scope_owner:
+                    return False
+                if not maybe_clear_scoped_barrier(run.project_id, completed_group=run.group):
+                    return False
+            if info.get("reason") == "rebuild" and owner[1] is not None:
+                self.retire_rebuild_attempt(run.project_id, attempt_id=owner[1])
             return True
         with self._lock:
             current = self._rebuild_attempts.get(run.project_id)
@@ -5363,6 +5384,33 @@ class PipelineOrchestrator:
         if attempt_id is not None:
             return self._finish_rebuild_attempt(run.project_id, attempt_id=attempt_id)
         return True
+
+    def _scope_owner_now(self, project_id: str) -> tuple[float | None, str | None]:
+        with self._lock:
+            return self._scope_owner_locked(project_id)
+
+    def _scope_owner_locked(self, project_id: str) -> tuple[float | None, str | None]:
+        """The reset barrier's written_at and the project's rebuild attempt
+        id (in memory, else on disk), read with ``self._lock`` held."""
+        from prep.core.project_registry import project_index_dir
+        from prep.services.pipeline.recovery import read_reset_barrier
+        from prep.services.project_helpers import require_project
+
+        from .rebuild_attempt import RebuildAttempt
+
+        try:
+            info = read_reset_barrier(project_id)
+        except Exception:
+            info = None
+        written_at = info.get("written_at") if info else None
+        current = self._rebuild_attempts.get(project_id)
+        if current is not None:
+            return written_at, current.attempt_id
+        try:
+            persisted = RebuildAttempt.load(Path(project_index_dir(require_project(project_id))))
+        except Exception:
+            persisted = None
+        return written_at, persisted.attempt_id if persisted is not None else None
 
     def retire_rebuild_attempt(self, project_id: str, *, attempt_id: str | None = None) -> bool:
         """Drop the project's rebuild attempt, in memory and its manifest,
@@ -7381,6 +7429,8 @@ class PipelineOrchestrator:
 
         def _register_run(pid, group, sm):
             with self._lock:
+                if sm.rebuild_attempt_id is None and sm.scope_owner is None:
+                    sm.scope_owner = self._scope_owner_locked(pid)
                 self._runs[(pid, group)] = sm
 
         def _is_active(pid):
