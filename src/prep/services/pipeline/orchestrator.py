@@ -421,6 +421,9 @@ class PipelineOrchestrator:
         # ownership check through the barrier clear and manifest retirement,
         # no run of the project may be admitted (review round 2, finding 3).
         self._rollback_fences: set[str] = set()
+        # How long a rollback or discard waits for the attempt's cancelled
+        # workers to stop before refusing.
+        self._rollback_drain_timeout: float = 30.0
 
     @contextmanager
     def _rollback_fence(self, project_id: str) -> Iterator[None]:
@@ -883,7 +886,8 @@ class PipelineOrchestrator:
         # _start_group) and _golden checkpoint still hold the pre-rebuild
         # data, so F-84 cancel-revert is unaffected.
         if force_from_start:
-            self._wipe_rebuild_caches(project_id, pfl, scope="fast_sync")
+            if not self._wipe_rebuild_caches(project_id, pfl, scope="fast_sync"):
+                return False
             # Phase 118 U16: clear any leftover watcher-derived
             # changed_paths set BEFORE the structural worker pops it.
             # Otherwise a partial set from a recent watcher event acts
@@ -1464,11 +1468,12 @@ class PipelineOrchestrator:
         # Scope is "deep_enrichment" so trace_augmented.jsonl (Stage 5 output)
         # is preserved — Stage 5 won't run to regenerate it, and Stage 6 reads it.
         if force_from_start:
-            self._wipe_rebuild_caches(
+            if not self._wipe_rebuild_caches(
                 project_id,
                 self._get_file_logger(project_id),
                 scope="deep_enrichment",
-            )
+            ):
+                return False
 
         # Phase 60D: Always skip mtime cascade.  If data exists, it's valid.
         # Workers handle incremental updates internally.
@@ -4915,7 +4920,7 @@ class PipelineOrchestrator:
         project_id: str,
         pfl: Any = None,
         scope: str = "fast_sync",
-    ) -> None:
+    ) -> bool:
         """Remove worker-level caches at rebuild start (F-87).
 
         Lets each stage's worker re-run end-to-end instead of short-
@@ -4947,6 +4952,15 @@ class PipelineOrchestrator:
             # Installed under self._lock: a run's scope completion decides
             # against the attempt standing in the same lock (finding 2).
             with self._lock:
+                if project_id in self._rollback_fences:
+                    # Minor (e): this start passed the fence check, then a
+                    # rollback took the fence. Stop before anything
+                    # destructive: no attempt, checkpoint or store clear.
+                    logger.info(
+                        "[%s] Forced setup stopped: a rebuild rollback is in progress",
+                        project_id,
+                    )
+                    return False
                 existing = self._rebuild_attempts.get(project_id)
                 if (
                     existing is not None
@@ -5083,6 +5097,7 @@ class PipelineOrchestrator:
             self._emit_pipeline_status(project_id)
         except Exception:
             pass
+        return True
 
     @staticmethod
     def _retire_dropped_run(
@@ -5547,7 +5562,7 @@ class PipelineOrchestrator:
             self.cancel_live_runs(
                 project_id, revert=False, rebuild_attempt_id=attempt_id,
             )
-            deadline = time.monotonic() + 30
+            deadline = time.monotonic() + self._rollback_drain_timeout
             for slot in workers:
                 slot.thread.join(timeout=max(0, deadline - time.monotonic()))
             remaining_workers = [
@@ -5648,7 +5663,7 @@ class PipelineOrchestrator:
             ]
         for group in owned:
             self._cancel_group(project_id, group, revert=False, rebuild_attempt_id=attempt_id)
-        deadline = time.monotonic() + 30
+        deadline = time.monotonic() + self._rollback_drain_timeout
         for slot in self._orchestrator.all_slots(project_id):
             if (
                 slot.thread is not None and slot.thread.is_alive()
@@ -5656,10 +5671,13 @@ class PipelineOrchestrator:
             ):
                 slot.thread.join(timeout=max(0, deadline - time.monotonic()))
                 if slot.thread.is_alive():
-                    logger.warning(
-                        "[%s] A cancelled worker of discarded attempt %s is still stopping",
-                        project_id, attempt_id,
+                    # Minor (c): clearing the barrier and the fence now would
+                    # let a still-writing worker run unfenced. Refuse as a
+                    # confirmation does, keeping the attempt and barrier.
+                    raise RuntimeError(
+                        "Rebuild worker is still running; the current data was not kept yet",
                     )
+        self._raise_if_attempt_replaced(project_id, idx_dir, attempt_id)
 
         # A cleared store's manifest describes rows that no longer exist:
         # the same rule as a restore removes it, so the stage re-runs.
@@ -5685,6 +5703,7 @@ class PipelineOrchestrator:
             "rerun_stages": sorted(rerun_stages),
         }
         if not result["barrier_cleared"]:
+            self._raise_if_attempt_replaced(project_id, idx_dir, attempt_id)
             return result
         if not self._finish_rebuild_attempt(project_id, attempt_id=attempt_id):
             raise RebuildAttemptNotRetired(
@@ -5697,6 +5716,18 @@ class PipelineOrchestrator:
                 self._force_from_start_runs.discard(project_id)
         self._emit_pipeline_status(project_id)
         return result
+
+    @staticmethod
+    def _raise_if_attempt_replaced(project_id: str, idx_dir: Path, attempt_id: str) -> None:
+        """Minor (d): a newer attempt (or none) now owns the manifest: the
+        requested one is stale, a refusal rather than a server error."""
+        from .rebuild_attempt import RebuildAttempt
+
+        current = RebuildAttempt.load(idx_dir)
+        if current is None or current.attempt_id != attempt_id:
+            raise ValueError(
+                "Rebuild attempt is no longer current: a newer rebuild replaced it",
+            )
 
     def _clear_attempt_barrier(self, project_id: str, attempt_id: str) -> bool:
         """Remove the rebuild barrier only while ``attempt_id`` owns it.

@@ -3209,3 +3209,113 @@ def test_clear_project_waits_for_a_rollback_and_refuses_if_it_outlasts_the_wait(
     pipeline.clear_project(pid, fence_wait=5)
     assert 0.2 < time.monotonic() - started < 5
     released.join()
+
+
+# ── Round 3, minor (c), (d), (e) ──────────────────────────────────────────
+
+
+def test_keep_current_data_refuses_while_a_cancelled_worker_still_runs(
+    live_pipeline, monkeypatch,
+):
+    """Minor (c): discard went on past its 30-second drain and cleared the
+    barrier and the fence while a cancelled worker could still be writing.
+    Like a confirmation it now refuses, keeping the attempt and barrier,
+    and succeeds once the worker has stopped."""
+    po, project, j = live_pipeline
+    pid = project.id
+    idx = _seed_index(project)
+    p1._no_post_deep_side_work(po, monkeypatch)
+    assert write_reset_barrier(pid, "rebuild", "all")
+    started, release = threading.Event(), threading.Event()
+
+    def stubborn(stage, slot):
+        if stage == "enrichment":
+            started.set()
+            release.wait(timeout=10)
+        return {"ok": True}
+
+    p1._use_workers(monkeypatch, _stage_workers(stubborn))
+    assert po.run_deep_enrichment(pid, force_from_start=True)
+    assert started.wait(timeout=5)
+    attempt = po._rebuild_attempts[pid]
+    slot = po._orchestrator.status(pid, BuildType.EPISTEMIC)
+    monkeypatch.setattr(po, "_rollback_drain_timeout", 0.2)
+    monkeypatch.setattr(po, "_emit_pipeline_status", lambda project_id: None)
+    try:
+        with pytest.raises(RuntimeError, match="still running"):
+            po.discard_rebuild_attempt(pid, attempt.attempt_id)
+        assert slot.thread.is_alive()
+        assert read_reset_barrier(pid) is not None
+        assert RebuildAttempt.load(idx).attempt_id == attempt.attempt_id
+        assert not po.rollback_in_progress(pid)
+    finally:
+        release.set()
+        slot.thread.join(timeout=5)
+
+    assert po.discard_rebuild_attempt(pid, attempt.attempt_id)["discarded"] is True
+    assert read_reset_barrier(pid) is None
+
+
+def test_keep_current_data_answers_stale_when_a_newer_attempt_replaced_it(
+    attempt_pipeline, monkeypatch,
+):
+    """Minor (d): a newer attempt replacing the manifest during a discard
+    was answered 500 "the attempt was kept". It is a stale attempt: 409
+    REBUILD_ROLLBACK_REFUSED, the newer attempt and its barrier untouched."""
+    from prep.services.pipeline.recovery import read_reset_barrier, write_reset_barrier
+
+    pipeline, idx_dir = attempt_pipeline
+    pid = "attempt-project"
+    assert write_reset_barrier(pid, "rebuild", "all")
+    pipeline._wipe_rebuild_caches(pid, scope="all")
+    old = pipeline._rebuild_attempts[pid]
+    newer = RebuildAttempt.create("all")
+    real_all_slots = pipeline._orchestrator.all_slots
+
+    def all_slots_then_replace(project_id=None):
+        # An admission that slipped past the fence, during the drain.
+        newer.save(idx_dir)
+        with pipeline._lock:
+            pipeline._rebuild_attempts[pid] = newer
+        return real_all_slots(project_id)
+
+    monkeypatch.setattr(pipeline._orchestrator, "all_slots", all_slots_then_replace)
+    with patch("prep.services.pipeline_orchestrator.pipeline_orchestrator", pipeline), patch(
+        "prep.services.project_helpers.require_project_writable",
+    ):
+        response = _route(pipeline).post(
+            f"/projects/{pid}/pipeline/rebuild/stop", json={"discard_attempt_id": old.attempt_id},
+        )
+
+    assert response.status_code == 409, response.json()
+    assert response.json()["error"]["code"] == "REBUILD_ROLLBACK_REFUSED"
+    assert RebuildAttempt.load(idx_dir).attempt_id == newer.attempt_id
+    assert read_reset_barrier(pid) is not None
+
+
+def test_a_forced_setup_rechecks_the_fence_where_it_installs_the_attempt(attempt_pipeline):
+    """Minor (e): a forced start passed the fence check, then a confirmation
+    took the fence before the setup's wipe. The setup re-checks it in the
+    lock hold that installs the attempt and stops before anything
+    destructive: no new attempt, checkpoint or store clear."""
+    from prep.services.antibody_store import antibody_store
+    from prep.services.concept_store import concept_store
+
+    pipeline, idx_dir = attempt_pipeline
+    pid = "attempt-project"
+    (idx_dir / "trace_nodes.jsonl").write_text("nodes")
+    pipeline._rollback_fences.add(pid)
+    concept_store.clear_project.reset_mock()
+    antibody_store.clear_project.reset_mock()
+    try:
+        assert pipeline._wipe_rebuild_caches(pid, scope="fast_sync") is False
+    finally:
+        pipeline._rollback_fences.discard(pid)
+
+    assert pid not in pipeline._rebuild_attempts
+    assert RebuildAttempt.load(idx_dir) is None
+    assert not list((idx_dir / ".checkpoints").glob("pre_rebuild_*")) if (
+        idx_dir / ".checkpoints").exists() else True
+    concept_store.clear_project.assert_not_called()
+    antibody_store.clear_project.assert_not_called()
+    assert pipeline._wipe_rebuild_caches(pid, scope="fast_sync") is True
