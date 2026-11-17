@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set
@@ -21,6 +22,9 @@ from .repo_policy import (
 
 
 class AutoRebuildWatcher:
+    # Phase 145 M3d: how many recent decisions status() reports.
+    DECISION_HISTORY_MAX = 20
+
     # Phase 48-F8: Periodic coverage check interval (seconds).
     # Fires independently of filesystem events to detect files that
     # exist on disk but aren't in the trace graph.
@@ -90,6 +94,11 @@ class AutoRebuildWatcher:
         self._last_coverage_trigger_sig: frozenset | None = None
         self._coverage_loop_skips: int = 0
         self._coverage_suppress_until: float = 0.0
+        # Phase 145 M3d: why the watcher fired or did not, newest last.
+        # Its own lock: decisions are recorded from code paths that
+        # already hold (or must not take) self._lock.
+        self._decisions: deque[Dict[str, Any]] = deque(maxlen=self.DECISION_HISTORY_MAX)
+        self._decisions_lock = threading.Lock()
 
         # L1 (repo_profile.DEFAULT_EXCLUDE_DIR_NAMES) already covers the
         # default `.sourceprep/` index dirs. Only add an
@@ -193,6 +202,9 @@ class AutoRebuildWatcher:
             last_event_at = self._last_event_at
             last_rebuild_at = self._last_rebuild_at
             stale_since = self._stale_since
+            consecutive_trigger_failures = self._consecutive_trigger_failures
+        with self._decisions_lock:
+            decisions = [dict(d) for d in self._decisions]
 
         if enabled and self._is_building():
             state = "building"
@@ -212,7 +224,26 @@ class AutoRebuildWatcher:
             "next_rebuild_at": next_rebuild_at,
             "last_event_at": last_event_at,
             "last_rebuild_at": last_rebuild_at,
+            "consecutive_trigger_failures": consecutive_trigger_failures,
+            "decisions": decisions,
         }
+
+    def _record_decision(self, source: str, action: str, reason: str, **detail: Any) -> None:
+        """Phase 145 M3d: keep why the watcher fired or did not.
+
+        ``source`` is debounce, coverage, watchdog or deep_check;
+        ``action`` is fired, refused, deferred, skipped, repaired or
+        error. Served newest last by status() (REFERENCE §6.5).
+        """
+        entry: Dict[str, Any] = {
+            "at": datetime.now(timezone.utc).isoformat(),
+            "source": source,
+            "action": action,
+            "reason": reason,
+        }
+        entry.update(detail)
+        with self._decisions_lock:
+            self._decisions.append(entry)
 
     def clear_pending_state(self, reason: str = "external_rebuild") -> Dict[str, Any]:
         """Clear queued paths and the staleness marker.
@@ -369,6 +400,7 @@ class AutoRebuildWatcher:
             with self._lock:
                 self._pending_paths.update(paths)
                 self._state = "building"
+            self._record_decision("debounce", "deferred", "build_in_progress", paths=len(paths))
             return
 
         now_epoch = time.time()
@@ -383,6 +415,10 @@ class AutoRebuildWatcher:
                 self._timer = threading.Timer(max(0.1, remaining), self._on_debounce_fire)
                 self._timer.daemon = True
                 self._timer.start()
+            self._record_decision(
+                "debounce", "deferred", "min_rebuild_gap",
+                paths=len(paths), retry_in_s=round(max(0.1, remaining), 1),
+            )
             return
 
         started = False
@@ -396,6 +432,7 @@ class AutoRebuildWatcher:
                 with self._lock:
                     self._pending_paths.update(paths)
                     self._state = "building"
+                self._record_decision("debounce", "deferred", "build_in_progress", paths=len(paths))
                 return
 
             # Phase 145 (§2q/RC#2): the trigger was REFUSED (e.g.
@@ -424,12 +461,17 @@ class AutoRebuildWatcher:
                 "See the orchestrator log for the refusing gate's reason.",
                 self.project_id, len(paths), failures, delay,
             )
+            self._record_decision(
+                "debounce", "refused", "trigger_refused",
+                paths=len(paths), attempt=failures, retry_in_s=round(delay, 1),
+            )
             return
 
         with self._lock:
             self._state = "building"
             self._last_trigger_at_epoch = time.time()
             self._consecutive_trigger_failures = 0
+        self._record_decision("debounce", "fired", "files_changed", paths=len(paths))
 
         t = threading.Thread(target=self._wait_for_build_complete, daemon=True)
         t.start()
@@ -566,6 +608,7 @@ class AutoRebuildWatcher:
                 from prep.services.pipeline_orchestrator import pipeline_orchestrator
                 if not pipeline_orchestrator._is_fast_sync_auto(self.project_id):
                     logger.debug("Coverage check skipped — fast sync is Manual for %s", self.project_id)
+                    self._record_decision("coverage", "skipped", "fast_sync_not_auto")
                     self._schedule_coverage_check()
                     return
             except Exception:
@@ -574,6 +617,7 @@ class AutoRebuildWatcher:
         # Don't check while a build is in progress (legacy BuildManager)
         if self._is_building():
             logger.debug("Coverage check skipped — build in progress")
+            self._record_decision("coverage", "skipped", "build_in_progress")
             self._schedule_coverage_check()
             return
 
@@ -598,12 +642,16 @@ class AutoRebuildWatcher:
                             "for %s: %s",
                             self.project_id, reset,
                         )
+                        self._record_decision(
+                            "coverage", "repaired", "stale_runs_reset", groups=list(reset),
+                        )
                         po_status = pipeline_orchestrator.status(self.project_id)
                 if po_status.get("any_running"):
                     logger.debug(
                         "Coverage check skipped — pipeline active for %s",
                         self.project_id,
                     )
+                    self._record_decision("coverage", "skipped", "pipeline_active")
                     self._schedule_coverage_check()
                     return
             except Exception:
@@ -618,6 +666,10 @@ class AutoRebuildWatcher:
                 "Coverage check skipped — cooldown (%.0fs remaining)",
                 self._COVERAGE_COOLDOWN_SECONDS - elapsed_since_trigger,
             )
+            self._record_decision(
+                "coverage", "skipped", "cooldown",
+                retry_in_s=round(self._COVERAGE_COOLDOWN_SECONDS - elapsed_since_trigger, 1),
+            )
             self._schedule_coverage_check()
             return
 
@@ -631,18 +683,21 @@ class AutoRebuildWatcher:
                 "Coverage check skipped — untraceable-set backoff (%.0fs remaining)",
                 suppress_remaining,
             )
+            self._record_decision(
+                "coverage", "skipped", "untraceable_backoff",
+                retry_in_s=round(suppress_remaining, 1),
+            )
             self._schedule_coverage_check()
             return
 
         # Don't check while there are pending debounced events
         with self._lock:
-            if self._pending_paths:
-                logger.debug(
-                    "Coverage check skipped — %d pending paths",
-                    len(self._pending_paths),
-                )
-                self._schedule_coverage_check()
-                return
+            pending_count = len(self._pending_paths)
+        if pending_count:
+            logger.debug("Coverage check skipped — %d pending paths", pending_count)
+            self._record_decision("coverage", "skipped", "pending_changes", paths=pending_count)
+            self._schedule_coverage_check()
+            return
 
         now_iso = datetime.now(timezone.utc).isoformat()
 
@@ -711,6 +766,11 @@ class AutoRebuildWatcher:
                             self._coverage_loop_skips,
                             ", ".join(sorted(untraced_sig)[:5]),
                         )
+                        self._record_decision(
+                            "coverage", "skipped", "untraceable_unchanged",
+                            untraced=untraced, backoff_s=round(backoff, 1),
+                            sample=sorted(untraced_sig)[:5],
+                        )
                     else:
                         logger.info(
                             "Watcher coverage check for %s: %d untraced + %d stale "
@@ -730,6 +790,10 @@ class AutoRebuildWatcher:
                             self._last_coverage_trigger_at = time.time()
                             self._last_coverage_trigger_sig = untraced_sig
                             self._coverage_loop_skips = 0
+                            self._record_decision(
+                                "coverage", "fired", "coverage_gap",
+                                untraced=untraced, stale=stale,
+                            )
                         else:
                             logger.warning(
                                 "Watcher coverage check for %s: rebuild trigger "
@@ -738,14 +802,22 @@ class AutoRebuildWatcher:
                                 "gate's reason.",
                                 self.project_id,
                             )
+                            self._record_decision(
+                                "coverage", "refused", "trigger_refused",
+                                untraced=untraced, stale=stale,
+                                retry_in_s=self._COVERAGE_CHECK_INTERVAL,
+                            )
                 else:
                     logger.debug(
                         "Watcher coverage check for %s: %.1f%% coverage — OK",
                         self.project_id,
                         coverage_pct,
                     )
-        except Exception:
+        except Exception as exc:
             logger.debug("Coverage check failed", exc_info=True)
+            self._record_decision(
+                "coverage", "error", "coverage_check_failed", error=type(exc).__name__,
+            )
 
         # Phase 61B: Heartbeat watchdog — check for stuck pipelines.
         # Piggybacks on the existing coverage check timer (every 5 minutes)
@@ -788,9 +860,13 @@ class AutoRebuildWatcher:
 
                     # Re-trigger the pipeline
                     try:
-                        self._on_trigger_build(["__selfheal_watchdog__"])
+                        started = bool(self._on_trigger_build(["__selfheal_watchdog__"]))
                     except Exception:
-                        pass
+                        started = False
+                    self._record_decision(
+                        "watchdog", "fired" if started else "refused", "heartbeat_stale",
+                        run_status=stale_info.get("status"),
+                    )
                 else:
                     logger.debug(
                         "Watchdog: pipeline heartbeat OK for %s",
@@ -874,7 +950,12 @@ class AutoRebuildWatcher:
             except Exception:
                 pass
 
-            pipeline_orchestrator.run_deep_enrichment(pid)
+            started = bool(pipeline_orchestrator.run_deep_enrichment(pid))
+            self._record_decision(
+                "deep_check", "fired" if started else "refused",
+                "deep_enrichment_incomplete",
+                stages=[s.value for s in incomplete],
+            )
 
         except Exception:
             logger.debug("Deep enrichment completion check failed", exc_info=True)

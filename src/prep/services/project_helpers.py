@@ -396,6 +396,8 @@ def get_project_watcher_status(project: Project, watchers: Dict[str, AutoRebuild
             "stale_since": None,
             "pending": False,
             "pending_paths_count": 0,
+            "consecutive_trigger_failures": 0,
+            "decisions": [],
         }
     return watcher.status()
 
