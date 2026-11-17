@@ -133,7 +133,9 @@ def test_confirming_rollback_after_failure_needs_no_live_run(attempt_pipeline):
     (idx_dir / "trace_augmented.jsonl").write_text("before")
     pipeline._wipe_rebuild_caches("attempt-project", scope="all")
     attempt = pipeline._rebuild_attempts["attempt-project"]
-    pipeline._wipe_stage_files_for_rebuild("attempt-project", "catalogue")
+    pipeline._wipe_stage_files_for_rebuild(
+        "attempt-project", "catalogue", attempt=pipeline._rebuild_attempts["attempt-project"],
+    )
     (idx_dir / "trace_augmented.jsonl").write_text("after")
     attempt.record_write(idx_dir / "trace_augmented.jsonl", idx_dir)
     (idx_dir / "trace_augment_manifest.json").write_text("after-manifest")
@@ -150,7 +152,9 @@ def test_rollback_records_actual_checkpoint_and_persists(attempt_pipeline):
     pipeline, idx_dir = attempt_pipeline
     (idx_dir / "trace_augmented.jsonl").write_text("before")
     pipeline._wipe_rebuild_caches("attempt-project", scope="all")
-    pipeline._wipe_stage_files_for_rebuild("attempt-project", "catalogue")
+    pipeline._wipe_stage_files_for_rebuild(
+        "attempt-project", "catalogue", attempt=pipeline._rebuild_attempts["attempt-project"],
+    )
 
     restored = RebuildAttempt.load(idx_dir)
     assert restored is not None
@@ -281,7 +285,9 @@ def test_confirmed_restore_marks_the_attempt_stages_restored(attempt_pipeline):
     (idx_dir / "trace_augmented.jsonl").write_text("before")
     pipeline._wipe_rebuild_caches("attempt-project", scope="all")
     attempt = pipeline._rebuild_attempts["attempt-project"]
-    pipeline._wipe_stage_files_for_rebuild("attempt-project", "catalogue")
+    pipeline._wipe_stage_files_for_rebuild(
+        "attempt-project", "catalogue", attempt=pipeline._rebuild_attempts["attempt-project"],
+    )
     (idx_dir / "trace_augmented.jsonl").write_text("after")
     attempt.record_write(idx_dir / "trace_augmented.jsonl", idx_dir)
     (idx_dir / "trace_augment_manifest.json").write_text("after-manifest")
@@ -1185,7 +1191,9 @@ def test_cleared_shared_store_rows_make_the_rollback_incomplete(attempt_pipeline
     assert write_reset_barrier(pid, "rebuild", "all")
     pipeline._wipe_rebuild_caches(pid, scope="all")
     attempt = pipeline._rebuild_attempts[pid]
-    pipeline._wipe_stage_files_for_rebuild(pid, "catalogue")
+    pipeline._wipe_stage_files_for_rebuild(
+        pid, "catalogue", attempt=pipeline._rebuild_attempts[pid],
+    )
     (idx_dir / "trace_augmented.jsonl").write_text("after")
     attempt.record_write(idx_dir / "trace_augmented.jsonl", idx_dir)
     attempt.save(idx_dir)
@@ -1223,7 +1231,9 @@ def test_a_rebuild_admitted_as_confirmation_retires_its_attempt_keeps_its_barrie
     pipeline._wipe_rebuild_caches(pid, scope="all")
     old = pipeline._rebuild_attempts[pid]
     pipeline._force_from_start_runs.add(pid)
-    pipeline._wipe_stage_files_for_rebuild(pid, "catalogue")
+    pipeline._wipe_stage_files_for_rebuild(
+        pid, "catalogue", attempt=pipeline._rebuild_attempts[pid],
+    )
     (idx_dir / "trace_augmented.jsonl").write_text("after")
     old.record_write(idx_dir / "trace_augmented.jsonl", idx_dir)
     old.save(idx_dir)
@@ -1278,7 +1288,9 @@ def test_a_failed_barrier_clear_keeps_the_attempt_and_a_retry_completes(
     assert write_reset_barrier(pid, "rebuild", "all")
     pipeline._wipe_rebuild_caches(pid, scope="all")
     attempt = pipeline._rebuild_attempts[pid]
-    pipeline._wipe_stage_files_for_rebuild(pid, "catalogue")
+    pipeline._wipe_stage_files_for_rebuild(
+        pid, "catalogue", attempt=pipeline._rebuild_attempts[pid],
+    )
     (idx_dir / "trace_augmented.jsonl").write_text("after")
     attempt.record_write(idx_dir / "trace_augmented.jsonl", idx_dir)
     attempt.save(idx_dir)
@@ -1591,3 +1603,41 @@ def test_restart_without_a_readable_manifest_refuses_without_any_fallback(
     assert po._runs[(pid, "deep_enrichment")] is hydrated and hydrated.is_paused
     assert (idx / "trace_nodes.jsonl").read_text() == "CURRENT-NODES"
     assert read_reset_barrier(pid) is not None
+
+
+def test_a_solo_regenerate_after_a_failed_rebuild_is_not_the_attempts(
+    live_pipeline, monkeypatch,
+):
+    """A forced Regenerate registers with rebuild=True, and registration
+    bound every such run to whatever attempt the project held. A
+    Regenerate the user started after a Rebuild All failed then belonged
+    to that attempt: confirming its rollback cancelled the Regenerate and
+    rolled its stage back. It is not the attempt's run: it stays unowned,
+    records nothing into the attempt, and confirmation refuses while it
+    runs."""
+    from prep.services.pipeline.stages import StageId as Stage
+
+    po, project, j = live_pipeline
+    pid = project.id
+    attempt, _row = _failed_deep_rebuild(po, project, monkeypatch)
+    files_before = {name: dict(entry) for name, entry in attempt.files.items()}
+    started = threading.Event()
+    p1._use_workers(monkeypatch, p1._blocks_until_cancelled(started, only="atlas"))
+
+    assert po.run_single_stage(pid, Stage.ATLAS, force=True)
+    assert started.wait(timeout=5)
+    solo = po._runs[(pid, "atlas")]
+    slot = po._orchestrator.status(pid, BuildType.ATLAS)
+    try:
+        assert solo.rebuild_attempt_id is None
+        assert slot.cancel_token.attempt_id is None
+        assert "atlas.json" not in attempt.files
+        with pytest.raises(RuntimeError, match="unknown or different attempt ownership"):
+            po.confirm_rebuild_rollback(pid, attempt.attempt_id)
+        assert solo.is_active and not slot.cancel_token.is_cancelled
+    finally:
+        po._cancel_group(pid, "atlas", revert=False)
+        slot.thread.join(timeout=5)
+    persisted = RebuildAttempt.load(Path(project.path) / ".sourceprep")
+    assert persisted.attempt_id == attempt.attempt_id
+    assert persisted.files == files_before

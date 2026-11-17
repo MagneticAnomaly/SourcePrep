@@ -741,7 +741,7 @@ def test_finalize_parked_by_a_rebuild_all_pause_survives_a_restart(
     wiped: list[str] = []
     monkeypatch.setattr(
         po, "_wipe_stage_files_for_rebuild",
-        lambda project_id, stage, pfl=None: wiped.append(stage),
+        lambda project_id, stage, pfl=None, attempt=None: wiped.append(stage),
     )
     _use_workers(monkeypatch, _recording(dispatches))
     assert po.resume_paused(pid, "finalize")

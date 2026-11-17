@@ -2960,9 +2960,14 @@ class PipelineOrchestrator:
                 return False
 
             self._runs[key] = sm
+            # Ownership comes from the start that made the attempt: a forced
+            # Fast or Deep start creates or continues it in
+            # _wipe_rebuild_caches just before registering, and a chained
+            # group carries its attempt ID in. A forced solo Regenerate
+            # (group = its stage id) is never a rebuild attempt's run.
             attempt = self._rebuild_attempts.get(project_id)
             if attempt is not None and (
-                rebuild or (
+                (rebuild and group in ("fast_sync", "deep_enrichment")) or (
                     project_id in self._force_from_start_runs
                     and getattr(self._parking, "rebuild_attempt_id", None) == attempt.attempt_id
                 )
@@ -3691,7 +3696,9 @@ class PipelineOrchestrator:
                 self._record_rebuild_wiped(run.project_id, (f"finalize.{stage.value}",))
             try:
                 pfl_for_wipe = self._get_file_logger(run.project_id)
-                self._wipe_stage_files_for_rebuild(run.project_id, stage.value, pfl_for_wipe)
+                self._wipe_stage_files_for_rebuild(
+                    run.project_id, stage.value, pfl_for_wipe, attempt=attempt,
+                )
             except Exception:
                 logger.debug("U15 per-stage wipe failed (non-fatal)", exc_info=True)
 
@@ -4670,6 +4677,8 @@ class PipelineOrchestrator:
         project_id: str,
         stage_value: str,
         pfl: Any = None,
+        *,
+        attempt: Any = None,
     ) -> None:
         """Phase 118 U15: per-stage file wipe at rebuild stage-start.
 
@@ -4678,6 +4687,11 @@ class PipelineOrchestrator:
         project is in `_force_from_start_runs`. Wipes ONLY the named
         stage's outputs — downstream stages keep their prior data
         intact until each one is itself about to re-run.
+
+        ``attempt`` is the rebuild attempt that owns the dispatching run
+        (``_attempt_for_run``), which records each file's pre-attempt state
+        and each deletion. None records nothing: a forced solo Regenerate's
+        wipe is not part of any rebuild attempt.
 
         Idempotent: re-wiping a stage that already has no files is a
         no-op.
@@ -4692,13 +4706,11 @@ class PipelineOrchestrator:
         files = self._STAGE_WIPE_FILES_BY_STAGE.get(stage_value, [])
         if not files:
             return
-        attempt = self._rebuild_attempts.get(project_id)
         if attempt is not None:
             attempt.record_stage_outputs(idx_dir, stage_value)
         deleted = []
         for fname in files:
             fpath = idx_dir / fname
-            attempt = self._rebuild_attempts.get(project_id)
             if attempt is not None:
                 attempt.record(fpath, idx_dir)
                 attempt.save(idx_dir)

@@ -83,7 +83,7 @@ def test_held_stage_does_not_wipe_or_dispatch(pipeline, monkeypatch):
     run.pause_origin = "soft_hold"
     pipeline_scheduler.set_hold(run.project_id, "cloud:stage", reason="manual", set_by_project="test")
     wiped = []
-    monkeypatch.setattr(po, "_wipe_stage_files_for_rebuild", lambda *args: wiped.append(args))
+    monkeypatch.setattr(po, "_wipe_stage_files_for_rebuild", lambda *args, **kwargs: wiped.append(args))
     po._force_from_start_runs.add(run.project_id)
     po._advance_pipeline(run)
     assert run.state == PipelineState.QUEUED
@@ -269,7 +269,7 @@ def test_hold_retry_skips_one_rebuild_wipe(pipeline, monkeypatch):
     po._force_from_start_runs.add(run.project_id)
     pipeline_scheduler.set_hold(run.project_id, "cloud:stage", reason="manual", set_by_project="test")
     wiped = []
-    monkeypatch.setattr(po, "_wipe_stage_files_for_rebuild", lambda *args: wiped.append(args))
+    monkeypatch.setattr(po, "_wipe_stage_files_for_rebuild", lambda *args, **kwargs: wiped.append(args))
     po._advance_pipeline(run)
     assert run.state == PipelineState.QUEUED
     assert wiped == []
