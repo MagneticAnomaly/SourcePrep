@@ -2964,3 +2964,88 @@ def test_preview_plans_exactly_what_confirmation_does(attempt_pipeline, monkeypa
     expected_conflict = scenario in {"foreign-bytes", "drift", "deleted-by-another"}
     assert ("trace_epistemic.jsonl" in result["preserved_conflicts"]) is expected_conflict
     assert result["complete"] is (scenario == "clean")
+
+
+# ── Round 3, finding 3: the attempt's own post-flight writes ──────────────
+
+
+def test_the_attempts_own_inferred_edge_prune_is_an_attempt_write(live_pipeline, monkeypatch):
+    """The reviewer's n2 probe: after structural, the rebuild's own
+    _prune_stale_derivative_files rewrites trace_inferred_edges.jsonl
+    before inferred_edges first records it. Round 2's drift rule then
+    called the attempt's own write a conflict on every confirmation. The
+    post-flight writers inside an attempt-owned run record before and
+    after themselves."""
+    import json
+
+    po, project, j = live_pipeline
+    pid = project.id
+    idx = Path(project.path) / ".sourceprep"
+    idx.mkdir(parents=True, exist_ok=True)
+    (idx / "trace_nodes.jsonl").write_text(json.dumps({"id": "file:a.py", "file_path": "a.py"}) + "\n")
+    edges = (
+        json.dumps({"source": "file:a.py", "target": "file:a.py"}) + "\n"
+        + json.dumps({"source": "file:a.py", "target": "file:deleted.py"}) + "\n"
+    )
+    (idx / "trace_inferred_edges.jsonl").write_text(edges)
+    p1._no_post_completion_side_work(po, monkeypatch)
+    monkeypatch.setattr(po, "_generate_preliminary_atlas_and_rules", lambda pid_: None)
+    monkeypatch.setattr(po, "_emit_pipeline_status", lambda project_id: None)
+    assert write_reset_barrier(pid, "rebuild", "all")
+
+    def run(stage, slot):
+        if stage == "inferred_edges":
+            (idx / "trace_inferred_edges.jsonl").write_text("NEW-EDGES\n")
+        if stage == "validation":
+            raise RuntimeError("validation failed")
+        return {"ok": True}
+
+    p1._use_workers(monkeypatch, _stage_workers(run))
+    assert po.run_fast_sync(pid, force_from_start=True)
+    assert _settle(po, pid, "fast_sync")["phase"] == "failed"
+    attempt = po._rebuild_attempts[pid]
+
+    preview = po.rebuild_rollback_preview(pid)
+    result = po.confirm_rebuild_rollback(pid, attempt.attempt_id)
+
+    assert result["complete"] is True, result
+    assert preview["conflicts"] == []
+    assert (idx / "trace_inferred_edges.jsonl").read_text() == edges
+
+
+def test_the_attempts_preliminary_atlas_is_an_attempt_write(live_pipeline, monkeypatch):
+    """The preliminary atlas after structural rewrites atlas.json and
+    atlas_prev.json (the generator stamps generated_at) before the atlas
+    stage first records them: always drift without an LLM atlas."""
+    po, project, j = live_pipeline
+    pid = project.id
+    idx = _seed_index(project)
+    (idx / "atlas.json").write_text("BEFORE-ATLAS")
+    (idx / "atlas_prev.json").write_text("BEFORE-ATLAS-PREV")
+    p1._no_post_completion_side_work(po, monkeypatch)
+    monkeypatch.setattr(po, "_emit_pipeline_status", lambda project_id: None)
+
+    def preliminary(project_id):
+        (idx / "atlas_prev.json").write_text((idx / "atlas.json").read_text())
+        (idx / "atlas.json").write_text(f"PRELIMINARY {time.time()}")
+
+    monkeypatch.setattr(po, "_generate_preliminary_atlas_and_rules", preliminary)
+
+    def run(stage, slot):
+        if stage == "atlas":
+            (idx / "atlas.json").write_text("NEW-ATLAS")
+        if stage == "concepts":
+            raise RuntimeError("concepts failed")
+        return {"ok": True}
+
+    p1._use_workers(monkeypatch, _stage_workers(run))
+    assert write_reset_barrier(pid, "rebuild", "all")
+    assert po.start_pipeline(pid, force_from_start=True).started
+    _settle(po, pid, "finalize", timeout=20)
+    attempt = po._rebuild_attempts[pid]
+
+    result = po.confirm_rebuild_rollback(pid, attempt.attempt_id)
+
+    assert result["complete"] is True, result
+    assert (idx / "atlas.json").read_text() == "BEFORE-ATLAS"
+    assert (idx / "atlas_prev.json").read_text() == "BEFORE-ATLAS-PREV"

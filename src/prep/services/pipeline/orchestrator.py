@@ -4217,8 +4217,15 @@ class PipelineOrchestrator:
                 self._update_stage_snapshot_from_slot(matching_run, stage, slot)
                 # Phase 50: Atlas/rules generation
                 if stage == StageId.STRUCTURAL:
-                    self._generate_preliminary_atlas_and_rules(project_id)
-                    self._prune_stale_derivative_files(project_id, pfl)
+                    # Both rewrite later stages' tracked files before those
+                    # stages dispatch: inside a rebuild they are the
+                    # attempt's writes, not drift (review round 3, finding 3).
+                    with self._attempt_owned_writes(matching_run, ("atlas", "rules")):
+                        self._generate_preliminary_atlas_and_rules(project_id)
+                    with self._attempt_owned_writes(
+                        matching_run, ("inferred_edges", "validation"),
+                    ):
+                        self._prune_stale_derivative_files(project_id, pfl)
                     # F-67: Skip mtime sync during force_from_start rebuilds.
                     # The sync touches all downstream manifests, making the
                     # freshness check skip them — defeating the rebuild purpose.
@@ -5203,6 +5210,40 @@ class PipelineOrchestrator:
                 "Recording %s's files for rebuild attempt %s failed",
                 stage.value, attempt.attempt_id,
             )
+
+    @contextmanager
+    def _attempt_owned_writes(
+        self, run: PipelineGroupStateMachine, stages: tuple[str, ...],
+    ) -> Iterator[None]:
+        """Record, around a writer the attempt's own run calls outside any
+        stage's worker, the files of ``stages`` it may rewrite: their
+        pre-attempt state first (if not yet recorded), then what the writer
+        left as the attempt's writes. A run outside an attempt records
+        nothing."""
+        attempt = self._attempt_for_run(run)
+        if attempt is None:
+            yield
+            return
+        from prep.core.project_registry import project_index_dir
+        from prep.services.project_helpers import require_project
+
+        idx_dir = Path(project_index_dir(require_project(run.project_id)))
+        files: set[str] = set()
+        for stage in stages:
+            files |= self._attempt_stage_files(attempt, stage)
+        for filename in files:
+            attempt.record(idx_dir / filename, idx_dir)
+        try:
+            yield
+        finally:
+            try:
+                attempt.record_stage_result(idx_dir, files)
+                attempt.save(idx_dir)
+            except Exception:
+                logger.exception(
+                    "Recording post-flight writes for rebuild attempt %s failed",
+                    attempt.attempt_id,
+                )
 
     def _recording_attempt_exit(
         self, worker: Any, project_id: str, attempt_id: str, stage: str,
