@@ -3884,11 +3884,12 @@ class PipelineOrchestrator:
 
         worker = WorkerFactory.create_worker(run.project_id, stage)
         attempt = self._attempt_for_run(run)
-        started = self._orchestrator.start(run.project_id, build_type, worker)
-        if started and attempt is not None:
-            # start() replaces a cancelled slot's token; bind the actual one.
-            slot = self._orchestrator.status(run.project_id, build_type)
-            slot.cancel_token.attempt_id = attempt.attempt_id
+        # Bound inside start(), before the worker thread runs: binding after
+        # it returned left a window in which a Stop saw an unowned worker.
+        attempt_id = attempt.attempt_id if attempt is not None else None
+        started = self._orchestrator.start(
+            run.project_id, build_type, worker, attempt_id=attempt_id,
+        )
 
         if not started:
             # A reset, not a stop: the stage re-dispatches on the slot under
@@ -3902,7 +3903,10 @@ class PipelineOrchestrator:
             )
             self._orchestrator.cancel(run.project_id, build_type, reason=_SLOT_RESET_ERROR)
             time.sleep(0.1)
-            started = self._orchestrator.start(run.project_id, build_type, worker)
+            # The retry gets a fresh token; it belongs to the same attempt.
+            started = self._orchestrator.start(
+                run.project_id, build_type, worker, attempt_id=attempt_id,
+            )
             if not started:
                 raise RuntimeError(
                     f"Cannot start stage {stage.value}: build slot {build_type.value} "

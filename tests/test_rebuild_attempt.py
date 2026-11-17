@@ -1577,6 +1577,63 @@ def test_stop_of_an_active_rebuild_drains_its_worker_then_restores(
     assert j.get_run(run.journal_run_id).status == "cancelled"
 
 
+def test_a_worker_sees_its_attempt_from_its_first_line():
+    """start() binds the attempt to the new cancel token before the worker
+    thread runs. The pipeline bound it after start() returned, so a Stop in
+    between saw the attempt's worker as unowned and refused."""
+    bo = BuildOrchestrator()
+    seen: list = []
+    done = threading.Event()
+
+    def worker(slot, progress_cb):
+        seen.append(slot.cancel_token.attempt_id)
+        done.set()
+        return {"ok": True}
+
+    assert bo.start("p", BuildType.CLUSTER, worker, attempt_id="attempt-1")
+    assert done.wait(timeout=5)
+    assert seen == ["attempt-1"]
+
+
+def test_a_force_reset_retry_keeps_the_workers_attempt(live_pipeline, monkeypatch):
+    """_dispatch's stuck-slot retry starts the stage on a fresh cancel
+    token. That token belongs to the same attempt, so Stop still drains the
+    worker and rolls back; before, the retried worker was unowned and
+    confirmation refused for as long as it ran."""
+    po, project, j = live_pipeline
+    pid = project.id
+    idx = _seed_index(project)
+    (idx / "trace_modules.jsonl").write_text("BEFORE-MODULES")
+    p1._no_post_deep_side_work(po, monkeypatch)
+    assert write_reset_barrier(pid, "rebuild", "all")
+    started = threading.Event()
+    p1._use_workers(monkeypatch, p1._blocks_until_cancelled(started, only=p1.DEEP[2]))
+    real_start = po._orchestrator.start
+    cluster_calls: list = []
+
+    def start(project_id, build_type, worker, **kwargs):
+        if build_type == BuildType.CLUSTER:
+            cluster_calls.append(kwargs.get("attempt_id"))
+            if len(cluster_calls) == 1:
+                return False  # a stuck slot: _dispatch force-resets and retries
+        return real_start(project_id, build_type, worker, **kwargs)
+
+    monkeypatch.setattr(po._orchestrator, "start", start)
+    assert po.run_deep_enrichment(pid, force_from_start=True)
+    assert started.wait(timeout=5)
+    attempt = po._rebuild_attempts[pid]
+    assert cluster_calls == [attempt.attempt_id, attempt.attempt_id]
+    slot = po._orchestrator.status(pid, BuildType.CLUSTER)
+    assert slot.cancel_token.attempt_id == attempt.attempt_id
+    monkeypatch.setattr(po, "_emit_pipeline_status", lambda project_id: None)
+
+    result = po.confirm_rebuild_rollback(pid, attempt.attempt_id)
+
+    assert not slot.thread.is_alive()
+    assert result["complete"] is True, result
+    assert (idx / "trace_modules.jsonl").read_text() == "BEFORE-MODULES"
+
+
 @pytest.mark.parametrize("manifest", ["missing", "corrupt"])
 def test_restart_without_a_readable_manifest_refuses_without_any_fallback(
     live_pipeline, monkeypatch, manifest,

@@ -194,6 +194,8 @@ class BuildOrchestrator:
         project_id: str,
         build_type: BuildType,
         worker: WorkerFn,
+        *,
+        attempt_id: Optional[str] = None,
     ) -> bool:
         """Start a build.  Returns True if started, False if already active.
 
@@ -202,6 +204,10 @@ class BuildOrchestrator:
           - ``progress_cb(message, current, total)``: call to report progress
 
         The worker should return a result dict on success or raise on failure.
+
+        ``attempt_id`` binds the new cancel token to a forced rebuild attempt
+        (DEC-8) before the worker thread starts, so a Stop never sees the
+        attempt's worker as unowned.
         """
         with self._lock:
             slot = self._get_or_create_slot(project_id, build_type)
@@ -224,6 +230,7 @@ class BuildOrchestrator:
             slot.progress_current = 0
             slot.progress_total = 0
             slot.cancel_token = CancellationToken()
+            slot.cancel_token.attempt_id = attempt_id
 
             t = threading.Thread(
                 target=self._run_worker,
