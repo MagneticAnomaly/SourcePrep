@@ -1519,3 +1519,75 @@ def test_a_deletion_the_attempt_did_not_record_is_still_a_conflict(tmp_path: Pat
 
     assert not path.exists()
     assert result["preserved_conflicts"] == ["trace_modules.jsonl"]
+
+
+def test_stop_of_an_active_rebuild_drains_its_worker_then_restores(
+    live_pipeline, monkeypatch,
+):
+    """The active Stop row: the running stage's worker is cancelled and
+    drained before any file is restored, the stage's wiped outputs come
+    back, and the run, barrier and manifest are retired."""
+    po, project, j = live_pipeline
+    pid = project.id
+    idx = _seed_index(project)
+    (idx / "trace_modules.jsonl").write_text("BEFORE-MODULES")
+    p1._no_post_deep_side_work(po, monkeypatch)
+    assert write_reset_barrier(pid, "rebuild", "all")
+    started = threading.Event()
+    p1._use_workers(monkeypatch, p1._blocks_until_cancelled(started, only=p1.DEEP[2]))
+    assert po.run_deep_enrichment(pid, force_from_start=True)
+    assert started.wait(timeout=5)
+    run = po._runs[(pid, "deep_enrichment")]
+    attempt = po._rebuild_attempts[pid]
+    slot = po._orchestrator.status(pid, BuildType.CLUSTER)
+    assert slot.cancel_token.attempt_id == attempt.attempt_id
+    assert not (idx / "trace_modules.jsonl").exists()
+    monkeypatch.setattr(po, "_emit_pipeline_status", lambda project_id: None)
+
+    result = po.confirm_rebuild_rollback(pid, attempt.attempt_id)
+
+    assert slot.cancel_token.is_cancelled
+    assert not slot.thread.is_alive()
+    assert run.state.value == "cancelled"
+    assert result["complete"] is True and result["barrier_cleared"] is True, result
+    assert (idx / "trace_modules.jsonl").read_text() == "BEFORE-MODULES"
+    assert (pid, "deep_enrichment") not in po._runs
+    assert read_reset_barrier(pid) is None
+    assert RebuildAttempt.load(idx) is None
+    assert j.get_run(run.journal_run_id).status == "cancelled"
+
+
+@pytest.mark.parametrize("manifest", ["missing", "corrupt"])
+def test_restart_without_a_readable_manifest_refuses_without_any_fallback(
+    live_pipeline, monkeypatch, manifest,
+):
+    """Row 9 through the real startup: U22 does not re-mark the rebuild,
+    the hydrated run stays unowned, preview offers no attempt, confirmation
+    refuses, and no _golden or run-* checkpoint is overlaid."""
+    po, project, j = live_pipeline
+    pid = project.id
+    attempt, _row = _failed_deep_rebuild(po, project, monkeypatch)
+    idx = Path(project.path) / ".sourceprep"
+    if manifest == "missing":
+        (idx / "rebuild_attempt.json").unlink()
+    else:
+        (idx / "rebuild_attempt.json").write_text("{not json")
+    for name in ("_golden", "run-older"):
+        fallback = idx / ".checkpoints" / name
+        fallback.mkdir(parents=True, exist_ok=True)
+        (fallback / "trace_nodes.jsonl").write_text(f"FALLBACK-{name}")
+    (idx / "trace_nodes.jsonl").write_text("CURRENT-NODES")
+
+    _real_restart(po, project, monkeypatch, detected={
+        p1.FAST[0]: len(p1.FAST), p1.DEEP[0]: 2, p1.FINALIZE[0]: 0,
+    })
+
+    assert pid not in po._force_from_start_runs
+    hydrated = po._runs[(pid, "deep_enrichment")]
+    assert hydrated.is_paused and hydrated.rebuild_attempt_id is None
+    assert po.rebuild_rollback_preview(pid)["attempt_id"] is None
+    with pytest.raises(ValueError, match="manifest is unreadable"):
+        po.confirm_rebuild_rollback(pid, attempt.attempt_id)
+    assert po._runs[(pid, "deep_enrichment")] is hydrated and hydrated.is_paused
+    assert (idx / "trace_nodes.jsonl").read_text() == "CURRENT-NODES"
+    assert read_reset_barrier(pid) is not None
