@@ -7,7 +7,8 @@ const STALE_THRESHOLD_SECONDS = 60 * 60;
 
 export interface BarrierIndicatorProps {
   barrier: BarrierStatus;
-  onClear?: () => void;
+  /** May return a promise; the rebuild dialog waits for it and reports a rejection. */
+  onClear?: () => unknown;
   /**
    * when a pipeline group is actively running we hide the
    * banner entirely — the rebuild progress bar already shows the user
@@ -168,7 +169,11 @@ export function BarrierIndicator({ barrier, onClear, pipelineActive, apiClient, 
       ) : onClear && (
         <button
           type="button"
-          onClick={onClear}
+          onClick={() => {
+            // The clear may reject (the barrier stays and the next health
+            // poll shows it); never leave that rejection unhandled.
+            void Promise.resolve(onClear()).catch((cause: unknown) => console.error(cause));
+          }}
           className="rounded border border-current px-2 py-0.5 text-xs hover:bg-current/10 shrink-0"
           aria-label={copy.actionLabel}
         >

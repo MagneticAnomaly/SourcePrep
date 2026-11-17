@@ -493,4 +493,32 @@ describe('RebuildRollbackConfirmation', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('already in progress');
     expect(screen.getByRole('dialog')).toBeInTheDocument();
   });
+
+  it('keeps the no-record dialog open and shows the error when the fallback fails', async () => {
+    const apiClient = rollbackClient();
+    apiClient.rebuildRollbackPreview = vi.fn().mockResolvedValue({
+      attempt_id: null, files: [], conflicts: [], missing_evidence: [], missing_checkpoint: true,
+    });
+    const onKeepCurrentWithoutAttempt = vi.fn().mockRejectedValue(new ApiClientError(
+      'A rebuild rollback is in progress for this project',
+      { status: 409, code: 'REBUILD_ROLLBACK_IN_PROGRESS' },
+    ));
+    render(
+      <RebuildRollbackConfirmation
+        apiClient={apiClient as ApiClient}
+        projectId="proj-1"
+        actionLabel="Stop"
+        actionAriaLabel="Stop rebuild"
+        onKeepCurrentWithoutAttempt={onKeepCurrentWithoutAttempt}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Stop rebuild' }));
+    await screen.findByRole('dialog', { name: 'No rebuild restore record' });
+    fireEvent.click(screen.getByRole('button', { name: 'Keep current data' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('rollback is in progress');
+    expect(screen.getByRole('dialog', { name: 'No rebuild restore record' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Keep current data' })).toBeEnabled();
+  });
 });

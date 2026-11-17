@@ -1127,7 +1127,7 @@ export function useDashboardPanels(props: DashboardPanelsProps) {
           onClearBarrier={clearBarrier}
           onStageRestored={handleStageRestored}
           onRebuild={(scope) => { void p.triggerRebuild(scope); }}
-          onStopRebuild={() => { void p.stopRebuild(); }}
+          onStopRebuild={() => p.stopRebuild()}
           archeology={p.archeologyStatus}
           onCancelArcheology={p.onCancelArcheology}
           onDiscardArcheology={p.onDiscardArcheology}

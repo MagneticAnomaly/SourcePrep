@@ -166,7 +166,8 @@ export interface GraphEnrichmentPipelineProps {
   onStageRestored?: (stageId: string, snapshotId: string) => void;
   /** Phase 114: reset barrier banner above the stage groups */
   barrier?: BarrierStatus;
-  onClearBarrier?: () => void;
+  /** May return a promise; rejecting means the barrier was not cleared. */
+  onClearBarrier?: () => unknown;
   /** Phase 114: pipeline health snapshot rendered as badge in header */
   health?: PipelineHealth;
   /** Phase 117: trigger a scoped rebuild from ProvenanceChip drift/recovered_stub
@@ -174,7 +175,8 @@ export interface GraphEnrichmentPipelineProps {
    *  (Phase 117b), so this prop is now reachable only from per-stage drift chips. */
   onRebuild?: (scope: RebuildScope) => void;
   /** Phase 117: stop the currently-running rebuild (from RebuildingRow). */
-  onStopRebuild: () => void;
+  /** May return a promise; rejecting means the rebuild was not stopped. */
+  onStopRebuild: () => unknown;
   /** Phase 117: per-stage rebuild provenance keyed by stage_id (from /pipeline/status). */
   rebuildProvenance?: Record<string, StageRebuildProvenance>;
   /** Plan 2026-09-08 (S2/C2): archeology snapshot status, its own block on

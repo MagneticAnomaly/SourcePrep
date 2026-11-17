@@ -26,7 +26,7 @@ export interface RebuildingRowProps {
   /** Overall rebuild progress as a 0–100 integer. */
   percent: number;
   /** Called when the user presses the Stop button. */
-  onStop: () => void;
+  onStop: () => unknown;
   apiClient?: ApiClient;
   projectId?: string;
 }
@@ -74,7 +74,15 @@ export function RebuildingRow({
           onKeepCurrentWithoutAttempt={onStop}
         />
       ) : (
-        <button type="button" aria-label="Stop rebuild" onClick={onStop}>Stop</button>
+        <button
+          type="button"
+          aria-label="Stop rebuild"
+          onClick={() => {
+            void Promise.resolve(onStop()).catch((cause: unknown) => console.error(cause));
+          }}
+        >
+          Stop
+        </button>
       )}
     </div>
   );
