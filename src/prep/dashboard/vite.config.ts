@@ -16,7 +16,10 @@ export default defineConfig({
     extensions: ['.ts', '.tsx', '.js', '.jsx', '.json'],
   },
   server: {
-    host: '0.0.0.0',
+    // Loopback unless PREP_DASHBOARD_HOST opts in to a wider bind. The proxy
+    // below rewrites Host to 127.0.0.1:8400 (changeOrigin), so a LAN client
+    // reaching this server would get past the daemon's Host allowlist.
+    host: process.env.PREP_DASHBOARD_HOST ?? '127.0.0.1',
     cors: true,
     port: 5274,
     strictPort: false,

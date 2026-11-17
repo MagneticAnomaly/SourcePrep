@@ -54,6 +54,22 @@ DOCS_PORT=3001
 SUPPORT_PORT=3002
 PAYMENTS_PORT=3003
 
+# The daemon refuses writes from browser origins it does not know and gives
+# them no CORS read access (src/prep/api/security.py). List the development
+# pages that call it from a browser, in both loopback spellings because the
+# pages build daemon URLs from window.location.hostname:
+#   - the dashboard dev server: its proxy keeps the page's Origin, and its
+#     /events stream and pipeline queue call the daemon directly;
+#   - Storybook (private and public preview): stories such as
+#     SidebarPipelineQueue pass a live daemon URL.
+# The daemon inherits this through the watchdog started below. An existing
+# PREP_DEV_ORIGINS is kept and extended.
+DEV_ORIGINS=""
+for port in $DASHBOARD_PORT $STORYBOOK_PORT $STORYBOOK_PUBLIC_PORT; do
+    DEV_ORIGINS="${DEV_ORIGINS:+$DEV_ORIGINS,}http://localhost:$port,http://127.0.0.1:$port"
+done
+export PREP_DEV_ORIGINS="${PREP_DEV_ORIGINS:+$PREP_DEV_ORIGINS,}$DEV_ORIGINS"
+
 # Colors for output
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -154,8 +170,12 @@ main() {
     echo ""
 
     # Start Dashboard Frontend (auto-opens in browser; --no-open default overridden)
+    # It listens on loopback only: its proxy rewrites Host to the daemon's,
+    # so a LAN client reaching it would get past the daemon's Host check.
+    # Set PREP_DASHBOARD_HOST (read by vite.config.ts), e.g. 0.0.0.0, to opt
+    # in to LAN access.
     log_info "Starting Dashboard frontend on port $DASHBOARD_PORT..."
-    (source ~/.nvm/nvm.sh && nvm use 20 >/dev/null && cd "$PROJECT_ROOT/src/prep/dashboard" && npm run dev -- --port $DASHBOARD_PORT --host --open) &
+    (source ~/.nvm/nvm.sh && nvm use 20 >/dev/null && cd "$PROJECT_ROOT/src/prep/dashboard" && npm run dev -- --port $DASHBOARD_PORT --open) &
     DASHBOARD_PID=$!
     echo ""
 
