@@ -1746,6 +1746,11 @@ async def pipeline_status(project_id: str) -> dict[str, Any]:
     }))
 
 
+class RebuildStopRequest(BaseModel):
+    preview: bool = False
+    confirm_attempt_id: str | None = None
+
+
 @router.post("/projects/{project_id}/pipeline/cancel")
 def pipeline_cancel(project_id: str, req: CancelRequest) -> dict[str, Any]:
     """Cancel a running pipeline group OR build task.
@@ -1804,7 +1809,7 @@ def pipeline_cancel(project_id: str, req: CancelRequest) -> dict[str, Any]:
 
 
 @router.post("/projects/{project_id}/pipeline/rebuild/stop")
-def pipeline_rebuild_stop(project_id: str) -> dict[str, Any]:
+def pipeline_rebuild_stop(project_id: str, req: RebuildStopRequest | None = None) -> dict[str, Any]:
     """Phase 117: atomically cancel an active rebuild and clear the barrier.
 
     Behavior:
@@ -1822,6 +1827,38 @@ def pipeline_rebuild_stop(project_id: str) -> dict[str, Any]:
 
     from prep.services.pipeline import recovery
     from prep.services.pipeline_orchestrator import pipeline_orchestrator
+
+    if req is not None and req.confirm_attempt_id:
+        try:
+            result = pipeline_orchestrator.confirm_rebuild_rollback(project_id, req.confirm_attempt_id)
+        except (ValueError, RuntimeError) as exc:
+            raise ApiException(status_code=409, code="REBUILD_ROLLBACK_REFUSED", message=str(exc)) from exc
+        if not result.get("complete", False):
+            raise ApiException(
+                status_code=409,
+                code="REBUILD_ROLLBACK_INCOMPLETE",
+                message="Some files were preserved because rollback evidence is incomplete",
+                details={"rollback": result},
+            )
+        try:
+            if not recovery.clear_reset_barrier(project_id) and recovery.read_reset_barrier(project_id) is not None:
+                raise ApiException(
+                    status_code=500,
+                    code="REBUILD_STOP_INCOMPLETE",
+                    message="Files were restored, but the rebuild barrier could not be removed",
+                    details={"rollback": result},
+                )
+        except ApiException:
+            raise
+        except Exception as exc:
+            raise ApiException(
+                status_code=500, code="REBUILD_STOP_INCOMPLETE",
+                message=str(exc), details={"rollback": result},
+            ) from exc
+        return ok({"stopped": True, "rollback": result})
+
+    if req is not None and req.preview:
+        return ok(pipeline_orchestrator.rebuild_rollback_preview(project_id))
 
     info = recovery.read_reset_barrier(project_id)
     was_active = info is not None and info.get("reason") == "rebuild"

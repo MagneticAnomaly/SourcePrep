@@ -2103,13 +2103,15 @@ export function GraphEnrichmentPipeline({
             currentStageLabel={currentStageLabel}
             percent={overallRebuildPercent}
             onStop={onStopRebuild}
+            apiClient={apiClient}
+            projectId={projectId}
           />
         </div>
       )}
 
       {/* ── Phase 114: Reset Barrier Banner ─────────── */}
       {barrier?.active && (
-        <BarrierIndicator barrier={barrier} onClear={onClearBarrier} pipelineActive={anyPipelineActive || isRebuilding} />
+        <BarrierIndicator barrier={barrier} onClear={onClearBarrier} pipelineActive={anyPipelineActive || isRebuilding} apiClient={apiClient} projectId={projectId} />
       )}
 
       {/* ── Phase 114: Pipeline Health Badge ─────────── */}

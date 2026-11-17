@@ -115,13 +115,71 @@ def test_rebuild_stop_under_a_reset_barrier_cancels_nothing(
     """A reset's barrier is no rebuild: nothing is cancelled, and the
     barrier is cleared as before."""
     cleared = _rebuild_barrier(monkeypatch, "all", reason="full_reset")
-    orch = _orchestrator(monkeypatch, cancelled=True)
+    _orchestrator(monkeypatch, cancelled=True)
 
     resp = client.post(f"/projects/{fake_project}/pipeline/rebuild/stop")
     assert resp.status_code == 200
     body = resp.json()["data"]
     assert (body["was_active"], body["cancelled"]) == (False, False)
     assert cleared["v"] is True
+def test_rebuild_preview_does_not_cancel_or_revert(client, fake_project, monkeypatch):
+    orch = _orchestrator(monkeypatch, cancelled=True)
+    orch.rebuild_rollback_preview = MagicMock(return_value={"attempt_id": "attempt-1", "files": ["changed.jsonl"], "conflicts": []})
+    response = client.post(f"/projects/{fake_project}/pipeline/rebuild/stop", json={"preview": True})
+    assert response.status_code == 200
+    assert response.json()["data"]["attempt_id"] == "attempt-1"
+    orch.cancel_live_runs.assert_not_called()
+
+
+def test_rebuild_confirm_rejects_stale_attempt(client, fake_project, monkeypatch):
+    orch = _orchestrator(monkeypatch, cancelled=False)
+    orch.confirm_rebuild_rollback.side_effect = ValueError("Rebuild attempt is no longer current")
+    response = client.post(f"/projects/{fake_project}/pipeline/rebuild/stop", json={"confirm_attempt_id": "stale"})
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "REBUILD_ROLLBACK_REFUSED"
+
+
+def test_rebuild_confirm_returns_conflict_report_without_clearing_barrier(client, fake_project, monkeypatch):
+    orch = _orchestrator(monkeypatch, cancelled=False)
+    orch.confirm_rebuild_rollback.return_value = {"restored": ["changed.jsonl"], "preserved_conflicts": ["external.jsonl"], "complete": False}
+    response = client.post(f"/projects/{fake_project}/pipeline/rebuild/stop", json={"confirm_attempt_id": "attempt-1"})
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "REBUILD_ROLLBACK_INCOMPLETE"
+    assert response.json()["error"]["details"]["rollback"]["preserved_conflicts"] == ["external.jsonl"]
+
+
+def test_rebuild_confirm_incomplete_keeps_barrier_and_uses_no_legacy_cancel(
+    client, fake_project, monkeypatch
+):
+    from prep.services.pipeline import recovery
+
+    orch = _orchestrator(monkeypatch, cancelled=True)
+    orch.confirm_rebuild_rollback.return_value = {
+        "restored": ["changed.jsonl"], "preserved_conflicts": [], "missing_evidence": ["uncertain.jsonl"], "complete": False,
+    }
+    cleared = []
+    monkeypatch.setattr(recovery, "clear_reset_barrier", lambda _pid: cleared.append(True) or True)
+    response = client.post(f"/projects/{fake_project}/pipeline/rebuild/stop", json={"confirm_attempt_id": "attempt-1"})
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "REBUILD_ROLLBACK_INCOMPLETE"
+    assert response.json()["error"]["details"]["rollback"]["missing_evidence"] == ["uncertain.jsonl"]
+    assert cleared == []
+    orch.cancel_live_runs.assert_not_called()
+
+
+def test_rebuild_confirm_reports_barrier_clear_failure(client, fake_project, monkeypatch):
+    from prep.services.pipeline import recovery
+
+    orch = _orchestrator(monkeypatch, cancelled=True)
+    orch.confirm_rebuild_rollback.return_value = {"restored": [], "preserved_conflicts": [], "missing_evidence": [], "complete": True}
+    monkeypatch.setattr(recovery, "clear_reset_barrier", lambda _pid: False)
+    monkeypatch.setattr(recovery, "read_reset_barrier", lambda _pid: {"reason": "rebuild", "scope": "all"})
+    response = client.post(f"/projects/{fake_project}/pipeline/rebuild/stop", json={"confirm_attempt_id": "attempt-1"})
+    assert response.status_code == 500
+    assert response.json()["error"]["code"] == "REBUILD_STOP_INCOMPLETE"
+    orch.cancel_live_runs.assert_not_called()
+
+
 def test_rebuild_stop_reports_cancel_failure(client, fake_project, monkeypatch):
     from prep.services.pipeline import recovery
 

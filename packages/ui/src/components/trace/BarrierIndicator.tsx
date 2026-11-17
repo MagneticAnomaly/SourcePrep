@@ -1,4 +1,6 @@
 import { AlertTriangle } from 'lucide-react';
+import { RebuildRollbackConfirmation } from './RebuildRollbackConfirmation';
+import type { ApiClient } from '../../api/client';
 import type { BarrierStatus } from '../../types';
 
 const STALE_THRESHOLD_SECONDS = 60 * 60;
@@ -13,6 +15,8 @@ export interface BarrierIndicatorProps {
    * is just clutter that exposes internal plumbing terms.
    */
   pipelineActive?: boolean;
+  apiClient?: ApiClient;
+  projectId?: string;
 }
 
 export function isBarrierStale(barrier: BarrierStatus): boolean {
@@ -116,7 +120,7 @@ export function barrierGuidance(barrier: BarrierStatus): string {
   return barrierUiCopy(barrier).body;
 }
 
-export function BarrierIndicator({ barrier, onClear, pipelineActive }: BarrierIndicatorProps) {
+export function BarrierIndicator({ barrier, onClear, pipelineActive, apiClient, projectId }: BarrierIndicatorProps) {
   if (!barrier.active) return null;
   // hide entirely while a pipeline group is actively running.
   // The rebuild progress bar at the top of the panel already tells the user
@@ -153,7 +157,14 @@ export function BarrierIndicator({ barrier, onClear, pipelineActive }: BarrierIn
         </div>
         <p className="mt-1 text-[11px] opacity-80 leading-snug">{copy.body}</p>
       </div>
-      {onClear && (
+      {barrier.reason === 'rebuild' && apiClient && projectId ? (
+        <RebuildRollbackConfirmation
+          apiClient={apiClient}
+          projectId={projectId}
+          actionLabel="Restore prior data"
+          onError={(message) => console.error(message)}
+        />
+      ) : onClear && (
         <button
           type="button"
           onClick={onClear}

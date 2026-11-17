@@ -337,6 +337,9 @@ class PipelineGroupStateMachine:
     # stages that an earlier run completed.
     resumed_from: int = 0
     rebuild: bool = False
+    # Opaque forced-rebuild owner. Stop checks this before cancelling a run;
+    # an older confirmation must never cancel or roll back a newer attempt.
+    rebuild_attempt_id: Optional[str] = None
     started_at: Optional[float] = None
     finished_at: Optional[float] = None
     error: Optional[str] = None
@@ -522,6 +525,28 @@ class PipelineGroupStateMachine:
             if record is None:
                 self.current_stage_index = frontier
                 return False
+        self._notify_transition(record)
+        return True
+
+    def cancel_after_pause_flush(self) -> bool:
+        """Closes a run whose Stop arrived while its pause was flushing.
+
+        The worker has left its slot, so there is no later STAGE_STOPPED to
+        complete CANCELLING. S1 closes as cancelled; the orchestrator then
+        performs its normal journal, scheduler, and marker retirement.
+        """
+        with self._lock:
+            if self.state not in (PipelineState.PAUSING, PipelineState.PAUSED, PipelineState.CANCELLING):
+                return False
+            old_state = self.state
+            self.state = PipelineState.CANCELLED
+            self.finished_at = time.time()
+            record = TransitionRecord(
+                timestamp=time.time(), from_state=old_state, to_state=self.state,
+                event=Event.STAGE_STOPPED, stage_index=self.current_stage_index,
+                detail="cancel completed after pause flush",
+            )
+            self.history.append(record)
         self._notify_transition(record)
         return True
 

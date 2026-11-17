@@ -240,6 +240,17 @@ export interface ApiClient {
   runPipelineAll(projectId: string): Promise<{ started: boolean; group: string }>;
   rebuildPipeline(projectId: string): Promise<{ started: boolean; group: string; mode: string }>;
   rebuildPipelineStop(projectId: string): Promise<{ stopped: boolean; was_active: boolean; cancelled: boolean }>;
+  rebuildRollbackPreview(projectId: string): Promise<{
+    attempt_id: string | null;
+    files: string[];
+    conflicts: string[];
+    missing_evidence: string[];
+    missing_checkpoint: boolean;
+  }>;
+  confirmRebuildRollback(projectId: string, attemptId: string): Promise<{
+    stopped: boolean;
+    rollback: { restored: string[]; preserved_conflicts: string[]; complete: boolean };
+  }>;
   /** last completed duration (seconds) for each rebuild scope. Null when no history. */
   getLastRebuildDuration(projectId: string): Promise<{ sync: number | null; enrichment: number | null; all: number | null }>;
   getPipelineStatus(projectId: string): Promise<PipelineStatus>;
@@ -1407,6 +1418,27 @@ export class PrepApiClient implements ApiClient {
       `/projects/${projectId}/pipeline/rebuild/stop`,
       { method: 'POST' },
     );
+  }
+
+  async rebuildRollbackPreview(projectId: string) {
+    return this.requestEnvelope<{
+      attempt_id: string | null;
+      files: string[];
+      conflicts: string[];
+      missing_evidence: string[];
+      missing_checkpoint: boolean;
+    }>(`/projects/${encodeURIComponent(projectId)}/pipeline/rebuild/stop`, {
+      method: 'POST', body: { preview: true },
+    });
+  }
+
+  async confirmRebuildRollback(projectId: string, attemptId: string) {
+    return this.requestEnvelope<{
+      stopped: boolean;
+      rollback: { restored: string[]; preserved_conflicts: string[]; complete: boolean };
+    }>(`/projects/${encodeURIComponent(projectId)}/pipeline/rebuild/stop`, {
+      method: 'POST', body: { confirm_attempt_id: attemptId },
+    });
   }
 
   async getLastRebuildDuration(

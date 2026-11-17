@@ -553,6 +553,23 @@ export class MockApiClient implements ApiClient {
     return { stopped: true, was_active: false, cancelled: false };
   }
 
+  async rebuildRollbackPreview(_projectId: string): Promise<{
+    attempt_id: string | null;
+    files: string[];
+    conflicts: string[];
+    missing_evidence: string[];
+    missing_checkpoint: boolean;
+  }> {
+    return { attempt_id: 'mock-attempt', files: ['trace_manifest.json'], conflicts: [], missing_evidence: [], missing_checkpoint: false };
+  }
+
+  async confirmRebuildRollback(_projectId: string, _attemptId: string): Promise<{
+    stopped: boolean;
+    rollback: { restored: string[]; preserved_conflicts: string[]; complete: boolean };
+  }> {
+    return { stopped: true, rollback: { restored: ['trace_manifest.json'], preserved_conflicts: [], complete: true } };
+  }
+
   async getLastRebuildDuration(
     _projectId: string,
   ): Promise<{ sync: number | null; enrichment: number | null; all: number | null }> {

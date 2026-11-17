@@ -1,0 +1,290 @@
+"""Durable file ownership for an explicit rebuild Stop operation."""
+from __future__ import annotations
+
+import hashlib
+import json
+import shutil
+import time
+import uuid
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+
+@dataclass
+class RebuildAttempt:
+    attempt_id: str
+    scope: str
+    checkpoint_id: str
+    created_at: float = field(default_factory=time.time)
+    files: dict[str, dict[str, Any]] = field(default_factory=dict)
+    shared_store_evidence: list[str] = field(default_factory=list)
+    # Journal run IDs by group. Hydration uses these, not the barrier alone,
+    # to decide whether a paused run belongs to this attempt.
+    run_ids: dict[str, str] = field(default_factory=dict)
+
+    @classmethod
+    def create(cls, scope: str) -> RebuildAttempt:
+        return cls(uuid.uuid4().hex, scope, f"pre_rebuild_{uuid.uuid4().hex}")
+
+    @property
+    def checkpoint_path(self) -> str:
+        return f".checkpoints/{self.checkpoint_id}"
+
+    def bind_run(self, group: str, run_id: str | None) -> bool:
+        """Records a durable run identity when the journal assigns one."""
+        if not run_id or self.run_ids.get(group) == run_id:
+            return False
+        self.run_ids[group] = run_id
+        return True
+
+    def owns_run(self, group: str, run_id: str | None) -> bool:
+        """Whether a persisted journal identity belongs to this attempt."""
+        return bool(run_id) and self.run_ids.get(group) == run_id
+
+    def record(self, path: Path, root: Path, *, checkpoint: Path | None = None) -> None:
+        """Capture pre-attempt bytes or record an attempt-created file.
+
+        Only files beneath the index root are eligible. An attempt never
+        restores from a checkpoint outside its own namespace.
+        """
+        relative = path.relative_to(root).as_posix()
+        if relative in {"pipeline_run_metadata.json", "rebuild_attempt.json"}:
+            return
+        if (
+            relative in self.files
+            and self.files[relative].get("restoration_pending")
+            and checkpoint is None
+        ):
+            return
+        existed = path.is_file()
+        entry: dict[str, Any] = {
+            "existed": existed,
+            "created_by_attempt": not existed,
+            "checkpoint": None,
+            "attempt_backup": None,
+            "last_write_sha256": None,
+            "pre_attempt_sha256": None,
+            "restoration_pending": not existed,
+        }
+        if existed:
+            entry["pre_attempt_sha256"] = digest(path)
+            if checkpoint is not None:
+                snapshot_path = checkpoint if checkpoint.is_file() else checkpoint / relative
+                entry["checkpoint"] = str(snapshot_path.relative_to(root))
+                entry["evidence"] = (
+                    "pre_rebuild_checkpoint" if snapshot_path.is_file()
+                    else "missing_pre_attempt_checkpoint"
+                )
+            else:
+                entry["checkpoint"] = f".checkpoints/{self.checkpoint_id}/{relative}"
+                snapshot = root / entry["checkpoint"]
+                if snapshot.is_file():
+                    entry["evidence"] = "pre_rebuild_checkpoint"
+                else:
+                    entry["evidence"] = "missing_pre_attempt_checkpoint"
+        if relative in self.files:
+            if existed and not self.files[relative].get("existed"):
+                self.files[relative]["existed"] = True
+                self.files[relative]["created_by_attempt"] = False
+                self.files[relative]["pre_attempt_sha256"] = digest(path)
+            if checkpoint is not None:
+                self.files[relative].update({
+                    "checkpoint": entry["checkpoint"],
+                    "evidence": entry["evidence"],
+                })
+            return
+        self.files[relative] = entry
+
+    def record_write(self, path: Path, root: Path) -> None:
+        """Mark the bytes this attempt wrote for conflict detection at Stop."""
+        relative = path.relative_to(root).as_posix()
+        if relative not in self.files:
+            self.record(path, root)
+        if path.is_file():
+            self.files[relative]["last_write_sha256"] = digest(path)
+            self.files[relative]["restoration_pending"] = False
+            backup_dir = root / ".rebuild_attempt" / self.attempt_id
+            backup_dir.mkdir(parents=True, exist_ok=True)
+            backup = backup_dir / relative
+            backup.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(path, backup)
+            self.files[relative]["attempt_backup"] = str(backup.relative_to(root))
+
+    def record_stage_outputs(self, root: Path, stage: str) -> None:
+        """Capture the pre-attempt state of a stage's declared output allowlist."""
+        from ..pipeline_checkpoint import STAGE_OUTPUTS
+        from .stages import STAGE_MANIFEST_FILE, STAGE_OUTPUT_FILE, StageId
+
+        stage_id = StageId(stage)
+        filenames = set(STAGE_OUTPUTS.get(stage, []))
+        filenames.update({
+            "knowledge": ["knowledge_documents.json", "knowledge_embeddings.npy"],
+            "deep_knowledge": ["knowledge_documents.json", "knowledge_embeddings.npy"],
+        }.get(stage, []))
+        filenames.update((STAGE_OUTPUT_FILE.get(stage_id), STAGE_MANIFEST_FILE.get(stage_id)))
+        for filename in filenames:
+            if filename:
+                self.record(root / filename, root)
+        self.save(root)
+
+    def save(self, root: Path) -> None:
+        """Persist the manifest atomically for the same ownership rules after restart."""
+        path = root / "rebuild_attempt.json"
+        temp = root / "rebuild_attempt.json.tmp"
+        temp.write_text(json.dumps({
+            "attempt_id": self.attempt_id,
+            "scope": self.scope,
+            "checkpoint_id": self.checkpoint_id,
+            "created_at": self.created_at,
+            "files": self.files,
+            "shared_store_evidence": self.shared_store_evidence,
+            "run_ids": self.run_ids,
+        }, indent=2), encoding="utf-8")
+        temp.replace(path)
+
+    @classmethod
+    def load(cls, root: Path) -> RebuildAttempt | None:
+        """Load a complete manifest, returning None for missing or corrupt evidence."""
+        path = root / "rebuild_attempt.json"
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            files = data["files"]
+            run_ids = data.get("run_ids", {})
+            if not isinstance(files, dict) or not all(
+                isinstance(name, str)
+                and name
+                and not Path(name).is_absolute()
+                and ".." not in Path(name).parts
+                and isinstance(entry, dict)
+                for name, entry in files.items()
+            ):
+                return None
+            if not isinstance(run_ids, dict) or not all(
+                isinstance(group, str) and isinstance(run_id, str)
+                for group, run_id in run_ids.items()
+            ):
+                return None
+            return cls(
+                attempt_id=data["attempt_id"], scope=data["scope"],
+                checkpoint_id=data["checkpoint_id"], created_at=data["created_at"],
+                files=files,
+                shared_store_evidence=data.get("shared_store_evidence", []),
+                run_ids=run_ids,
+            )
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+
+    def restored_stages(self, restored: list[str]) -> list[str]:
+        """Map restored outputs and manifests back to their declared stages."""
+        from ..pipeline_checkpoint import STAGE_OUTPUTS
+        from .stages import STAGE_MANIFEST_FILE, STAGE_OUTPUT_FILE
+
+        stage_files: dict[str, set[str]] = {}
+        for stage, filename in STAGE_MANIFEST_FILE.items():
+            stage_files.setdefault(stage.value, set()).add(filename)
+        for stage, filename in STAGE_OUTPUT_FILE.items():
+            if filename:
+                stage_files.setdefault(stage.value, set()).add(filename)
+        for stage, filenames in STAGE_OUTPUTS.items():
+            stage_files.setdefault(stage, set()).update(filenames)
+        stage_files["knowledge"].update({"knowledge_documents.json", "knowledge_embeddings.npy"})
+        stage_files["deep_knowledge"].update({"knowledge_documents.json", "knowledge_embeddings.npy"})
+        return sorted({stage for stage, filenames in stage_files.items() if filenames.intersection(restored)})
+
+    def _restoration_plan(
+        self, root: Path,
+    ) -> tuple[list[str], list[str], dict[str, Path | None], bool]:
+        """Classify every file and return only actions justified by its evidence.
+
+        A None action value means deletion of an attempt-created file. A Path
+        value is that file's own pre-attempt checkpoint. No recorded write
+        means no deletion and no overwrite of changed or deleted bytes.
+        """
+        checkpoint = root / self.checkpoint_path
+        checkpoint_missing = bool(self.files) and not checkpoint.is_dir()
+        conflicts: list[str] = []
+        missing: list[str] = []
+        actions: dict[str, Path | None] = {}
+        for relative, entry in self.files.items():
+            current = root / relative
+            last_write = entry.get("last_write_sha256")
+            has_recorded_write = isinstance(last_write, str) and bool(last_write)
+            if entry.get("created_by_attempt") and not entry.get("existed"):
+                if (
+                    not has_recorded_write
+                    or not current.is_file()
+                    or digest(current) != last_write
+                ):
+                    conflicts.append(relative)
+                else:
+                    actions[relative] = None
+                continue
+
+            snapshot_name = entry.get("checkpoint")
+            snapshot = root / snapshot_name if isinstance(snapshot_name, str) else None
+            expected_snapshot = checkpoint / relative
+            if (
+                checkpoint_missing
+                or entry.get("evidence") == "missing_pre_attempt_checkpoint"
+                or snapshot != expected_snapshot
+                or not snapshot.is_file()
+            ):
+                missing.append(relative)
+            elif not current.is_file():
+                # A deleted pre-existing output cannot be distinguished from
+                # external work without a current hash to compare.
+                conflicts.append(relative)
+            elif has_recorded_write:
+                if digest(current) != last_write:
+                    conflicts.append(relative)
+                else:
+                    actions[relative] = snapshot
+            elif digest(current) != entry.get("pre_attempt_sha256"):
+                # A pre-existing file changed without a recorded attempt write.
+                # Its original bytes may be foreign work; leave them alone.
+                conflicts.append(relative)
+            # An unchanged pre-existing file needs no restore action.
+        return conflicts, missing, actions, checkpoint_missing
+
+    def preview(self, root: Path) -> dict[str, Any]:
+        """Report the exact actions and conflicts restore would apply."""
+        conflicts, missing, _actions, checkpoint_missing = self._restoration_plan(root)
+        return {
+            "attempt_id": self.attempt_id,
+            "scope": self.scope,
+            "checkpoint": self.checkpoint_path,
+            "files": sorted(self.files),
+            "conflicts": conflicts,
+            "missing_checkpoint": checkpoint_missing,
+            "missing_evidence": sorted(missing + self.shared_store_evidence),
+        }
+
+    def restore(self, root: Path) -> dict[str, Any]:
+        """Apply only the preview's evidence-backed restoration actions."""
+        conflicts, missing, actions, _checkpoint_missing = self._restoration_plan(root)
+        restored: list[str] = []
+        for relative, source in actions.items():
+            if relative in {"pipeline_run_metadata.json", "rebuild_attempt.json"}:
+                continue
+            current = root / relative
+            if source is None:
+                current.unlink()
+            else:
+                shutil.copy2(source, current)
+            restored.append(relative)
+        return {
+            "restored": restored,
+            "preserved_conflicts": conflicts,
+            "missing_evidence": sorted(missing + self.shared_store_evidence),
+            "complete": not conflicts and not missing and not self.shared_store_evidence,
+        }
+
+
+def digest(path: Path) -> str:
+    """Hash file bytes for attempt-write and external-change comparison."""
+    hasher = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            hasher.update(chunk)
+    return hasher.hexdigest()

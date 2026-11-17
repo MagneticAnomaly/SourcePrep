@@ -11,6 +11,8 @@
  * and passing the relevant snapshot data as props.
  */
 import type { RebuildScope } from '../../types';
+import type { ApiClient } from '../../api/client';
+import { RebuildRollbackConfirmation } from './RebuildRollbackConfirmation';
 
 export interface RebuildingRowProps {
   /** Which rebuild scope is currently active. */
@@ -25,6 +27,8 @@ export interface RebuildingRowProps {
   percent: number;
   /** Called when the user presses the Stop button. */
   onStop: () => void;
+  apiClient?: ApiClient;
+  projectId?: string;
 }
 
 const SCOPE_LABEL: Record<RebuildScope, string> = {
@@ -40,11 +44,13 @@ export function RebuildingRow({
   currentStageLabel,
   percent,
   onStop,
+  apiClient,
+  projectId,
 }: RebuildingRowProps) {
   const label = SCOPE_LABEL[scope];
 
   return (
-    <div className="flex items-center gap-3 px-3 py-2 bg-blue-500/10 border border-blue-500/20 rounded-md text-sm">
+    <div className="flex flex-wrap items-center gap-3 px-3 py-2 bg-blue-500/10 border border-blue-500/20 rounded-md text-sm">
       {/* Left: scope + stage info */}
       <div className="flex-1 min-w-0">
         <span className="font-medium text-blue-400">{label}</span>
@@ -59,14 +65,16 @@ export function RebuildingRow({
       </span>
 
       {/* Right: Stop button */}
-      <button
-        type="button"
-        aria-label="Stop rebuild"
-        className="shrink-0 px-2 py-0.5 rounded border border-blue-500/40 text-blue-300 text-xs hover:bg-blue-500/20 transition-colors"
-        onClick={onStop}
-      >
-        Stop
-      </button>
+      {apiClient && projectId ? (
+        <RebuildRollbackConfirmation
+          apiClient={apiClient}
+          projectId={projectId}
+          actionLabel="Stop"
+          actionAriaLabel="Stop rebuild"
+        />
+      ) : (
+        <button type="button" aria-label="Stop rebuild" onClick={onStop}>Stop</button>
+      )}
     </div>
   );
 }

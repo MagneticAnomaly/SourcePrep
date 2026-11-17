@@ -396,6 +396,7 @@ class PipelineOrchestrator:
         self._system_paused: dict[tuple[str, str], PipelineGroupStateMachine] = {}
         # Phase 91: Drain timeout checker (runs every 30s while swarm window is active)
         self._drain_timer: threading.Timer | None = None
+        self._rebuild_attempts: dict[str, Any] = {}
 
     def _start_drain_timer(self) -> None:
         """Start a periodic timer to check for drain timeouts."""
@@ -1249,10 +1250,10 @@ class PipelineOrchestrator:
         cannot take the flag from it.
 
         A failed run ends its forced work too, a Rebuild All's included,
-        whose barrier stays up: Stop rebuild then finds no flag and no live
-        run, so it clears the barrier and leaves the failed rebuild's
-        outputs in place, without the F-84 revert. After a restart, U22
-        re-marks the flag from the barrier, and the same Stop does revert.
+        whose barrier stays up. The durable attempt manifest then supports
+        explicit confirmed rollback without requiring a live run or flag.
+        Cancellation alone never restores bytes; the confirmation route
+        drains this attempt's workers before using that manifest.
         """
         with self._lock:
             if not any(
@@ -1813,6 +1814,7 @@ class PipelineOrchestrator:
         *,
         force_from_start: bool = False,
         reason: str = "chain",
+        rebuild_attempt_id: str | None = None,
     ) -> PipelineStart:
         """Start the first of ``groups`` (in order) that has work.
 
@@ -1830,33 +1832,39 @@ class PipelineOrchestrator:
             "finalize": self.run_finalize,
         }
         # A refusal recorded by an earlier, unrelated attempt must not be
-        # read as this one's.
+        # read as this one's. The thread-local attempt ID distinguishes a
+        # continuation from a fresh forced start over a paused old attempt.
         self._gate_refusals.pop(project_id, None)
+        previous_attempt = getattr(self._parking, "rebuild_attempt_id", None)
+        self._parking.rebuild_attempt_id = rebuild_attempt_id
         last_group: str | None = None
-        for group in groups:
-            # A forced rebuild redoes a paused run's stages, so it drops that
-            # run (F-87b) and refuses only a live one; a normal start waits
-            # for Resume as well.
-            blocker = (
-                self.rebuild_blocker(project_id, group) if force_from_start
-                else self._start_blocker(project_id)
-            )
-            if blocker is not None:
-                logger.info(
-                    "[%s] Pipeline stops before %s: %s %s (reason=%s)",
-                    project_id, group, blocker.group or "", blocker.outcome, reason,
+        try:
+            for group in groups:
+                # A forced rebuild redoes a paused run's stages, so it drops that
+                # run (F-87b) and refuses only a live one; a normal start waits
+                # for Resume as well.
+                blocker = (
+                    self.rebuild_blocker(project_id, group) if force_from_start
+                    else self._start_blocker(project_id)
                 )
-                return blocker
-            if starters[group](project_id, force_from_start=force_from_start):
-                logger.info("[%s] Pipeline continues with %s (reason=%s)", project_id, group, reason)
-                return PipelineStart("started", group)
-            refusal = self._gate_refusals.pop(project_id, None)
-            if refusal:
-                return PipelineStart("refused", group, refusal)
-            logger.info("[%s] %s has nothing to do — continuing", project_id, group)
-            last_group = group
-        blocker = self._start_blocker(project_id)
-        return blocker or PipelineStart("up_to_date", last_group)
+                if blocker is not None:
+                    logger.info(
+                        "[%s] Pipeline stops before %s: %s %s (reason=%s)",
+                        project_id, group, blocker.group or "", blocker.outcome, reason,
+                    )
+                    return blocker
+                if starters[group](project_id, force_from_start=force_from_start):
+                    logger.info("[%s] Pipeline continues with %s (reason=%s)", project_id, group, reason)
+                    return PipelineStart("started", group)
+                refusal = self._gate_refusals.pop(project_id, None)
+                if refusal:
+                    return PipelineStart("refused", group, refusal)
+                logger.info("[%s] %s has nothing to do — continuing", project_id, group)
+                last_group = group
+            blocker = self._start_blocker(project_id)
+            return blocker or PipelineStart("up_to_date", last_group)
+        finally:
+            self._parking.rebuild_attempt_id = previous_attempt
 
     def _emit_pipeline_status(self, project_id: str) -> None:
         """Emit a pipeline_status SSE event for the given project.
@@ -2192,7 +2200,10 @@ class PipelineOrchestrator:
         """Cancel the Finalize group."""
         return self._cancel_group(project_id, "finalize")
 
-    def cancel_live_runs(self, project_id: str, *, revert: bool = True) -> bool:
+    def cancel_live_runs(
+        self, project_id: str, *, revert: bool = True,
+        rebuild_attempt_id: str | None = None,
+    ) -> bool:
         """Cancel the project's active or paused runs, whichever groups hold
         them (a solo finalize stage's too). True when one was cancelled.
         ``revert=False`` is an infrastructure cancel: no F-84 revert.
@@ -2214,6 +2225,12 @@ class PipelineOrchestrator:
                 (key[1], run) for key, run in self._runs.items()
                 if key[0] == project_id and (run.is_active or run.is_paused)
             ]
+            if rebuild_attempt_id is not None and any(
+                run.rebuild_attempt_id != rebuild_attempt_id for _group, run in live
+            ):
+                raise RuntimeError(
+                    "Rollback refused: a live run has unknown or different attempt ownership"
+                )
         if not live:
             if revert:
                 self._revert_runless_rebuild(project_id)
@@ -2221,7 +2238,10 @@ class PipelineOrchestrator:
         live.sort(key=lambda entry: not entry[1].is_active)
         cancelled = False
         for group, _run in live:
-            cancelled = self._cancel_group(project_id, group, revert=revert) or cancelled
+            cancelled = self._cancel_group(
+                project_id, group, revert=revert,
+                rebuild_attempt_id=rebuild_attempt_id,
+            ) or cancelled
         return cancelled
 
     def cancel_archeology(self, project_id: str) -> bool:
@@ -2428,8 +2448,7 @@ class PipelineOrchestrator:
             return False
         return True
 
-    @staticmethod
-    def _open_journal_for_resumed_run(run: PipelineGroupStateMachine) -> None:
+    def _open_journal_for_resumed_run(self, run: PipelineGroupStateMachine) -> None:
         """Open a journal row for a resumed run that has none.
 
         Only a run hydrated at startup (``hydrate_paused_runs_from_disk``)
@@ -2444,6 +2463,7 @@ class PipelineOrchestrator:
 
             run_id = journal.start_run(run.project_id, run.group, list(run.stages))
             run.journal_run_id = run_id
+            self._record_attempt_run(run)
             writers = {
                 "completed": journal.stage_completed,
                 "skipped": journal.stage_skipped,
@@ -2940,6 +2960,14 @@ class PipelineOrchestrator:
                 return False
 
             self._runs[key] = sm
+            attempt = self._rebuild_attempts.get(project_id)
+            if attempt is not None and (
+                rebuild or (
+                    project_id in self._force_from_start_runs
+                    and getattr(self._parking, "rebuild_attempt_id", None) == attempt.attempt_id
+                )
+            ):
+                sm.rebuild_attempt_id = attempt.attempt_id
             if rebuild:
                 # In the same hold as the registration (integration review,
                 # BACK-2 follow-up): the starters set the flag before their
@@ -2973,6 +3001,8 @@ class PipelineOrchestrator:
                 journal.stage_started(run_id, stages[resume_from].value, resume_from)
         except Exception:
             logger.debug("Journal write failed (non-fatal)", exc_info=True)
+
+        self._record_attempt_run(sm)
 
         # Phase 49: create run metadata
         try:
@@ -3238,6 +3268,18 @@ class PipelineOrchestrator:
         With ``continue_pipeline`` left on, everything else continues as
         usual: a system pause (``system_pause``) that found the run finished.
         """
+        if run.rebuild_attempt_id is not None:
+            with self._lock:
+                current = self._rebuild_attempts.get(run.project_id)
+                if (
+                    current is not None
+                    and current.attempt_id != run.rebuild_attempt_id
+                ) or self._runs.get((run.project_id, run.group)) is not run:
+                    logger.info(
+                        "Ignoring completion of superseded rebuild attempt %s for %s/%s",
+                        run.rebuild_attempt_id, run.project_id, run.group,
+                    )
+                    return
         pfl = self._get_file_logger(run.project_id)
         logger.info(
             "Pipeline %s/%s completed in %.1fs",
@@ -3315,8 +3357,7 @@ class PipelineOrchestrator:
         # Phase 117: Clear barrier if scope="enrichment" (deep_enrichment boundary)
         if run.group == "deep_enrichment":
             try:
-                from prep.services.pipeline.recovery import maybe_clear_scoped_barrier
-                maybe_clear_scoped_barrier(run.project_id, completed_group="deep_enrichment")
+                self._complete_rebuild_scope(run)
             except Exception:
                 logger.debug(
                     "maybe_clear_scoped_barrier failed (non-fatal) for %s",
@@ -3332,6 +3373,7 @@ class PipelineOrchestrator:
                     result = self._continue_pipeline(
                         run.project_id, ("finalize",),
                         reason="deep_completed" if continue_pipeline else "paused",
+                        rebuild_attempt_id=run.rebuild_attempt_id,
                     )
                 if pfl:
                     pfl.log("deep_knowledge", f"Continue to finalize: {result.outcome}")
@@ -3351,8 +3393,7 @@ class PipelineOrchestrator:
             # manifest, so subsequent selfheal runs can safely consider
             # orphan outputs and backup sources again.
             try:
-                from prep.services.pipeline.recovery import maybe_clear_scoped_barrier
-                maybe_clear_scoped_barrier(run.project_id, completed_group="finalize")
+                self._complete_rebuild_scope(run)
             except Exception:
                 logger.debug(
                     "maybe_clear_scoped_barrier failed (non-fatal) for %s",
@@ -3362,8 +3403,7 @@ class PipelineOrchestrator:
         # Phase 117: Clear barrier if scope="sync" (fast_sync boundary)
         if run.group == "fast_sync":
             try:
-                from prep.services.pipeline.recovery import maybe_clear_scoped_barrier
-                maybe_clear_scoped_barrier(run.project_id, completed_group="fast_sync")
+                self._complete_rebuild_scope(run)
             except Exception:
                 logger.debug(
                     "maybe_clear_scoped_barrier failed (non-fatal) for %s",
@@ -3446,6 +3486,7 @@ class PipelineOrchestrator:
                         result = self._continue_pipeline(
                             run.project_id, ("deep_enrichment", "finalize"),
                             force_from_start=_chain_force, reason=chain_reason,
+                            rebuild_attempt_id=run.rebuild_attempt_id,
                         )
                     if pfl:
                         pfl.log("fast_sync", (
@@ -3620,6 +3661,13 @@ class PipelineOrchestrator:
 
         # Stash node_id so _on_build_transition can release on the correct node
         run._current_node_id = node_id  # type: ignore[attr-defined]
+
+        attempt = self._attempt_for_run(run)
+        if attempt is not None:
+            from prep.core.project_registry import project_index_dir
+            from prep.services.project_helpers import require_project
+            idx_dir = Path(project_index_dir(require_project(run.project_id)))
+            attempt.record_stage_outputs(idx_dir, stage.value)
 
         # Phase 118 U15: per-stage rebuild wipe. ONLY runs if this
         # project is in a force_from_start rebuild — and only wipes
@@ -3828,7 +3876,12 @@ class PipelineOrchestrator:
             WorkerFactory._force_from_start.add(run.project_id)
 
         worker = WorkerFactory.create_worker(run.project_id, stage)
+        attempt = self._attempt_for_run(run)
         started = self._orchestrator.start(run.project_id, build_type, worker)
+        if started and attempt is not None:
+            # start() replaces a cancelled slot's token; bind the actual one.
+            slot = self._orchestrator.status(run.project_id, build_type)
+            slot.cancel_token.attempt_id = attempt.attempt_id
 
         if not started:
             # A reset, not a stop: the stage re-dispatches on the slot under
@@ -4332,7 +4385,10 @@ class PipelineOrchestrator:
             except Exception:
                 pass
 
-    def _cancel_group(self, project_id: str, group: str, *, revert: bool = True) -> bool:
+    def _cancel_group(
+        self, project_id: str, group: str, *, revert: bool = True,
+        rebuild_attempt_id: str | None = None,
+    ) -> bool:
         """Cancel a running group using state machine events.
 
         F-84: If the group being cancelled was a REBUILD (force_from_start),
@@ -4351,6 +4407,11 @@ class PipelineOrchestrator:
             # before the lock could miss the flag of the run cancelled here.
             key = (project_id, group)
             run = self._runs.get(key)
+            if run is not None and rebuild_attempt_id is not None:
+                if run.rebuild_attempt_id != rebuild_attempt_id:
+                    raise RuntimeError(
+                        "Rollback refused: the live run has unknown or different attempt ownership"
+                    )
             was_rebuild = bool(
                 run is not None
                 and project_id in self._force_from_start_runs
@@ -4408,19 +4469,55 @@ class PipelineOrchestrator:
         # Runs after scheduler release so the restored data isn't clobbered
         # by a queued worker starting immediately.
         if was_rebuild:
-            self._force_from_start_runs.discard(project_id)
+            cancelled_attempt_id = run.rebuild_attempt_id
+            attempt = self._rebuild_attempts.get(project_id)
+            if (
+                cancelled_attempt_id is not None
+                and attempt is not None
+                and attempt.attempt_id != cancelled_attempt_id
+            ):
+                logger.info(
+                    "Keeping newer rebuild attempt %s while old attempt %s is cancelled",
+                    attempt.attempt_id, cancelled_attempt_id,
+                )
+            else:
+                self._force_from_start_runs.discard(project_id)
+            if cancelled_attempt_id is not None:
+                self._drop_terminal_attempt_runs(project_id, cancelled_attempt_id)
             if revert:
-                self._revert_rebuild_to_backup(project_id)
+                # DEC-8: only the explicit confirmation route restores an
+                # attempt manifest. Legacy cancellation never overlays a
+                # backup over files another actor may have changed.
+                logger.info(
+                    "[%s] Rebuild cancelled; attempt-scoped restore awaits confirmation",
+                    project_id,
+                )
 
         # Cancel discards the run — clear the user-pause marker so a
         # subsequent restart does not resurrect the cancelled run as
-        # paused.
+        # paused. An attempt-owned terminal run's retirement already cleared
+        # its marker and closed its paused journal row.
+        if was_rebuild and run.is_terminal and run.rebuild_attempt_id is not None:
+            return True
         try:
             RecoveryManager.clear_user_pause_marker(project_id, group)
         except Exception:
             logger.debug("User pause marker clear failed on cancel", exc_info=True)
 
         return True
+
+    def _drop_terminal_attempt_runs(self, project_id: str, attempt_id: str) -> None:
+        """Retire terminal runs only after their owned cancel has completed."""
+        with self._lock:
+            stopped = [
+                (key, item) for key, item in self._runs.items()
+                if key[0] == project_id and item.is_terminal
+                and item.rebuild_attempt_id == attempt_id
+            ]
+            for key, _item in stopped:
+                self._runs.pop(key, None)
+        for key, item in stopped:
+            self._retire_dropped_run(project_id, key[1], item)
 
     # Phase 118 U15: per-stage file wipe map. The previous
     # `_REBUILD_WIPE_FILES_BY_GROUP` deleted ALL files for an entire
@@ -4595,9 +4692,16 @@ class PipelineOrchestrator:
         files = self._STAGE_WIPE_FILES_BY_STAGE.get(stage_value, [])
         if not files:
             return
+        attempt = self._rebuild_attempts.get(project_id)
+        if attempt is not None:
+            attempt.record_stage_outputs(idx_dir, stage_value)
         deleted = []
         for fname in files:
             fpath = idx_dir / fname
+            attempt = self._rebuild_attempts.get(project_id)
+            if attempt is not None:
+                attempt.record(fpath, idx_dir)
+                attempt.save(idx_dir)
             if fpath.exists():
                 try:
                     fpath.unlink()
@@ -4656,35 +4760,48 @@ class PipelineOrchestrator:
         and non-fast_sync state machine runs that would survive a
         Rebuild button click otherwise.
         """
+        attempt = None
+        fresh_attempt = False
         try:
             from prep.core.project_registry import project_index_dir
             from prep.services.project_helpers import require_project
             project = require_project(project_id)
             idx_dir = Path(project_index_dir(project))
+            from .rebuild_attempt import RebuildAttempt
+            continuation_id = getattr(self._parking, "rebuild_attempt_id", None)
+            existing = self._rebuild_attempts.get(project_id)
+            if (
+                existing is not None
+                and existing.attempt_id == continuation_id
+                and project_id in self._force_from_start_runs
+                and self._rebuild_barrier_up(project_id)
+            ):
+                attempt = existing
+            else:
+                attempt = RebuildAttempt.create(scope)
+                fresh_attempt = True
+                self._rebuild_attempts[project_id] = attempt
+                attempt.save(idx_dir)
 
-            # F-87c: Take a "pre_rebuild" checkpoint BEFORE wiping so
-            # F-84 cancel-revert always has a safety net — even for
-            # first-time rebuilds that have no _golden checkpoint yet.
-            # This is cheap (shutil.copy2 of a handful of jsonl files)
-            # and only runs for force_from_start rebuilds.
+            # F-87c: A fresh attempt snapshots before its first wipe. A
+            # continuation keeps the original checkpoint, never a mid-run one.
             try:
-                from prep.services.pipeline_checkpoint import create_checkpoint
-                import time as _time
-                pre_cp_id = f"pre_rebuild_{int(_time.time())}"
-                cp_path = create_checkpoint(idx_dir, pre_cp_id, "pre_rebuild")
-                if cp_path:
-                    logger.info(
-                        "[%s] F-87c: pre-rebuild checkpoint saved at %s",
-                        project_id, cp_path,
-                    )
-                    if pfl:
-                        pfl.decision("pre_rebuild_checkpoint", "saved", {
-                            "path": str(cp_path),
-                        })
+                if fresh_attempt:
+                    from prep.services.pipeline_checkpoint import create_checkpoint
+                    pre_cp_id = attempt.checkpoint_id
+                    cp_path = create_checkpoint(idx_dir, pre_cp_id, "pre_rebuild")
+                    if cp_path:
+                        logger.info(
+                            "[%s] F-87c: pre-rebuild checkpoint saved at %s",
+                            project_id, cp_path,
+                        )
+                        if pfl:
+                            pfl.decision("pre_rebuild_checkpoint", "saved", {
+                                "path": str(cp_path),
+                            })
             except Exception:
                 logger.debug(
-                    "Pre-rebuild checkpoint failed (non-fatal) — "
-                    "revert will fall back to _golden/branch_snapshot",
+                    "Pre-rebuild checkpoint failed; rollback will retain the barrier",
                     exc_info=True,
                 )
 
@@ -4708,6 +4825,8 @@ class PipelineOrchestrator:
                     "policy": "per_stage_at_run_start (Phase 118 U15)",
                 })
         except Exception:
+            if attempt is not None and self._rebuild_attempts.get(project_id) is attempt:
+                self._rebuild_attempts.pop(project_id, None)
             logger.debug("cache wipe failed (non-fatal)", exc_info=True)
 
         # Phase 145 M1 (Task 2 follow-up): record the wipe before it happens,
@@ -4725,12 +4844,20 @@ class PipelineOrchestrator:
         # user-authored and deliberately preserved.
         try:
             from prep.services.concept_store import concept_store
-            concept_store.clear_project(project_id)
+            cleared = concept_store.clear_project(project_id)
+            attempt = self._rebuild_attempts.get(project_id)
+            if attempt is not None and cleared:
+                attempt.shared_store_evidence.append("concepts: pre-rebuild SQLite rows were not snapshotted")
+                attempt.save(idx_dir)
         except Exception:
             logger.debug("concept_store.clear_project failed during rebuild (non-fatal)", exc_info=True)
         try:
             from prep.services.antibody_store import antibody_store
-            antibody_store.clear_project(project_id)
+            cleared = antibody_store.clear_project(project_id)
+            attempt = self._rebuild_attempts.get(project_id)
+            if attempt is not None and cleared:
+                attempt.shared_store_evidence.append("antibodies: pre-rebuild SQLite rows were not snapshotted")
+                attempt.save(idx_dir)
         except Exception:
             logger.debug("antibody_store.clear_project failed during rebuild (non-fatal)", exc_info=True)
 
@@ -4870,10 +4997,186 @@ class PipelineOrchestrator:
             if any(key[0] == project_id for key in self._runs):
                 return
             self._force_from_start_runs.discard(project_id)
-        # Outside the lock: the revert takes it to drop the project's runs,
-        # and it is not reentrant (the cancel deadlocked whenever a backup
-        # existed).
-        self._revert_rebuild_to_backup(project_id)
+        # Outside the lock: confirmation owns restoration, never this legacy
+        # no-run cancel (which previously overlaid a whole backup).
+        logger.info("[%s] Runless rebuild cancel leaves its attempt manifest for confirmation", project_id)
+
+    def _load_rebuild_attempt(self, project_id: str, idx_dir: Path) -> Any:
+        """Return an attempt only when its persisted manifest is readable."""
+        from .rebuild_attempt import RebuildAttempt
+
+        persisted = RebuildAttempt.load(idx_dir)
+        if persisted is None:
+            return None
+        current = self._rebuild_attempts.get(project_id)
+        return current if current is not None and current.attempt_id == persisted.attempt_id else persisted
+
+    def _record_attempt_run(self, run: PipelineGroupStateMachine) -> None:
+        """Persist the journal identity that proves ownership after restart."""
+        attempt_id = run.rebuild_attempt_id
+        if attempt_id is None or run.journal_run_id is None:
+            return
+        attempt = self._rebuild_attempts.get(run.project_id)
+        if attempt is None or attempt.attempt_id != attempt_id:
+            return
+        if attempt.bind_run(run.group, run.journal_run_id):
+            from prep.core.project_registry import project_index_dir
+            from prep.services.project_helpers import require_project
+
+            attempt.save(Path(project_index_dir(require_project(run.project_id))))
+
+    def _attempt_for_run(self, run: PipelineGroupStateMachine) -> Any:
+        """Return the attempt only while this registered run still owns it."""
+        attempt_id = run.rebuild_attempt_id
+        if attempt_id is None:
+            return None
+        with self._lock:
+            attempt = self._rebuild_attempts.get(run.project_id)
+            if (
+                attempt is None
+                or attempt.attempt_id != attempt_id
+                or self._runs.get((run.project_id, run.group)) is not run
+            ):
+                return None
+            return attempt
+
+    def _complete_rebuild_scope(self, run: PipelineGroupStateMachine) -> bool:
+        """Clear a scope boundary only for the run and manifest that own it."""
+        from prep.core.project_registry import project_index_dir
+        from prep.services.project_helpers import require_project
+        from prep.services.pipeline.recovery import maybe_clear_scoped_barrier
+
+        attempt_id = run.rebuild_attempt_id
+        with self._lock:
+            current = self._rebuild_attempts.get(run.project_id)
+            if (
+                current is not None and current.attempt_id != attempt_id
+            ) or (
+                attempt_id is not None
+                and self._runs.get((run.project_id, run.group)) is not run
+            ):
+                return False
+        idx_dir = Path(project_index_dir(require_project(run.project_id)))
+        persisted = self._load_rebuild_attempt(run.project_id, idx_dir)
+        if persisted is not None and persisted.attempt_id != attempt_id:
+            return False
+        if attempt_id is not None and persisted is None:
+            return False
+        if not maybe_clear_scoped_barrier(
+            run.project_id, completed_group=run.group,
+            expected_attempt_id=attempt_id,
+        ):
+            return False
+        if attempt_id is not None:
+            return self._finish_rebuild_attempt(run.project_id, attempt_id=attempt_id)
+        return True
+
+    def _finish_rebuild_attempt(self, project_id: str, *, attempt_id: str) -> bool:
+        """Retire only the matching durable attempt after its scope completes."""
+        from prep.core.project_registry import project_index_dir
+        from prep.services.project_helpers import require_project
+
+        idx_dir = Path(project_index_dir(require_project(project_id)))
+        attempt = self._load_rebuild_attempt(project_id, idx_dir)
+        if attempt is None or attempt.attempt_id != attempt_id:
+            return False
+        with self._lock:
+            current = self._rebuild_attempts.get(project_id)
+            if current is not None and current.attempt_id == attempt_id:
+                self._rebuild_attempts.pop(project_id, None)
+        try:
+            (idx_dir / "rebuild_attempt.json").unlink(missing_ok=True)
+        except OSError:
+            logger.exception("Could not retire completed rebuild attempt for %s", project_id)
+            return False
+        return True
+
+    def rebuild_rollback_preview(self, project_id: str) -> dict[str, Any]:
+        """Describe attempt-owned changes without modifying the index."""
+        from prep.core.project_registry import project_index_dir
+        from prep.services.project_helpers import require_project
+
+        idx_dir = Path(project_index_dir(require_project(project_id)))
+        attempt = self._load_rebuild_attempt(project_id, idx_dir)
+        if attempt is None:
+            return {"attempt_id": None, "files": [], "conflicts": [], "missing_evidence": [], "missing_checkpoint": True}
+        return attempt.preview(idx_dir)
+
+    def confirm_rebuild_rollback(self, project_id: str, attempt_id: str) -> dict[str, Any]:
+        """Cancel and drain only this attempt before restoring its owned files.
+
+        Unknown run or worker ownership is a refusal, never an invitation to
+        assign the requested attempt ID. The caller retains the barrier for a
+        refusal or incomplete restore so recovery evidence remains available.
+        """
+        from prep.core.project_registry import project_index_dir
+        from prep.services.project_helpers import require_project
+
+        idx_dir = Path(project_index_dir(require_project(project_id)))
+        attempt = self._load_rebuild_attempt(project_id, idx_dir)
+        if attempt is None or attempt.attempt_id != attempt_id:
+            raise ValueError("Rebuild attempt is no longer current or its manifest is unreadable")
+
+        with self._lock:
+            live = [
+                run for key, run in self._runs.items()
+                if key[0] == project_id and (run.is_active or run.is_paused)
+            ]
+        if any(run.rebuild_attempt_id != attempt_id for run in live):
+            raise RuntimeError(
+                "Rollback refused: a live run has unknown or different attempt ownership"
+            )
+        slots = list(self._orchestrator.all_slots(project_id))
+        workers = [
+            slot for slot in slots
+            if slot.thread is not None and slot.thread.is_alive()
+        ]
+        if any(
+            getattr(slot.cancel_token, "attempt_id", None) != attempt_id
+            for slot in workers
+        ):
+            raise RuntimeError("Rollback refused: a worker has unknown or different attempt ownership")
+
+        if live or workers:
+            # Revalidate in each cancellation under the orchestrator lock: a
+            # run registered after the first check must not be adopted here.
+            self.cancel_live_runs(
+                project_id, revert=False, rebuild_attempt_id=attempt_id,
+            )
+            deadline = time.monotonic() + 30
+            for slot in workers:
+                slot.thread.join(timeout=max(0, deadline - time.monotonic()))
+            remaining_workers = [
+                slot for slot in self._orchestrator.all_slots(project_id)
+                if slot.thread is not None and slot.thread.is_alive()
+            ]
+            if remaining_workers:
+                raise RuntimeError("Rebuild worker is still running; rollback was not applied")
+            with self._lock:
+                live = [
+                    run for key, run in self._runs.items()
+                    if key[0] == project_id and (run.is_active or run.is_paused)
+                ]
+            if live:
+                raise RuntimeError("Rebuild run is still active; rollback was not applied")
+
+        current = self._load_rebuild_attempt(project_id, idx_dir)
+        if current is None or current.attempt_id != attempt_id:
+            raise RuntimeError("Rebuild attempt changed before rollback; no files were restored")
+        self._drop_terminal_attempt_runs(project_id, attempt_id)
+        result = attempt.restore(idx_dir)
+        if result["complete"]:
+            for stage in attempt.restored_stages(result["restored"]):
+                try:
+                    self.record_stage_restored(project_id, StageId(stage))
+                except (ValueError, KeyError):
+                    continue
+            self._drop_terminal_attempt_runs(project_id, attempt_id)
+            if not self._finish_rebuild_attempt(project_id, attempt_id=attempt_id):
+                raise RuntimeError("Rebuild attempt changed during rollback; its manifest was retained")
+            self._force_from_start_runs.discard(project_id)
+            self._emit_pipeline_status(project_id)
+        return result
 
     @staticmethod
     def _rebuild_barrier_up(project_id: str) -> bool:
@@ -6560,6 +6863,25 @@ class PipelineOrchestrator:
                     binfo and binfo.get("reason") == "rebuild"
                     and binfo.get("scope") in ("all", "sync", "enrichment")
                 ):
+                    from prep.core.project_registry import project_index_dir
+                    from prep.services.project_helpers import require_project
+                    from .rebuild_attempt import RebuildAttempt
+
+                    idx_dir = Path(project_index_dir(require_project(project.id)))
+                    attempt = RebuildAttempt.load(idx_dir)
+                    expected_scopes = {
+                        "all": {"all", "fast_sync", "deep_enrichment"},
+                        "sync": {"fast_sync", "sync"},
+                        "enrichment": {"deep_enrichment", "enrichment"},
+                    }
+                    if attempt is None or attempt.scope not in expected_scopes[binfo["scope"]]:
+                        logger.warning(
+                            "Not re-marking %s as a rebuild: its attempt manifest is "
+                            "missing, unreadable, or does not match the barrier scope",
+                            project.id,
+                        )
+                        continue
+                    self._rebuild_attempts[project.id] = attempt
                     self._force_from_start_runs.add(project.id)
                     logger.info(
                         "re-marked %s as force_from_start "
@@ -6596,11 +6918,22 @@ class PipelineOrchestrator:
                     if key[0] == pid
                 )
 
+        def _resolve_rebuild_attempt(pid):
+            from prep.core.project_registry import project_index_dir
+            from prep.services.project_helpers import require_project
+
+            idx_dir = Path(project_index_dir(require_project(pid)))
+            attempt = self._load_rebuild_attempt(pid, idx_dir)
+            if attempt is not None:
+                self._rebuild_attempts[pid] = attempt
+            return attempt
+
         RecoveryManager.hydrate_paused_runs_from_disk(
             detect_resume_fn=_detect_resume,
             register_run_fn=_register_run,
             is_run_active_fn=_is_active,
             default_guard=self._default_guard,
+            resolve_rebuild_attempt_fn=_resolve_rebuild_attempt,
         )
 
     def _auto_recover_stale_pipelines(self) -> None:
@@ -6776,6 +7109,7 @@ class PipelineOrchestrator:
                 manifest.incremental_baseline = slot.progress_baseline
 
             # Quality metrics from output file
+            from .stages import STAGE_OUTPUT_FILE
             output_file = STAGE_OUTPUT_FILE.get(stage)
             conf_field = STAGE_CONFIDENCE_FIELD.get(stage)
             if output_file and conf_field:
@@ -6846,6 +7180,12 @@ class PipelineOrchestrator:
             manifest_filename = STAGE_MANIFEST_FILE.get(stage, f"{stage.value}_manifest.json")
             store = ManifestStore(Path(idx_dir))
             store.write_provenance(stage, manifest.to_dict())
+            attempt = self._attempt_for_run(run)
+            if attempt is not None:
+                for filename in {STAGE_OUTPUT_FILE.get(stage), manifest_filename}:
+                    if filename:
+                        attempt.record_write(Path(idx_dir) / filename, Path(idx_dir))
+                attempt.save(Path(idx_dir))
 
             # Update run metadata
             self._update_run_metadata_for_stage(
