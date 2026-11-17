@@ -2694,3 +2694,48 @@ def test_a_completion_racing_its_runs_retirement_still_closes_its_journal_row(
     assert stopped == [run]
     assert read_reset_barrier(pid) is not None
     assert RebuildAttempt.load(idx).attempt_id == attempt.attempt_id
+
+
+# ── Round 3 ───────────────────────────────────────────────────────────────
+
+
+def test_preview_survives_a_dispatch_recording_files_meanwhile(tmp_path: Path, monkeypatch):
+    """Review round 3, minor (a): preview iterated the in-memory attempt
+    while a dispatch's record_stage_outputs added files to it, which raised
+    "dictionary changed size during iteration" (a 500 mid-rebuild). The
+    plan works on a snapshot taken under the attempt's own lock, which
+    every mutation also takes."""
+    from prep.services.pipeline import rebuild_attempt as module
+
+    attempt = _attempt_with_checkpoint(tmp_path, "concurrent")
+    for name in ("trace_epistemic.jsonl", "trace_modules.jsonl"):
+        (tmp_path / name).write_text("before")
+        (tmp_path / attempt.checkpoint_path / name).write_text("before")
+        attempt.record(tmp_path / name, tmp_path)
+    real_digest = module.digest
+    added = []
+
+    def digest_while_a_dispatch_records(path):
+        if not added:
+            # Same thread (the lock is reentrant): proves the snapshot.
+            attempt.record(tmp_path / "trace_group_reasoning.jsonl", tmp_path)
+            added.append(True)
+        return real_digest(path)
+
+    monkeypatch.setattr(module, "digest", digest_while_a_dispatch_records)
+
+    preview = attempt.preview(tmp_path)
+
+    assert preview["conflicts"] == [] and added == [True]
+    assert "trace_group_reasoning.jsonl" in attempt.files
+
+    blocked = threading.Event()
+    with attempt._lock:
+        worker = threading.Thread(
+            target=lambda: (attempt.record(tmp_path / "trace_modules_manifest.json", tmp_path),
+                            blocked.set()),
+        )
+        worker.start()
+        assert not blocked.wait(timeout=0.2), "a mutation did not wait for the attempt's lock"
+    worker.join(timeout=2)
+    assert blocked.is_set()

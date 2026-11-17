@@ -5408,7 +5408,7 @@ class PipelineOrchestrator:
         result["barrier_cleared"] = False
         if result["complete"]:
             restored = [
-                relative for relative, entry in attempt.files.items()
+                relative for relative, entry in attempt._snapshot()[0].items()
                 if entry.get("restored")
             ]
             for stage in attempt.restored_stages(restored):
@@ -5499,7 +5499,8 @@ class PipelineOrchestrator:
                 except OSError:
                     logger.exception("[%s] Could not remove %s", project_id, relative)
         # Stages an earlier, incomplete confirmation restored are restored.
-        restored = [rel for rel, entry in attempt.files.items() if entry.get("restored")]
+        files, _evidence, rerun_stages = attempt._snapshot()
+        restored = [rel for rel, entry in files.items() if entry.get("restored")]
         for stage in attempt.restored_stages(restored):
             try:
                 self.record_stage_restored(project_id, StageId(stage))
@@ -5509,7 +5510,7 @@ class PipelineOrchestrator:
         result: dict[str, Any] = {
             "discarded": False,
             "barrier_cleared": self._clear_attempt_barrier(project_id, attempt_id),
-            "rerun_stages": sorted(attempt.rerun_stages),
+            "rerun_stages": sorted(rerun_stages),
         }
         if not result["barrier_cleared"]:
             return result

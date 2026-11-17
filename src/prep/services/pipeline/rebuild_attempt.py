@@ -2,16 +2,32 @@
 from __future__ import annotations
 
 import contextlib
+import functools
 import hashlib
 import json
 import os
 import re
 import shutil
+import threading
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
+
+_F = TypeVar("_F", bound=Callable[..., Any])
+
+
+def _locked(method: _F) -> _F:
+    """Run a method under the attempt's own lock (review round 3, (a))."""
+
+    @functools.wraps(method)
+    def wrapper(self: RebuildAttempt, *args: Any, **kwargs: Any) -> Any:
+        with self._lock:
+            return method(self, *args, **kwargs)
+
+    return wrapper  # type: ignore[return-value]
 
 # Runtime metadata and the manifest itself are never attempt outputs.
 _UNTRACKED = frozenset({"pipeline_run_metadata.json", "rebuild_attempt.json"})
@@ -54,6 +70,12 @@ class RebuildAttempt:
     # Set by load() for a checkpoint_id create() could not have written:
     # nothing is read from it and every file is missing evidence.
     checkpoint_untrusted: bool = field(default=False, compare=False, repr=False)
+    # Dispatch, completion and worker-exit threads record into the attempt
+    # while a preview or a confirmation reads it: every mutation and every
+    # snapshot takes this lock. Reentrant, as the recorders call each other.
+    _lock: threading.RLock = field(
+        default_factory=threading.RLock, init=False, compare=False, repr=False,
+    )
 
     @classmethod
     def create(cls, scope: str) -> RebuildAttempt:
@@ -63,6 +85,7 @@ class RebuildAttempt:
     def checkpoint_path(self) -> str:
         return f".checkpoints/{self.checkpoint_id}"
 
+    @_locked
     def bind_run(self, group: str, run_id: str | None) -> bool:
         """Records a durable run identity when the journal assigns one."""
         if not run_id or self.run_ids.get(group) == run_id:
@@ -74,6 +97,7 @@ class RebuildAttempt:
         """Whether a persisted journal identity belongs to this attempt."""
         return bool(run_id) and self.run_ids.get(group) == run_id
 
+    @_locked
     def record(self, path: Path, root: Path, *, checkpoint: Path | None = None) -> None:
         """Capture pre-attempt bytes or record an attempt-created file.
 
@@ -127,6 +151,7 @@ class RebuildAttempt:
             return
         self.files[relative] = entry
 
+    @_locked
     def record_write(self, path: Path, root: Path) -> None:
         """Mark the bytes this attempt wrote for conflict detection at Stop."""
         relative = path.relative_to(root).as_posix()
@@ -141,6 +166,7 @@ class RebuildAttempt:
             self.files[relative]["last_write_deleted"] = False
             self.files[relative]["restoration_pending"] = False
 
+    @_locked
     def record_deletion(self, path: Path, root: Path) -> None:
         """Mark that this attempt deleted a file it recorded (a stage wipe).
 
@@ -154,6 +180,7 @@ class RebuildAttempt:
         self.files[relative]["last_write_deleted"] = True
         self.files[relative]["restoration_pending"] = False
 
+    @_locked
     def record_stage_result(self, root: Path, filenames: set[str]) -> None:
         """Record what a completed stage left in its files: present bytes
         are the attempt's writes, and a recorded pre-existing file that is
@@ -180,6 +207,7 @@ class RebuildAttempt:
         filenames.update((STAGE_OUTPUT_FILE.get(stage_id), STAGE_MANIFEST_FILE.get(stage_id)))
         return {filename for filename in filenames if filename}
 
+    @_locked
     def mark_store_cleared(self, stage: str, evidence: str) -> None:
         """Record that the rebuild cleared ``stage``'s rows with no snapshot."""
         if evidence not in self.shared_store_evidence:
@@ -187,11 +215,21 @@ class RebuildAttempt:
         if stage not in self.rerun_stages:
             self.rerun_stages.append(stage)
 
-    def _rerun_manifests(self) -> set[str]:
+    def _snapshot(self) -> tuple[dict[str, dict[str, Any]], list[str], list[str]]:
+        """Copies of the files, shared-store evidence and rerun stages, taken
+        under the lock, for a plan computed without holding it."""
+        with self._lock:
+            return (
+                {relative: dict(entry) for relative, entry in self.files.items()},
+                list(self.shared_store_evidence),
+                list(self.rerun_stages),
+            )
+
+    def _rerun_manifests(self, rerun_stages: list[str] | None = None) -> set[str]:
         from .stages import STAGE_MANIFEST_FILE, StageId
 
         names = set()
-        for stage in self.rerun_stages:
+        for stage in self.rerun_stages if rerun_stages is None else rerun_stages:
             try:
                 name = STAGE_MANIFEST_FILE.get(StageId(stage))
             except ValueError:
@@ -200,6 +238,7 @@ class RebuildAttempt:
                 names.add(name)
         return names
 
+    @_locked
     def record_stage_outputs(self, root: Path, stage: str) -> None:
         """Capture the pre-attempt state of a stage's declared output allowlist
         as the attempt dispatches it."""
@@ -208,18 +247,22 @@ class RebuildAttempt:
         self.stage_progress[stage] = "dispatched"
         self.save(root)
 
+    @_locked
     def mark_stage_completed(self, stage: str) -> None:
         self.stage_progress[stage] = "completed"
 
+    @_locked
     def interrupted_stages(self) -> list[str]:
         """Stages dispatched but neither completed nor recorded at a Stop."""
         return sorted(
             stage for stage, state in self.stage_progress.items() if state == "dispatched"
         )
 
+    @_locked
     def mark_stage_stopped(self, stage: str) -> None:
         self.stage_progress[stage] = "stopped"
 
+    @_locked
     def save(self, root: Path) -> None:
         """Persist the manifest atomically for the same ownership rules after restart."""
         path = root / "rebuild_attempt.json"
@@ -335,17 +378,18 @@ class RebuildAttempt:
           file the attempt recorded deleting. Any other absence or bytes is
           a conflict.
         """
+        files, _evidence, rerun_stages = self._snapshot()
         if self.checkpoint_untrusted:
             checkpoint = root / ".checkpoints" / "untrusted-checkpoint-id"
-            checkpoint_missing = bool(self.files)
+            checkpoint_missing = bool(files)
         else:
             checkpoint = root / self.checkpoint_path
-            checkpoint_missing = bool(self.files) and not checkpoint.is_dir()
+            checkpoint_missing = bool(files) and not checkpoint.is_dir()
         conflicts: list[str] = []
         missing: list[str] = []
         actions: dict[str, Path | None] = {}
-        rerun_manifests = self._rerun_manifests()
-        for relative, entry in self.files.items():
+        rerun_manifests = self._rerun_manifests(rerun_stages)
+        for relative, entry in files.items():
             if relative in rerun_manifests:
                 continue
             current = root / relative
@@ -409,7 +453,7 @@ class RebuildAttempt:
             current = root / relative
             if not current.exists():
                 continue
-            entry = self.files.get(relative, {})
+            entry = files.get(relative, {})
             snapshot = checkpoint / relative
             current_digest = digest(current) if current.is_file() else None
             if current_digest is not None and (
@@ -425,15 +469,16 @@ class RebuildAttempt:
     def preview(self, root: Path) -> dict[str, Any]:
         """Report the exact actions and conflicts restore would apply."""
         conflicts, missing, _actions, checkpoint_missing = self._restoration_plan(root)
+        files, evidence, rerun_stages = self._snapshot()
         return {
             "attempt_id": self.attempt_id,
             "scope": self.scope,
             "checkpoint": self.checkpoint_path,
-            "files": sorted(self.files),
+            "files": sorted(files),
             "conflicts": conflicts,
             "missing_checkpoint": checkpoint_missing,
-            "missing_evidence": sorted(missing + self.shared_store_evidence),
-            "rerun_stages": sorted(self.rerun_stages),
+            "missing_evidence": sorted(missing + evidence),
+            "rerun_stages": sorted(rerun_stages),
         }
 
     def restore(self, root: Path) -> dict[str, Any]:
@@ -446,7 +491,8 @@ class RebuildAttempt:
         makes the result incomplete; it is never raised.
         """
         conflicts, missing, actions, _checkpoint_missing = self._restoration_plan(root)
-        rerun_manifests = self._rerun_manifests()
+        _files, evidence, rerun_stages = self._snapshot()
+        rerun_manifests = self._rerun_manifests(rerun_stages)
         restored: list[str] = []
         failures: list[str] = []
         for relative, source in actions.items():
@@ -467,17 +513,15 @@ class RebuildAttempt:
             restored.append(relative)
             # Kept in the manifest an incomplete restore retains, so the pass
             # that completes can mark every restored stage, not only its own.
-            self.files[relative]["restored"] = True
+            with self._lock:
+                self.files[relative]["restored"] = True
         return {
             "restored": restored,
             "preserved_conflicts": conflicts,
-            "missing_evidence": sorted(missing + self.shared_store_evidence),
+            "missing_evidence": sorted(missing + evidence),
             "restore_failures": sorted(failures),
-            "rerun_stages": sorted(self.rerun_stages),
-            "complete": (
-                not conflicts and not missing and not failures
-                and not self.shared_store_evidence
-            ),
+            "rerun_stages": sorted(rerun_stages),
+            "complete": not conflicts and not missing and not failures and not evidence,
         }
 
 
