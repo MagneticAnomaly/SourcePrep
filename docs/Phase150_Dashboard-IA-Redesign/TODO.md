@@ -94,17 +94,39 @@ From `docs/Phase145_Pipeline-UI-Reliability/ROADMAP_state-ownership_2026-10-06.m
 
 ---
 
-## Blocking on Eric (from the 2026-11-17 review, §6)
+## Decided 2026-11-17 — next steps, in order (README decision log)
 
-- [ ] **Sequencing:** write S2 + S4 first and refresh the plan, or refresh
-      and build now?
-- [ ] **Agent pane:** build it from existing Serve state + MCP telemetry +
-      observations, keep the reserved slot, or drop it from the band?
-- [ ] **Search:** minimal rebuilt Search + Impact seated visible, or shrink
-      Explore to what exists?
-- [ ] **The 2026-09-08 merge gate** (wait for Phase 148's external review):
-      items 1 and 3 landed; the review never happened, and code merged
-      anyway (D1a, T0). Lift it formally, or keep it?
+Nothing is blocking on Eric. The path is **specs → stories → build**:
+
+1. [ ] **S4 — Compact spec** → `04_SPEC_compact.md`. This is the truth
+       contract: fresh · running · agent · alerts, with one
+       `pipelineHeadline()` built on `groupRunViewsFrom`. Pause All is
+       **deferred** until Phase 148's S0 exists. Window size: note that the
+       Tauri default of 1200×800 lands at D1b's T1.
+2. [ ] **S2 — Chrome spec** → `02_SPEC_chrome-layer.md`. The rail is the
+       header's bottom edge, and the identity cluster moves into the header
+       (no second row). A `BannerStack` in normal flow replaces the four
+       `fixed top-0` banners. Also: an activity pill plus a calm-state
+       drawer entry; a daemon-down headline; a badge-tray admission rule;
+       and toast placement relative to the 380px drawer.
+3. [ ] **Agent pane spec** (inside S4, or a short addendum). Built from
+       Serve state, `mcp_tool_call` telemetry and `/observations` through
+       one read-only endpoint, with two deterministic alerts. AgentOpsPanel
+       moves to Settings.
+4. [ ] **Refresh `D1b_PLAN`** against the review's §5 per-task ruling:
+       re-anchor; renumber invariants to I17+; add the missing consumers
+       (docs site, stories) to the ownership table; finish T0; run T12
+       after DEC-8 lands; correct T1 to the target defaults (Search and
+       Impact visible); add merge tasks (`results` into Search, Graph Scope
+       into Scope); add rehoming tasks before T10 (status controls plus
+       GitignoreHygieneModal at App root, McpSnippetCard into Settings and
+       a first-run card); have the Esc machine model the ops panel; and
+       move T14 before T9 and T17's stories up into T3–T9.
+5. [ ] **Build T3–T9 as stories first**, then run a **visual impeccable
+       critique**: dark, light, reduced-motion, daemon down, real data.
+       Include the inherited 10px type floor and the hard-coded
+       `#94a3b8` in `ConceptsPanel`.
+6. [ ] Execute T10 onward.
 
 *Superseded 2026-11-17 — the text below was true on 2026-09-08:* All four
 reorientation questions decided 2026-09-08 (README decision log). The
