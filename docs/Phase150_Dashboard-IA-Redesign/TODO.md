@@ -94,34 +94,23 @@ From `docs/Phase145_Pipeline-UI-Reliability/ROADMAP_state-ownership_2026-10-06.m
 
 ---
 
-## Decided 2026-11-17 — next steps, in order (README decision log)
+## Next steps — the main app first (re-ordered 2026-11-17, later the same day)
 
-Nothing is blocking on Eric. The path is **specs → stories → build**:
+Eric: *"focus on the main app before the compact version."* The Standard
+dashboard comes first. Compact is parked until the main app is built (see
+the bottom of this list). Pause All stays deferred.
 
-1. [p] **S4 — Compact spec** → `04_SPEC_compact.md`. *2026-11-17:* the
-       groundwork evidence is committed (`00c_EVIDENCE_shape-groundwork_2026-11-17.md`).
-       PRODUCT.md is written (impeccable init). Form, scope and controls are decided
-       (README decision log). Next: the impeccable concept round, then the brief.
-       **New prerequisite surfaced:** the Tauri desktop shell can't build (missing
-       sidecar, devPath 5174≠5274, stale Info.plist, v1 with no `minWidth`/`minimumSystemVersion`).
-       Compact-as-a-mode works in the browser without it; repairing the shell is a
-       separate task before any desktop release.
-   Original step text: This is the truth
-       contract: fresh · running · agent · alerts, with one
-       `pipelineHeadline()` built on `groupRunViewsFrom`. Pause All is
-       **deferred** until Phase 148's S0 exists. Window size: note that the
-       Tauri default of 1200×800 lands at D1b's T1.
-2. [ ] **S2 — Chrome spec** → `02_SPEC_chrome-layer.md`. The rail is the
-       header's bottom edge, and the identity cluster moves into the header
-       (no second row). A `BannerStack` in normal flow replaces the four
-       `fixed top-0` banners. Also: an activity pill plus a calm-state
-       drawer entry; a daemon-down headline; a badge-tray admission rule;
-       and toast placement relative to the 380px drawer.
-3. [ ] **Agent pane spec** (inside S4, or a short addendum). Built from
-       Serve state, `mcp_tool_call` telemetry and `/observations` through
-       one read-only endpoint, with two deterministic alerts. AgentOpsPanel
-       moves to Settings.
-4. [ ] **Refresh `D1b_PLAN`** against the review's §5 per-task ruling:
+1. [ ] **S2 — Header (chrome) spec.** The rail is the header's bottom edge,
+       and the identity cluster moves into the header (no second row). One
+       banner stack in normal flow replaces the four `fixed top-0`
+       banners. Also: an always-present entry to the incident drawer, a
+       daemon-down headline, which badges get into the header, and toast
+       placement relative to the 380px drawer. Inputs:
+       `00c_EVIDENCE_shape-groundwork_2026-11-17.md` §E4.
+2. [ ] **Agent pane.** Built from Serve state, `mcp_tool_call` telemetry and
+       `/observations` through one read-only endpoint, with two deterministic
+       alerts. AgentOpsPanel moves to Settings. Inputs: `00c_EVIDENCE` §E3.
+3. [ ] **Refresh `D1b_PLAN`** against the review's §5 per-task ruling:
        re-anchor; renumber invariants to I17+; add the missing consumers
        (docs site, stories) to the ownership table; finish T0; run T12
        after DEC-8 lands; correct T1 to the target defaults (Search and
@@ -129,12 +118,25 @@ Nothing is blocking on Eric. The path is **specs → stories → build**:
        into Scope); add rehoming tasks before T10 (status controls plus
        GitignoreHygieneModal at App root, McpSnippetCard into Settings and
        a first-run card); have the Esc machine model the ops panel; and
-       move T14 before T9 and T17's stories up into T3–T9.
-5. [ ] **Build T3–T9 as stories first**, then run a **visual impeccable
+       move T14 before T9 and T17's stories up into T3–T9. Fold in
+       steps 1–2.
+4. [ ] **Build T3–T9 as stories first**, then run a **visual impeccable
        critique**: dark, light, reduced-motion, daemon down, real data.
        Include the inherited 10px type floor and the hard-coded
        `#94a3b8` in `ConceptsPanel`.
-6. [ ] Execute T10 onward.
+5. [ ] Execute T10 onward.
+
+### Parked until the main app is built
+
+- [ ] **S4 — Compact spec.** Form, scope and controls are decided (README
+      decision log, 2026-11-17). A concept round was started and
+      **abandoned**: its three structures did not make sense to Eric, and one
+      ("heartbeat timeline") rested on a clock / schedule concept the app
+      does not have (scheduling is rarely used and may be deprecated). Do not
+      revive that round; restart Compact from the built main app.
+- [ ] **Tauri desktop shell repair** (missing sidecar, devPath 5174≠5274,
+      stale Info.plist, v1 with no `minWidth` or `minimumSystemVersion`). It
+      is needed before any desktop release, not for the browser build.
 
 *Superseded 2026-11-17 — the text below was true on 2026-09-08:* All four
 reorientation questions decided 2026-09-08 (README decision log). The
