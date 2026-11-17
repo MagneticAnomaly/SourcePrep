@@ -446,17 +446,22 @@ impl TraceGraph {
     ///
     /// Unresolvable imports remain as `ext:*` nodes (external dependencies).
     pub fn resolve_imports(&mut self, repo_root: &Path) {
-        // Collect all file paths in the project (for resolution targets)
-        let file_paths: Vec<String> = self
+        // Collect all file paths in the project (for resolution targets).
+        // Sorted, because the stem fallback below keeps the first of several
+        // equally good candidates and node iteration order is per-process.
+        let mut file_paths: Vec<String> = self
             .nodes
             .values()
             .filter(|n| n.kind == "file")
             .map(|n| n.file_path.clone())
             .collect();
+        file_paths.sort();
 
         if file_paths.is_empty() {
             return;
         }
+
+        let first_party = first_party_roots(&file_paths);
 
         // Build lookup indexes for resolution
         // 1. file_stem → [file_path] (e.g., "Router" → ["src/Router.tsx", "lib/Router.js"])
@@ -475,18 +480,29 @@ impl TraceGraph {
             }
         }
 
-        // 3. Build symbol table: exported symbol name → file_path
-        let mut symbol_to_file: HashMap<String, String> = HashMap::new();
-        for node in self.nodes.values() {
-            if node.kind == "symbol" && !node.file_path.is_empty() {
-                let is_public = node.metadata.is_public.unwrap_or(false);
-                if is_public {
-                    symbol_to_file
-                        .entry(node.name.to_lowercase())
-                        .or_insert_with(|| node.file_path.clone());
-                }
+        // 3. Build symbol table: exported symbol name → file_path.
+        // A name defined in more than one file is left out: picking one of
+        // them is a guess, and with first-insertion-wins over a HashMap the
+        // guess changed between builds of the same tree.
+        let mut symbol_files: HashMap<String, std::collections::BTreeSet<&str>> = HashMap::new();
+        for node in self.sorted_nodes() {
+            if node.kind == "symbol"
+                && !node.file_path.is_empty()
+                && node.metadata.is_public.unwrap_or(false)
+            {
+                symbol_files
+                    .entry(node.name.to_lowercase())
+                    .or_default()
+                    .insert(node.file_path.as_str());
             }
         }
+        let symbol_to_file: HashMap<String, String> = symbol_files
+            .into_iter()
+            .filter_map(|(name, files)| match files.len() {
+                1 => files.into_iter().next().map(|f| (name, f.to_string())),
+                _ => None,
+            })
+            .collect();
 
         // Collect external_module nodes to attempt resolution
         let ext_nodes: Vec<(String, String)> = self
@@ -534,6 +550,7 @@ impl TraceGraph {
                 &path_set,
                 &stem_to_paths,
                 &symbol_to_file,
+                &first_party,
                 &extensions,
                 &index_files,
                 repo_root,
@@ -601,6 +618,7 @@ impl TraceGraph {
         path_set: &std::collections::HashSet<String>,
         stem_to_paths: &HashMap<String, Vec<String>>,
         symbol_to_file: &HashMap<String, String>,
+        first_party: &std::collections::HashSet<String>,
         extensions: &[&str],
         index_files: &[&str],
         _repo_root: &Path,
@@ -682,7 +700,13 @@ impl TraceGraph {
             }
         }
 
-        // Strategy 3: Leaf name matching (last segment of module path)
+        // Strategy 3: Leaf name matching (last segment of module path).
+        // A `node:` specifier names a Node built-in, which is never a
+        // project file, so no leaf of it may match one.
+        if module_name.starts_with("node:") {
+            return None;
+        }
+
         let leaf = module_name
             .rsplit(|c: char| c == '.' || c == '/' || c == '\\' || c == ':')
             .next()
@@ -691,9 +715,15 @@ impl TraceGraph {
         if !leaf.is_empty() && leaf.len() > 1 {
             let leaf_lower = leaf.to_lowercase();
 
-            // Check symbol table first (most precise)
-            if let Some(file_path) = symbol_to_file.get(&leaf_lower) {
-                return Some(file_path.clone());
+            // Check symbol table first (most precise), but only for
+            // specifiers that point into the project: a leaf of `os.path`,
+            // `pathlib` or `typing.List` is a third-party name, and matching
+            // it against project symbols wired `from pathlib import Path` to
+            // whichever file defined a public `path`.
+            if symbol_lookup_allowed(module_name, first_party) {
+                if let Some(file_path) = symbol_to_file.get(&leaf_lower) {
+                    return Some(file_path.clone());
+                }
             }
 
             // Check file stems
@@ -948,6 +978,64 @@ fn load_path_aliases(repo_root: &Path) -> HashMap<String, String> {
         break; // Use first config found
     }
     aliases
+}
+
+/// Lowercased names of the project's top-level packages: each directory or
+/// module stem at the repository root, and directly under `src/`, `lib/` and
+/// each `packages/<name>/`. A specifier whose first segment is one of these
+/// points into the project.
+///
+/// Rust's `crate`, `self` and `super` are included because a path starting
+/// with them names an item of the importing crate by definition.
+fn first_party_roots(file_paths: &[String]) -> std::collections::HashSet<String> {
+    let mut roots: std::collections::HashSet<String> = ["crate", "self", "super"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    for path in file_paths {
+        let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
+        let mut add = |index: usize| {
+            if let Some(part) = parts.get(index) {
+                let name = if index + 1 == parts.len() {
+                    Path::new(part)
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or(part)
+                } else {
+                    part
+                };
+                if !name.is_empty() {
+                    roots.insert(name.to_lowercase());
+                }
+            }
+        };
+        add(0);
+        match parts.first().copied() {
+            Some("src") | Some("lib") => add(1),
+            Some("packages") => add(2),
+            _ => {}
+        }
+    }
+    roots
+}
+
+/// Whether `module_name` may be resolved through the project's symbol
+/// table. Relative specifiers point into the project by construction. A
+/// bare name (one segment, such as `path` or `react`) names a package, and
+/// a dotted specifier counts only when its first segment is a first-party
+/// root; `node:` specifiers are rejected before this is consulted.
+fn symbol_lookup_allowed(
+    module_name: &str,
+    first_party: &std::collections::HashSet<String>,
+) -> bool {
+    if module_name.starts_with("./") || module_name.starts_with("../") {
+        return true;
+    }
+    let segments: Vec<&str> = module_name
+        .split(|c: char| c == '.' || c == '/' || c == '\\' || c == ':')
+        .filter(|s| !s.is_empty())
+        .collect();
+    segments.len() >= 2 && first_party.contains(&segments[0].to_lowercase())
 }
 
 /// Normalize a relative path by resolving `.` and `..` components.
@@ -1762,5 +1850,173 @@ mod tests {
 
         // No stray .tmp file from the atomic write.
         assert!(!dir.path().join("trace_manifest.json.tmp").exists());
+    }
+
+    // ── Import resolution through the symbol table (Phase 154 H1) ──
+
+    fn file_node(path: &str) -> ParsedNode {
+        ParsedNode {
+            id: prep_parser::stable_file_node_id(path),
+            kind: "file".to_string(),
+            name: path.rsplit('/').next().unwrap_or(path).to_string(),
+            file_path: path.to_string(),
+            span: None,
+            language: Some("python".to_string()),
+            metadata: Default::default(),
+        }
+    }
+
+    fn public_symbol(name: &str, path: &str, line: usize) -> ParsedNode {
+        ParsedNode {
+            id: prep_parser::stable_symbol_node_id(name, path, line),
+            kind: "symbol".to_string(),
+            name: name.to_string(),
+            file_path: path.to_string(),
+            span: Some(Span { start_line: line, end_line: line + 1 }),
+            language: Some("python".to_string()),
+            metadata: prep_parser::NodeMetadata {
+                is_public: Some(true),
+                ..Default::default()
+            },
+        }
+    }
+
+    fn external_module(name: &str) -> ParsedNode {
+        ParsedNode {
+            id: prep_parser::stable_external_module_id(name),
+            kind: "external_module".to_string(),
+            name: name.to_string(),
+            file_path: String::new(),
+            span: None,
+            language: None,
+            metadata: prep_parser::NodeMetadata {
+                external: Some(true),
+                ..Default::default()
+            },
+        }
+    }
+
+    fn external_import(source_path: &str, module: &str, line: usize) -> ParsedEdge {
+        let source = prep_parser::stable_file_node_id(source_path);
+        let target = prep_parser::stable_external_module_id(module);
+        ParsedEdge {
+            id: prep_parser::stable_edge_id(
+                "imports",
+                &source,
+                &target,
+                &format!("{}:{}", module, line),
+            ),
+            kind: "imports".to_string(),
+            source,
+            target,
+            metadata: prep_parser::EdgeMetadata {
+                confidence: 0.5,
+                import_str: Some(module.to_string()),
+                line: Some(line),
+                external: Some(true),
+                ..Default::default()
+            },
+        }
+    }
+
+    fn import_targets(graph: &TraceGraph) -> Vec<(String, String)> {
+        graph
+            .sorted_edges()
+            .into_iter()
+            .filter(|e| e.kind == "imports")
+            .map(|e| (e.source.clone(), e.target.clone()))
+            .collect()
+    }
+
+    #[test]
+    fn test_external_modules_do_not_resolve_through_symbol_collisions() {
+        // A first-party file that happens to define a public `path`, and
+        // importers of four specifiers whose leaf is `path` or `pathlib`.
+        let logger = "src/prep/core/swarm_event_logger.py";
+        let nodes = vec![
+            file_node(logger),
+            public_symbol("path", logger, 70),
+            file_node("src/prep/a.py"),
+            file_node("web/b.ts"),
+            external_module("os.path"),
+            external_module("pathlib"),
+            external_module("node:path"),
+            external_module("path"),
+        ];
+        let edges = vec![
+            external_import("src/prep/a.py", "os.path", 1),
+            external_import("src/prep/a.py", "pathlib", 2),
+            external_import("web/b.ts", "node:path", 1),
+            external_import("web/b.ts", "path", 2),
+        ];
+        let mut graph = TraceGraph::from_parts(nodes, edges);
+        graph.resolve_imports(Path::new("."));
+
+        for (source, target) in import_targets(&graph) {
+            assert!(
+                target.starts_with("ext:"),
+                "{source} -> {target}: an external module was wired to a project file",
+            );
+        }
+    }
+
+    #[test]
+    fn test_symbol_collision_is_ambiguous_and_stable() {
+        // Two first-party files define a public `list`. Neither the bare
+        // name nor a first-party dotted specifier may pick one of them, and
+        // the outcome must not depend on HashMap iteration order.
+        let build = || {
+            let nodes = vec![
+                file_node("app/store/a.py"),
+                public_symbol("list", "app/store/a.py", 10),
+                file_node("app/store/b.py"),
+                public_symbol("list", "app/store/b.py", 20),
+                file_node("app/main.py"),
+                external_module("list"),
+                external_module("app.store.list"),
+            ];
+            let edges = vec![
+                external_import("app/main.py", "list", 1),
+                external_import("app/main.py", "app.store.list", 2),
+            ];
+            let mut graph = TraceGraph::from_parts(nodes, edges);
+            graph.resolve_imports(Path::new("."));
+            graph
+                .sorted_edges()
+                .into_iter()
+                .map(|e| (e.id.clone(), e.target.clone()))
+                .collect::<Vec<_>>()
+        };
+
+        let first = build();
+        for (_, target) in &first {
+            assert!(target.starts_with("ext:"), "ambiguous symbol resolved to {target}");
+        }
+        for _ in 0..20 {
+            assert_eq!(build(), first, "two builds of the same graph disagree");
+        }
+    }
+
+    #[test]
+    fn test_first_party_specifier_resolves_through_unique_symbol() {
+        // The symbol table stays useful for specifiers rooted in a
+        // first-party package whose leaf is a symbol, not a file.
+        let nodes = vec![
+            file_node("app/widgets/core.py"),
+            public_symbol("Gadget", "app/widgets/core.py", 5),
+            file_node("app/main.py"),
+            external_module("app.widgets.Gadget"),
+        ];
+        let edges = vec![external_import("app/main.py", "app.widgets.Gadget", 1)];
+        let mut graph = TraceGraph::from_parts(nodes, edges);
+        graph.resolve_imports(Path::new("."));
+
+        assert_eq!(
+            import_targets(&graph),
+            vec![(
+                "file:app/main.py".to_string(),
+                "file:app/widgets/core.py".to_string(),
+            )],
+        );
     }
 }
