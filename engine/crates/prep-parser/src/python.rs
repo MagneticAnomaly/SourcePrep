@@ -388,10 +388,69 @@ fn truncate_docstring(s: &str, max_len: usize) -> String {
     }
 }
 
+/// Package roots, relative to the repository root, that absolute imports
+/// resolve from. The empty root covers flat layouts and `src` covers the src
+/// layout; without it, `prep.core.x` living in `src/prep/core/x.py` stayed
+/// external at parse time and was left to the graph's guessing strategies.
+/// `PYTHON_SOURCE_ROOTS` in `src/prep/core/trace/analyzers/python_analyzer.py`
+/// must stay equal to this list so both analyzers emit the same edges.
+const PYTHON_SOURCE_ROOTS: [&str; 2] = ["", "src"];
+
+/// Join repository-relative path parts with `/`, skipping empty and `.`
+/// parts. A file at the repository root has an empty directory, and a naive
+/// `format!("{dir}/x.py")` would give `/x.py`, which `Path::join` treats as
+/// an absolute path.
+fn rel_join(parts: &[&str]) -> String {
+    parts
+        .iter()
+        .copied()
+        .filter(|p| !p.is_empty() && *p != ".")
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// The first candidate that is a file under `repo_root`.
+fn first_existing(repo_root: &Path, candidates: &[String]) -> Option<String> {
+    candidates
+        .iter()
+        .find(|c| repo_root.join(c.as_str()).is_file())
+        .cloned()
+}
+
+/// Text of a `dotted_name` without whitespace. tree-sitter keeps `a . b` as
+/// written, while the module it names is `a.b`.
+fn dotted_text(node: &Node, source: &[u8]) -> String {
+    node_text(node, source)
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect()
+}
+
+/// The names a from-import lists after `import`, each as its original name
+/// (`b` for `b as c`), without duplicates. A wildcard import lists none.
+fn imported_names(node: &Node, source: &[u8]) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    let mut cursor = node.walk();
+    for child in node.children_by_field_name("name", &mut cursor) {
+        let name_node = if child.kind() == "aliased_import" {
+            child.child_by_field_name("name")
+        } else {
+            Some(child)
+        };
+        if let Some(name_node) = name_node {
+            let name = dotted_text(&name_node, source);
+            if !name.is_empty() && !names.contains(&name) {
+                names.push(name);
+            }
+        }
+    }
+    names
+}
+
 fn extract_import(
     node: &Node,
     source: &[u8],
-    file_path: &str,
+    _file_path: &str,
     file_node_id: &str,
     repo_root: &Path,
     result: &mut ParseResult,
@@ -400,24 +459,29 @@ fn extract_import(
     let line = node.start_position().row + 1;
     let mut cursor = node.walk();
 
-    for child in node.children(&mut cursor) {
-        if child.kind() == "dotted_name" || child.kind() == "aliased_import" {
-            let module_name = if child.kind() == "aliased_import" {
-                child
-                    .child_by_field_name("name")
-                    .map(|n| node_text(&n, source))
-                    .unwrap_or("")
-            } else {
-                node_text(&child, source)
-            };
-
+    for child in node.children_by_field_name("name", &mut cursor) {
+        let module_node = if child.kind() == "aliased_import" {
+            child.child_by_field_name("name")
+        } else {
+            Some(child)
+        };
+        if let Some(module_node) = module_node {
+            let module_name = dotted_text(&module_node, source);
             if !module_name.is_empty() {
-                add_import_edge(module_name, line, file_path, file_node_id, repo_root, result);
+                add_import_edge(&module_name, line, file_node_id, repo_root, result);
             }
         }
     }
 }
 
+/// Emit the import edges of one `from ... import ...` statement.
+///
+/// The statement's shape comes from tree-sitter-python's fields (grammar
+/// 0.23.6): `module_name` is a `relative_import` (an `import_prefix` of dots
+/// plus an optional `dotted_name`) or a `dotted_name`, and each imported
+/// name is a `name` field. The edge records the module, never an imported
+/// name: an imported name is usually a class or function, and recording it
+/// made `from pathlib import Path` look like an import of a module `Path`.
 fn extract_import_from(
     node: &Node,
     source: &[u8],
@@ -426,67 +490,110 @@ fn extract_import_from(
     repo_root: &Path,
     result: &mut ParseResult,
 ) {
-    // from x import y, from .x import y, from . import y
     let line = node.start_position().row + 1;
+    let Some(module_node) = node.child_by_field_name("module_name") else {
+        return;
+    };
+    let names = imported_names(node, source);
 
-    // Count leading dots for relative imports
-    let mut dot_count = 0;
-    let mut module_name = String::new();
-    let mut cursor = node.walk();
-
-    for child in node.children(&mut cursor) {
-        match child.kind() {
-            "." => dot_count += 1,
-            "dotted_name" | "relative_import" => {
-                module_name = node_text(&child, source).to_string();
+    match module_node.kind() {
+        "relative_import" => {
+            let mut level = 0;
+            let mut module = String::new();
+            let mut cursor = module_node.walk();
+            for child in module_node.named_children(&mut cursor) {
+                match child.kind() {
+                    // Counting characters rather than child tokens keeps the
+                    // level right however the lexer splits a run of dots.
+                    "import_prefix" => level = node_text(&child, source).matches('.').count(),
+                    "dotted_name" => module = dotted_text(&child, source),
+                    _ => {}
+                }
             }
-            _ => {}
+            if level > 0 {
+                add_relative_import_edges(
+                    &module,
+                    level,
+                    &names,
+                    line,
+                    file_path,
+                    file_node_id,
+                    repo_root,
+                    result,
+                );
+            }
+        }
+        "dotted_name" => {
+            let module = dotted_text(&module_node, source);
+            if !module.is_empty() {
+                add_from_import_edges(&module, &names, line, file_node_id, repo_root, result);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// `from pkg import name` binds `name` to the submodule `pkg/name.py` when
+/// that file exists, and to an attribute of `pkg` otherwise. Each name is
+/// therefore tried as a submodule first, and the module itself gets one edge
+/// when some name (or a wildcard) is not a submodule.
+fn add_from_import_edges(
+    module: &str,
+    names: &[String],
+    line: usize,
+    file_node_id: &str,
+    repo_root: &Path,
+    result: &mut ParseResult,
+) {
+    let mut module_needed = names.is_empty();
+    for name in names {
+        let submodule = format!("{}.{}", module, name);
+        match resolve_import(&submodule, repo_root) {
+            Some(path) => push_resolved_import_edge(&submodule, &path, line, false, file_node_id, result),
+            None => module_needed = true,
         }
     }
-
-    if dot_count > 0 {
-        // Relative import
-        add_relative_import_edge(
-            &module_name,
-            dot_count,
-            line,
-            file_path,
-            file_node_id,
-            repo_root,
-            result,
-        );
-    } else if !module_name.is_empty() {
-        add_import_edge(&module_name, line, file_path, file_node_id, repo_root, result);
+    if module_needed {
+        add_import_edge(module, line, file_node_id, repo_root, result);
     }
+}
+
+fn push_resolved_import_edge(
+    import_str: &str,
+    resolved_path: &str,
+    line: usize,
+    relative: bool,
+    file_node_id: &str,
+    result: &mut ParseResult,
+) {
+    let target_id = stable_file_node_id(resolved_path);
+    let disambiguator = format!("{}:{}", import_str, line);
+    let edge_id = stable_edge_id("imports", file_node_id, &target_id, &disambiguator);
+
+    result.edges.push(ParsedEdge {
+        id: edge_id,
+        kind: "imports".to_string(),
+        source: file_node_id.to_string(),
+        target: target_id,
+        metadata: EdgeMetadata {
+            confidence: 1.0,
+            import_str: Some(import_str.to_string()),
+            line: Some(line),
+            relative: relative.then_some(true),
+            ..Default::default()
+        },
+    });
 }
 
 fn add_import_edge(
     module: &str,
     line: usize,
-    _file_path: &str,
     file_node_id: &str,
     repo_root: &Path,
     result: &mut ParseResult,
 ) {
-    let resolved = resolve_import(module, repo_root);
-
-    if let Some(resolved_path) = resolved {
-        let target_id = stable_file_node_id(&resolved_path);
-        let disambiguator = format!("{}:{}", module, line);
-        let edge_id = stable_edge_id("imports", file_node_id, &target_id, &disambiguator);
-
-        result.edges.push(ParsedEdge {
-            id: edge_id,
-            kind: "imports".to_string(),
-            source: file_node_id.to_string(),
-            target: target_id,
-            metadata: EdgeMetadata {
-                confidence: 1.0,
-                import_str: Some(module.to_string()),
-                line: Some(line),
-                ..Default::default()
-            },
-        });
+    if let Some(resolved_path) = resolve_import(module, repo_root) {
+        push_resolved_import_edge(module, &resolved_path, line, false, file_node_id, result);
     } else {
         // External module
         let ext_id = stable_external_module_id(module);
@@ -523,80 +630,87 @@ fn add_import_edge(
     }
 }
 
-fn add_relative_import_edge(
+/// Edges for `from .m import a, b` and `from . import a, b`.
+///
+/// `level` dots name the importing file's package and then one parent per
+/// extra dot. As in [`add_from_import_edges`], each name is tried as a
+/// submodule before the module itself. An unresolved relative import emits
+/// no edge: it cannot name a third-party package.
+#[allow(clippy::too_many_arguments)]
+fn add_relative_import_edges(
     module: &str,
     level: usize,
+    names: &[String],
     line: usize,
     file_path: &str,
     file_node_id: &str,
     repo_root: &Path,
     result: &mut ParseResult,
 ) {
-    let file_dir = Path::new(file_path).parent().unwrap_or(Path::new(""));
-    let mut target_dir = file_dir.to_path_buf();
-
-    for _ in 0..(level - 1) {
-        target_dir = target_dir
-            .parent()
-            .unwrap_or(Path::new(""))
-            .to_path_buf();
+    // `file_path` is repo-relative with POSIX separators, so string
+    // components avoid platform path separators in the emitted ids.
+    let mut package: Vec<&str> = file_path.split('/').collect();
+    package.pop();
+    for _ in 1..level {
+        package.pop();
     }
+    let package_dir = package.join("/");
+    let module_path = module.replace('.', "/");
+    let base_dir = rel_join(&[&package_dir, &module_path]);
+    let prefix = ".".repeat(level);
 
-    let target_rel = if !module.is_empty() {
-        let parts: Vec<&str> = module.split('.').collect();
-        target_dir.join(parts.join("/"))
-    } else {
-        target_dir
-    };
-
-    let candidates = [
-        format!("{}.py", target_rel.display()),
-        format!("{}/__init__.py", target_rel.display()),
-    ];
-
-    let mut resolved = None;
-    for candidate in &candidates {
-        let c_posix = candidate.replace('\\', "/");
-        let full = repo_root.join(&c_posix);
-        if full.exists() {
-            resolved = Some(c_posix);
-            break;
+    let mut module_needed = names.is_empty();
+    for name in names {
+        let name_path = name.replace('.', "/");
+        let candidates = [
+            rel_join(&[&base_dir, &format!("{}.py", name_path)]),
+            rel_join(&[&base_dir, &name_path, "__init__.py"]),
+        ];
+        match first_existing(repo_root, &candidates) {
+            Some(path) => {
+                let dotted = if module.is_empty() {
+                    name.clone()
+                } else {
+                    format!("{}.{}", module, name)
+                };
+                let import_str = format!("{}{}", prefix, dotted);
+                push_resolved_import_edge(&import_str, &path, line, true, file_node_id, result);
+            }
+            None => module_needed = true,
         }
     }
+    if !module_needed {
+        return;
+    }
 
-    if let Some(resolved_path) = resolved {
-        let target_id = stable_file_node_id(&resolved_path);
-        let import_str = format!("{}{}", ".".repeat(level), module);
-        let disambiguator = format!("{}:{}", import_str, line);
-        let edge_id = stable_edge_id("imports", file_node_id, &target_id, &disambiguator);
-
-        result.edges.push(ParsedEdge {
-            id: edge_id,
-            kind: "imports".to_string(),
-            source: file_node_id.to_string(),
-            target: target_id,
-            metadata: EdgeMetadata {
-                confidence: 1.0,
-                import_str: Some(import_str),
-                line: Some(line),
-                relative: Some(true),
-                ..Default::default()
-            },
-        });
+    // `from . import x` names the package itself, whose code is its
+    // `__init__.py`; a sibling `<package>.py` is a different module.
+    let candidates = if module.is_empty() {
+        vec![rel_join(&[&base_dir, "__init__.py"])]
+    } else {
+        vec![
+            format!("{}.py", base_dir),
+            rel_join(&[&base_dir, "__init__.py"]),
+        ]
+    };
+    if let Some(path) = first_existing(repo_root, &candidates) {
+        let import_str = format!("{}{}", prefix, module);
+        push_resolved_import_edge(&import_str, &path, line, true, file_node_id, result);
     }
 }
 
+/// Resolve an absolute module to a repo-relative file, trying each
+/// [`PYTHON_SOURCE_ROOTS`] entry in order.
 fn resolve_import(module: &str, repo_root: &Path) -> Option<String> {
-    let parts: Vec<&str> = module.split('.').collect();
-    let candidates = [
-        format!("{}.py", parts.join("/")),
-        format!("{}/__init__.py", parts.join("/")),
-    ];
-
-    for candidate in &candidates {
-        let full = repo_root.join(candidate);
-        if full.exists() {
-            return Some(candidate.clone());
+    let module_path = module.replace('.', "/");
+    let module_file = format!("{}.py", module_path);
+    for root in PYTHON_SOURCE_ROOTS {
+        let candidates = [
+            rel_join(&[root, &module_file]),
+            rel_join(&[root, &module_path, "__init__.py"]),
+        ];
+        if let Some(found) = first_existing(repo_root, &candidates) {
+            return Some(found);
         }
     }
     None
@@ -605,6 +719,7 @@ fn resolve_import(module: &str, repo_root: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ParsedEdge;
     use std::fs;
 
     fn parse_python(code: &str) -> ParseResult {
@@ -729,6 +844,153 @@ class MyClass:
         let import_edges: Vec<_> = result.edges.iter().filter(|e| e.kind == "imports").collect();
         assert_eq!(import_edges.len(), 1);
         assert_eq!(import_edges[0].metadata.external, Some(true));
+        assert_eq!(import_edges[0].metadata.import_str.as_deref(), Some("os.path"));
+        assert_eq!(import_edges[0].target, "ext:os.path");
+    }
+
+    /// Writes `files` into a fresh repository, then parses `code` as
+    /// `file_path` inside it, so import resolution sees the files on disk.
+    fn parse_in_repo(files: &[&str], file_path: &str, code: &str) -> ParseResult {
+        let dir = tempfile::tempdir().unwrap();
+        for path in files.iter().copied().chain(std::iter::once(file_path)) {
+            let full = dir.path().join(path);
+            fs::create_dir_all(full.parent().unwrap()).unwrap();
+            fs::write(&full, "").unwrap();
+        }
+        fs::write(dir.path().join(file_path), code).unwrap();
+        analyze(file_path, code, dir.path()).unwrap()
+    }
+
+    fn import_edges(result: &ParseResult) -> Vec<&ParsedEdge> {
+        result.edges.iter().filter(|e| e.kind == "imports").collect()
+    }
+
+    #[test]
+    fn test_import_from_records_module_not_last_name() {
+        let result = parse_in_repo(&["a/b.py"], "test.py", "from a.b import c, D\n");
+        let edges = import_edges(&result);
+        assert_eq!(edges.len(), 1, "one statement, one module: {edges:?}");
+        assert_eq!(edges[0].metadata.import_str.as_deref(), Some("a.b"));
+        assert_eq!(edges[0].target, "file:a/b.py");
+    }
+
+    #[test]
+    fn test_import_from_stdlib_stays_external() {
+        let result = parse_python("from pathlib import Path\n");
+        let edges = import_edges(&result);
+        assert_eq!(edges.len(), 1);
+        assert_eq!(edges[0].target, "ext:pathlib");
+        assert_eq!(edges[0].metadata.import_str.as_deref(), Some("pathlib"));
+    }
+
+    #[test]
+    fn test_import_from_parenthesized_and_aliased() {
+        let code = "from a.b import (c as d,\n    e,\n)\n";
+        let result = parse_in_repo(&["a/b.py"], "test.py", code);
+        let edges = import_edges(&result);
+        assert_eq!(edges.len(), 1, "{edges:?}");
+        assert_eq!(edges[0].metadata.import_str.as_deref(), Some("a.b"));
+        assert_eq!(edges[0].target, "file:a/b.py");
+    }
+
+    #[test]
+    fn test_relative_import_single_dot() {
+        let result = parse_in_repo(
+            &["pkg/__init__.py", "pkg/x.py"],
+            "pkg/m.py",
+            "from .x import y\n",
+        );
+        let edges = import_edges(&result);
+        assert_eq!(edges.len(), 1, "{edges:?}");
+        assert_eq!(edges[0].target, "file:pkg/x.py");
+        assert_eq!(edges[0].metadata.import_str.as_deref(), Some(".x"));
+        assert_eq!(edges[0].metadata.relative, Some(true));
+    }
+
+    #[test]
+    fn test_relative_import_two_dots() {
+        let result = parse_in_repo(
+            &["pkg/__init__.py", "pkg/core.py", "pkg/sub/__init__.py"],
+            "pkg/sub/m.py",
+            "from ..core import z\n",
+        );
+        let edges = import_edges(&result);
+        assert_eq!(edges.len(), 1, "{edges:?}");
+        assert_eq!(edges[0].target, "file:pkg/core.py");
+        assert_eq!(edges[0].metadata.import_str.as_deref(), Some("..core"));
+    }
+
+    #[test]
+    fn test_relative_import_dot_only_submodule() {
+        let result = parse_in_repo(
+            &["pkg/__init__.py", "pkg/x.py"],
+            "pkg/m.py",
+            "from . import x\n",
+        );
+        let edges = import_edges(&result);
+        assert_eq!(edges.len(), 1, "the submodule, not the package: {edges:?}");
+        assert_eq!(edges[0].target, "file:pkg/x.py");
+        assert_eq!(edges[0].metadata.import_str.as_deref(), Some(".x"));
+    }
+
+    #[test]
+    fn test_relative_import_dot_only_falls_back_to_package() {
+        // `helper` is not a submodule, so it is an attribute of the package
+        // and the dependency is the package's __init__.py; `x` is a submodule.
+        let result = parse_in_repo(
+            &["pkg/__init__.py", "pkg/x.py"],
+            "pkg/m.py",
+            "from . import x, helper\n",
+        );
+        let mut targets: Vec<&str> = import_edges(&result).iter().map(|e| e.target.as_str()).collect();
+        targets.sort();
+        assert_eq!(targets, vec!["file:pkg/__init__.py", "file:pkg/x.py"]);
+    }
+
+    #[test]
+    fn test_src_layout_absolute_import() {
+        let files = [
+            "src/prep/__init__.py",
+            "src/prep/core/__init__.py",
+            "src/prep/core/llm_client.py",
+        ];
+        let result = parse_in_repo(
+            &files,
+            "src/prep/core/swarm.py",
+            "from prep.core.llm_client import LLMClient\nimport prep.core.llm_client as lc\n",
+        );
+        let edges = import_edges(&result);
+        assert_eq!(edges.len(), 2, "{edges:?}");
+        for edge in &edges {
+            assert_eq!(edge.target, "file:src/prep/core/llm_client.py");
+            assert_eq!(edge.metadata.import_str.as_deref(), Some("prep.core.llm_client"));
+        }
+    }
+
+    #[test]
+    fn test_absolute_from_import_prefers_submodule() {
+        let files = [
+            "src/prep/__init__.py",
+            "src/prep/core/__init__.py",
+            "src/prep/core/llm_client.py",
+        ];
+        let result = parse_in_repo(
+            &files,
+            "src/prep/server.py",
+            "from prep.core import llm_client\n",
+        );
+        let edges = import_edges(&result);
+        assert_eq!(edges.len(), 1, "{edges:?}");
+        assert_eq!(edges[0].target, "file:src/prep/core/llm_client.py");
+        assert_eq!(edges[0].metadata.import_str.as_deref(), Some("prep.core.llm_client"));
+    }
+
+    #[test]
+    fn test_wildcard_import_records_module() {
+        let result = parse_in_repo(&["a/b.py"], "test.py", "from a.b import *\n");
+        let edges = import_edges(&result);
+        assert_eq!(edges.len(), 1, "{edges:?}");
+        assert_eq!(edges[0].target, "file:a/b.py");
     }
 
     #[test]
