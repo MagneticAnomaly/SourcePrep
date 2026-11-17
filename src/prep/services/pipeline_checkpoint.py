@@ -112,6 +112,7 @@ PRE_REBUILD_FILES = sorted(set(TRACE_FILES + [
     for filename in mapping.values()
     if filename
 ] + [
+    "knowledge_documents.json",
     "knowledge_embeddings.npy",
     "deepening_manifest.json",
     "deep_knowledge_manifest.json",

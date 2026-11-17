@@ -13,6 +13,7 @@ from prep.services.pipeline.recovery import (
     read_reset_barrier,
     write_reset_barrier,
 )
+from prep.services.pipeline.stages import StageId
 from prep.services.pipeline.state_machine import Event, PipelineGroupStateMachine
 from prep.services.pipeline_orchestrator import PipelineOrchestrator
 from tests import test_phase145_p1_pausing_and_slot_reset as p1
@@ -66,7 +67,9 @@ def test_missing_checkpoint_blocks_restore(tmp_path: Path):
 
 
 def test_created_file_external_edit_is_preserved(tmp_path: Path):
-    attempt = RebuildAttempt("attempt-4", "all", "pre_rebuild_test")
+    """Row 7, created half: bytes changed after the attempt's recorded write
+    are preserved and reported as a conflict."""
+    attempt = _attempt_with_checkpoint(tmp_path, "attempt-4")
     attempt.record(tmp_path / "created.jsonl", tmp_path)
     (tmp_path / "created.jsonl").write_text("created")
     attempt.record_write(tmp_path / "created.jsonl", tmp_path)
@@ -316,16 +319,27 @@ def test_explicit_checkpoint_supersedes_incomplete_created_record(tmp_path: Path
     assert path.read_text() == "before"
 
 
-def test_created_file_without_recorded_write_is_preserved(tmp_path: Path):
-    attempt = RebuildAttempt("unrecorded-create", "all", "pre_rebuild_missing")
+@pytest.mark.parametrize("checkpoint", ["present", "missing"])
+def test_created_file_without_recorded_write_is_preserved(tmp_path: Path, checkpoint):
+    """Row 4: a file created externally after the attempt's initial record()
+    and never passed through record_write() is preserved. With the
+    attempt's checkpoint it is a conflict; without it, missing evidence.
+    Either way the result is incomplete and preview agrees with restore."""
+    if checkpoint == "present":
+        attempt = _attempt_with_checkpoint(tmp_path, "unrecorded-create")
+    else:
+        attempt = RebuildAttempt("unrecorded-create", "all", "pre_rebuild_missing")
     attempt.record(tmp_path / "external.jsonl", tmp_path)
     (tmp_path / "external.jsonl").write_text("external")
 
     preview = attempt.preview(tmp_path)
     result = attempt.restore(tmp_path)
 
-    assert preview["conflicts"] == ["external.jsonl"]
-    assert result["preserved_conflicts"] == ["external.jsonl"]
+    reported = "preserved_conflicts" if checkpoint == "present" else "missing_evidence"
+    assert result[reported] == ["external.jsonl"]
+    assert preview["conflicts"] == result["preserved_conflicts"]
+    assert preview["missing_evidence"] == result["missing_evidence"]
+    assert result["restored"] == []
     assert result["complete"] is False
     assert (tmp_path / "external.jsonl").read_text() == "external"
 
@@ -828,11 +842,20 @@ def test_restart_after_a_failed_rebuild_restores_the_hydrated_runs_ownership(
     assert hydrated.is_paused
     assert hydrated.rebuild_attempt_id == attempt.attempt_id
     monkeypatch.setattr(po, "_emit_pipeline_status", lambda project_id: None)
-    po.confirm_rebuild_rollback(pid, attempt.attempt_id)
+    result = po.confirm_rebuild_rollback(pid, attempt.attempt_id)
 
     assert hydrated.state.value == "cancelled"
     assert (pid, "deep_enrichment") not in po._runs
-    assert (Path(project.path) / ".sourceprep" / "trace_nodes.jsonl").read_text() == "BEFORE-NODES"
+    # The attempt wrote its first two stages' manifests and nothing else;
+    # the outputs it never wrote are absent as before, not conflicts.
+    assert result["complete"] is True, result
+    assert sorted(result["restored"]) == [
+        "group_reasoning_manifest.json", "trace_epistemic_manifest.json",
+    ]
+    idx = Path(project.path) / ".sourceprep"
+    assert not (idx / "trace_epistemic_manifest.json").exists()
+    assert RebuildAttempt.load(idx) is None
+    assert (idx / "trace_nodes.jsonl").read_text() == "BEFORE-NODES"
 
 
 def test_restart_does_not_give_an_unrecorded_journal_row_the_attempt(
@@ -893,3 +916,288 @@ def test_confirmation_refuses_a_live_worker_of_unknown_ownership(live_pipeline, 
     assert RebuildAttempt.load(idx).attempt_id == attempt.attempt_id
     assert read_reset_barrier(pid) is not None
     assert po._runs[(pid, "deep_enrichment")].state.value == "failed"
+
+
+# ── File evidence: deletion and restoration need complete evidence ─────────
+
+
+def _attempt_with_checkpoint(root: Path, name: str = "evidence") -> RebuildAttempt:
+    """An attempt whose pre-rebuild checkpoint exists, as F-87c leaves it on
+    an indexed project (it holds at least one pre-attempt file)."""
+    attempt = RebuildAttempt(name, "all", f"pre_rebuild_{name}")
+    checkpoint = root / attempt.checkpoint_path
+    checkpoint.mkdir(parents=True)
+    (root / "trace_nodes.jsonl").write_text("nodes")
+    (checkpoint / "trace_nodes.jsonl").write_text("nodes")
+    return attempt
+
+
+def test_created_file_is_not_deleted_without_the_attempts_checkpoint(tmp_path: Path):
+    """P1c: a recorded write and a matching hash are not enough. Without the
+    attempt's checkpoint nothing corroborates that the file was absent when
+    the attempt began, so the file is preserved and the result incomplete."""
+    attempt = RebuildAttempt("no-checkpoint", "all", "pre_rebuild_never_taken")
+    path = tmp_path / "trace_modules.jsonl"
+    attempt.record(path, tmp_path)
+    path.write_text("attempt")
+    attempt.record_write(path, tmp_path)
+
+    preview = attempt.preview(tmp_path)
+    result = attempt.restore(tmp_path)
+
+    assert path.read_text() == "attempt"
+    assert result["restored"] == []
+    assert result["complete"] is False
+    assert "trace_modules.jsonl" in result["missing_evidence"]
+    assert preview["missing_evidence"] == result["missing_evidence"]
+    assert preview["missing_checkpoint"] is True
+
+
+def test_created_file_the_checkpoint_contradicts_is_not_deleted(tmp_path: Path):
+    """P1c: the record says the file did not exist, but the attempt's own
+    checkpoint holds it (something removed it before the record). Deleting
+    it would not restore the pre-attempt state, so it is preserved."""
+    attempt = _attempt_with_checkpoint(tmp_path, "contradiction")
+    path = tmp_path / "trace_modules.jsonl"
+    (tmp_path / attempt.checkpoint_path / "trace_modules.jsonl").write_text("before")
+    attempt.record(path, tmp_path)
+    path.write_text("attempt")
+    attempt.record_write(path, tmp_path)
+
+    result = attempt.restore(tmp_path)
+
+    assert path.read_text() == "attempt"
+    assert result["complete"] is False
+    assert "trace_modules.jsonl" in result["missing_evidence"]
+
+
+def test_created_file_with_complete_evidence_is_removed(tmp_path: Path):
+    """The positive half: recorded write, matching bytes, a checkpoint that
+    exists and lacks the file. Only then is the attempt's file removed."""
+    attempt = _attempt_with_checkpoint(tmp_path, "created")
+    path = tmp_path / "trace_modules.jsonl"
+    attempt.record(path, tmp_path)
+    path.write_text("attempt")
+    attempt.record_write(path, tmp_path)
+
+    result = attempt.restore(tmp_path)
+
+    assert not path.exists()
+    assert result == {
+        "restored": ["trace_modules.jsonl"], "preserved_conflicts": [],
+        "missing_evidence": [], "complete": True,
+    }
+
+
+def test_an_absent_output_the_attempt_never_wrote_is_not_a_conflict(tmp_path: Path):
+    """A stage's declared output recorded absent at dispatch and still
+    absent is already in its pre-attempt state: nothing to restore, and no
+    other actor touched it. Reporting it as a conflict made every rollback
+    of a stage that failed before writing all its outputs incomplete."""
+    attempt = _attempt_with_checkpoint(tmp_path, "absent")
+    attempt.record(tmp_path / "trace_modules.jsonl", tmp_path)
+
+    preview = attempt.preview(tmp_path)
+    result = attempt.restore(tmp_path)
+
+    assert preview["conflicts"] == [] and preview["missing_evidence"] == []
+    assert result["complete"] is True
+    assert result["restored"] == []
+
+
+def test_retry_after_an_incomplete_restore_completes_once_the_conflict_is_resolved(
+    tmp_path: Path,
+):
+    """Plan 2.4: an incomplete restore keeps the manifest so the operation
+    can be retried. The first pass's restorations must not turn into
+    conflicts on the retry: files already back in their pre-attempt state
+    need no action."""
+    attempt = _attempt_with_checkpoint(tmp_path, "retry")
+    checkpoint = tmp_path / attempt.checkpoint_path
+    changed = tmp_path / "trace_epistemic.jsonl"
+    changed.write_text("before")
+    (checkpoint / "trace_epistemic.jsonl").write_text("before")
+    created = tmp_path / "trace_modules.jsonl"
+    foreign = tmp_path / "trace_group_reasoning.jsonl"
+    for path in (changed, created, foreign):
+        attempt.record(path, tmp_path)
+    changed.write_text("attempt")
+    attempt.record_write(changed, tmp_path)
+    created.write_text("attempt")
+    attempt.record_write(created, tmp_path)
+    foreign.write_text("someone else")
+
+    first = attempt.restore(tmp_path)
+    assert first["complete"] is False
+    assert first["preserved_conflicts"] == ["trace_group_reasoning.jsonl"]
+    assert sorted(first["restored"]) == ["trace_epistemic.jsonl", "trace_modules.jsonl"]
+    assert changed.read_text() == "before" and not created.exists()
+
+    foreign.unlink()  # the user resolves the conflict
+    second = attempt.restore(tmp_path)
+
+    assert second["complete"] is True, second
+    assert second["preserved_conflicts"] == [] and second["restored"] == []
+    assert attempt.preview(tmp_path)["conflicts"] == []
+
+
+def test_a_preexisting_file_unchanged_since_the_checkpoint_needs_no_action(tmp_path: Path):
+    attempt = _attempt_with_checkpoint(tmp_path, "unchanged")
+    path = tmp_path / "trace_epistemic.jsonl"
+    path.write_text("before")
+    (tmp_path / attempt.checkpoint_path / "trace_epistemic.jsonl").write_text("before")
+    attempt.record(path, tmp_path)
+
+    result = attempt.restore(tmp_path)
+
+    assert result["complete"] is True and result["restored"] == []
+    assert path.read_text() == "before"
+
+
+def test_preexisting_file_changed_before_its_record_is_not_reported_unchanged(
+    tmp_path: Path,
+):
+    """A file whose bytes differ from the attempt's checkpoint but were
+    never recorded as an attempt write is uncertain work: preserved and
+    reported, never silently counted as already restored."""
+    attempt = _attempt_with_checkpoint(tmp_path, "drift")
+    path = tmp_path / "trace_epistemic.jsonl"
+    (tmp_path / attempt.checkpoint_path / "trace_epistemic.jsonl").write_text("before")
+    path.write_text("changed after the checkpoint")
+    attempt.record(path, tmp_path)
+
+    result = attempt.restore(tmp_path)
+
+    assert path.read_text() == "changed after the checkpoint"
+    assert result["complete"] is False
+    assert result["preserved_conflicts"] == ["trace_epistemic.jsonl"]
+
+
+@pytest.mark.parametrize("stage", list(StageId))
+def test_every_file_an_attempt_records_is_in_its_checkpoint(tmp_path: Path, stage):
+    """A pre-existing file restores only from the attempt's checkpoint, and a
+    created file's absence is corroborated by it. A recorded file the
+    checkpoint never copies is permanent missing evidence."""
+    from prep.services.pipeline.orchestrator import PipelineOrchestrator as PO
+    from prep.services.pipeline_checkpoint import PRE_REBUILD_FILES
+
+    attempt = RebuildAttempt("coverage", "all", "pre_rebuild_coverage")
+    attempt.record_stage_outputs(tmp_path, stage.value)
+    for filename in PO._STAGE_WIPE_FILES_BY_STAGE.get(stage.value, []):
+        attempt.record(tmp_path / filename, tmp_path)
+
+    assert sorted(set(attempt.files) - set(PRE_REBUILD_FILES)) == []
+
+
+def test_incomplete_confirmation_keeps_manifest_and_barrier_and_retry_completes(
+    live_pipeline, monkeypatch,
+):
+    """Rows 13/2.4 on the real orchestrator and route: an incomplete restore
+    answers 409 with its report, keeps the manifest and the barrier, and
+    leaves the stage it did restore restored. After the user resolves the
+    conflict, a retry completes, marks every restored stage (the first
+    pass's too), clears the barrier and retires the manifest."""
+    from fastapi.testclient import TestClient
+
+    from prep.server import app
+
+    po, project, j = live_pipeline
+    pid = project.id
+    attempt, row = _failed_deep_rebuild(po, project, monkeypatch)
+    idx = Path(project.path) / ".sourceprep"
+    foreign = idx / "trace_modules.jsonl"  # clustering's output, never written
+    foreign.write_text("another actor's bytes")
+    monkeypatch.setattr("prep.services.pipeline_orchestrator.pipeline_orchestrator", po)
+    monkeypatch.setattr(
+        "prep.services.embedder_factory.close_shared_embedders",
+        lambda active_project_id=None: 0,
+    )
+
+    # No lifespan: the app's shutdown would close this test's journal.
+    client = TestClient(app)
+    with patch("prep.services.project_helpers.require_project_writable"):
+        first = client.post(
+            f"/projects/{pid}/pipeline/rebuild/stop",
+            json={"confirm_attempt_id": attempt.attempt_id},
+        )
+        assert first.status_code == 409
+        body = first.json()["error"]
+        assert body["code"] == "REBUILD_ROLLBACK_INCOMPLETE"
+        report = body["details"]["rollback"]
+        assert report["complete"] is False
+        assert report["preserved_conflicts"] == ["trace_modules.jsonl"]
+        assert "trace_epistemic_manifest.json" in report["restored"]
+        assert read_reset_barrier(pid) is not None
+        kept = RebuildAttempt.load(idx)
+        assert kept is not None and kept.attempt_id == attempt.attempt_id
+        assert foreign.read_text() == "another actor's bytes"
+        assert j.get_run(row).stage_results.get(p1.DEEP[0]) == "completed"
+
+        foreign.unlink()  # the user resolves the conflict
+        second = client.post(
+            f"/projects/{pid}/pipeline/rebuild/stop",
+            json={"confirm_attempt_id": attempt.attempt_id},
+        )
+
+    assert second.status_code == 200, second.json()
+    assert second.json()["data"]["rollback"]["complete"] is True
+    assert read_reset_barrier(pid) is None
+    assert RebuildAttempt.load(idx) is None
+    # Both stages the first pass restored are recorded restored.
+    results = j.get_run(row).stage_results
+    assert results.get(p1.DEEP[0]) == "restored_from_backup", results
+    assert results.get(p1.DEEP[1]) == "restored_from_backup", results
+
+
+def test_preexisting_file_missing_from_an_existing_checkpoint_is_preserved(tmp_path: Path):
+    """Row 5: the checkpoint was taken but lacks this file's pre-attempt
+    bytes. The attempt's current bytes stay and the file is reported as
+    missing evidence; nothing else substitutes for the snapshot."""
+    attempt = _attempt_with_checkpoint(tmp_path, "partial-checkpoint")
+    path = tmp_path / "trace_epistemic.jsonl"
+    path.write_text("before")
+    attempt.record(path, tmp_path)
+    golden = tmp_path / ".checkpoints" / "_golden"
+    golden.mkdir(parents=True)
+    (golden / "trace_epistemic.jsonl").write_text("golden")
+    path.write_text("attempt")
+    attempt.record_write(path, tmp_path)
+
+    result = attempt.restore(tmp_path)
+
+    assert path.read_text() == "attempt"
+    assert result["missing_evidence"] == ["trace_epistemic.jsonl"]
+    assert result["restored"] == [] and result["complete"] is False
+
+
+def test_cleared_shared_store_rows_make_the_rollback_incomplete(attempt_pipeline, monkeypatch):
+    """Row 14 through the real rebuild setup: when rebuild setup clears
+    concept and antibody rows, the attempt records that it has no snapshot
+    of them. Every file can be restored and the rollback is still
+    incomplete: the barrier and manifest stay (Phase 4 is out of scope)."""
+    from prep.services.pipeline.recovery import read_reset_barrier, write_reset_barrier
+
+    pipeline, idx_dir = attempt_pipeline
+    pid = "attempt-project"
+    (idx_dir / "trace_augmented.jsonl").write_text("before")
+    monkeypatch.setattr("prep.services.concept_store.concept_store.clear_project", lambda p: 4)
+    monkeypatch.setattr("prep.services.antibody_store.antibody_store.clear_project", lambda p: 2)
+    assert write_reset_barrier(pid, "rebuild", "all")
+    pipeline._wipe_rebuild_caches(pid, scope="all")
+    attempt = pipeline._rebuild_attempts[pid]
+    pipeline._wipe_stage_files_for_rebuild(pid, "catalogue")
+    (idx_dir / "trace_augmented.jsonl").write_text("after")
+    attempt.record_write(idx_dir / "trace_augmented.jsonl", idx_dir)
+    attempt.save(idx_dir)
+
+    preview = pipeline.rebuild_rollback_preview(pid)
+    result = pipeline.confirm_rebuild_rollback(pid, attempt.attempt_id)
+
+    assert len(preview["missing_evidence"]) == 2
+    assert result["complete"] is False
+    assert result["preserved_conflicts"] == []
+    assert sorted(result["missing_evidence"]) == sorted(preview["missing_evidence"])
+    assert all("not snapshotted" in item for item in result["missing_evidence"])
+    assert (idx_dir / "trace_augmented.jsonl").read_text() == "before"
+    assert RebuildAttempt.load(idx_dir).attempt_id == attempt.attempt_id
+    assert read_reset_barrier(pid) is not None

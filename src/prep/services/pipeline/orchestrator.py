@@ -5165,8 +5165,20 @@ class PipelineOrchestrator:
             raise RuntimeError("Rebuild attempt changed before rollback; no files were restored")
         self._drop_terminal_attempt_runs(project_id, attempt_id)
         result = attempt.restore(idx_dir)
-        if result["complete"]:
-            for stage in attempt.restored_stages(result["restored"]):
+        if not result["complete"]:
+            # Plan 2.4: the manifest stays for a retry, with this pass's
+            # restorations recorded so the completing pass marks their stages.
+            from .rebuild_attempt import RebuildAttempt
+
+            persisted = RebuildAttempt.load(idx_dir)
+            if persisted is not None and persisted.attempt_id == attempt_id:
+                attempt.save(idx_dir)
+        else:
+            restored = [
+                relative for relative, entry in attempt.files.items()
+                if entry.get("restored")
+            ]
+            for stage in attempt.restored_stages(restored):
                 try:
                     self.record_stage_restored(project_id, StageId(stage))
                 except (ValueError, KeyError):

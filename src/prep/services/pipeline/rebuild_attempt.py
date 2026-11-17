@@ -197,9 +197,24 @@ class RebuildAttempt:
     ) -> tuple[list[str], list[str], dict[str, Path | None], bool]:
         """Classify every file and return only actions justified by its evidence.
 
-        A None action value means deletion of an attempt-created file. A Path
-        value is that file's own pre-attempt checkpoint. No recorded write
-        means no deletion and no overwrite of changed or deleted bytes.
+        Preview and restore both call this, so a preview never advertises an
+        action restore would perform differently. A None action value means
+        deletion of an attempt-created file. A Path value is that file's own
+        pre-attempt checkpoint. Absence of a recorded write never authorizes
+        a deletion or an overwrite.
+
+        - Created by the attempt: its pre-attempt state is absence, which
+          only the attempt's own checkpoint corroborates (the checkpoint
+          exists and does not hold the file). Without that, the file is
+          missing evidence. An absent file needs no action. A present one is
+          removed only when its bytes are the attempt's last recorded write;
+          any other bytes are a conflict.
+        - Pre-existing: the pre-attempt bytes are the attempt's checkpoint
+          copy. Without it, the file is missing evidence. A file already
+          holding those bytes needs no action (a retry after an incomplete
+          restore finds the first pass's work this way). A file holding the
+          attempt's last recorded write is restored. A deleted file, or any
+          other bytes, is a conflict.
         """
         checkpoint = root / self.checkpoint_path
         checkpoint_missing = bool(self.files) and not checkpoint.is_dir()
@@ -208,26 +223,30 @@ class RebuildAttempt:
         actions: dict[str, Path | None] = {}
         for relative, entry in self.files.items():
             current = root / relative
+            snapshot = checkpoint / relative
             last_write = entry.get("last_write_sha256")
             has_recorded_write = isinstance(last_write, str) and bool(last_write)
             if entry.get("created_by_attempt") and not entry.get("existed"):
-                if (
-                    not has_recorded_write
-                    or not current.is_file()
-                    or digest(current) != last_write
+                if checkpoint_missing or snapshot.exists():
+                    missing.append(relative)
+                elif not current.exists():
+                    continue
+                elif (
+                    has_recorded_write
+                    and current.is_file()
+                    and digest(current) == last_write
                 ):
-                    conflicts.append(relative)
-                else:
                     actions[relative] = None
+                else:
+                    conflicts.append(relative)
                 continue
 
             snapshot_name = entry.get("checkpoint")
-            snapshot = root / snapshot_name if isinstance(snapshot_name, str) else None
-            expected_snapshot = checkpoint / relative
+            recorded_snapshot = root / snapshot_name if isinstance(snapshot_name, str) else None
             if (
                 checkpoint_missing
                 or entry.get("evidence") == "missing_pre_attempt_checkpoint"
-                or snapshot != expected_snapshot
+                or recorded_snapshot != snapshot
                 or not snapshot.is_file()
             ):
                 missing.append(relative)
@@ -235,16 +254,16 @@ class RebuildAttempt:
                 # A deleted pre-existing output cannot be distinguished from
                 # external work without a current hash to compare.
                 conflicts.append(relative)
-            elif has_recorded_write:
-                if digest(current) != last_write:
-                    conflicts.append(relative)
-                else:
+            else:
+                current_digest = digest(current)
+                if current_digest == digest(snapshot):
+                    continue
+                if has_recorded_write and current_digest == last_write:
                     actions[relative] = snapshot
-            elif digest(current) != entry.get("pre_attempt_sha256"):
-                # A pre-existing file changed without a recorded attempt write.
-                # Its original bytes may be foreign work; leave them alone.
-                conflicts.append(relative)
-            # An unchanged pre-existing file needs no restore action.
+                else:
+                    # Changed without a matching attempt write: the bytes may
+                    # be foreign work. Leave them alone and report them.
+                    conflicts.append(relative)
         return conflicts, missing, actions, checkpoint_missing
 
     def preview(self, root: Path) -> dict[str, Any]:
@@ -273,6 +292,9 @@ class RebuildAttempt:
             else:
                 shutil.copy2(source, current)
             restored.append(relative)
+            # Kept in the manifest an incomplete restore retains, so the pass
+            # that completes can mark every restored stage, not only its own.
+            self.files[relative]["restored"] = True
         return {
             "restored": restored,
             "preserved_conflicts": conflicts,
