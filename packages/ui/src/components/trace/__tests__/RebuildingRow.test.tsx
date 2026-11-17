@@ -21,8 +21,9 @@ function renderRow(overrides: Partial<Parameters<typeof RebuildingRow>[0]> = {})
   );
 }
 
-function rollbackClient(): Pick<ApiClient, 'rebuildRollbackPreview' | 'confirmRebuildRollback'> {
+function rollbackClient(): Pick<ApiClient, 'rebuildRollbackPreview' | 'confirmRebuildRollback' | 'discardRebuildAttempt'> {
   return {
+    discardRebuildAttempt: vi.fn(),
     rebuildRollbackPreview: vi.fn().mockResolvedValue({
       attempt_id: 'attempt-1',
       files: ['changed.jsonl'],
@@ -53,7 +54,7 @@ describe('RebuildingRow', () => {
     expect(screen.getByText('Rebuilding All')).toBeInTheDocument();
   });
 
-  it('refuses an unowned rollback when no attempt exists', async () => {
+  it('with no attempt restores nothing and offers the plain Stop as Keep current data', async () => {
     const onStop = vi.fn();
     const apiClient = rollbackClient();
     apiClient.rebuildRollbackPreview = vi.fn().mockResolvedValue({ attempt_id: null });
@@ -61,9 +62,13 @@ describe('RebuildingRow', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Stop rebuild' }));
 
-    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('No attempt manifest'));
+    const dialog = await screen.findByRole('dialog', { name: 'No rebuild restore record' });
+    expect(dialog).toHaveTextContent('cannot be restored');
     expect(onStop).not.toHaveBeenCalled();
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Keep current data' }));
+    await waitFor(() => expect(onStop).toHaveBeenCalledTimes(1));
+    expect(apiClient.confirmRebuildRollback).not.toHaveBeenCalled();
+    expect(apiClient.discardRebuildAttempt).not.toHaveBeenCalled();
   });
 
   it('previews conflicts and confirms the same attempt without a second legacy Stop', async () => {

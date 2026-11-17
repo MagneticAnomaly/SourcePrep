@@ -5,7 +5,7 @@ import { RebuildRollbackConfirmation } from '../RebuildRollbackConfirmation';
 import { ApiClientError } from '../../../api/errors';
 import type { ApiClient } from '../../../api/client';
 
-type RollbackClient = Pick<ApiClient, 'rebuildRollbackPreview' | 'confirmRebuildRollback'>;
+type RollbackClient = Pick<ApiClient, 'rebuildRollbackPreview' | 'confirmRebuildRollback' | 'discardRebuildAttempt'>;
 type Deferred<T> = {
   promise: Promise<T>;
   resolve: (value: T) => void;
@@ -36,6 +36,7 @@ function rollbackClient(): RollbackClient {
   return {
     rebuildRollbackPreview: vi.fn(),
     confirmRebuildRollback: vi.fn(),
+    discardRebuildAttempt: vi.fn(),
   };
 }
 
@@ -355,5 +356,141 @@ describe('RebuildRollbackConfirmation', () => {
 
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Stop rebuild' })).toBeEnabled();
+  });
+
+  it('offers Keep current data beside Restore and discards the previewed attempt', async () => {
+    const apiClient = rollbackClient();
+    apiClient.rebuildRollbackPreview = vi.fn().mockResolvedValue(preview('attempt-1', 'changed.jsonl'));
+    apiClient.discardRebuildAttempt = vi.fn().mockResolvedValue({
+      stopped: true, discarded: true, barrier_cleared: true, rerun_stages: [],
+    });
+    renderConfirmation(apiClient);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Stop rebuild' }));
+    await screen.findByRole('dialog', { name: 'Confirm rebuild rollback' });
+    fireEvent.click(screen.getByRole('button', { name: 'Keep current data' }));
+
+    await waitFor(() => expect(apiClient.discardRebuildAttempt).toHaveBeenCalledWith('proj-1', 'attempt-1'));
+    expect(apiClient.confirmRebuildRollback).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('after an incomplete restore names the stages to re-run and lets Keep current data finish', async () => {
+    const apiClient = rollbackClient();
+    apiClient.rebuildRollbackPreview = vi.fn().mockResolvedValue(preview('attempt-1', 'changed.jsonl'));
+    apiClient.confirmRebuildRollback = vi.fn().mockRejectedValue(new ApiClientError(
+      'Some files were preserved because rollback evidence is incomplete',
+      {
+        status: 409,
+        code: 'REBUILD_ROLLBACK_INCOMPLETE',
+        apiError: {
+          code: 'REBUILD_ROLLBACK_INCOMPLETE',
+          message: 'Some files were preserved because rollback evidence is incomplete',
+          details: {
+            rollback: {
+              preserved_conflicts: [],
+              missing_evidence: ['concepts: pre-rebuild SQLite rows were not snapshotted'],
+              restore_failures: ['trace_nodes.jsonl'],
+              rerun_stages: ['antibodies', 'concepts'],
+            },
+          },
+        },
+      },
+    ));
+    apiClient.discardRebuildAttempt = vi.fn().mockResolvedValue({
+      stopped: true, discarded: true, barrier_cleared: true, rerun_stages: ['antibodies', 'concepts'],
+    });
+    renderConfirmation(apiClient);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Stop rebuild' }));
+    await screen.findByRole('dialog');
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm rollback' }));
+
+    const report = await screen.findByRole('status', { name: 'Incomplete rollback report' });
+    expect(report).toHaveTextContent('antibodies, concepts');
+    expect(report).toHaveTextContent('trace_nodes.jsonl');
+    expect(screen.getByRole('button', { name: 'Confirm rollback' })).toBeDisabled();
+    const keep = screen.getByRole('button', { name: 'Keep current data' });
+    expect(keep).toBeEnabled();
+    fireEvent.click(keep);
+
+    await waitFor(() => expect(apiClient.discardRebuildAttempt).toHaveBeenCalledWith('proj-1', 'attempt-1'));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('with no restore record offers Keep current data through the fallback stop', async () => {
+    const apiClient = rollbackClient();
+    apiClient.rebuildRollbackPreview = vi.fn().mockResolvedValue({
+      attempt_id: null, files: [], conflicts: [], missing_evidence: [], missing_checkpoint: true,
+    });
+    const onKeepCurrentWithoutAttempt = vi.fn();
+    render(
+      <RebuildRollbackConfirmation
+        apiClient={apiClient as ApiClient}
+        projectId="proj-1"
+        actionLabel="Stop"
+        actionAriaLabel="Stop rebuild"
+        onKeepCurrentWithoutAttempt={onKeepCurrentWithoutAttempt}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Stop rebuild' }));
+    const dialog = await screen.findByRole('dialog', { name: 'No rebuild restore record' });
+    expect(dialog).toHaveTextContent('cannot be restored');
+    expect(onKeepCurrentWithoutAttempt).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Keep current data' }));
+
+    await waitFor(() => expect(onKeepCurrentWithoutAttempt).toHaveBeenCalledTimes(1));
+    expect(apiClient.discardRebuildAttempt).not.toHaveBeenCalled();
+    expect(apiClient.confirmRebuildRollback).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('discards a late Keep current data answer after switching projects', async () => {
+    const pendingDiscard = deferred<Awaited<ReturnType<ApiClient['discardRebuildAttempt']>>>();
+    const apiClient = rollbackClient();
+    apiClient.rebuildRollbackPreview = vi.fn()
+      .mockResolvedValueOnce(preview('attempt-old', 'old-project.jsonl'))
+      .mockResolvedValueOnce(preview('attempt-new', 'new-project.jsonl'));
+    apiClient.discardRebuildAttempt = vi.fn().mockReturnValue(pendingDiscard.promise);
+    const view = renderConfirmation(apiClient);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Stop rebuild' }));
+    await screen.findByRole('dialog');
+    fireEvent.click(screen.getByRole('button', { name: 'Keep current data' }));
+    expect(apiClient.discardRebuildAttempt).toHaveBeenCalledWith('proj-1', 'attempt-old');
+    view.rerender(
+      <RebuildRollbackConfirmation
+        apiClient={apiClient as ApiClient}
+        projectId="proj-2"
+        actionLabel="Stop"
+        actionAriaLabel="Stop rebuild"
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Stop rebuild' }));
+    expect(await screen.findByRole('dialog')).toHaveTextContent('new-project.jsonl');
+
+    await act(async () => pendingDiscard.reject(new Error('old discard failed')));
+
+    expect(screen.getByRole('dialog')).toHaveTextContent('new-project.jsonl');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Keep current data' })).toBeEnabled();
+  });
+
+  it('keeps the dialog and reports a rollback in progress', async () => {
+    const apiClient = rollbackClient();
+    apiClient.rebuildRollbackPreview = vi.fn().mockResolvedValue(preview('attempt-1', 'changed.jsonl'));
+    apiClient.discardRebuildAttempt = vi.fn().mockRejectedValue(new ApiClientError(
+      'A rebuild rollback is already in progress for this project',
+      { status: 409, code: 'REBUILD_ROLLBACK_IN_PROGRESS' },
+    ));
+    renderConfirmation(apiClient);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Stop rebuild' }));
+    await screen.findByRole('dialog');
+    fireEvent.click(screen.getByRole('button', { name: 'Keep current data' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('already in progress');
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
   });
 });

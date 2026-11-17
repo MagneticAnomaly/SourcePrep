@@ -71,6 +71,7 @@ export function RebuildingRow({
           projectId={projectId}
           actionLabel="Stop"
           actionAriaLabel="Stop rebuild"
+          onKeepCurrentWithoutAttempt={onStop}
         />
       ) : (
         <button type="button" aria-label="Stop rebuild" onClick={onStop}>Stop</button>

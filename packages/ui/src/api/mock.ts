@@ -3,6 +3,9 @@ import type {
   ApplyVendorProposalsRequest,
   ApplyVendorProposalsResponse,
   HealthResponse,
+  RebuildDiscardResult,
+  RebuildRollbackPreview,
+  RebuildRollbackResult,
   VendorScanResult,
 } from './client';
 import type { PipelinePauseResult, PipelineResumeResult } from '../types';
@@ -553,31 +556,28 @@ export class MockApiClient implements ApiClient {
     return { stopped: true, was_active: false, cancelled: false };
   }
 
-  async rebuildRollbackPreview(_projectId: string): Promise<{
-    attempt_id: string | null;
-    files: string[];
-    conflicts: string[];
-    missing_evidence: string[];
-    missing_checkpoint: boolean;
-  }> {
-    return { attempt_id: 'mock-attempt', files: ['trace_manifest.json'], conflicts: [], missing_evidence: [], missing_checkpoint: false };
+  async rebuildRollbackPreview(_projectId: string): Promise<RebuildRollbackPreview> {
+    return {
+      attempt_id: 'mock-attempt', files: ['trace_manifest.json'], conflicts: [],
+      missing_evidence: [], missing_checkpoint: false, rerun_stages: [],
+    };
   }
 
   async confirmRebuildRollback(_projectId: string, _attemptId: string): Promise<{
     stopped: boolean;
-    rollback: {
-      restored: string[];
-      preserved_conflicts: string[];
-      missing_evidence?: string[];
-      complete: boolean;
-    };
+    rollback: RebuildRollbackResult;
   }> {
     return {
       stopped: true,
       rollback: {
-        restored: ['trace_manifest.json'], preserved_conflicts: [], missing_evidence: [], complete: true,
+        restored: ['trace_manifest.json'], preserved_conflicts: [], missing_evidence: [],
+        restore_failures: [], rerun_stages: [], barrier_cleared: true, complete: true,
       },
     };
+  }
+
+  async discardRebuildAttempt(_projectId: string, _attemptId: string): Promise<RebuildDiscardResult> {
+    return { stopped: true, discarded: true, barrier_cleared: true, rerun_stages: [] };
   }
 
   async getLastRebuildDuration(

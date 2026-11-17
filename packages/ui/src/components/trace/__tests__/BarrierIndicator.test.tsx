@@ -139,6 +139,29 @@ describe('BarrierIndicator', () => {
     expect(apiClient.confirmRebuildRollback).toHaveBeenCalledWith('proj-1', 'attempt-1');
     cleanup();
   });
+
+  it('clears a rebuild barrier with no restore record through Keep current data', async () => {
+    const apiClient = {
+      rebuildRollbackPreview: vi.fn().mockResolvedValue({
+        attempt_id: null, files: [], conflicts: [], missing_evidence: [], missing_checkpoint: true,
+      }),
+      confirmRebuildRollback: vi.fn(),
+      discardRebuildAttempt: vi.fn(),
+    } as unknown as ApiClient;
+    const onClear = vi.fn();
+    render(<BarrierIndicator
+      barrier={{ active: true, reason: 'rebuild', age_seconds: 30 }}
+      apiClient={apiClient} projectId="proj-1" onClear={onClear}
+    />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Restore prior data' }));
+    await screen.findByRole('dialog', { name: 'No rebuild restore record' });
+    fireEvent.click(screen.getByRole('button', { name: 'Keep current data' }));
+
+    await waitFor(() => expect(onClear).toHaveBeenCalledTimes(1));
+    expect(apiClient.discardRebuildAttempt).not.toHaveBeenCalled();
+    cleanup();
+  });
 });
 
 // ── barrierGuidance ──────────────────────────────────────────
@@ -159,10 +182,13 @@ describe('barrierGuidance', () => {
     expect(msg.length).toBeGreaterThan(0);
   });
 
-  it('offers Resume or Discard when a rebuild barrier is incomplete', () => {
-    const b: BarrierStatus = { active: true, age_seconds: 7200, reason: 'rebuild' };
+  it.each([30, 7200])('names the rebuild choices that exist (age %is)', (age) => {
+    const b: BarrierStatus = { active: true, age_seconds: age, reason: 'rebuild' };
     const msg = barrierGuidance(b);
-    expect(msg).toMatch(/Resume|Discard/i);
+    expect(msg).toMatch(/Resume/);
+    expect(msg).toMatch(/Restore prior data/);
+    expect(msg).toMatch(/Keep current data/);
+    expect(msg).not.toMatch(/Discard/);
   });
 
   it('describes interruption when reason is startup_recovery', () => {

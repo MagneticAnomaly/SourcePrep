@@ -10,6 +10,9 @@ export type {
   ApplyVendorProposalsResponse,
   DaemonCodeFreshness,
   HealthResponse,
+  RebuildDiscardResult,
+  RebuildRollbackPreview,
+  RebuildRollbackResult,
 } from './client';
 export { MockApiClient } from './mock';
 export { ApiClientProvider, useApiClient } from './react';

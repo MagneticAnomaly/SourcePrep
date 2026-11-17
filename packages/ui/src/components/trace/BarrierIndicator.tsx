@@ -51,13 +51,13 @@ export function barrierUiCopy(barrier: BarrierStatus): BarrierUiCopy {
     return stale
       ? {
           title: 'Rebuild not finished',
-          body: "It's been over an hour since the rebuild was running. Click Resume to continue, or Discard to keep the prior data and stop trying.",
-          actionLabel: 'Discard',
+          body: "It's been over an hour since the rebuild was running. Click Resume to continue, or Restore prior data to undo the rebuild or Keep current data to end it.",
+          actionLabel: 'Keep current data',
         }
       : {
           title: 'Rebuild incomplete',
-          body: 'The rebuild was interrupted. Some stages still show their prior data, untouched. Click Resume to continue from where it stopped, or Discard to keep prior data.',
-          actionLabel: 'Discard',
+          body: 'The rebuild was interrupted. Some stages still show their prior data, untouched. Click Resume to continue from where it stopped, or Restore prior data to undo the rebuild or Keep current data to end it.',
+          actionLabel: 'Keep current data',
         };
   }
 
@@ -162,6 +162,7 @@ export function BarrierIndicator({ barrier, onClear, pipelineActive, apiClient, 
           apiClient={apiClient}
           projectId={projectId}
           actionLabel="Restore prior data"
+          onKeepCurrentWithoutAttempt={onClear}
           onError={(message) => console.error(message)}
         />
       ) : onClear && (
