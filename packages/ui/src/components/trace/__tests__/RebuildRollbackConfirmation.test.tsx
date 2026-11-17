@@ -336,4 +336,24 @@ describe('RebuildRollbackConfirmation', () => {
     expect(screen.getByRole('button', { name: 'Confirm rollback' })).toBeEnabled();
     expect(apiClient.confirmRebuildRollback).toHaveBeenCalledTimes(1);
   });
+
+  it('clears an error shown for the previous project when the project changes', async () => {
+    const apiClient = rollbackClient();
+    apiClient.rebuildRollbackPreview = vi.fn().mockRejectedValue(new Error('Project A preview failed'));
+    const view = renderConfirmation(apiClient);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Stop rebuild' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Project A preview failed');
+    view.rerender(
+      <RebuildRollbackConfirmation
+        apiClient={apiClient as ApiClient}
+        projectId="proj-2"
+        actionLabel="Stop"
+        actionAriaLabel="Stop rebuild"
+      />,
+    );
+
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Stop rebuild' })).toBeEnabled();
+  });
 });
