@@ -12,7 +12,7 @@ The pipeline's UI drift comes from one cause: the per-group state machine (store
 
 ---
 
-**Status 2026-11-17:** M1, M1.5, M3c Gate 1 and part of M3a are on `origin/main`. M2's core is on local `main` only, with one open bug that silently skips a stage, so local `main` must not be pushed yet. `8d67ff94` also broke every swarm coordinator and synthesis call (fixed in `c3f74e66`, local `main`). M3d shipped to local `main` (`8c6dcd33`). The S0 v2 scrutiny says it needs a v3 (M4). The DEC-8 rollback is an uncommitted draft with four open review findings. Details and who holds which file: [`HANDOFF_2026-11-17_regressions-and-coordination.md`](HANDOFF_2026-11-17_regressions-and-coordination.md).
+**Status 2026-11-17:** M1, M1.5, M3c Gate 1 and part of M3a are on `origin/main`. M2 is complete on local `main` (core `7198b96e`; its double advance fixed and items 4–6 done on 2026-11-17), as is the write-guard ordering fix. `8d67ff94` also broke every swarm coordinator and synthesis call (fixed in `c3f74e66`, local `main`). M3d shipped to local `main` (`8c6dcd33`). The S0 v2 scrutiny says it needs a v3 (M4). DEC-8 is on branch `feat/p145-dec8-rollback-r2`: the draft's four findings are fixed, and five more from an independent review are being fixed; not merged. Details and who holds which file: [`HANDOFF_2026-11-17_regressions-and-coordination.md`](HANDOFF_2026-11-17_regressions-and-coordination.md).
 
 ## 1. Where things stand (2026-10-06; updated 2026-10-17)
 
@@ -37,8 +37,8 @@ The pipeline's UI drift comes from one cause: the per-group state machine (store
 | Phase 148 S0 | v2 drafted 2026-11-14. Independent scrutiny 2026-11-17: **needs v3** (3 critical, 6 important, 2 minor) and 7 questions for Eric | [`../Phase148_Global-LLM-Pause/SCRUTINY_v2_global-orchestrator-state-machine.md`](../Phase148_Global-LLM-Pause/SCRUTINY_v2_global-orchestrator-state-machine.md) |
 | M3d watcher decisions | **Local only** `8c6dcd33` (2026-11-17); fixes an 8-month-old coverage-check deadlock | REFERENCE §6.5 |
 | M3c Gate 1 (soft-hold becomes a resumable pause) | **Shipped** `8d67ff94` (2026-11-15, on origin). It omitted two imports in `swarm_orchestrator.py`, so every swarm coordinator and synthesis call failed silently; fixed in `c3f74e66` (local `main`, not pushed) | [`HANDOFF_2026-11-17_regressions-and-coordination.md`](HANDOFF_2026-11-17_regressions-and-coordination.md) |
-| M2 core (verdicts recorded through S1) | **Local only** `7198b96e`; the disabled-stage skip advances twice (open, held) | [`HANDOFF_2026-11-17_regressions-and-coordination.md`](HANDOFF_2026-11-17_regressions-and-coordination.md) |
-| DEC-8 attempt-scoped Stop rollback | **Uncommitted draft** in the main checkout; four review findings open | `../handoffs/2026-11-16-phase145-review-and-repair-plan.md` |
+| M2 (verdicts recorded through S1, RECOVERING deleted, vocabulary, `atlasRunning`) | **Done on local `main`** 2026-11-17 (`7198b96e`, `d92f2e91`, `b1854535`, `ad34996c`) | [`HANDOFF_2026-11-17_regressions-and-coordination.md`](HANDOFF_2026-11-17_regressions-and-coordination.md) |
+| DEC-8 attempt-scoped Stop rollback | **Branch** `feat/p145-dec8-rollback-r2` (draft as found: `feat/p145-dec8-rollback` `132ebd1d`). Review findings fixed; second-review findings in progress. Not merged | `../handoffs/2026-11-16-phase145-review-and-repair-plan.md` |
 | Phase 150 chrome / sidebar / compact | Scoping; specs S2–S4 not written | Phase 150 TODO |
 
 ---

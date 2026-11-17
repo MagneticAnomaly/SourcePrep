@@ -4,9 +4,11 @@ Written 2026-11-17 for Eric and for the agent working on the pipeline state mach
 
 ## Read this first
 
-* **Do not push local `main` yet.** `7198b96e` (M2, local only) has a bug that silently skips a stage (below). Pushing it would ship that bug.
+* **Update, later on 2026-11-17: Eric handed the held work to this session.** The M2 double advance (`d92f2e91`), the write-guard ordering bug (`eb5580fb`) and the rest of M2 (`b1854535`, `ad34996c`) are on local `main`; the full suite is 52 failed, none new against the 53-failure baseline. The push blocker is gone; push only on Eric's word.
+* **DEC-8 moved out of the main checkout.** The draft is committed as found on branch `feat/p145-dec8-rollback` (`132ebd1d`) and continued on `feat/p145-dec8-rollback-r2`, where its four review findings and eleven more defects are fixed. An independent review of that work found five more important defects (no exit when a rollback cannot complete, manifests restored over cleared stores, no fence during restore, leftover attempts blocking barriers, non-atomic copy); they are being fixed on the same branch. It is not merged.
+* ~~**Do not push local `main` yet.**~~ (Resolved above.) `7198b96e` (M2, local only) had a bug that silently skipped a stage.
 * **The live daemon on :8400 carries a production regression.** Since `8d67ff94` (2026-11-15, already on `origin/main`), every swarm coordinator and synthesis call fails with `NameError` and silently falls back. The fix is `c3f74e66`, merged to local `main` the same day after a full-suite run (17 fixed, none newly failing); the daemon needs a restart on that code to pick it up.
-* **The uncommitted DEC-8 rollback draft is loaded by the live daemon.** The daemon started 2026-11-17 08:33, after `rebuild_attempt.py`, `orchestrator.py` and `recovery.py` were last written, and `/health` reports only the cloud-retry files as changed since. Its four review findings ([repair plan](../handoffs/2026-11-16-phase145-review-and-repair-plan.md)) are unfixed, so do not confirm a Stop rollback on a real project.
+* **The live daemon still runs the DEC-8 draft until it restarts.** (It is no longer in the main checkout; a restart loads `main` without DEC-8.) The daemon started 2026-11-17 08:33, after `rebuild_attempt.py`, `orchestrator.py` and `recovery.py` were last written, and `/health` reports only the cloud-retry files as changed since. Its four review findings ([repair plan](../handoffs/2026-11-16-phase145-review-and-repair-plan.md)) are unfixed, so do not confirm a Stop rollback on a real project.
 
 ## How the regressions were found
 
@@ -22,7 +24,7 @@ The full Python suite on a clean export of `24e7bac9` showed 74 failures against
 
 The remaining failures fail identically at `46ad74e9` in the same environment: walker parity ×3, `test_swarm_stress.py::TestLiveCloud`, `test_soft_hold_primitive.py::test_exclusive_sets_holds_on_other_active_projects` and the baseline list.
 
-## The held fix
+## The held fix (applied 2026-11-17, `d92f2e91`)
 
 In `src/prep/services/pipeline/orchestrator.py`, `_skip_stage_disabled_by_config`, delete the line `run.current_stage_index += 1` that follows `self._update_run_metadata_for_skip(run, stage, reason)`. `mark_stage_skipped(..., advance=True)` already advances. The freshness-skip path was converted correctly in the same commit. Then run:
 
@@ -49,9 +51,11 @@ The 2026-11-17 session did not edit, commit, branch or restore any of these file
 
 Whoever owns the main checkout's pipeline edits should take these, or commit their work so the files are free.
 
+**Resolved 2026-11-17:** Eric gave these items to this session. Done: the double advance, the write guard (with the post-structural 0-nodes check, which had the same bug), and all of M2. DEC-8 is on `feat/p145-dec8-rollback-r2`. M3a's early registration and M3c Gate 2 stay design-gated by their own proposals ("a separate implementation review" first) and were not started. The cloud-retry and BYOK edits were not part of the hand-over and are still uncommitted in the main checkout.
+
 ## Before pushing
 
 1. ~~Merge `fix/p145-nov15-regressions` into `main`.~~ Done 2026-11-17 (`c3f74e66`). M3d followed (`8c6dcd33`).
-2. Apply the held one-line fix and run the tests above.
-3. Run the full suite and compare by test id with the baseline.
+2. ~~Apply the held one-line fix and run the tests above.~~ Done (`d92f2e91`).
+3. ~~Run the full suite and compare by test id with the baseline.~~ Done: 52 failed, none new.
 4. Push only on Eric's word.
