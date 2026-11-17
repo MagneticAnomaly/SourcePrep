@@ -565,9 +565,19 @@ export class MockApiClient implements ApiClient {
 
   async confirmRebuildRollback(_projectId: string, _attemptId: string): Promise<{
     stopped: boolean;
-    rollback: { restored: string[]; preserved_conflicts: string[]; complete: boolean };
+    rollback: {
+      restored: string[];
+      preserved_conflicts: string[];
+      missing_evidence?: string[];
+      complete: boolean;
+    };
   }> {
-    return { stopped: true, rollback: { restored: ['trace_manifest.json'], preserved_conflicts: [], complete: true } };
+    return {
+      stopped: true,
+      rollback: {
+        restored: ['trace_manifest.json'], preserved_conflicts: [], missing_evidence: [], complete: true,
+      },
+    };
   }
 
   async getLastRebuildDuration(

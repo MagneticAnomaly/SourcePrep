@@ -222,4 +222,118 @@ describe('RebuildRollbackConfirmation', () => {
     expect(apiClient.rebuildRollbackPreview).toHaveBeenNthCalledWith(2, 'proj-1');
     expect(apiClient.confirmRebuildRollback).toHaveBeenCalledTimes(1);
   });
+
+  it('requires a fresh preview after a refused confirmation instead of reusing its attempt', async () => {
+    const apiClient = rollbackClient();
+    apiClient.rebuildRollbackPreview = vi.fn()
+      .mockResolvedValueOnce(preview('attempt-1', 'first.jsonl'))
+      .mockResolvedValueOnce(preview('attempt-2', 'second.jsonl'));
+    apiClient.confirmRebuildRollback = vi.fn()
+      .mockRejectedValueOnce(new ApiClientError('Rebuild worker is still running', {
+        status: 409,
+        code: 'REBUILD_ROLLBACK_REFUSED',
+      }))
+      .mockResolvedValueOnce({
+        stopped: true,
+        rollback: { restored: ['second.jsonl'], preserved_conflicts: [], complete: true },
+      });
+    renderConfirmation(apiClient);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Stop rebuild' }));
+    expect(await screen.findByRole('dialog')).toHaveTextContent('first.jsonl');
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm rollback' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Rebuild worker is still running');
+    expect(screen.getByRole('button', { name: 'Confirm rollback' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm rollback' }));
+    expect(apiClient.confirmRebuildRollback).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Preview again' }));
+    expect(await screen.findByRole('dialog')).toHaveTextContent('second.jsonl');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm rollback' }));
+
+    await waitFor(() => expect(apiClient.confirmRebuildRollback).toHaveBeenCalledTimes(2));
+    expect(apiClient.confirmRebuildRollback).toHaveBeenNthCalledWith(1, 'proj-1', 'attempt-1');
+    expect(apiClient.confirmRebuildRollback).toHaveBeenNthCalledWith(2, 'proj-1', 'attempt-2');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('sends one confirmation per preview even when clicked twice before rendering', async () => {
+    const pendingConfirmation = deferred<Awaited<ReturnType<ApiClient['confirmRebuildRollback']>>>();
+    const apiClient = rollbackClient();
+    apiClient.rebuildRollbackPreview = vi.fn().mockResolvedValue(preview('attempt-1', 'one.jsonl'));
+    apiClient.confirmRebuildRollback = vi.fn().mockReturnValue(pendingConfirmation.promise);
+    renderConfirmation(apiClient);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Stop rebuild' }));
+    const confirmButton = await screen.findByRole('button', { name: 'Confirm rollback' });
+    act(() => {
+      confirmButton.click();
+      confirmButton.click();
+    });
+
+    expect(apiClient.confirmRebuildRollback).toHaveBeenCalledTimes(1);
+    await act(async () => pendingConfirmation.resolve({
+      stopped: true,
+      rollback: { restored: [], preserved_conflicts: [], complete: true },
+    }));
+  });
+
+  it('shows missing evidence from an incomplete rollback result', async () => {
+    const apiClient = rollbackClient();
+    apiClient.rebuildRollbackPreview = vi.fn().mockResolvedValue(preview('attempt-1', 'changed.jsonl'));
+    apiClient.confirmRebuildRollback = vi.fn().mockResolvedValue({
+      stopped: false,
+      rollback: {
+        restored: [],
+        preserved_conflicts: [],
+        missing_evidence: ['concepts: pre-rebuild SQLite rows were not snapshotted'],
+        complete: false,
+      },
+    });
+    renderConfirmation(apiClient);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Stop rebuild' }));
+    await screen.findByRole('dialog');
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm rollback' }));
+
+    const report = await screen.findByRole('status', { name: 'Incomplete rollback report' });
+    expect(report).toHaveTextContent('concepts: pre-rebuild SQLite rows were not snapshotted');
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Confirm rollback' })).toBeDisabled();
+  });
+
+  it('keeps the new project\'s dialog when the old project\'s confirmation succeeds late', async () => {
+    const pendingConfirmation = deferred<Awaited<ReturnType<ApiClient['confirmRebuildRollback']>>>();
+    const apiClient = rollbackClient();
+    apiClient.rebuildRollbackPreview = vi.fn()
+      .mockResolvedValueOnce(preview('attempt-old', 'old-project.jsonl'))
+      .mockResolvedValueOnce(preview('attempt-new', 'new-project.jsonl'));
+    apiClient.confirmRebuildRollback = vi.fn().mockReturnValue(pendingConfirmation.promise);
+    const view = renderConfirmation(apiClient);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Stop rebuild' }));
+    await screen.findByRole('dialog');
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm rollback' }));
+    view.rerender(
+      <RebuildRollbackConfirmation
+        apiClient={apiClient as ApiClient}
+        projectId="proj-2"
+        actionLabel="Stop"
+        actionAriaLabel="Stop rebuild"
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Stop rebuild' }));
+    expect(await screen.findByRole('dialog')).toHaveTextContent('new-project.jsonl');
+
+    await act(async () => pendingConfirmation.resolve({
+      stopped: true,
+      rollback: { restored: ['old-project.jsonl'], preserved_conflicts: [], complete: true },
+    }));
+
+    expect(screen.getByRole('dialog')).toHaveTextContent('new-project.jsonl');
+    expect(screen.getByRole('button', { name: 'Confirm rollback' })).toBeEnabled();
+    expect(apiClient.confirmRebuildRollback).toHaveBeenCalledTimes(1);
+  });
 });

@@ -13,6 +13,11 @@ export interface RebuildRollbackConfirmationProps {
 
 type RollbackPreview = Awaited<ReturnType<ApiClient['rebuildRollbackPreview']>>;
 
+interface PreviewState {
+  projectId: string;
+  data: RollbackPreview;
+}
+
 interface RollbackReport {
   preservedConflicts: string[];
   missingEvidence: string[];
@@ -31,10 +36,15 @@ export function RebuildRollbackConfirmation({
   onNoAttempt,
   onError,
 }: RebuildRollbackConfirmationProps) {
-  const [preview, setPreview] = useState<{ projectId: string; data: RollbackPreview } | null>(null);
+  const [preview, setPreview] = useState<PreviewState | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [report, setReport] = useState<RollbackReport | null>(null);
+  // Each preview's attempt ID is sent at most once. Whatever the answer,
+  // another confirmation needs a fresh preview. The ref guards clicks that
+  // land before the disabled state renders; the state renders it.
+  const [usedPreview, setUsedPreview] = useState<PreviewState | null>(null);
+  const usedPreviewRef = useRef<PreviewState | null>(null);
   const projectRef = useRef(projectId);
   const requestGeneration = useRef(0);
   const callbacks = useRef({ onNoAttempt, onError });
@@ -90,6 +100,9 @@ export function RebuildRollbackConfirmation({
   const confirm = async () => {
     const attemptId = preview?.data.attempt_id;
     if (busy || report || !attemptId || !preview || preview.projectId !== projectId) return;
+    if (usedPreviewRef.current === preview) return;
+    usedPreviewRef.current = preview;
+    setUsedPreview(preview);
     const selectedPreview = { projectId: preview.projectId, attemptId };
     const generation = ++requestGeneration.current;
     setBusy(true);
@@ -103,8 +116,8 @@ export function RebuildRollbackConfirmation({
       if (!isCurrentRequest(generation, selectedPreview.projectId)) return;
       if (!result.rollback.complete) {
         setReport({
-          preservedConflicts: result.rollback.preserved_conflicts,
-          missingEvidence: [],
+          preservedConflicts: stringList(result.rollback.preserved_conflicts),
+          missingEvidence: stringList(result.rollback.missing_evidence),
         });
       } else {
         setPreview(null);
@@ -130,6 +143,7 @@ export function RebuildRollbackConfirmation({
   };
 
   const currentPreview = preview?.projectId === projectId ? preview : null;
+  const confirmUsed = currentPreview !== null && usedPreview === currentPreview;
 
   return (
     <>
@@ -157,7 +171,7 @@ export function RebuildRollbackConfirmation({
             </div>
           )}
           <div className="mt-2 flex gap-2">
-            <button type="button" disabled={busy || report !== null} className="px-2 py-1 rounded bg-amber-500/20 text-amber-300" onClick={confirm}>{busy ? 'Stopping…' : 'Confirm rollback'}</button>
+            <button type="button" disabled={busy || report !== null || confirmUsed} className="px-2 py-1 rounded bg-amber-500/20 text-amber-300" onClick={confirm}>{busy ? 'Stopping…' : 'Confirm rollback'}</button>
             <button type="button" disabled={busy} className="px-2 py-1 rounded border border-text-muted/40" onClick={requestPreview}>Preview again</button>
             <button type="button" disabled={busy} className="px-2 py-1 rounded border border-text-muted/40" onClick={() => setPreview(null)}>Cancel</button>
           </div>

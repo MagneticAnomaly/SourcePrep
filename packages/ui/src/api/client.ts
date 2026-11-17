@@ -249,7 +249,12 @@ export interface ApiClient {
   }>;
   confirmRebuildRollback(projectId: string, attemptId: string): Promise<{
     stopped: boolean;
-    rollback: { restored: string[]; preserved_conflicts: string[]; complete: boolean };
+    rollback: {
+      restored: string[];
+      preserved_conflicts: string[];
+      missing_evidence?: string[];
+      complete: boolean;
+    };
   }>;
   /** last completed duration (seconds) for each rebuild scope. Null when no history. */
   getLastRebuildDuration(projectId: string): Promise<{ sync: number | null; enrichment: number | null; all: number | null }>;
@@ -1435,7 +1440,12 @@ export class PrepApiClient implements ApiClient {
   async confirmRebuildRollback(projectId: string, attemptId: string) {
     return this.requestEnvelope<{
       stopped: boolean;
-      rollback: { restored: string[]; preserved_conflicts: string[]; complete: boolean };
+      rollback: {
+        restored: string[];
+        preserved_conflicts: string[];
+        missing_evidence?: string[];
+        complete: boolean;
+      };
     }>(`/projects/${encodeURIComponent(projectId)}/pipeline/rebuild/stop`, {
       method: 'POST', body: { confirm_attempt_id: attemptId },
     });
