@@ -521,4 +521,26 @@ describe('RebuildRollbackConfirmation', () => {
     expect(screen.getByRole('dialog', { name: 'No rebuild restore record' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Keep current data' })).toBeEnabled();
   });
+
+  it('counts the files it restores and lists the running stage\'s as restored after it stops', async () => {
+    const apiClient = rollbackClient();
+    apiClient.rebuildRollbackPreview = vi.fn().mockResolvedValue({
+      attempt_id: 'attempt-1',
+      files: ['a.jsonl', 'b.jsonl', 'c.jsonl', 'trace_epistemic.jsonl', 'untouched.jsonl'],
+      to_restore: ['a.jsonl', 'b.jsonl'],
+      in_flight: ['trace_epistemic.jsonl'],
+      conflicts: ['c.jsonl'],
+      missing_evidence: [],
+      missing_checkpoint: false,
+    });
+    renderConfirmation(apiClient);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Stop rebuild' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Confirm rebuild rollback' });
+
+    expect(dialog).toHaveTextContent('Files to restore: 3.');
+    expect(dialog).not.toHaveTextContent('Affected files');
+    expect(dialog).toHaveTextContent('Restored after the running stage stops: trace_epistemic.jsonl');
+    expect(dialog).toHaveTextContent('Preserved conflicts: c.jsonl');
+  });
 });

@@ -92,6 +92,10 @@ export interface RebuildRollbackPreview {
   missing_checkpoint: boolean;
   /** Stages whose cleared rows cannot be restored; they re-run instead. */
   rerun_stages?: string[];
+  /** Files a confirmation restores now (or removes, if the rebuild created them). */
+  to_restore?: string[];
+  /** The running stage's files, restored once that stage's worker stops. */
+  in_flight?: string[];
 }
 
 export interface RebuildRollbackResult {

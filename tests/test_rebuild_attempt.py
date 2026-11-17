@@ -2858,6 +2858,9 @@ def test_an_active_stop_previews_the_running_stage_as_in_flight(live_pipeline, m
     result = po.confirm_rebuild_rollback(pid, attempt.attempt_id)
 
     assert "trace_epistemic.jsonl" in preview["in_flight"]
+    assert "trace_epistemic.jsonl" not in preview["to_restore"]
+    # Round 4, item 4: what preview counts is exactly what is restored.
+    assert sorted(preview["to_restore"] + preview["in_flight"]) == sorted(result["restored"])
     assert preview["conflicts"] == [] == result["preserved_conflicts"]
     assert "trace_epistemic.jsonl" in result["restored"]
     assert result["complete"] is True
@@ -2961,6 +2964,7 @@ def test_preview_plans_exactly_what_confirmation_does(attempt_pipeline, monkeypa
     result = pipeline.confirm_rebuild_rollback(pid, attempt.attempt_id)
 
     assert preview["in_flight"] == []
+    assert preview["to_restore"] == sorted(result["restored"])
     assert preview["conflicts"] == result["preserved_conflicts"]
     assert preview["missing_evidence"] == result["missing_evidence"]
     assert preview["rerun_stages"] == result["rerun_stages"]

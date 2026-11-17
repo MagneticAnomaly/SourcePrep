@@ -5564,7 +5564,7 @@ class PipelineOrchestrator:
         if attempt is None:
             return {
                 "attempt_id": None, "files": [], "conflicts": [], "missing_evidence": [],
-                "missing_checkpoint": True, "rerun_stages": [], "in_flight": [],
+                "missing_checkpoint": True, "rerun_stages": [], "in_flight": [], "to_restore": [],
             }
         return attempt.preview(idx_dir, self._in_flight_stage_files(project_id, attempt))
 

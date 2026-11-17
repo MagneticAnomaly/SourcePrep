@@ -208,6 +208,12 @@ export function RebuildRollbackConfirmation({
   const currentPreview = preview?.projectId === projectId ? preview : null;
   const confirmUsed = currentPreview !== null && usedPreview === currentPreview;
   const previewRerun = currentPreview?.data.rerun_stages ?? [];
+  const previewInFlight = currentPreview?.data.in_flight ?? [];
+  // What the confirmation restores now plus what it restores once the
+  // running stage stops; an older daemon without to_restore counts files.
+  const filesToRestore = currentPreview
+    ? (currentPreview.data.to_restore ?? currentPreview.data.files).length + previewInFlight.length
+    : 0;
   const noRecord = noRecordProject === projectId;
 
   return (
@@ -235,7 +241,8 @@ export function RebuildRollbackConfirmation({
       {currentPreview && (
         <div className="basis-full rounded border border-amber-500/30 bg-amber-500/10 p-3 text-xs" role="dialog" aria-label="Confirm rebuild rollback">
           <p className="font-medium text-amber-300">Restore only this rebuild's files, or keep the current data?</p>
-          <p className="text-text-muted mt-1">Affected files: {currentPreview.data.files.length}. Untouched files stay as they are.</p>
+          <p className="text-text-muted mt-1">Files to restore: {filesToRestore}. Untouched files stay as they are.</p>
+          {previewInFlight.length > 0 && <p className="text-text-muted mt-1">Restored after the running stage stops: {previewInFlight.join(', ')}</p>}
           {currentPreview.data.conflicts.length > 0 && <p className="text-amber-400 mt-1">Preserved conflicts: {currentPreview.data.conflicts.join(', ')}</p>}
           {currentPreview.data.missing_evidence.length > 0 && <p className="text-amber-400 mt-1">Missing evidence: {currentPreview.data.missing_evidence.join(', ')}</p>}
           {previewRerun.length > 0 && <p className="text-amber-400 mt-1">Cleared data cannot be restored; these stages re-run: {previewRerun.join(', ')}</p>}

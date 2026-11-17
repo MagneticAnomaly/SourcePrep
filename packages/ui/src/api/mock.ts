@@ -560,6 +560,7 @@ export class MockApiClient implements ApiClient {
     return {
       attempt_id: 'mock-attempt', files: ['trace_manifest.json'], conflicts: [],
       missing_evidence: [], missing_checkpoint: false, rerun_stages: [],
+      to_restore: ['trace_manifest.json'], in_flight: [],
     };
   }
 

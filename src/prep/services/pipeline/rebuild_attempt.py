@@ -590,11 +590,15 @@ class RebuildAttempt:
         ``in_flight`` lists the running stage's files that the confirmation
         restores once that stage's worker has stopped (an active Stop).
         """
-        conflicts, missing, _actions, checkpoint_missing, in_flight = self._restoration_plan(
+        conflicts, missing, actions, checkpoint_missing, in_flight = self._restoration_plan(
             root, in_flight_files,
         )
         files, evidence, rerun_stages = self._snapshot()
+        rerun_manifests = self._rerun_manifests(rerun_stages)
         return {
+            # Exactly what a confirmation restores now (a cleared store's
+            # manifest it removes is reported through rerun_stages instead).
+            "to_restore": sorted(relative for relative in actions if relative not in rerun_manifests),
             "in_flight": in_flight,
             "attempt_id": self.attempt_id,
             "scope": self.scope,
