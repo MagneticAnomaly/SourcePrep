@@ -2085,6 +2085,21 @@ def test_a_rebuild_revert_stops_the_live_worker_before_its_overlay(pipeline, mon
         assert _stop_rebuild(po, pid, monkeypatch)["cancelled"]
 
     assert at_overlay == [], "cancel must not copy a backup before confirmation"
+    if stop == "stop-rebuild":
+        # A plain Stop clears the barrier and keeps the current data: every
+        # live worker is told to stop, nothing is overlaid, and the attempt
+        # is retired, so no later confirmation can restore over the index
+        # (DEC-8 review round 2, finding 4).
+        from prep.services.pipeline.rebuild_attempt import RebuildAttempt
+
+        assert slot.cancel_token.is_cancelled
+        slot.thread.join(timeout=5)
+        assert at_overlay == []
+        assert nodes.read_text() == "CURRENT"
+        assert pid not in po._rebuild_attempts
+        assert RebuildAttempt.load(nodes.parent) is None
+        assert not pipeline_scheduler.is_held_by(pid)
+        return
     _confirm_rebuild_rollback(po, pid, monkeypatch)
     assert at_overlay == [(True, "cancelled")], "confirmed restore ran under deep's worker"
     assert nodes.read_text() == "BACKUP"

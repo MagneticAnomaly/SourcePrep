@@ -2617,6 +2617,12 @@ class PipelineOrchestrator:
                 del self._runs[k]
         # No run is left for the rebuild flag to belong to.
         self._force_from_start_runs.discard(project_id)
+        # Nor for a rebuild attempt: the reset rewrites the outputs it owns
+        # (review round 2, finding 4).
+        try:
+            self.retire_rebuild_attempt(project_id)
+        except Exception:
+            logger.exception("Retiring the rebuild attempt of %s failed", project_id)
         self._orchestrator.clear_project(project_id)
         # Clear cached file logger so it doesn't reference stale paths
         self._file_loggers.pop(project_id, None)
@@ -5183,12 +5189,27 @@ class PipelineOrchestrator:
             return attempt
 
     def _complete_rebuild_scope(self, run: PipelineGroupStateMachine) -> bool:
-        """Clear a scope boundary only for the run and manifest that own it."""
+        """Clear a scope boundary only for the run and manifest that own it.
+
+        A run no attempt owns finishes its barrier's scope as before DEC-8,
+        whatever attempt is left over (review round 2, finding 4): an
+        unrelated barrier (a reset's) clears at its boundary, and so does a
+        rebuild barrier whose scope a plain run has now rebuilt, which also
+        retires the attempt (its rollback no longer describes the index).
+        An attempt's own run clears only while that attempt is current.
+        """
         from prep.core.project_registry import project_index_dir
         from prep.services.project_helpers import require_project
-        from prep.services.pipeline.recovery import maybe_clear_scoped_barrier
+        from prep.services.pipeline.recovery import maybe_clear_scoped_barrier, read_reset_barrier
 
         attempt_id = run.rebuild_attempt_id
+        if attempt_id is None:
+            info = read_reset_barrier(run.project_id)
+            if not maybe_clear_scoped_barrier(run.project_id, completed_group=run.group):
+                return False
+            if info is not None and info.get("reason") == "rebuild":
+                self.retire_rebuild_attempt(run.project_id)
+            return True
         with self._lock:
             current = self._rebuild_attempts.get(run.project_id)
             if (
@@ -5211,6 +5232,38 @@ class PipelineOrchestrator:
             return False
         if attempt_id is not None:
             return self._finish_rebuild_attempt(run.project_id, attempt_id=attempt_id)
+        return True
+
+    def retire_rebuild_attempt(self, project_id: str, *, attempt_id: str | None = None) -> bool:
+        """Drop the project's rebuild attempt, in memory and its manifest,
+        restoring nothing. With ``attempt_id``, only while that attempt is
+        the current one. Used where the attempt's barrier is cleared
+        without a rollback: a reset, an explicit barrier clear, a plain
+        Stop, a refused forced start, a discard, and startup with no
+        rebuild barrier left. True when no matching attempt remains."""
+        from prep.core.project_registry import project_index_dir
+        from prep.services.project_helpers import require_project
+
+        from .rebuild_attempt import RebuildAttempt
+
+        with self._lock:
+            current = self._rebuild_attempts.get(project_id)
+            if current is not None and attempt_id in (None, current.attempt_id):
+                self._rebuild_attempts.pop(project_id, None)
+        idx_dir = Path(project_index_dir(require_project(project_id)))
+        manifest = idx_dir / "rebuild_attempt.json"
+        if attempt_id is not None:
+            persisted = RebuildAttempt.load(idx_dir)
+            if persisted is None or persisted.attempt_id != attempt_id:
+                # Not this attempt's manifest (a newer one, or unreadable):
+                # leave it; the requested attempt is already gone.
+                return True
+        try:
+            manifest.unlink(missing_ok=True)
+        except OSError:
+            logger.exception("Could not retire the rebuild attempt of %s", project_id)
+            return False
+        logger.info("[%s] Rebuild attempt retired without a rollback", project_id)
         return True
 
     def _finish_rebuild_attempt(self, project_id: str, *, attempt_id: str) -> bool:
@@ -7123,9 +7176,20 @@ class PipelineOrchestrator:
 
         def _resolve_rebuild_attempt(pid):
             from prep.core.project_registry import project_index_dir
+            from prep.services.pipeline.recovery import read_reset_barrier
             from prep.services.project_helpers import require_project
 
             idx_dir = Path(project_index_dir(require_project(pid)))
+            barrier = read_reset_barrier(pid)
+            if barrier is None or barrier.get("reason") != "rebuild":
+                # No rebuild barrier stands for it: nothing offers its
+                # rollback, so it is retired rather than reloaded.
+                if (idx_dir / "rebuild_attempt.json").exists():
+                    logger.info(
+                        "[%s] Retiring a rebuild attempt with no rebuild barrier at startup", pid,
+                    )
+                    self.retire_rebuild_attempt(pid)
+                return None
             attempt = self._load_rebuild_attempt(pid, idx_dir)
             if attempt is not None:
                 self._rebuild_attempts[pid] = attempt

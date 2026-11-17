@@ -510,7 +510,7 @@ def test_confirmation_cleanup_preserves_other_attempt_terminal_history(
 def test_hydration_restores_only_persisted_run_ownership(
     attempt_pipeline, monkeypatch,
 ):
-    from prep.services.pipeline.recovery import RecoveryManager
+    from prep.services.pipeline.recovery import RecoveryManager, write_reset_barrier
     from prep.services.pipeline.stages import DEEP_ENRICHMENT_STAGES
 
     pipeline, idx_dir = attempt_pipeline
@@ -518,6 +518,7 @@ def test_hydration_restores_only_persisted_run_ownership(
     attempt = RebuildAttempt.create("all")
     attempt.bind_run("deep_enrichment", "paused-run-id")
     attempt.save(idx_dir)
+    assert write_reset_barrier(pid, "rebuild", "all")
     RecoveryManager.write_user_pause_marker(
         pid, "deep_enrichment", "clustering", run_id="paused-run-id",
     )
@@ -2323,3 +2324,170 @@ def test_the_rules_stages_atlas_signal_is_never_a_conflict(live_pipeline, monkey
     assert "atlas_updated.signal" not in attempt.files
     assert (idx / "atlas.json").read_text() == "BEFORE-ATLAS"
     assert float((idx / "atlas_updated.signal").read_text()) >= before_confirm
+
+
+# ── Round 2: a left-over attempt ──────────────────────────────────────────
+
+
+def _ok_workers():
+    def factory(project_id, stage):
+        return lambda slot, progress_cb: {"ok": True}
+    return factory
+
+
+@pytest.mark.parametrize("plain_stop_first", [False, True])
+def test_reset_barrier_clears_after_a_left_over_attempt(
+    live_pipeline, monkeypatch, plain_stop_first,
+):
+    """Review round 2, finding 4 (the reviewer's probe): a failed rebuild
+    leaves its attempt. The user resets enrichment (after a plain Stop or
+    not) and runs Deep normally. The enrichment_reset barrier did not clear
+    at deep_enrichment's boundary: any attempt held in memory, or any
+    manifest on disk, made _complete_rebuild_scope refuse a plain run."""
+    from prep.services.pipeline.recovery import clear_reset_barrier
+
+    po, project, j = live_pipeline
+    pid = project.id
+    idx = Path(project.path) / ".sourceprep"
+    _failed_deep_rebuild(po, project, monkeypatch)
+    if plain_stop_first:
+        po.cancel_live_runs(pid)
+        assert clear_reset_barrier(pid)
+    po.clear_project(pid)
+    (idx / "rebuild_attempt.json").unlink(missing_ok=True)
+    assert write_reset_barrier(pid, "enrichment_reset", "enrichment")
+    p1._use_workers(monkeypatch, _ok_workers())
+    monkeypatch.setattr(po, "run_finalize", lambda *a, **k: False)
+    monkeypatch.setattr(po, "_detect_resume_point", lambda *a, **k: 0)
+
+    assert po.run_deep_enrichment(pid)
+    p1._wait_completed(po, pid, "deep_enrichment")
+
+    assert read_reset_barrier(pid) is None, "enrichment_reset barrier left up after its boundary"
+
+
+def test_a_left_over_manifest_does_not_block_an_unrelated_barrier(live_pipeline, monkeypatch):
+    """The same with the attempt's manifest still on disk and no reset to
+    retire it: the unrelated barrier still clears at its boundary."""
+    po, project, j = live_pipeline
+    pid = project.id
+    _failed_deep_rebuild(po, project, monkeypatch)
+    po._runs.clear()
+    assert write_reset_barrier(pid, "enrichment_reset", "enrichment")
+    p1._use_workers(monkeypatch, _ok_workers())
+    monkeypatch.setattr(po, "run_finalize", lambda *a, **k: False)
+    monkeypatch.setattr(po, "_detect_resume_point", lambda *a, **k: 0)
+
+    assert po.run_deep_enrichment(pid)
+    p1._wait_completed(po, pid, "deep_enrichment")
+
+    assert read_reset_barrier(pid) is None
+
+
+def test_a_plain_run_completing_a_rebuilds_scope_clears_it_and_retires_the_attempt(
+    attempt_pipeline,
+):
+    """A Rebuild All whose continuation went on as a plain run (a hold
+    throttled its chain) still finishes its scope: the barrier clears at
+    the boundary as it did before DEC-8, and the attempt, whose rollback no
+    longer describes the regenerated index, is retired."""
+    from prep.services.pipeline.recovery import read_reset_barrier, write_reset_barrier
+
+    pipeline, idx_dir = attempt_pipeline
+    pid = "attempt-project"
+    assert write_reset_barrier(pid, "rebuild", "sync")
+    pipeline._wipe_rebuild_caches(pid, scope="fast_sync")
+    run = PipelineGroupStateMachine(project_id=pid, group="fast_sync", stages=["catalogue"])
+    pipeline._runs[(pid, "fast_sync")] = run
+
+    assert pipeline._complete_rebuild_scope(run) is True
+
+    assert read_reset_barrier(pid) is None
+    assert RebuildAttempt.load(idx_dir) is None
+    assert pid not in pipeline._rebuild_attempts
+
+
+def test_a_reset_retires_the_projects_rebuild_attempt(live_pipeline, monkeypatch):
+    po, project, j = live_pipeline
+    pid = project.id
+    _failed_deep_rebuild(po, project, monkeypatch)
+
+    po.clear_project(pid)
+
+    assert pid not in po._rebuild_attempts
+    assert RebuildAttempt.load(Path(project.path) / ".sourceprep") is None
+
+
+@pytest.mark.parametrize("route", ["delete-barrier", "plain-stop"])
+def test_an_explicit_barrier_clear_retires_the_attempt(attempt_pipeline, monkeypatch, route):
+    from fastapi.testclient import TestClient
+
+    from prep.server import app
+    from prep.services.pipeline.recovery import read_reset_barrier, write_reset_barrier
+
+    pipeline, idx_dir = attempt_pipeline
+    pid = "attempt-project"
+    assert write_reset_barrier(pid, "rebuild", "all")
+    pipeline._wipe_rebuild_caches(pid, scope="all")
+    client = TestClient(app)
+    with patch("prep.services.pipeline_orchestrator.pipeline_orchestrator", pipeline), patch(
+        "prep.services.project_helpers.require_project_writable",
+    ), patch("prep.services.embedder_factory.close_shared_embedders", return_value=0):
+        if route == "delete-barrier":
+            response = client.delete(f"/projects/{pid}/pipeline/reset-barrier")
+        else:
+            response = client.post(f"/projects/{pid}/pipeline/rebuild/stop")
+
+    assert response.status_code == 200, response.json()
+    assert read_reset_barrier(pid) is None
+    assert pid not in pipeline._rebuild_attempts
+    assert RebuildAttempt.load(idx_dir) is None
+
+
+def test_a_refused_forced_start_retires_the_attempt_its_setup_created(
+    attempt_pipeline, monkeypatch,
+):
+    from fastapi.testclient import TestClient
+
+    from prep.server import app
+    from prep.services.pipeline.recovery import read_reset_barrier
+
+    pipeline, idx_dir = attempt_pipeline
+    pid = "attempt-project"
+    monkeypatch.setattr(pipeline, "_start_group", lambda *a, **k: False)
+    created = []
+    real_wipe = pipeline._wipe_rebuild_caches
+
+    def wipe(project_id, *args, **kwargs):
+        real_wipe(project_id, *args, **kwargs)
+        created.append(RebuildAttempt.load(idx_dir))
+
+    monkeypatch.setattr(pipeline, "_wipe_rebuild_caches", wipe)
+    with patch("prep.services.pipeline_orchestrator.pipeline_orchestrator", pipeline), patch(
+        "prep.services.project_helpers.require_project_writable",
+    ):
+        TestClient(app).post(f"/projects/{pid}/pipeline/fast", json={"force_from_start": True})
+
+    assert len(created) == 1 and created[0] is not None, "the forced setup never ran"
+    assert read_reset_barrier(pid) is None
+    assert pid not in pipeline._rebuild_attempts
+    assert RebuildAttempt.load(idx_dir) is None
+
+
+def test_startup_retires_a_manifest_no_rebuild_barrier_stands_for(live_pipeline, monkeypatch):
+    """A manifest outliving its rebuild barrier (cleared by an older daemon,
+    or a reset) is retired at startup, not reloaded."""
+    from prep.services.pipeline.recovery import clear_reset_barrier
+
+    po, project, j = live_pipeline
+    pid = project.id
+    _failed_deep_rebuild(po, project, monkeypatch)
+    assert clear_reset_barrier(pid)
+
+    _real_restart(po, project, monkeypatch, detected={
+        p1.FAST[0]: len(p1.FAST), p1.DEEP[0]: 2, p1.FINALIZE[0]: 0,
+    })
+
+    assert pid not in po._rebuild_attempts
+    assert RebuildAttempt.load(Path(project.path) / ".sourceprep") is None
+    assert po._runs[(pid, "deep_enrichment")].rebuild_attempt_id is None

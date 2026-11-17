@@ -380,6 +380,30 @@ def _raise_rollback_in_progress(message: str | None = None) -> None:
     )
 
 
+def _retire_rebuild_attempt(project_id: str) -> None:
+    """The rebuild barrier was cleared without a rollback: retire the
+    attempt it stood for, so it neither lingers nor shadows another
+    barrier (review round 2, finding 4). Non-fatal."""
+    from prep.services.pipeline_orchestrator import pipeline_orchestrator
+
+    try:
+        pipeline_orchestrator.retire_rebuild_attempt(project_id)
+    except Exception:
+        logger.exception("Retiring the rebuild attempt of %s failed", project_id)
+
+
+def _clear_refused_rebuild_barrier(project_id: str) -> None:
+    """A refused forced start leaves the barrier its route wrote, and the
+    attempt its setup may have created: clear and retire both."""
+    try:
+        from prep.services.pipeline.recovery import clear_reset_barrier
+        clear_reset_barrier(project_id)
+    except Exception:
+        logger.debug("Failed to clear refused rebuild barrier", exc_info=True)
+        return
+    _retire_rebuild_attempt(project_id)
+
+
 def _raise_if_rebuild_blocked(project_id: str, group: str) -> None:
     """Refuse a forced Fast Sync or Deep rebuild over a live run.
 
@@ -510,11 +534,7 @@ def pipeline_run_fast(
             # A run that started since the check above owns the barrier now;
             # report it and leave the barrier be.
             _raise_if_rebuild_blocked(project_id, "fast_sync")
-            try:
-                from prep.services.pipeline.recovery import clear_reset_barrier
-                clear_reset_barrier(project_id)
-            except Exception:
-                logger.debug("Failed to clear stale rebuild barrier", exc_info=True)
+            _clear_refused_rebuild_barrier(project_id)
         # Check if we skipped due to incomplete deep enrichment.
         #
         # F-47: a CANCELLED deep_enrichment run still has current_stage set
@@ -592,11 +612,7 @@ def pipeline_run_deep(
             # A run that started since the check above owns the barrier now;
             # report it and leave the barrier be.
             _raise_if_rebuild_blocked(project_id, "deep_enrichment")
-            try:
-                from prep.services.pipeline.recovery import clear_reset_barrier
-                clear_reset_barrier(project_id)
-            except Exception:
-                logger.debug("Failed to clear stale rebuild barrier", exc_info=True)
+            _clear_refused_rebuild_barrier(project_id)
         # Diagnose WHY it didn't start
         status = pipeline_orchestrator.status(project_id)
         deep_run = status.get("deep_enrichment")
@@ -779,11 +795,7 @@ def pipeline_rebuild(project_id: str) -> dict[str, Any]:
         # A run that started since the check above owns the barrier now;
         # report it and leave the barrier be. Otherwise the barrier is ours.
         _raise_if_rebuild_blocked(project_id, "fast_sync")
-        try:
-            from prep.services.pipeline.recovery import clear_reset_barrier
-            clear_reset_barrier(project_id)
-        except Exception:
-            logger.debug("Failed to clear refused rebuild barrier", exc_info=True)
+        _clear_refused_rebuild_barrier(project_id)
         _raise_for_unstarted(result)
 
     return ok({"started": True, "group": "all", "mode": "rebuild"})
@@ -1922,6 +1934,8 @@ def pipeline_rebuild_stop(project_id: str, req: RebuildStopRequest | None = None
     except Exception as exc:
         clear_error = str(exc) or type(exc).__name__
         logger.exception("rebuild/stop: barrier clear failed for %s", project_id)
+    if clear_error is None:
+        _retire_rebuild_attempt(project_id)
 
     # Phase 139 Q8: drop the shared embedder so the next run gets a
     # fresh ONNX session. Cold-start cost (~3-6s on first re-embed) is
@@ -2109,6 +2123,8 @@ def clear_pipeline_reset_barrier(project_id: str) -> dict[str, Any]:
     barrier = read_reset_barrier(project_id)
     previous_reason = barrier["reason"] if barrier else None
     cleared = clear_reset_barrier(project_id)
+    if read_reset_barrier(project_id) is None:
+        _retire_rebuild_attempt(project_id)
     # Invalidate the /pipeline/status cache so the next poll reflects the
     # cleared barrier immediately instead of serving a stale cached entry
     # (TTL 3s is long enough for a user to click Clear and see nothing
