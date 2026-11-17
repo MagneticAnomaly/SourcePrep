@@ -168,16 +168,39 @@ def test_rebuild_confirm_incomplete_keeps_barrier_and_uses_no_legacy_cancel(
 
 
 def test_rebuild_confirm_reports_barrier_clear_failure(client, fake_project, monkeypatch):
+    """The orchestrator owns the attempt-fenced barrier clear; the route
+    reports its failure and never clears a barrier itself."""
     from prep.services.pipeline import recovery
 
     orch = _orchestrator(monkeypatch, cancelled=True)
-    orch.confirm_rebuild_rollback.return_value = {"restored": [], "preserved_conflicts": [], "missing_evidence": [], "complete": True}
-    monkeypatch.setattr(recovery, "clear_reset_barrier", lambda _pid: False)
-    monkeypatch.setattr(recovery, "read_reset_barrier", lambda _pid: {"reason": "rebuild", "scope": "all"})
+    orch.confirm_rebuild_rollback.return_value = {
+        "restored": [], "preserved_conflicts": [], "missing_evidence": [], "complete": True,
+        "barrier_cleared": False,
+    }
+    cleared = []
+    monkeypatch.setattr(recovery, "clear_reset_barrier", lambda *a, **k: cleared.append(True) or True)
     response = client.post(f"/projects/{fake_project}/pipeline/rebuild/stop", json={"confirm_attempt_id": "attempt-1"})
     assert response.status_code == 500
     assert response.json()["error"]["code"] == "REBUILD_STOP_INCOMPLETE"
+    assert response.json()["error"]["details"]["rollback"]["complete"] is True
+    assert cleared == []
     orch.cancel_live_runs.assert_not_called()
+
+
+def test_rebuild_confirm_complete_does_not_clear_a_barrier_itself(client, fake_project, monkeypatch):
+    from prep.services.pipeline import recovery
+
+    orch = _orchestrator(monkeypatch, cancelled=True)
+    orch.confirm_rebuild_rollback.return_value = {
+        "restored": ["changed.jsonl"], "preserved_conflicts": [], "missing_evidence": [],
+        "complete": True, "barrier_cleared": True,
+    }
+    cleared = []
+    monkeypatch.setattr(recovery, "clear_reset_barrier", lambda *a, **k: cleared.append(True) or True)
+    response = client.post(f"/projects/{fake_project}/pipeline/rebuild/stop", json={"confirm_attempt_id": "attempt-1"})
+    assert response.status_code == 200
+    assert response.json()["data"]["rollback"]["restored"] == ["changed.jsonl"]
+    assert cleared == []
 
 
 def test_rebuild_stop_reports_cancel_failure(client, fake_project, monkeypatch):

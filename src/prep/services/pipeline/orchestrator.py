@@ -5165,15 +5165,8 @@ class PipelineOrchestrator:
             raise RuntimeError("Rebuild attempt changed before rollback; no files were restored")
         self._drop_terminal_attempt_runs(project_id, attempt_id)
         result = attempt.restore(idx_dir)
-        if not result["complete"]:
-            # Plan 2.4: the manifest stays for a retry, with this pass's
-            # restorations recorded so the completing pass marks their stages.
-            from .rebuild_attempt import RebuildAttempt
-
-            persisted = RebuildAttempt.load(idx_dir)
-            if persisted is not None and persisted.attempt_id == attempt_id:
-                attempt.save(idx_dir)
-        else:
+        result["barrier_cleared"] = False
+        if result["complete"]:
             restored = [
                 relative for relative, entry in attempt.files.items()
                 if entry.get("restored")
@@ -5184,11 +5177,48 @@ class PipelineOrchestrator:
                 except (ValueError, KeyError):
                     continue
             self._drop_terminal_attempt_runs(project_id, attempt_id)
-            if not self._finish_rebuild_attempt(project_id, attempt_id=attempt_id):
-                raise RuntimeError("Rebuild attempt changed during rollback; its manifest was retained")
-            self._force_from_start_runs.discard(project_id)
-            self._emit_pipeline_status(project_id)
+            # While the manifest still names this attempt: a rebuild admitted
+            # once it is retired writes and keeps its own barrier.
+            result["barrier_cleared"] = self._clear_attempt_barrier(project_id, attempt_id)
+        if not result["barrier_cleared"]:
+            # Plan 2.4: the manifest stays for a retry, with this pass's
+            # restorations recorded. A retry finds those files already in
+            # their pre-attempt state, and the pass that completes marks
+            # their stages restored.
+            from .rebuild_attempt import RebuildAttempt
+
+            persisted = RebuildAttempt.load(idx_dir)
+            if persisted is not None and persisted.attempt_id == attempt_id:
+                attempt.save(idx_dir)
+            return result
+        if not self._finish_rebuild_attempt(project_id, attempt_id=attempt_id):
+            raise RuntimeError("Rebuild attempt changed during rollback; its manifest was retained")
+        with self._lock:
+            # A newer rebuild admitted meanwhile owns the flag now.
+            if project_id not in self._rebuild_attempts:
+                self._force_from_start_runs.discard(project_id)
+        self._emit_pipeline_status(project_id)
         return result
+
+    def _clear_attempt_barrier(self, project_id: str, attempt_id: str) -> bool:
+        """Remove the rebuild barrier only while ``attempt_id`` owns it.
+
+        True when no barrier of this attempt remains: removed now, already
+        gone, or replaced by another operation's barrier (a reset's, which
+        is not this rollback's to clear).
+        """
+        from prep.services.pipeline.recovery import clear_reset_barrier, read_reset_barrier
+
+        try:
+            info = read_reset_barrier(project_id)
+            if info is None or info.get("reason") != "rebuild":
+                return True
+            if clear_reset_barrier(project_id, expected_attempt_id=attempt_id):
+                return True
+            return read_reset_barrier(project_id) is None
+        except Exception:
+            logger.exception("Rebuild barrier clear failed for %s", project_id)
+            return False
 
     @staticmethod
     def _rebuild_barrier_up(project_id: str) -> bool:

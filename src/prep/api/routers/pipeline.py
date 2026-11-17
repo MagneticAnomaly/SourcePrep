@@ -1840,21 +1840,18 @@ def pipeline_rebuild_stop(project_id: str, req: RebuildStopRequest | None = None
                 message="Some files were preserved because rollback evidence is incomplete",
                 details={"rollback": result},
             )
-        try:
-            if not recovery.clear_reset_barrier(project_id) and recovery.read_reset_barrier(project_id) is not None:
-                raise ApiException(
-                    status_code=500,
-                    code="REBUILD_STOP_INCOMPLETE",
-                    message="Files were restored, but the rebuild barrier could not be removed",
-                    details={"rollback": result},
-                )
-        except ApiException:
-            raise
-        except Exception as exc:
+        # The orchestrator clears the barrier while the attempt still owns
+        # it; a barrier up now may be a newer rebuild's, never this route's.
+        if not result.get("barrier_cleared", False):
             raise ApiException(
-                status_code=500, code="REBUILD_STOP_INCOMPLETE",
-                message=str(exc), details={"rollback": result},
-            ) from exc
+                status_code=500,
+                code="REBUILD_STOP_INCOMPLETE",
+                message=(
+                    "Files were restored, but the rebuild barrier could not be removed; "
+                    "the attempt was kept so the rollback can be retried"
+                ),
+                details={"rollback": result},
+            )
         return ok({"stopped": True, "rollback": result})
 
     if req is not None and req.preview:

@@ -1201,3 +1201,122 @@ def test_cleared_shared_store_rows_make_the_rollback_incomplete(attempt_pipeline
     assert (idx_dir / "trace_augmented.jsonl").read_text() == "before"
     assert RebuildAttempt.load(idx_dir).attempt_id == attempt.attempt_id
     assert read_reset_barrier(pid) is not None
+
+
+def test_a_rebuild_admitted_as_confirmation_retires_its_attempt_keeps_its_barrier(
+    attempt_pipeline, monkeypatch,
+):
+    """Plan 1.5 on the confirmation path: the confirmed attempt's barrier
+    clear is fenced by that attempt, and a newer attempt admitted the moment
+    the old manifest is retired keeps its barrier, manifest and rebuild
+    flag. The route cleared the barrier unconditionally after retirement,
+    and confirmation discarded the flag unconditionally."""
+    from fastapi.testclient import TestClient
+
+    from prep.server import app
+    from prep.services.pipeline.recovery import read_reset_barrier, write_reset_barrier
+
+    pipeline, idx_dir = attempt_pipeline
+    pid = "attempt-project"
+    (idx_dir / "trace_augmented.jsonl").write_text("before")
+    assert write_reset_barrier(pid, "rebuild", "all")
+    pipeline._wipe_rebuild_caches(pid, scope="all")
+    old = pipeline._rebuild_attempts[pid]
+    pipeline._force_from_start_runs.add(pid)
+    pipeline._wipe_stage_files_for_rebuild(pid, "catalogue")
+    (idx_dir / "trace_augmented.jsonl").write_text("after")
+    old.record_write(idx_dir / "trace_augmented.jsonl", idx_dir)
+    old.save(idx_dir)
+    monkeypatch.setattr(pipeline, "_emit_pipeline_status", lambda project_id: None)
+    newer: list[RebuildAttempt] = []
+    real_finish = pipeline._finish_rebuild_attempt
+
+    def finish_then_admit_a_new_rebuild(project_id, *, attempt_id):
+        retired = real_finish(project_id, attempt_id=attempt_id)
+        # A forced start's admission, as run_fast_sync performs it: its own
+        # barrier unless one is up, a fresh attempt, its rebuild flag.
+        if not pipeline._rebuild_barrier_up(project_id):
+            assert write_reset_barrier(project_id, "rebuild", "sync")
+        attempt = RebuildAttempt.create("fast_sync")
+        attempt.save(idx_dir)
+        pipeline._rebuild_attempts[project_id] = attempt
+        pipeline._force_from_start_runs.add(project_id)
+        newer.append(attempt)
+        return retired
+
+    monkeypatch.setattr(pipeline, "_finish_rebuild_attempt", finish_then_admit_a_new_rebuild)
+
+    with patch("prep.services.pipeline_orchestrator.pipeline_orchestrator", pipeline), patch(
+        "prep.services.project_helpers.require_project_writable",
+    ):
+        response = TestClient(app).post(
+            f"/projects/{pid}/pipeline/rebuild/stop",
+            json={"confirm_attempt_id": old.attempt_id},
+        )
+
+    assert response.status_code == 200, response.json()
+    assert response.json()["data"]["rollback"]["complete"] is True
+    assert (idx_dir / "trace_augmented.jsonl").read_text() == "before"
+    assert len(newer) == 1
+    assert read_reset_barrier(pid) is not None, "the newer rebuild lost its barrier"
+    assert pid in pipeline._force_from_start_runs, "the newer rebuild lost its flag"
+    assert RebuildAttempt.load(idx_dir).attempt_id == newer[0].attempt_id
+
+
+def test_a_failed_barrier_clear_keeps_the_attempt_and_a_retry_completes(
+    attempt_pipeline, monkeypatch,
+):
+    """Files restored but the barrier stayed: the manifest is kept (a later
+    confirmation must still find the attempt), and the retry, which finds
+    every file already restored, clears the barrier and retires it."""
+    from prep.services.pipeline import recovery
+    from prep.services.pipeline.recovery import read_reset_barrier, write_reset_barrier
+
+    pipeline, idx_dir = attempt_pipeline
+    pid = "attempt-project"
+    (idx_dir / "trace_augmented.jsonl").write_text("before")
+    assert write_reset_barrier(pid, "rebuild", "all")
+    pipeline._wipe_rebuild_caches(pid, scope="all")
+    attempt = pipeline._rebuild_attempts[pid]
+    pipeline._wipe_stage_files_for_rebuild(pid, "catalogue")
+    (idx_dir / "trace_augmented.jsonl").write_text("after")
+    attempt.record_write(idx_dir / "trace_augmented.jsonl", idx_dir)
+    attempt.save(idx_dir)
+    monkeypatch.setattr(pipeline, "_emit_pipeline_status", lambda project_id: None)
+    real_clear = recovery.clear_reset_barrier
+    monkeypatch.setattr(recovery, "clear_reset_barrier", lambda *a, **k: False)
+
+    first = pipeline.confirm_rebuild_rollback(pid, attempt.attempt_id)
+
+    assert first["complete"] is True and first["barrier_cleared"] is False
+    assert (idx_dir / "trace_augmented.jsonl").read_text() == "before"
+    assert read_reset_barrier(pid) is not None
+    assert RebuildAttempt.load(idx_dir).attempt_id == attempt.attempt_id
+
+    monkeypatch.setattr(recovery, "clear_reset_barrier", real_clear)
+    second = pipeline.confirm_rebuild_rollback(pid, attempt.attempt_id)
+
+    assert second["complete"] is True and second["barrier_cleared"] is True
+    assert second["restored"] == []
+    assert read_reset_barrier(pid) is None
+    assert RebuildAttempt.load(idx_dir) is None
+
+
+def test_confirmation_leaves_another_operations_barrier_alone(attempt_pipeline, monkeypatch):
+    """A reset that replaced the rebuild's barrier owns it: the rollback
+    completes for its attempt and leaves that barrier in place."""
+    from prep.services.pipeline.recovery import read_reset_barrier, write_reset_barrier
+
+    pipeline, idx_dir = attempt_pipeline
+    pid = "attempt-project"
+    assert write_reset_barrier(pid, "rebuild", "all")
+    pipeline._wipe_rebuild_caches(pid, scope="all")
+    attempt = pipeline._rebuild_attempts[pid]
+    assert write_reset_barrier(pid, "full_reset", "all")
+    monkeypatch.setattr(pipeline, "_emit_pipeline_status", lambda project_id: None)
+
+    result = pipeline.confirm_rebuild_rollback(pid, attempt.attempt_id)
+
+    assert result["complete"] is True and result["barrier_cleared"] is True
+    assert read_reset_barrier(pid)["reason"] == "full_reset"
+    assert RebuildAttempt.load(idx_dir) is None
