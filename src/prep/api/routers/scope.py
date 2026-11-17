@@ -36,18 +36,17 @@ def _ensure_build_fn_registered(project_id: str) -> None:
 
     from prep.services.scope_orchestrator import scope_orchestrator
     from prep.services.build_manager import build_manager
-    from prep.services.project_helpers import compute_index_membership, require_project
+    from prep.services.project_helpers import require_project, resolve_included_paths
 
     def _build_fn(added, removed, changed) -> bool:
         try:
             project = require_project(project_id)
             cfg = project.config or {}
-            # Phase 120: source of truth is compute_index_membership (the
-            # deduped union of global scope + named scope paths). Tri-state
-            # semantics preserved: empty Set -> [] -> "embed nothing"; the
-            # earlier `or None` normalization conflated [] with None and
-            # caused full-repo walks on projects with cleared scope.
-            included_paths = sorted(compute_index_membership(project_id))
+            # The same tri-state every build trigger uses: [] after a user
+            # clears the scope (embed nothing), None if no scope remains set
+            # at all (embed the repo), otherwise the global and named-scope
+            # union (Phase 154, C2).
+            included_paths = resolve_included_paths(project_id, cfg)
             use_gitignore = bool(cfg.get("use_gitignore", True))
             started = build_manager.start_project_build(
                 project,
@@ -59,8 +58,9 @@ def _ensure_build_fn_registered(project_id: str) -> None:
                 use_gitignore=use_gitignore,
                 included_paths=included_paths,
             )
-            logger.info("Scope build for %s: started=%s (included_paths=%d)",
-                        project_id, started, len(included_paths) if included_paths else 0)
+            logger.info("Scope build for %s: started=%s (included_paths=%s)",
+                        project_id, started,
+                        "unset" if included_paths is None else len(included_paths))
             if not started:
                 return False
 

@@ -109,7 +109,6 @@ def start_project_watch(
         cfg = proj.config or {}
         max_file_bytes = int((cfg.get("max_file_bytes") or 500_000) if isinstance(cfg, dict) else 500_000)
         hard_limit_bytes = int((cfg.get("hard_limit_bytes") or 100_000_000) if isinstance(cfg, dict) else 100_000_000)
-        included_paths = cfg.get("included_paths") if isinstance(cfg, dict) else None
 
         # Phase 48 (P48-F3+F7): When trace is enabled and pipeline is available,
         # delegate entirely to the pipeline orchestrator.  The pipeline's structural
@@ -188,6 +187,13 @@ def start_project_watch(
 
         # No trace — use legacy CodeIndex build path
         use_gitignore = bool(cfg.get("use_gitignore", True)) if isinstance(cfg, dict) else True
+        # Read the scope from the registry, not from the closure's `cfg`: that
+        # is a snapshot taken when the watcher started, and a scope set or
+        # cleared since then must reach the build. Named scopes count as
+        # well, because they restrict what gets embedded just as the global
+        # list does (Phase 154, C2).
+        from prep.services.project_helpers import resolve_included_paths
+        included_paths = resolve_included_paths(proj.id)
         if _srv()._has_remote_index(proj):
             return _srv()._start_project_delta_build(
                 proj, paths, include_globs, exclude_globs,
