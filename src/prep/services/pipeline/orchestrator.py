@@ -4175,8 +4175,13 @@ class PipelineOrchestrator:
                 # elif stage == StageId.ATLAS:
                 #     self._regenerate_rules_with_full_atlas(project_id)
 
-                # Phase 70B: Write guard
-                self._write_guard_check(matching_run, stage, pfl)
+                # Phase 70B: Write guard. It may restore the stage's data and
+                # reconcile its manifest after the completion above recorded
+                # them; record what it leaves, whether it passes or blocks.
+                try:
+                    self._write_guard_check(matching_run, stage, pfl)
+                finally:
+                    self._record_attempt_stage_files(matching_run, stage)
                 # Phase 60A: integrity guard
                 self._integrity_check_after_stage(matching_run, stage, pfl)
             except _WriteGuardBlocked as wgb:
@@ -5117,6 +5122,51 @@ class PipelineOrchestrator:
 
             attempt.save(Path(project_index_dir(require_project(run.project_id))))
 
+    def _attempt_stage_files(
+        self, attempt: Any, stage: str, manifest_filename: str | None = None,
+    ) -> set[str]:
+        """Every file an attempt tracks for ``stage``: its declared outputs,
+        output file and manifest, and its wipe-map files."""
+        files = attempt.stage_files(stage)
+        files.update(self._STAGE_WIPE_FILES_BY_STAGE.get(stage, []))
+        if manifest_filename:
+            files.add(manifest_filename)
+        return files
+
+    def _record_attempt_stage_files(self, run: PipelineGroupStateMachine, stage: StageId) -> None:
+        """Record the current state of a stage's files for its owning attempt."""
+        attempt = self._attempt_for_run(run)
+        if attempt is None:
+            return
+        try:
+            from prep.core.project_registry import project_index_dir
+            from prep.services.project_helpers import require_project
+
+            idx_dir = Path(project_index_dir(require_project(run.project_id)))
+            attempt.record_stage_result(idx_dir, self._attempt_stage_files(attempt, stage.value))
+            attempt.save(idx_dir)
+        except Exception:
+            logger.exception(
+                "Recording %s's files for rebuild attempt %s failed",
+                stage.value, attempt.attempt_id,
+            )
+
+    def _record_interrupted_stage_writes(self, attempt: Any, idx_dir: Path) -> None:
+        """Decision D3: record what the attempt's interrupted stages left.
+
+        A stage the attempt dispatched but did not complete (stopped,
+        failed or paused) checkpointed partial output and flushed it on
+        cancel or pause, none of which passed through the completion
+        record. Called by a confirmation after the attempt's workers have
+        drained, under the rollback fence, so nothing of the attempt writes
+        afterwards. Each stage is recorded once ("stopped"): a retry never
+        attributes later writes to the attempt.
+        """
+        for stage in attempt.interrupted_stages():
+            attempt.record_stage_result(idx_dir, self._attempt_stage_files(attempt, stage))
+            attempt.mark_stage_stopped(stage)
+        attempt.save(idx_dir)
+
     def _attempt_for_run(self, run: PipelineGroupStateMachine) -> Any:
         """Return the attempt only while this registered run still owns it."""
         attempt_id = run.rebuild_attempt_id
@@ -5268,7 +5318,14 @@ class PipelineOrchestrator:
         if current is None or current.attempt_id != attempt_id:
             raise RuntimeError("Rebuild attempt changed before rollback; no files were restored")
         self._drop_terminal_attempt_runs(project_id, attempt_id)
+        self._record_interrupted_stage_writes(attempt, idx_dir)
         result = attempt.restore(idx_dir)
+        if {"atlas", "rules"}.intersection(attempt.restored_stages(result["restored"])):
+            # The atlas signal is never restored (it is untracked): a fresh
+            # one tells MCP readers to reload the restored atlas and rules.
+            from .post_flight import PostFlightActions
+
+            PostFlightActions.write_atlas_signal(idx_dir)
         result["barrier_cleared"] = False
         if result["complete"]:
             restored = [
@@ -7330,10 +7387,10 @@ class PipelineOrchestrator:
             if attempt is not None:
                 # Every file the stage owns, not only its STAGE_OUTPUT_FILE:
                 # an unrecorded rewrite reads as another actor's conflict.
-                stage_files = attempt.stage_files(stage.value)
-                stage_files.update(self._STAGE_WIPE_FILES_BY_STAGE.get(stage.value, []))
-                stage_files.add(manifest_filename)
-                attempt.record_stage_result(Path(idx_dir), stage_files)
+                attempt.record_stage_result(
+                    Path(idx_dir), self._attempt_stage_files(attempt, stage.value, manifest_filename),
+                )
+                attempt.mark_stage_completed(stage.value)
                 attempt.save(Path(idx_dir))
 
             # Update run metadata

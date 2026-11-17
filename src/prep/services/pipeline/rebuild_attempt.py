@@ -15,6 +15,18 @@ from typing import Any
 
 # Runtime metadata and the manifest itself are never attempt outputs.
 _UNTRACKED = frozenset({"pipeline_run_metadata.json", "rebuild_attempt.json"})
+
+
+def _untracked(relative: str) -> bool:
+    """Files an attempt never records, restores or reports.
+
+    ``*.signal`` files (atlas_updated.signal) are change notifications that
+    readers compare by mtime, not data: restoring an older one would hide
+    the restored outputs from them, and any stage may touch one (the rules
+    worker writes the atlas signal). A rollback writes a fresh signal
+    instead.
+    """
+    return relative in _UNTRACKED or relative.endswith(".signal")
 # The only checkpoint ids create() writes. A manifest naming anything else
 # (another checkpoint, a path outside the index) has no trusted evidence.
 _CHECKPOINT_ID = re.compile(r"pre_rebuild_[0-9a-f]{32}")
@@ -32,6 +44,10 @@ class RebuildAttempt:
     # without a snapshot. Their manifests are never restored: left absent,
     # the stages re-run and rebuild the rows (review round 2, finding 2).
     rerun_stages: list[str] = field(default_factory=list)
+    # Each stage the attempt dispatched: "dispatched" until its completion
+    # is recorded ("completed"), or until a confirmation records what the
+    # interrupted stage left ("stopped"). Persisted, so a restart keeps it.
+    stage_progress: dict[str, str] = field(default_factory=dict)
     # Journal run IDs by group. Hydration uses these, not the barrier alone,
     # to decide whether a paused run belongs to this attempt.
     run_ids: dict[str, str] = field(default_factory=dict)
@@ -65,7 +81,7 @@ class RebuildAttempt:
         restores from a checkpoint outside its own namespace.
         """
         relative = path.relative_to(root).as_posix()
-        if relative in _UNTRACKED:
+        if _untracked(relative):
             return
         if relative in self.files and checkpoint is None:
             # The first record is the pre-attempt observation. A later stage
@@ -114,7 +130,7 @@ class RebuildAttempt:
     def record_write(self, path: Path, root: Path) -> None:
         """Mark the bytes this attempt wrote for conflict detection at Stop."""
         relative = path.relative_to(root).as_posix()
-        if relative in _UNTRACKED:
+        if _untracked(relative):
             return
         if relative not in self.files:
             self.record(path, root)
@@ -132,7 +148,7 @@ class RebuildAttempt:
         Stop restores its pre-attempt bytes from the checkpoint.
         """
         relative = path.relative_to(root).as_posix()
-        if relative in _UNTRACKED or relative not in self.files or path.exists():
+        if _untracked(relative) or relative not in self.files or path.exists():
             return
         self.files[relative]["last_write_sha256"] = None
         self.files[relative]["last_write_deleted"] = True
@@ -185,10 +201,24 @@ class RebuildAttempt:
         return names
 
     def record_stage_outputs(self, root: Path, stage: str) -> None:
-        """Capture the pre-attempt state of a stage's declared output allowlist."""
+        """Capture the pre-attempt state of a stage's declared output allowlist
+        as the attempt dispatches it."""
         for filename in self.stage_files(stage):
             self.record(root / filename, root)
+        self.stage_progress[stage] = "dispatched"
         self.save(root)
+
+    def mark_stage_completed(self, stage: str) -> None:
+        self.stage_progress[stage] = "completed"
+
+    def interrupted_stages(self) -> list[str]:
+        """Stages dispatched but neither completed nor recorded at a Stop."""
+        return sorted(
+            stage for stage, state in self.stage_progress.items() if state == "dispatched"
+        )
+
+    def mark_stage_stopped(self, stage: str) -> None:
+        self.stage_progress[stage] = "stopped"
 
     def save(self, root: Path) -> None:
         """Persist the manifest atomically for the same ownership rules after restart."""
@@ -202,6 +232,7 @@ class RebuildAttempt:
             "files": self.files,
             "shared_store_evidence": self.shared_store_evidence,
             "rerun_stages": self.rerun_stages,
+            "stage_progress": self.stage_progress,
             "run_ids": self.run_ids,
         }, indent=2), encoding="utf-8")
         temp.replace(path)
@@ -240,6 +271,12 @@ class RebuildAttempt:
                 isinstance(stage, str) for stage in rerun_stages
             ):
                 return None
+            stage_progress = data.get("stage_progress", {})
+            if not isinstance(stage_progress, dict) or not all(
+                isinstance(stage, str) and isinstance(state, str)
+                for stage, state in stage_progress.items()
+            ):
+                return None
             checkpoint_id = data["checkpoint_id"]
             return cls(
                 attempt_id=data["attempt_id"], scope=data["scope"],
@@ -250,6 +287,7 @@ class RebuildAttempt:
                 files=files,
                 shared_store_evidence=evidence,
                 rerun_stages=rerun_stages,
+                stage_progress=stage_progress,
                 run_ids=run_ids,
             )
         except (OSError, ValueError, KeyError, TypeError):
@@ -412,7 +450,7 @@ class RebuildAttempt:
         restored: list[str] = []
         failures: list[str] = []
         for relative, source in actions.items():
-            if relative in _UNTRACKED:
+            if _untracked(relative):
                 continue
             current = root / relative
             try:

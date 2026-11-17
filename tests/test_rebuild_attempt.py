@@ -1111,7 +1111,10 @@ def test_incomplete_confirmation_keeps_manifest_and_barrier_and_retry_completes(
     pid = project.id
     attempt, row = _failed_deep_rebuild(po, project, monkeypatch)
     idx = Path(project.path) / ".sourceprep"
-    foreign = idx / "trace_modules.jsonl"  # clustering's output, never written
+    # Enrichment's output, which the attempt's completed enrichment stage
+    # left absent. (The failed clustering stage's own files are the
+    # attempt's: confirmation records what an interrupted stage left.)
+    foreign = idx / "trace_epistemic.jsonl"
     foreign.write_text("another actor's bytes")
     monkeypatch.setattr("prep.services.pipeline_orchestrator.pipeline_orchestrator", po)
     monkeypatch.setattr(
@@ -1131,7 +1134,7 @@ def test_incomplete_confirmation_keeps_manifest_and_barrier_and_retry_completes(
         assert body["code"] == "REBUILD_ROLLBACK_INCOMPLETE"
         report = body["details"]["rollback"]
         assert report["complete"] is False
-        assert report["preserved_conflicts"] == ["trace_modules.jsonl"]
+        assert report["preserved_conflicts"] == ["trace_epistemic.jsonl"]
         assert "trace_epistemic_manifest.json" in report["restored"]
         assert read_reset_barrier(pid) is not None
         kept = RebuildAttempt.load(idx)
@@ -2133,3 +2136,190 @@ def test_a_foreign_manifest_of_a_cleared_store_is_a_conflict(attempt_pipeline, m
 
     assert (idx_dir / "concepts_manifest.json").read_text() == '{"written": "by someone else"}'
     assert result["preserved_conflicts"] == ["concepts_manifest.json"]
+
+
+# ── Round 2: the attempt's own writes outside stage completion ────────────
+
+
+def _partial_writer(idx: Path, stage_value: str, files: list[str], started: threading.Event):
+    """Stub workers: ``stage_value``'s worker checkpoints partial output (as
+    the LLM stages do after each tier or batch), runs until cancelled,
+    flushes again on the way out and stops; the others return at once."""
+    import time as _time
+
+    def worker_factory(project_id, stage):
+        def worker(slot, progress_cb):
+            if stage.value != stage_value:
+                return {"ok": True}
+            for filename in files:
+                (idx / filename).write_text(f"PARTIAL-{filename}")
+            started.set()
+            token = slot.cancel_token
+            deadline = _time.monotonic() + 10
+            while not token.is_cancelled and _time.monotonic() < deadline:
+                _time.sleep(0.02)
+            for filename in files:
+                (idx / filename).write_text(f"FLUSHED-{filename}")
+            token.raise_if_cancelled()
+            return {"ok": True}
+        return worker
+    return worker_factory
+
+
+@pytest.mark.parametrize(("group", "stage", "files"), [
+    ("fast_sync", "catalogue", ["trace_augmented.jsonl"]),
+    ("deep_enrichment", "enrichment", ["trace_epistemic.jsonl"]),
+    ("deep_enrichment", "group_reasoning", ["trace_group_reasoning.jsonl"]),
+    ("deep_enrichment", "clustering", ["trace_modules.jsonl", "trace_cluster_swarm_synthesis.json"]),
+    ("deep_enrichment", "deepening", ["trace_epistemic.jsonl"]),
+])
+def test_stop_during_an_llm_stage_restores_its_partial_writes(
+    live_pipeline, monkeypatch, group, stage, files,
+):
+    """Review round 2, finding 1(b) and decision D3 (the reviewer's probe,
+    for every LLM stage). The running stage checkpoints partial output and
+    flushes it again when cancelled; neither is a stage completion, so the
+    attempt had no record of those bytes and they were a permanent
+    conflict. Confirmation now records, after the drain and under the
+    fence, the tracked files of every stage the attempt dispatched but did
+    not complete. On a project without concepts the rollback completes."""
+    po, project, j = live_pipeline
+    pid = project.id
+    idx = _seed_index(project)
+    for filename in files:
+        (idx / filename).write_text(f"BEFORE-{filename}")
+    p1._no_post_deep_side_work(po, monkeypatch)
+    p1._no_post_completion_side_work(po, monkeypatch)
+    assert write_reset_barrier(pid, "rebuild", "all")
+    started = threading.Event()
+    p1._use_workers(monkeypatch, _partial_writer(idx, stage, files, started))
+    start = po.run_fast_sync if group == "fast_sync" else po.run_deep_enrichment
+    assert start(pid, force_from_start=True)
+    assert started.wait(timeout=10)
+    attempt = po._rebuild_attempts[pid]
+    monkeypatch.setattr(po, "_emit_pipeline_status", lambda project_id: None)
+
+    result = po.confirm_rebuild_rollback(pid, attempt.attempt_id)
+
+    assert result["complete"] is True, result
+    for filename in files:
+        assert (idx / filename).read_text() == f"BEFORE-{filename}"
+    assert read_reset_barrier(pid) is None
+    assert RebuildAttempt.load(idx) is None
+
+
+def test_a_failed_stages_partial_write_is_restored_after_a_restart(live_pipeline, monkeypatch):
+    """The in-flight stage is persisted with the attempt: a stage that wrote
+    partial output and failed, then a daemon restart, still has its writes
+    recorded at confirmation."""
+    po, project, j = live_pipeline
+    pid = project.id
+    idx = _seed_index(project)
+    (idx / "trace_epistemic.jsonl").write_text("BEFORE-EPISTEMIC")
+    p1._no_post_deep_side_work(po, monkeypatch)
+    assert write_reset_barrier(pid, "rebuild", "all")
+
+    def factory(project_id, stage):
+        def worker(slot, progress_cb):
+            if stage.value == p1.DEEP[0]:
+                (idx / "trace_epistemic.jsonl").write_text("PARTIAL-TIER-1")
+                raise RuntimeError("enrichment failed after its first tier")
+            return {"ok": True}
+        return worker
+
+    p1._use_workers(monkeypatch, factory)
+    assert po.run_deep_enrichment(pid, force_from_start=True)
+    assert _settle(po, pid, "deep_enrichment")["phase"] == "failed"
+    attempt = po._rebuild_attempts[pid]
+    _real_restart(po, project, monkeypatch, detected={
+        p1.FAST[0]: len(p1.FAST), p1.DEEP[0]: 0, p1.FINALIZE[0]: 0,
+    })
+    monkeypatch.setattr(po, "_emit_pipeline_status", lambda project_id: None)
+
+    result = po.confirm_rebuild_rollback(pid, attempt.attempt_id)
+
+    assert result["complete"] is True, result
+    assert (idx / "trace_epistemic.jsonl").read_text() == "BEFORE-EPISTEMIC"
+
+
+def test_a_manifest_the_write_guard_reconciled_is_restored(live_pipeline, monkeypatch):
+    """The write guard rolls a rejected stage back after its completion was
+    recorded: it restores the data and removes (or rewrites) the manifest
+    the stage just wrote. That change was a permanent conflict. The stage's
+    files are recorded again once the guard has acted."""
+    from prep.services.pipeline.orchestrator import _WriteGuardBlocked
+    from prep.services.pipeline.recovery import reconcile_stage_manifest_after_rollback
+
+    po, project, j = live_pipeline
+    pid = project.id
+    idx = _seed_index(project)
+    (idx / "trace_group_reasoning.jsonl").write_text("BEFORE-GR")
+    (idx / "group_reasoning_manifest.json").write_text("BEFORE-GR-MANIFEST")
+    p1._no_post_deep_side_work(po, monkeypatch)
+    assert write_reset_barrier(pid, "rebuild", "all")
+    p1._use_workers(monkeypatch, _writing_workers(idx, {
+        p1.DEEP[1]: {"trace_group_reasoning.jsonl": "SHRUNK"},
+    }, fail="none"))
+
+    def guard(run, stage, pfl):
+        if stage.value == p1.DEEP[1]:
+            reconcile_stage_manifest_after_rollback(idx, stage.value)
+            raise _WriteGuardBlocked("group_reasoning output shrank by 90%")
+
+    monkeypatch.setattr(po, "_write_guard_check", guard)
+    assert po.run_deep_enrichment(pid, force_from_start=True)
+    assert _settle(po, pid, "deep_enrichment")["phase"] == "failed"
+    assert not (idx / "group_reasoning_manifest.json").exists()
+    attempt = po._rebuild_attempts[pid]
+    monkeypatch.setattr(po, "_emit_pipeline_status", lambda project_id: None)
+
+    result = po.confirm_rebuild_rollback(pid, attempt.attempt_id)
+
+    assert result["complete"] is True, result
+    assert (idx / "group_reasoning_manifest.json").read_text() == "BEFORE-GR-MANIFEST"
+    assert (idx / "trace_group_reasoning.jsonl").read_text() == "BEFORE-GR"
+
+
+def test_the_rules_stages_atlas_signal_is_never_a_conflict(live_pipeline, monkeypatch):
+    """The reviewer's signal probe: the rules worker writes
+    atlas_updated.signal, which the atlas stage's wipe map tracks, so the
+    rollback reported it as a permanent conflict. The signal is a change
+    notification (the MCP server reloads on a newer mtime), not data:
+    restoring an older one would hide the restored atlas. It is untracked,
+    and a rollback that restores atlas or rules files writes a fresh one."""
+    import time as _time
+
+    po, project, j = live_pipeline
+    pid = project.id
+    idx = _seed_index(project)
+    (idx / "atlas_updated.signal").write_text("111.0")
+    (idx / "atlas.json").write_text("BEFORE-ATLAS")
+    p1._no_post_completion_side_work(po, monkeypatch)
+    monkeypatch.setattr(po, "_generate_preliminary_atlas_and_rules", lambda pid_: None)
+    monkeypatch.setattr(po, "_emit_pipeline_status", lambda project_id: None)
+
+    def factory(project_id, stage):
+        def worker(slot, progress_cb):
+            if stage.value == "atlas":
+                (idx / "atlas.json").write_text("NEW-ATLAS")
+            if stage.value == "rules":
+                (idx / "atlas_updated.signal").write_text(str(_time.time()))
+            if stage.value == "concepts":
+                raise RuntimeError("concepts failed")
+            return {"ok": True}
+        return worker
+
+    p1._use_workers(monkeypatch, factory)
+    assert write_reset_barrier(pid, "rebuild", "all")
+    assert po.start_pipeline(pid, force_from_start=True).started
+    _settle(po, pid, "finalize", timeout=20)
+    attempt = po._rebuild_attempts[pid]
+    before_confirm = _time.time()
+
+    result = po.confirm_rebuild_rollback(pid, attempt.attempt_id)
+
+    assert result["complete"] is True, result
+    assert "atlas_updated.signal" not in result["preserved_conflicts"]
+    assert "atlas_updated.signal" not in attempt.files
+    assert (idx / "atlas.json").read_text() == "BEFORE-ATLAS"
+    assert float((idx / "atlas_updated.signal").read_text()) >= before_confirm
