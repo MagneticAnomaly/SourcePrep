@@ -1320,3 +1320,19 @@ def test_confirmation_leaves_another_operations_barrier_alone(attempt_pipeline, 
     assert result["complete"] is True and result["barrier_cleared"] is True
     assert read_reset_barrier(pid)["reason"] == "full_reset"
     assert RebuildAttempt.load(idx_dir) is None
+
+
+
+def test_recording_a_write_makes_no_copy_of_the_file(tmp_path: Path):
+    """Restore reads the attempt's checkpoint, never a copy of its writes.
+    record_write copied every recorded file under .rebuild_attempt/<id>/,
+    which nothing read or removed: a full copy of each rebuild's outputs
+    leaked into the index directory."""
+    attempt = _attempt_with_checkpoint(tmp_path, "no-copies")
+    path = tmp_path / "knowledge_embeddings.npy"
+    attempt.record(path, tmp_path)
+    path.write_bytes(b"x" * 1024)
+    attempt.record_write(path, tmp_path)
+
+    assert not (tmp_path / ".rebuild_attempt").exists()
+    assert attempt.files["knowledge_embeddings.npy"]["last_write_sha256"]

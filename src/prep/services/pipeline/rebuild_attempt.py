@@ -102,14 +102,10 @@ class RebuildAttempt:
         if relative not in self.files:
             self.record(path, root)
         if path.is_file():
+            # The hash is the evidence restore compares; it never needs a
+            # copy of the attempt's bytes (restore reads the checkpoint).
             self.files[relative]["last_write_sha256"] = digest(path)
             self.files[relative]["restoration_pending"] = False
-            backup_dir = root / ".rebuild_attempt" / self.attempt_id
-            backup_dir.mkdir(parents=True, exist_ok=True)
-            backup = backup_dir / relative
-            backup.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(path, backup)
-            self.files[relative]["attempt_backup"] = str(backup.relative_to(root))
 
     def record_stage_outputs(self, root: Path, stage: str) -> None:
         """Capture the pre-attempt state of a stage's declared output allowlist."""
