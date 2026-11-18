@@ -59,10 +59,18 @@ def build_project(project_id: str, full: bool = False, req: Optional[BuildReques
         pass
 
     use_gitignore = bool(cfg.get("use_gitignore", True)) if isinstance(cfg, dict) else True
+    # Every in-repo caller of this endpoint (dashboard Build button, `prep
+    # build`, the MCP prep_build tool, the VS Code extension) is a person, or
+    # an agent acting for one, asking for a build against their own scope, so
+    # an empty scope may empty the index here. It is also the way to apply a clear whose scope build never
+    # ran: the scope orchestrator keeps pending changes in memory, so a daemon
+    # restart inside its debounce window loses them, and automatic builds
+    # refuse to empty a populated index (Phase 154, C2).
     started = _srv()._start_project_build(
         proj, None, include_globs, exclude_globs, max_file_bytes, hard_limit_bytes,
         use_gitignore=use_gitignore,
         included_paths=included_paths,
+        allow_empty_scope=True,
     )
     if not started:
         raise ApiException(status_code=409, code="BUILD_ALREADY_RUNNING", message="Build already running")

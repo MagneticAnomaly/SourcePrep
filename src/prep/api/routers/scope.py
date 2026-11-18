@@ -40,39 +40,59 @@ def _ensure_build_fn_registered(project_id: str) -> None:
 
     def _build_fn(added, removed, changed) -> bool:
         try:
-            project = require_project(project_id)
-            cfg = project.config or {}
-            # The same tri-state every build trigger uses: [] after a user
-            # clears the scope (embed nothing), None if no scope remains set
-            # at all (embed the repo), otherwise the global and named-scope
-            # union (Phase 154, C2).
-            included_paths = resolve_included_paths(project_id, cfg)
-            use_gitignore = bool(cfg.get("use_gitignore", True))
-            # Every route into this function is a user's scope edit (the
-            # /scope and /scopes endpoints and PUT included_paths), so an
-            # empty result is the user's choice and may empty the index.
-            # Automatic triggers never pass this.
-            started = build_manager.start_project_build(
-                project,
-                None,
-                cfg.get("include_globs") or None,
-                cfg.get("exclude_globs") or None,
-                int(cfg.get("max_file_bytes") or 500_000),
-                int(cfg.get("hard_limit_bytes") or 100_000_000),
-                use_gitignore=use_gitignore,
-                included_paths=included_paths,
-                allow_empty_scope=True,
-            )
-            logger.info("Scope build for %s: started=%s (included_paths=%s)",
-                        project_id, started,
-                        "unset" if included_paths is None else len(included_paths))
-            if not started:
-                return False
+            timeout = 600  # 10 minutes max for each wait below
+            slot_wait_start = time.monotonic()
+            while True:
+                # Read the project inside the loop: the scope can change
+                # while this waits for the build slot.
+                project = require_project(project_id)
+                cfg = project.config or {}
+                # The same tri-state every build trigger uses: [] after a
+                # user clears the scope (embed nothing), None if no scope
+                # remains set at all (embed the repo), otherwise the global
+                # and named-scope union (Phase 154, C2).
+                included_paths = resolve_included_paths(project_id, cfg)
+                use_gitignore = bool(cfg.get("use_gitignore", True))
+                # Every route into this function is a user's scope edit (the
+                # /scope and /scopes endpoints, DELETE /scopes/{id} and PUT
+                # included_paths), so an empty result is the user's choice
+                # and may empty the index. Automatic triggers never pass this.
+                started = build_manager.start_project_build(
+                    project,
+                    None,
+                    cfg.get("include_globs") or None,
+                    cfg.get("exclude_globs") or None,
+                    int(cfg.get("max_file_bytes") or 500_000),
+                    int(cfg.get("hard_limit_bytes") or 100_000_000),
+                    use_gitignore=use_gitignore,
+                    included_paths=included_paths,
+                    allow_empty_scope=True,
+                )
+                logger.info("Scope build for %s: started=%s (included_paths=%s)",
+                            project_id, started,
+                            "unset" if included_paths is None else len(included_paths))
+                if started:
+                    break
+                # Another CodeIndex build (post-flight, the watcher, a manual
+                # build) holds the slot. Wait for it rather than give up: the
+                # orchestrator has already taken this change off its pending
+                # set, and automatic builds refuse to apply an empty scope to
+                # a populated index, so giving up would leave a clear
+                # unapplied (Phase 154, C2).
+                while True:
+                    if time.monotonic() - slot_wait_start > timeout:
+                        logger.warning(
+                            "Scope build for %s gave up after waiting %ds for the build slot",
+                            project_id, timeout,
+                        )
+                        return False
+                    time.sleep(0.5)
+                    if not build_manager.is_project_building(project_id):
+                        break
 
             # Wait for the build thread to actually finish so the scope
             # orchestrator doesn't transition to IDLE while still building.
             # The build runs in build_manager's thread; poll until done.
-            timeout = 600  # 10 minutes max
             start_t = time.monotonic()
             while build_manager.is_project_building(project_id):
                 if time.monotonic() - start_t > timeout:

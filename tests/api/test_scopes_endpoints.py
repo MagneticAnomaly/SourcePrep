@@ -46,6 +46,45 @@ def test_delete_named_scope(client, project):
     assert r2.status_code == 404
 
 
+def test_delete_named_scope_rebuilds_for_paths_that_leave_the_scope(
+    client, project, mock_orchestrator, monkeypatch
+):
+    """The scope build is the only build that may empty a populated index,
+    so a delete that drops paths out of the scope has to start one, as
+    removing those paths one by one does (Phase 154, C2)."""
+    import prep.api.routers.scope as scope_router
+
+    monkeypatch.setattr(scope_router, "_registered_projects", set())
+    project.config["included_paths"] = ["src/"]
+    client.post(
+        f"/projects/{project.id}/scopes",
+        json={"display_name": "M", "paths": ["docs/", "src/foo.py"]},
+    )
+
+    r = client.delete(f"/projects/{project.id}/scopes/m")
+
+    assert r.status_code == 200
+    # src/foo.py stays covered by the global src/ entry, so only docs/ left.
+    assert mock_orchestrator.removed == [(project.id, ["docs/"])]
+
+
+def test_delete_named_scope_skips_orchestrator_when_paths_stay_covered(
+    client, project, mock_orchestrator, monkeypatch
+):
+    import prep.api.routers.scope as scope_router
+
+    monkeypatch.setattr(scope_router, "_registered_projects", set())
+    project.config["included_paths"] = ["src/"]
+    client.post(
+        f"/projects/{project.id}/scopes",
+        json={"display_name": "M", "paths": ["src/foo.py"]},
+    )
+
+    client.delete(f"/projects/{project.id}/scopes/m")
+
+    assert mock_orchestrator.removed == []
+
+
 def test_unknown_scope_get_returns_404(client, project):
     r = client.get(f"/projects/{project.id}/scopes/nope")
     assert r.status_code == 404

@@ -256,11 +256,11 @@ class BuildManager:
     ) -> bool:
         """Start a CodeIndex build on a background thread.
 
-        ``allow_empty_scope`` lets a build that matches no files replace a
-        populated index with an empty one. Only the scope endpoints pass
-        True, because they act on a user's explicit Knowledge Scope clear;
-        every automatic trigger leaves it False so a wrongly computed empty
-        scope keeps the index (see ``CodeIndex.build``).
+        ``allow_empty_scope`` lets an empty scope list replace a populated
+        index with an empty one. Only the scope build and the manual build
+        endpoint pass True, because they act on the user's own Knowledge
+        Scope; every automatic trigger leaves it False so a wrongly computed
+        empty scope keeps the index (see ``CodeIndex.build``).
         """
         with self.build_lock:
             if self.is_project_building(project.id):

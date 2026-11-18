@@ -172,6 +172,49 @@ def test_build_endpoint_derives_scope_from_resolver_and_keeps_body_override(
     assert _sent_paths() == ["src/"]
 
 
+def test_build_endpoint_may_apply_an_empty_scope(dummy_project, monkeypatch):
+    """A manual build is the user's act against their own stored scope, and
+    the way to apply a clear whose scope build never ran (a daemon restart
+    inside the debounce window loses it). It alone of the non-scope
+    triggers may empty a populated index."""
+    from prep.api.routers.projects import build as build_mod
+    from prep.api.routers.projects.models import BuildRequest
+
+    srv = MagicMock()
+    srv._start_project_build.return_value = True
+    monkeypatch.setattr(build_mod, "_srv", lambda: srv)
+    monkeypatch.setattr(
+        "prep.services.project_helpers.require_project_writable",
+        lambda pid: dummy_project,
+    )
+
+    build_mod.build_project(dummy_project.id)
+    assert srv._start_project_build.call_args.kwargs["included_paths"] == []
+    assert srv._start_project_build.call_args.kwargs["allow_empty_scope"] is True
+
+    build_mod.build_project(dummy_project.id, req=BuildRequest(included_paths=[]))
+    assert srv._start_project_build.call_args.kwargs["included_paths"] == []
+    assert srv._start_project_build.call_args.kwargs["allow_empty_scope"] is True
+
+
+def test_server_build_wrapper_forwards_allow_empty_scope(dummy_project, monkeypatch):
+    import prep.server as server_mod
+
+    seen: dict[str, Any] = {}
+
+    def fake_start(*args: Any, **kwargs: Any) -> bool:
+        seen.update(kwargs)
+        return True
+
+    monkeypatch.setattr(server_mod._bm, "start_project_build", fake_start)
+
+    assert server_mod._start_project_build(
+        dummy_project, None, None, None, 500_000, 100_000_000,
+        included_paths=[], allow_empty_scope=True,
+    )
+    assert seen["allow_empty_scope"] is True
+
+
 # ---------------------------------------------------------------------------
 # Unmocked: post-flight -> build manager -> CodeIndex for a registered repo
 # ---------------------------------------------------------------------------
