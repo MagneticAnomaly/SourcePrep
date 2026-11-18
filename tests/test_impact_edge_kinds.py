@@ -1,11 +1,12 @@
 """Phase 154 H1 (plan task 2.5): impact counts dependencies, not documents.
 
-``prep_impact`` followed every in-edge kind, so on SourcePrep 16 planning
-documents filled the dependents list of ``llm_client.py`` while real
-importers were cut by the caps. Impact now follows the dependency edge
-kinds by default, reports documents on their own line, accepts
-``edge_kinds`` end to end, and says "language not parsed" when an empty
-list is not evidence that nothing depends on the file.
+When ``prep_impact`` followed every in-edge kind, 16 planning documents
+filled the dependents list of SourcePrep's ``llm_client.py`` while real
+importers were cut by the caps. These tests pin the contract: impact
+follows the dependency edge kinds by default, reports documents on their
+own line, accepts ``edge_kinds`` end to end, and says "language not
+parsed" when an empty list is not evidence that nothing depends on the
+file.
 """
 from __future__ import annotations
 
