@@ -2,7 +2,7 @@
 
 Phase 154 · reference (index) · 2026-11-17
 
-This phase records a review of `ruvnet/open-claude-code` (OCC) and of Claude Code's real MCP client, made to find what SourcePrep's MCP server, distribution and LLM layer should take from them. It also records the SourcePrep defects the review verified along the way, and a plan to fix them. Status: research and planning complete; no code has changed. Every document here is internal: `docs/Phase*` is on the denylist in `tools/build_public_mirror.py`, and [07_DEFECTS_CRITICAL_HIGH.md](07_DEFECTS_CRITICAL_HIGH.md) describes an unfixed daemon exposure.
+This phase records a review of `ruvnet/open-claude-code` (OCC) and of Claude Code's real MCP client, made to find what SourcePrep's MCP server, distribution and LLM layer should take from them. It also records the SourcePrep defects the review verified along the way, and a plan to fix them. Status: research and planning complete. The first fixes landed on 2026-11-17 on this phase's branch (local only): C2, C3 layers 1 and 2, and H1; [07_DEFECTS_CRITICAL_HIGH.md](07_DEFECTS_CRITICAL_HIGH.md) "Status" says what each one leaves open, and the plan's task checkboxes in [10_IMPLEMENTATION_PLAN.md](10_IMPLEMENTATION_PLAN.md) are ticked for the tasks done. Every document here is internal: `docs/Phase*` is on the denylist in `tools/build_public_mirror.py`, and [07_DEFECTS_CRITICAL_HIGH.md](07_DEFECTS_CRITICAL_HIGH.md) describes an unfixed daemon exposure.
 
 ## Reading order
 

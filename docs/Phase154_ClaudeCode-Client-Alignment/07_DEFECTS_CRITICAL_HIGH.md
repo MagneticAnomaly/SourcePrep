@@ -6,13 +6,20 @@ This record covers the five defects that [SUMMARY.md](SUMMARY.md) rates critical
 
 ## Status
 
-| ID | Defect | Fix-first | Introduced | This branch | Local `main` and `origin/main` |
+| ID | Defect | Fix-first | Introduced | Research commit (`24e7bac9`) | Local `main` and `origin/main` |
 |---|---|---|---|---|---|
 | C1 | Every swarm coordinator and synthesis call raises `NameError` | #1 | `8d67ff94`, 2026-11-15 | Present | Fixed on local `main` by `c3f74e66` (2026-11-17). Still present on `origin/main` (`5864bc6e`) |
 | C2 | Deep enrichment empties the CodeIndex of projects that never set a scope | #2 | Merge `57706547`, 2026-04-28 | Present | Present |
 | C3 | Daemon open to DNS rebinding and cross-site simple requests by default | #3 | Opt-in token since `448dd676` (2026-02-21); daemon-hosted MCP since `aba99fad` (2026-09-10) | Present | Present |
 | H1 | Default Rust analyzer records the wrong module for Python from-imports and never sees relative imports | #4 | `5c561355` (2026-02-07); leaf-symbol matching `c4c4b9d2` (2026-02-25) | Present | Present |
 | H2 | Claude Code setup points at `.claude/mcp.json` with a `servers` key, which Claude Code never reads | #5 | `856f6e61` (2026-04-01); `mcpSetup.ts` `0cbf7f9b` (2026-05-06) | Present | Present |
+
+Fix status on branch `claude/pensive-mahavira-cf2a5d`, which was rebased onto local `main` and so carries C1's fix (2026-11-17, local only, not pushed):
+
+- C2: fixed by plan tasks 0.9-0.11 (one tri-state helper, `resolve_included_paths`; automatic builds refuse to empty a populated CodeIndex). Tasks 0.12 and 0.13 wait on Q128 and Q129, so indexes already at `empty_scope` stay empty until their next deep-enrichment run or a manual build.
+- C3: layers 1 and 2 (plan tasks 1.1-1.3 and the loopback half of 1.4): a Host allowlist, an Origin guard on writes, a narrowed CORS list, exact Origin checks on the MCP routes and the standalone transport, and a loopback-only dashboard dev server. Layers 3-7 (redaction, file modes, key hygiene, proxy hardening, the token) are still open, so saved keys remain in GET responses for any page that passes those two layers.
+- H1: fixed in the engine and on the impact path by plan tasks 2.3-2.5. Existing indexes keep the wrong graph until they are re-parsed, because task 2.1 (parser version stamps) is not done; the daemon also keeps the old engine until `prep_engine` is rebuilt and the daemon restarted.
+- H2: not started.
 
 Conventions used below:
 
