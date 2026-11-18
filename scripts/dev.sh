@@ -44,31 +44,25 @@ cleanup_all() {
 }
 trap cleanup_all EXIT INT TERM HUP
 
+# The dev page ports and their origins live in dev_origins.sh, which the
+# launchagent installer shares, so both supervisors allow the same pages.
+source "$SCRIPT_DIR/dev_origins.sh"
+
 # Port definitions
 DAEMON_PORT=8400
-DASHBOARD_PORT=5274
-STORYBOOK_PORT=6006
-STORYBOOK_PUBLIC_PORT=6007
+DASHBOARD_PORT=$PREP_DEV_DASHBOARD_PORT
+STORYBOOK_PORT=$PREP_DEV_STORYBOOK_PORT
+STORYBOOK_PUBLIC_PORT=$PREP_DEV_STORYBOOK_PUBLIC_PORT
 MARKETING_PORT=3000
 DOCS_PORT=3001
 SUPPORT_PORT=3002
 PAYMENTS_PORT=3003
 
-# The daemon refuses writes from browser origins it does not know and gives
-# them no CORS read access (src/prep/api/security.py). List the development
-# pages that call it from a browser, in both loopback spellings because the
-# pages build daemon URLs from window.location.hostname:
-#   - the dashboard dev server: its proxy keeps the page's Origin, and its
-#     /events stream and pipeline queue call the daemon directly;
-#   - Storybook (private and public preview): stories such as
-#     SidebarPipelineQueue pass a live daemon URL.
-# The daemon inherits this through the watchdog started below. An existing
-# PREP_DEV_ORIGINS is kept and extended.
-DEV_ORIGINS=""
-for port in $DASHBOARD_PORT $STORYBOOK_PORT $STORYBOOK_PUBLIC_PORT; do
-    DEV_ORIGINS="${DEV_ORIGINS:+$DEV_ORIGINS,}http://localhost:$port,http://127.0.0.1:$port"
-done
-export PREP_DEV_ORIGINS="${PREP_DEV_ORIGINS:+$PREP_DEV_ORIGINS,}$DEV_ORIGINS"
+# The daemon refuses writes and CORS reads from browser origins it does not
+# know (src/prep/api/security.py); dev_origins.sh lists the dev pages that
+# call it. The daemon inherits this through the watchdog started below. An
+# existing PREP_DEV_ORIGINS is kept and extended.
+export PREP_DEV_ORIGINS="${PREP_DEV_ORIGINS:+$PREP_DEV_ORIGINS,}$(prep_dev_origins)"
 
 # Colors for output
 RED='\033[0;31m'

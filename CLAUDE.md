@@ -165,6 +165,16 @@ under `~/.local/share/sourceprep/launchagent/`). Antigravity's direct stdio
 wiring tolerates daemon-down at client start (tool calls return a clean
 `DaemonUnavailableError` until the daemon is up).
 
+The daemon refuses writes and CORS reads from browser origins it does not
+know (`src/prep/api/security.py`). The plist sets `PREP_DEV_ORIGINS` to the
+dashboard and Storybook dev origins from `scripts/dev_origins.sh`, the same
+list `dev.sh` exports, so a dashboard dev server started on its own works
+against the agent's daemon. An agent installed before that gets
+`403 ORIGIN_NOT_ALLOWED` on dashboard writes until the installer is re-run,
+which restarts the daemon. `--print-plist` shows the plist without
+installing. A non-loopback `prep serve --host` also needs the names clients
+use listed in `PREP_ALLOWED_HOSTS`.
+
 ## Daemon State Location
 
 Phase 113 consolidated daemon-wide state (SQLite stores, ui_config,

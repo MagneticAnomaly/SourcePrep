@@ -102,6 +102,7 @@ Scorecards + manifests go in `docs/Phase145_Pipeline-UI-Reliability/`; screensho
 | Mistake | Reality |
 |---|---|
 | `scripts/dev.sh` to "fix the dashboard" | dev.sh kill-9s the daemon = ungated restart. Dashboard-only: `cd src/prep/dashboard && npm run dev`. |
+| Dashboard writes return `403 ORIGIN_NOT_ALLOWED` | The daemon lacks `PREP_DEV_ORIGINS` for the dev server's origin (a launchagent installed before the plist carried it). Re-running `scripts/install_launchagent.sh` fixes it but restarts the daemon, so rule 1 applies: unattended, stop and report. |
 | Restarting the daemon to "start clean" | Rule 1. Paused runs are load-bearing; unattended answer is stop-and-report. |
 | `playwright_smoke --modes initial` on a user project | That's `DELETE /index/destroy`. Targets are driven through run_session ops only. |
 | Rebuilding SourcePrep "because only incremental was banned" | SourcePrep is off-limits for every op — it's your own MCP context. |

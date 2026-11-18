@@ -15,6 +15,8 @@ middleware replaced, so the Host and Origin layers run exactly as they do in
 """
 from __future__ import annotations
 
+import plistlib
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -456,3 +458,99 @@ def test_standalone_transport_rejects_foreign_host(transport: TestClient) -> Non
     assert res.status_code == 403
     res = transport.post("/message?sessionId=nope", headers={"Host": "localhost:8401"}, json={})
     assert res.status_code == 404
+
+
+# ── Dev origins in the daemon's supervisors ─────────────────────
+
+REPO = Path(__file__).resolve().parents[1]
+INSTALL_LAUNCHAGENT = REPO / "scripts" / "install_launchagent.sh"
+DEV_ORIGINS_HELPER = REPO / "scripts" / "dev_origins.sh"
+DASHBOARD_DEV_ORIGINS = ("http://127.0.0.1:5274", "http://localhost:5274")
+
+
+def _launchagent_plist(tmp_path: Path, extra_env: dict[str, str] | None = None) -> dict:
+    """Render the launchagent plist without installing it.
+
+    A stub launchctl on PATH records any call, so a regression that made the
+    print action install the agent fails here instead of touching launchd.
+    """
+    stub_bin = tmp_path / "bin"
+    stub_bin.mkdir()
+    called = tmp_path / "launchctl-called"
+    launchctl = stub_bin / "launchctl"
+    launchctl.write_text(f"#!/bin/sh\ntouch '{called}'\nexit 99\n")
+    launchctl.chmod(0o755)
+    home = tmp_path / "home"
+    home.mkdir()
+    env = {"PATH": f"{stub_bin}:/usr/bin:/bin", "HOME": str(home), **(extra_env or {})}
+
+    res = subprocess.run(
+        ["bash", str(INSTALL_LAUNCHAGENT), "--print-plist"],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert not called.exists(), "printing the plist must not call launchctl"
+    assert not any(home.iterdir()), "printing the plist must not write under HOME"
+    assert res.returncode == 0, res.stderr
+    plist: dict = plistlib.loads(res.stdout.encode())
+    return plist
+
+
+def test_launchagent_plist_lists_the_dashboard_dev_origins(tmp_path: Path) -> None:
+    """The launchagent's daemon is the one the dashboard dev server proxies to
+    when it runs on its own (the uat-orchestrator and playwright-smoke
+    workflows), so it needs the dev origins as much as dev.sh's daemon does."""
+    env_vars = _launchagent_plist(tmp_path)["EnvironmentVariables"]
+    origins = env_vars["PREP_DEV_ORIGINS"].split(",")
+    for origin in DASHBOARD_DEV_ORIGINS:
+        assert origin in origins, origin
+    # The other keys the bootstrap needs are unchanged.
+    for key in ("PREP_PROJECT_ROOT", "PREP_DAEMON_PORT", "PREP_PYTHON_BIN", "PREP_AGENT_LOG_DIR"):
+        assert env_vars.get(key), key
+
+
+def test_launchagent_and_dev_sh_allow_the_same_dev_origins(tmp_path: Path) -> None:
+    """Both supervisors take the list from one helper, so whichever of them
+    owns :8400, the same pages work."""
+    plist_origins = _launchagent_plist(tmp_path)["EnvironmentVariables"]["PREP_DEV_ORIGINS"]
+    helper = subprocess.run(
+        ["bash", "-c", 'source "$1" && prep_dev_origins', "_", str(DEV_ORIGINS_HELPER)],
+        env={"PATH": "/usr/bin:/bin"},
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert helper.returncode == 0, helper.stderr
+    assert helper.stdout.strip() == plist_origins
+
+    dev_sh = (REPO / "scripts" / "dev.sh").read_text()
+    assert "dev_origins.sh" in dev_sh
+    assert "prep_dev_origins" in dev_sh
+
+
+def test_launchagent_plist_keeps_an_existing_dev_origins_value(tmp_path: Path) -> None:
+    env_vars = _launchagent_plist(
+        tmp_path, {"PREP_DEV_ORIGINS": "http://localhost:9999"}
+    )["EnvironmentVariables"]
+    origins = env_vars["PREP_DEV_ORIGINS"].split(",")
+    assert origins[0] == "http://localhost:9999"
+    for origin in DASHBOARD_DEV_ORIGINS:
+        assert origin in origins, origin
+
+
+def test_launchagent_daemon_serves_the_dashboard_dev_server(
+    daemon: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """End to end: the plist's environment admits the dev server's proxied
+    writes and gives its direct calls CORS read access on the real app."""
+    dev = "http://127.0.0.1:5274"
+    assert daemon.post(REBUILD, headers={"Origin": dev}).status_code == 403
+
+    env_vars = _launchagent_plist(tmp_path)["EnvironmentVariables"]
+    monkeypatch.setenv("PREP_DEV_ORIGINS", env_vars["PREP_DEV_ORIGINS"])
+    for origin in DASHBOARD_DEV_ORIGINS:
+        assert _reached_handler(daemon.post(REBUILD, headers={"Origin": origin})), origin
+        read = daemon.get("/health", headers={"Origin": origin})
+        assert read.headers.get("access-control-allow-origin") == origin, origin
