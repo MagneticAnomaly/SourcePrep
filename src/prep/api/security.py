@@ -145,6 +145,30 @@ def allowed_hosts() -> frozenset[str]:
     return LOOPBACK_HOSTS | _parse_allowed_hosts(os.environ.get(ALLOWED_HOSTS_ENV, ""))
 
 
+def bind_host_warning(bind_host: str) -> str | None:
+    """Explain why clients of a non-loopback bind will be refused, or None.
+
+    A client that connects through the bind address sends that address as
+    its Host, and the Host check refuses it unless it is a loopback name or
+    listed in ``PREP_ALLOWED_HOSTS``. The VS Code extension, for one, uses a
+    single setting as both the bind address and the address it connects to.
+    Without a startup warning the only hint is the body of each 403.
+    """
+    value = bind_host.strip()
+    # uvicorn takes IPv6 addresses without brackets; a Host header needs them.
+    if value.count(":") > 1 and not value.startswith("["):
+        value = f"[{value}]"
+    if host_is_allowed(value, allowed_hosts()):
+        return None
+    return (
+        f"--host {bind_host} is not a loopback address. The daemon refuses requests whose "
+        f"Host header is not 127.0.0.1, localhost, ::1 or a name in {ALLOWED_HOSTS_ENV} "
+        f"(403 HOST_NOT_ALLOWED), so clients that connect through {bind_host} or another "
+        f"address of this machine are refused. List the names and addresses they use in "
+        f"{ALLOWED_HOSTS_ENV}, comma-separated."
+    )
+
+
 # ── Origin policy ───────────────────────────────────────────────
 
 

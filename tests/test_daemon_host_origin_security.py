@@ -460,6 +460,61 @@ def test_standalone_transport_rejects_foreign_host(transport: TestClient) -> Non
     assert res.status_code == 404
 
 
+# ── Non-loopback binds ──────────────────────────────────────────
+
+
+def test_bind_host_warning_names_the_allowlist(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A client that connects through the bind address sends it as Host, so a
+    non-loopback bind without PREP_ALLOWED_HOSTS refuses its own clients (the
+    VS Code extension uses one setting for both)."""
+    from prep.api.security import bind_host_warning
+
+    monkeypatch.delenv("PREP_ALLOWED_HOSTS", raising=False)
+    for host in ("127.0.0.1", "localhost", "LOCALHOST", "::1", "[::1]"):
+        assert bind_host_warning(host) is None, host
+
+    for host in ("0.0.0.0", "192.168.1.5", "::", "build-box.lan"):
+        message = bind_host_warning(host)
+        assert message is not None, host
+        assert "PREP_ALLOWED_HOSTS" in message, host
+        assert host in message, host
+
+    monkeypatch.setenv("PREP_ALLOWED_HOSTS", "192.168.1.5,build-box.lan")
+    assert bind_host_warning("192.168.1.5") is None
+    assert bind_host_warning("build-box.lan") is None
+    assert bind_host_warning("0.0.0.0") is not None
+
+
+def test_prep_serve_warns_on_a_non_loopback_bind(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``prep serve --host`` prints the warning before the server starts.
+
+    uvicorn.run, configure and mount_dashboard are stubbed so nothing binds a
+    port or touches a data directory; the CLI and the security module run
+    as shipped.
+    """
+    import uvicorn
+    from typer.testing import CliRunner
+
+    import prep.cli as cli
+
+    runs: list[dict[str, Any]] = []
+    monkeypatch.setattr(uvicorn, "run", lambda *_a, **k: runs.append(k))
+    monkeypatch.setattr(server, "configure", lambda *_a, **_k: None)
+    monkeypatch.setattr(server, "mount_dashboard", lambda *_a, **_k: None)
+    monkeypatch.delenv("PREP_ALLOWED_HOSTS", raising=False)
+    runner = CliRunner()
+
+    res = runner.invoke(cli.app, ["serve", "--host", "0.0.0.0", "--port", "18999"])
+    assert res.exit_code == 0, res.output
+    assert "PREP_ALLOWED_HOSTS" in res.output
+    assert runs[-1]["host"] == "0.0.0.0"
+
+    res = runner.invoke(cli.app, ["serve", "--port", "18999"])
+    assert res.exit_code == 0, res.output
+    assert "PREP_ALLOWED_HOSTS" not in res.output
+    assert runs[-1]["host"] == "127.0.0.1"
+
+
 # ── Dev origins in the daemon's supervisors ─────────────────────
 
 REPO = Path(__file__).resolve().parents[1]
