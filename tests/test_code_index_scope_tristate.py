@@ -141,7 +141,36 @@ def test_watch_trigger_honours_named_scopes(never_scoped_project, monkeypatch):
 
     assert srv._start_project_build.call_count == 1
     assert srv._start_project_build.call_args.kwargs["included_paths"] == ["docs/"]
+    # server._start_project_build accepts the flag, so this pins that the
+    # watcher, an automatic trigger, never asks for it.
     assert srv._start_project_build.call_args.kwargs.get("allow_empty_scope", False) is False
+
+
+def test_watch_trigger_reads_the_scope_set_after_the_watcher_started(
+    never_scoped_project, monkeypatch
+):
+    """The trigger closure holds the Project the watcher started with. A
+    scope set or cleared later must still reach the build, so the trigger
+    reads it from the registry: here the start-time config has no key
+    (None) and the registry's has an explicit clear ([])."""
+    import dataclasses
+
+    from prep.api.routers.projects import watch as watch_mod
+    from prep.services import project_helpers as ph
+
+    trigger = _capture_watch_trigger(never_scoped_project)
+    cleared = dataclasses.replace(never_scoped_project, config={"included_paths": []})
+    monkeypatch.setattr(ph, "require_project", lambda pid: cleared)
+
+    srv = MagicMock()
+    srv._has_remote_index.return_value = False
+    srv._start_project_build.return_value = True
+    _activity_active(monkeypatch)
+    monkeypatch.setattr(watch_mod, "_srv", lambda: srv)
+
+    assert trigger(["main.py"]) is True
+
+    assert srv._start_project_build.call_args.kwargs["included_paths"] == []
 
 
 def test_build_endpoint_derives_scope_from_resolver_and_keeps_body_override(
