@@ -252,14 +252,23 @@ class BuildManager:
         hard_limit_bytes: int,
         use_gitignore: bool = False,
         included_paths: Optional[List[str]] = None,
+        allow_empty_scope: bool = False,
     ) -> bool:
+        """Start a CodeIndex build on a background thread.
+
+        ``allow_empty_scope`` lets an empty scope list replace a populated
+        index with an empty one. Only the scope build and the manual build
+        endpoint pass True, because they act on the user's own Knowledge
+        Scope; every automatic trigger leaves it False so a wrongly computed
+        empty scope keeps the index (see ``CodeIndex.build``).
+        """
         with self.build_lock:
             if self.is_project_building(project.id):
                 return False
 
             t = threading.Thread(
                 target=self._project_build_worker,
-                args=(project, roots, include_globs, exclude_globs, max_file_bytes, hard_limit_bytes, use_gitignore, included_paths),
+                args=(project, roots, include_globs, exclude_globs, max_file_bytes, hard_limit_bytes, use_gitignore, included_paths, allow_empty_scope),
                 daemon=True,
             )
             self.build_threads[project.id] = t
@@ -276,6 +285,7 @@ class BuildManager:
         hard_limit_bytes: int,
         use_gitignore: bool,
         included_paths: Optional[List[str]] = None,
+        allow_empty_scope: bool = False,
     ) -> None:
         pm = get_progress_manager()
         task_id = pm.start_task("index_build", project.id)
@@ -302,6 +312,7 @@ class BuildManager:
                 use_gitignore=use_gitignore,
                 progress_callback=_progress_cb,
                 included_paths=included_paths,
+                allow_empty_scope=allow_empty_scope,
             )
             self.last_build_result[project.id] = meta
             self.last_build_error.pop(project.id, None)

@@ -204,7 +204,25 @@ def delete_scope(project_id: str, scope_id: str) -> dict[str, Any]:
             code="GLOBAL_UNDELETABLE",
             message="global scope cannot be deleted",
         )
+    rec = scope_store.get(project_id, scope_id)
     deleted = scope_store.delete(project_id, scope_id)
+    if deleted and rec is not None and rec.paths:
+        # Paths that leave the scope get a scope build, as remove_paths
+        # gives them. That build is the only one allowed to empty a
+        # populated index, so without it deleting the last named scope over
+        # a cleared global scope would never be applied (Phase 154, C2).
+        from prep.services.project_helpers import compute_index_membership
+
+        membership_after = compute_index_membership(project_id)
+        paths_dropped_from_membership = [
+            p for p in rec.paths if not _is_covered_by_membership(p, membership_after)
+        ]
+        if paths_dropped_from_membership:
+            from prep.api.routers.scope import _ensure_build_fn_registered
+            from prep.services.scope_orchestrator import scope_orchestrator
+
+            _ensure_build_fn_registered(project_id)
+            scope_orchestrator.on_files_removed(project_id, paths_dropped_from_membership)
     _schedule_regen(project_id)
     return ok({"deleted": deleted})
 

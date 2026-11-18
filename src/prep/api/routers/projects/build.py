@@ -31,31 +31,19 @@ def build_project(project_id: str, full: bool = False, req: Optional[BuildReques
     max_file_bytes = int((cfg.get("max_file_bytes") or 500_000) if isinstance(cfg, dict) else 500_000)
     hard_limit_bytes = int((cfg.get("hard_limit_bytes") or 100_000_000) if isinstance(cfg, dict) else 100_000_000)
 
-    # Phase 24 SM-8 + 2026-05 follow-up + 2026-05-17 regression fix:
-    #   request body has paths     → use those (caller-explicit override)
-    #   request body absent/None   → derive from project state, but distinguish
-    #     "user has never touched scope" (legacy: embed everything) from
-    #     "user explicitly cleared scope" (tri-state: embed nothing).
-    #
-    # Signal: cfg["included_paths"] is only written by mutate_global_scope and
-    # scope endpoints — its absence means the user never engaged the panel.
-    # Equivalently, named scopes only exist if the user created them. If both
-    # signals are absent, fall back to None so a fresh `prep build` indexes
-    # the full repo (matching the pre-0251b538 behavior the dual-tier system
-    # was built on). The 2026-05 follow-up flipped this default to [], which
-    # silently neutered prep_search on every freshly-imported project — the
-    # trace graph would index everything while the CodeIndex indexed nothing.
+    # A request body with paths is a caller-explicit override. Otherwise the
+    # project's scope decides, through the helper every build trigger shares:
+    # None for a never-scoped project (embed the repo), [] only for an
+    # explicit clear. A [] default would empty the CodeIndex of every freshly
+    # imported project while the trace graph indexes all of it.
+    included_paths: list[str] | None
     if req is not None and req.included_paths is not None:
         included_paths = req.included_paths
     else:
-        from prep.core.scope_store import scope_store
-        from prep.services.project_helpers import compute_index_membership
-        cfg_has_global_scope = isinstance(cfg, dict) and "included_paths" in cfg
-        has_named_scopes = bool(scope_store.list(project_id))
-        if cfg_has_global_scope or has_named_scopes:
-            included_paths = sorted(compute_index_membership(project_id))
-        else:
-            included_paths = None
+        from prep.services.project_helpers import resolve_included_paths
+        included_paths = resolve_included_paths(
+            project_id, cfg if isinstance(cfg, dict) else None,
+        )
     logger.info(
         "build_project: req=%s, included_paths=%s",
         req,
@@ -71,10 +59,18 @@ def build_project(project_id: str, full: bool = False, req: Optional[BuildReques
         pass
 
     use_gitignore = bool(cfg.get("use_gitignore", True)) if isinstance(cfg, dict) else True
+    # Every in-repo caller of this endpoint (dashboard Build button, `prep
+    # build`, the MCP prep_build tool, the VS Code extension) is a person, or
+    # an agent acting for one, asking for a build against their own scope, so
+    # an empty scope may empty the index here. It is also the way to apply a clear whose scope build never
+    # ran: the scope orchestrator keeps pending changes in memory, so a daemon
+    # restart inside its debounce window loses them, and automatic builds
+    # refuse to empty a populated index (Phase 154, C2).
     started = _srv()._start_project_build(
         proj, None, include_globs, exclude_globs, max_file_bytes, hard_limit_bytes,
         use_gitignore=use_gitignore,
         included_paths=included_paths,
+        allow_empty_scope=True,
     )
     if not started:
         raise ApiException(status_code=409, code="BUILD_ALREADY_RUNNING", message="Build already running")

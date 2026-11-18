@@ -192,7 +192,7 @@ class PostFlightActions:
 
         try:
             from prep.services.build_manager import build_manager
-            from prep.services.project_helpers import compute_index_membership, require_project
+            from prep.services.project_helpers import require_project, resolve_included_paths
 
             project = require_project(project_id)
             cfg = project.config or {}
@@ -200,12 +200,14 @@ class PostFlightActions:
             exclude_globs = cfg.get("exclude_globs") or None
             max_file_bytes = int(cfg.get("max_file_bytes") or 500_000)
             hard_limit_bytes = int(cfg.get("hard_limit_bytes") or 100_000_000)
-            # Phase 120: source of truth is compute_index_membership (the
-            # deduped union of global scope + named scope paths). Tri-state
-            # semantics preserved: empty Set -> [] -> "embed nothing"; the
-            # earlier `or None` normalization conflated [] with None and
-            # caused full-repo walks on projects with cleared scope.
-            included_paths = sorted(compute_index_membership(project_id))
+            # None for a never-scoped project (embed the repo), [] only for
+            # an explicit clear. A sorted membership set cannot express
+            # "never set": it gives [], which empties the CodeIndex of every
+            # never-scoped project after each deep-enrichment run (Phase 154,
+            # C2). Post-flight is an automatic trigger, so it leaves
+            # allow_empty_scope at False: an empty result keeps a populated
+            # index instead of replacing it.
+            included_paths = resolve_included_paths(project_id, cfg)
             use_gitignore = bool(cfg.get("use_gitignore", True))
 
             started = build_manager.start_project_build(

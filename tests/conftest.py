@@ -121,6 +121,31 @@ def dummy_project(tmp_path, monkeypatch):
     return proj
 
 
+@pytest.fixture
+def never_scoped_project(tmp_path, monkeypatch):
+    """A project whose owner never opened the Scope panel.
+
+    ``dummy_project`` carries ``{"included_paths": []}``, the state an
+    explicit clear leaves behind. A freshly added or imported project has
+    no ``included_paths`` key at all, and CodeIndex builds must read that
+    as "embed the whole repo"; tests built only on ``dummy_project`` could
+    not tell the two states apart (Phase 154, C2).
+    """
+    from prep.core.project_registry import Project
+    proj = Project(
+        id="proj-never-scoped",
+        name="Never Scoped",
+        path=str(tmp_path),
+        mode="standalone",
+        config={},
+        created_at="2026-01-01T00:00:00Z",
+        updated_at="2026-01-01T00:00:00Z",
+    )
+    from prep.services import project_helpers as ph
+    monkeypatch.setattr(ph, "require_project", lambda pid: proj)
+    return proj
+
+
 class _FakeRegistry:
     def __init__(self, proj):
         self._proj = proj
