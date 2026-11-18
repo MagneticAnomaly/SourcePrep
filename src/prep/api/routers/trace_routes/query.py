@@ -518,12 +518,17 @@ def get_trace_impact(
     node_id: str,
     max_hops: int = 2,
     max_nodes: int = 30,
+    edge_kinds: list[str] | None = Query(None),
 ) -> Dict[str, Any]:
     """Return the reverse-dependency (impact) graph for a node.
 
     BFS traversal following in-edges (callers, importers) to answer
     "what depends on this?" and "what's the blast radius of changing this?"
+    ``edge_kinds`` (repeated or comma-separated) picks the edge kinds to
+    follow; without it the traversal follows ``DEPENDENCY_EDGE_KINDS`` and
+    documents are counted in ``doc_references`` instead.
     """
+    from prep.core.trace.models import DEPENDENCY_EDGE_KINDS
     from prep.server import _require_project, _get_project_trace_index
     proj = _require_project(project_id)
 
@@ -539,10 +544,17 @@ def get_trace_impact(
     if node is None:
         raise ApiException(status_code=404, code="NODE_NOT_FOUND", message=f"Node not found: {node_id}")
 
+    kinds = [
+        part.strip()
+        for value in (edge_kinds or [])
+        for part in str(value).split(",")
+        if part.strip()
+    ]
     result = trace_idx.get_impact_graph(
         node_id,
         max_hops=min(max_hops, 4),
         max_nodes=min(max_nodes, 100),
+        edge_kinds=kinds or DEPENDENCY_EDGE_KINDS,
     )
     return ok(result)
 

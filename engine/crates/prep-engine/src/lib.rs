@@ -886,6 +886,7 @@ fn score_files_for_role(
 
 #[pymodule]
 fn prep_engine(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add("PARSER_VERSION", prep_parser::PARSER_VERSION)?;
     m.add_function(wrap_pyfunction!(version, m)?)?;
     m.add_function(wrap_pyfunction!(supported_languages, m)?)?;
     m.add_function(wrap_pyfunction!(walk_repo, m)?)?;

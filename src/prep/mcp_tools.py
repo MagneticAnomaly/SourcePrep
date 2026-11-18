@@ -210,6 +210,21 @@ _CORE_TOOLS = [
                     "description": "Traversal depth. 1 = direct dependents only (default — a short, actionable list). 2+ = include transitive; expand when the direct list isn't enough.",
                     "default": 1,
                 },
+                "edge_kinds": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    # Keep the default list in step with DEPENDENCY_EDGE_KINDS in
+                    # prep/core/trace/models.py; importing it here would pull the
+                    # whole core package into MCP startup.
+                    "description": (
+                        "Edge kinds to follow. For direction='dependents' the default is "
+                        "code dependencies: imports, calls, inherits, implements, "
+                        "configures; documents that mention the file are counted on a "
+                        "separate line. Add 'references' or 'links_to' to list those "
+                        "documents as dependents. For 'dependencies' and 'all' the "
+                        "default is imports."
+                    ),
+                },
                 "scope": {
                     "type": "string",
                     "description": (
