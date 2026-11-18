@@ -173,7 +173,8 @@ main() {
     # It listens on loopback only: its proxy rewrites Host to the daemon's,
     # so a LAN client reaching it would get past the daemon's Host check.
     # Set PREP_DASHBOARD_HOST (read by vite.config.ts), e.g. 0.0.0.0, to opt
-    # in to LAN access.
+    # in to LAN access; a page loaded that way is read-only (vite.config.ts
+    # says why).
     log_info "Starting Dashboard frontend on port $DASHBOARD_PORT..."
     (source ~/.nvm/nvm.sh && nvm use 20 >/dev/null && cd "$PROJECT_ROOT/src/prep/dashboard" && npm run dev -- --port $DASHBOARD_PORT --open) &
     DASHBOARD_PID=$!

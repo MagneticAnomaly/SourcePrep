@@ -16,11 +16,24 @@ export default defineConfig({
     extensions: ['.ts', '.tsx', '.js', '.jsx', '.json'],
   },
   server: {
-    // Loopback unless PREP_DASHBOARD_HOST opts in to a wider bind. The proxy
-    // below rewrites Host to 127.0.0.1:8400 (changeOrigin), so a LAN client
-    // reaching this server would get past the daemon's Host allowlist.
-    host: process.env.PREP_DASHBOARD_HOST ?? '127.0.0.1',
-    cors: true,
+    // The proxy below rewrites Host to 127.0.0.1:8400 (changeOrigin), so the
+    // daemon's Host allowlist cannot tell proxied requests from local ones.
+    // Two settings keep the proxy from reopening what the daemon closes:
+    //  - host: loopback only, which keeps other machines out. `||` rather
+    //    than `??`, because an empty PREP_DASHBOARD_HOST would bind every
+    //    interface. Setting it (e.g. 0.0.0.0) opts in to LAN access, but a
+    //    page loaded from http://<lan-ip>:5274 is read-only: the daemon
+    //    refuses its proxied writes unless that origin is in
+    //    PREP_DEV_ORIGINS, and its direct /events and pipeline-queue calls go
+    //    to <lan-ip>:8400, where the daemon does not listen.
+    //  - cors: false, which keeps other browser origins from reading proxied
+    //    daemon responses (saved API keys included). `true` sends
+    //    `Access-Control-Allow-Origin: *`, and leaving it unset falls back to
+    //    Vite's default, which admits every localhost port. Nothing needs
+    //    CORS from this server: the dashboard, its HMR socket and the Tauri
+    //    dev webview all load from this server's own origin.
+    host: process.env.PREP_DASHBOARD_HOST || '127.0.0.1',
+    cors: false,
     port: 5274,
     strictPort: false,
     fs: {
