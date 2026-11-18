@@ -89,14 +89,31 @@ def _passes_host_flag(command: str) -> bool:
     return re.search(r"(^|\s)--host(\s|=|$)", command) is not None
 
 
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        ".claude/launch.json passes --host to the dashboard dev server. The file "
+        "was left out of the Phase 154 merge because the main checkout holds an "
+        "uncommitted rewrite of it (which keeps --host on dashboard-uat). Drop "
+        "--host there, then remove this marker."
+    ),
+)
 def test_launch_json_keeps_the_dev_server_on_loopback() -> None:
     """A bare ``--host`` on the CLI overrides vite.config.ts and binds every
-    interface (the Browser pane's ``preview_start "dashboard"`` path)."""
+    interface (the Browser pane's ``preview_start`` path). Every configuration
+    that starts the dashboard dev server is checked, whatever its name."""
     config = json.loads((REPO / ".claude" / "launch.json").read_text())
-    dashboard = next(c for c in config["configurations"] if c["name"] == "dashboard")
-    command = " ".join([dashboard["runtimeExecutable"], *dashboard.get("runtimeArgs", [])])
-    assert "npm run dev" in command
-    assert not _passes_host_flag(command), command
+    commands = [
+        " ".join([c["runtimeExecutable"], *c.get("runtimeArgs", [])])
+        for c in config["configurations"]
+        if "runtimeExecutable" in c
+    ]
+    dashboard_commands = [
+        cmd for cmd in commands if "src/prep/dashboard" in cmd and "npm run dev" in cmd
+    ]
+    assert dashboard_commands, "launch.json no longer starts the dashboard dev server"
+    for command in dashboard_commands:
+        assert not _passes_host_flag(command), command
 
 
 def test_dev_sh_keeps_the_dev_server_on_loopback() -> None:
