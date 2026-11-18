@@ -220,8 +220,11 @@ async def _feature_gate_handler(request, exc: FeatureGateError):
 # app's webview and the origins in PREP_DEV_ORIGINS get read access. Any
 # other localhost port is refused: a page served there (a dev server, a docs
 # preview, a notebook) could otherwise read saved API keys.
-# PREP_CORS_ALLOW_ALL=1 opens CORS headers to every origin for local
-# experiments; the Host and Origin guards below still apply.
+# PREP_CORS_ALLOW_ALL=1 sends "Access-Control-Allow-Origin: *", which lets
+# every website the user opens read every GET response, saved API keys from
+# /global/config included. The Host and Origin guards below do not stop
+# that: they refuse foreign Hosts and cross-site writes, not cross-site
+# reads. Use it only for short local experiments.
 if os.environ.get("PREP_CORS_ALLOW_ALL"):
     app.add_middleware(
         CORSMiddleware,

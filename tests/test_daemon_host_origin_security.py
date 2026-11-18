@@ -156,6 +156,49 @@ async def test_websocket_handshake_with_foreign_host_is_refused() -> None:
         assert ws.receive_text() == "hello"
 
 
+async def test_websocket_handshake_with_foreign_origin_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A WebSocket handshake is not CORS-gated, and from a cross-site page it
+    carries an allowed Host, so only its Origin tells the page apart. The
+    guard checks it whatever ``methods`` says, so a WebSocket route added
+    later is not open to cross-site WebSocket hijacking."""
+    from starlette.applications import Starlette
+    from starlette.middleware import Middleware
+    from starlette.routing import WebSocketRoute
+    from starlette.websockets import WebSocket, WebSocketDisconnect
+
+    from prep.api.security import OriginGuardMiddleware
+
+    monkeypatch.delenv("PREP_DEV_ORIGINS", raising=False)
+    monkeypatch.delenv("PREP_ALLOWED_HOSTS", raising=False)
+
+    async def echo(ws: WebSocket) -> None:
+        await ws.accept()
+        await ws.send_text("hello")
+        await ws.close()
+
+    # The daemon's configuration: HTTP writes only.
+    app = Starlette(
+        routes=[WebSocketRoute("/ws", echo)],
+        middleware=[Middleware(OriginGuardMiddleware)],
+    )
+    client = TestClient(app, base_url=DAEMON)
+    # websocket_connect sends Host "testserver" whatever base_url says.
+    host = {"Host": "127.0.0.1:8400"}
+
+    for origin in (EVIL, "null", "http://localhost:3000", "http://localhost.evil.com"):
+        with pytest.raises(WebSocketDisconnect) as refused:
+            with client.websocket_connect("/ws", headers={**host, "Origin": origin}):
+                pass
+        assert refused.value.code == 1008, origin
+
+    # Native clients send no Origin; a same-origin page sends the daemon's.
+    for extra in ({}, {"Origin": DAEMON}):
+        with client.websocket_connect("/ws", headers={**host, **extra}) as ws:
+            assert ws.receive_text() == "hello"
+
+
 async def test_lifespan_passes_through_the_host_middleware() -> None:
     from prep.api.security import LoopbackHostMiddleware
 
@@ -218,8 +261,22 @@ def test_same_origin_write_is_allowed(daemon: TestClient) -> None:
 
 
 def test_tauri_origins_may_write(daemon: TestClient) -> None:
-    for origin in ("tauri://localhost", "https://tauri.localhost", "http://tauri.localhost"):
+    for origin in ("tauri://localhost", "https://tauri.localhost"):
         assert _reached_handler(daemon.post(REBUILD, headers={"Origin": origin})), origin
+
+
+def test_http_tauri_localhost_is_not_an_app_origin(daemon: TestClient) -> None:
+    """The desktop app is Tauri v1 without dangerousUseHttpScheme, so its
+    Windows webview is https://tauri.localhost. Browsers and the OS resolve
+    *.localhost to loopback, so http://tauri.localhost is whatever local web
+    server listens on port 80: another localhost page, not the app."""
+    origin = "http://tauri.localhost"
+    res = daemon.post(REBUILD, headers={"Origin": origin})
+    assert res.status_code == 403
+    assert _error_code(res) == "ORIGIN_NOT_ALLOWED"
+
+    read = daemon.get("/global/config", headers={"Origin": origin})
+    assert "access-control-allow-origin" not in read.headers
 
 
 def test_dev_origin_from_env_is_allowed(

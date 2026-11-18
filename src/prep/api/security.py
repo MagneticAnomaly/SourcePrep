@@ -51,11 +51,12 @@ DEV_ORIGINS_ENV = "PREP_DEV_ORIGINS"
 LOOPBACK_HOSTS: frozenset[str] = frozenset({"127.0.0.1", "localhost", "::1"})
 
 # Webview origins of the Tauri desktop app: macOS and Linux load the UI from
-# tauri://localhost; Windows uses https://tauri.localhost, or
-# http://tauri.localhost when the webview runs with the http scheme.
-APP_ORIGINS: frozenset[str] = frozenset(
-    {"tauri://localhost", "https://tauri.localhost", "http://tauri.localhost"}
-)
+# tauri://localhost, Windows from https://tauri.localhost. The http spelling
+# is left out on purpose: the app is Tauri v1 without dangerousUseHttpScheme,
+# and *.localhost resolves to loopback, so http://tauri.localhost is any local
+# web server on port 80. Add it only together with a per-install token if
+# the app ever moves to the http scheme.
+APP_ORIGINS: frozenset[str] = frozenset({"tauri://localhost", "https://tauri.localhost"})
 
 # The methods a cross-site page can use for side effects. GET and HEAD stay
 # open: without rebinding, which the Host check stops, a cross-site page
@@ -274,6 +275,10 @@ class OriginGuardMiddleware:
     method. The daemon checks writes only, since the Host check already stops
     a cross-site page from reading GET responses. The standalone MCP
     transport checks every method because its GET opens an MCP session.
+
+    WebSocket handshakes are checked whatever ``methods`` says. CORS does not
+    gate them, and a cross-site page opening ``ws://127.0.0.1:8400`` sends an
+    allowed Host, so the Origin is the only thing that marks it as foreign.
     """
 
     def __init__(self, app: ASGIApp, methods: AbstractSet[str] | None = WRITE_METHODS) -> None:
@@ -281,9 +286,12 @@ class OriginGuardMiddleware:
         self.methods = None if methods is None else frozenset(m.upper() for m in methods)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http" or (
-            self.methods is not None and scope["method"] not in self.methods
-        ):
+        kind = scope["type"]
+        if kind == "http":
+            if self.methods is not None and scope["method"] not in self.methods:
+                await self.app(scope, receive, send)
+                return
+        elif kind != "websocket":
             await self.app(scope, receive, send)
             return
         headers = Headers(scope=scope)
@@ -293,11 +301,14 @@ class OriginGuardMiddleware:
             return
         logger.warning(
             "Refused %s %s with Origin %s; allowed: same origin, the desktop app and %s",
-            scope["method"],
+            scope.get("method", "WEBSOCKET"),
             scope.get("path", ""),
             _for_log(origin),
             DEV_ORIGINS_ENV,
         )
+        if kind == "websocket":
+            await send({"type": "websocket.close", "code": _WS_POLICY_VIOLATION, "reason": ""})
+            return
         response = _refusal(
             "ORIGIN_NOT_ALLOWED",
             "Requests from this web origin are not allowed.",
