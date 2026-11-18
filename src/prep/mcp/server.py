@@ -94,6 +94,20 @@ from prep.mcp_tools import TOOLS
 # Imported from mcp_tools.py
 
 
+def _normalize_edge_kinds(value: Any) -> list[str] | None:
+    """An ``edge_kinds`` argument as a list of kind names, or ``None``.
+
+    Agents send a comma-separated string even where the schema declares an
+    array; iterating such a string yields its characters, and the request
+    went out as ``edge_kinds=i,m,p,o,r,t,s``.
+    """
+    if value is None:
+        return None
+    items = value.split(",") if isinstance(value, str) else list(value)
+    kinds = [str(k).strip() for k in items if str(k).strip()]
+    return kinds or None
+
+
 # =============================================================================
 # MCP Server Implementation
 # =============================================================================
@@ -1820,8 +1834,9 @@ class MCPServer:
 
         # Build query params
         params = [f"direction={direction}", f"max_nodes={max_nodes}"]
-        if edge_kinds:
-            params.append(f"edge_kinds={','.join(edge_kinds)}")
+        kinds = _normalize_edge_kinds(edge_kinds)
+        if kinds:
+            params.append(f"edge_kinds={','.join(kinds)}")
         query_string = "&".join(params)
 
         data = await self._api_get(
@@ -1915,9 +1930,7 @@ class MCPServer:
             max_hops = 1
 
         query = f"max_hops={max_hops}&max_nodes=30"
-        if isinstance(edge_kinds, str):
-            edge_kinds = edge_kinds.split(",")
-        kinds = [str(k).strip() for k in (edge_kinds or []) if str(k).strip()]
+        kinds = _normalize_edge_kinds(edge_kinds)
         if kinds:
             query += f"&edge_kinds={','.join(kinds)}"
 
@@ -1957,6 +1970,16 @@ class MCPServer:
         else:
             lines.append(f"Impact analysis for: {target_name or node_id}")
         lines.append(f"Total dependents found: {len(dependents)}")
+        # The list is capped at 30; the daemon counts distinct direct
+        # dependents before the cap, so say how many the list leaves out
+        # instead of presenting a capped list as the whole.
+        shown_direct = sum(1 for d in dependents if d.get("distance") == 1)
+        total_direct = data.get("total_direct")
+        truncated = bool(data.get("truncated"))
+        if isinstance(total_direct, int) and total_direct > shown_direct:
+            lines.append(f"Direct dependents: {total_direct}, showing {shown_direct}")
+        elif truncated:
+            lines.append(f"More dependents exist beyond these {len(dependents)}.")
         # Documents are counted apart from dependents: a document that
         # mentions a file does not break when the file changes.
         try:
@@ -1971,13 +1994,19 @@ class MCPServer:
         # the graph extracts no imports from; only an explicit False counts,
         # so an older daemon without the field keeps the plain wording.
         language_parsed = data.get("language_parsed") is not False
+        language = target.get("language") or "unknown"
         unparsed_note = ""
         if not language_parsed:
-            language = target.get("language") or "unknown"
             unparsed_note = (
                 f"language not parsed (language: {language}): the graph extracts no "
                 "imports from this file type, so files that depend on it cannot be listed."
             )
+        # A language whose common dependency forms the graph only partly
+        # sees: an empty list there is not evidence of no dependents.
+        partial_note = ""
+        if language_parsed and data.get("dependency_coverage") == "partial":
+            reason = data.get("coverage_note") or "some dependency forms are not tracked"
+            partial_note = f"the graph does not see every {language} dependency: {reason}."
 
         if dependents:
             d1 = [d for d in dependents if d.get("distance") == 1]
@@ -2004,10 +2033,16 @@ class MCPServer:
                     "\nShowing direct dependents only (depth 1). "
                     "Call again with max_hops=2 to include transitive dependents."
                 )
-            if unparsed_note:
-                lines.append(f"\nNote: {unparsed_note}")
+            if unparsed_note or partial_note:
+                lines.append(f"\nNote: {unparsed_note or partial_note}")
         elif unparsed_note:
             lines.append(f"No dependents reported: {unparsed_note}")
+        elif partial_note:
+            lines.append(f"No dependents found in the graph, which may be incomplete: {partial_note}")
+        elif doc_references > 0:
+            # Documents point here, so "no reverse dependencies" would be
+            # false; only code dependents are absent.
+            lines.append("No code dependents found; only the documents counted above refer to it.")
         else:
             lines.append("No dependents found — this node has no reverse dependencies.")
 
@@ -2031,6 +2066,8 @@ class MCPServer:
             "target": target,
             "dependents": dependents,
             "total_dependents": len(dependents),
+            "total_direct": total_direct if isinstance(total_direct, int) else shown_direct,
+            "truncated": truncated,
             "doc_references": doc_references,
             "language_parsed": language_parsed,
             "applied_scope": _impact_applied_scope,
@@ -4784,6 +4821,9 @@ class MCPServer:
                 if not args.get("file_path") and not args.get("symbol") and not args.get("node_id"):
                     raise InvalidParamsError("prep_impact requires file_path or symbol")
                 direction = args.get("direction", "dependents")
+                # One normalization for every direction: the schema
+                # documents edge_kinds for all three.
+                impact_edge_kinds = _normalize_edge_kinds(args.get("edge_kinds"))
                 if direction == "all":
                     # Full neighborhood -- use trace_neighbors backend
                     node_id = args.get("symbol") or args.get("node_id", "")
@@ -4792,7 +4832,7 @@ class MCPServer:
                     result = await self.tool_trace_neighbors(
                         node_id=node_id,
                         direction="both",
-                        edge_kinds=args.get("edge_kinds"),
+                        edge_kinds=impact_edge_kinds,
                         max_nodes=args.get("max_nodes", 25),
                         project_override=project_override,
                     )
@@ -4817,7 +4857,7 @@ class MCPServer:
                     result = await self.tool_trace_neighbors(
                         node_id=node_id,
                         direction="out",
-                        edge_kinds=args.get("edge_kinds"),
+                        edge_kinds=impact_edge_kinds,
                         max_nodes=args.get("max_nodes", 25),
                         project_override=project_override,
                     )
@@ -4842,7 +4882,7 @@ class MCPServer:
                         max_hops=args.get("max_hops", 1),
                         scope=args.get("scope"),  # Phase 120
                         project_override=project_override,
-                        edge_kinds=args.get("edge_kinds"),
+                        edge_kinds=impact_edge_kinds,
                     )
                 # Phase 50: Nudge if prep hasn't been called yet
                 if not self._prep_called and isinstance(result, dict):

@@ -35,10 +35,6 @@ _MAX_CONCEPT_TITLES = 3
 _MAX_DEPENDENT_NAMES = 4
 _MAX_OBS_SNIPPET = 90
 
-# Cap for the neighbor query; counts above this are reported as N+ ("50+
-# direct dependents") rather than traversed further.
-_MAX_DEPENDENT_SCAN = 200
-
 
 def _relativize(proj_path: str, requested: str) -> str:
     """Normalize an absolute-or-relative path to project-relative."""
@@ -105,28 +101,30 @@ def _direct_dependents(project_id: str, rel_path: str) -> dict[str, Any]:
     if node is None:
         return {"count": 0, "names": [], "hub": False}
 
-    # The same edge kinds prep_impact follows, so the brief and the tool
-    # report the same dependents. Documents are excluded by construction
-    # (bug-6.2 class — a live corpus has thousands of doc->code
-    # 'references' edges that would dominate the brief and the HUB test).
-    neighbors = trace_idx.get_neighbors(
-        node_id,
-        direction="in",
-        edge_kinds=list(DEPENDENCY_EDGE_KINDS),
-        max_nodes=_MAX_DEPENDENT_SCAN,
-    )
-    sources: list[str] = []
-    for edge in neighbors.get("in_edges", []):
-        src = edge.get("source", "")
-        # Only file-level sources are actionable dependents, and a file
-        # that imports the target on two lines is one dependent.
-        if src.startswith("file:") and src[5:] not in sources:
-            sources.append(src[5:])
-    count = min(len(sources), _MAX_DEPENDENT_SCAN)
+    # Counted by the same helper and edge kinds as prep_impact's
+    # total_direct, so the brief and the tool report the same number.
+    # Documents are excluded by construction (bug-6.2 class — a live
+    # corpus has thousands of doc->code 'references' edges that would
+    # dominate the brief and the HUB test), and distinct importers are
+    # counted before any cap, because the parser emits one edge per
+    # import statement.
+    direct = trace_idx.get_direct_dependents(node_id, edge_kinds=DEPENDENCY_EDGE_KINDS)
+    names: list[str] = []
+    for item in direct["dependents"]:
+        source = str(item["edge"].get("source", ""))
+        path = item["node"].get("file_path") or (
+            source[5:] if source.startswith("file:") else source
+        )
+        if path and path not in names:
+            names.append(path)
+        if len(names) >= _MAX_DEPENDENT_NAMES:
+            break
+    count = int(direct["total"])
     return {
         "count": count,
-        "capped": len(sources) >= _MAX_DEPENDENT_SCAN,
-        "names": sources[:_MAX_DEPENDENT_NAMES],
+        # The edge window filled, so the count is a lower bound.
+        "capped": bool(direct["truncated"]),
+        "names": names,
         "hub": count >= _HUB_IN_DEGREE,
     }
 

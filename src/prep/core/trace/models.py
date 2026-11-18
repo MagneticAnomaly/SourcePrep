@@ -26,13 +26,25 @@ DEPENDENCY_EDGE_KINDS: tuple[str, ...] = (
 # them as a count beside the dependents instead of mixing them in.
 DOC_REFERENCE_EDGE_KINDS: tuple[str, ...] = ("references", "links_to")
 
-# Languages whose Rust analyzer (prep_parser::parse_file) extracts the edges
-# a file's dependents come from: imports for code, links and references for
-# markdown. A file in any other language has no dependents in the graph even
-# when other files use it, so an empty impact list is not evidence.
+# Languages whose files the graph can find dependents of: the Rust analyzer
+# (prep_parser::parse_file) extracts their imports, links or references and
+# the resolver maps them to files. A file in any other language has no
+# dependents in the graph even when other files use it, so an empty impact
+# list is not evidence. C and C++ are absent: #include targets are recorded
+# but never resolved to files.
 DEPENDENCY_PARSED_LANGUAGES = frozenset({
-    "python", "typescript", "javascript", "go", "rust", "java", "c", "cpp", "markdown",
+    "python", "typescript", "javascript", "go", "rust", "java", "markdown",
 })
+
+# Languages in DEPENDENCY_PARSED_LANGUAGES with a common dependency form the
+# graph does not track, and what that form is. Impact on such a file says
+# its list may be incomplete instead of asserting there are no dependents.
+PARTIAL_DEPENDENCY_LANGUAGES: dict[str, str] = {
+    "rust": (
+        "Rust `mod` declarations and grouped `use crate::{...}` imports are not "
+        "tracked, so a module reached only through them shows no dependents"
+    ),
+}
 
 PYTHON_EXTENSIONS = {".py"}
 TYPESCRIPT_EXTENSIONS = {".ts", ".tsx", ".js", ".jsx"}
