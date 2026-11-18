@@ -6,8 +6,10 @@ live index with an empty one (``build.mode == "empty_scope"``). That is
 right when a user clears the Knowledge Scope and wrong when an automatic
 trigger (post-flight, the watcher) computes an empty set by mistake, which
 is how C2 silently wiped never-scoped projects. ``allow_empty_scope``
-defaults to False; only the scope endpoints, which act on a user's explicit
-clear, pass True.
+defaults to False; only the scope endpoints and the manual build endpoint,
+which act on a user's own scope, pass True. The refusal covers only the
+empty scope list (``included_paths == []``) that C2 produced: a scope or a
+glob set that matches no file on disk still empties the index.
 """
 
 from __future__ import annotations
@@ -44,16 +46,63 @@ def test_automatic_build_refuses_to_empty_a_populated_index(mini_repo, tmp_path,
     assert (idx_dir / "documents.json").read_text() == docs_before
     assert idx.is_loaded()
 
-    warnings = [
-        r for r in caplog.records
-        if r.levelno == logging.WARNING and "code_index_empty_refused" in r.getMessage()
-    ]
+    warnings = _refusal_warnings(caplog)
     assert len(warnings) == 1
+    # The likeliest way to get here is a stored scope the user already
+    # cleared, so the message names the way to apply it instead of telling
+    # the user to clear it again.
+    message = warnings[0].getMessage()
+    assert "empty Knowledge Scope" in message
+    assert "manual build" in message
+    assert "Clear the scope" not in message
 
     from prep.core.audit_log import get_audit_log
     events = get_audit_log().query(event_type="code_index_empty_refused")
     assert len(events) == 1
     assert events[0].details["files_total"] == before["build"]["files_total"]
+
+
+def _refusal_warnings(caplog: Any) -> list[logging.LogRecord]:
+    return [
+        r for r in caplog.records
+        if r.levelno == logging.WARNING and "code_index_empty_refused" in r.getMessage()
+    ]
+
+
+def test_scope_whose_paths_vanished_empties_the_index(mini_repo, tmp_path, caplog):
+    """The refusal guards only the empty scope list C2 produced. A non-empty
+    scope that matches no file on disk any more (the scoped file was deleted
+    or renamed) must not keep serving chunks of a file that is gone."""
+    idx_dir = tmp_path / "index"
+    idx = CodeIndex(index_dir=idx_dir, embedder=FakeEmbedder())
+    idx.build(repo_root=mini_repo, include_globs=_GLOBS, included_paths=["utils.py"])
+    assert json.loads((idx_dir / "manifest.json").read_text())["build"]["files_total"] == 1
+
+    (mini_repo / "utils.py").unlink()
+    with caplog.at_level(logging.WARNING, logger="prep.core.index"):
+        CodeIndex(index_dir=idx_dir, embedder=FakeEmbedder()).build(
+            repo_root=mini_repo, include_globs=_GLOBS, included_paths=["utils.py"],
+        )
+
+    assert json.loads((idx_dir / "documents.json").read_text()) == []
+    assert json.loads((idx_dir / "manifest.json").read_text())["build"]["files_total"] == 0
+    assert _refusal_warnings(caplog) == []
+
+
+def test_unscoped_build_matching_no_files_empties_the_index(mini_repo, tmp_path, caplog):
+    """With no scope at all (None), an index whose globs match nothing any
+    more reflects the disk, as it did before the refusal existed."""
+    idx_dir = tmp_path / "index"
+    _populated_index(mini_repo, idx_dir)
+
+    with caplog.at_level(logging.WARNING, logger="prep.core.index"):
+        CodeIndex(index_dir=idx_dir, embedder=FakeEmbedder()).build(
+            repo_root=mini_repo, include_globs=["**/*.rs"], included_paths=None,
+        )
+
+    assert json.loads((idx_dir / "documents.json").read_text()) == []
+    assert json.loads((idx_dir / "manifest.json").read_text())["build"]["files_total"] == 0
+    assert _refusal_warnings(caplog) == []
 
 
 def test_explicit_clear_still_empties_a_populated_index(mini_repo, tmp_path):

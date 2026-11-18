@@ -245,12 +245,15 @@ class CodeIndex:
             included_paths: Optional list of relative paths (files/folders) to restrict indexing to.
                            When provided and non-empty, only files whose relative path is in this
                            set (or under a folder in this set) will be indexed.
-            allow_empty_scope: Whether a build that matches no files may replace a
-                           populated index with an empty one. Only a user's explicit
-                           Knowledge Scope clear passes True. Automatic triggers leave it
-                           False, because a wrongly computed empty scope would otherwise
-                           wipe the index silently (Phase 154, C2); such a build keeps the
-                           index, logs a WARNING and records ``code_index_empty_refused``.
+            allow_empty_scope: Whether an empty scope list (``included_paths=[]``) may
+                           replace a populated index with an empty one. Callers acting
+                           on the user's own scope (the scope build, a manual build)
+                           pass True. Automatic triggers leave it False, because a
+                           wrongly computed ``[]`` would otherwise wipe the index
+                           silently (Phase 154, C2); such a build keeps the index, logs
+                           a WARNING and records ``code_index_empty_refused``. A
+                           ``None`` or non-empty scope that matches no file still
+                           empties the index, since its files are gone from disk.
 
         Returns:
             Build metadata. When an empty build is refused, the manifest of the
@@ -732,19 +735,21 @@ class CodeIndex:
         #      but `docs == []`). Surface that as before — it indicates an
         #      embedder/IO problem, not an empty scope.
         #
-        # Case 1 replaces the live index, so only a caller acting on a user's
-        # explicit clear may do it to a populated one (`allow_empty_scope`).
-        # An automatic trigger can compute an empty set by mistake, and the
-        # wipe that follows is silent (Phase 154, C2); refusing keeps the
-        # index and makes the miss loud.
+        # Case 1 replaces the live index. When the cause is an empty scope
+        # list, only a caller acting on the user's own scope may do that to
+        # a populated index (`allow_empty_scope`): an automatic trigger can
+        # compute `[]` by mistake, and the wipe that follows is silent
+        # (Phase 154, C2), so refusing keeps the index and makes the miss
+        # loud. A scope or glob set that matches no file on disk is not that
+        # mistake: the files are gone, and keeping their chunks would serve
+        # citations to files that no longer exist.
         if not docs:
             if total_files == 0:
-                live_manifest = self._live_manifest()
+                scope_is_empty = included_paths is not None and len(included_paths) == 0
+                live_manifest = self._live_manifest() if scope_is_empty else {}
                 live_files_total = _manifest_files_total(live_manifest)
-                if live_files_total > 0 and not allow_empty_scope:
-                    self._record_empty_build_refused(
-                        live_files_total, included_paths, selected_roots,
-                    )
+                if scope_is_empty and live_files_total > 0 and not allow_empty_scope:
+                    self._record_empty_build_refused(live_files_total)
                     return live_manifest
                 emb_dim = int(getattr(self.embedder, "dim", 0) or 0)
                 empty_embeddings = (
@@ -927,19 +932,16 @@ class CodeIndex:
             return dict(self._manifest)
         return data if isinstance(data, dict) else dict(self._manifest)
 
-    def _record_empty_build_refused(
-        self,
-        live_files_total: int,
-        included_paths: list[str] | None,
-        selected_roots: list[str] | None,
-    ) -> None:
-        scope = "unset" if included_paths is None else f"{len(included_paths)} path(s)"
+    def _record_empty_build_refused(self, live_files_total: int) -> None:
+        # The stored scope is most likely already empty (the user cleared it
+        # and the scope build that would apply it never ran), so the message
+        # names the way to apply it rather than asking for another clear.
         message = (
             f"Kept the CodeIndex at {self.index_dir} ({live_files_total} files) instead of "
-            f"replacing it with an empty one: this build matched 0 files "
-            f"(included_paths={scope}, roots={selected_roots or 'all'}) and did not come "
-            f"from an explicit Knowledge Scope clear. Clear the scope to empty the index "
-            f"on purpose."
+            f"replacing it with an empty one: an automatic build received an empty "
+            f"Knowledge Scope (included_paths=[]), and only a scope edit or a manual build "
+            f"may empty a populated index. If the scope was cleared on purpose, start a "
+            f"manual build (the dashboard's Build button or `prep build`) to apply it."
         )
         logger.warning("code_index_empty_refused: %s", message)
         try:
@@ -950,8 +952,6 @@ class CodeIndex:
                 message=message,
                 index_dir=str(self.index_dir),
                 files_total=live_files_total,
-                included_paths_count=None if included_paths is None else len(included_paths),
-                roots=list(selected_roots or []),
             )
         except Exception:
             logger.debug("Could not record code_index_empty_refused audit event", exc_info=True)
