@@ -8,15 +8,17 @@ ignored relative-import dots for months (07_DEFECTS_CRITICAL_HIGH.md, H1).
 
 This test runs the real binding and the real Python analyzer, unmocked,
 over one fixture package that covers absolute, relative, dot-only,
-aliased, parenthesised, wildcard, function-local and src-layout imports.
+aliased, parenthesised, wildcard, function-local, src-layout,
+nested-root, script-directory and case-mismatched imports.
 
-It skips when the importable ``prep_engine`` was built before the fix,
-detected by parsing one from-import, so a checkout whose venv still
-holds an older build stays green until ``maturin develop`` is re-run.
+It skips when the importable ``prep_engine`` reports a ``PARSER_VERSION``
+older than the one this test was written against (or none, which means a
+build from before the stamp existed), so a checkout whose venv still
+holds an older build stays green until ``maturin develop`` is re-run. A
+current build that regresses fails instead of skipping.
 """
 from __future__ import annotations
 
-import tempfile
 from pathlib import Path
 
 import pytest
@@ -25,27 +27,16 @@ prep_engine = pytest.importorskip("prep_engine")
 
 from prep.core.trace.analyzers.python_analyzer import PythonAnalyzer  # noqa: E402
 
-
-def _engine_reads_from_import_modules() -> bool:
-    """True when the loaded binding records the module of a from-import.
-
-    Builds before the H1 fix give ``ext:c`` (the last imported name) for
-    ``from a.b import c`` even when ``a/b.py`` exists.
-    """
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        (root / "a").mkdir()
-        (root / "a" / "b.py").write_text("")
-        result = prep_engine.parse_file("probe.py", "from a.b import c\n", "python", str(root))
-        targets = {e.target for e in result.edges if e.kind == "imports"}
-    return targets == {"file:a/b.py"}
-
+# The prep_parser::PARSER_VERSION whose import resolution this module pins.
+REQUIRED_PARSER_VERSION = 1
 
 pytestmark = pytest.mark.skipif(
-    not _engine_reads_from_import_modules(),
+    getattr(prep_engine, "PARSER_VERSION", 0) < REQUIRED_PARSER_VERSION,
     reason=(
-        "the importable prep_engine predates the Phase 154 H1 import-extractor "
-        "fix; rebuild it (cd engine && maturin develop --release) to run this test"
+        f"the importable prep_engine reports PARSER_VERSION "
+        f"{getattr(prep_engine, 'PARSER_VERSION', None)}, older than "
+        f"{REQUIRED_PARSER_VERSION}; rebuild it (cd engine && maturin develop "
+        "--release) to run this test"
     ),
 )
 
@@ -90,6 +81,25 @@ FIXTURE: dict[str, str] = {
         "from . import util as u\n"
     ),
     "uses_src.py": "from srclib.util import f\n",
+    # The submodule file is config.py, so `Config` is an attribute of the
+    # package however the filesystem compares case.
+    "casepkg/__init__.py": "",
+    "casepkg/config.py": "",
+    "casepkg/sub.py": "from . import Config\n",
+    "case_user.py": "from casepkg import Config\n",
+    # A package rooted below the repository root imports itself by name.
+    "backend/app/__init__.py": "",
+    "backend/app/models.py": "",
+    "backend/app/api.py": (
+        "from app.models import User\nimport app.models\nfrom app import models\n"
+    ),
+    # A script directory (no __init__.py) is on sys.path for its scripts.
+    "scripts/helper.py": "",
+    "scripts/main.py": "import helper\nfrom helper import x\n",
+    # Four dots from pkg/sub/ climb above the repository root.
+    "pkg/sub/climb.py": "from .... import x\n",
+    "dup.py": "from os import path; from os import sep\n",
+    "cont.py": "import os.\\\n    path\n",
 }
 
 
@@ -103,28 +113,29 @@ def _write_fixture(root: Path) -> None:
         path.write_text(content)
 
 
-def _rust_imports(root: Path) -> set[Triple]:
-    edges: set[Triple] = set()
+def _rust_imports(root: Path) -> list[Triple]:
+    edges: list[Triple] = []
     for rel, content in FIXTURE.items():
         result = prep_engine.parse_file(rel, content, "python", str(root))
         for e in result.edges:
             if e.kind == "imports":
-                edges.add((e.source, e.target, e.import_str or ""))
-    return edges
+                edges.append((e.source, e.target, e.import_str or ""))
+    return sorted(edges)
 
 
-def _python_imports(root: Path) -> set[Triple]:
-    edges: set[Triple] = set()
+def _python_imports(root: Path) -> list[Triple]:
+    edges: list[Triple] = []
     for rel, content in FIXTURE.items():
         _nodes, analyzer_edges = PythonAnalyzer(rel, content, root).analyze()
         for e in analyzer_edges:
             if e.kind == "imports":
-                edges.add((e.source, e.target, str(e.metadata.get("import", ""))))
-    return edges
+                edges.append((e.source, e.target, str(e.metadata.get("import", ""))))
+    return sorted(edges)
 
 
 def test_rust_and_python_analyzers_agree_on_imports(tmp_path: Path) -> None:
     _write_fixture(tmp_path)
+    # Lists, not sets: a duplicate edge in one analyzer is a disagreement.
     rust = _rust_imports(tmp_path)
     python = _python_imports(tmp_path)
 
@@ -134,9 +145,11 @@ def test_rust_and_python_analyzers_agree_on_imports(tmp_path: Path) -> None:
         f"only Rust: {sorted(rust_pairs - python_pairs)}\n"
         f"only Python: {sorted(python_pairs - rust_pairs)}"
     )
-    # Same edges should also name the same module.
+    # Same edges should also name the same module, the same number of times.
     assert rust == python, (
-        f"only Rust: {sorted(rust - python)}\nonly Python: {sorted(python - rust)}"
+        f"only Rust: {sorted(set(rust) - set(python))}\n"
+        f"only Python: {sorted(set(python) - set(rust))}\n"
+        f"Rust: {rust}\nPython: {python}"
     )
 
     # Both analyzers could agree by being wrong in the same way; pin the
@@ -157,13 +170,24 @@ def test_rust_and_python_analyzers_agree_on_imports(tmp_path: Path) -> None:
         ("file:app.py", "ext:typing"),
         ("file:uses_src.py", "file:src/srclib/util.py"),    # src layout
         ("file:src/srclib/consumer.py", "file:src/srclib/util.py"),
+        ("file:case_user.py", "file:casepkg/__init__.py"),  # case mismatch
+        ("file:casepkg/sub.py", "file:casepkg/__init__.py"),
+        ("file:backend/app/api.py", "file:backend/app/models.py"),  # nested root
+        ("file:scripts/main.py", "file:scripts/helper.py"),  # script directory
+        ("file:dup.py", "ext:os"),
+        ("file:cont.py", "ext:os.path"),                    # line continuation
     }
     assert expected <= rust_pairs, f"missing: {sorted(expected - rust_pairs)}"
 
     forbidden_targets = {
         "ext:Path", "ext:List", "ext:Optional", "ext:join", "ext:helper",
-        "ext:VALUE", "ext:x", "ext:__future__",
+        "ext:VALUE", "ext:x", "ext:__future__", "file:casepkg/Config.py",
+        "ext:app", "ext:app.models",
     }
     assert not {t for _, t in rust_pairs} & forbidden_targets
     # An unresolvable relative import cannot name a third-party package.
     assert not any("missing" in t for _, t in rust_pairs)
+    # Neither can one that climbs above the repository root.
+    assert not any(s == "file:pkg/sub/climb.py" for s, _ in rust_pairs)
+    # Each statement on dup.py's one line imports `os`: one dependency.
+    assert [t for s, t, _ in rust if s == "file:dup.py"] == ["ext:os"]
