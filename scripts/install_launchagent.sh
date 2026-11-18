@@ -19,16 +19,27 @@
 #   scripts/install_launchagent.sh            # install + load (daemon starts now)
 #   scripts/install_launchagent.sh --status   # show agent + daemon state
 #   scripts/install_launchagent.sh --unload   # stop the agent (daemon exits)
+#   scripts/install_launchagent.sh --print-plist  # print the plist, install nothing
 #
 # Env overrides (captured into the plist at install time):
 #   PREP_PROJECT_ROOT   project root            (default: this script's repo)
 #   PREP_DAEMON_PORT    port                     (default: 8400)
 #   PREP_PYTHON_BIN     venv python to exec      (default: <root>/.venv/bin/python)
+#   PREP_DEV_ORIGINS    extra browser origins    (kept, then extended with the
+#                       dashboard and Storybook dev origins from dev_origins.sh)
+#
+# The daemon refuses writes and CORS reads from browser origins it does not
+# know (src/prep/api/security.py). The dashboard dev server run on its own
+# (`cd src/prep/dashboard && npm run dev`) proxies to this agent's daemon, so
+# the plist carries the same PREP_DEV_ORIGINS that dev.sh exports. An agent
+# installed before that needs this script re-run to pick it up.
 #
 # Idempotent: re-running replaces the bootstrap + plist and reloads the agent.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=dev_origins.sh
+source "$SCRIPT_DIR/dev_origins.sh"
 PROJECT_ROOT="${PREP_PROJECT_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 LABEL="com.magneticanomaly.sourceprep.daemon"
 PLIST="$HOME/Library/LaunchAgents/${LABEL}.plist"
@@ -38,6 +49,7 @@ BOOTSTRAP_DST="$AGENT_DIR/launchagent_bootstrap.sh"
 LOG_DIR="${PREP_AGENT_LOG_DIR:-$AGENT_DIR}"
 DAEMON_PORT="${PREP_DAEMON_PORT:-8400}"
 PYTHON_BIN="${PREP_PYTHON_BIN:-$PROJECT_ROOT/.venv/bin/python}"
+DEV_ORIGINS="${PREP_DEV_ORIGINS:+$PREP_DEV_ORIGINS,}$(prep_dev_origins)"
 
 ACTION="${1:-install}"
 
@@ -54,7 +66,51 @@ _daemon_running() {
   nc -z 127.0.0.1 "$DAEMON_PORT" >/dev/null 2>&1
 }
 
+_render_plist() {
+  cat <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>${LABEL}</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>${BOOTSTRAP_DST}</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PREP_PROJECT_ROOT</key>
+    <string>${PROJECT_ROOT}</string>
+    <key>PREP_DAEMON_PORT</key>
+    <string>${DAEMON_PORT}</string>
+    <key>PREP_PYTHON_BIN</key>
+    <string>${PYTHON_BIN}</string>
+    <key>PREP_AGENT_LOG_DIR</key>
+    <string>${LOG_DIR}</string>
+    <key>PREP_DEV_ORIGINS</key>
+    <string>${DEV_ORIGINS}</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>${LOG_DIR}/launchagent.log</string>
+  <key>StandardErrorPath</key>
+  <string>${LOG_DIR}/launchagent.log</string>
+  <key>ProcessType</key>
+  <string>Background</string>
+</dict>
+</plist>
+EOF
+}
+
 case "$ACTION" in
+  --print-plist)
+    _render_plist
+    ;;
+
   --status)
     if _plist_loaded; then echo "agent: loaded (label $LABEL)"; else echo "agent: NOT loaded"; fi
     if _daemon_running; then echo "daemon: listening on :$DAEMON_PORT"; else echo "daemon: NOT listening on :$DAEMON_PORT"; fi
@@ -82,41 +138,7 @@ case "$ACTION" in
     cp "$BOOTSTRAP_SRC" "$BOOTSTRAP_DST"
     chmod +x "$BOOTSTRAP_DST"
 
-    cat > "$PLIST" <<EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key>
-  <string>${LABEL}</string>
-  <key>ProgramArguments</key>
-  <array>
-    <string>${BOOTSTRAP_DST}</string>
-  </array>
-  <key>EnvironmentVariables</key>
-  <dict>
-    <key>PREP_PROJECT_ROOT</key>
-    <string>${PROJECT_ROOT}</string>
-    <key>PREP_DAEMON_PORT</key>
-    <string>${DAEMON_PORT}</string>
-    <key>PREP_PYTHON_BIN</key>
-    <string>${PYTHON_BIN}</string>
-    <key>PREP_AGENT_LOG_DIR</key>
-    <string>${LOG_DIR}</string>
-  </dict>
-  <key>RunAtLoad</key>
-  <true/>
-  <key>KeepAlive</key>
-  <true/>
-  <key>StandardOutPath</key>
-  <string>${LOG_DIR}/launchagent.log</string>
-  <key>StandardErrorPath</key>
-  <string>${LOG_DIR}/launchagent.log</string>
-  <key>ProcessType</key>
-  <string>Background</string>
-</dict>
-</plist>
-EOF
+    _render_plist > "$PLIST"
 
     # Replace any previously loaded copy, then bootstrap the new one.
     if _plist_loaded; then

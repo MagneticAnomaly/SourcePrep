@@ -20,6 +20,18 @@ _SRC = Path(__file__).resolve().parent.parent / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
+# The daemon refuses any Host header that is not a loopback name (DNS
+# rebinding defence, prep.api.security). Starlette's TestClient sends
+# "Host: testserver" unless given a base_url, so allow that one name for the
+# suite. The middleware reads PREP_ALLOWED_HOSTS per request, so setting it
+# here, before any test builds a client, covers every app. Tests of the
+# allowlist itself delete the variable to check the shipped defaults.
+_allowed_hosts = [
+    h.strip() for h in os.environ.get("PREP_ALLOWED_HOSTS", "").split(",") if h.strip()
+]
+if "testserver" not in _allowed_hosts:
+    os.environ["PREP_ALLOWED_HOSTS"] = ",".join([*_allowed_hosts, "testserver"])
+
 
 @pytest.fixture(autouse=True)
 def _unlock_all_features(monkeypatch):

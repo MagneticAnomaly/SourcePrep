@@ -231,6 +231,15 @@ def serve(
     """
     console.print(f"[green]Starting Prep server on {host}:{port}...[/green]")
 
+    from rich.markup import escape
+
+    from prep.api.security import bind_host_warning
+
+    bind_warning = bind_host_warning(host)
+    if bind_warning:
+        # escape(): a bracketed IPv6 bind address would otherwise parse as markup.
+        console.print(f"[yellow]Warning:[/yellow] {escape(bind_warning)}", highlight=False)
+
     import uvicorn
     from prep.server import app as fastapi_app, configure, mount_dashboard
 
