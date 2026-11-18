@@ -4,8 +4,9 @@ Python AST-based analyzer for extracting symbols and imports.
 from __future__ import annotations
 
 import ast
+import os
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, List, Optional, Tuple
 
 from prep.core.ids import (
     stable_edge_id,
@@ -16,8 +17,9 @@ from prep.core.ids import (
 from ..models import TraceNode, TraceEdge
 
 # Package roots, relative to the repository root, that absolute imports
-# resolve from: "" for flat layouts, "src" for the src layout. Must equal
-# PYTHON_SOURCE_ROOTS in engine/crates/prep-parser/src/python.rs, because
+# resolve from after the importer's own root (see _importer_root): "" for
+# flat layouts, "src" for the src layout. Must equal PYTHON_SOURCE_ROOTS in
+# engine/crates/prep-parser/src/python.rs, because
 # tests/test_import_analyzer_parity.py holds the two analyzers to the same
 # import edges.
 PYTHON_SOURCE_ROOTS = ("", "src")
@@ -44,6 +46,14 @@ class PythonAnalyzer:
         self.nodes: List[TraceNode] = []
         self.edges: List[TraceEdge] = []
         self._file_node_id = stable_file_node_id(file_path)
+        # Entry names per directory read for exact-case checks, and the ids
+        # of the import edges emitted so far.
+        self._listings: dict[Path, frozenset[str] | None] = {}
+        self._emitted: set[str] = set()
+        self._roots: list[str] = []
+        for root in (self._importer_root(), *PYTHON_SOURCE_ROOTS):
+            if root not in self._roots:
+                self._roots.append(root)
 
     def analyze(self) -> Tuple[List[TraceNode], List[TraceEdge]]:
         try:
@@ -189,6 +199,14 @@ class PythonAnalyzer:
         if module_needed:
             self._add_import_edge(module, lineno)
 
+    def _push_import_edge(self, edge: TraceEdge) -> None:
+        # Two statements on one line that import the same module are one
+        # dependency, and duplicate ids are ambiguous downstream.
+        if edge.id in self._emitted:
+            return
+        self._emitted.add(edge.id)
+        self.edges.append(edge)
+
     def _add_resolved_edge(self, import_str: str, resolved: str, lineno: int, relative: bool) -> None:
         target_id = stable_file_node_id(resolved)
         disambiguator = f"{import_str}:{lineno}"
@@ -196,7 +214,7 @@ class PythonAnalyzer:
         metadata: dict[str, Any] = {"confidence": 1.0, "import": import_str, "line": lineno}
         if relative:
             metadata["relative"] = True
-        self.edges.append(
+        self._push_import_edge(
             TraceEdge(
                 id=edge_id,
                 kind="imports",
@@ -214,7 +232,7 @@ class PythonAnalyzer:
             ext_id = stable_external_module_id(module)
             disambiguator = f"{module}:{lineno}"
             edge_id = stable_edge_id("imports", self._file_node_id, ext_id, disambiguator)
-            self.edges.append(
+            self._push_import_edge(
                 TraceEdge(
                     id=edge_id,
                     kind="imports",
@@ -224,9 +242,46 @@ class PythonAnalyzer:
                 )
             )
 
+    def _importer_root(self) -> str:
+        """The directory Python puts on sys.path for this file.
+
+        That is the first directory above the file without an
+        ``__init__.py``: the script directory for a file outside a package,
+        the parent of the top-most package otherwise (pytest's rootdir
+        insertion picks the same one). Without it a package rooted at
+        ``backend/app/`` could not import itself as ``app``.
+        """
+        dirs = self.file_path.split("/")[:-1]
+        while dirs and self._is_file(_rel_join("/".join(dirs), "__init__.py")):
+            dirs.pop()
+        return "/".join(dirs)
+
+    def _is_file(self, rel: str) -> bool:
+        """Whether ``rel`` is a file with exactly this case in every part.
+
+        Python matches module file names case-sensitively, while
+        ``is_file()`` on APFS and NTFS does not: a probe for
+        ``pkg/Config.py`` found ``pkg/config.py`` and emitted an edge to a
+        node that does not exist.
+        """
+        if not rel or not (self.repo_root / rel).is_file():
+            return False
+        directory = self.repo_root
+        for part in rel.split("/"):
+            if directory not in self._listings:
+                try:
+                    self._listings[directory] = frozenset(os.listdir(directory))
+                except OSError:
+                    self._listings[directory] = None
+            names = self._listings[directory]
+            if names is None or part not in names:
+                return False
+            directory = directory / part
+        return True
+
     def _first_existing(self, candidates: list[str]) -> str | None:
         for candidate in candidates:
-            if (self.repo_root / candidate).is_file():
+            if self._is_file(candidate):
                 return candidate
         return None
 
@@ -241,8 +296,11 @@ class PythonAnalyzer:
         # file_path is repo-relative POSIX; string parts keep "." out of ids.
         package = self.file_path.split("/")[:-1]
         for _ in range(level - 1):
-            if package:
-                package.pop()
+            # Climbing above the repository root is an ImportError in
+            # Python; there is nothing to depend on.
+            if not package:
+                return
+            package.pop()
         module_path = module.replace(".", "/")
         base_dir = _rel_join("/".join(package), module_path)
         prefix = "." * level
@@ -274,7 +332,7 @@ class PythonAnalyzer:
 
     def _resolve_import(self, module: str) -> Optional[str]:
         module_path = module.replace(".", "/")
-        for root in PYTHON_SOURCE_ROOTS:
+        for root in self._roots:
             resolved = self._first_existing([
                 _rel_join(root, f"{module_path}.py"),
                 _rel_join(root, module_path, "__init__.py"),
