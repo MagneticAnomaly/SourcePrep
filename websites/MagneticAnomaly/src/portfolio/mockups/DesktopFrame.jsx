@@ -20,13 +20,13 @@
 
 export default function DesktopFrame({ title, children, className = '', hideChrome = false }) {
   return (
-    <div className={`aspect-[1078/799] bg-void border border-white/10 rounded-xl shadow-[0_20px_60px_-15px_rgba(0,0,0,0.8)] relative overflow-hidden flex flex-col ${className}`}>
+    <div className={`aspect-[1078/799] bg-void border border-white/15 rounded-xl md:rounded-2xl shadow-[0_32px_90px_-15px_rgba(0,0,0,0.92),0_0_1px_1px_rgba(255,255,255,0.08)] relative overflow-hidden flex flex-col ${className}`}>
       {!hideChrome && (
-        <div className="h-6 border-b border-white/10 bg-white/5 flex items-center px-2 space-x-1.5 z-10 relative">
-          <div className="w-2.5 h-2.5 rounded-full bg-white/20" />
-          <div className="w-2.5 h-2.5 rounded-full bg-white/20" />
-          <div className="w-2.5 h-2.5 rounded-full bg-white/20" />
-          <span className="ml-4 font-mono text-[10px] text-white/30 tracking-widest">{title}</span>
+        <div className="h-6 md:h-7 border-b border-white/10 bg-[#0A0B10] flex items-center px-3 space-x-1.5 z-10 relative">
+          <div className="w-2.5 h-2.5 rounded-full bg-white/25" />
+          <div className="w-2.5 h-2.5 rounded-full bg-white/25" />
+          <div className="w-2.5 h-2.5 rounded-full bg-white/25" />
+          <span className="ml-4 font-mono text-[10px] text-white/40 tracking-widest">{title}</span>
         </div>
       )}
       {/* Content area — variant supplies the inner / screen / placeholder. */}

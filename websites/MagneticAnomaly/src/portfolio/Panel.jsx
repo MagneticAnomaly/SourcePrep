@@ -18,18 +18,19 @@ export default function Panel({ index, panel }) {
   const Variant = mockupVariants[panel.mockup.type];
 
   return (
-    <div className={`${panelClass} absolute inset-0 w-full h-full flex flex-col justify-center px-2 sm:px-4 md:px-8 max-md:justify-start max-md:pb-2`}>
-      <div className="payload-card w-full relative glass-panel rounded-[2.5rem] p-2 md:p-3 overflow-hidden transition-all duration-700 hover:border-titan/50 hover:shadow-[0_0_40px_rgba(229,141,87,0.15)] md:bg-void/80 min-h-[500px] md:min-h-[min(650px,72vh)] max-md:h-full max-md:rounded-[2rem] max-md:flex max-md:flex-col">
-        {panel.cardOverlay && (
-          <div className="absolute inset-0 bg-gradient-to-br from-titan/5 to-transparent opacity-0 hover:opacity-100 transition-opacity duration-500" />
-        )}
-        <div className="relative z-10 w-full h-full p-4 md:p-14 flex flex-col lg:flex-row gap-4 md:gap-8 lg:gap-12 items-center max-md:items-start max-md:min-h-0">
+    <div className={`${panelClass} absolute inset-0 w-full h-full flex flex-col justify-center max-w-[1680px] mx-auto px-5 sm:px-8 md:pl-12 md:pr-28 lg:pl-16 lg:pr-36 xl:pl-20 xl:pr-44 max-md:justify-start max-md:pb-2`}>
+      <div className="payload-card w-full h-full relative flex flex-col justify-center max-md:justify-start max-md:max-w-[440px] max-md:mx-auto">
+        <div className="relative z-10 w-full h-full flex flex-col md:flex-row gap-4 md:gap-8 lg:gap-12 xl:gap-16 items-center max-md:items-start max-md:min-h-0">
 
-          {/* Text Column */}
-          <div className="w-full lg:w-5/12 max-md:shrink-0">
-            <div className="flex flex-row items-center justify-between mb-6 gap-4">
-              <div className="flex items-center space-x-4">
-                <div className="w-10 h-10 md:w-12 md:h-12 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center overflow-hidden flex-shrink-0">
+          {/* Text Column — unboxed architectural dossier with soft localized contrast aura */}
+          <div className="w-full md:w-[42%] lg:w-[38%] xl:w-[36%] max-md:shrink-0 relative drop-shadow-[0_2px_12px_rgba(0,0,0,0.95)]">
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -inset-x-8 -inset-y-10 md:-inset-x-14 md:-inset-y-14 rounded-full bg-[radial-gradient(ellipse_at_center,rgba(3,3,5,0.96)_0%,rgba(3,3,5,0.86)_48%,rgba(3,3,5,0.42)_72%,transparent_92%)] -z-10"
+            />
+            <div className="flex flex-row items-center justify-between mb-3.5 md:mb-6 gap-4">
+              <div className="flex items-center space-x-3.5 md:space-x-4">
+                <div className="w-11 h-11 md:w-14 md:h-14 rounded-xl md:rounded-2xl bg-white/[0.06] border border-white/15 shadow-[0_10px_30px_rgba(0,0,0,0.5)] flex items-center justify-center overflow-hidden flex-shrink-0">
                   {panel.icon ? (
                     <img src={panel.icon} alt={`${panel.name} Icon`} className="w-full h-full object-cover" />
                   ) : (
@@ -37,7 +38,7 @@ export default function Panel({ index, panel }) {
                   )}
                 </div>
                 <div>
-                  <span className="font-mono text-xs text-telemetry tracking-widest block">
+                  <span className="font-mono text-[11px] md:text-xs text-titan/90 tracking-widest block">
                     {panel.tagMobile ? (
                       // A panel can carry a shorter bracket tag for mobile
                       // (the Halbert platform list); one renders per breakpoint.
@@ -49,18 +50,24 @@ export default function Panel({ index, panel }) {
                       panel.tag
                     )}
                   </span>
-                  <h4 className="font-sans text-2xl md:text-3xl font-bold text-ice">{panel.name}</h4>
+                  <h4 className="font-sans text-2xl md:text-3xl lg:text-4xl font-bold text-ice tracking-tight">{panel.name}</h4>
                 </div>
               </div>
               {panel.url && (
-                <a href={panel.url} target="_blank" rel="noreferrer" className="md:hidden flex-shrink-0 w-10 h-10 flex items-center justify-center rounded-xl bg-white/5 hover:bg-titan text-ice hover:text-void border border-white/10 hover:border-titan transition-all">
+                <a
+                  href={panel.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  aria-label={`Visit ${panel.name} website`}
+                  className="md:hidden flex-shrink-0 w-11 h-11 flex items-center justify-center rounded-xl bg-white/[0.06] hover:bg-titan text-ice hover:text-void border border-white/15 hover:border-titan transition-all"
+                >
                   <ExternalLink className="w-4 h-4" />
                 </a>
               )}
             </div>
 
-            <p className="font-mono text-[11px] md:text-sm text-telemetry max-md:text-[#A1AAB5] mb-4 md:mb-6 leading-relaxed">
-              <strong className="text-ice">{panel.tagline}</strong><br /><br />
+            <p className="font-mono text-[11px] md:text-[13px] lg:text-sm text-telemetry max-md:text-[#B0B8C3] mb-3.5 md:mb-6 leading-relaxed max-w-[54ch]">
+              <strong className="text-ice text-xs md:text-[15px]">{panel.tagline}</strong><br /><br />
               {panel.blurbCompact ? (
                 // A panel can carry a trimmed blurb for mobile; one renders
                 // per breakpoint. Panels without one (SourcePrep — its full
@@ -74,15 +81,24 @@ export default function Panel({ index, panel }) {
               )}
             </p>
 
-            <div className="space-y-1.5 md:space-y-2 mb-4 md:mb-8 font-mono text-[10px] md:text-xs text-telemetry max-md:text-[#A1AAB5]">
+            <div className="space-y-1.5 md:space-y-2.5 mb-4 md:mb-8 font-mono text-[10px] md:text-xs text-ice/85 max-md:text-[#B0B8C3]">
               {panel.bullets.map((b) => (
-                <p key={b} className="flex items-center"><span className="w-1.5 h-1.5 rounded-full bg-titan mr-2"></span> {b}</p>
+                <p key={b} className="flex items-center">
+                  <span className="w-1.5 h-1.5 rounded-full bg-titan shadow-[0_0_8px_rgba(229,141,87,0.8)] mr-2.5 shrink-0"></span>
+                  {b}
+                </p>
               ))}
             </div>
 
             {panel.url && (
-              <a href={panel.url} target="_blank" rel="noreferrer" className="hidden md:inline-block font-mono text-xs bg-white/5 hover:bg-titan hover:text-void text-ice border border-white/10 hover:border-titan px-8 py-4 rounded-full transition-all uppercase tracking-wider">
-                View Website
+              <a
+                href={panel.url}
+                target="_blank"
+                rel="noreferrer"
+                className="hidden md:inline-flex items-center gap-2.5 font-mono text-xs bg-white/[0.06] hover:bg-titan hover:text-void text-ice border border-white/15 hover:border-titan px-8 py-4 rounded-full transition-all duration-300 uppercase tracking-wider shadow-[0_12px_32px_rgba(0,0,0,0.45)] hover:scale-[1.03]"
+              >
+                <span>View Website</span>
+                <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
               </a>
             )}
           </div>

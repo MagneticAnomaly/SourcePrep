@@ -63,43 +63,14 @@ function desktopContent({ src, alt, label, emoji, labelClass }) {
 
 export default function TabletDesktopMockup({ innerClass, desktop }) {
   return (
-    <div className="w-full lg:w-7/12 sm:scale-75 md:scale-100 origin-top relative max-md:min-h-0 max-md:flex-1 max-md:flex max-md:items-start max-md:justify-center md:h-[min(600px,68vh)]">
+    <div className="w-full md:w-[58%] lg:w-[62%] xl:w-[64%] md:h-full relative max-md:min-h-0 max-md:flex-1 max-md:flex max-md:items-start max-md:justify-center">
       {/* Mobile (<768px): same 2-state vertical reveal as md+ — tablet first,
-          then the desktop dashboard scrolls in during the inner-anim window.
-          Both breakpoint copies carry `innerClass`; the hidden one animating
-          invisibly is harmless.
-
-          SIZING — the stage is the COLUMN, never a device. Earlier this clip
-          was `w-[300px] h-[420px]`, sized to the tablet, which capped the
-          desktop (a `w-full` child of the clip) at 300px however wide the
-          column got — and the 420px height then needed a column-level
-          `scale-[0.85]` to fit the ~357px mobile slot, shrinking the desktop
-          again to 255px against SourcePrep's full 324px. Both are gone. The
-          clip is now `w-full aspect-[20/21]` — the same column-width,
-          aspect-driven stage the phones hybrid uses — so the desktop renders
-          at the column width, identical to SourcePrep's, and each state sizes
-          its OWN device inside it.
-
-          The tablet is sized off the PHONES, not off the cell. A phone is
-          `w-[46.5%]` (PhoneFrame), so at 1.5 phones wide — `w-[69.75%]` — a
-          3/4 plate stands 0.6975 x 4/3 = 0.93 x the column width, which is a
-          phone's own height to within a pixel. It therefore reads as a
-          tablet (half again as wide as a phone) while sharing the phones'
-          height, and inherits their ~0.12W of slack inside the 1.05W stage.
-          It must NOT be `h-full`: that pinned it to the full stage height,
-          made it the tallest device on the site, and left it zero buffer, so
-          it was the first thing Safari's chrome cut off on a real phone. */}
+          then the desktop dashboard scrolls in during the inner-anim window. */}
       <div className="md:hidden w-full aspect-[20/21] overflow-hidden relative">
         <div className={`${innerClass} flex flex-col w-full h-[200%]`}>
-          {/* State 1: the kiosk tablet, top-anchored like the dual-phone
-              variants (air below the device, never above it). */}
           <div className="h-1/2 w-full flex items-start justify-center">
             <VoiceModePlate className="w-[69.75%]" />
           </div>
-          {/* State 2: the desktop, TOP-anchored and full column width — the
-              same place and size SourcePrep's desktop sits. `items-center`
-              here centred a short desktop in a cell sized for the TABLET,
-              leaving 84px of dead air above it. */}
           <div className="h-1/2 w-full flex items-start justify-center">
             <DesktopFrame title={desktop.title} className="w-full" hideChrome={desktop.hideChrome}>
               {desktopContent(desktop)}
@@ -108,30 +79,14 @@ export default function TabletDesktopMockup({ innerClass, desktop }) {
         </div>
       </div>
 
-      {/* md+ (>=768px): the 2-state reveal. Same clip + inner structure as
-          the phones hybrid: `overflow-hidden` clips the off-screen state,
-          `max-md:hidden` keeps the GSAP-driven inner display:none on mobile.
-          This element carries the real `mockup-inner-N`.
-
-          `lg:translate-x-6` matches SourcePrep's desktop nudge (without it the
-          hybrid desktop sat 24px left of it, a visible sideways jump between
-          panels). It belongs on this STAGE, not on <DesktopFrame>: nudging the
-          frame inside the clip pushed 24px of its right edge into the
-          overflow-hidden and cropped the screenshot. Nothing clips the stage
-          but the card, which has ~45px of room. */}
-      <div className="max-md:hidden w-full md:h-[min(600px,68vh)] md:overflow-hidden md:relative lg:translate-x-6">
+      {/* md+ (>=768px): the 2-state reveal. */}
+      <div className="max-md:hidden w-full md:h-full md:overflow-hidden md:relative">
         <div className={`${innerClass} flex flex-col md:h-[200%] w-full`}>
-          {/* State 1: the kiosk tablet, centered in its cell. */}
           <div className="md:h-1/2 w-full flex items-center justify-center">
-            <VoiceModePlate className="w-[405px] max-w-full" />
+            <VoiceModePlate className="w-[min(460px,calc((100dvh-215px)*0.75))] xl:w-[min(480px,calc((100dvh-215px)*0.75))] max-w-full" />
           </div>
-          {/* State 2: 1 desktop (desktop-browser template, static). Same
-              <DesktopFrame> chrome + same `w-[110%]` width class as SourcePrep;
-              the flex-row cell flex-clamps it to the cell width, so it renders
-              at the same size as SourcePrep's desktop. The lg nudge is on the
-              stage above, never here. */}
           <div className="md:h-1/2 w-full flex items-center justify-center">
-            <DesktopFrame title={desktop.title} className="w-[110%]" hideChrome={desktop.hideChrome}>
+            <DesktopFrame title={desktop.title} className="w-full md:max-w-[min(100%,calc((100dvh-210px)*1.349))]" hideChrome={desktop.hideChrome}>
               {desktopContent(desktop)}
             </DesktopFrame>
           </div>

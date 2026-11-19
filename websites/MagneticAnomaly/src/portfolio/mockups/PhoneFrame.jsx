@@ -24,12 +24,12 @@ export default function PhoneFrame({ innerClass, cellElements, staggered }) {
   // letting the frame's height follow (pad + screen) makes the bezel uniform
   // and the screenshots pixel-exact: Applivation's are 1290x2796 (0.4614) and
   // HomeColab's 1206x2622 (0.4600), both within 0.3% of 6/13.
-  const base = 'shrink-0 bg-void border border-white/10 rounded-[1.9rem] md:rounded-[3rem] p-2.5 md:p-3 relative shadow-[0_20px_60px_-15px_rgba(0,0,0,0.8)] flex flex-col w-[46.5%] md:w-[240px]';
-  const phoneClass = staggered ? `${base} md:translate-y-16 z-10` : `${base} z-20`;
+  const base = 'shrink-0 bg-void border border-white/15 rounded-[1.9rem] md:rounded-[3rem] p-2.5 md:p-3.5 relative shadow-[0_32px_80px_-15px_rgba(0,0,0,0.92),0_0_1px_1px_rgba(255,255,255,0.08)] flex flex-col w-[46.5%] md:w-[min(256px,calc((100dvh-250px)*0.45))] lg:w-[min(284px,calc((100dvh-250px)*0.45))] xl:w-[min(296px,calc((100dvh-250px)*0.45))]';
+  const phoneClass = staggered ? `${base} md:translate-y-12 z-10` : `${base} z-20`;
   return (
     <div className={phoneClass}>
       <div className="w-12 md:w-16 h-2 bg-white/20 rounded-full mx-auto mb-2 md:mb-4 absolute top-3 md:top-5 left-1/2 -translate-x-1/2 z-30" />
-      <div className="w-full aspect-[6/13] rounded-[1.3rem] md:rounded-[1.75rem] overflow-hidden relative">
+      <div className="w-full aspect-[6/13] rounded-[1.3rem] md:rounded-[1.85rem] overflow-hidden relative">
         <div className={`${innerClass} flex flex-col h-[200%] w-full`}>
           {cellElements.map((el, i) => (
             <div key={i} className={el.cellClass}>

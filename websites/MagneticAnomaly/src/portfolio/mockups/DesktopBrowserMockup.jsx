@@ -11,8 +11,8 @@ import DesktopFrame from './DesktopFrame';
 
 export default function DesktopBrowserMockup({ innerClass, title, screens }) {
   return (
-    <div className="w-full lg:w-7/12 scale-100 sm:scale-75 md:scale-100 origin-top relative flex items-center justify-center max-md:items-start max-md:min-h-0 max-md:mt-0 max-md:flex-1 max-md:-ml-2">
-      <DesktopFrame title={title} className="w-[110%] lg:translate-x-6">
+    <div className="w-full md:w-[58%] lg:w-[62%] xl:w-[64%] md:h-full relative flex items-center justify-center max-md:items-start max-md:min-h-0 max-md:mt-0 max-md:flex-1">
+      <DesktopFrame title={title} className="w-full md:max-w-[min(100%,calc((100dvh-210px)*1.349))]">
         <div className={`${innerClass} flex w-[200%] h-full`}>
           {screens.map((s, i) => (
             <div key={i} className="w-1/2 h-full flex items-center justify-center bg-void">

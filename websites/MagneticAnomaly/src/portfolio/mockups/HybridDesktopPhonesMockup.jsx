@@ -105,32 +105,21 @@ export default function HybridDesktopPhonesMockup({ innerClass, desktop, phones 
   const c2 = [phoneCell(p2)];
 
   return (
-    <div className="w-full lg:w-7/12 sm:scale-75 md:scale-100 relative max-md:min-h-0 max-md:flex-1 max-md:flex max-md:items-start max-md:justify-center md:h-[min(600px,68vh)]">
+    <div className="w-full md:w-[58%] lg:w-[62%] xl:w-[64%] md:h-full relative max-md:min-h-0 max-md:flex-1 max-md:flex max-md:items-start max-md:justify-center">
       {/* Mobile (<768px): same 2-state vertical reveal as md+. Clip height is
           ASPECT-DRIVEN (20/21 = width x 1.05) because the phones are
-          width-driven — a fixed clip either cropped their tops (Plus/Max
-          widths) or pooled air oddly. Since PhoneFrame moved its 6/13 ratio
-          onto the screen, a phone stands ~0.93 x the column width, so 1.05
-          leaves ~40px of slack under the pair rather than the ~15px it was
-          first tuned for. That slack is harmless — state 2's desktop is
-          top-anchored in its own cell and does not move — so the ratio stays
-          as-is instead of chasing a magic number that only holds at one
-          width. Phones are TOP-anchored like the dual-phone variants; air
-          lives below them, nothing above. */}
+          width-driven. Phones and desktop are TOP-anchored inside their
+          respective state cells. */}
       <div className="md:hidden w-full aspect-[20/21] overflow-hidden relative">
         <div className={`${innerClass} flex flex-col w-full h-[200%]`}>
           <div className="h-1/2 w-full flex items-start justify-center gap-5">
             <PhoneFrame innerClass={STATIC_INNER} cellElements={c1} />
             <PhoneFrame innerClass={STATIC_INNER} cellElements={c2} staggered />
           </div>
-          {/* State 2: the desktop, TOP-anchored — the same place SourcePrep's
-              desktop sits (a direct child of a `max-md:items-start` column,
-              flush with the column top). `items-center` here centred a 240px
-              desktop inside a 340px state cell sized for the PHONES, which
-              read as the desktop "sitting low"; the slack belongs below it,
-              exactly as it does on the SourcePrep panel. */}
+          {/* State 2: the desktop, TOP-anchored and full column width —
+              matching SourcePrep's mobile DesktopFrame position and width. */}
           <div className="h-1/2 w-full flex items-start justify-center">
-            <DesktopFrame title={desktop.title} className="w-[108%]" hideChrome={desktop.hideChrome}>
+            <DesktopFrame title={desktop.title} className="w-full" hideChrome={desktop.hideChrome}>
               {desktopContent(desktop)}
             </DesktopFrame>
           </div>
@@ -138,32 +127,19 @@ export default function HybridDesktopPhonesMockup({ innerClass, desktop, phones 
       </div>
 
       {/* md+ (>=768px): the 2-state reveal.
-          - The clip container is `w-full` (the column). The desktop inside is
-            `w-[110%]` via <DesktopFrame> and flex-clamps back to the cell
-            width, so it lands at SourcePrep's size. The vertical clip here is
-            what hides the off-screen state.
-          - `max-md:hidden` keeps it display:none on mobile so the yPercent
-            tween is harmless there. This element carries the real
-            `mockup-inner-N`; GSAP drives it. */}
-      <div className="max-md:hidden w-full md:h-[min(600px,68vh)] md:overflow-hidden md:relative lg:translate-x-6">
+          - The clip container fills the column width and track height.
+          - State 1 centers the dual phones with md:pb-12 to balance the 48px
+            stagger (md:translate-y-12) on phone 2.
+          - State 2 renders <DesktopFrame> with the exact same responsive width
+            cap as SourcePrep's DesktopBrowserMockup. */}
+      <div className="max-md:hidden w-full md:h-full md:overflow-hidden md:relative">
         <div className={`${innerClass} flex flex-col md:h-[200%] w-full`}>
-          {/* State 1: 2 phones (dual-phone template, static). `md:pb-16` lifts
-              the pair 64px so the staggered phone 2 (md:translate-y-16) reaches
-              the state bottom exactly — without it, the clip container's
-              overflow-hidden (required for the reveal) would clip phone 2's
-              lower 64px. */}
-          <div className="md:h-1/2 w-full flex items-end justify-center gap-6 md:gap-10 md:pb-16">
+          <div className="md:h-1/2 w-full flex items-center justify-center gap-6 md:gap-8 lg:gap-12 md:pb-12">
             <PhoneFrame innerClass={STATIC_INNER} cellElements={c1} />
             <PhoneFrame innerClass={STATIC_INNER} cellElements={c2} staggered />
           </div>
-          {/* State 2: 1 desktop (desktop-browser template, static). Same
-              <DesktopFrame> chrome + same `w-[110%]` width class as SourcePrep;
-              the flex-row cell flex-clamps it to the cell width, so it renders
-              at the same size as SourcePrep's desktop. The `lg:translate-x-6`
-              that aligns it with SourcePrep's is on the STAGE above, never
-              here — see the header note. */}
           <div className="md:h-1/2 w-full flex items-center justify-center">
-            <DesktopFrame title={desktop.title} className="w-[110%]" hideChrome={desktop.hideChrome}>
+            <DesktopFrame title={desktop.title} className="w-full md:max-w-[min(100%,calc((100dvh-210px)*1.349))]" hideChrome={desktop.hideChrome}>
               {desktopContent(desktop)}
             </DesktopFrame>
           </div>
