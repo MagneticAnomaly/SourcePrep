@@ -25,9 +25,11 @@ import { SLOT_BASIS } from './mockups/sizing';
 // device (SLOT_BASIS) and is the only thing allowed to shrink, so on a short
 // screen the device gets smaller and the copy keeps its place; on a tall one
 // the spare height is split above and below the group. The `::after` spacer
-// evens that split out: the label above already holds ~42px clear of the
-// copy, so the spacer adds the same under the device, and gives it back
-// first (shrink 100) the moment the screen is too short to afford it.
+// weights that split: the label above already holds ~36px clear of the
+// copy, and the spacer puts a little more than that under the device, so
+// the group rests slightly ABOVE the midpoint between label and bottom edge
+// (dead centre read as sagging). It gives its height back first (shrink
+// 100) the moment the screen is too short to afford it.
 //
 // Every panel is stacked on the same spot, so the wrappers must not swallow
 // clicks meant for the visible project underneath: wrappers are
@@ -48,7 +50,7 @@ export default function Panel({ index, panel }) {
   return (
     <article
       aria-label={panel.name}
-      className={`app-panel-${N} col-start-1 row-start-1 min-h-0 flex flex-col justify-center gap-4 md:gap-7 pointer-events-none [container-type:inline-size] max-md:after:content-[''] max-md:after:block max-md:after:-mt-4 max-md:after:basis-[30px] max-md:after:shrink-[100] md:split:contents`}
+      className={`app-panel-${N} col-start-1 row-start-1 min-h-0 flex flex-col justify-center gap-4 md:gap-7 pointer-events-none [container-type:inline-size] max-md:after:content-[''] max-md:after:block max-md:after:-mt-4 max-md:after:basis-[48px] max-md:after:shrink-[100] md:split:contents`}
     >
       <div className={`panel-text-${N} shrink-0 pointer-events-none [text-shadow:0_1px_14px_rgba(3,3,5,0.9)] md:split:col-start-1 md:split:row-start-2 md:split:self-start`}>
 
@@ -86,9 +88,13 @@ export default function Panel({ index, panel }) {
               target="_blank"
               rel="noreferrer"
               aria-label={`Visit ${panel.name} website`}
-              className="md:hidden shrink-0 w-11 h-11 flex items-center justify-center rounded-xl bg-white/[0.06] hover:bg-titan text-ice hover:text-void border border-white/15 hover:border-titan transition-colors"
+              // A bare icon, no button box. The 44px square is only the tap
+              // target; the icon sits in its centre, and the 2px outdent puts
+              // that centre exactly under the menu toggle's (a 40px box on
+              // the same right edge).
+              className="md:hidden shrink-0 w-11 h-11 -mr-0.5 flex items-center justify-center rounded-lg text-ice/80 hover:text-titan active:text-titan transition-colors"
             >
-              <ExternalLink className="w-4 h-4" aria-hidden="true" />
+              <ExternalLink className="w-5 h-5" aria-hidden="true" />
             </a>
           )}
         </div>
