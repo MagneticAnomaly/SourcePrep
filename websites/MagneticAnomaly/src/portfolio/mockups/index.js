@@ -1,7 +1,7 @@
 // Variant map: mockup.type string -> component. <Panel> looks up the variant
-// here and renders it, passing `innerClass` + the spread mockup props.
+// here and renders it inside the panel's device slot, passing the timeline
+// class names + the spread mockup props.
 
-import DesktopFrame from './DesktopFrame';
 import DesktopBrowserMockup from './DesktopBrowserMockup';
 import DualPhoneImageMockup from './DualPhoneImageMockup';
 import DualPhonePlaceholderMockup from './DualPhonePlaceholderMockup';
@@ -14,6 +14,21 @@ export const mockupVariants = {
   'dual-phone-placeholder': DualPhonePlaceholderMockup,
   'hybrid-desktop-phones': HybridDesktopPhonesMockup,
   'hybrid-tablet-desktop': TabletDesktopMockup,
+};
+
+// How each variant shows its second screen while its project is on stage.
+// The App.jsx timeline reads this instead of branching on type names:
+//   pan-x  `.mockup-inner-N` slides sideways inside the device screen
+//   pan-y  `.mockup-inner-N` slides upward inside the device screen
+//   swap   `.mockup-state-a-N` hands over to `.mockup-state-b-N`, two
+//          different devices that cross-fade in the same spot
+// A new variant needs an entry here or its second screen never appears.
+export const mockupReveal = {
+  'desktop-browser': 'pan-x',
+  'dual-phone-image': 'pan-y',
+  'dual-phone-placeholder': 'pan-y',
+  'hybrid-desktop-phones': 'swap',
+  'hybrid-tablet-desktop': 'swap',
 };
 
 export { default as DesktopFrame } from './DesktopFrame';

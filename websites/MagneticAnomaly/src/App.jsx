@@ -8,6 +8,7 @@ import { ScrollSmoother } from 'gsap/ScrollSmoother';
 import { MagneticParticles, EnceladusParticles, CeresParticles, MakemakeParticles, SaturnParticles } from './particles';
 import { PlanetMaterial } from './planets';
 import Payloads from './portfolio/Payloads';
+import { mockupReveal } from './portfolio/mockups';
 import { panels } from './portfolio/panels-data';
 import { EffectComposer, Bloom } from '@react-three/postprocessing';
 import { Terminal, Smartphone, Lock, Activity, Shield, ArrowRight, XSquare, ExternalLink } from 'lucide-react'; // MessageSquare parks with the FAQ block (CommLink)
@@ -737,7 +738,7 @@ export default function App() {
 
   // After an invisible instant snap, force the target pin's scrubbed
   // timeline to its exact progress — otherwise the scrub:1 smoothing tween
-  // keeps easing toward it for ~1s and the landed cards sit mid-swipe.
+  // keeps easing toward it for ~1s and the landed project sits mid-fade.
   // Deferred one tick so the scroll event has spawned the scrub tween, then
   // COMPLETED (not killed — a killed scrubber never regenerates and the
   // carousel stops tracking wheel input entirely).
@@ -787,7 +788,7 @@ export default function App() {
         // keeps the carousel DOM and orbit angle settling for ~1s after the
         // snap. Hold the release until the settle completes so the unlocked
         // onUpdate can't drag the camera back to a mid-settle pose and no
-        // card motion is visible during fade-in.
+        // carousel motion is visible during fade-in.
         if (settlePad > 0) gsap.delayedCall(settlePad, release); else release();
       },
     });
@@ -840,7 +841,7 @@ export default function App() {
       pos: stop.pos,
       lookAt: stop.lookAt,
       // Landing in the payloads pin: hard-sync the carousel timeline to its
-      // first-panel resting state so no swipe motion tail survives the fade-in
+      // first-panel resting state so no hand-over tail survives the fade-in
       sync: stopIndex === 1 ? { id: 'st-payloads', progress: 0 } : null,
       onArrive: () => { if (stopIndex === 1) setActivePanel(0); },
     });
@@ -848,10 +849,10 @@ export default function App() {
 
   // Panel-level point-to-point navigation inside the portfolio carousel:
   // same fade/snap/fly choreography against the payloads pin instead of a
-  // smooth scroll, so intermediate panels never visibly swipe past.
+  // smooth scroll, so intermediate panels never visibly play through.
   // Each panel owns 4 timeline units of the N*4-unit carousel; +0.25 lands
   // in the resting dwell BEFORE the inner mockup pan (starts at +0.5) and
-  // clear of the incoming swipe (completes at the block boundary).
+  // clear of the incoming hand-over (completes at the block boundary).
   const navigateToPanel = useCallback((panelIndex) => {
     if (isNavigatingRef.current) return;
     if (activeStop === 1 && panelIndex === activePanel) return;
@@ -866,7 +867,7 @@ export default function App() {
       pos: pose.pos,
       lookAt: pose.lookAt,
       duration: 0.85, // shorter hop — chord flight across part of the Ceres arc
-      sync: { id: 'st-payloads', progress: panelProgress }, // land on an exact, settled card — no smoothing tail
+      sync: { id: 'st-payloads', progress: panelProgress }, // land on an exact, settled project — no smoothing tail
     });
   }, [activeStop, activePanel, flyCameraAndSnap]);
 
@@ -963,7 +964,7 @@ export default function App() {
       }
     });
 
-    // --- 3. PAYLOADS (ORBIT CERES) & HORIZONTAL SCROLL & INNER SCROLL ---
+    // --- 3. PAYLOADS (ORBIT CERES) & PROJECT HAND-OVERS & INNER SCROLL ---
     // The camera no longer reads a smoothed orbit object — with scrub:1 the
     // onUpdate body fires on raw scroll events while the smoothed timeline
     // value still lags ~1s behind, so a single discrete scroll left the
@@ -973,11 +974,15 @@ export default function App() {
 
     const payloadTl = gsap.timeline();
     // Data-driven timeline: scales linearly with panel count N.
-    // 4 virtual units/slide, 750 px/unit. Each slide = 3000 px + a 1.5-unit
-    // inner anim + a 1.5-unit swipe. The 180-degree camera arc (PI -> 0) is
-    // spread over N*4 units, so angular speed changes with N but per-slide
-    // wall-clock does not. `panels` (./portfolio/panels-data) is the single
-    // source of truth for both the carousel and the footer SystemIndex.
+    // 4 virtual units/project, 750 px/unit, so each project owns 3000 px:
+    //   0.0 - 0.5   rest (panel hops land at +0.25)
+    //   0.5 - 2.0   the device shows its second screen
+    //   2.0 - 3.0   rest on the second screen
+    //   3.0 - 4.0   hand-over to the next project
+    // The 180-degree camera arc (PI -> 0) is spread over N*4 units, so
+    // angular speed changes with N but per-project scroll distance does not.
+    // `panels` (./portfolio/panels-data) is the single source of truth for
+    // both the carousel and the footer SystemIndex.
     // GUARDRAIL: `panels` is a module-level const. If it ever becomes dynamic
     // (state/fetch), ScrollTrigger.refresh() must run after the post-update
     // commit -- pin start/end are measured from the DOM at creation time.
@@ -990,25 +995,68 @@ export default function App() {
     // Content tweens only reach unit (N-1)*4 + 2 = 18 for N=5; without this
     // ghost the timeline measures 18 units long and ScrollTrigger's scrub
     // maps the 15000px pin over a 20-unit grid AS IF it were 18 — every
-    // panel nav snap and progress computation lands 10% early, mid-swipe.
+    // panel nav snap and progress computation lands 10% early, mid-fade.
     payloadTl.set({}, {}, totalUnits);
 
-    // Initial State: hide off-screen panels to prevent backdrop-filter blur compositing
-    const hideSelector = panels.slice(1).map((_, i) => `.app-panel-${i + 2}`).join(", ");
-    gsap.set(hideSelector, { x: "105vw", visibility: "hidden" });
+    // Every project sits on the same spot (see Payloads.jsx) and they trade
+    // places by fading, with a short sideways drift for direction. Nothing
+    // is ever parked off-screen, so nothing can cross the ScrollHUD rail.
+    //
+    // The hand-over is staggered by column: the outgoing copy leaves line by
+    // line, the incoming copy arrives in its place, and the device follows a
+    // beat behind. Copy and device never share a column, so the two halves
+    // can overlap in time without two projects being readable at once.
+    //
+    // Out-tweens are fromTo with immediateRender:false so their start state
+    // is pinned rather than read from the DOM — a panel hop sets the
+    // playhead to an arbitrary time and every tween must resolve the same
+    // way it would have by scrubbing there. In-tweens keep the default
+    // immediateRender, which is what hides projects 2..N before first paint.
+    // autoAlpha (not opacity) so a hidden project's links leave hit-testing.
+    const drift = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 1;
+    const TEXT_DRIFT = 28 * drift;
+    const DEVICE_DRIFT = 44 * drift;
 
     panels.forEach((p, i) => {
       const t0 = i * 4;
       const N = i + 1;
-      const axis = p.mockup.type === 'desktop-browser' ? 'xPercent' : 'yPercent';
-      // Inner mockup scroll (horizontal pan for desktop, vertical for phones)
-      payloadTl.to(`.mockup-inner-${N}`, { [axis]: -50, ease: "power2.inOut", duration: 1.5 }, t0 + 0.5);
+
+      // The device's second screen.
+      if (mockupReveal[p.mockup.type] === 'swap') {
+        // Two different devices trade places: a vertical drift here, so it
+        // reads as "more of this project", not as the next project arriving.
+        payloadTl.fromTo(`.mockup-state-a-${N}`,
+          { autoAlpha: 1, yPercent: 0, scale: 1 },
+          { autoAlpha: 0, yPercent: -5 * drift, scale: 0.97, ease: "power2.in", duration: 0.65, immediateRender: false },
+          t0 + 0.5);
+        payloadTl.fromTo(`.mockup-state-b-${N}`,
+          { autoAlpha: 0, yPercent: 5 * drift, scale: 0.97 },
+          { autoAlpha: 1, yPercent: 0, scale: 1, ease: "power2.out", duration: 0.8 },
+          t0 + 1.2);
+      } else {
+        // One device, panning to its second screen inside the frame.
+        const axis = mockupReveal[p.mockup.type] === 'pan-x' ? 'xPercent' : 'yPercent';
+        payloadTl.to(`.mockup-inner-${N}`, { [axis]: -50, ease: "power2.inOut", duration: 1.5 }, t0 + 0.5);
+      }
+
       if (i < N_PANELS - 1) {
-        // Swipe to the next panel
-        payloadTl.set(`.app-panel-${N + 1}`, { visibility: "visible" }, t0 + 2.4);
-        payloadTl.to(`.app-panel-${N}`, { x: "-105vw", ease: "power2.inOut", duration: 1.5 }, t0 + 2.5);
-        payloadTl.to(`.app-panel-${N + 1}`, { x: 0, ease: "power2.inOut", duration: 1.5 }, t0 + 2.5);
-        payloadTl.set(`.app-panel-${N}`, { visibility: "hidden" }, t0 + 4.0);
+        const next = N + 1;
+        payloadTl.fromTo(`.panel-text-${N} .panel-stagger`,
+          { autoAlpha: 1, x: 0 },
+          { autoAlpha: 0, x: -TEXT_DRIFT, ease: "power2.in", duration: 0.3, stagger: 0.04, immediateRender: false },
+          t0 + 3.0);
+        payloadTl.fromTo(`.panel-device-${N}`,
+          { autoAlpha: 1, x: 0 },
+          { autoAlpha: 0, x: -DEVICE_DRIFT, ease: "power2.in", duration: 0.4, immediateRender: false },
+          t0 + 3.12);
+        payloadTl.fromTo(`.panel-text-${next} .panel-stagger`,
+          { autoAlpha: 0, x: TEXT_DRIFT },
+          { autoAlpha: 1, x: 0, ease: "power2.out", duration: 0.34, stagger: 0.04 },
+          t0 + 3.5);
+        payloadTl.fromTo(`.panel-device-${next}`,
+          { autoAlpha: 0, x: DEVICE_DRIFT },
+          { autoAlpha: 1, x: 0, ease: "power2.out", duration: 0.42 },
+          t0 + 3.58);
       }
     });
 
@@ -1034,16 +1082,14 @@ export default function App() {
         globalCamera.pos.copy(pose.pos);
         globalCamera.lookAt.copy(pose.lookAt);
         // Track the active portfolio panel for the ScrollHUD sub-dots. The
-        // functional form dedupes — state only changes at panel boundaries,
-        // not every scroll frame.
-        const panelIdx = Math.min(Math.floor(self.progress * N_PANELS), N_PANELS - 1);
+        // dot moves at the midpoint of a hand-over (unit 3.5 of a project's
+        // 4) — the moment the incoming copy starts to appear — rather than
+        // after the new project has fully arrived. The functional form
+        // dedupes: state only changes at that point, not every scroll frame.
+        const panelIdx = Math.min(Math.floor((self.progress * totalUnits + 0.5) / 4), N_PANELS - 1);
         setActivePanel((prev) => (prev === panelIdx ? prev : panelIdx));
       }
     });
-
-    // Independent entrace for payload cards (No Scrub, just entrance stagger)
-    // Removed to fix a bug where cards get stuck at opacity: 0
-    // gs ap.from(".payload-card", { ... });
 
     // --- 4. TRAVEL (CERES TO SATURN HIGH VIEW) ---
     const travel2Pos = { x: ceresLookAt.x, y: ceresLookAt.y, z: ceresLookAt.z + ceresRadius };
