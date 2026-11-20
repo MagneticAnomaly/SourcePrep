@@ -134,7 +134,7 @@ export default function Panel({ index, panel }) {
             rel="noreferrer"
             className={`${item} hidden md:inline-flex mt-7 lg:mt-8 items-center gap-2.5 font-mono text-xs bg-white/[0.06] hover:bg-titan hover:text-void text-ice border border-white/15 hover:border-titan px-8 py-4 rounded-full transition-colors duration-300 uppercase tracking-wider shadow-[0_12px_32px_rgba(0,0,0,0.45)] [text-shadow:none]`}
           >
-            <span>View Website</span>
+            <span>Visit Website</span>
             <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
           </a>
         )}
