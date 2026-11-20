@@ -1,6 +1,7 @@
 import React from 'react';
 import { ExternalLink } from 'lucide-react';
 import { mockupVariants } from './mockups';
+import { SLOT_BASIS } from './mockups/sizing';
 
 // One portfolio project: a text block and a device slot. No card — the
 // project sits directly on the scene (see Payloads.jsx for the stage grid
@@ -18,6 +19,15 @@ import { mockupVariants } from './mockups';
 // sizes its device in cqw/cqh against this box, so a device can never
 // outgrow the space the layout gives it, at any viewport. The slot is the
 // same for every variant — a variant only decides what goes in it.
+//
+// Stacked on a phone (below md) the panel is a column — copy, then device —
+// centred in the height the section has left. The slot is as tall as its
+// device (SLOT_BASIS) and is the only thing allowed to shrink, so on a short
+// screen the device gets smaller and the copy keeps its place; on a tall one
+// the spare height is split above and below the group. The `::after` spacer
+// evens that split out: the label above already holds ~42px clear of the
+// copy, so the spacer adds the same under the device, and gives it back
+// first (shrink 100) the moment the screen is too short to afford it.
 //
 // Every panel is stacked on the same spot, so the wrappers must not swallow
 // clicks meant for the visible project underneath: wrappers are
@@ -38,7 +48,7 @@ export default function Panel({ index, panel }) {
   return (
     <article
       aria-label={panel.name}
-      className={`app-panel-${N} col-start-1 row-start-1 min-h-0 flex flex-col gap-4 md:gap-7 pointer-events-none md:split:contents`}
+      className={`app-panel-${N} col-start-1 row-start-1 min-h-0 flex flex-col justify-center gap-4 md:gap-7 pointer-events-none [container-type:inline-size] max-md:after:content-[''] max-md:after:block max-md:after:-mt-4 max-md:after:basis-[30px] max-md:after:shrink-[100] md:split:contents`}
     >
       <div className={`panel-text-${N} shrink-0 pointer-events-none [text-shadow:0_1px_14px_rgba(3,3,5,0.9)] md:split:col-start-1 md:split:row-start-2 md:split:self-start`}>
 
@@ -124,7 +134,7 @@ export default function Panel({ index, panel }) {
         )}
       </div>
 
-      <div className={`panel-device-${N} relative w-full flex-1 min-h-0 pointer-events-none [container-type:size] md:split:flex-none md:split:h-full md:split:col-start-2 md:split:row-start-1 md:split:row-end-4`}>
+      <div className={`panel-device-${N} relative w-full min-h-0 ${SLOT_BASIS[panel.mockup.type] || ''} md:flex-1 pointer-events-none [container-type:size] md:split:flex-none md:split:h-full md:split:col-start-2 md:split:row-start-1 md:split:row-end-4`}>
         {Variant && <Variant {...mockupClasses} {...panel.mockup} />}
       </div>
     </article>

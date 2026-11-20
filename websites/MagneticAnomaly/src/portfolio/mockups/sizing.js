@@ -39,6 +39,27 @@ export const PHONE_PAIR_PAD = 'md:pb-12';
 export const TABLET_WIDTH =
   'w-[clamp(49cqw,calc(75cqh-9px),69.75cqw)] md:w-[min(100cqw,75cqh,540px)]';
 
+// Height of the device slot when the layout is stacked on a phone (below
+// md): the device's height at its full phone width, plus the 12px of air
+// the fit-to-height terms above leave under it. `cqw` here is the PANEL's
+// width (the panel is the nearest container outside the slot), which is
+// also the slot's width.
+//
+// The slot may shrink below this — that is what triggers fit-to-height on a
+// short screen — but never grows past it. So copy + device is a group of
+// known height, and <Panel> can centre that group in whatever height a tall
+// phone has left over. Hybrids use their taller device.
+//   desktop  799/1078 of the width
+//   phones   (46.5cqw - 20px bezel) * 13/6 + 20px
+//   tablet   69.75cqw * 4/3
+export const SLOT_BASIS = {
+  'desktop-browser': 'basis-[calc(74.12cqw+12px)]',
+  'dual-phone-image': 'basis-[calc(100.75cqw-11px)]',
+  'dual-phone-placeholder': 'basis-[calc(100.75cqw-11px)]',
+  'hybrid-desktop-phones': 'basis-[calc(100.75cqw-11px)]',
+  'hybrid-tablet-desktop': 'basis-[calc(93cqw+12px)]',
+};
+
 // Where a device sits in the slot. Stacked, it hangs directly under the
 // copy, so the gap between the two is the same for every project whatever
 // the device's height. Side by side (`split:`, see tailwind.config.js) it is

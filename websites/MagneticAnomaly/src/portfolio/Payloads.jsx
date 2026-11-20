@@ -34,6 +34,13 @@ import Panel from './Panel';
 //   the left gutter eases down to the wordmark's 24px rather than starving
 //   the columns.
 //
+// Top spacing: wherever the copy can sit directly under the label (every
+// stacked size, and a short side-by-side window), the section's top padding
+// leaves about twice as much air below the label as there is between the
+// label and the wordmark (~42px against ~20px, measured ink to ink). Any
+// spare height beyond that is shared out by centring, never by letting the
+// copy ride up against the label.
+//
 // Section title: a small label docked under the wordmark, on the wordmark's
 // left edge, at every size. It is the section's <h2>. There is deliberately
 // no large "PORTFOLIO" heading (and no "// OUR WORK" line over one): a big
@@ -46,7 +53,7 @@ export default function Payloads() {
       <div id="gap-to-payloads" className="h-[150vh] pointer-events-none" />
       <section
         id="payloads"
-        className="relative z-10 w-full h-[100dvh] overflow-hidden flex flex-col px-6 pt-[5.25rem] sm:pr-[8.5rem] md:px-[8.5rem] md:pt-24 md:pb-8 md:justify-center md:split:py-12 md:split:pr-[10.5rem] md:split:pl-[clamp(1.5rem,calc((100vw-1024px)*0.35+1.5rem),10.5rem)] md:split:short:pt-[5.5rem] md:split:short:pb-6"
+        className="relative z-10 w-full h-[100dvh] overflow-hidden flex flex-col px-6 pt-[6.75rem] sm:pt-28 sm:pr-[8.5rem] md:px-[8.5rem] md:pb-8 md:justify-center md:split:py-12 md:split:pr-[10.5rem] md:split:pl-[clamp(1.5rem,calc((100vw-1024px)*0.35+1.5rem),10.5rem)] md:split:short:pt-28 md:split:short:pb-6"
       >
         <div className="payloads-stage mx-auto w-full max-w-[440px] flex-1 min-h-0 grid grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] md:max-w-[560px] md:flex-none md:h-[min(1000px,100%)] md:split:max-w-[1200px] md:split:h-[min(660px,100%)] md:split:[--text-w:clamp(20rem,30vw,27.5rem)] md:split:grid-cols-[var(--text-w)_minmax(0,1fr)] md:split:grid-rows-[minmax(0,1fr)_auto_minmax(0,1fr)] md:split:gap-x-[clamp(2.5rem,4vw,4.5rem)] hd:split:h-[min(720px,100%)]">
 
