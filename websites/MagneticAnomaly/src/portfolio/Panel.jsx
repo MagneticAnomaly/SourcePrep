@@ -52,7 +52,10 @@ export default function Panel({ index, panel }) {
               )}
             </div>
             <div className="min-w-0">
-              <span className="font-mono text-[11px] md:text-xs text-titan/90 tracking-widest block">
+              <h3 className="font-sans text-2xl md:text-3xl xl:text-4xl font-bold text-ice tracking-tight leading-tight">{panel.name}</h3>
+              {/* Platform tag sits UNDER the name, as a detail of the
+                  project. Above it, it read as an eyebrow line. */}
+              <span className="font-mono text-[11px] md:text-xs text-titan/90 tracking-widest block mt-0.5 md:mt-1">
                 {panel.tagMobile ? (
                   // A panel can carry a shorter bracket tag (the Halbert
                   // platform list) for wherever the full one would wrap:
@@ -65,7 +68,6 @@ export default function Panel({ index, panel }) {
                   panel.tag
                 )}
               </span>
-              <h3 className="font-sans text-2xl md:text-3xl xl:text-4xl font-bold text-ice tracking-tight">{panel.name}</h3>
             </div>
           </div>
           {panel.url && (
