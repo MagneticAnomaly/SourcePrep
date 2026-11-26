@@ -45,6 +45,25 @@ ruff check src/
 mypy src/
 ```
 
+### Python wheel (the no-compile install)
+
+```bash
+scripts/build_wheel.sh                 # dashboard bundle, then dist/prep-*.whl, then a contents check
+cd engine && maturin build --release   # the engine wheel, into engine/target/wheels/
+scripts/smoke_wheel_install.sh dist/prep-*.whl engine/target/wheels/prep_engine-*.whl
+```
+
+A user without the desktop app installs the two wheels, runs `prep serve` and opens
+`http://localhost:8400/ui`. The wheel therefore carries the built dashboard
+(`src/prep/dashboard/dist`, git-ignored), and `hatch_build.py` refuses to build a wheel
+when that bundle is missing or stale. The dashboard is built with Vite `base: './'`
+because the daemon serves it under `/ui`: a root-absolute asset path anywhere in it
+(`/assets/...`, `src="/logo.png"`) is a 404 there and a blank page. The smoke script
+installs both wheels into a clean environment and loads `/ui` from that install.
+
+`prep-engine` is an extra (`pip install "prep[engine]"`), not a hard dependency, only
+until it is published; `pyproject.toml` says when to move it.
+
 ### Rust Engine
 
 ```bash

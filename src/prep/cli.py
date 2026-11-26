@@ -218,6 +218,17 @@ def version() -> None:
     console.print(f"Prep v{__version__}")
 
 
+def _engine_installed() -> bool:
+    """True when the Rust engine wheel (prep-engine) can be imported.
+
+    Checked by name so the answer does not depend on importing `prep.core`,
+    which itself needs the engine.
+    """
+    import importlib.util
+
+    return importlib.util.find_spec("prep_engine") is not None
+
+
 @app.command()
 def serve(
     host: str = typer.Option("127.0.0.1", "--host", "-h", help="Host to bind to"),
@@ -229,6 +240,14 @@ def serve(
 
     The daemon manages projects, indexes, and provides the API for clients/IDEs.
     """
+    if not _engine_installed():
+        console.print(
+            "[red]SourcePrep cannot start: its Rust engine (prep-engine) is not installed.[/red]"
+        )
+        # markup=False: Rich would read "[engine]" as a style tag and drop it.
+        console.print('Install it with:  pip install "prep[engine]"', markup=False, highlight=False)
+        raise typer.Exit(code=1)
+
     console.print(f"[green]Starting Prep server on {host}:{port}...[/green]")
 
     from rich.markup import escape
