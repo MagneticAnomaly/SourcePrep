@@ -26,6 +26,7 @@ const C = {
   composerBg: '#FFFFFF',
   accent: '#D97757',        // Claude terracotta
   accentDeep: '#C4633F',
+  accentMuted: '#E8C5B5',   // desaturated terracotta — idle send button
   green: '#5A9A6E',
 };
 
@@ -48,8 +49,7 @@ function Spark({ size = 14, color = C.accent, className = '' }: { size?: number;
 
 interface ChatItem {
   id: number;
-  kind: 'user' | 'mcp' | 'assistant' | 'settled';
-  /** user: message text; mcp: status label; assistant: response text; settled: result line */
+  kind: 'user' | 'assistant';
   text: string;
 }
 
@@ -181,9 +181,9 @@ export function AnimatedDesktop({
       }
 
       case 'tool_result': {
-        // Pill settles to a quiet "read these files" line.
+        // Claude Desktop renders no tool-result lines — the pill simply
+        // disappears when the work is done. Nothing to commit.
         setMcpActive(null);
-        commitItem({ kind: 'settled', text: event.text });
         advance();
         break;
       }
@@ -314,14 +314,6 @@ export function AnimatedDesktop({
                 </div>
               );
             }
-            if (item.kind === 'settled') {
-              return (
-                <div key={item.id} className="flex items-center gap-2 text-[12px]" style={{ color: C.textMuted }}>
-                  <Spark size={11} color={C.accentDeep} />
-                  <span>{item.text}</span>
-                </div>
-              );
-            }
             // assistant
             return (
               <div key={item.id} className="flex gap-3">
@@ -371,23 +363,17 @@ export function AnimatedDesktop({
             </div>
           )}
 
-          {/* SourcePrep activity pill */}
+          {/* SourcePrep activity — flat inline status, no surrounding chrome.
+              Desktop never boxes tool activity; the pill look read as a second
+              bubble next to the user's. */}
           {mcpActive && (
-            <div className="flex gap-3">
-              <div className="w-7" />
-              <div
-                className="inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-[12px] border"
-                style={{ backgroundColor: C.bubble, borderColor: C.border, color: C.textMuted }}
-              >
-                <Spark size={11} />
-                <span className="font-medium" style={{ color: C.text }}>SourcePrep</span>
-                <span style={{ color: C.textMuted }}>·</span>
-                <span className="italic">{mcpActive.label}</span>
-                <span
-                  className="inline-block w-[11px] h-[11px] rounded-full border-[1.5px] animate-spin"
-                  style={{ borderColor: C.border, borderTopColor: C.accent, animationDuration: '700ms' }}
-                />
-              </div>
+            <div className="flex items-center gap-2 text-[12px]" style={{ color: C.textMuted }}>
+              <span
+                className="inline-block w-[11px] h-[11px] rounded-full border-[1.5px] animate-spin shrink-0"
+                style={{ borderColor: C.border, borderTopColor: C.accent, animationDuration: '700ms' }}
+              />
+              <span className="font-medium" style={{ color: C.text }}>SourcePrep</span>
+              <span>{mcpActive.label}…</span>
             </div>
           )}
         </div>
@@ -404,19 +390,24 @@ export function AnimatedDesktop({
             </div>
           </div>
           <div
-            className="flex items-center gap-2 rounded-full border px-4 py-2.5 shadow-sm transition-shadow"
+            className="flex items-center gap-2 rounded-2xl border px-3.5 py-2.5 shadow-sm"
             style={{ backgroundColor: C.composerBg, borderColor: C.border }}
           >
-            <span className="text-[15px] select-none" style={{ color: C.textMuted }}>+</span>
+            <div
+              className="w-7 h-7 rounded-full flex items-center justify-center shrink-0 border"
+              style={{ borderColor: C.border }}
+            >
+              <span className="text-[15px] leading-none select-none" style={{ color: C.textMuted }}>+</span>
+            </div>
             <div className="flex-1 text-[13px] truncate" style={{ color: composerText ? C.text : C.textMuted }}>
               {composerText || 'How can I help you today?'}
             </div>
             <div
-              className="w-7 h-7 rounded-full flex items-center justify-center shrink-0"
-              style={{ backgroundColor: composerText ? C.accent : C.border }}
+              className="w-7 h-7 rounded-full flex items-center justify-center shrink-0 transition-colors"
+              style={{ backgroundColor: composerText ? C.accent : C.accentMuted }}
             >
               <svg width="11" height="11" viewBox="0 0 12 12" fill="none">
-                <path d="M6 1.5v9M2.5 6h7" stroke={composerText ? '#fff' : C.textMuted} strokeWidth="1.6" strokeLinecap="round" />
+                <path d="M6 1.5v9M2.5 6h7" stroke="#fff" strokeWidth="1.6" strokeLinecap="round" />
               </svg>
             </div>
           </div>
