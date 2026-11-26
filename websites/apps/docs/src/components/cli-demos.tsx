@@ -8,6 +8,8 @@
 export {
   AnimatedCLI,
   AnimatedIDE,
+  // The canonical Claude Desktop demo
+  claudeDesktopDemo,
   // Sequence arrays
   prepDemos,
   prepSearchDemos,

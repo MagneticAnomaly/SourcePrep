@@ -1,27 +1,13 @@
 "use client";
 
-import { useState } from 'react';
-import { MarketingHero, FeatureBlocks, prepFeatures, marketingFeatures, AnimatedCLI, AnimatedIDE, prepDemos, prepSearchDemos, prepImpactDemos, prepAuditDemos, prepObserveDemos, prepConceptsDemos, ideDemos } from '@prep/ui';
+import { MarketingHero, FeatureBlocks, prepFeatures, marketingFeatures, AnimatedCLI, claudeDesktopDemo } from '@prep/ui';
 import { ArrowRight, Play } from 'lucide-react';
 import Link from 'next/link';
 import { DevMarketingHero } from './DevMarketingHero';
 import { IS_BETA_MODE } from '@/lib/beta';
 
-const DEMO_TABS = [
-  { key: 'overview', label: 'prep', description: 'Instant orientation' },
-  { key: 'search', label: 'prep_search', description: 'Semantic search' },
-  { key: 'impact', label: 'prep_impact', description: 'Blast radius' },
-  { key: 'audit', label: 'prep_audit', description: 'Audit enrichment' },
-  { key: 'observe', label: 'prep_observe', description: 'Agent memory' },
-  { key: 'concepts', label: 'prep_concepts', description: 'Design rationale' },
-  { key: 'ide', label: 'IDE Agent', description: 'Autonomous editing' },
-] as const;
-
-type DemoTab = typeof DEMO_TABS[number]['key'];
-
 export default function Page() {
   const showDevToolbar = process.env.NODE_ENV !== 'production';
-  const [activeDemo, setActiveDemo] = useState<DemoTab>('overview');
 
   return (
     <main className="min-h-screen bg-background text-text">
@@ -47,68 +33,28 @@ export default function Page() {
               Run prep before grep
             </h2>
             <p className="mt-4 text-lg text-text-muted max-w-2xl mx-auto">
-              Your AI agent orients itself by opening files and running grep — one guess at a time. SourcePrep is the prep step that hands it a structural map of the codebase up front, so every answer starts from a full picture instead of a keyword match. The payoff: <strong className="text-text font-semibold">up to 20× structural compression</strong> — more signal per token than dumping whole files into the prompt.
+              Your AI agent orients itself by opening files and running grep — one guess at a time. SourcePrep is the prep step that hands it a structural map of the codebase up front, so every answer starts from a full picture instead of a keyword match. The payoff: <strong className="text-text font-semibold">3–20× structural compression</strong> — more signal per token than dumping whole files into the prompt.
             </p>
           </div>
           <FeatureBlocks features={marketingFeatures} variant="list" />
         </section>
 
-        {/* Live Demos — tabbed showcase replacing static tool cards */}
+        {/* Live Demo — a single, typical Claude Desktop interaction */}
         <section>
           <div className="text-center mb-10">
-            <p className="text-sm font-semibold uppercase tracking-widest text-primary mb-3">See The Tools</p>
+            <p className="text-sm font-semibold uppercase tracking-widest text-primary mb-3">See It Work</p>
             <h2 className="text-3xl font-medium tracking-tight text-text sm:text-4xl">
-              Six MCP tools. Deep codebase intelligence.
+              A fix that starts at the symptom and lands on the cause
             </h2>
             <p className="mt-4 text-lg text-text-muted max-w-2xl mx-auto">
-              Connect SourcePrep once to Claude Code, Codex, Cursor, Windsurf, or any other MCP-compatible tool and your AI gets structural awareness, semantic search, blast radius analysis, audit enrichment, persistent memory, and recorded design rationale.
+              Ask Claude to fix a bug. SourcePrep quietly maps the codebase behind the scenes, so the answer names the exact file, the exact route, and the one-line fix — no grep archaeology required.
             </p>
           </div>
 
-          {/* Tab bar */}
-          <div className="flex flex-wrap justify-center gap-2 mb-8">
-            {DEMO_TABS.map((tab) => (
-              <button
-                key={tab.key}
-                onClick={() => setActiveDemo(tab.key)}
-                className={`px-4 py-2 rounded-lg text-sm font-mono transition-all ${activeDemo === tab.key
-                  ? 'bg-primary text-background font-semibold shadow-md shadow-primary/25'
-                  : 'bg-surface-raised border border-border text-text-muted hover:text-text hover:border-primary/40'
-                  }`}
-              >
-                <span className="hidden sm:inline">{tab.label}</span>
-                <span className="sm:hidden">{tab.label.replace('prep_', '')}</span>
-                <span className="hidden md:inline text-xs ml-2 opacity-70">— {tab.description}</span>
-              </button>
-            ))}
-          </div>
-
-          {/* Demo display */}
+          {/* The demo — a single, typical Claude Desktop interaction */}
           <div className="max-w-5xl mx-auto">
-            {activeDemo === 'overview' && (
-              <AnimatedCLI scripts={prepDemos} theme="dark" className="w-full" contentClassName="min-h-[480px]" />
-            )}
-            {activeDemo === 'search' && (
-              <AnimatedCLI scripts={prepSearchDemos} theme="dark" className="w-full" contentClassName="min-h-[480px]" />
-            )}
-            {activeDemo === 'impact' && (
-              <AnimatedCLI scripts={prepImpactDemos} theme="dark" className="w-full" contentClassName="min-h-[480px]" />
-            )}
-            {activeDemo === 'audit' && (
-              <AnimatedCLI scripts={prepAuditDemos} theme="dark" className="w-full" contentClassName="min-h-[480px]" />
-            )}
-            {activeDemo === 'observe' && (
-              <AnimatedCLI scripts={prepObserveDemos} theme="dark" className="w-full" contentClassName="min-h-[480px]" />
-            )}
-            {activeDemo === 'concepts' && (
-              <AnimatedCLI scripts={prepConceptsDemos} theme="dark" className="w-full" contentClassName="min-h-[480px]" />
-            )}
-            {activeDemo === 'ide' && (
-              <AnimatedIDE scripts={ideDemos} className="w-full" />
-            )}
+            <AnimatedCLI script={claudeDesktopDemo} className="w-full" />
           </div>
-
-
         </section>
 
         {/* Integrations */}
@@ -216,7 +162,7 @@ export default function Page() {
           </h2>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-8 max-w-5xl mx-auto">
             <div>
-              <div className="text-3xl font-bold text-primary">Up to 20&times;</div>
+              <div className="text-3xl font-bold text-primary">3&ndash;20&times;</div>
               <div className="text-sm text-text-muted mt-1">Structural compression &mdash; more signal per token</div>
             </div>
             <div>

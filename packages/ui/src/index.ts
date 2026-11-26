@@ -120,7 +120,9 @@ export type { StatusBadgeProps, StatusCardProps, BuildProgressProps, ProgressInd
 
 // Components - Console
 export {
-  LogConsole, AnimatedCLI, TerminalFrame, AnimatedIDE,
+  LogConsole, AnimatedCLI, TerminalFrame, AnimatedIDE, AnimatedDesktop,
+  // The canonical Claude Desktop demo — one typical interaction
+  claudeDesktopDemo, claudeCodeDemo,
   // Sequence arrays (cycle through multiple demos)
   prepDemos, prepSearchDemos, prepImpactDemos, prepAuditDemos, prepObserveDemos, prepConceptsDemos, ideDemos,
   // Single-script aliases (first pick of each sequence)

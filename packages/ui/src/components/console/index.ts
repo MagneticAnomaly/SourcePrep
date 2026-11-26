@@ -6,5 +6,7 @@ export type { BugReportModalProps } from './BugReportModal';
 export * from './AnimatedCLI';
 export * from './TerminalFrame';
 export * from './AnimatedIDE';
+export * from './AnimatedDesktop';
 export * from './cli-types';
 export * from './demo-scripts';
+export * from './mcp-display';
