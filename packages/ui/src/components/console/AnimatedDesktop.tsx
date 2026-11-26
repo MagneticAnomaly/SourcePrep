@@ -32,7 +32,7 @@ const C = {
 
 interface ChatItem {
   id: number;
-  kind: 'user' | 'assistant';
+  kind: 'user' | 'assistant' | 'thought';
   text: string;
 }
 
@@ -61,12 +61,26 @@ export function AnimatedDesktop({
   const [composerText, setComposerText] = useState('');
   const [streamText, setStreamText] = useState('');
   const [mcpActive, setMcpActive] = useState<{ label: string } | null>(null);
+  const [thinkSeconds, setThinkSeconds] = useState(0);
   const [isRunning] = useState(autoPlay);
 
   const itemIdRef = useRef(0);
   const processedIdxRef = useRef(-1);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const thinkStartRef = useRef<number | null>(null);
   const nextId = useCallback(() => ++itemIdRef.current, []);
+
+  // Live seconds counter — ticks while the dots are up (thinking + tool
+  // calls), freezing the moment the response starts streaming.
+  const dotsUp = phase === 'thinking' || mcpActive !== null;
+  useEffect(() => {
+    if (!dotsUp) return;
+    if (thinkStartRef.current === null) thinkStartRef.current = Date.now();
+    const interval = setInterval(() => {
+      setThinkSeconds(Math.floor((Date.now() - (thinkStartRef.current ?? Date.now())) / 1000));
+    }, 500);
+    return () => clearInterval(interval);
+  }, [dotsUp]);
 
   // Auto-scroll the conversation pane
   useEffect(() => {
@@ -102,6 +116,8 @@ export function AnimatedDesktop({
           setComposerText('');
           setStreamText('');
           setMcpActive(null);
+          setThinkSeconds(0);
+          thinkStartRef.current = null;
           itemIdRef.current = 0;
           if (hasMoreScripts) setCurrentScriptIdx((p) => (p + 1) % allScripts.length);
           setCurrentEventIdx(0);
@@ -147,7 +163,9 @@ export function AnimatedDesktop({
       }
 
       case 'agent_thinking': {
-        // Desktop's three-dot thinking pulse.
+        // Desktop's three-dot thinking pulse + the live "Thinking" counter.
+        thinkStartRef.current = Date.now();
+        setThinkSeconds(0);
         setPhase('thinking');
         const timer = setTimeout(() => {
           setPhase('idle');
@@ -173,8 +191,12 @@ export function AnimatedDesktop({
       }
 
       case 'agent_output': {
-        // The dots stop the moment real text begins streaming.
+        // The dots stop and their counter freezes as a "Thought for Xs"
+        // line above the response — exactly how Desktop shows it.
         setMcpActive(null);
+        const total = Math.max(1, Math.floor((Date.now() - (thinkStartRef.current ?? Date.now())) / 1000));
+        commitItem({ kind: 'thought', text: `Thought for ${total}s` });
+        thinkStartRef.current = null;
         setPhase('responding');
         setStreamText('');
         let charIdx = 0;
@@ -300,6 +322,13 @@ export function AnimatedDesktop({
               );
             }
             // assistant — plain prose on the ivory, no avatar, no chrome
+            if (item.kind === 'thought') {
+              return (
+                <div key={item.id} className="text-[11.5px]" style={{ color: C.textMuted }}>
+                  {item.text}
+                </div>
+              );
+            }
             return (
               <div key={item.id}
                 className="text-[13.5px] leading-[1.75] whitespace-pre-wrap"
@@ -322,16 +351,21 @@ export function AnimatedDesktop({
 
           {/* The dots — Desktop's only in-progress indicator. They pulse
               while Claude thinks AND while SourcePrep's MCP tools run in
-              the background; no other preliminary indicator exists. */}
+              the background, with the live "Thinking" counter beside them. */}
           {(thinking || mcpActive) && (
-            <div className="flex gap-1.5 items-center py-1">
-              {[0, 1, 2].map(i => (
-                <span
-                  key={i}
-                  className="w-[5px] h-[5px] rounded-full animate-bounce"
-                  style={{ backgroundColor: C.accent, animationDelay: `${i * 160}ms`, animationDuration: '900ms' }}
-                />
-              ))}
+            <div className="flex gap-2.5 items-center py-1">
+              <div className="flex gap-1.5 items-center">
+                {[0, 1, 2].map(i => (
+                  <span
+                    key={i}
+                    className="w-[5px] h-[5px] rounded-full animate-bounce"
+                    style={{ backgroundColor: C.accent, animationDelay: `${i * 160}ms`, animationDuration: '900ms' }}
+                  />
+                ))}
+              </div>
+              <span className="text-[11.5px]" style={{ color: C.textMuted }}>
+                Thinking{thinkSeconds > 0 ? ` · ${thinkSeconds}s` : ''}
+              </span>
             </div>
           )}
         </div>
