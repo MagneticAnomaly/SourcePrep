@@ -17,6 +17,7 @@ from . import (
     pipeline_history,
     telemetry,
     vendor_scan,
+    agent_activity,
 )
 
 router = APIRouter()
@@ -31,6 +32,7 @@ router.include_router(role_overrides_endpoints.router)
 router.include_router(pipeline_history.router)
 router.include_router(telemetry.router)
 router.include_router(vendor_scan.router)
+router.include_router(agent_activity.router)
 
 # ── Backward-compat re-exports ────────────────────────────────────
 # Tests and other modules import symbols directly from this package.
