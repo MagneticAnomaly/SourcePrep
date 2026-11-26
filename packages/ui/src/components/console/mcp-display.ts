@@ -23,14 +23,14 @@ export interface McpToolDisplay {
 }
 
 /** SourcePrep's real annotations.title values from src/prep/mcp_tools.py. */
-const TOOL_TITLES: Record<string, string> = {
-  prep: 'Codebase Context',
-  prep_search: 'Code Search',
-  prep_impact: 'Impact Analysis',
-  prep_audit: 'Codebase Audit',
-  prep_observe: 'Observations',
-  prep_concepts: 'Concepts',
-  prep_projects: 'Projects',
+export const TOOL_TITLES: Record<string, string> = {
+  prep: 'Prep: Codebase Context',
+  prep_search: 'Prep: Code Search',
+  prep_impact: 'Prep: Impact Analysis',
+  prep_audit: 'Prep: Codebase Audit',
+  prep_observe: 'Prep: Observations',
+  prep_concepts: 'Prep: Concepts',
+  prep_projects: 'Prep: Projects',
 };
 
 /**
