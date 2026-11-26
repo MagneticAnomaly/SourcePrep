@@ -2,11 +2,11 @@
 export default {
   darkMode: 'class',
   content: [
-    "./index.html",
-    "./src/**/*.{js,ts,jsx,tsx}",
-    "../../../packages/ui/src/**/*.{js,ts,jsx,tsx}",
-    "../../../node_modules/@tremor/**/*.{js,cjs,ts,jsx,tsx}",
-    "./node_modules/@tremor/**/*.{js,cjs,ts,jsx,tsx}",
+    './index.html',
+    './src/**/*.{js,ts,jsx,tsx}',
+    '../../../packages/ui/src/**/*.{js,ts,jsx,tsx}',
+    '../../../node_modules/@tremor/**/*.{js,cjs,ts,jsx,tsx}',
+    './node_modules/@tremor/**/*.{js,cjs,ts,jsx,tsx}',
   ],
   safelist: [
     // Tremor classes that might get purged
@@ -41,11 +41,13 @@ export default {
     'dark:ring-dark-tremor-ring',
     'focus:border-tremor-brand-subtle',
     'focus:ring-tremor-brand-muted',
+    'dark:focus:border-dark-tremor-brand-subtle',
+    'dark:focus:ring-dark-tremor-brand-muted',
   ],
   theme: {
     extend: {
       colors: {
-        // Tremor color mappings
+        // Tremor color mappings — synced with packages/ui/tailwind.config.js
         tremor: {
           brand: 'hsl(var(--primary))',
           'brand-emphasis': 'hsl(var(--primary-hover))',
@@ -87,10 +89,21 @@ export default {
           DEFAULT: 'hsl(var(--border))',
           subtle: 'hsl(var(--border-subtle))',
         },
+        input: 'hsl(var(--input))',
+        ring: 'hsl(var(--ring))',
         primary: {
           DEFAULT: 'hsl(var(--primary))',
+          foreground: 'hsl(var(--primary-foreground))',
           hover: 'hsl(var(--primary-hover))',
           muted: 'hsl(var(--primary-muted))',
+        },
+        secondary: {
+          DEFAULT: 'hsl(var(--secondary))',
+          foreground: 'hsl(var(--secondary-foreground))',
+        },
+        accent: {
+          DEFAULT: 'hsl(var(--accent))',
+          foreground: 'hsl(var(--accent-foreground))',
         },
         destructive: {
           DEFAULT: 'hsl(var(--destructive))',
@@ -108,23 +121,28 @@ export default {
         success: {
           DEFAULT: 'hsl(var(--success))',
           muted: 'hsl(var(--success-muted))',
+          foreground: 'hsl(var(--success-foreground))',
         },
         warning: {
           DEFAULT: 'hsl(var(--warning))',
           muted: 'hsl(var(--warning-muted))',
+          foreground: 'hsl(var(--warning-foreground))',
         },
         error: {
           DEFAULT: 'hsl(var(--error))',
           muted: 'hsl(var(--error-muted))',
+          foreground: 'hsl(var(--error-foreground))',
         },
         info: {
           DEFAULT: 'hsl(var(--info))',
           muted: 'hsl(var(--info-muted))',
+          foreground: 'hsl(var(--info-foreground))',
         },
       },
       fontFamily: {
         sans: ['var(--font-sans)', 'ui-sans-serif', 'system-ui', 'sans-serif'],
         mono: ['var(--font-mono)', 'ui-monospace', 'monospace'],
+        heading: ['var(--font-heading)', 'ui-sans-serif', 'system-ui', 'sans-serif'],
       },
       fontSize: {
         'tremor-label': ['0.75rem', { lineHeight: '1rem' }],
@@ -154,12 +172,32 @@ export default {
         lg: 'var(--shadow-lg)',
         xl: 'var(--shadow-xl)',
       },
+      zIndex: {
+        aux: 'var(--z-aux)',
+        dropdown: 'var(--z-dropdown)',
+        sticky: 'var(--z-sticky)',
+        popover: 'var(--z-popover)',
+        'modal-backdrop': 'var(--z-modal-backdrop)',
+        modal: 'var(--z-modal)',
+        settings: 'var(--z-settings)',
+        toast: 'var(--z-toast)',
+        tooltip: 'var(--z-tooltip)',
+      },
       transitionDuration: {
         fast: 'var(--duration-fast)',
         normal: 'var(--duration-normal)',
         slow: 'var(--duration-slow)',
       },
+      keyframes: {
+        indeterminate: {
+          '0%': { transform: 'translateX(-100%)' },
+          '100%': { transform: 'translateX(400%)' },
+        },
+      },
+      animation: {
+        indeterminate: 'indeterminate 1.5s ease-in-out infinite',
+      },
     },
   },
   plugins: [],
-}
+};

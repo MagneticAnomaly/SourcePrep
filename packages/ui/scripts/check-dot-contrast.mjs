@@ -36,9 +36,9 @@ function hsl(h, s, l) {
 }
 
 // packages/ui/src/tokens/index.css — `--surface: 0 0% 100%` (light) and
-// `--surface: 217 33% 17%` (dark).
+// `--surface: 232 48% 12%` (dark).
 const LIGHT = hsl(0, 0, 100);
-const DARK = hsl(217, 33, 17);
+const DARK = hsl(232, 48, 12);
 const f2 = (n) => n.toFixed(2);
 
 console.log(`grounds: light ${toHex(LIGHT)}  dark ${toHex(DARK)}`);

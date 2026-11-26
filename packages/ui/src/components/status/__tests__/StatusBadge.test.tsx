@@ -64,8 +64,8 @@ const INVARIANT_GEOMETRY = [
 const GROUNDS = {
   // tokens/index.css — light `--surface: 0 0% 100%`
   light: [255, 255, 255] as const,
-  // tokens/index.css — dark `--surface: 217 33% 17%`
-  dark: [29, 40, 58] as const,
+  // tokens/index.css — dark `--surface: 232 48% 12%` (#10142d)
+  dark: [16, 20, 45] as const,
 };
 
 /**
@@ -260,7 +260,7 @@ describe('StatusBadge dot variant', () => {
   });
 });
 
-describe('StatusBadge badge variant is unchanged', () => {
+describe('StatusBadge badge variant uses WCAG 2.2 AA semantic tokens', () => {
   it('still renders a labelled pill by default', () => {
     render(<StatusBadge status="fresh" />);
     expect(screen.getByText('Fresh')).toBeInTheDocument();
@@ -276,11 +276,19 @@ describe('StatusBadge badge variant is unchanged', () => {
     expect((container.firstElementChild as HTMLElement).textContent).toBe('');
   });
 
-  it('still carries the original pill tones', () => {
-    // statusConfig stays byte-identical: the /10-tint-plus-300-text pairing is a
-    // deliberate contrast decision recorded in the comment above it.
+  it('uses semantic Light/Dark status tokens and motion-safe pulse', () => {
     expect(classesOf(<StatusBadge status="fresh" />)).toContain(
-      'bg-emerald-500/10 text-emerald-300 border-emerald-500/40',
+      'bg-success-muted text-success-foreground border-success/35',
     );
+    expect(classesOf(<StatusBadge status="stale" />)).toContain(
+      'bg-warning-muted text-warning-foreground border-warning/35',
+    );
+    expect(classesOf(<StatusBadge status="error" />)).toContain(
+      'bg-error-muted text-error-foreground border-error/35',
+    );
+    const building = classesOf(<StatusBadge status="building" />);
+    expect(building).toContain('bg-info-muted text-info-foreground border-info/35');
+    expect(building).toContain('motion-safe:animate-pulse');
+    expect(classesOf(<StatusBadge status="fresh" />)).toContain('text-xs');
   });
 });

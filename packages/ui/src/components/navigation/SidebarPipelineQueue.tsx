@@ -7,6 +7,10 @@ import {
   Play,
   X,
   Star,
+  Lock,
+  TrendingDown,
+  ArrowUpRight,
+  Activity,
 } from 'lucide-react';
 import { Button } from '../primitives/Button';
 import { StatusBadge } from '../status/StatusBadge';
@@ -55,6 +59,10 @@ interface QueueResponse {
 
 export interface SidebarPipelineQueueProps {
   baseUrl: string;
+  /** Optional Bearer token (e.g. PREP_DAEMON_TOKEN in Tauri sidecar builds). */
+  authToken?: string;
+  /** Optional extra headers merged into every daemon request. */
+  headers?: Record<string, string>;
   /** Monotonic counter from useEventStream's queueVersion — triggers immediate re-fetch on change */
   queueVersion?: number;
   onPause?: (projectId: string, group: string) => void;
@@ -140,6 +148,8 @@ function stageLabel(stageId: string | null | undefined): string | null {
 
 export function SidebarPipelineQueue({
   baseUrl,
+  authToken,
+  headers,
   queueVersion,
   onPause,
   onResume,
@@ -147,6 +157,15 @@ export function SidebarPipelineQueue({
   onPriorityChange,
   className,
 }: SidebarPipelineQueueProps) {
+  const buildHeaders = useCallback(
+    (extra?: Record<string, string>): Record<string, string> => ({
+      Accept: 'application/json',
+      ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+      ...(headers ?? {}),
+      ...(extra ?? {}),
+    }),
+    [authToken, headers],
+  );
   const [queue, setQueue] = useState<QueueItem[]>([]);
   const [nodes, setNodes] = useState<QueueResponse['nodes']>({});
   const [collapsed, setCollapsed] = useState(() => {
@@ -165,7 +184,7 @@ export function SidebarPipelineQueue({
     inFlightRef.current = true;
     try {
       const res = await fetch(`${baseUrl}/system/pipeline-queue`, {
-        headers: { Accept: 'application/json' },
+        headers: buildHeaders(),
       });
       if (!res.ok) return;
       const json = await res.json();
@@ -179,7 +198,7 @@ export function SidebarPipelineQueue({
     } finally {
       inFlightRef.current = false;
     }
-  }, [baseUrl]);
+  }, [baseUrl, buildHeaders]);
 
   // F-11: bumped 5s -> 10s and added document.hidden pause.
   // SSE queue_changed events still trigger immediate re-fetch
@@ -218,12 +237,12 @@ export function SidebarPipelineQueue({
     } else {
       await fetch(`${baseUrl}/projects/${item.project_id}/pipeline/pause`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: buildHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ group: item.group }),
       });
       fetchQueue();
     }
-  }, [baseUrl, onPause, fetchQueue]);
+  }, [baseUrl, buildHeaders, onPause, fetchQueue]);
 
   const handleResume = useCallback(async (item: QueueItem) => {
     if (onResume) {
@@ -231,24 +250,26 @@ export function SidebarPipelineQueue({
     } else {
       await fetch(`${baseUrl}/projects/${item.project_id}/pipeline/resume`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: buildHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ group: item.group }),
       });
       fetchQueue();
     }
-  }, [baseUrl, onResume, fetchQueue]);
+  }, [baseUrl, buildHeaders, onResume, fetchQueue]);
 
   const cancelWithToast = useCancelToast({
     sendCancel: async (projectId, group, reason) => {
       const r = await fetch(`${baseUrl}/projects/${projectId}/pipeline/cancel`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: buildHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ group, reason }),
       });
       return r.ok || r.status === 409;
     },
     resolveAutoMode: async (projectId) => {
-      const r = await fetch(`${baseUrl}/projects/${projectId}`);
+      const r = await fetch(`${baseUrl}/projects/${projectId}`, {
+        headers: buildHeaders(),
+      });
       const j = await r.json();
       const cfg = j?.data?.project?.config ?? {};
       const auto = cfg.auto_config ?? {};
@@ -257,7 +278,7 @@ export function SidebarPipelineQueue({
     switchToManual: async (projectId) => {
       await fetch(`${baseUrl}/projects/${projectId}`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: buildHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           config: { auto_config: { deepEnrichment: 'manual' } },
         }),
@@ -291,12 +312,12 @@ export function SidebarPipelineQueue({
     } else {
       await fetch(`${baseUrl}/system/pipeline-queue/priority`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: buildHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ project_id: item.project_id, level: nextLevel }),
       });
       fetchQueue();
     }
-  }, [baseUrl, onPriorityChange, fetchQueue]);
+  }, [baseUrl, buildHeaders, onPriorityChange, fetchQueue]);
 
   return (
     <div className={cn('px-3 py-2', className)}>
@@ -309,58 +330,48 @@ export function SidebarPipelineQueue({
           Queue
         </span>
         {queue.length > 0 && (
-          <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 text-[10px] font-bold rounded-full bg-primary/15 text-primary">
+          <span className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 text-xs font-semibold rounded-full bg-primary/15 text-primary tabular-nums">
             {queue.length}
           </span>
         )}
       </button>
 
       {!collapsed && (
-        <div className="mt-1 space-y-1">
+        <div className="mt-1.5 space-y-1.5">
           {Object.entries(nodes).length > 0 && (
-            <div className="px-2 py-1 space-y-0.5">
+            <div className="px-2 py-1 space-y-1">
               {Object.entries(nodes).map(([nid, n]) => {
                 const ceiling = n.discovered_ceiling ?? null;
                 const state = n.state ?? "probing";
-                // Primary number's denominator:
-                //   - locked: discovered_ceiling (the AIMD-found hard cap)
-                //   - else:   dynamic_capacity (the slot's real effective
-                //             ceiling; equals max_concurrent for
-                //             no-auto-detect cloud, current_limit for
-                //             header-rich providers in Auto mode).
-                //
-                // Pre-Phase-136-Part-15 the else branch used current_limit
-                // directly, which on Ollama Cloud / Gemini / Kimi
-                // (no-auto-detect, max_concurrent>0) floated meaninglessly
-                // above max — surfacing as "10 / 19" on a slot whose real
-                // ceiling was 10.  Fall back to current_limit when an
-                // older daemon doesn't expose dynamic_capacity.
                 const effectiveCap = n.dynamic_capacity ?? n.current_limit;
                 const cap = ceiling != null && state === "locked" ? ceiling : effectiveCap;
                 const stateBadge = (() => {
                   switch (state) {
-                    case "locked": return { icon: "🔒", label: "locked" };
-                    case "backing_off": return { icon: "🔻", label: "backing off" };
-                    case "recovering": return { icon: "↗", label: "recovering" };
+                    case "locked":
+                      return { icon: <Lock className="w-3 h-3 text-warning" aria-hidden="true" />, label: "locked" };
+                    case "backing_off":
+                      return { icon: <TrendingDown className="w-3 h-3 text-error" aria-hidden="true" />, label: "backing off" };
+                    case "recovering":
+                      return { icon: <ArrowUpRight className="w-3 h-3 text-info" aria-hidden="true" />, label: "recovering" };
                     case "probing":
-                    default: return { icon: "📈", label: "probing" };
+                    default:
+                      return { icon: <Activity className="w-3 h-3 text-text-muted" aria-hidden="true" />, label: "probing" };
                   }
                 })();
-                // Soft user cap (only when explicitly set below the discovered ceiling).
                 const userCap =
                   n.max_concurrent > 1 && ceiling != null && n.max_concurrent < ceiling
                     ? n.max_concurrent
                     : null;
                 return (
-                  <div key={nid} className="flex items-center justify-between text-[10px] text-text-muted tabular-nums">
+                  <div key={nid} className="flex items-center justify-between text-xs text-text-muted font-mono tabular-nums">
                     <span className="truncate max-w-[140px]" title={nid}>{nid}</span>
-                    <span className="inline-flex items-center gap-1">
+                    <span className="inline-flex items-center gap-1.5">
                       {n.in_flight_requests} / {cap}
-                      <span title={stateBadge.label} aria-label={stateBadge.label} className="opacity-70">
+                      <span title={stateBadge.label} aria-label={stateBadge.label} className="inline-flex items-center">
                         {stateBadge.icon}
                       </span>
                       {userCap != null && (
-                        <span className="ml-1 opacity-60">(cap {userCap})</span>
+                        <span className="text-text-subtle">(cap {userCap})</span>
                       )}
                     </span>
                   </div>
@@ -376,15 +387,15 @@ export function SidebarPipelineQueue({
             queue.map((item) => (
               <div
                 key={`${item.project_id}-${item.group}`}
-                className="px-2 py-1.5 rounded-md bg-surface-raised/50 border border-border/50"
+                className="px-2.5 py-2 rounded-md bg-surface-raised/60 border border-border-subtle"
               >
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-medium text-text truncate max-w-[140px]" title={item.project_name}>
                     {item.priority !== 'none' && (
                       <Star
                         className={cn(
                           'inline w-3 h-3 mr-1 -mt-0.5',
-                          item.priority === 'exclusive' ? 'text-red-500 fill-red-500' : 'text-amber-500 fill-amber-500',
+                          item.priority === 'exclusive' ? 'text-error fill-error' : 'text-warning fill-warning',
                         )}
                       />
                     )}
@@ -396,12 +407,12 @@ export function SidebarPipelineQueue({
                   />
                 </div>
 
-                <div className="flex items-center justify-between mt-0.5">
-                  <span className="text-[10px] text-text-muted">
+                <div className="flex items-center justify-between mt-1">
+                  <span className="text-xs text-text-muted">
                     {groupLabel(item.group)}
                     {item.current_stage && ` · ${stageLabel(item.current_stage)}`}
                   </span>
-                  <span className="text-[10px] text-text-muted tabular-nums">
+                  <span className="text-xs text-text-muted font-mono tabular-nums">
                     {item.phase === 'running' && item.elapsed_seconds != null
                       ? formatDuration(item.elapsed_seconds)
                       : item.phase === 'queued' && item.wait_seconds != null

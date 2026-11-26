@@ -69,12 +69,11 @@ export function ProjectOperationsPanel({
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
-      // Escape belongs to the topmost surface. Every modal that can sit over
-      // this panel is a dialog or an alertdialog; this panel is a complementary
-      // landmark, so it can never match itself. Evaluated at event time, so it
-      // does not depend on which listener registered first — and the panel is
-      // always open before any modal it launches, so it always registers first.
-      if (document.querySelector('[role="dialog"],[role="alertdialog"]')) return;
+      // Escape belongs to the topmost surface. Only modal dialogs
+      // (role="dialog" with aria-modal="true") and alertdialogs sit above this
+      // panel — inline non-modal role="dialog" boxes (e.g. DEC-8 rollback
+      // confirmation) must not block Escape on this complementary panel.
+      if (document.querySelector('[role="dialog"][aria-modal="true"],[role="alertdialog"]')) return;
       // Implies stopPropagation, so this also stops the window-level Escape
       // listeners that would otherwise close a second surface on the same press.
       e.stopImmediatePropagation();

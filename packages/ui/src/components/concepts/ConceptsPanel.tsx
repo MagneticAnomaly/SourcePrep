@@ -12,6 +12,7 @@ import {
   Send,
   RefreshCw,
 } from 'lucide-react';
+import { cn } from '../../lib/utils';
 import { StageRegenerateButton } from '../pipeline/StageRegenerateButton';
 import { Button } from '../primitives/Button';
 
@@ -79,42 +80,32 @@ export interface ConceptsPanelProps {
   onOpenDetail?: () => void;
 }
 
-// ── Category Styles ──────────────────────────────────────────────
+// ── Category Styles (WCAG 2.2 AA in Light & Dark) ────────────────
 
-const CATEGORY_COLORS: Record<string, { bg: string; text: string; border: string }> = {
-  architecture: { bg: 'rgba(56, 189, 248, 0.12)',  text: '#38bdf8', border: 'rgba(56, 189, 248, 0.3)' },
-  domain:       { bg: 'rgba(52, 211, 153, 0.12)',  text: '#34d399', border: 'rgba(52, 211, 153, 0.3)' },
-  product:      { bg: 'rgba(74, 222, 128, 0.12)',  text: '#4ade80', border: 'rgba(74, 222, 128, 0.3)' },
-  epistemic:    { bg: 'rgba(192, 132, 252, 0.12)', text: '#c084fc', border: 'rgba(192, 132, 252, 0.3)' },
-  process:      { bg: 'rgba(251, 191, 36, 0.12)',  text: '#fbbf24', border: 'rgba(251, 191, 36, 0.3)' },
-  brand:        { bg: 'rgba(244, 114, 182, 0.12)', text: '#f472b6', border: 'rgba(244, 114, 182, 0.3)' },
-  security:     { bg: 'rgba(251, 113, 133, 0.12)', text: '#fb7185', border: 'rgba(251, 113, 133, 0.3)' },
-  technical:    { bg: 'rgba(96, 165, 250, 0.12)',  text: '#60a5fa', border: 'rgba(96, 165, 250, 0.3)' },
-  pattern:      { bg: 'rgba(167, 139, 250, 0.12)', text: '#a78bfa', border: 'rgba(167, 139, 250, 0.3)' },
-  constraint:   { bg: 'rgba(248, 113, 113, 0.12)', text: '#f87171', border: 'rgba(248, 113, 113, 0.3)' },
-  decision:     { bg: 'rgba(251, 146, 60, 0.12)',  text: '#fb923c', border: 'rgba(251, 146, 60, 0.3)' },
+const CATEGORY_CLASSES: Record<string, string> = {
+  architecture: 'bg-sky-500/10 text-sky-800 dark:text-sky-300 border-sky-600/25 dark:border-sky-400/30',
+  domain:       'bg-emerald-500/10 text-emerald-800 dark:text-emerald-300 border-emerald-600/25 dark:border-emerald-400/30',
+  product:      'bg-green-500/10 text-green-800 dark:text-green-300 border-green-600/25 dark:border-green-400/30',
+  epistemic:    'bg-purple-500/10 text-purple-800 dark:text-purple-300 border-purple-600/25 dark:border-purple-400/30',
+  process:      'bg-amber-500/10 text-amber-800 dark:text-amber-300 border-amber-600/25 dark:border-amber-400/30',
+  brand:        'bg-pink-500/10 text-pink-800 dark:text-pink-300 border-pink-600/25 dark:border-pink-400/30',
+  security:     'bg-rose-500/10 text-rose-800 dark:text-rose-300 border-rose-600/25 dark:border-rose-400/30',
+  technical:    'bg-blue-500/10 text-blue-800 dark:text-blue-300 border-blue-600/25 dark:border-blue-400/30',
+  pattern:      'bg-violet-500/10 text-violet-800 dark:text-violet-300 border-violet-600/25 dark:border-violet-400/30',
+  constraint:   'bg-red-500/10 text-red-800 dark:text-red-300 border-red-600/25 dark:border-red-400/30',
+  decision:     'bg-orange-500/10 text-orange-800 dark:text-orange-300 border-orange-600/25 dark:border-orange-400/30',
 };
 
 function CategoryBadge({ category }: { category: string }) {
-  const colors = CATEGORY_COLORS[category] || CATEGORY_COLORS.technical;
+  const colorClass = CATEGORY_CLASSES[category] || CATEGORY_CLASSES.technical;
   return (
     <span
-      style={{
-        display: 'inline-flex',
-        alignItems: 'center',
-        gap: '3px',
-        fontSize: '10px',
-        fontWeight: 600,
-        letterSpacing: '0.04em',
-        textTransform: 'uppercase',
-        padding: '2px 6px',
-        borderRadius: '4px',
-        background: colors.bg,
-        color: colors.text,
-        border: `1px solid ${colors.border}`,
-      }}
+      className={cn(
+        'inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-xs font-medium capitalize',
+        colorClass,
+      )}
     >
-      <Tag size={9} />
+      <Tag className="h-3 w-3 shrink-0" />
       {category}
     </span>
   );
@@ -123,16 +114,16 @@ function CategoryBadge({ category }: { category: string }) {
 function StatusBadge({ status }: { status: string }) {
   if (status === 'seed') {
     return (
-      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '3px', fontSize: '10px', fontWeight: 500, color: '#fbbf24', opacity: 0.8 }}>
-        <Sparkles size={10} />
+      <span className="inline-flex items-center gap-1 text-xs font-medium text-amber-800 dark:text-amber-300">
+        <Sparkles className="h-3 w-3 shrink-0" />
         seed
       </span>
     );
   }
   if (status === 'active') {
     return (
-      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '3px', fontSize: '10px', fontWeight: 500, color: '#34d399', opacity: 0.8 }}>
-        <CheckCircle2 size={10} />
+      <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 dark:text-emerald-300">
+        <CheckCircle2 className="h-3 w-3 shrink-0" />
         active
       </span>
     );
@@ -144,39 +135,29 @@ function StatusBadge({ status }: { status: string }) {
 
 function EmptyState({ onInitialize, initializing }: { onInitialize: () => void; initializing: boolean }) {
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '16px', padding: '32px 16px', textAlign: 'center' }}>
-      <div style={{
-        width: '56px', height: '56px', borderRadius: '14px',
-        background: 'linear-gradient(135deg, rgba(167, 139, 250, 0.15), rgba(96, 165, 250, 0.15))',
-        display: 'flex', alignItems: 'center', justifyContent: 'center',
-        border: '1px solid rgba(167, 139, 250, 0.2)',
-      }}>
-        <Brain size={28} style={{ color: '#a78bfa' }} />
+    <div className="flex flex-col items-center justify-center gap-4 px-4 py-8 text-center">
+      <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-primary/25 bg-primary/10 text-primary">
+        <Brain className="h-6 w-6" />
       </div>
-      <div>
-        <h3 style={{ margin: '0 0 6px', fontSize: '15px', fontWeight: 600, color: '#e2e8f0' }}>
+      <div className="space-y-1.5">
+        <h3 className="text-sm font-semibold text-text">
           No Concepts Yet
         </h3>
-        <p style={{ margin: 0, fontSize: '12px', color: '#94a3b8', lineHeight: '1.5', maxWidth: '280px' }}>
+        <p className="max-w-xs text-xs leading-relaxed text-text-muted">
           Concepts capture the <em>why</em> behind your code — business rationale, design decisions, domain knowledge.
           Initialize to seed from your pipeline data.
         </p>
       </div>
-      <button
+      <Button
+        variant="default"
+        size="sm"
         onClick={onInitialize}
         disabled={initializing}
-        style={{
-          display: 'flex', alignItems: 'center', gap: '6px',
-          padding: '8px 20px', borderRadius: '8px', border: 'none',
-          background: initializing ? 'rgba(167, 139, 250, 0.2)' : 'linear-gradient(135deg, #7c3aed, #6366f1)',
-          color: '#fff', fontSize: '13px', fontWeight: 600, cursor: initializing ? 'default' : 'pointer',
-          transition: 'all 0.15s ease',
-          boxShadow: initializing ? 'none' : '0 2px 8px rgba(124, 58, 237, 0.3)',
-        }}
+        className="gap-1.5"
       >
-        {initializing ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />}
+        {initializing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
         {initializing ? 'Generating...' : 'Initialize Concepts'}
-      </button>
+      </Button>
     </div>
   );
 }
@@ -199,48 +180,44 @@ function StatsBar({ stats, onRefresh, loading, onRegenerate, regenerating }: {
     typeof stats.module_rationale_count === 'number';
   const items = hasKindBreakdown
     ? [
-        { label: 'Concepts',  value: stats.concepts_count!,          color: '#38bdf8' },
-        { label: 'Rationale', value: stats.module_rationale_count!,  color: '#a78bfa' },
-        { label: 'Active',    value: stats.active,                   color: '#34d399' },
-        { label: 'Seeds',     value: stats.seeds,                    color: '#fbbf24' },
+        { label: 'Concepts',  value: stats.concepts_count!,         dotClass: 'bg-sky-500' },
+        { label: 'Rationale', value: stats.module_rationale_count!, dotClass: 'bg-violet-500' },
+        { label: 'Active',    value: stats.active,                  dotClass: 'bg-emerald-500' },
+        { label: 'Seeds',     value: stats.seeds,                   dotClass: 'bg-amber-500' },
       ]
     : [
-        { label: 'Active', value: stats.active, color: '#34d399' },
-        { label: 'Seeds',  value: stats.seeds,  color: '#fbbf24' },
-        { label: 'Stale',  value: stats.stale,  color: '#f87171' },
+        { label: 'Active', value: stats.active, dotClass: 'bg-emerald-500' },
+        { label: 'Seeds',  value: stats.seeds,  dotClass: 'bg-amber-500' },
+        { label: 'Stale',  value: stats.stale,  dotClass: 'bg-red-500' },
       ];
   return (
-    <div style={{ display: 'flex', gap: '12px', padding: '8px 12px', borderBottom: '1px solid rgba(255,255,255,0.06)', alignItems: 'center' }}>
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border-subtle bg-surface px-3 py-2">
       {items.map((item) => (
-        <div key={item.label} style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-          <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: item.color }} />
-          <span style={{ fontSize: '11px', color: '#94a3b8' }}>{item.label}</span>
-          <span style={{ fontSize: '11px', fontWeight: 600, color: '#e2e8f0' }}>{item.value}</span>
+        <div key={item.label} className="flex items-center gap-1.5 text-xs">
+          <span className={cn('h-2 w-2 rounded-full shrink-0', item.dotClass)} />
+          <span className="text-text-muted">{item.label}</span>
+          <span className="font-semibold tabular-nums text-text">{item.value}</span>
         </div>
       ))}
-      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginLeft: 'auto' }}>
+      <div className="ml-auto flex items-center gap-2">
         {stats.pending_questions > 0 && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-            <MessageCircleQuestion size={12} style={{ color: '#a78bfa' }} />
-            <span style={{ fontSize: '11px', color: '#a78bfa', fontWeight: 500 }}>
+          <div className="flex items-center gap-1 text-xs font-medium text-primary">
+            <MessageCircleQuestion className="h-3.5 w-3.5 shrink-0" />
+            <span className="tabular-nums">
               {stats.pending_questions} question{stats.pending_questions !== 1 ? 's' : ''}
             </span>
           </div>
         )}
         {onRefresh && (
           <button
+            type="button"
             onClick={onRefresh}
             disabled={loading}
             title="Refresh concepts"
-            style={{
-              display: 'flex', alignItems: 'center', padding: '2px',
-              borderRadius: '4px', border: 'none', background: 'transparent',
-              color: '#64748b', cursor: loading ? 'default' : 'pointer',
-              opacity: loading ? 0.4 : 0.6,
-              transition: 'opacity 0.15s',
-            }}
+            aria-label="Refresh concepts"
+            className="flex h-6 w-6 items-center justify-center rounded text-text-muted transition-colors hover:bg-surface-raised hover:text-text disabled:cursor-default disabled:opacity-40"
           >
-            <RefreshCw size={12} className={loading ? 'animate-spin' : ''} />
+            <RefreshCw className={cn('h-3.5 w-3.5', loading && 'animate-spin')} />
           </button>
         )}
         {onRegenerate && (
@@ -264,30 +241,22 @@ function ConceptRow({ concept, onApprove, onArchive, onDelete, onMarkFresh }: {
   onMarkFresh?: (id: string) => void;
 }) {
   return (
-    <div style={{
-      padding: '10px 12px',
-      borderBottom: '1px solid rgba(255,255,255,0.04)',
-      display: 'flex', flexDirection: 'column', gap: '4px',
-      transition: 'background 0.1s ease',
-      cursor: 'default',
-    }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-        <span style={{ fontSize: '13px', fontWeight: 600, color: '#e2e8f0', flex: 1 }}>
+    <div className="flex flex-col gap-1.5 border-b border-border-subtle px-3 py-2.5 transition-colors hover:bg-surface-raised/50">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="min-w-0 flex-1 text-sm font-semibold text-text">
           {concept.title}
         </span>
         <CategoryBadge category={concept.category} />
         <StatusBadge status={concept.status} />
         {concept.stale && (
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '3px', fontSize: '10px', color: '#f87171' }}>
-            <AlertTriangle size={10} /> stale
+          <span className="inline-flex items-center gap-1 text-xs font-medium text-red-700 dark:text-red-300">
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+            stale
             {onMarkFresh && (
               <button
+                type="button"
                 onClick={(e) => { e.stopPropagation(); onMarkFresh(concept.id); }}
-                style={{
-                  fontSize: '10px', padding: '0 4px', borderRadius: '3px',
-                  border: '1px solid rgba(248, 113, 113, 0.3)', background: 'rgba(248, 113, 113, 0.08)',
-                  color: '#f87171', cursor: 'pointer', marginLeft: '2px',
-                }}
+                className="ml-1 rounded border border-red-600/30 bg-red-500/10 px-1.5 py-0.5 text-xs font-medium text-red-700 transition-colors hover:bg-red-500/20 dark:border-red-400/30 dark:text-red-300"
                 title={concept.stale_reason || 'Mark as reviewed'}
               >
                 dismiss
@@ -296,19 +265,22 @@ function ConceptRow({ concept, onApprove, onArchive, onDelete, onMarkFresh }: {
           </span>
         )}
       </div>
-      <p style={{ margin: 0, fontSize: '12px', color: '#94a3b8', lineHeight: '1.5', overflow: 'hidden', textOverflow: 'ellipsis', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' }}>
+      <p className="line-clamp-2 text-xs leading-relaxed text-text-muted">
         {concept.content}
       </p>
       {concept.anchors && concept.anchors.length > 0 && (
-        <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
+        <div className="flex flex-wrap gap-1.5">
           {concept.anchors.slice(0, 3).map((a) => (
-            <span key={a} style={{ fontSize: '10px', color: '#64748b', background: 'rgba(255,255,255,0.04)', padding: '1px 5px', borderRadius: '3px' }}>
+            <span
+              key={a}
+              className="rounded border border-border-subtle bg-surface-raised px-1.5 py-0.5 font-mono text-xs text-text-muted"
+            >
               {a.split('/').pop()}
             </span>
           ))}
         </div>
       )}
-      <div className="flex gap-1.5 mt-0.5 items-center">
+      <div className="mt-0.5 flex items-center gap-1.5">
         {concept.status === 'seed' && (
           <>
             <Button variant="pill" tone="success" onClick={() => onApprove(concept.id)}>
@@ -327,11 +299,12 @@ function ConceptRow({ concept, onApprove, onArchive, onDelete, onMarkFresh }: {
         <Button
           variant="ghost"
           size="icon-sm"
-          className="ml-auto opacity-50 hover:opacity-100 text-text-muted"
+          className="ml-auto text-text-muted hover:text-error"
           onClick={() => onDelete(concept.id)}
           title="Delete concept"
+          aria-label={`Delete concept ${concept.title}`}
         >
-          <Trash2 size={12} />
+          <Trash2 className="h-3.5 w-3.5" />
         </Button>
       </div>
     </div>
@@ -347,66 +320,60 @@ function QuestionRow({ question, onAnswer }: {
   const [expanded, setExpanded] = useState(false);
   const [answerText, setAnswerText] = useState('');
 
+  const submitAnswer = () => {
+    if (!answerText.trim()) return;
+    onAnswer(question.id, answerText.trim());
+    setAnswerText('');
+    setExpanded(false);
+  };
+
   return (
-    <div style={{
-      padding: '10px 12px',
-      borderBottom: '1px solid rgba(255,255,255,0.04)',
-      display: 'flex', flexDirection: 'column', gap: '6px',
-    }}>
-      <div
-        style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', cursor: 'pointer' }}
-        onClick={() => setExpanded(!expanded)}
+    <div className="flex flex-col gap-2 border-b border-border-subtle px-3 py-2.5">
+      <button
+        type="button"
+        aria-expanded={expanded}
+        onClick={() => setExpanded((prev) => !prev)}
+        className="flex w-full items-start gap-2 text-left transition-colors hover:text-primary"
       >
-        <MessageCircleQuestion size={14} style={{ color: '#a78bfa', marginTop: '2px', flexShrink: 0 }} />
-        <div style={{ flex: 1 }}>
-          <span style={{ fontSize: '13px', fontWeight: 500, color: '#e2e8f0' }}>
+        <MessageCircleQuestion className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+        <div className="min-w-0 flex-1">
+          <span className="text-sm font-medium text-text">
             {question.question}
           </span>
           {question.context && (
-            <p style={{ margin: '2px 0 0', fontSize: '11px', color: '#64748b', lineHeight: '1.4' }}>
+            <p className="mt-0.5 text-xs leading-relaxed text-text-muted">
               {question.context}
             </p>
           )}
         </div>
         <CategoryBadge category={question.suggested_category} />
-      </div>
+      </button>
       {expanded && (
-        <div style={{ display: 'flex', gap: '6px', paddingLeft: '22px' }}>
+        <div className="flex gap-2 pl-6">
           <input
             type="text"
             value={answerText}
             onChange={(e) => setAnswerText(e.target.value)}
             placeholder="Type your answer..."
+            aria-label={`Answer for: ${question.question}`}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && answerText.trim()) {
-                onAnswer(question.id, answerText.trim());
-                setAnswerText('');
-                setExpanded(false);
-              }
+              if (e.key === 'Enter') submitAnswer();
             }}
-            style={{
-              flex: 1, fontSize: '12px', padding: '5px 8px', borderRadius: '4px',
-              border: '1px solid rgba(255,255,255,0.1)', background: 'rgba(255,255,255,0.04)',
-              color: '#e2e8f0', outline: 'none',
-            }}
+            className="flex-1 rounded-md border border-border bg-surface-raised px-2.5 py-1.5 text-xs text-text placeholder:text-text-subtle focus:outline-none focus:ring-2 focus:ring-primary"
           />
           <button
-            onClick={() => {
-              if (answerText.trim()) {
-                onAnswer(question.id, answerText.trim());
-                setAnswerText('');
-                setExpanded(false);
-              }
-            }}
+            type="button"
+            onClick={submitAnswer}
             disabled={!answerText.trim()}
-            style={{
-              padding: '4px 8px', borderRadius: '4px', border: 'none',
-              background: answerText.trim() ? 'rgba(167, 139, 250, 0.2)' : 'transparent',
-              color: answerText.trim() ? '#a78bfa' : '#64748b',
-              cursor: answerText.trim() ? 'pointer' : 'default',
-            }}
+            aria-label="Submit answer"
+            className={cn(
+              'inline-flex items-center justify-center rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors',
+              answerText.trim()
+                ? 'bg-primary text-primary-foreground hover:bg-primary-hover'
+                : 'cursor-not-allowed bg-surface-raised text-text-subtle',
+            )}
           >
-            <Send size={12} />
+            <Send className="h-3.5 w-3.5" />
           </button>
         </div>
       )}
@@ -422,26 +389,26 @@ function CoverageBar({ stats }: { stats: ConceptStats }) {
   const covered = stats.covered_modules ?? 0;
   if (total === 0) return null;
 
+  const barTone =
+    pct >= 80
+      ? 'bg-emerald-600 dark:bg-emerald-400'
+      : pct >= 50
+        ? 'bg-amber-600 dark:bg-amber-400'
+        : 'bg-red-600 dark:bg-red-400';
+
   return (
-    <div style={{ padding: '6px 12px', borderTop: '1px solid rgba(255,255,255,0.06)' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '3px' }}>
-        <span style={{ fontSize: '10px', color: '#94a3b8' }}>
-          Module coverage
-        </span>
-        <span style={{ fontSize: '10px', fontWeight: 600, color: '#e2e8f0' }}>
+    <div className="border-t border-border-subtle bg-surface px-3 py-2">
+      <div className="mb-1 flex items-center justify-between text-xs">
+        <span className="text-text-muted">Module coverage</span>
+        <span className="font-semibold tabular-nums text-text">
           {covered}/{total} ({pct}%)
         </span>
       </div>
-      <div style={{
-        height: '4px', borderRadius: '2px',
-        background: 'rgba(255,255,255,0.06)', overflow: 'hidden',
-      }}>
-        <div style={{
-          height: '100%', borderRadius: '2px',
-          width: `${Math.min(pct, 100)}%`,
-          background: pct >= 80 ? '#34d399' : pct >= 50 ? '#fbbf24' : '#f87171',
-          transition: 'width 0.3s ease',
-        }} />
+      <div className="h-1.5 overflow-hidden rounded-full bg-surface-raised">
+        <div
+          className={cn('h-full rounded-full transition-[width] duration-300 ease-out', barTone)}
+          style={{ width: `${Math.min(pct, 100)}%` }}
+        />
       </div>
     </div>
   );
@@ -468,16 +435,16 @@ export function ConceptsPanel({
   const isEmpty = !loading && concepts.length === 0 && questions.length === 0;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
+    <div className="flex h-full flex-col overflow-hidden bg-surface text-text">
       {error && (
-        <div style={{ padding: '8px 12px', background: 'rgba(248, 113, 113, 0.1)', borderBottom: '1px solid rgba(248, 113, 113, 0.2)', fontSize: '12px', color: '#f87171' }}>
+        <div className="border-b border-red-600/25 bg-red-500/10 px-3 py-2 text-xs text-red-700 dark:border-red-400/30 dark:text-red-300">
           {error}
         </div>
       )}
 
       {loading ? (
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', padding: '40px', color: '#64748b', fontSize: '13px' }}>
-          <Loader2 size={16} className="animate-spin" />
+        <div className="flex items-center justify-center gap-2 p-10 text-sm text-text-muted">
+          <Loader2 className="h-4 w-4 animate-spin" />
           Loading concepts...
         </div>
       ) : isEmpty ? (
@@ -494,19 +461,22 @@ export function ConceptsPanel({
             />
           )}
 
-          <div style={{ flex: 1, overflowY: 'auto' }}>
+          <div className="flex-1 overflow-y-auto">
             {concepts.slice(0, 20).map((c) => (
-              <ConceptRow key={c.id} concept={c} onApprove={onApprove} onArchive={onArchive} onDelete={onDelete} onMarkFresh={onMarkFresh} />
+              <ConceptRow
+                key={c.id}
+                concept={c}
+                onApprove={onApprove}
+                onArchive={onArchive}
+                onDelete={onDelete}
+                onMarkFresh={onMarkFresh}
+              />
             ))}
 
             {questions.length > 0 && (
-              <div style={{ borderTop: '1px solid rgba(167, 139, 250, 0.15)', marginTop: '4px' }}>
-                <div style={{
-                  padding: '8px 12px 4px', fontSize: '11px', fontWeight: 600,
-                  color: '#a78bfa', textTransform: 'uppercase', letterSpacing: '0.05em',
-                  display: 'flex', alignItems: 'center', gap: '5px',
-                }}>
-                  <MessageCircleQuestion size={12} />
+              <div className="mt-1 border-t border-border">
+                <div className="flex items-center gap-1.5 px-3 pb-1 pt-2.5 text-xs font-semibold uppercase tracking-wide text-primary">
+                  <MessageCircleQuestion className="h-3.5 w-3.5 shrink-0" />
                   Questions ({questions.length})
                 </div>
                 {questions.slice(0, 5).map((q) => (
@@ -520,15 +490,12 @@ export function ConceptsPanel({
 
           {onOpenDetail && (
             <button
+              type="button"
               onClick={onOpenDetail}
-              style={{
-                display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px',
-                padding: '8px', borderTop: '1px solid rgba(255,255,255,0.06)',
-                background: 'transparent', border: 'none', color: '#a78bfa',
-                fontSize: '12px', fontWeight: 500, cursor: 'pointer',
-              }}
+              className="flex items-center justify-center gap-1 border-t border-border-subtle bg-surface px-3 py-2 text-xs font-medium text-primary transition-colors hover:bg-surface-raised"
             >
-              {concepts.length > 20 ? `View all ${concepts.length} concepts` : 'Open detail view'} <ChevronRight size={14} />
+              {concepts.length > 20 ? `View all ${concepts.length} concepts` : 'Open detail view'}
+              <ChevronRight className="h-3.5 w-3.5" />
             </button>
           )}
         </>

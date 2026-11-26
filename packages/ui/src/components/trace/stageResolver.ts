@@ -15,7 +15,7 @@
 // StageState lives in GraphEnrichmentPipeline.tsx; a type-only import
 // avoids a runtime cycle (same pattern as freezeGreen.ts).
 import type { StageState } from './GraphEnrichmentPipeline';
-import type { PipelineGroupRuns, PipelineLastRuns } from '../../types';
+import type { ArcheologyStatus, BarrierStatus, PipelineGroupRuns, PipelineLastRuns } from '../../types';
 import { groupForStage, normalizeFastStage, stagePositionInGroup } from './freezeGreen';
 
 /** S1 stage_results values (REFERENCE §1.1), after normalization. */
@@ -218,4 +218,352 @@ function baseResolve(cold: StageState, stageId: string, ctx: ResolveContext): St
 export function resolveStageState(cold: StageState, stageId: string, ctx: ResolveContext): StageState {
   const s = baseResolve(cold, stageId, ctx);
   return ctx.isRebuilding && (s === 'running' || s === 'queued') ? 'rebuilding' : s;
+}
+
+// ── Phase 150 single-source headline selector ──────────────────────────────────
+
+export type PipelineHeadlineState =
+  | 'idle'
+  | 'queued'
+  | 'running'
+  | 'rebuilding'
+  | 'pausing'
+  | 'paused'
+  | 'cancelling'
+  | 'completed'
+  | 'warning'
+  | 'failed'
+  | 'stalled';
+
+export interface PipelineIncidentAnchor {
+  kind: 'stage' | 'barrier' | 'rollback' | 'archeology';
+  group?: GroupKey;
+  stageId?: string;
+  runId?: string;
+}
+
+export interface PipelineHeadline {
+  state: PipelineHeadlineState;
+  label: string;
+  detail?: string;
+  group?: GroupKey;
+  stageId?: string;
+  /** 1-based position within the 5-stage group when a stage is active/paused. */
+  stageIndex?: number;
+  /** Canonical group size (5 stages per group). */
+  totalStages?: number;
+  isAlert: boolean;
+  incidentAnchor?: PipelineIncidentAnchor;
+}
+
+export interface PipelineHeadlineInput {
+  live?: PipelineGroupRuns;
+  lastRuns?: PipelineLastRuns;
+  legacy?: Record<GroupKey, LegacyGroupProps>;
+  views?: GroupRunViews;
+  barrier?: BarrierStatus;
+  archeology?: ArcheologyStatus;
+  zeroOutputStages?: string[];
+  waitSeconds?: number | null;
+  /** Barrier age in seconds considered STALLED (default 3600 = 60m, matching BarrierIndicator). */
+  stalledThresholdSeconds?: number;
+}
+
+const GROUP_ORDER: readonly GroupKey[] = ['fast_sync', 'deep_enrichment', 'finalize'];
+
+const GROUP_DISPLAY_LABELS: Record<GroupKey, string> = {
+  fast_sync: 'Fast Sync',
+  deep_enrichment: 'Deep Enrichment',
+  finalize: 'Finalize',
+};
+
+const STAGE_DISPLAY_LABELS: Record<string, string> = {
+  structural: 'Structural Graph',
+  inferred_edges: 'Edge Discovery',
+  catalogue: 'Fast Catalogue',
+  validation: 'Relationship Validation',
+  knowledge: 'Knowledge Embedding',
+  enrichment: 'Deep Reasoning',
+  group_reasoning: 'Group Reasoning',
+  clustering: 'Module Synthesis',
+  deepening: 'Continuous Deepening',
+  deep_knowledge: 'Deep Knowledge Embedding',
+  atlas: 'Atlas Building',
+  rules: 'Rules Generation',
+  concepts: 'Concept Seeding',
+  audit: 'Structural Audit',
+  antibodies: 'Immune System',
+};
+
+const EMPTY_LEGACY: Record<GroupKey, LegacyGroupProps> = {
+  fast_sync: {},
+  deep_enrichment: {},
+  finalize: {},
+};
+
+const CANONICAL_GROUP_STAGES = 5;
+const DEFAULT_STALLED_THRESHOLD_SECONDS = 3600;
+
+function formatWaitDuration(seconds: number | null | undefined): string | undefined {
+  if (seconds == null || seconds <= 0) return undefined;
+  if (seconds < 60) return `waiting ${Math.round(seconds)}s`;
+  const mins = Math.floor(seconds / 60);
+  const secs = Math.round(seconds % 60);
+  if (mins < 60) return secs > 0 ? `waiting ${mins}m ${secs}s` : `waiting ${mins}m`;
+  const hrs = Math.floor(mins / 60);
+  return `waiting ${hrs}h ${mins % 60}m`;
+}
+
+function stageLabelFor(stageId: string | undefined): string | undefined {
+  if (!stageId) return undefined;
+  const normalized = normalizeFastStage(stageId) ?? stageId;
+  return STAGE_DISPLAY_LABELS[normalized] ?? normalized;
+}
+
+function stageOneBasedIndex(stageId: string | undefined, fallbackZeroIndex?: number): number | undefined {
+  if (stageId) {
+    const normalized = normalizeFastStage(stageId) ?? stageId;
+    const pos = stagePositionInGroup(normalized);
+    if (pos >= 0) return pos + 1;
+  }
+  if (typeof fallbackZeroIndex === 'number' && fallbackZeroIndex >= 0) {
+    return Math.min(CANONICAL_GROUP_STAGES, fallbackZeroIndex + 1);
+  }
+  return undefined;
+}
+
+function findFailedStage(stageResults?: Record<string, string>): string | undefined {
+  if (!stageResults) return undefined;
+  for (const [id, raw] of Object.entries(stageResults)) {
+    if (normalizeVerdict(raw) === 'failed') return normalizeFastStage(id) ?? id;
+  }
+  return undefined;
+}
+
+/**
+ * Single deterministic pipeline headline derived over `groupRunViewsFrom` +
+ * `stageResolver.ts` rules. Shared across Sidebar project dots, ProjectHeader,
+ * OverviewCanvas, RightAuxPane, and Compact so no two surfaces can disagree on
+ * whether the pipeline is running, queued, paused, rebuilding, stalled, or failed.
+ */
+export function pipelineHeadline(input: PipelineHeadlineInput): PipelineHeadline {
+  const stalledThreshold = input.stalledThresholdSeconds ?? DEFAULT_STALLED_THRESHOLD_SECONDS;
+
+  // 1. Stalled barrier wins over everything (Phase 145 watchdog / >60m barrier).
+  if (
+    input.barrier?.active &&
+    (input.barrier.reason === 'watchdog_heartbeat_stale' ||
+      (input.barrier.age_seconds ?? 0) >= stalledThreshold)
+  ) {
+    const isHeartbeat = input.barrier.reason === 'watchdog_heartbeat_stale';
+    const mins = Math.round((input.barrier.age_seconds ?? 0) / 60);
+    return {
+      state: 'stalled',
+      label: 'Stalled',
+      detail: isHeartbeat
+        ? 'Pipeline heartbeat stalled'
+        : `Barrier active for ${mins}m`,
+      isAlert: true,
+      incidentAnchor: { kind: 'barrier' },
+    };
+  }
+
+  // 2. Archeology waves branch (separate build path, not one of the 15 stages).
+  if (input.archeology?.enabled) {
+    const clusters = input.archeology.clusters ?? [];
+    const total = input.archeology.cluster_count || clusters.length;
+    const failedCluster = clusters.find((c) => c.state === 'failed');
+    if (failedCluster) {
+      return {
+        state: 'failed',
+        label: 'Archeology failed',
+        detail: failedCluster.name,
+        isAlert: true,
+        incidentAnchor: { kind: 'archeology' },
+      };
+    }
+    const done = clusters.filter((c) => c.state === 'complete' || c.state === 'completed').length;
+    if (!input.archeology.snapshot_complete && total > 0) {
+      return {
+        state: 'running',
+        label: `Archeology ${done}/${total}`,
+        detail: 'Reverse-engineering waves',
+        isAlert: false,
+      };
+    }
+    if (input.archeology.stale) {
+      return {
+        state: 'warning',
+        label: 'Archeology stale',
+        detail: 'Files changed since snapshot',
+        isAlert: false,
+      };
+    }
+    if (input.archeology.snapshot_complete) {
+      return {
+        state: 'completed',
+        label: 'Archeology frozen',
+        detail: total > 0 ? `${total} clusters` : undefined,
+        isAlert: false,
+      };
+    }
+  }
+
+  const views = input.views ?? groupRunViewsFrom(input.live, input.lastRuns, input.legacy ?? EMPTY_LEGACY);
+  const isRebuilding = Boolean(input.barrier?.active && input.barrier.reason === 'rebuild');
+
+  // 3a. Live group failure.
+  for (const key of GROUP_ORDER) {
+    const view = views[key];
+    if (view.source !== 'live') continue;
+    const failedStage = findFailedStage(view.stageResults);
+    if (view.phase === 'failed' || failedStage) {
+      const liveRun = input.live?.[key];
+      return {
+        state: 'failed',
+        label: `${GROUP_DISPLAY_LABELS[key]} failed`,
+        detail: stageLabelFor(failedStage) ?? liveRun?.error ?? undefined,
+        group: key,
+        stageId: failedStage,
+        totalStages: CANONICAL_GROUP_STAGES,
+        isAlert: true,
+        incidentAnchor: { kind: 'stage', group: key, stageId: failedStage },
+      };
+    }
+  }
+
+  // 3b. Active live group (running / pausing / cancelling).
+  for (const key of GROUP_ORDER) {
+    const view = views[key];
+    if (view.source !== 'live' || !view.phase) continue;
+    if (view.phase === 'running' || view.phase === 'pausing' || view.phase === 'cancelling') {
+      const liveRun = input.live?.[key];
+      const stageId = normalizeFastStage(view.currentStage) ?? view.currentStage;
+      const totalStages = liveRun?.total_stages && liveRun.total_stages > 0
+        ? liveRun.total_stages
+        : CANONICAL_GROUP_STAGES;
+      const stageIndex = stageOneBasedIndex(stageId, liveRun?.current_stage_index);
+      const effectiveState: PipelineHeadlineState =
+        isRebuilding && view.phase === 'running' ? 'rebuilding' : view.phase;
+      const prefix =
+        effectiveState === 'rebuilding'
+          ? 'Rebuilding'
+          : effectiveState === 'pausing'
+            ? 'Pausing'
+            : effectiveState === 'cancelling'
+              ? 'Stopping'
+              : GROUP_DISPLAY_LABELS[key];
+      const suffix = stageIndex != null ? ` ${stageIndex}/${totalStages}` : '';
+      return {
+        state: effectiveState,
+        label: `${prefix}${suffix}`,
+        detail: stageLabelFor(stageId),
+        group: key,
+        stageId,
+        stageIndex,
+        totalStages,
+        isAlert: false,
+        incidentAnchor: isRebuilding
+          ? { kind: 'rollback', group: key, stageId }
+          : undefined,
+      };
+    }
+  }
+
+  // 3c. Queued live group (uses wait_seconds, never fabricated queue positions).
+  for (const key of GROUP_ORDER) {
+    const view = views[key];
+    if (view.source !== 'live' || view.phase !== 'queued') continue;
+    const waitText = formatWaitDuration(input.waitSeconds);
+    return {
+      state: isRebuilding ? 'rebuilding' : 'queued',
+      label: isRebuilding ? 'Rebuilding · Queued' : `${GROUP_DISPLAY_LABELS[key]} queued`,
+      detail: waitText ?? stageLabelFor(view.currentStage),
+      group: key,
+      stageId: normalizeFastStage(view.currentStage) ?? view.currentStage,
+      totalStages: CANONICAL_GROUP_STAGES,
+      isAlert: false,
+    };
+  }
+
+  // 3d. Paused live group.
+  for (const key of GROUP_ORDER) {
+    const view = views[key];
+    if (view.source !== 'live' || view.phase !== 'paused') continue;
+    const pausedStage = livePausedStage(view);
+    const liveRun = input.live?.[key];
+    const totalStages = liveRun?.total_stages && liveRun.total_stages > 0
+      ? liveRun.total_stages
+      : CANONICAL_GROUP_STAGES;
+    const stageIndex = stageOneBasedIndex(pausedStage, liveRun?.current_stage_index);
+    return {
+      state: 'paused',
+      label: `Paused · ${GROUP_DISPLAY_LABELS[key]}`,
+      detail: stageLabelFor(pausedStage),
+      group: key,
+      stageId: pausedStage,
+      stageIndex,
+      totalStages,
+      isAlert: false,
+    };
+  }
+
+  // 4. Settled / journal failure verdicts.
+  for (const key of GROUP_ORDER) {
+    const view = views[key];
+    const failedStage = findFailedStage(view.stageResults);
+    if (failedStage) {
+      return {
+        state: 'failed',
+        label: `${GROUP_DISPLAY_LABELS[key]} failed`,
+        detail: stageLabelFor(failedStage),
+        group: key,
+        stageId: failedStage,
+        totalStages: CANONICAL_GROUP_STAGES,
+        isAlert: true,
+        incidentAnchor: { kind: 'stage', group: key, stageId: failedStage },
+      };
+    }
+  }
+
+  // 5. Zero-output stage warning.
+  const zeroStages = input.zeroOutputStages ?? [];
+  if (zeroStages.length > 0) {
+    const first = normalizeFastStage(zeroStages[0]) ?? zeroStages[0];
+    const grp = groupKeyForStage(first) ?? undefined;
+    return {
+      state: 'warning',
+      label: 'Stage warning',
+      detail: `${stageLabelFor(first) ?? first} produced empty output`,
+      group: grp,
+      stageId: first,
+      totalStages: CANONICAL_GROUP_STAGES,
+      isAlert: true,
+      incidentAnchor: { kind: 'stage', group: grp, stageId: first },
+    };
+  }
+
+  // 6. Settled completed vs never-run idle.
+  const hasAnyCompleted = GROUP_ORDER.some((key) => {
+    const view = views[key];
+    if (view.phase === 'completed') return true;
+    return Object.values(view.stageResults ?? {}).some((raw) => {
+      const v = normalizeVerdict(raw);
+      return v === 'completed' || v === 'restored_from_backup';
+    });
+  });
+
+  if (hasAnyCompleted) {
+    return {
+      state: 'completed',
+      label: 'Idle',
+      isAlert: false,
+    };
+  }
+
+  return {
+    state: 'idle',
+    label: 'Idle',
+    isAlert: false,
+  };
 }

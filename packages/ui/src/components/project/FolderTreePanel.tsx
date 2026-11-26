@@ -19,16 +19,27 @@ function ScopeDropdown({ scopes, activeScopeId, onSelect }: ScopeDropdownProps) 
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
-  // Close on outside click
+  // Close on outside click or Escape
   useEffect(() => {
     if (!open) return;
-    const handler = (e: MouseEvent) => {
+    const handleMouseDown = (e: MouseEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node)) {
         setOpen(false);
       }
     };
-    document.addEventListener('mousedown', handler);
-    return () => document.removeEventListener('mousedown', handler);
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleMouseDown);
+    document.addEventListener('keydown', handleKeyDown, true);
+    return () => {
+      document.removeEventListener('mousedown', handleMouseDown);
+      document.removeEventListener('keydown', handleKeyDown, true);
+    };
   }, [open]);
 
   const active = scopes.find(s => s.id === activeScopeId) ?? scopes[0];
@@ -141,8 +152,8 @@ function ScopeCreateInline({ onCancel, onSubmit }: ScopeCreateInlineProps) {
         onClick={handleSubmit}
         disabled={!name.trim() || busy}
         className={cn(
-          'text-sm px-2 py-1 rounded transition-colors',
-          'bg-primary text-white hover:bg-primary/90',
+          'text-xs font-medium px-2.5 py-1.5 rounded transition-colors',
+          'bg-primary text-primary-foreground hover:bg-primary/90',
           'disabled:opacity-40 disabled:cursor-not-allowed'
         )}
       >
@@ -151,7 +162,7 @@ function ScopeCreateInline({ onCancel, onSubmit }: ScopeCreateInlineProps) {
       <button
         type="button"
         onClick={onCancel}
-        className="text-sm px-1.5 py-1 rounded text-text-subtle hover:text-text hover:bg-surface-raised transition-colors"
+        className="text-xs px-2 py-1.5 rounded text-text-muted hover:text-text hover:bg-surface-raised transition-colors"
       >
         Cancel
       </button>
@@ -170,27 +181,49 @@ interface ScopeEditPopoverProps {
 function ScopeEditPopover({ scope, onRename, onDelete }: ScopeEditPopoverProps) {
   const [open, setOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [newName, setNewName] = useState(scope.display_name);
   const ref = useRef<HTMLDivElement>(null);
 
-  // Reset rename state when scope changes
+  // Reset rename / delete confirmation state when scope changes
   useEffect(() => {
     setNewName(scope.display_name);
     setRenaming(false);
+    setConfirmingDelete(false);
   }, [scope.id, scope.display_name]);
 
-  // Close on outside click
+  // Close on outside click or Escape
   useEffect(() => {
     if (!open) return;
-    const handler = (e: MouseEvent) => {
+    const handleMouseDown = (e: MouseEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node)) {
         setOpen(false);
         setRenaming(false);
+        setConfirmingDelete(false);
       }
     };
-    document.addEventListener('mousedown', handler);
-    return () => document.removeEventListener('mousedown', handler);
-  }, [open]);
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (confirmingDelete) {
+          setConfirmingDelete(false);
+        } else if (renaming) {
+          setRenaming(false);
+          setNewName(scope.display_name);
+        } else {
+          setOpen(false);
+        }
+      }
+    };
+    document.addEventListener('mousedown', handleMouseDown);
+    document.addEventListener('keydown', handleKeyDown, true);
+    return () => {
+      document.removeEventListener('mousedown', handleMouseDown);
+      document.removeEventListener('keydown', handleKeyDown, true);
+    };
+  }, [open, confirmingDelete, renaming, scope.display_name]);
 
   const handleRename = async () => {
     const trimmed = newName.trim();
@@ -203,11 +236,16 @@ function ScopeEditPopover({ scope, onRename, onDelete }: ScopeEditPopoverProps) 
     setOpen(false);
   };
 
-  const handleDelete = async () => {
-    const confirmed = window.confirm(`Delete scope "${scope.display_name}"? This cannot be undone.`);
-    if (!confirmed) return;
-    await onDelete?.(scope.id);
-    setOpen(false);
+  const handleConfirmDelete = async () => {
+    if (deleting) return;
+    setDeleting(true);
+    try {
+      await onDelete?.(scope.id);
+      setConfirmingDelete(false);
+      setOpen(false);
+    } finally {
+      setDeleting(false);
+    }
   };
 
   return (
@@ -217,10 +255,18 @@ function ScopeEditPopover({ scope, onRename, onDelete }: ScopeEditPopoverProps) 
         aria-label="Edit scope"
         aria-haspopup="true"
         aria-expanded={open}
-        onClick={() => setOpen(v => !v)}
+        onClick={() => {
+          setOpen(v => {
+            if (v) {
+              setRenaming(false);
+              setConfirmingDelete(false);
+            }
+            return !v;
+          });
+        }}
         className={cn(
-          'flex items-center gap-1 px-2 py-1 rounded text-sm',
-          'text-text-subtle hover:text-text hover:bg-surface-raised transition-colors',
+          'flex items-center gap-1 px-2 py-1 rounded text-xs font-medium',
+          'text-text-muted hover:text-text hover:bg-surface-raised transition-colors',
           'border border-transparent hover:border-border'
         )}
       >
@@ -232,62 +278,104 @@ function ScopeEditPopover({ scope, onRename, onDelete }: ScopeEditPopoverProps) 
       {open && (
         <div
           className={cn(
-            'absolute right-0 top-full mt-1 z-50 w-52',
+            'absolute right-0 top-full mt-1 z-50 w-60',
             'bg-surface border border-border rounded-md shadow-lg p-2'
           )}
         >
-          {onRename && (renaming ? (
-            <div className="flex items-center gap-1.5">
-              <input
-                type="text"
-                value={newName}
-                onChange={e => setNewName(e.target.value)}
-                onKeyDown={e => {
-                  if (e.key === 'Enter') handleRename();
-                  if (e.key === 'Escape') { setRenaming(false); setNewName(scope.display_name); }
-                }}
-                autoFocus
-                className={cn(
-                  'flex-1 text-sm px-2 py-1 rounded border border-border bg-surface',
-                  'focus:outline-none focus:ring-1 focus:ring-primary text-text'
-                )}
-              />
-              <button
-                type="button"
-                onClick={handleRename}
-                title="Confirm rename"
-                className="p-1 rounded hover:bg-surface-raised text-primary"
-              >
-                <Check className="w-3.5 h-3.5" />
-              </button>
+          {confirmingDelete ? (
+            <div
+              role="alertdialog"
+              aria-label={`Confirm delete scope ${scope.display_name}`}
+              className="space-y-2.5 p-1"
+            >
+              <p className="text-xs leading-relaxed text-text">
+                Delete scope <strong className="font-semibold">&ldquo;{scope.display_name}&rdquo;</strong>? This cannot be undone.
+              </p>
+              <div className="flex items-center justify-end gap-1.5">
+                <button
+                  type="button"
+                  autoFocus
+                  disabled={deleting}
+                  onClick={() => setConfirmingDelete(false)}
+                  className="rounded border border-border bg-surface px-2.5 py-1 text-xs font-medium text-text-muted transition-colors hover:bg-surface-raised hover:text-text disabled:opacity-40"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={deleting}
+                  onClick={handleConfirmDelete}
+                  className="rounded bg-red-600 px-2.5 py-1 text-xs font-medium text-white transition-colors hover:bg-red-700 disabled:opacity-40 dark:bg-red-500 dark:hover:bg-red-600"
+                >
+                  {deleting ? 'Deleting...' : 'Delete'}
+                </button>
+              </div>
             </div>
           ) : (
-            <button
-              type="button"
-              onClick={() => setRenaming(true)}
-              className="w-full flex items-center gap-2 px-2 py-1.5 rounded text-sm text-text hover:bg-surface-raised transition-colors text-left"
-            >
-              <Pencil className="w-3.5 h-3.5 text-text-subtle" />
-              Rename
-            </button>
-          ))}
+            <>
+              {onRename && (renaming ? (
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={newName}
+                    onChange={e => setNewName(e.target.value)}
+                    onKeyDown={e => {
+                      if (e.key === 'Enter') handleRename();
+                      if (e.key === 'Escape') {
+                        e.stopPropagation();
+                        setRenaming(false);
+                        setNewName(scope.display_name);
+                      }
+                    }}
+                    autoFocus
+                    aria-label="New scope name"
+                    className={cn(
+                      'flex-1 text-xs px-2 py-1.5 rounded border border-border bg-surface-raised',
+                      'focus:outline-none focus:ring-2 focus:ring-primary text-text'
+                    )}
+                  />
+                  <button
+                    type="button"
+                    onClick={handleRename}
+                    title="Confirm rename"
+                    aria-label="Confirm rename"
+                    className="p-1.5 rounded hover:bg-surface-raised text-primary"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setRenaming(true)}
+                  className="w-full flex items-center gap-2 px-2 py-1.5 rounded text-xs font-medium text-text hover:bg-surface-raised transition-colors text-left"
+                >
+                  <Pencil className="w-3.5 h-3.5 text-text-muted" />
+                  Rename
+                </button>
+              ))}
 
-          {onDelete && (
-            <button
-              type="button"
-              onClick={handleDelete}
-              className="w-full flex items-center gap-2 px-2 py-1.5 rounded text-sm text-error hover:bg-error/10 transition-colors text-left mt-0.5"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              Delete
-            </button>
-          )}
+              {onDelete && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRenaming(false);
+                    setConfirmingDelete(true);
+                  }}
+                  className="w-full flex items-center gap-2 px-2 py-1.5 rounded text-xs font-medium text-red-700 dark:text-red-300 hover:bg-red-500/10 transition-colors text-left mt-0.5"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Delete
+                </button>
+              )}
 
-          {!onRename && !onDelete && (
-            <p className="px-2 py-1.5 text-xs text-text-subtle italic">
-              Global scope has no editable settings — it includes everything by default.
-              Create a named scope (+) to define a focused subset.
-            </p>
+              {!onRename && !onDelete && (
+                <p className="px-2 py-1.5 text-xs text-text-muted italic">
+                  Global scope has no editable settings — it includes everything by default.
+                  Create a named scope (+) to define a focused subset.
+                </p>
+              )}
+            </>
           )}
         </div>
       )}
@@ -378,7 +466,10 @@ export function FolderTreePanel({
       {scopeStatus && (scopeStatus.state === 'debouncing' || scopeStatus.state === 'building' || scopeStatus.state === 'failed') && (
         <div
           data-testid="scope-embed-status"
-          className={cn('mb-2 shrink-0 text-[11px]', scopeStatus.state === 'failed' ? 'text-error' : 'text-text-subtle')}
+          className={cn(
+            'mb-2 shrink-0 text-xs',
+            scopeStatus.state === 'failed' ? 'text-red-700 dark:text-red-300' : 'text-text-muted',
+          )}
         >
           {scopeStatus.state === 'failed'
             ? `Embedding failed: ${scopeStatus.error ?? 'unknown error'}`

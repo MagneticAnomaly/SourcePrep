@@ -94,9 +94,9 @@ export function LogConsole({
     switch (level) {
       case 'ERROR':
       case 'CRITICAL':
-        return 'text-error';
+        return 'text-red-700 dark:text-red-400';
       case 'WARNING':
-        return 'text-warning';
+        return 'text-amber-800 dark:text-amber-300';
       case 'DEBUG':
         return 'text-text-subtle';
       default:
@@ -105,16 +105,18 @@ export function LogConsole({
   };
 
   return (
-    <div className={cn('flex flex-col', className)}>
+    <div className={cn('flex flex-col bg-surface text-text', className)}>
       {/* Toolbar */}
-      <div className="flex items-center justify-between px-2 py-1 border-b border-border/50 bg-surface shrink-0">
+      <div className="flex flex-wrap items-center justify-between gap-1 px-2 py-1.5 border-b border-border bg-surface shrink-0">
         {/* Left: multi-select filter buttons */}
-        <div className="flex items-center gap-0.5">
+        <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Filter logs">
           <button
+            type="button"
+            aria-pressed={isAllActive}
             onClick={clearFilters}
             className={cn(
-              "px-2 py-0.5 text-[10px] rounded hover:bg-surface-raised transition-colors",
-              isAllActive ? "bg-primary/10 text-primary font-medium" : "text-text-subtle"
+              "px-2 py-0.5 text-xs rounded hover:bg-surface-raised transition-colors",
+              isAllActive ? "bg-primary/10 text-primary font-medium" : "text-text-muted"
             )}
           >
             All
@@ -122,16 +124,18 @@ export function LogConsole({
           {(['PIPELINE', 'INFO', 'WARNING', 'ERROR', 'HTTP'] as FilterTag[]).map((tag) => (
             <button
               key={tag}
+              type="button"
+              aria-pressed={activeFilters.has(tag)}
               onClick={() => toggleFilter(tag)}
               className={cn(
-                "px-2 py-0.5 text-[10px] rounded hover:bg-surface-raised transition-colors",
+                "px-2 py-0.5 text-xs rounded hover:bg-surface-raised transition-colors",
                 activeFilters.has(tag) ? (
-                  tag === 'ERROR' ? "bg-error/15 text-error font-medium" :
-                  tag === 'WARNING' ? "bg-warning/15 text-warning font-medium" :
-                  tag === 'PIPELINE' ? "bg-blue-500/15 text-blue-400 font-medium" :
-                  tag === 'HTTP' ? "bg-text-subtle/15 text-text-muted font-medium" :
+                  tag === 'ERROR' ? "bg-red-500/15 text-red-700 dark:text-red-300 font-medium" :
+                  tag === 'WARNING' ? "bg-amber-500/15 text-amber-800 dark:text-amber-300 font-medium" :
+                  tag === 'PIPELINE' ? "bg-blue-500/15 text-blue-700 dark:text-blue-300 font-medium" :
+                  tag === 'HTTP' ? "bg-surface-raised text-text border border-border-subtle font-medium" :
                   "bg-primary/10 text-primary font-medium"
-                ) : "text-text-subtle"
+                ) : "text-text-muted"
               )}
             >
               {tag}
@@ -145,7 +149,8 @@ export function LogConsole({
             size="icon-sm"
             onClick={() => setBugReportOpen(true)}
             title="Send Bug Report"
-            className="h-6 w-6 text-text-subtle hover:text-warning"
+            aria-label="Send Bug Report"
+            className="h-6 w-6 text-text-muted hover:text-amber-700 dark:hover:text-amber-300"
           >
             <Bug className="w-3.5 h-3.5" />
           </Button>
@@ -154,7 +159,8 @@ export function LogConsole({
             size="icon-sm"
             onClick={onClear}
             title="Clear Console"
-            className="h-6 w-6"
+            aria-label="Clear Console"
+            className="h-6 w-6 text-text-muted hover:text-text"
           >
             <XCircle className="w-3.5 h-3.5" />
           </Button>
@@ -173,25 +179,25 @@ export function LogConsole({
       <div
         ref={scrollRef}
         onScroll={handleScroll}
-        className="flex-1 overflow-y-auto min-h-0 font-mono text-xs bg-[#0d1117]"
+        className="flex-1 overflow-y-auto min-h-0 p-2 font-mono text-xs bg-surface-raised text-text"
       >
         {filteredLogs.length === 0 ? (
-          <div className="h-full flex flex-col items-center justify-center text-text-subtle/50 italic select-none">
+          <div className="h-full flex flex-col items-center justify-center text-text-muted italic select-none">
             <span>No logs captured</span>
           </div>
         ) : (
           filteredLogs.map((log, i) => (
-            <div key={i} className="flex gap-2 leading-relaxed hover:bg-white/5 px-1 rounded-sm group">
-              <span className="text-text-subtle/40 select-none shrink-0 w-[70px]">
+            <div key={i} className="flex gap-2 leading-relaxed hover:bg-surface/80 dark:hover:bg-white/5 px-1.5 py-0.5 rounded-sm group">
+              <span className="text-text-subtle tabular-nums select-none shrink-0 w-[68px]">
                 {new Date(log.timestamp * 1000).toLocaleTimeString([], { hour12: false, hour: '2-digit', minute:'2-digit', second:'2-digit' })}
               </span>
-              <span className={cn("shrink-0 w-[60px] font-bold", levelColor(log.level))}>
+              <span className={cn("shrink-0 w-[62px] font-semibold", levelColor(log.level))}>
                 {log.level}
               </span>
-              <span className="text-text-subtle/70 shrink-0 w-[120px] truncate" title={log.logger}>
+              <span className="text-text-subtle shrink-0 w-[130px] truncate" title={log.logger}>
                 [{log.logger}]
               </span>
-              <span className="text-text-muted break-all whitespace-pre-wrap flex-1">
+              <span className="text-text break-all whitespace-pre-wrap flex-1">
                 {log.message}
               </span>
             </div>

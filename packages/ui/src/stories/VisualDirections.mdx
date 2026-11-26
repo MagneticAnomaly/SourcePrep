@@ -2,60 +2,55 @@ import { Meta } from '@storybook/blocks';
 
 <Meta title="Foundations/Visual Directions" />
 
-# Visual Directions
+# SourcePrep Design System — Light & Dark Modes
 
-Prep supports multiple visual themes to accommodate different developer preferences and environments. These themes are implemented as CSS variable sets that override the semantic design tokens.
+SourcePrep uses one canonical design language across the desktop workspace and Storybook, built around two first-class color modes controlled by the **Mode** toolbar toggle (`Light` / `Dark`).
 
-You can switch between these themes using the **Visual Style** toolbar item above (paintbrush icon).
+All legacy experimental style pickers (A–N) have been retired from the application and Storybook so every component is authored, reviewed, and tested against a single coherent token contract in `packages/ui/src/tokens/index.css`.
 
-## Theme Inventory
+## Color Modes
 
-### Core Themes
+### Dark Mode (`.dark`, `[data-theme="dark"]`)
 
-| ID | Name | Description |
+Anchored directly on the active SourcePrep marketing website&apos;s midnight-indigo and Aurora cyan palette, refined for long-session Operate workflows with calm structural hairlines and zero neon glow on application panels:
+
+| Token | Value (HSL) | Role |
 | :--- | :--- | :--- |
-| **a** | **Slate Developer** | A clean, neutral theme inspired by modern developer tools (Vercel, Linear). Low saturation, high legibility. |
-| **b** | **Deep Focus** | High contrast dark mode with deep blues/purples. Designed for long coding sessions. |
-| **c** | **Signal Green** | Retro-terminal inspired with a modern twist. High contrast green accents. |
-| **d** | **Warm Craft** | Earthy tones and softer typography. A "cozy" computing environment. |
+| `--background` | `230 58% 8%` | Deep midnight-indigo shell and rail ground |
+| `--surface` | `232 48% 12%` | Primary stage canvas and cards |
+| `--surface-raised` | `232 42% 17%` | Raised controls, popovers, hover surfaces |
+| `--border` | `230 30% 24%` | Calm structural hairline |
+| `--text` | `205 45% 95%` | Primary cool-white ink (&gt;14.4:1) |
+| `--text-muted` | `222 22% 72%` | Secondary ink (&gt;7.5:1) |
+| `--text-subtle` | `224 18% 60%` | Tertiary metadata (&ge;5.1:1) |
+| `--primary` | `186 100% 52%` | Crisp Aurora cyan action accent |
+| `--primary-foreground` | `230 58% 8%` | Midnight-indigo ink on cyan actions (12.7:1) |
 
-### Stylized Themes
+### Light Mode (`:root` default)
 
-| ID | Name | Description |
+An architectural two-layer neutral system designed to feel calm and effortless alongside the midnight-indigo and cyan brand:
+
+| Token | Value (HSL) | Role |
 | :--- | :--- | :--- |
-| **e** | **Neo-Brutalist** | Sharp borders, bold shadows, and high-contrast geometric shapes. |
-| **f** | **Swiss Minimal** | Focus on typography and whitespace. Very sparse UI elements. |
-| **g** | **Glass-Morphic** | Uses translucency and blur effects for depth (requires backdrop support). |
-| **h** | **Retro-Futurism** | Synthwave/Cyberpunk aesthetic. Neon pinks/cyans on dark backgrounds. **(Current Default)** |
+| `--background` | `222 25% 97%` | Cool-mineral shell and rail ground |
+| `--surface` | `0 0% 100%` | Pure crisp stage canvas |
+| `--surface-raised` | `222 20% 94%` | Hover, toolbar, and control surface |
+| `--border` | `220 18% 86%` | Crisp architectural hairline |
+| `--text` | `228 48% 11%` | Deep midnight-indigo ink (&gt;15.7:1) |
+| `--text-muted` | `224 20% 35%` | Secondary ink (&gt;6.8:1) |
+| `--text-subtle` | `222 15% 43%` | Tertiary metadata (&ge;4.89:1 even on raised surfaces) |
+| `--primary` | `192 92% 29%` | Deep oceanic cyan-teal (5.45:1 on white, 4.71:1 on raised) |
+| `--primary-foreground` | `0 0% 100%` | White ink on primary actions (5.45:1) |
 
-### Experimental / Variations
+## Typography & Accessibility Floor
 
-| ID | Name | Description |
-| :--- | :--- | :--- |
-| **m** | **Retro Aurora** | Variation of Retro-Futurism with softer gradients. |
-| **n** | **Retro Mirage** | Variation of Retro-Futurism with distinct color palette. |
-| **i** | **Studio Collage** | Experimental artistic direction. |
-| **j** | **Yale Grid** | Academic/Grid-based layout emphasis. |
-| **k** | **Inclusive Focus** | High contrast, distinct borders, designed for accessibility. |
-| **l** | **Enterprise Console** | Dense, data-heavy layout optimized for information density. |
+- **UI Sans (`--font-sans`):** `Inter`, `IBM Plex Sans`, system-ui sans-serif for navigation, labels, prose, and controls.
+- **Headings (`--font-heading`):** `IBM Plex Sans`, `Inter`, sans-serif for `h1`–`h6`.
+- **Code & Metrics (`--font-mono`):** `JetBrains Mono` strictly for file paths, code blocks, logs, and tabular metrics.
+- **Type Floor:** `12px` (`text-xs`) minimum across product UI.
+- **Contrast:** Every text and status token pair meets or exceeds WCAG 2.2 AA (`>=4.5:1` text, `>=3:1` UI/icons).
+- **Z-Index Ladder:** `--z-aux: 40`, `--z-dropdown: 50`, `--z-sticky: 60`, `--z-popover: 70`, `--z-modal-backdrop: 80`, `--z-modal: 90`, `--z-settings: 110`, `--z-toast: 120`, `--z-tooltip: 130`.
 
-## How to Test
+## Marketing & Docs Compatibility
 
-1.  Navigate to the **Pages / Dashboard** story.
-2.  Use the **Visual Style** toolbar menu to select a theme.
-3.  Toggle **Mode** (Sun/Moon icon) to see Light/Dark variants (note: some themes are Dark-only or have limited Light modes).
-
-## Implementation
-
-Themes are applied via `data-prep-theme` attribute on the `<html>` or `<body>` element.
-
-```css
-/* Example: applying theme 'h' */
-:root[data-prep-theme='h'] {
-  --background: 260 20% 10%;
-  --primary: 320 100% 50%;
-  /* ... overrides ... */
-}
-```
-
-This allows us to ship a single CSS bundle and switch themes instantly at runtime without reloading.
+The marketing and docs websites (`websites/apps/marketing`, `websites/apps/docs`) continue to opt into `[data-prep-theme="m"]` via `packages/ui/src/styles/themes/direction-m.css`, which remains on disk and imported in `@prep/ui/styles` so public sites continue building cleanly without disruption.

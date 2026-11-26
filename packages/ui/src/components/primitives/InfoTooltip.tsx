@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, ReactNode } from 'react';
+import { useState, useRef, useEffect, type ReactNode } from 'react';
 import { Info } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { createPortal } from 'react-dom';
@@ -18,14 +18,14 @@ export function InfoTooltip({ content, className, side = 'top', href }: InfoTool
   const updatePosition = () => {
     if (!triggerRef.current) return;
     const rect = triggerRef.current.getBoundingClientRect();
-    
+
     // Simple positioning logic (centered on side)
     let top = 0;
     let left = 0;
     const gap = 8;
 
     // Default to top center
-    top = rect.top - gap; 
+    top = rect.top - gap;
     left = rect.left + rect.width / 2;
 
     if (side === 'bottom') {
@@ -39,7 +39,6 @@ export function InfoTooltip({ content, className, side = 'top', href }: InfoTool
     }
 
     // Force bottom side if clipping top of viewport and not explicitly requested left/right
-    // A typical tooltip might be ~100-150px tall, so we leave some breathing room
     if ((side === 'top' || side === 'bottom') && top < 150) {
       top = rect.bottom + gap;
       setCoords({ top, left, actualSide: 'bottom' });
@@ -48,36 +47,43 @@ export function InfoTooltip({ content, className, side = 'top', href }: InfoTool
     }
   };
 
-  const handleMouseEnter = () => {
+  const handleOpen = () => {
     updatePosition();
     setIsVisible(true);
   };
 
-  const handleMouseLeave = () => {
+  const handleClose = () => {
     setIsVisible(false);
   };
 
-  // Close on scroll or resize to avoid floating ghosts
+  // Close on scroll, resize, or Escape to avoid floating ghosts
   useEffect(() => {
     if (!isVisible) return;
     const handleScroll = () => setIsVisible(false);
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsVisible(false);
+    };
     window.addEventListener('scroll', handleScroll, true);
     window.addEventListener('resize', handleScroll);
+    window.addEventListener('keydown', handleKeyDown);
     return () => {
       window.removeEventListener('scroll', handleScroll, true);
       window.removeEventListener('resize', handleScroll);
+      window.removeEventListener('keydown', handleKeyDown);
     };
   }, [isVisible]);
 
   const Component = href ? 'a' : 'button';
-  const props = href ? { 
-    href, 
-    target: '_blank', 
-    rel: 'noopener noreferrer',
-    onClick: (e: React.MouseEvent) => e.stopPropagation() 
-  } : { 
-    type: 'button' as const 
-  };
+  const props = href
+    ? {
+        href,
+        target: '_blank',
+        rel: 'noopener noreferrer',
+        onClick: (e: React.MouseEvent) => e.stopPropagation(),
+      }
+    : {
+        type: 'button' as const,
+      };
 
   return (
     <>
@@ -85,37 +91,44 @@ export function InfoTooltip({ content, className, side = 'top', href }: InfoTool
         ref={triggerRef as any}
         {...props}
         className={cn(
-          "text-text-muted hover:text-primary transition-colors cursor-help inline-flex items-center justify-center",
-          className
+          'text-text-muted hover:text-primary transition-colors cursor-help inline-flex items-center justify-center rounded',
+          className,
         )}
-        aria-label={href ? "Read documentation" : "More information"}
-        onMouseEnter={handleMouseEnter}
-        onMouseLeave={handleMouseLeave}
-        onFocus={() => setIsVisible(true)}
-        onBlur={() => setIsVisible(false)}
+        aria-label={href ? 'Read documentation' : 'More information'}
+        onMouseEnter={handleOpen}
+        onMouseLeave={handleClose}
+        onFocus={handleOpen}
+        onBlur={handleClose}
       >
         <Info className="w-3.5 h-3.5" />
       </Component>
 
-      {isVisible && typeof document !== 'undefined' && createPortal(
-        <div
-          className={cn(
-            "fixed z-50 overflow-hidden rounded-md border border-border bg-surface-raised px-3 py-1.5 text-xs text-text shadow-md animate-in fade-in-0 zoom-in-95",
-            "max-w-xs leading-relaxed pointer-events-none"
-          )}
-          style={{
-            top: coords.top,
-            left: coords.left,
-            transform: coords.actualSide === 'top' ? 'translate(-50%, -100%)' :
-                       coords.actualSide === 'bottom' ? 'translate(-50%, 0)' :
-                       coords.actualSide === 'left' ? 'translate(-100%, -50%)' :
-                       'translate(0, -50%)' // right
-          }}
-        >
-          {content}
-        </div>,
-        document.body
-      )}
+      {isVisible &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="tooltip"
+            className={cn(
+              'fixed z-[130] overflow-hidden rounded-md border border-border bg-surface-raised px-3 py-1.5 text-xs text-text shadow-md',
+              'max-w-xs leading-relaxed pointer-events-none',
+            )}
+            style={{
+              top: coords.top,
+              left: coords.left,
+              transform:
+                coords.actualSide === 'top'
+                  ? 'translate(-50%, -100%)'
+                  : coords.actualSide === 'bottom'
+                    ? 'translate(-50%, 0)'
+                    : coords.actualSide === 'left'
+                      ? 'translate(-100%, -50%)'
+                      : 'translate(0, -50%)',
+            }}
+          >
+            {content}
+          </div>,
+          document.body,
+        )}
     </>
   );
 }

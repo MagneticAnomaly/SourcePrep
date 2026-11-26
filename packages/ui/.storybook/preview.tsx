@@ -1,7 +1,7 @@
 import type { Preview } from '@storybook/react';
 import React from 'react';
 import type { LucideIcon } from 'lucide-react';
-import { Hammer, Zap, Settings, Eye, FolderTree, BarChart3 } from 'lucide-react';
+import { Zap, Settings, Eye, FolderTree, BarChart3 } from 'lucide-react';
 import '../src/styles/index.css';
 import 'react-grid-layout/css/styles.css';
 import 'react-resizable/css/styles.css';
@@ -13,17 +13,10 @@ import { ToastProvider } from '../src/components/primitives/Toast';
 // ────────────────────────────────────────────────────────────────────────────
 // Panel-chrome wrapping
 //
-// When a story renders a top-level dashboard panel, we wrap it in PanelChrome
-// (the same drag-handle + title bar + collapse/close header that the Tauri
-// dashboard uses) so visitors see the panel as it actually appears in the
-// product. Sub-components (status badges, list rows, sub-cards) are NOT
-// wrapped — they're shown bare and laid out via `pickLayout` below.
-//
-// Two ways a story is recognised as a panel:
-//   1. A registry entry — uses the canonical PanelDefinition from
-//      packages/ui/src/config/panelRegistry.ts (title/icon/description/docsUrl).
-//   2. An inline override — for stories whose component is a panel in the
-//      product but doesn't (yet) have a registry entry of its own.
+// Legacy modular dashboard panel stories are wrapped in PanelChrome so
+// existing docs embeds continue to match their documented framing. New
+// `Workspace/*` stories, primitives, patterns, and full layouts render bare
+// without PanelChrome wrapping.
 // ────────────────────────────────────────────────────────────────────────────
 
 type InlinePanelSpec = { title: string; icon: LucideIcon; description?: string };
@@ -47,12 +40,9 @@ const STORY_PANELS: Record<string, PanelSpec> = {
   'Dashboard/Audit/OpportunitiesPanel': 'opportunities',
   'Dashboard/Roadmap/RoadmapPanel': 'roadmap',
   'Dashboard/Pipeline/GraphEnrichmentPipeline': 'trace-pipeline',
-
-  // Registry-backed entry — BuildCard is a devOnly dashboard panel (Phase 137 dogfood).
   'Dashboard/Build/BuildCard': 'build',
 
-  // Inline (no canonical registry entry — these are panels in the product UI
-  // but represented differently in the modular layout config).
+  // Inline entries
   'Dashboard/LLM/EndpointManager': { title: 'LLM Endpoints', icon: Zap },
   'Dashboard/LLM/AdvancedLLMSettings': { title: 'Advanced LLM', icon: Settings },
   'Dashboard/LLM/DeepAnalysisSettings': { title: 'Deep Analysis', icon: Settings },
@@ -63,6 +53,7 @@ const STORY_PANELS: Record<string, PanelSpec> = {
 };
 
 function resolvePanel(title: string): InlinePanelSpec | null {
+  if (title.startsWith('Workspace/')) return null;
   const spec = STORY_PANELS[title];
   if (!spec) return null;
   if (typeof spec === 'string') {
@@ -75,27 +66,23 @@ function resolvePanel(title: string): InlinePanelSpec | null {
 
 // ────────────────────────────────────────────────────────────────────────────
 // Layout resolver
-//
-// `parameters.layout = 'fullscreen'` is the global Storybook canvas — no
-// padding, no centering. Per section we render the story inside a different
-// container so primitives don't get cramped in the top-left and marketing
-// heroes still go edge-to-edge like they do on the live site.
 // ────────────────────────────────────────────────────────────────────────────
 
 type LayoutKind = 'fullscreen' | 'centered' | 'padded' | 'modal-backdrop';
 
 function pickLayout(title: string): LayoutKind {
-  // Real fullscreen surfaces — render with no extra wrapper.
-  if (title.startsWith('Demos/')) return 'fullscreen'; // welcome + design-system showcase
+  // Fullscreen product and workspace surfaces — render edge-to-edge without padding.
+  if (title.startsWith('Workspace/')) return 'fullscreen';
+  if (title.startsWith('Demos/')) return 'fullscreen';
   if (title.startsWith('Dashboard/Layouts/')) return 'fullscreen';
   if (title.startsWith('Website/Layout/')) return 'fullscreen';
   if (title === 'Website/Marketing/Hero') return 'fullscreen';
   if (title === 'Website/Marketing/FeatureBlocks') return 'fullscreen';
 
-  // Modals — centered, dimmed backdrop.
+  // Modals — centered over a dimmed backdrop.
   if (title.startsWith('Modals/')) return 'modal-backdrop';
 
-  // Marketing demos — centered with a working canvas around them.
+  // Marketing demos — centered with breathing room.
   if (title.startsWith('Website/Demos/')) return 'centered';
 
   // Long-form / specimen content.
@@ -107,8 +94,7 @@ function pickLayout(title: string): LayoutKind {
   // Primitives → centered with breathing room.
   if (title.startsWith('Primitives/')) return 'centered';
 
-  // Dashboard panels (chromed) → padded canvas around them.
-  // Dashboard sub-components (no chrome) → centered.
+  // Dashboard panels (chromed) → padded canvas; sub-components → centered.
   if (title.startsWith('Dashboard/')) {
     return STORY_PANELS[title] ? 'padded' : 'centered';
   }
@@ -133,7 +119,10 @@ function LayoutWrapper({
       return <div className={`${base} mx-auto max-w-5xl p-8`}>{children}</div>;
     case 'modal-backdrop':
       return (
-        <div className={`${base} flex items-center justify-center p-8`} style={{ backgroundColor: 'rgba(0,0,0,0.5)' }}>
+        <div
+          className={`${base} flex items-center justify-center p-8`}
+          style={{ backgroundColor: 'rgba(9, 13, 32, 0.55)' }}
+        >
           {children}
         </div>
       );
@@ -154,18 +143,15 @@ const preview: Preview = {
     },
     layout: 'fullscreen',
     options: {
-      // Phase 131: design-system reading order — start with the foundations,
-      // build up to atoms (Primitives), then composed atoms (Patterns), then
-      // full product surfaces. Within each top-level, items are nested in a
-      // task-oriented sequence; everything not listed falls back to alpha.
       storySort: {
         method: 'alphabetical',
         order: [
           'Demos',
-          ['Dashboard', 'Design System'],
+          ['Design System', 'Dashboard'],
+          'Workspace',
+          ['WorkspaceShell', 'ProjectHeader', 'OverviewCanvas', 'BannerStack', 'RightAuxPane', '*'],
           'Foundations',
-          ['Accessibility', 'Visual Directions', 'Tokens',
-            ['Colors', 'Typography', 'Spacing']],
+          ['Visual Directions', 'Accessibility', 'Tokens', ['Colors', 'Typography', 'Spacing']],
           'Primitives',
           'Patterns',
           'Modals',
@@ -180,44 +166,13 @@ const preview: Preview = {
   globalTypes: {
     theme: {
       name: 'Mode',
-      description: 'Light/Dark mode',
+      description: 'Canonical SourcePrep Light or Dark mode',
       defaultValue: 'dark',
       toolbar: {
         icon: 'circlehollow',
         items: [
           { value: 'light', icon: 'sun', title: 'Light' },
           { value: 'dark', icon: 'moon', title: 'Dark' },
-        ],
-        showName: true,
-      },
-    },
-    prepTheme: {
-      name: 'Visual Style',
-      description: 'Prep visual theme direction',
-      // Phase 131: default to Slate Developer ('a') so the public storybook
-      // boots into a clean, IDE-aligned aesthetic. Pairs with the light
-      // Slate Developer manager chrome defined in manager.ts. Visitors can
-      // still flip themes via this toolbar. Supersedes Phase 13's earlier
-      // Retro-Futurism default.
-      defaultValue: 'a',
-      toolbar: {
-        icon: 'paintbrush',
-        items: [
-          { value: 'none', title: 'Default (Tokens only)' },
-          { value: 'a', title: 'A: Slate Developer' },
-          { value: 'b', title: 'B: Deep Focus' },
-          { value: 'c', title: 'C: Signal Green' },
-          { value: 'd', title: 'D: Warm Craft' },
-          { value: 'e', title: 'E: Neo-Brutalist' },
-          { value: 'f', title: 'F: Swiss Minimal' },
-          { value: 'g', title: 'G: Glass-Morphic' },
-          { value: 'h', title: 'H: Retro-Futurism' },
-          { value: 'm', title: 'M: Retro Aurora' },
-          { value: 'n', title: 'N: Retro Mirage' },
-          { value: 'i', title: 'I: Studio Collage' },
-          { value: 'j', title: 'J: Yale Grid' },
-          { value: 'k', title: 'K: Inclusive Focus' },
-          { value: 'l', title: 'L: Enterprise Console' },
         ],
         showName: true,
       },
@@ -236,20 +191,13 @@ const preview: Preview = {
     },
   },
   decorators: [
-    // 2026-06-09: outermost wrapper. Components that internally call
-    // useToast (SidebarPipelineQueue → useCancelToast) crashed in
-    // Storybook because no <ToastProvider> was mounted. Toast.tsx now
-    // has a non-throwing no-op fallback so it's safe either way, but
-    // wrapping here means stories that exercise cancel flows get the
-    // real toast behavior on screen instead of silent drops.
     (Story) => (
       <ToastProvider>
         <Story />
       </ToastProvider>
     ),
     (Story, context) => {
-      const mode = context.globals.theme;
-      const prepTheme = context.globals.prepTheme;
+      const mode = context.globals.theme === 'light' ? 'light' : 'dark';
       const title = (context.title as string) || '';
       const layout = pickLayout(title);
       const panel = resolvePanel(title);
@@ -257,37 +205,11 @@ const preview: Preview = {
       React.useEffect(() => {
         document.documentElement.classList.toggle('dark', mode === 'dark');
         document.documentElement.setAttribute('data-theme', mode);
-        if (prepTheme && prepTheme !== 'none') {
-          document.documentElement.setAttribute('data-prep-theme', prepTheme);
-        } else {
-          document.documentElement.removeAttribute('data-prep-theme');
-        }
-      }, [mode, prepTheme]);
+        // Always strip legacy `data-prep-theme` overrides so Storybook renders
+        // the canonical SourcePrep Light & Dark design tokens cleanly.
+        document.documentElement.removeAttribute('data-prep-theme');
+      }, [mode]);
 
-      // ──────────────────────────────────────────────────────────────────
-      // Panel rendering must mirror the production hierarchy.
-      //
-      // In the live dashboard, ModularDashboard renders every registered
-      // panel as:
-      //
-      //   <PanelChrome ...>
-      //     <div className="prep-panel-body flex flex-col p-4 h-full min-h-0">
-      //       <PanelComponent bare {...} />
-      //     </div>
-      //   </PanelChrome>
-      //
-      // The `prep-panel-body` wrapper's `p-4` is load-bearing — several
-      // panel components (e.g. FolderTreePanel) use negative-margin tricks
-      // like `-mx-2` on their internal scroll containers that ASSUME this
-      // padding exists. Drop the wrapper and tree rows bleed outside the
-      // panel edges.
-      //
-      // The storybook decorator below replicates this hierarchy 1:1 so the
-      // iframe-embedded story renders the same way the dashboard renders
-      // the same component. The leftover CSS rule strips card chrome from
-      // panel components that don't yet support `bare={true}` — proper fix
-      // is to add `bare` to those components in a follow-up.
-      // ──────────────────────────────────────────────────────────────────
       const body = panel ? (
         <>
           <style>{`

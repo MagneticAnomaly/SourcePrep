@@ -1,38 +1,36 @@
 /**
- * Prep Design Tokens
- * 
- * This file defines the CSS custom properties (design tokens) for the Prep design system.
- * Tokens are organized into layers:
- * 1. Primitives (raw values)
- * 2. Semantic (purpose-based)
- * 3. Component (component-specific, if needed)
- * 
- * IMPORTANT: This file contains placeholder values.
- * Update these values after selecting a visual direction from:
- * docs/Phase13_Storybook/theme-examples/
+ * SourcePrep Design Tokens
+ *
+ * Canonical Light & Dark design system for the SourcePrep application and Storybook.
+ * - Dark mode anchors directly on the active marketing site's midnight-indigo & Aurora cyan
+ *   palette, refined with calm Operate-mode structural hairlines (no neon glow on app panels).
+ * - Light mode pairs a cool-mineral architectural rail ground with a pure white stage canvas,
+ *   deep midnight-indigo ink, and deep oceanic cyan-teal primary actions.
+ * - All foreground/background pairs meet or exceed WCAG 2.2 AA (>=4.5:1 normal text, >=3:1 UI).
+ *
+ * NOTE: Keep `:root` and `.dark, [data-theme="dark"]` blocks flat (no nested braces) so
+ * token static checks (`ProjectList.tokens.test.ts`) parse declarations deterministically.
  */
 
 /* ============================================
    FONTS (Google Fonts)
    ============================================ */
 
-/* Default: Inter + JetBrains Mono (Direction A: Slate Developer) */
-/* To change, update @import and --font-sans/--font-mono values */
-
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Space+Mono:wght@400;700&family=Quicksand:wght@400;600&family=Orbitron:wght@500;700&family=Share+Tech+Mono&family=Playfair+Display:ital,wght@0,400;0,700;1,400&family=Public+Sans:wght@400;500;600&family=Atkinson+Hyperlegible:wght@400;700&family=IBM+Plex+Mono:wght@400;500;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400&family=JetBrains+Mono:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600;700&family=IBM+Plex+Serif:ital,wght@0,400;0,600;1,400&family=Space+Mono:wght@400;700&family=Playfair+Display:ital,wght@0,400;0,700;1,400&display=swap');
 
 :root {
-  --font-sans: 'JetBrains Mono', ui-monospace, 'Cascadia Code', 'Fira Code', Consolas, monospace;
+  --font-sans: 'Inter', 'IBM Plex Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-heading: 'IBM Plex Sans', 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, 'Cascadia Code', 'Fira Code', Consolas, monospace;
-  --font-heading: 'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif;
 }
 
-h1, h2, h4, h5, h6 {
-  font-family: var(--font-heading, 'IBM Plex Sans', system-ui, Helvetica, Arial, sans-serif);
-}
-
-h3 {
-  font-family: var(--font-mono), ui-monospace, monospace;
+h1,
+h2,
+h3,
+h4,
+h5,
+h6 {
+  font-family: var(--font-heading);
 }
 
 /* ============================================
@@ -40,7 +38,7 @@ h3 {
    ============================================ */
 
 :root {
-  /* Font sizes */
+  /* Font sizes (12px / 0.75rem floor across product UI) */
   --text-xs: 0.75rem;      /* 12px */
   --text-sm: 0.875rem;     /* 14px */
   --text-base: 1rem;       /* 16px */
@@ -111,16 +109,16 @@ h3 {
 }
 
 /* ============================================
-   SHADOWS
+   SHADOWS (Light Mode default — offset + soft blur)
    ============================================ */
 
 :root {
-  --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.05);
-  --shadow-md: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);
-  --shadow-lg: 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);
-  --shadow-xl: 0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1);
-  --shadow-2xl: 0 25px 50px -12px rgb(0 0 0 / 0.25);
-  --shadow-inner: inset 0 2px 4px 0 rgb(0 0 0 / 0.05);
+  --shadow-sm: 0 1px 2px 0 rgb(15 22 42 / 0.06);
+  --shadow-md: 0 4px 10px -2px rgb(15 22 42 / 0.08), 0 2px 4px -2px rgb(15 22 42 / 0.05);
+  --shadow-lg: 0 12px 24px -4px rgb(15 22 42 / 0.12), 0 4px 8px -4px rgb(15 22 42 / 0.06);
+  --shadow-xl: 0 20px 32px -6px rgb(15 22 42 / 0.14), 0 8px 12px -6px rgb(15 22 42 / 0.07);
+  --shadow-2xl: 0 25px 50px -12px rgb(15 22 42 / 0.22);
+  --shadow-inner: inset 0 2px 4px 0 rgb(15 22 42 / 0.05);
   --shadow-none: 0 0 #0000;
 }
 
@@ -148,145 +146,171 @@ h3 {
 
 :root {
   --z-base: 0;
+  --z-aux: 40;
   --z-dropdown: 50;
   --z-sticky: 60;
-  --z-modal-backdrop: 70;
-  --z-modal: 80;
-  --z-popover: 90;
-  --z-toast: 100;
-  --z-tooltip: 110;
+  --z-popover: 70;
+  --z-modal-backdrop: 80;
+  --z-modal: 90;
+  --z-settings: 110;
+  --z-toast: 120;
+  --z-tooltip: 130;
 }
 
 /* ============================================
-   COLOR TOKENS - LIGHT MODE (Default)
-   ============================================
-   
-   These are placeholder values based on Direction A: Slate Developer.
-   Update after visual direction is selected.
-*/
+   COLOR TOKENS — LIGHT MODE (Default)
+   Cool-mineral architectural shell + pure stage + midnight-indigo ink + oceanic cyan-teal
+   ============================================ */
 
 :root {
-  /* Background colors */
-  --background: 210 20% 98%;           /* #f8fafc */
-  --foreground: 222 47% 11%;           /* #0f172a */
+  color-scheme: light;
 
-  /* Surface colors (cards, panels) */
+  /* Background & shell rail */
+  --background: 222 25% 97%;           /* #f5f7f9 */
+  --foreground: 228 48% 11%;           /* #0f162a */
+
+  /* Surface colors (stage canvas, cards, raised controls) */
   --surface: 0 0% 100%;                /* #ffffff */
-  --surface-raised: 210 15% 96%;       /* #f1f5f9 */
+  --surface-raised: 222 20% 94%;       /* #edeef3 */
 
-  /* Border colors */
-  --border: 214 20% 88%;               /* #e2e8f0 */
-  --border-subtle: 214 15% 93%;        /* #eef2f6 */
+  /* Structural hairlines */
+  --border: 220 18% 86%;               /* #d5dae2 */
+  --border-subtle: 220 18% 91%;        /* #e4e7ed */
 
-  /* Text colors */
-  --text: 222 47% 11%;                 /* #0f172a */
-  --text-muted: 215 16% 47%;           /* #64748b */
-  --text-subtle: 215 14% 63%;          /* #94a3b8 */
+  /* Ink / Text hierarchy (all >=4.89:1 even on --surface-raised) */
+  --text: 228 48% 11%;                 /* #0f162a — 18.2:1 on white, 15.7:1 on raised */
+  --text-muted: 224 20% 35%;           /* #47516b — 7.9:1 on white, 6.8:1 on raised */
+  --text-subtle: 222 15% 43%;          /* #5d677e — 5.7:1 on white, 4.9:1 on raised */
 
   /* Muted backgrounds */
-  --muted: 210 15% 96%;                /* #f1f5f9 */
-  --muted-foreground: 215 16% 47%;     /* #64748b */
+  --muted: 222 20% 94%;                /* #edeef3 */
+  --muted-foreground: 224 20% 35%;     /* #47516b */
 
-  /* Primary accent */
-  --primary: 221 83% 53%;              /* #3b82f6 */
-  --primary-hover: 221 83% 46%;        /* #2563eb */
-  --primary-muted: 221 83% 53% / 15%;
+  /* Primary accent — Deep oceanic cyan-teal (5.45:1 white-on-primary & primary-on-white; 4.71:1 on raised) */
+  --primary: 192 92% 29%;              /* #06738e */
+  --primary-hover: 192 92% 24%;        /* #055f76 */
+  --primary-foreground: 0 0% 100%;     /* #ffffff */
+  --primary-muted: 192 92% 29% / 12%;
 
-  --primary-foreground: var(--background);
   --secondary: var(--surface-raised);
   --secondary-foreground: var(--text);
   --accent: var(--surface-raised);
   --accent-foreground: var(--text);
   --destructive: var(--error);
-  --destructive-foreground: var(--background);
+  --destructive-foreground: 0 0% 100%;
   --input: var(--border);
 
-  /* Semantic: Success (Fresh) */
-  --success: 142 71% 45%;              /* #22c55e */
-  --success-muted: 142 71% 45% / 15%;
+  /* Semantic: Success (Fresh) — 5.44:1 on white, 6.11:1 fg on muted pill */
+  --success: 154 76% 27%;
+  --success-muted: 154 76% 27% / 12%;
+  --success-foreground: 154 78% 22%;
 
-  /* Semantic: Warning (Stale) */
-  --warning: 38 92% 50%;               /* #f59e0b */
-  --warning-muted: 38 92% 50% / 15%;
+  /* Semantic: Warning (Stale / Paused) — 5.29:1 on white, 6.64:1 fg on muted pill */
+  --warning: 32 92% 33%;
+  --warning-muted: 32 92% 33% / 12%;
+  --warning-foreground: 30 92% 26%;
 
-  /* Semantic: Error */
-  --error: 0 84% 60%;                  /* #ef4444 */
-  --error-muted: 0 84% 60% / 15%;
+  /* Semantic: Error — 5.83:1 on white, 6.06:1 fg on muted pill */
+  --error: 0 72% 45%;
+  --error-muted: 0 72% 45% / 12%;
+  --error-foreground: 0 74% 38%;
 
-  /* Semantic: Info (Building) */
-  --info: 199 89% 48%;                 /* #0ea5e9 */
-  --info-muted: 199 89% 48% / 15%;
+  /* Semantic: Info (Building / Active) — 5.49:1 on white, 6.37:1 fg on muted pill */
+  --info: 196 92% 31%;
+  --info-muted: 196 92% 31% / 12%;
+  --info-foreground: 196 92% 25%;
 
-  /* Focus ring */
-  --ring: 221 83% 53%;                 /* same as primary */
+  /* Focus ring & native browser surfaces */
+  --ring: 192 92% 29%;
+  --scrollbar-thumb: 222 16% 62%;
+  --scrollbar-track: 222 25% 97%;
 }
 
 /* ============================================
-   COLOR TOKENS - DARK MODE
+   COLOR TOKENS — DARK MODE
+   Anchored on the active marketing site's midnight-indigo + Aurora cyan palette
+   with calm Operate-mode hairlines and zero neon glow on app panels.
    ============================================ */
 
 .dark,
 [data-theme="dark"] {
-  /* Background colors */
-  --background: 222 47% 11%;           /* #0f172a */
-  --foreground: 210 40% 98%;           /* #f8fafc */
+  color-scheme: dark;
 
-  /* Surface colors */
-  --surface: 217 33% 17%;              /* #1e293b */
-  --surface-raised: 215 28% 22%;       /* #334155 */
+  /* Background & shell rail */
+  --background: 230 58% 8%;            /* #090d20 */
+  --foreground: 205 45% 95%;           /* #ecf4f8 */
 
-  /* Border colors */
-  --border: 217 19% 27%;               /* #3b4861 */
-  --border-subtle: 217 19% 22%;        /* #2d3a4d */
+  /* Surface colors (calm elevated stage & raised controls) */
+  --surface: 232 48% 12%;              /* #10142d */
+  --surface-raised: 232 42% 17%;       /* #191e3e */
 
-  /* Text colors */
-  --text: 210 40% 98%;                 /* #f8fafc */
-  --text-muted: 215 20% 65%;           /* #94a3b8 */
-  --text-subtle: 215 16% 47%;          /* #64748b */
+  /* Structural hairlines */
+  --border: 230 30% 24%;               /* #2b334f */
+  --border-subtle: 232 32% 18%;        /* #1f253d */
+
+  /* Ink / Text hierarchy (all >=5.10:1 even on --surface-raised) */
+  --text: 205 45% 95%;                 /* #ecf4f8 — 16.2:1 on surface, 14.5:1 on raised */
+  --text-muted: 222 22% 72%;           /* #a8b1c7 — 8.4:1 on surface, 7.5:1 on raised */
+  --text-subtle: 224 18% 60%;          /* #868fa8 — 5.7:1 on surface, 5.1:1 on raised */
 
   /* Muted backgrounds */
-  --muted: 217 33% 17%;                /* #1e293b */
-  --muted-foreground: 215 20% 65%;     /* #94a3b8 */
+  --muted: 232 48% 12%;                /* #10142d */
+  --muted-foreground: 222 22% 72%;     /* #a8b1c7 */
 
-  /* Primary (slightly adjusted for dark) */
-  --primary: 217 91% 60%;              /* #60a5fa */
-  --primary-hover: 217 91% 55%;
-  --primary-muted: 217 91% 60% / 15%;
+  /* Primary accent — Crisp Aurora cyan (12.7:1 dark-on-cyan, 12.0:1 cyan-on-surface) */
+  --primary: 186 100% 52%;             /* #0ae7ff */
+  --primary-hover: 186 100% 62%;       /* #3dedff */
+  --primary-foreground: 230 58% 8%;    /* #090d20 */
+  --primary-muted: 186 100% 52% / 15%;
 
-  --primary-foreground: var(--background);
   --secondary: var(--surface-raised);
   --secondary-foreground: var(--text);
   --accent: var(--surface-raised);
   --accent-foreground: var(--text);
   --destructive: var(--error);
-  --destructive-foreground: var(--background);
+  --destructive-foreground: 230 58% 8%;
   --input: var(--border);
 
-  /* Semantic colors (same hues, adjusted lightness) */
-  --success: 142 70% 50%;
-  --success-muted: 142 70% 50% / 15%;
+  /* Semantic: Success (Fresh) — 9.76:1 on surface, 9.92:1 fg on muted pill */
+  --success: 152 68% 52%;
+  --success-muted: 152 68% 52% / 14%;
+  --success-foreground: 152 76% 72%;
 
-  --warning: 38 95% 55%;
-  --warning-muted: 38 95% 55% / 15%;
+  /* Semantic: Warning (Stale / Paused) — 9.69:1 on surface, 9.81:1 fg on muted pill */
+  --warning: 38 95% 58%;
+  --warning-muted: 38 95% 58% / 14%;
+  --warning-foreground: 42 96% 72%;
 
-  --error: 0 75% 60%;
-  --error-muted: 0 75% 60% / 15%;
+  /* Semantic: Error — 5.51:1 on surface, 7.13:1 fg on muted pill */
+  --error: 0 84% 65%;
+  --error-muted: 0 84% 65% / 14%;
+  --error-foreground: 0 90% 78%;
 
-  --info: 199 90% 55%;
-  --info-muted: 199 90% 55% / 15%;
+  /* Semantic: Info (Building / Active) — 9.54:1 on surface, 9.15:1 fg on muted pill */
+  --info: 194 92% 60%;
+  --info-muted: 194 92% 60% / 14%;
+  --info-foreground: 194 94% 75%;
 
-  /* Focus ring */
-  --ring: 217 91% 60%;
+  /* Focus ring & native browser surfaces */
+  --ring: 186 100% 52%;
+  --scrollbar-thumb: 228 24% 38%;
+  --scrollbar-track: 230 58% 8%;
 
-  /* Shadows (darker for dark mode) */
-  --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.2);
-  --shadow-md: 0 4px 6px -1px rgb(0 0 0 / 0.3), 0 2px 4px -2px rgb(0 0 0 / 0.2);
-  --shadow-lg: 0 10px 15px -3px rgb(0 0 0 / 0.35), 0 4px 6px -4px rgb(0 0 0 / 0.25);
+  /* Calm offset shadows (no neon halo on app panels) */
+  --shadow-sm: 0 1px 2px 0 rgb(2 4 14 / 0.35);
+  --shadow-md: 0 4px 10px -2px rgb(2 4 14 / 0.45), 0 2px 4px -2px rgb(2 4 14 / 0.3);
+  --shadow-lg: 0 12px 24px -4px rgb(2 4 14 / 0.55), 0 4px 8px -4px rgb(2 4 14 / 0.35);
+  --shadow-xl: 0 20px 32px -6px rgb(2 4 14 / 0.65), 0 8px 12px -6px rgb(2 4 14 / 0.4);
 }
 
 /* ============================================
-   GLOBAL STYLES
+   GLOBAL & BROWSER SURFACE STYLES
    ============================================ */
+
+html {
+  accent-color: hsl(var(--primary));
+  scrollbar-color: hsl(var(--scrollbar-thumb)) hsl(var(--scrollbar-track));
+}
 
 *,
 *::before,
@@ -299,6 +323,18 @@ body {
   color: hsl(var(--foreground));
   font-family: var(--font-sans);
   line-height: var(--leading-normal);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+::selection {
+  background-color: hsl(var(--primary) / 0.22);
+  color: hsl(var(--text));
+}
+
+input,
+textarea {
+  caret-color: hsl(var(--primary));
 }
 
 /* Code elements */
@@ -315,11 +351,21 @@ samp {
   outline-offset: 2px;
 }
 
-/* Reduced motion */
+/* Forced Colors Mode (Windows High Contrast) safety */
+@media (forced-colors: active) {
+  :focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+}
+
+/* Reduced motion: stop keyframe loops at their resting state so spinners/pulses never freeze mid-frame */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
+    scroll-behavior: auto !important;
+    animation-name: none !important;
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;

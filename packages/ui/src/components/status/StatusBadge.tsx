@@ -14,47 +14,42 @@ export interface StatusBadgeProps {
   variant?: 'badge' | 'dot';
 }
 
-// Tones use the Tailwind palette directly (emerald/amber/sky/red) with the
-// text at the 300 shade (~75% lightness) so it stays legible on the faint
-// /10 tinted backgrounds in dark mode. The semantic `--success` etc. tokens
-// resolve to medium-lightness greens (~50%) which produced unreadable
-// green-on-green when paired with their own /10 tint; using a paired shade
-// from the same hue family fixes the contrast without theme work.
-// Trade-off: status tones are no longer remapped by theme switches — if we
-// want themable status colors later, introduce per-tone `--{tone}-foreground`
-// tokens and swap back to the semantic class names.
+// Semantic status pill tokens (tokens/index.css) pair `-muted` backgrounds with
+// `-foreground` text so every variant clears WCAG 2.2 AA (>=4.5:1) in BOTH
+// Light Mode (6.06-6.64:1) and Dark Mode (7.13-9.92:1). Animations are guarded
+// with `motion-safe:` so prefers-reduced-motion never pulses.
 const statusConfig: Record<StatusState, { label: string; classes: string }> = {
   fresh: {
     label: 'Fresh',
-    classes: 'bg-emerald-500/10 text-emerald-300 border-emerald-500/40'
+    classes: 'bg-success-muted text-success-foreground border-success/35',
   },
   stale: {
     label: 'Stale',
-    classes: 'bg-amber-500/10 text-amber-300 border-amber-500/40'
+    classes: 'bg-warning-muted text-warning-foreground border-warning/35',
   },
   building: {
     label: 'Building',
-    classes: 'bg-sky-500/10 text-sky-300 border-sky-500/40 animate-pulse'
+    classes: 'bg-info-muted text-info-foreground border-info/35 motion-safe:animate-pulse',
   },
   pending: {
     label: 'Pending',
-    classes: 'bg-surface-raised text-text-muted border-border'
+    classes: 'bg-surface-raised text-text-muted border-border',
   },
   paused: {
     label: 'Paused',
-    classes: 'bg-amber-500/10 text-amber-300 border-amber-500/40'
+    classes: 'bg-warning-muted text-warning-foreground border-warning/35',
   },
   cancelled: {
     label: 'Cancelled',
-    classes: 'bg-surface-raised text-text-muted border-border line-through'
+    classes: 'bg-surface-raised text-text-muted border-border line-through',
   },
   error: {
     label: 'Error',
-    classes: 'bg-red-500/10 text-red-300 border-red-500/40'
+    classes: 'bg-error-muted text-error-foreground border-error/35',
   },
   disabled: {
     label: 'Disabled',
-    classes: 'bg-surface-raised text-text-subtle border-border opacity-60'
+    classes: 'bg-surface-raised text-text-subtle border-border',
   },
 };
 
@@ -72,37 +67,20 @@ const statusConfig: Record<StatusState, { label: string; classes: string }> = {
 export const STATUS_DOT_BASE =
   'inline-block w-2.5 h-2.5 rounded-full border ring-1 ring-surface shrink-0';
 
-// A dot has no text, so it cannot reuse `statusConfig.classes`: those tones put
-// the colour in `text-*-300` over a 10% fill (see the comment above), which on a
-// childless span leaves a near-invisible wash — and pending/cancelled/disabled
-// all collapse onto `bg-surface-raised`, which is the selected row's own
-// background. Hence a second map rather than a refactor of the first: every
-// string above stays byte-identical.
-//
-// CONTRAST. Light is the app's default theme, so each fill must clear WCAG
-// 1.4.11 (3:1 non-text) against BOTH `--surface` grounds — white and
-// `217 33% 17%`. That band is narrow (relative luminance 0.16–0.30) and the
-// semantic tokens miss it: `--success` is 2.30:1 on white, `--warning` 2.13:1,
-// `--info` 2.86:1, `--text-subtle` 2.71:1, `--border` 1.33:1. These tones are
-// therefore palette shades picked by measurement, not tokens picked by name.
-// Re-derive the numbers with `node packages/ui/scripts/check-dot-contrast.mjs`;
-// the test asserts them on every run.
+// A dot has no text, so it uses solid palette fills calibrated to clear WCAG
+// 1.4.11 (3:1 non-text) against BOTH `--surface` grounds — light (`#ffffff`)
+// and dark (`232 48% 12%` / `#10142d`). Re-verify with
+// `node packages/ui/scripts/check-dot-contrast.mjs`; StatusBadge.test.tsx
+// asserts them on every run.
 //
 // SOLID FILLS ONLY. No `/alpha`, no `opacity-*`, and no `animate-pulse`: pulse
-// drives opacity to .5 for half of every cycle, and no palette colour clears 3:1
-// on both grounds once composited at .5 (the script's `--all` mode proves it).
-// `building` therefore signals progress with `motion-safe:animate-spin`, a
-// transform that never touches opacity.
+// drives opacity to .5 for half of every cycle, dropping below 3:1 on light.
+// `building` signals progress with `motion-safe:animate-spin`, a transform
+// that never touches opacity and honours prefers-reduced-motion.
 //
-// GLYPH AXIS. Colour alone would be WCAG 1.4.1. Three glyphs carry a second
-// channel — disc (`rounded-full`, inherited from the base), square
-// (`rounded-[2px]`), diamond (`rounded-[1px] rotate-45`) — assigned so that no
-// two states a colour-blind reader could confuse share one: fresh/stale/error
-// (green/amber/red, the classic red-green collapse) get three different glyphs,
-// and the two greys (pending slate, disabled zinc) sit in different groups.
-//
-// No tone here uses `primary`, and none is `bg-transparent`: those are the
-// activity dot's two tones and it sits immediately beside this one.
+// GLYPH AXIS (WCAG 1.4.1): Three glyphs carry a second channel — disc
+// (`rounded-full`), square (`rounded-[2px]`), diamond (`rounded-[1px] rotate-45`)
+// so fresh/stale/error never share a glyph.
 const statusDotConfig: Record<StatusState, string> = {
   // disc — settled
   fresh: 'bg-emerald-600 border-emerald-600',
@@ -119,8 +97,8 @@ const statusDotConfig: Record<StatusState, string> = {
 
 /**
  * StatusBadge - Displays index/build status
- * 
- * Maps StatusState to appropriate semantic theme colors.
+ *
+ * Maps StatusState to WCAG 2.2 AA semantic theme colors in both Light and Dark modes.
  */
 export function StatusBadge({
   status,
@@ -145,9 +123,9 @@ export function StatusBadge({
   return (
     <span
       className={cn(
-        'inline-flex items-center justify-center rounded-full px-2.5 py-0.5 text-xs font-medium border',
+        'inline-flex items-center justify-center rounded-full px-2.5 py-0.5 text-xs font-medium border leading-4',
         config.classes,
-        className
+        className,
       )}
     >
       {showLabel && label}

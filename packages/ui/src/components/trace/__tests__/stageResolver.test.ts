@@ -12,6 +12,7 @@ import {
   hasTerminalVerdict,
   livePausedStage,
   normalizeVerdict,
+  pipelineHeadline,
   positionalAnchor,
   resolveStageState,
   type GroupRunView,
@@ -398,5 +399,163 @@ describe('helpers', () => {
     }
     expect(livePausedStage({ ...journal({}), phase: 'paused', currentStage: 'atlas' })).toBeUndefined();
     expect(livePausedStage({})).toBeUndefined();
+  });
+});
+
+describe('pipelineHeadline — Phase 150 single-source headline selector', () => {
+  it('returns idle when no live or journal runs exist', () => {
+    const h = pipelineHeadline({});
+    expect(h.state).toBe('idle');
+    expect(h.label).toBe('Idle');
+    expect(h.isAlert).toBe(false);
+  });
+
+  it('reports running group with 5-stage denominator and agrees with resolveStageState', () => {
+    const liveRuns = {
+      fast_sync: null,
+      deep_enrichment: run('deep_enrichment', 'running', 'clustering', {
+        enrichment: 'completed',
+        group_reasoning: 'completed',
+      }),
+      finalize: null,
+    };
+    const views = groupRunViewsFrom(liveRuns, undefined, noLegacy);
+    const h = pipelineHeadline({ live: liveRuns, views });
+
+    expect(h.state).toBe('running');
+    expect(h.group).toBe('deep_enrichment');
+    expect(h.stageId).toBe('clustering');
+    expect(h.stageIndex).toBe(3);
+    expect(h.totalStages).toBe(5);
+    expect(h.label).toBe('Deep Enrichment 3/5');
+    expect(h.detail).toBe('Module Synthesis');
+    expect(h.isAlert).toBe(false);
+
+    // Cross-surface agreement with resolveStageState on the same GroupRunViews
+    expect(r('running', 'clustering', views.deep_enrichment)).toBe('running');
+    expect(r('running', 'enrichment', views.deep_enrichment)).toBe('complete');
+    expect(r('complete', 'deepening', views.deep_enrichment)).toBe('not_built');
+  });
+
+  it('promotes active run to rebuilding when rebuild barrier is active', () => {
+    const liveRuns = {
+      fast_sync: run('fast_sync', 'running', 'catalogue', { structural: 'completed' }),
+      deep_enrichment: null,
+      finalize: null,
+    };
+    const h = pipelineHeadline({
+      live: liveRuns,
+      barrier: { active: true, reason: 'rebuild', age_seconds: 120 },
+    });
+    expect(h.state).toBe('rebuilding');
+    expect(h.label).toBe('Rebuilding 3/5');
+    expect(h.detail).toBe('Fast Catalogue');
+    expect(h.incidentAnchor).toEqual({ kind: 'rollback', group: 'fast_sync', stageId: 'catalogue' });
+  });
+
+  it('formats queued state with wait_seconds rather than fabricated queue depth', () => {
+    const liveRuns = {
+      fast_sync: run('fast_sync', 'queued', 'structural', {}),
+      deep_enrichment: null,
+      finalize: null,
+    };
+    const h = pipelineHeadline({ live: liveRuns, waitSeconds: 135 });
+    expect(h.state).toBe('queued');
+    expect(h.label).toBe('Fast Sync queued');
+    expect(h.detail).toBe('waiting 2m 15s');
+    expect(h.totalStages).toBe(5);
+  });
+
+  it('reports paused live run with normalized paused stage', () => {
+    const liveRuns = {
+      fast_sync: null,
+      deep_enrichment: run('deep_enrichment', 'paused', 'deepening', { enrichment: 'completed' }),
+      finalize: null,
+    };
+    const h = pipelineHeadline({ live: liveRuns });
+    expect(h.state).toBe('paused');
+    expect(h.label).toBe('Paused · Deep Enrichment');
+    expect(h.detail).toBe('Continuous Deepening');
+    expect(h.stageIndex).toBe(4);
+    expect(h.totalStages).toBe(5);
+    expect(h.isAlert).toBe(false);
+  });
+
+  it('flags STALLED when watchdog_heartbeat_stale or barrier age >= threshold', () => {
+    const byReason = pipelineHeadline({
+      barrier: { active: true, reason: 'watchdog_heartbeat_stale', age_seconds: 90 },
+    });
+    expect(byReason.state).toBe('stalled');
+    expect(byReason.isAlert).toBe(true);
+    expect(byReason.detail).toBe('Pipeline heartbeat stalled');
+    expect(byReason.incidentAnchor).toEqual({ kind: 'barrier' });
+
+    const byAge = pipelineHeadline({
+      barrier: { active: true, reason: 'reset', age_seconds: 3900 },
+    });
+    expect(byAge.state).toBe('stalled');
+    expect(byAge.isAlert).toBe(true);
+    expect(byAge.detail).toBe('Barrier active for 65m');
+  });
+
+  it('handles archeology wave branch when archeology.enabled is true', () => {
+    const running = pipelineHeadline({
+      archeology: {
+        enabled: true,
+        snapshot_complete: false,
+        cluster_count: 4,
+        clusters: [
+          { cluster_id: 'c1', name: 'auth', state: 'completed', tokens_in: 100, tokens_out: 50, transitions_found: 2, workarounds_found: 0 },
+          { cluster_id: 'c2', name: 'sync', state: 'running', tokens_in: 80, tokens_out: 20, transitions_found: 0, workarounds_found: 0 },
+        ],
+        protocol_count: 1,
+        reflexion: null,
+        manifest: null,
+        stale: false,
+      },
+    });
+    expect(running.state).toBe('running');
+    expect(running.label).toBe('Archeology 1/4');
+
+    const frozen = pipelineHeadline({
+      archeology: {
+        enabled: true,
+        snapshot_complete: true,
+        cluster_count: 4,
+        clusters: [],
+        protocol_count: 2,
+        reflexion: null,
+        manifest: {},
+        stale: false,
+      },
+    });
+    expect(frozen.state).toBe('completed');
+    expect(frozen.label).toBe('Archeology frozen');
+  });
+
+  it('raises alert on live failure, journal failure, or zero-output stage', () => {
+    const failed = pipelineHeadline({
+      live: {
+        fast_sync: null,
+        deep_enrichment: null,
+        finalize: run('finalize', 'failed', 'audit', { atlas: 'completed', audit: 'failed: timeout' }),
+      },
+    });
+    expect(failed.state).toBe('failed');
+    expect(failed.isAlert).toBe(true);
+    expect(failed.stageId).toBe('audit');
+    expect(failed.incidentAnchor).toEqual({ kind: 'stage', group: 'finalize', stageId: 'audit' });
+
+    const zero = pipelineHeadline({
+      lastRuns: {
+        fast_sync: { source: 'journal', run_id: 'r1', status: 'completed', finished_at: 1, stage_results: { structural: 'completed' }, error: null },
+        deep_enrichment: null,
+        finalize: null,
+      },
+      zeroOutputStages: ['antibodies'],
+    });
+    expect(zero.state).toBe('warning');
+    expect(zero.isAlert).toBe(true);
+    expect(zero.stageId).toBe('antibodies');
   });
 });

@@ -1,0 +1,492 @@
+import { useState, useRef, useEffect, useCallback } from 'react';
+import { createPortal } from 'react-dom';
+import {
+  GitBranch,
+  Play,
+  Pause,
+  Terminal,
+  MoreHorizontal,
+  Sparkles,
+  Archive,
+  ArchiveRestore,
+  Trash2,
+  Star,
+  Layers,
+  Check,
+  AlertCircle,
+  Loader2,
+} from 'lucide-react';
+import { cn } from '../../lib/utils';
+import { Toggle } from '../primitives/Toggle';
+import { Button } from '../primitives/Button';
+import { TeamSyncIndicator } from '../team/TeamSyncIndicator';
+import { ArcheologyFreezeBadge } from '../archeology/ArcheologyFreezeBadge';
+import type { PipelineMode, PriorityLevel } from '../../types';
+import type { ProjectHeaderMetadata } from './types';
+
+export interface ProjectHeaderProps {
+  meta: ProjectHeaderMetadata;
+  /** True when the Right Auxiliary Pane is currently open. */
+  auxOpen?: boolean;
+  /** Number of live alert triggers (displayed on the Logs / Inspector toggle). */
+  alertCount?: number;
+  /** Narrow/200%-zoom mode (< 960px): folds secondary chips into `⋯` menu. */
+  compact?: boolean;
+  onToggleServe: (served: boolean) => void;
+  onToggleAutoRun: (enabled: boolean) => void;
+  onRunOrPause: () => void;
+  runActionDisabled?: boolean;
+  onToggleAux: () => void;
+  onSyncNow?: () => void | Promise<void>;
+  onViewBlueprints?: () => void;
+  onCopyArcheologySnippet?: () => void;
+  onRerunArcheology?: () => void;
+  onLaunchArcheologyPreflight?: () => void;
+  onSetPriority?: (level: PriorityLevel) => void;
+  onSetPipelineMode?: (mode: PipelineMode) => void;
+  onArchive?: () => void;
+  onUnarchive?: () => void;
+  onDelete?: () => void;
+  className?: string;
+}
+
+const PRIORITY_OPTIONS: Array<{ value: PriorityLevel; label: string }> = [
+  { value: 'none', label: 'Normal' },
+  { value: 'boost', label: 'Boost' },
+  { value: 'exclusive', label: 'Exclusive' },
+];
+
+const MODE_OPTIONS: Array<{ value: PipelineMode; label: string }> = [
+  { value: 'production', label: 'Production' },
+  { value: 'reverse_engineer', label: 'Reverse Engineer' },
+];
+
+/**
+ * ProjectHeader
+ *
+ * Sticky `min-h-[52px] flex-wrap` top bar for the active project:
+ * - Surfaces the 3 daily per-project controls (`Serve over MCP`, `Auto-run`,
+ *   `Run / Pause`) directly inline, retiring the 352px second left sidebar.
+ * - Houses the always-present Inspector / Logs toggle (calm-state drawer entry)
+ *   carrying the live alert count badge.
+ * - Folds infrequent lifecycle actions (`Priority`, `Pipeline Mode`,
+ *   `Archeology`, `Archive`, `Delete`) and narrow-viewport secondary chips into
+ *   a portaled `⋯` menu.
+ */
+export function ProjectHeader({
+  meta,
+  auxOpen = false,
+  alertCount = 0,
+  compact = false,
+  onToggleServe,
+  onToggleAutoRun,
+  onRunOrPause,
+  runActionDisabled = false,
+  onToggleAux,
+  onSyncNow,
+  onViewBlueprints,
+  onCopyArcheologySnippet,
+  onRerunArcheology,
+  onLaunchArcheologyPreflight,
+  onSetPriority,
+  onSetPipelineMode,
+  onArchive,
+  onUnarchive,
+  onDelete,
+  className,
+}: ProjectHeaderProps) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [coords, setCoords] = useState({ top: 0, right: 12 });
+  const menuBtnRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  const updateMenuPos = useCallback(() => {
+    if (!menuBtnRef.current) return;
+    const rect = menuBtnRef.current.getBoundingClientRect();
+    setCoords({
+      top: rect.bottom + 6,
+      right: Math.max(12, window.innerWidth - rect.right),
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    updateMenuPos();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setMenuOpen(false);
+        menuBtnRef.current?.focus();
+      }
+    };
+    const onOutside = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (menuBtnRef.current?.contains(target) || menuRef.current?.contains(target)) return;
+      setMenuOpen(false);
+    };
+    window.addEventListener('resize', updateMenuPos);
+    document.addEventListener('keydown', onKey);
+    document.addEventListener('mousedown', onOutside);
+    return () => {
+      window.removeEventListener('resize', updateMenuPos);
+      document.removeEventListener('keydown', onKey);
+      document.removeEventListener('mousedown', onOutside);
+    };
+  }, [menuOpen, updateMenuPos]);
+
+  const headlineState = meta.headline?.state;
+  const isRunning =
+    headlineState === 'running' ||
+    headlineState === 'rebuilding' ||
+    headlineState === 'pausing' ||
+    headlineState === 'queued';
+  const isPaused = headlineState === 'paused';
+
+  const runLabel = isRunning ? 'Pause' : isPaused ? 'Resume' : 'Run';
+
+  return (
+    <header
+      data-testid="project-header"
+      className={cn(
+        'sticky top-0 z-20 min-h-[52px] px-4 py-2 border-b border-border bg-surface/95 backdrop-blur-sm',
+        'flex flex-wrap items-center justify-between gap-x-4 gap-y-2',
+        className,
+      )}
+    >
+      {/* Left: Project identity + quiet status chips */}
+      <div className="flex items-center gap-2.5 min-w-0">
+        <h1
+          className="text-sm font-semibold text-text truncate max-w-[220px]"
+          title={meta.projectPath ?? meta.projectName}
+        >
+          {meta.projectName}
+        </h1>
+
+        {!compact && meta.branch && (
+          <span
+            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-surface-raised border border-border-subtle text-xs font-mono text-text-muted max-w-[140px]"
+            title={`Git branch: ${meta.branch}`}
+          >
+            <GitBranch className="w-3 h-3 shrink-0" aria-hidden="true" />
+            <span className="truncate">{meta.branch}</span>
+            {meta.branchRestoredFrom && (
+              <span
+                className="text-primary font-sans font-medium ml-0.5"
+                title={`Restored from ${meta.branchRestoredFrom}`}
+              >
+                · Restored
+              </span>
+            )}
+          </span>
+        )}
+
+        {!compact && meta.archeology?.enabled && (
+          <ArcheologyFreezeBadge
+            status={meta.archeology}
+            compact
+            onViewBlueprints={onViewBlueprints}
+            onCopyMcpSnippet={onCopyArcheologySnippet}
+            onRerun={onRerunArcheology}
+          />
+        )}
+
+        {meta.headline && (isRunning || meta.headline.isAlert || isPaused) && (
+          <span
+            data-testid="header-pipeline-pill"
+            className={cn(
+              'inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs font-medium border tabular-nums',
+              meta.headline.isAlert
+                ? 'bg-error/10 text-error border-error/30'
+                : isPaused
+                  ? 'bg-warning/10 text-warning border-warning/30'
+                  : 'bg-primary/10 text-primary border-primary/30',
+            )}
+          >
+            {meta.headline.isAlert ? (
+              <AlertCircle className="w-3 h-3 shrink-0" aria-hidden="true" />
+            ) : isRunning ? (
+              <Loader2 className="w-3 h-3 shrink-0 motion-safe:animate-spin" aria-hidden="true" />
+            ) : null}
+            <span>{meta.headline.label}</span>
+          </span>
+        )}
+      </div>
+
+      {/* Right: Single-authority controls + Inspector entry + Lifecycle menu */}
+      <div className="flex flex-wrap items-center gap-3">
+        {/* Serve over MCP */}
+        <div className="flex items-center gap-2">
+          <Toggle
+            id="project-header-serve-toggle"
+            checked={meta.served}
+            onChange={onToggleServe}
+            disabled={meta.isLocked}
+            size="sm"
+          />
+          <label
+            htmlFor="project-header-serve-toggle"
+            className="text-xs font-medium text-text-muted whitespace-nowrap cursor-pointer"
+          >
+            Serve
+          </label>
+        </div>
+
+        {/* Auto-run */}
+        <div className="flex items-center gap-2">
+          <Toggle
+            id="project-header-autorun-toggle"
+            checked={meta.autoRun}
+            onChange={onToggleAutoRun}
+            disabled={meta.isLocked}
+            size="sm"
+          />
+          <label
+            htmlFor="project-header-autorun-toggle"
+            className="text-xs font-medium text-text-muted whitespace-nowrap cursor-pointer"
+          >
+            Auto-run
+          </label>
+        </div>
+
+        {/* Single Run / Pause CTA (hidden when auto-run is on and idle, matching PRODUCT.md) */}
+        {(!meta.autoRun || isRunning || isPaused) && (
+          <Button
+            type="button"
+            size="sm"
+            variant={isRunning ? 'outline' : 'default'}
+            onClick={onRunOrPause}
+            disabled={runActionDisabled || meta.isLocked}
+            className="h-8 px-3 text-xs gap-1.5"
+            data-testid="header-run-button"
+          >
+            {isRunning ? (
+              <Pause className="w-3.5 h-3.5" aria-hidden="true" />
+            ) : (
+              <Play className="w-3.5 h-3.5" aria-hidden="true" />
+            )}
+            <span>{runLabel}</span>
+          </Button>
+        )}
+
+        {!compact && meta.syncStatus?.enabled && (
+          <TeamSyncIndicator status={meta.syncStatus} onSyncNow={onSyncNow} />
+        )}
+
+        {/* Always-present Inspector / Logs toggle */}
+        <button
+          type="button"
+          onClick={onToggleAux}
+          aria-pressed={auxOpen}
+          aria-label={
+            alertCount > 0
+              ? `Toggle inspector and logs (${alertCount} active alerts)`
+              : 'Toggle inspector and logs'
+          }
+          title="Inspector & Logs (Ctrl+` or g l)"
+          data-testid="header-logs-toggle"
+          className={cn(
+            'inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md border text-xs font-medium transition-colors',
+            'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
+            auxOpen
+              ? 'bg-primary/12 text-primary border-primary/35'
+              : alertCount > 0
+                ? 'bg-error/10 text-error border-error/30 hover:bg-error/15'
+                : 'bg-surface text-text-muted border-border hover:text-text hover:bg-surface-raised',
+          )}
+        >
+          <Terminal className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          <span>Logs</span>
+          {alertCount > 0 && (
+            <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-error text-primary-foreground text-xs font-semibold tabular-nums">
+              {alertCount}
+            </span>
+          )}
+        </button>
+
+        {/* Project Lifecycle `⋯` Menu */}
+        <button
+          ref={menuBtnRef}
+          type="button"
+          onClick={() => setMenuOpen((v) => !v)}
+          aria-label={`More options for ${meta.projectName}`}
+          aria-haspopup="menu"
+          aria-expanded={menuOpen}
+          data-testid="header-project-menu"
+          className={cn(
+            'inline-flex items-center justify-center h-8 w-8 rounded-md border border-border text-text-muted hover:text-text hover:bg-surface-raised transition-colors',
+            'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
+            menuOpen && 'bg-surface-raised text-text',
+          )}
+        >
+          <MoreHorizontal className="w-4 h-4" aria-hidden="true" />
+        </button>
+      </div>
+
+      {/* Portaled Project Lifecycle Popover */}
+      {menuOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={menuRef}
+            role="menu"
+            aria-label={`Project lifecycle options for ${meta.projectName}`}
+            style={{ top: coords.top, right: coords.right }}
+            className="fixed z-[90] w-64 rounded-lg border border-border bg-surface shadow-lg overflow-hidden text-xs text-text"
+          >
+            {/* Folded narrow-viewport context */}
+            {compact && (meta.branch || meta.syncStatus?.enabled) && (
+              <div className="px-3 py-2 border-b border-border-subtle space-y-1.5 bg-background/60">
+                {meta.branch && (
+                  <div className="flex items-center justify-between gap-2 text-text-muted">
+                    <span>Branch</span>
+                    <code className="font-mono text-text truncate max-w-[140px]">{meta.branch}</code>
+                  </div>
+                )}
+                {meta.syncStatus?.enabled && onSyncNow && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      void onSyncNow();
+                    }}
+                    className="w-full text-left font-medium text-primary hover:underline"
+                  >
+                    Sync remote index now
+                  </button>
+                )}
+              </div>
+            )}
+
+            {/* Priority */}
+            {onSetPriority && (
+              <div className="p-2 border-b border-border-subtle">
+                <div className="px-1.5 pb-1.5 font-semibold text-text-muted flex items-center gap-1.5">
+                  <Star className="w-3.5 h-3.5" aria-hidden="true" />
+                  Queue priority
+                </div>
+                <div className="grid grid-cols-3 gap-1">
+                  {PRIORITY_OPTIONS.map((opt) => {
+                    const active = meta.priority === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={active}
+                        onClick={() => {
+                          onSetPriority(opt.value);
+                          setMenuOpen(false);
+                        }}
+                        className={cn(
+                          'px-2 py-1 rounded text-xs font-medium transition-colors',
+                          active
+                            ? 'bg-primary text-primary-foreground'
+                            : 'bg-surface-raised text-text-muted hover:text-text',
+                        )}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Pipeline mode */}
+            {onSetPipelineMode && (
+              <div className="p-2 border-b border-border-subtle">
+                <div className="px-1.5 pb-1.5 font-semibold text-text-muted flex items-center gap-1.5">
+                  <Layers className="w-3.5 h-3.5" aria-hidden="true" />
+                  Pipeline mode
+                </div>
+                {MODE_OPTIONS.map((opt) => {
+                  const active = meta.pipelineMode === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={active}
+                      onClick={() => {
+                        onSetPipelineMode(opt.value);
+                        setMenuOpen(false);
+                      }}
+                      className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left hover:bg-surface-raised transition-colors"
+                    >
+                      <span>{opt.label}</span>
+                      {active && <Check className="w-3.5 h-3.5 text-primary" aria-hidden="true" />}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Actions */}
+            <div className="p-1.5 space-y-0.5">
+              {onLaunchArcheologyPreflight && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onLaunchArcheologyPreflight();
+                  }}
+                  className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-surface-raised transition-colors"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-primary" aria-hidden="true" />
+                  <span>Archeology snapshot…</span>
+                </button>
+              )}
+
+              {meta.isLocked && onUnarchive ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onUnarchive();
+                  }}
+                  className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-surface-raised transition-colors"
+                >
+                  <ArchiveRestore className="w-3.5 h-3.5 text-primary" aria-hidden="true" />
+                  <span>Unarchive project</span>
+                </button>
+              ) : (
+                onArchive && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onArchive();
+                    }}
+                    className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-surface-raised transition-colors"
+                  >
+                    <Archive className="w-3.5 h-3.5 text-text-muted" aria-hidden="true" />
+                    <span>Archive project</span>
+                  </button>
+                )
+              )}
+
+              {onDelete && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onDelete();
+                  }}
+                  className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-error hover:bg-error/10 transition-colors"
+                >
+                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Remove project…</span>
+                </button>
+              )}
+            </div>
+          </div>,
+          document.body,
+        )}
+    </header>
+  );
+}

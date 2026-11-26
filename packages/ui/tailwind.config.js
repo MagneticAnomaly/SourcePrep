@@ -110,6 +110,7 @@ export default {
           subtle: 'hsl(var(--border-subtle))',
         },
         input: 'hsl(var(--input))',
+        ring: 'hsl(var(--ring))',
         primary: {
           DEFAULT: 'hsl(var(--primary))',
           foreground: 'hsl(var(--primary-foreground))',
@@ -140,18 +141,22 @@ export default {
         success: {
           DEFAULT: 'hsl(var(--success))',
           muted: 'hsl(var(--success-muted))',
+          foreground: 'hsl(var(--success-foreground))',
         },
         warning: {
           DEFAULT: 'hsl(var(--warning))',
           muted: 'hsl(var(--warning-muted))',
+          foreground: 'hsl(var(--warning-foreground))',
         },
         error: {
           DEFAULT: 'hsl(var(--error))',
           muted: 'hsl(var(--error-muted))',
+          foreground: 'hsl(var(--error-foreground))',
         },
         info: {
           DEFAULT: 'hsl(var(--info))',
           muted: 'hsl(var(--info-muted))',
+          foreground: 'hsl(var(--info-foreground))',
         },
       },
       fontFamily: {
@@ -186,6 +191,17 @@ export default {
         md: 'var(--shadow-md)',
         lg: 'var(--shadow-lg)',
         xl: 'var(--shadow-xl)',
+      },
+      zIndex: {
+        aux: 'var(--z-aux)',
+        dropdown: 'var(--z-dropdown)',
+        sticky: 'var(--z-sticky)',
+        popover: 'var(--z-popover)',
+        'modal-backdrop': 'var(--z-modal-backdrop)',
+        modal: 'var(--z-modal)',
+        settings: 'var(--z-settings)',
+        toast: 'var(--z-toast)',
+        tooltip: 'var(--z-tooltip)',
       },
       transitionDuration: {
         fast: 'var(--duration-fast)',

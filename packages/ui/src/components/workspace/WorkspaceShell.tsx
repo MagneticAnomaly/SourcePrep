@@ -1,0 +1,498 @@
+import { useState, useEffect, useRef, type ReactNode, type KeyboardEvent } from 'react';
+import {
+  LayoutDashboard,
+  Compass,
+  ShieldCheck,
+  FolderTree,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Settings,
+  Sun,
+  Moon,
+  Cpu,
+} from 'lucide-react';
+import { cn } from '../../lib/utils';
+import { BannerStack } from './BannerStack';
+import { RightAuxPane, type RightAuxTabDef } from './RightAuxPane';
+import type {
+  RightAuxTab,
+  WorkspaceBanner,
+  WorkspaceSection,
+  WorkspaceSubTabItem,
+} from './types';
+
+export interface WorkspaceAIGatewayPill {
+  label: string;
+  status: 'ready' | 'active' | 'degraded' | 'offline';
+  activeWorkers?: number;
+}
+
+export interface WorkspaceShellProps {
+  /** Optional brand title/logo for the top of the left rail. */
+  brand?: ReactNode;
+  /** Project list / switcher rendered inside the Left Rail. */
+  projectsSlot: ReactNode;
+  /** Active top-level workspace section (`overview` | `explore` | `health` | `scope`). */
+  activeSection: WorkspaceSection;
+  onSectionChange: (section: WorkspaceSection) => void;
+  /** Optional sub-tabs rendered directly below the ProjectHeader (e.g. Explore or Health). */
+  subTabs?: WorkspaceSubTabItem[];
+  activeSubTab?: string;
+  onSubTabChange?: (subTabId: string) => void;
+  /** Sticky ProjectHeader rendered at the top of the primary stage. */
+  header?: ReactNode;
+  /** In-flow priority system banners (BannerStack). */
+  banners?: WorkspaceBanner[];
+  /** Primary stage content for the selected view. */
+  children: ReactNode;
+  /** Right Auxiliary Pane state & content. */
+  auxOpen: boolean;
+  auxTab: RightAuxTab;
+  onAuxTabChange: (tab: RightAuxTab) => void;
+  onAuxOpenChange: (open: boolean) => void;
+  auxTabs?: RightAuxTabDef[];
+  auxTitle?: string;
+  auxContent?: ReactNode;
+  /** Left rail footer AI Gateway status pill. */
+  aiGateway?: WorkspaceAIGatewayPill;
+  onOpenAiGateway?: () => void;
+  /** Current color mode for the Left Rail footer toggle. */
+  colorMode?: 'light' | 'dark';
+  onToggleColorMode?: () => void;
+  /** Open Settings overlay (`g s` in browser; `⌘,` in Tauri). */
+  onOpenSettings: () => void;
+  /** Controlled or uncontrolled left rail collapsed state. */
+  sidebarCollapsed?: boolean;
+  onSidebarCollapsedChange?: (collapsed: boolean) => void;
+  /** Force narrow/200%-zoom layout (useful for Storybook & unit testing). */
+  forceNarrow?: boolean;
+  className?: string;
+}
+
+const NAV_ITEMS: Array<{
+  id: WorkspaceSection;
+  label: string;
+  shortcut: string;
+  icon: typeof LayoutDashboard;
+}> = [
+  { id: 'overview', label: 'Overview', shortcut: 'g o', icon: LayoutDashboard },
+  { id: 'explore', label: 'Explore', shortcut: 'g e', icon: Compass },
+  { id: 'health', label: 'Health', shortcut: 'g h', icon: ShieldCheck },
+  { id: 'scope', label: 'Scope', shortcut: 'g c', icon: FolderTree },
+];
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  return (
+    tag === 'INPUT' ||
+    tag === 'TEXTAREA' ||
+    tag === 'SELECT' ||
+    target.isContentEditable
+  );
+}
+
+/**
+ * WorkspaceShell
+ *
+ * Antigravity 2.0 / Claude Desktop-inspired 3-zone desktop shell:
+ * - Zone 1: Single collapsible Left Rail (240px expanded / 64px icon rail;
+ *   auto-collapses <960px with overlay sheet expand for WCAG 1.4.10 200% zoom).
+ * - Zone 2: Focused Primary Stage (sticky ProjectHeader + optional single-row
+ *   accessible sub-tab bar + generous view canvas).
+ * - Zone 3: Contextual Right Auxiliary Pane (380px flex-push >=960px; fixed
+ *   slide-over overlay with backdrop <960px).
+ * - Top in-flow `BannerStack` (never fixed/occluding).
+ */
+export function WorkspaceShell({
+  brand,
+  projectsSlot,
+  activeSection,
+  onSectionChange,
+  subTabs,
+  activeSubTab,
+  onSubTabChange,
+  header,
+  banners = [],
+  children,
+  auxOpen,
+  auxTab,
+  onAuxTabChange,
+  onAuxOpenChange,
+  auxTabs,
+  auxTitle,
+  auxContent,
+  aiGateway,
+  onOpenAiGateway,
+  colorMode = 'light',
+  onToggleColorMode,
+  onOpenSettings,
+  sidebarCollapsed: controlledCollapsed,
+  onSidebarCollapsedChange,
+  forceNarrow = false,
+  className,
+}: WorkspaceShellProps) {
+  const [uncontrolledCollapsed, setUncontrolledCollapsed] = useState(false);
+  const [narrowViewport, setNarrowViewport] = useState(forceNarrow);
+  const [narrowRailExpanded, setNarrowRailExpanded] = useState(false);
+  const subTabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const chordRef = useRef<{ key: string; at: number } | null>(null);
+
+  const isNarrow = forceNarrow || narrowViewport;
+  const collapsed = controlledCollapsed ?? uncontrolledCollapsed;
+  const effectiveRailCollapsed = isNarrow ? !narrowRailExpanded : collapsed;
+
+  const toggleRail = () => {
+    if (isNarrow) {
+      setNarrowRailExpanded((v) => !v);
+      return;
+    }
+    const next = !collapsed;
+    if (onSidebarCollapsedChange) onSidebarCollapsedChange(next);
+    else setUncontrolledCollapsed(next);
+  };
+
+  useEffect(() => {
+    if (forceNarrow || typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(max-width: 960px)');
+    const sync = () => {
+      setNarrowViewport(mq.matches);
+      if (!mq.matches) setNarrowRailExpanded(false);
+    };
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, [forceNarrow]);
+
+  // Browser-safe keyboard navigation:
+  // - Ctrl+` toggles Right Aux Logs
+  // - g o / g e / g h / g c switches top-level sections
+  // - g l toggles Right Aux Logs
+  // - g s opens Settings
+  useEffect(() => {
+    const onKeyDown = (e: globalThis.KeyboardEvent) => {
+      if (isEditableTarget(e.target)) return;
+      if (document.querySelector('[role="dialog"][aria-modal="true"],[role="alertdialog"]')) {
+        return;
+      }
+
+      if (e.ctrlKey && !e.metaKey && !e.altKey && e.key === '`') {
+        e.preventDefault();
+        if (auxOpen && auxTab === 'logs') {
+          onAuxOpenChange(false);
+        } else {
+          onAuxTabChange('logs');
+          onAuxOpenChange(true);
+        }
+        return;
+      }
+
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+      const now = Date.now();
+      const key = e.key.toLowerCase();
+      if (key === 'g') {
+        chordRef.current = { key: 'g', at: now };
+        return;
+      }
+      if (chordRef.current?.key === 'g' && now - chordRef.current.at < 900) {
+        chordRef.current = null;
+        if (key === 'o') {
+          e.preventDefault();
+          onSectionChange('overview');
+        } else if (key === 'e') {
+          e.preventDefault();
+          onSectionChange('explore');
+        } else if (key === 'h') {
+          e.preventDefault();
+          onSectionChange('health');
+        } else if (key === 'c') {
+          e.preventDefault();
+          onSectionChange('scope');
+        } else if (key === 'l') {
+          e.preventDefault();
+          if (auxOpen && auxTab === 'logs') onAuxOpenChange(false);
+          else {
+            onAuxTabChange('logs');
+            onAuxOpenChange(true);
+          }
+        } else if (key === 's') {
+          e.preventDefault();
+          onOpenSettings();
+        }
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [auxOpen, auxTab, onAuxOpenChange, onAuxTabChange, onOpenSettings, onSectionChange]);
+
+  const handleSubTabKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (!subTabs || !subTabs.length || !onSubTabChange) return;
+    const idx = subTabs.findIndex((t) => t.id === activeSubTab);
+    if (idx < 0) return;
+    let next = idx;
+    if (e.key === 'ArrowRight') next = (idx + 1) % subTabs.length;
+    else if (e.key === 'ArrowLeft') next = (idx - 1 + subTabs.length) % subTabs.length;
+    else if (e.key === 'Home') next = 0;
+    else if (e.key === 'End') next = subTabs.length - 1;
+    else return;
+    e.preventDefault();
+    onSubTabChange(subTabs[next].id);
+    subTabRefs.current[next]?.focus();
+  };
+
+  const gatewayDotColor =
+    aiGateway?.status === 'offline'
+      ? 'bg-error'
+      : aiGateway?.status === 'degraded'
+        ? 'bg-warning'
+        : aiGateway?.status === 'active'
+          ? 'bg-primary motion-safe:animate-pulse'
+          : 'bg-success';
+
+  const railContent = (
+    <aside
+      data-testid="workspace-left-rail"
+      aria-label="Workspace navigation"
+      className={cn(
+        'flex flex-col h-full bg-background border-r border-border shrink-0 select-none transition-[width] duration-150',
+        effectiveRailCollapsed ? 'w-16' : 'w-[240px]',
+        isNarrow && narrowRailExpanded && 'fixed inset-y-0 left-0 z-[50] shadow-xl',
+      )}
+    >
+      {/* Top Brand + Collapse Toggle */}
+      <div
+        className={cn(
+          'flex items-center h-[52px] px-3 border-b border-border shrink-0',
+          effectiveRailCollapsed ? 'justify-center' : 'justify-between gap-2',
+        )}
+      >
+        {!effectiveRailCollapsed && (
+          <div className="flex items-center gap-2 min-w-0">
+            {brand ?? (
+              <span className="font-semibold text-sm tracking-tight text-text truncate">
+                SourcePrep
+              </span>
+            )}
+          </div>
+        )}
+        <button
+          type="button"
+          onClick={toggleRail}
+          aria-label={effectiveRailCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          title={effectiveRailCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          className="p-1.5 rounded-md text-text-muted hover:text-text hover:bg-surface-raised transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+        >
+          {effectiveRailCollapsed ? (
+            <PanelLeftOpen className="w-4 h-4" aria-hidden="true" />
+          ) : (
+            <PanelLeftClose className="w-4 h-4" aria-hidden="true" />
+          )}
+        </button>
+      </div>
+
+      {/* Top-level Workspace Navigation (4 items — Miller's <=4 rule) */}
+      <nav aria-label="Primary views" className="px-2 py-2.5 space-y-0.5 border-b border-border-subtle shrink-0">
+        {NAV_ITEMS.map((item) => {
+          const Icon = item.icon;
+          const active = activeSection === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => {
+                onSectionChange(item.id);
+                if (isNarrow) setNarrowRailExpanded(false);
+              }}
+              aria-current={active ? 'page' : undefined}
+              title={effectiveRailCollapsed ? `${item.label} (${item.shortcut})` : undefined}
+              data-testid={`workspace-nav-${item.id}`}
+              className={cn(
+                'w-full flex items-center rounded-md text-xs font-medium transition-colors',
+                'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
+                effectiveRailCollapsed ? 'justify-center p-2' : 'justify-between px-2.5 py-2 gap-2.5',
+                active
+                  ? 'bg-primary/12 text-primary'
+                  : 'text-text-muted hover:text-text hover:bg-surface-raised',
+              )}
+            >
+              <span className="flex items-center gap-2.5 min-w-0">
+                <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                {!effectiveRailCollapsed && <span className="truncate">{item.label}</span>}
+              </span>
+              {!effectiveRailCollapsed && (
+                <kbd className="text-xs font-mono text-text-subtle opacity-70">{item.shortcut}</kbd>
+              )}
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Projects List Slot */}
+      <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+        {!effectiveRailCollapsed && (
+          <div className="px-3.5 pt-3 pb-1.5 text-xs font-semibold text-text-muted">
+            Projects
+          </div>
+        )}
+        <div className="flex-1 min-h-0 overflow-y-auto">{projectsSlot}</div>
+      </div>
+
+      {/* Footer Anchor: AI Gateway pill + Light/Dark toggle + Settings */}
+      <div className="shrink-0 border-t border-border p-2 space-y-1 bg-background">
+        {aiGateway && (
+          <button
+            type="button"
+            onClick={onOpenAiGateway}
+            title={effectiveRailCollapsed ? `AI Gateway: ${aiGateway.label}` : 'Open AI Gateway & Concurrency'}
+            data-testid="rail-ai-gateway"
+            className={cn(
+              'w-full flex items-center rounded-md text-xs font-medium text-text-muted hover:text-text hover:bg-surface-raised transition-colors',
+              'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
+              effectiveRailCollapsed ? 'justify-center p-2' : 'justify-between px-2.5 py-2 gap-2',
+            )}
+          >
+            <span className="flex items-center gap-2 min-w-0">
+              <span className={cn('w-2 h-2 rounded-full shrink-0', gatewayDotColor)} aria-hidden="true" />
+              {!effectiveRailCollapsed && (
+                <span className="truncate text-text">{aiGateway.label}</span>
+              )}
+            </span>
+            {!effectiveRailCollapsed && (
+              <Cpu className="w-3.5 h-3.5 text-text-subtle shrink-0" aria-hidden="true" />
+            )}
+          </button>
+        )}
+
+        <div
+          className={cn(
+            'flex items-center gap-1',
+            effectiveRailCollapsed ? 'flex-col' : 'justify-between',
+          )}
+        >
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            title="Settings (g s)"
+            data-testid="rail-settings-button"
+            className={cn(
+              'flex items-center rounded-md text-xs font-medium text-text-muted hover:text-text hover:bg-surface-raised transition-colors',
+              'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
+              effectiveRailCollapsed ? 'justify-center p-2 w-full' : 'flex-1 px-2.5 py-2 gap-2',
+            )}
+          >
+            <Settings className="w-4 h-4 shrink-0" aria-hidden="true" />
+            {!effectiveRailCollapsed && <span>Settings</span>}
+          </button>
+
+          {onToggleColorMode && (
+            <button
+              type="button"
+              onClick={onToggleColorMode}
+              aria-label={colorMode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+              title={colorMode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+              data-testid="rail-theme-toggle"
+              className="p-2 rounded-md text-text-muted hover:text-text hover:bg-surface-raised transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            >
+              {colorMode === 'dark' ? (
+                <Sun className="w-4 h-4" aria-hidden="true" />
+              ) : (
+                <Moon className="w-4 h-4" aria-hidden="true" />
+              )}
+            </button>
+          )}
+        </div>
+      </div>
+    </aside>
+  );
+
+  return (
+    <div
+      data-testid="workspace-shell"
+      data-narrow={isNarrow ? 'true' : 'false'}
+      className={cn('flex flex-col h-dvh w-full bg-background text-text overflow-hidden font-sans', className)}
+    >
+      {/* Unified in-flow BannerStack above shell */}
+      <BannerStack banners={banners} />
+
+      {/* 3-Zone Workspace Body */}
+      <div className="flex-1 min-h-0 flex relative overflow-hidden">
+        {/* Zone 1: Single Collapsible Left Rail */}
+        {isNarrow && narrowRailExpanded && (
+          <div
+            className="fixed inset-0 z-[45] bg-black/40"
+            onClick={() => setNarrowRailExpanded(false)}
+            aria-hidden="true"
+          />
+        )}
+        {railContent}
+
+        {/* Zone 2: Focused Primary Stage */}
+        <div className="flex-1 min-w-0 min-h-0 flex flex-col bg-surface">
+          {header}
+
+          {/* Accessible Single-Row Sub-Tab Bar (when active section has sub-views) */}
+          {subTabs && subTabs.length > 0 && onSubTabChange && (
+            <div
+              role="tablist"
+              aria-label={`${activeSection} views`}
+              onKeyDown={handleSubTabKeyDown}
+              className="flex items-center gap-1 px-4 border-b border-border bg-surface overflow-x-auto shrink-0"
+            >
+              {subTabs.map((tab, i) => {
+                const selected = tab.id === activeSubTab;
+                return (
+                  <button
+                    key={tab.id}
+                    ref={(el) => {
+                      subTabRefs.current[i] = el;
+                    }}
+                    type="button"
+                    role="tab"
+                    id={`stage-tab-${tab.id}`}
+                    aria-selected={selected}
+                    tabIndex={selected ? 0 : -1}
+                    onClick={() => onSubTabChange(tab.id)}
+                    className={cn(
+                      'relative inline-flex items-center gap-1.5 px-3 py-2.5 text-xs font-medium whitespace-nowrap transition-colors shrink-0',
+                      'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary',
+                      selected
+                        ? 'text-primary after:content-[""] after:absolute after:inset-x-1 after:bottom-0 after:border-b-2 after:border-primary'
+                        : 'text-text-muted hover:text-text',
+                    )}
+                  >
+                    {tab.icon}
+                    <span>{tab.label}</span>
+                    {tab.badge != null && (
+                      <span className="px-1.5 py-0.5 rounded-full bg-surface-raised text-text-muted text-xs font-mono tabular-nums">
+                        {tab.badge}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Primary Stage Content */}
+          <main className="flex-1 min-h-0 overflow-y-auto bg-surface">
+            {children}
+          </main>
+        </div>
+
+        {/* Zone 3: Contextual Right Auxiliary Pane */}
+        <RightAuxPane
+          open={auxOpen}
+          activeTab={auxTab}
+          onTabChange={onAuxTabChange}
+          onClose={() => onAuxOpenChange(false)}
+          tabs={auxTabs}
+          overlay={isNarrow}
+          title={auxTitle}
+        >
+          {auxContent}
+        </RightAuxPane>
+      </div>
+    </div>
+  );
+}

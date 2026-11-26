@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react';
 import type { ProjectSummary } from '../../types';
+import type { PipelineHeadline } from '../trace/stageResolver';
 import { cn } from '../../lib/utils';
-import { FolderPlus, SlidersHorizontal } from 'lucide-react';
+import { FolderPlus, SlidersHorizontal, Lock, ArchiveRestore } from 'lucide-react';
 import { Button } from '../primitives/Button';
 import { ProjectRowIndicators } from './ProjectRowIndicators';
 
@@ -16,6 +17,19 @@ export interface ProjectListProps {
    * locked row responds to a click at all.
    */
   onUnarchiveProject?: (projectId: string) => void;
+  /**
+   * When true, renders a calm 1-dot deterministic status indicator per row
+   * (driven by `projectHeadlines[id]` or `project.status`) instead of the
+   * 6-column indicator matrix.
+   */
+  compactStatusMode?: boolean;
+  /** Single-source pipeline headlines per project id (from `pipelineHeadline()`). */
+  projectHeadlines?: Record<string, PipelineHeadline>;
+  /** Optional stateless render slot for a per-row overflow menu (e.g. `ProjectRowOverflowMenu`). */
+  renderRowAction?: (
+    project: ProjectSummary,
+    ctx: { isLocked: boolean; selected: boolean },
+  ) => ReactNode;
   /**
    * ID of the project that currently holds exclusive priority, if any.
    * Read-only. It is a list-level fact — it depends on the other rows — so the
@@ -56,6 +70,9 @@ export interface ProjectListItemProps {
   isPro: boolean;
   onClick: () => void;
   onUnarchive?: () => void;
+  compactStatusMode?: boolean;
+  headline?: PipelineHeadline;
+  rowAction?: ReactNode;
   /** Whether another project holds exclusive priority. */
   deprioritized?: boolean;
   /** Opens or closes this row's operations panel. Absent = no trigger. */
@@ -66,24 +83,75 @@ export interface ProjectListItemProps {
   collapsed?: boolean;
 }
 
+function resolveRowDot(
+  project: ProjectSummary,
+  isLocked: boolean,
+  headline?: PipelineHeadline,
+): { color: string; label: string; pulse?: boolean } {
+  if (isLocked) return { color: 'bg-text-subtle', label: 'Archived / locked' };
+  if (headline) {
+    switch (headline.state) {
+      case 'failed':
+      case 'stalled':
+        return { color: 'bg-error', label: headline.label };
+      case 'warning':
+      case 'paused':
+        return { color: 'bg-warning', label: headline.label };
+      case 'running':
+      case 'rebuilding':
+      case 'pausing':
+      case 'cancelling':
+      case 'queued':
+        return { color: 'bg-primary', label: headline.label, pulse: true };
+      case 'completed':
+      case 'idle':
+      default:
+        break;
+    }
+  }
+  switch (project.status) {
+    case 'building':
+      return { color: 'bg-primary', label: 'Building', pulse: true };
+    case 'error':
+      return { color: 'bg-error', label: 'Error' };
+    case 'stale':
+      return { color: 'bg-warning', label: 'Stale' };
+    case 'fresh':
+      return { color: 'bg-success', label: 'Fresh' };
+    default:
+      return { color: 'bg-text-subtle', label: 'Not indexed' };
+  }
+}
+
 /**
  * ProjectListItem - Single project row in the sidebar.
  *
- * The row reports; the operations panel changes. The only control on the row
- * besides the name is the operations trigger.
+ * The row reports; external surfaces change. Holds zero local state.
  */
-function ProjectListItem({ project, selected, isPro, onClick, onUnarchive, deprioritized, onToggleOperations, operationsOpen, collapsed = false }: ProjectListItemProps) {
+function ProjectListItem({
+  project,
+  selected,
+  isPro,
+  onClick,
+  onUnarchive,
+  compactStatusMode = false,
+  headline,
+  rowAction,
+  deprioritized,
+  onToggleOperations,
+  operationsOpen,
+  collapsed = false,
+}: ProjectListItemProps) {
   const rawStatus = project.activity_status ?? 'active';
   // In Pro tier, there are no locked projects — only active/inactive.
   // Force any stale locked from a race condition to "inactive".
   const status = isPro && rawStatus === 'locked' ? 'inactive' : rawStatus;
   const isLocked = status === 'locked';
   const isInactive = status === 'inactive';
+  const dot = resolveRowDot(project, isLocked, headline);
 
   const handleClick = () => {
     if (isLocked && !isPro) {
-      // Locked projects on Free tier shouldn't be selectable
-      // Instead, they might trigger an upsell modal (handled by parent or via unarchive)
       if (onUnarchive) {
         onUnarchive();
       }
@@ -92,12 +160,6 @@ function ProjectListItem({ project, selected, isPro, onClick, onUnarchive, depri
     onClick();
   };
 
-  // ── The 64px rail ───────────────────────────────────────────────────────
-  // A different layout, not a filter over the expanded row. At `w-16`
-  // (Sidebar.tsx:86) the content box is 64 − 8 (`px-1`) − 2 (`border-l-2`) =
-  // 54px, against 28px under the expanded row's `px-4` + `border-l-4`. The three
-  // parts stack — identity, then the report, then the one control — and the
-  // strip wraps at this width rather than overflowing into `overflow-hidden`.
   if (collapsed) {
     const monogram = project.name.trim().slice(0, 2).toUpperCase() || '?';
     return (
@@ -107,37 +169,20 @@ function ProjectListItem({ project, selected, isPro, onClick, onUnarchive, depri
           'w-full px-1 py-2 border-b border-border group relative overflow-hidden',
           'hover:bg-surface-raised transition-colors cursor-pointer',
           selected ? 'bg-surface-raised' : undefined,
-          // Contract §4, carried forward from Task 1 verbatim: --background is
-          // the one ground token that differs from the list's --surface in BOTH
-          // themes, and the rail carries the cue where the fill delta is thin.
-          // ProjectList.tokens.test.ts extracts the FIRST locked-row background
-          // branch in this file and resolves it through the real token tables,
-          // so this string and the expanded row's must stay byte-identical --
-          // and no comment in this file may spell that branch out literally, or
-          // the extractor matches the comment instead of the code.
+          // Contract §4: keep locked-row ground distinct in both themes.
           isLocked && 'bg-background hover:bg-background border-l-border',
           isInactive && 'opacity-90',
         )}
-        // No role, no tabIndex, no onKeyDown, no aria-label on the wrapper
-        // (contract §9). A container with role="button" drops its descendants'
-        // semantics and a container aria-label replaces them outright — either
-        // one silences the indicator strip, which is the whole reason the rail
-        // is worth keeping. The click here is a mouse convenience for the row
-        // background; the keyboard path is the monogram button.
         onClick={handleClick}
       >
         <div className="flex flex-col items-center gap-1 relative z-10">
-          {/* Contract §9: the collapsed row keeps an abbreviated visible label
-              plus title={project.name}, so identity is never hidden entirely.
-              The aria-label here is on a leaf control and overrides only the
-              monogram — the strip is its sibling, not its child. */}
           <button
             type="button"
             onClick={(e) => { e.stopPropagation(); handleClick(); }}
             aria-label={project.name}
             title={project.name}
             className={cn(
-              'w-full text-center text-[11px] font-medium uppercase tracking-wide',
+              'w-full text-center text-xs font-medium uppercase tracking-wide',
               'bg-transparent border-0 p-0 rounded-sm text-text-muted hover:text-text transition-colors',
               'focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary',
               isLocked && 'opacity-40',
@@ -146,12 +191,20 @@ function ProjectListItem({ project, selected, isPro, onClick, onUnarchive, depri
             {monogram}
           </button>
 
-          <ProjectRowIndicators
-            project={project}
-            isPro={isPro}
-            deprioritized={deprioritized}
-            collapsed
-          />
+          {compactStatusMode ? (
+            <span
+              className={cn('w-2 h-2 rounded-full', dot.color, dot.pulse && 'motion-safe:animate-pulse')}
+              title={dot.label}
+              aria-label={dot.label}
+            />
+          ) : (
+            <ProjectRowIndicators
+              project={project}
+              isPro={isPro}
+              deprioritized={deprioritized}
+              collapsed
+            />
+          )}
 
           {onToggleOperations && (
             <button
@@ -162,10 +215,6 @@ function ProjectListItem({ project, selected, isPro, onClick, onUnarchive, depri
               title="Project operations"
               className={cn(
                 'p-0.5 rounded hover:bg-surface-raised text-text-muted hover:text-text transition-all relative z-20 pointer-events-auto',
-                // The same calm rule as the expanded row (contract §8): permanent
-                // on the selected row, on the row whose panel is open, and on
-                // locked rows, which cannot be selected and would otherwise have
-                // no reachable controls at all.
                 !(selected || operationsOpen || isLocked) && 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100',
               )}
             >
@@ -184,42 +233,16 @@ function ProjectListItem({ project, selected, isPro, onClick, onUnarchive, depri
         'w-full text-left px-4 py-3 border-b border-border group relative overflow-hidden',
         'hover:bg-surface-raised transition-colors cursor-pointer',
         selected ? 'bg-surface-raised' : undefined,
-        // --background is the one ground token that differs from the list's
-        // --surface in BOTH themes; --muted is byte-identical to --surface in
-        // dark (tokens/index.css:248 vs :235) and to --surface-raised in light
-        // (:187 vs :175), so it would paint nothing. hover: is pinned too, or
-        // hovering a locked row restores the ground it was recessed from. The
-        // rail carries the cue in light, where the fill delta is only 2pt L.
         isLocked && 'bg-background hover:bg-background border-l-border',
-        isInactive && 'opacity-90', // Slightly reduce opacity for paused/read-only
+        isInactive && 'opacity-90',
       )}
-      // No role="button", no tabIndex, no onKeyDown here (contract §9). This
-      // row holds a real button — the name below — and the operations trigger,
-      // and interactive content inside role="button" is invalid ARIA. It was
-      // also concretely wrong: a keypress on a nested control bubbled to the
-      // row's own handler (stopPropagation on a click handler does not
-      // intercept a keydown) AND fired the control's default activation, two
-      // handlers per keystroke; and the handler never called preventDefault,
-      // so Space scrolled the sidebar.
-      // The click below stays as a mouse convenience for the row background.
-      // The keyboard path is the name button.
       onClick={handleClick}
     >
       {isLocked && (
-        /* Positioning host for the padlock only - no fill. It sits at
-           z-0 beneath the row content (`relative z-10`), so it cannot dim
-           anything; the content's own `opacity-40` does that. A second
-           wash in the row's own ground token would composite to zero. The
-           recess lives on the row element's isLocked branch. */
         <div className="absolute inset-0 z-0 flex items-center justify-center pointer-events-none" />
       )}
       <div className="flex items-center justify-between gap-2 relative z-10">
-        <div className={cn("flex items-center gap-1.5 min-w-0", isLocked && "opacity-40")}>
-          {/* Contract §9: selection is a real <button>, so the operations
-              trigger is a sibling rather than a control nested inside a
-              role="button" div. The row's accessible name still comes from
-              its text content — never from an aria-label, which would
-              override every indicator beside it. */}
+        <div className={cn('flex items-center gap-1.5 min-w-0', isLocked && 'opacity-40')}>
           <button
             type="button"
             onClick={(e) => { e.stopPropagation(); handleClick(); }}
@@ -230,13 +253,34 @@ function ProjectListItem({ project, selected, isPro, onClick, onUnarchive, depri
           </button>
         </div>
 
-        <div className="flex items-center gap-1 shrink-0">
-          <ProjectRowIndicators
-            project={project}
-            isPro={isPro}
-            deprioritized={deprioritized}
-          />
-          {onToggleOperations && (
+        <div className="flex items-center gap-1.5 shrink-0">
+          {compactStatusMode ? (
+            <span
+              className="inline-flex items-center gap-1 text-xs text-text-muted"
+              title={dot.label}
+            >
+              {isLocked ? (
+                <Lock className="w-3.5 h-3.5 text-text-subtle" aria-label="Archived / locked" />
+              ) : (
+                <span
+                  className={cn(
+                    'w-2 h-2 rounded-full shrink-0',
+                    dot.color,
+                    dot.pulse && 'motion-safe:animate-pulse',
+                  )}
+                  aria-label={dot.label}
+                />
+              )}
+            </span>
+          ) : (
+            <ProjectRowIndicators
+              project={project}
+              isPro={isPro}
+              deprioritized={deprioritized}
+            />
+          )}
+
+          {onToggleOperations ? (
             <button
               type="button"
               onClick={(e) => { e.stopPropagation(); onToggleOperations(); }}
@@ -244,23 +288,28 @@ function ProjectListItem({ project, selected, isPro, onClick, onUnarchive, depri
               aria-expanded={!!operationsOpen}
               title="Project operations"
               className={cn(
-                // relative z-20 / pointer-events-auto: a locked row's
-                // padlock host is an absolutely positioned sibling, so the
-                // controls have to sit above it.
                 'p-1 rounded hover:bg-surface-raised text-text-muted hover:text-text transition-all relative z-20 pointer-events-auto',
-                // Calm by default; permanent on the selected row, on the row
-                // whose panel is open, and on locked rows — which cannot be
-                // selected and would otherwise have no reachable controls at
-                // all (contract §8).
                 !(selected || operationsOpen || isLocked) && 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100',
               )}
             >
               <SlidersHorizontal className="w-3.5 h-3.5" />
             </button>
-          )}
+          ) : rowAction ? (
+            rowAction
+          ) : isLocked && onUnarchive ? (
+            <button
+              type="button"
+              onClick={(e) => { e.stopPropagation(); onUnarchive(); }}
+              aria-label={`Unarchive ${project.name}`}
+              title={`Unarchive ${project.name}`}
+              className="p-1 rounded hover:bg-surface-raised text-primary transition-colors relative z-20 pointer-events-auto focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
+            >
+              <ArchiveRestore className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          ) : null}
         </div>
       </div>
-      <span className={cn("text-xs text-text-muted truncate block mt-1 relative z-10", isLocked && "opacity-40")}>
+      <span className={cn('text-xs text-text-muted truncate block mt-1 relative z-10 font-mono', isLocked && 'opacity-40')}>
         {project.path}
       </span>
     </div>
@@ -276,6 +325,9 @@ export function ProjectList({
   onProjectSelect,
   onAddProject,
   onUnarchiveProject,
+  compactStatusMode = false,
+  projectHeadlines,
+  renderRowAction,
   exclusiveProjectId,
   isPro = false,
   onToggleOperations,
@@ -301,26 +353,31 @@ export function ProjectList({
             </div>
           )
         ) : (
-          projects.map((project) => (
-            <ProjectListItem
-              key={project.id}
-              project={project}
-              selected={project.id === selectedProjectId}
-              isPro={isPro}
-              onClick={() => onProjectSelect(project.id)}
-              onUnarchive={onUnarchiveProject ? () => onUnarchiveProject(project.id) : undefined}
-              deprioritized={!!exclusiveProjectId && exclusiveProjectId !== project.id}
-              onToggleOperations={onToggleOperations ? () => onToggleOperations(project.id) : undefined}
-              operationsOpen={operationsProjectId === project.id}
-              collapsed={collapsed}
-            />
-          ))
+          projects.map((project) => {
+            const rawStatus = project.activity_status ?? 'active';
+            const effectiveStatus = isPro && rawStatus === 'locked' ? 'inactive' : rawStatus;
+            const isLocked = effectiveStatus === 'locked';
+            const selected = project.id === selectedProjectId;
+            return (
+              <ProjectListItem
+                key={project.id}
+                project={project}
+                selected={selected}
+                isPro={isPro}
+                onClick={() => onProjectSelect(project.id)}
+                onUnarchive={onUnarchiveProject ? () => onUnarchiveProject(project.id) : undefined}
+                compactStatusMode={compactStatusMode}
+                headline={projectHeadlines?.[project.id]}
+                rowAction={renderRowAction ? renderRowAction(project, { isLocked, selected }) : undefined}
+                deprioritized={!!exclusiveProjectId && exclusiveProjectId !== project.id}
+                onToggleOperations={onToggleOperations ? () => onToggleOperations(project.id) : undefined}
+                operationsOpen={operationsProjectId === project.id}
+                collapsed={collapsed}
+              />
+            );
+          })
         )}
       </div>
-      {/* The rail has no room for the sidebar chrome this component hosts. The
-          call site gates the same two props on the same flag, which is what
-          stops the queue and the second gateway from mounting at all; this is
-          the backstop for every other caller. */}
       {!collapsed && beforeActions && (
         <div className="flex-shrink-0 border-t border-border">
           {beforeActions}

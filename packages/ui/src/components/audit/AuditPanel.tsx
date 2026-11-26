@@ -50,24 +50,24 @@ const TAB_CONFIG: { id: AuditTab; label: string; categories: AuditCategory[] }[]
 // ── Badge helpers ──────────────────────────────────────────────
 
 const SEVERITY_COLORS: Record<string, string> = {
-  critical: 'bg-red-500/20 text-red-400',
-  warning: 'bg-amber-500/20 text-amber-400',
-  info: 'bg-blue-500/20 text-blue-400',
-  suggestion: 'bg-emerald-500/20 text-emerald-400',
+  critical: 'bg-red-500/15 text-red-700 dark:text-red-300',
+  warning: 'bg-amber-500/15 text-amber-800 dark:text-amber-300',
+  info: 'bg-blue-500/15 text-blue-700 dark:text-blue-300',
+  suggestion: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
 };
 
 const PRIORITY_COLORS: Record<string, string> = {
-  P0: 'bg-red-500/20 text-red-400',
-  P1: 'bg-amber-500/20 text-amber-400',
-  P2: 'bg-blue-500/20 text-blue-400',
-  P3: 'bg-slate-500/20 text-slate-400',
-  P4: 'bg-slate-500/10 text-slate-500',
+  P0: 'bg-red-500/15 text-red-700 dark:text-red-300',
+  P1: 'bg-amber-500/15 text-amber-800 dark:text-amber-300',
+  P2: 'bg-blue-500/15 text-blue-700 dark:text-blue-300',
+  P3: 'bg-surface-raised text-text-muted border border-border-subtle',
+  P4: 'bg-surface-raised text-text-subtle border border-border-subtle',
 };
 
 const EFFORT_COLORS: Record<string, string> = {
-  small: 'bg-emerald-500/15 text-emerald-400',
-  medium: 'bg-amber-500/15 text-amber-400',
-  large: 'bg-red-500/15 text-red-400',
+  small: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
+  medium: 'bg-amber-500/15 text-amber-800 dark:text-amber-300',
+  large: 'bg-red-500/15 text-red-700 dark:text-red-300',
 };
 
 // Sort priorities (P0 is highest)
@@ -78,7 +78,7 @@ const SEVERITY_RANK: Record<string, number> = { critical: 0, warning: 1, info: 2
 function Badge({ text, colorClass }: { text: string; colorClass: string }) {
   if (!text) return null;
   return (
-    <span className={cn('inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide', colorClass)}>
+    <span className={cn('inline-flex items-center rounded px-1.5 py-0.5 text-xs font-semibold uppercase tracking-wide', colorClass)}>
       {text}
     </span>
   );
@@ -109,10 +109,10 @@ function SeverityBar({ findings }: { findings: AuditFinding[] }) {
           <div key={s} className={cn('h-full', barColors[s])} style={{ width: `${pct}%` }} />
         ))}
       </div>
-      <div className="flex gap-3 text-[10px] text-text-muted">
+      <div className="flex flex-wrap gap-3 text-xs text-text-muted tabular-nums">
         {segs.map(({ s, count }) => (
-          <span key={s} className="flex items-center gap-1">
-            <span className={cn('inline-block h-1.5 w-1.5 rounded-full', barColors[s])} />
+          <span key={s} className="flex items-center gap-1.5">
+            <span className={cn('inline-block h-2 w-2 rounded-full', barColors[s])} />
             {count} {s}
           </span>
         ))}
@@ -139,11 +139,17 @@ function FindingCard({
   const effort = finding.effort || 'medium';
   return (
     <div className={cn(
-      'border-b border-border/30 px-4 py-3.5 transition-colors hover:bg-surface-raised/30',
+      'border-b border-border-subtle px-4 py-3.5 transition-colors hover:bg-surface-raised/50',
       checked && 'bg-primary/5 hover:bg-primary/10',
     )}>
       <div className="flex items-start gap-3">
-        <button onClick={onToggle} className={cn("mt-0.5 shrink-0 transition-colors", checked ? "text-primary" : "text-text-muted hover:text-primary")}>
+        <button
+          type="button"
+          onClick={onToggle}
+          aria-pressed={checked}
+          aria-label={checked ? `Deselect ${finding.title}` : `Select ${finding.title}`}
+          className={cn("mt-0.5 shrink-0 transition-colors", checked ? "text-primary" : "text-text-muted hover:text-primary")}
+        >
           <CheckIcon className="h-4 w-4" />
         </button>
         <div className="flex-1 min-w-0 flex flex-col gap-2">
@@ -152,7 +158,7 @@ function FindingCard({
             <p className={cn("text-sm font-medium leading-snug", checked ? "text-primary" : "text-text")}>
               {finding.title}
             </p>
-            <div className="flex shrink-0 items-center gap-1.5 opacity-90">
+            <div className="flex shrink-0 items-center gap-1.5">
               <Badge text={priority} colorClass={PRIORITY_COLORS[priority] || PRIORITY_COLORS.P2} />
               <Badge text={finding.severity} colorClass={SEVERITY_COLORS[finding.severity] || SEVERITY_COLORS.info} />
               <Badge text={effort} colorClass={EFFORT_COLORS[effort] || EFFORT_COLORS.medium} />
@@ -161,7 +167,7 @@ function FindingCard({
           
           {/* Sub Row: ID + Files */}
           <div className="flex items-center gap-2 text-xs text-text-muted">
-            <span className="font-mono text-[10px] bg-surface-raised/80 px-1.5 py-0.5 rounded text-text-muted/80">{finding.finding_id || uniqueId}</span>
+            <span className="font-mono text-xs bg-surface-raised border border-border-subtle px-1.5 py-0.5 rounded text-text-muted">{finding.finding_id || uniqueId}</span>
             {finding.file_paths && finding.file_paths.length > 0 && (
               <span className="truncate font-mono">
                 {finding.file_paths.slice(0, 3).join(', ')}
@@ -172,7 +178,7 @@ function FindingCard({
 
           {/* Action Box */}
           {finding.suggested_action && (
-            <div className="mt-1 rounded-md bg-surface-raised/40 px-3 py-2 text-xs text-text-muted border border-border/40">
+            <div className="mt-1 rounded-md bg-surface-raised/60 px-3 py-2 text-xs text-text-muted border border-border-subtle">
               <span className="font-semibold text-text">Action:</span> {finding.suggested_action}
             </div>
           )}
@@ -229,7 +235,7 @@ function SummaryTab({ findings, status, reports, onViewReport }: { findings: Aud
             {critical.length} critical · {findings.filter(f => f.severity === 'warning').length} warning · {findings.filter(f => f.severity === 'info').length} info
           </p>
           {status?.last_run?.generated_at && (
-            <p className="text-[10px] text-text-muted mt-0.5">
+            <p className="text-xs text-text-subtle mt-0.5">
               Last run: {new Date(status.last_run.generated_at).toLocaleString()}
             </p>
           )}
@@ -240,12 +246,12 @@ function SummaryTab({ findings, status, reports, onViewReport }: { findings: Aud
 
       {/* Synthesis report link if available */}
       {summaryReport && (
-        <div className="rounded-lg border border-primary/20 bg-primary/5 p-3 flex items-center justify-between">
+        <div className="rounded-lg border border-primary/25 bg-primary/5 p-3 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Bot className="h-4 w-4 text-primary" />
             <span className="text-xs font-medium text-text">AI Synthesis Available</span>
           </div>
-          <Button variant="secondary" size="sm" onClick={() => onViewReport(summaryReport.name)} className="h-6 text-[10px]">
+          <Button variant="secondary" size="sm" onClick={() => onViewReport(summaryReport.name)} className="h-7 text-xs">
             Read Summary
           </Button>
         </div>
@@ -266,10 +272,10 @@ function SummaryTab({ findings, status, reports, onViewReport }: { findings: Aud
                     <Badge text={priority} colorClass={PRIORITY_COLORS[priority] || PRIORITY_COLORS.P2} />
                   </div>
                   <div className="flex items-center gap-2">
-                    <span className="font-mono text-[10px] bg-surface-raised/80 px-1.5 py-0.5 rounded text-text-muted/80">{f.finding_id || uid}</span>
+                    <span className="font-mono text-xs bg-surface-raised border border-border-subtle px-1.5 py-0.5 rounded text-text-muted">{f.finding_id || uid}</span>
                   </div>
                   {f.suggested_action && (
-                    <div className="mt-0.5 rounded-md bg-surface-raised/40 px-3 py-2 text-xs text-text-muted border border-border/40">
+                    <div className="mt-0.5 rounded-md bg-surface-raised/60 px-3 py-2 text-xs text-text-muted border border-border-subtle">
                       <span className="font-semibold text-text">Action:</span> {f.suggested_action}
                     </div>
                   )}
@@ -404,7 +410,7 @@ export function AuditPanel({
   // Report viewer (full screen takeover)
   if (viewingReport && reportContent) {
     return (
-      <div className={cn('flex h-full flex-col', className)}>
+      <div className={cn('flex h-full flex-col bg-surface text-text', className)}>
         <div className="flex items-center justify-between border-b border-border px-4 py-2">
           <Button variant="link" className="px-0 h-auto" onClick={() => onViewReport('')}>← Back</Button>
           <CopyBtn text={reportContent} label="Copy" icon={Copy} />
@@ -426,11 +432,11 @@ export function AuditPanel({
   const relatedReport = relatedReportName ? reports.find(r => r.name === relatedReportName) : null;
 
   return (
-    <div className={cn('flex h-full flex-col', className)}>
+    <div className={cn('flex h-full flex-col bg-surface text-text', className)}>
       {/* Empty state & Loading state (No Results) */}
       {!hasResults && (
         <div className="flex flex-1 flex-col items-center justify-center gap-4 p-8 text-center">
-          <ClipboardCheck className={cn("h-12 w-12 text-text-muted/30", running && "animate-pulse")} />
+          <ClipboardCheck className={cn("h-12 w-12 text-text-subtle", running && "animate-pulse")} />
           <p className="text-sm font-medium text-text">
             {running ? 'Audit in progress...' : 'No audit results yet'}
           </p>
@@ -448,8 +454,8 @@ export function AuditPanel({
                   <FileText className="h-3.5 w-3.5" /> Full Report
                 </Button>
               </div>
-              <p className="text-[10px] text-text-muted mt-2">
-                MCP: <code className="rounded bg-surface-raised px-1 py-0.5 text-primary">prep_audit</code>
+              <p className="text-xs text-text-muted mt-2">
+                MCP: <code className="rounded bg-surface-raised border border-border-subtle px-1.5 py-0.5 text-primary">prep_audit</code>
               </p>
             </>
           )}
@@ -475,6 +481,7 @@ export function AuditPanel({
                 return (
                   <button
                     key={tab.id}
+                    type="button"
                     className={cn(
                       'shrink-0 px-3 py-2.5 text-xs font-medium transition-colors whitespace-nowrap border-b-2',
                       isActive ? 'border-primary text-primary' : 'border-transparent text-text-muted hover:text-text hover:border-border',
@@ -482,7 +489,7 @@ export function AuditPanel({
                     onClick={() => setActiveTab(tab.id)}
                   >
                     {tab.label}
-                    {count > 0 && <span className="ml-1 text-[10px] opacity-60">{count}</span>}
+                    {count > 0 && <span className="ml-1.5 text-xs tabular-nums text-text-subtle">{count}</span>}
                   </button>
                 );
               })}
@@ -512,14 +519,14 @@ export function AuditPanel({
               <>
                 {/* Inline Report if available */}
                 {relatedReport && (
-                  <div className="border-b border-border/50 bg-primary/5 px-4 py-3">
+                  <div className="border-b border-border-subtle bg-primary/5 px-4 py-3">
                     <div className="flex items-center justify-between mb-2">
                       <div className="flex items-center gap-2">
                         <Bot className="h-4 w-4 text-primary" />
                         <span className="text-xs font-semibold text-text uppercase tracking-wide">AI Synthesis Report</span>
                       </div>
-                      <Button variant="secondary" size="sm" onClick={() => onViewReport(relatedReport.name)} className="h-6 text-[10px] gap-1">
-                        <ExternalLink className="h-3 w-3" /> Read Full
+                      <Button variant="secondary" size="sm" onClick={() => onViewReport(relatedReport.name)} className="h-7 text-xs gap-1">
+                        <ExternalLink className="h-3.5 w-3.5" /> Read Full
                       </Button>
                     </div>
                     <p className="text-xs text-text-muted">
@@ -530,19 +537,19 @@ export function AuditPanel({
 
                 {/* Select All Bar */}
                 {currentTabFindings.length > 0 && (
-                  <div className="flex items-center justify-between border-b border-border/50 bg-surface-raised/30 px-4 py-2 sticky top-0 backdrop-blur z-10">
-                    <button onClick={() => handleSelectAllTab(activeTab)} className="flex items-center gap-2 text-xs font-medium text-text-muted hover:text-text transition-colors">
+                  <div className="flex items-center justify-between border-b border-border-subtle bg-surface-raised/80 px-4 py-2 sticky top-0 backdrop-blur z-10">
+                    <button type="button" onClick={() => handleSelectAllTab(activeTab)} className="flex items-center gap-2 text-xs font-medium text-text-muted hover:text-text transition-colors">
                       <SelectAllIcon className="h-4 w-4" />
                       Select All ({currentTabFindings.length})
                     </button>
-                    <span className="text-[10px] text-text-muted uppercase tracking-wide">Sorted by Priority</span>
+                    <span className="text-xs text-text-subtle uppercase tracking-wide">Sorted by Priority</span>
                   </div>
                 )}
 
                 {/* Findings List */}
                 {currentTabFindings.length === 0 ? (
                   <div className="p-8 text-center">
-                    <CheckSquare className="h-8 w-8 text-text-muted/30 mx-auto mb-3" />
+                    <CheckSquare className="h-8 w-8 text-text-subtle mx-auto mb-3" />
                     <p className="text-sm font-medium text-text">All clear!</p>
                     <p className="text-xs text-text-muted mt-1">No findings in this category.</p>
                   </div>
@@ -566,8 +573,8 @@ export function AuditPanel({
 
           {/* Bottom action bar — visible when items are checked */}
           {checkedIds.size > 0 && (
-            <div className="border-t border-border bg-surface-raised/80 backdrop-blur px-4 py-3 flex items-center gap-3">
-              <span className="text-sm font-semibold text-text bg-primary/10 text-primary px-2 py-1 rounded">
+            <div className="border-t border-border bg-surface-raised px-4 py-3 flex items-center gap-3">
+              <span className="text-sm font-semibold bg-primary/10 text-primary px-2 py-1 rounded tabular-nums">
                 {checkedIds.size} selected
               </span>
               <div className="flex-1" />

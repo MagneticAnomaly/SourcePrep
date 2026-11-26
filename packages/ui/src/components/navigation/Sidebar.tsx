@@ -124,6 +124,7 @@ export function Sidebar({
         {/* Resize handle */}
         {!collapsed && (
           <div
+            data-testid="sidebar-resize-handle"
             className="absolute right-0 top-0 bottom-0 w-1 cursor-col-resize hover:bg-primary/50 active:bg-primary transition-colors z-10"
             onMouseDown={handleMouseDown}
             title="Drag to resize"

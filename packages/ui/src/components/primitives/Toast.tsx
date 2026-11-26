@@ -1,14 +1,22 @@
 /**
- * Shared toast primitive — used by the SidebarPipelineQueue cancel
- * flow (2026-06-08 design B+heuristic). Intentionally minimal: one
- * fixed-position stack, dismiss on click or timeout, optional
- * action button. Not a full notification system.
+ * Shared toast primitive — unified light/dark notification stack above
+ * SettingsOverlay (`z-[120]`), positioned centered at the bottom edge so it
+ * stays clear of both the Left Rail and Right Auxiliary Pane.
  */
-import { useState, useCallback, createContext, useContext, useEffect, useRef, type ReactNode } from 'react';
-import { X } from 'lucide-react';
+import {
+  useState,
+  useCallback,
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  type ReactNode,
+} from 'react';
+import { createPortal } from 'react-dom';
+import { AlertCircle, AlertTriangle, CheckCircle2, Info, X } from 'lucide-react';
 import { cn } from '../../lib/utils';
 
-export type ToastVariant = 'info' | 'warn' | 'error';
+export type ToastVariant = 'info' | 'success' | 'warn' | 'error';
 
 export interface ToastInput {
   id?: string;
@@ -33,12 +41,8 @@ interface ToastContextValue {
   dismiss: (id: string) => void;
 }
 
-// 2026-06-09: default to a no-op so consumers stay portable. Components
-// that internally call useToast (e.g. SidebarPipelineQueue via
-// useCancelToast) must not crash when rendered in a host that hasn't
-// mounted <ToastProvider> — Storybook stories, isolated tests, etc.
-// A one-time dev warning makes the missing provider discoverable
-// without breaking the render.
+// Default to a no-op so components calling useToast() stay portable in isolated
+// Storybook stories and unit tests without crashing.
 let _warnedNoProvider = false;
 const _NOOP_TOAST_CTX: ToastContextValue = {
   push: () => {
@@ -67,6 +71,32 @@ const ToastContext = createContext<ToastContextValue>(_NOOP_TOAST_CTX);
 export function useToast(): ToastContextValue {
   return useContext(ToastContext);
 }
+
+const VARIANT_STYLES: Record<
+  ToastVariant,
+  { border: string; iconClass: string; Icon: typeof Info }
+> = {
+  info: {
+    border: 'border-border',
+    iconClass: 'text-info-foreground',
+    Icon: Info,
+  },
+  success: {
+    border: 'border-success/40',
+    iconClass: 'text-success-foreground',
+    Icon: CheckCircle2,
+  },
+  warn: {
+    border: 'border-warning/40',
+    iconClass: 'text-warning-foreground',
+    Icon: AlertTriangle,
+  },
+  error: {
+    border: 'border-error/40',
+    iconClass: 'text-error-foreground',
+    Icon: AlertCircle,
+  },
+};
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<ToastEntry[]>([]);
@@ -109,30 +139,33 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  return (
-    <ToastContext.Provider value={{ push, dismiss }}>
-      {children}
-      <div
-        className="fixed bottom-4 right-4 z-[9999] flex flex-col gap-2 max-w-sm pointer-events-none"
-      >
-        {toasts.map((t) => (
+  const viewport = (
+    <div
+      aria-live="polite"
+      className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[120] flex flex-col items-center gap-2 w-full max-w-md px-4 pointer-events-none"
+    >
+      {toasts.map((t) => {
+        const { border, iconClass, Icon } = VARIANT_STYLES[t.variant];
+        return (
           <div
             key={t.id}
             className={cn(
-              'pointer-events-auto rounded-md border px-3 py-2 shadow-lg backdrop-blur-sm text-sm',
-              t.variant === 'error' && 'bg-red-950/90 border-red-700 text-red-100',
-              t.variant === 'warn' && 'bg-amber-950/90 border-amber-700 text-amber-100',
-              t.variant === 'info' && 'bg-slate-900/90 border-slate-700 text-slate-100',
+              'pointer-events-auto w-full rounded-lg border bg-surface text-text px-3.5 py-2.5 shadow-lg text-sm',
+              border,
             )}
             role={t.variant === 'error' ? 'alert' : 'status'}
           >
-            <div className="flex items-start gap-2">
+            <div className="flex items-start gap-2.5">
+              <Icon className={cn('w-4 h-4 mt-0.5 shrink-0', iconClass)} aria-hidden="true" />
               <div className="flex-1 min-w-0">
-                <div className="font-medium">{t.title}</div>
-                {t.body && <div className="text-xs text-slate-300 mt-0.5">{t.body}</div>}
+                <div className="font-medium text-text leading-snug">{t.title}</div>
+                {t.body && (
+                  <div className="text-xs text-text-muted mt-0.5 leading-relaxed">{t.body}</div>
+                )}
                 {t.action && (
                   <button
-                    className="text-xs font-medium underline hover:no-underline mt-1.5"
+                    type="button"
+                    className="text-xs font-medium text-primary hover:text-primary-hover underline underline-offset-2 hover:no-underline mt-1.5"
                     onClick={() => {
                       t.action!.onClick();
                       dismiss(t.id);
@@ -143,16 +176,24 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                 )}
               </div>
               <button
+                type="button"
                 aria-label="Dismiss"
-                className="text-slate-400 hover:text-slate-100"
+                className="text-text-muted hover:text-text rounded p-0.5 transition-colors shrink-0"
                 onClick={() => dismiss(t.id)}
               >
                 <X className="w-3.5 h-3.5" />
               </button>
             </div>
           </div>
-        ))}
-      </div>
+        );
+      })}
+    </div>
+  );
+
+  return (
+    <ToastContext.Provider value={{ push, dismiss }}>
+      {children}
+      {typeof document !== 'undefined' ? createPortal(viewport, document.body) : viewport}
     </ToastContext.Provider>
   );
 }

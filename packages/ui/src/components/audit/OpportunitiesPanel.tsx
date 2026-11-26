@@ -11,7 +11,8 @@
  * - Summary stats bar
  * - MCP-ready "Copy for AI" handoff
  */
-import { useState, useMemo, useCallback } from 'react';
+import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Lightbulb,
   RefreshCw,
@@ -112,24 +113,24 @@ export interface OpportunitiesPanelProps {
 // ── Style constants ────────────────────────────────────────────
 
 const PRIORITY_COLORS: Record<string, string> = {
-  P0: 'bg-red-500/20 text-red-400',
-  P1: 'bg-amber-500/20 text-amber-400',
-  P2: 'bg-blue-500/20 text-blue-400',
-  P3: 'bg-slate-500/20 text-slate-400',
+  P0: 'bg-red-500/15 text-red-700 dark:text-red-300',
+  P1: 'bg-amber-500/15 text-amber-800 dark:text-amber-300',
+  P2: 'bg-blue-500/15 text-blue-700 dark:text-blue-300',
+  P3: 'bg-surface-raised text-text-muted border border-border-subtle',
 };
 
 const SEVERITY_COLORS: Record<string, string> = {
-  critical: 'bg-red-500/20 text-red-400',
-  warning: 'bg-amber-500/20 text-amber-400',
-  info: 'bg-blue-500/20 text-blue-400',
-  suggestion: 'bg-emerald-500/20 text-emerald-400',
+  critical: 'bg-red-500/15 text-red-700 dark:text-red-300',
+  warning: 'bg-amber-500/15 text-amber-800 dark:text-amber-300',
+  info: 'bg-blue-500/15 text-blue-700 dark:text-blue-300',
+  suggestion: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
 };
 
 const EFFORT_COLORS: Record<string, string> = {
-  trivial: 'bg-emerald-500/15 text-emerald-400',
-  small: 'bg-emerald-500/15 text-emerald-400',
-  medium: 'bg-amber-500/15 text-amber-400',
-  large: 'bg-red-500/15 text-red-400',
+  trivial: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
+  small: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
+  medium: 'bg-amber-500/15 text-amber-800 dark:text-amber-300',
+  large: 'bg-red-500/15 text-red-700 dark:text-red-300',
 };
 
 const SEVERITY_BAR: Record<string, string> = {
@@ -163,7 +164,7 @@ const EXPORT_FORMATS = [
 function Badge({ text, colorClass }: { text: string; colorClass: string }) {
   if (!text) return null;
   return (
-    <span className={cn('inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide', colorClass)}>
+    <span className={cn('inline-flex items-center rounded px-1.5 py-0.5 text-xs font-semibold uppercase tracking-wide', colorClass)}>
       {text}
     </span>
   );
@@ -203,17 +204,17 @@ function AgentStatusBanner({ agent }: { agent: AgentStatusData }) {
   };
 
   return (
-    <div className="flex items-center gap-2 px-4 py-2 border-b border-border/30 bg-violet-500/5">
-      <Cpu className={cn('h-3.5 w-3.5 text-violet-400', isRunning && 'animate-spin')} />
-      <span className="text-[10px] font-semibold text-violet-400 uppercase tracking-wide">Pi Agent</span>
+    <div className="flex flex-wrap items-center gap-2 px-4 py-2 border-b border-border-subtle bg-violet-500/10">
+      <Cpu className={cn('h-3.5 w-3.5 text-violet-700 dark:text-violet-300', isRunning && 'animate-spin')} />
+      <span className="text-xs font-semibold text-violet-700 dark:text-violet-300 uppercase tracking-wide">Pi Agent</span>
 
       {isRunning ? (
-        <span className="text-[10px] text-text-muted flex items-center gap-1">
-          <Loader2 className="h-2.5 w-2.5 animate-spin" />
+        <span className="text-xs text-text-muted flex items-center gap-1">
+          <Loader2 className="h-3 w-3 animate-spin" />
           Running: {agent.running_task}
         </span>
       ) : (
-        <span className="text-[10px] text-text-muted">
+        <span className="text-xs text-text-muted">
           Last scan: {timeAgo(agent.last_scan_at)}
         </span>
       )}
@@ -221,17 +222,17 @@ function AgentStatusBanner({ agent }: { agent: AgentStatusData }) {
       {hasDelta && !isRunning && (
         <div className="flex items-center gap-1.5 ml-auto">
           {newCount > 0 && (
-            <span className="inline-flex items-center gap-0.5 rounded-full bg-red-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-red-400">
+            <span className="inline-flex items-center gap-0.5 rounded-full bg-red-500/15 px-2 py-0.5 text-xs font-semibold tabular-nums text-red-700 dark:text-red-300">
               +{newCount} new
             </span>
           )}
           {resolvedCount > 0 && (
-            <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-400">
+            <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-500/15 px-2 py-0.5 text-xs font-semibold tabular-nums text-emerald-700 dark:text-emerald-300">
               −{resolvedCount} resolved
             </span>
           )}
           {delta && delta.unchanged_count > 0 && (
-            <span className="text-[9px] text-text-muted/50">
+            <span className="text-xs tabular-nums text-text-subtle">
               {delta.unchanged_count} unchanged
             </span>
           )}
@@ -239,7 +240,7 @@ function AgentStatusBanner({ agent }: { agent: AgentStatusData }) {
       )}
 
       {delta?.is_first_scan && !isRunning && (
-        <span className="text-[9px] text-text-muted/50 ml-auto">Initial baseline scan</span>
+        <span className="text-xs text-text-subtle ml-auto">Initial baseline scan</span>
       )}
     </div>
   );
@@ -262,23 +263,23 @@ function SummaryBar({ summary }: { summary: OpportunitiesSummary }) {
           <div key={key} className={cn('h-full', color)} style={{ width: `${(count / total) * 100}%` }} />
         ))}
       </div>
-      <div className="flex items-center gap-3">
-        <div className="flex gap-3 text-[10px] text-text-muted">
+      <div className="flex flex-wrap items-center gap-3 text-xs tabular-nums">
+        <div className="flex gap-3 text-text-muted">
           {segs.map(({ key, count, color }) => (
-            <span key={key} className="flex items-center gap-1">
-              <span className={cn('inline-block h-1.5 w-1.5 rounded-full', color)} />
+            <span key={key} className="flex items-center gap-1.5">
+              <span className={cn('inline-block h-2 w-2 rounded-full', color)} />
               {count} {key}
             </span>
           ))}
         </div>
         {summary.actionable_count > 0 && (
-          <span className="text-[10px] font-semibold text-amber-400">
+          <span className="font-semibold text-amber-800 dark:text-amber-300">
             {summary.actionable_count} actionable
           </span>
         )}
         {summary.dismissed > 0 && (
-          <span className="flex items-center gap-1 opacity-50 text-[10px] text-text-muted">
-            <EyeOff className="h-2.5 w-2.5" />
+          <span className="flex items-center gap-1 text-text-subtle">
+            <EyeOff className="h-3 w-3" />
             {summary.dismissed} dismissed
           </span>
         )}
@@ -289,10 +290,10 @@ function SummaryBar({ summary }: { summary: OpportunitiesSummary }) {
           {summary.top_analyzers.map(({ analyzer, count }) => (
             <span
               key={analyzer}
-              className="inline-flex items-center gap-1 rounded-full bg-surface-raised/80 px-2 py-0.5 text-[9px] text-text-muted font-medium"
+              className="inline-flex items-center gap-1.5 rounded-full border border-border-subtle bg-surface-raised px-2 py-0.5 text-xs text-text-muted font-medium"
             >
               {analyzer.replace(/_/g, ' ')}
-              <span className="font-semibold text-text-muted/70">{count}</span>
+              <span className="font-semibold tabular-nums text-text">{count}</span>
             </span>
           ))}
         </div>
@@ -316,8 +317,8 @@ function OpportunityCard({
   return (
     <div
       className={cn(
-        'border-b border-border/30 px-4 py-3.5 transition-colors',
-        isDismissed ? 'opacity-40' : 'hover:bg-surface-raised/30',
+        'border-b border-border-subtle px-4 py-3.5 transition-colors',
+        isDismissed ? 'opacity-60' : 'hover:bg-surface-raised/50',
       )}
     >
       <div className="flex items-start gap-3">
@@ -333,12 +334,14 @@ function OpportunityCard({
           {/* Title row */}
           <div className="flex items-start justify-between gap-3">
             <button
+              type="button"
+              aria-expanded={expanded}
               className="text-left text-sm font-medium leading-snug text-text hover:text-primary transition-colors"
               onClick={() => setExpanded(!expanded)}
             >
               {item.title}
             </button>
-            <div className="flex shrink-0 items-center gap-1.5 opacity-90">
+            <div className="flex shrink-0 items-center gap-1.5">
               <Badge text={item.priority} colorClass={PRIORITY_COLORS[item.priority] || PRIORITY_COLORS.P2} />
               <Badge text={item.severity} colorClass={SEVERITY_COLORS[item.severity] || SEVERITY_COLORS.info} />
               <Badge text={item.effort} colorClass={EFFORT_COLORS[item.effort] || EFFORT_COLORS.medium} />
@@ -346,15 +349,15 @@ function OpportunityCard({
           </div>
 
           {/* Meta row */}
-          <div className="flex items-center gap-2 text-xs text-text-muted">
-            <span className="font-mono text-[10px] bg-surface-raised/80 px-1.5 py-0.5 rounded text-text-muted/80">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-text-muted">
+            <span className="font-mono text-xs bg-surface-raised border border-border-subtle px-1.5 py-0.5 rounded text-text-muted">
               {item.id}
             </span>
-            <span className="text-[10px] opacity-60">
+            <span className="text-xs text-text-subtle">
               {SOURCE_LABELS[item.source] || item.source}
             </span>
             {item.affected_files.length > 0 && (
-              <span className="truncate font-mono text-[10px]">
+              <span className="truncate font-mono text-xs text-text-muted">
                 {item.affected_files.length} file{item.affected_files.length > 1 ? 's' : ''}
               </span>
             )}
@@ -362,7 +365,7 @@ function OpportunityCard({
 
           {/* Suggested action */}
           {item.suggested_action && !expanded && (
-            <div className="rounded-md bg-surface-raised/40 px-3 py-2 text-xs text-text-muted border border-border/40">
+            <div className="rounded-md bg-surface-raised/60 px-3 py-2 text-xs text-text-muted border border-border-subtle">
               <span className="font-semibold text-text">Action:</span> {item.suggested_action}
             </div>
           )}
@@ -374,17 +377,17 @@ function OpportunityCard({
                 <p className="text-xs text-text-muted leading-relaxed">{item.description}</p>
               )}
               {item.suggested_action && (
-                <div className="rounded-md bg-surface-raised/40 px-3 py-2 text-xs text-text-muted border border-border/40">
+                <div className="rounded-md bg-surface-raised/60 px-3 py-2 text-xs text-text-muted border border-border-subtle">
                   <span className="font-semibold text-text">Action:</span> {item.suggested_action}
                 </div>
               )}
               {item.affected_files.length > 0 && (
-                <div className="rounded-md bg-surface-raised/40 px-3 py-2 text-xs font-mono text-text-muted/80 border border-border/40">
+                <div className="rounded-md bg-surface-raised/60 px-3 py-2 text-xs font-mono text-text-muted border border-border-subtle">
                   {item.affected_files.slice(0, 5).map(f => (
                     <div key={f} className="truncate">{f}</div>
                   ))}
                   {item.affected_files.length > 5 && (
-                    <div className="text-text-muted/50">+{item.affected_files.length - 5} more</div>
+                    <div className="text-text-subtle">+{item.affected_files.length - 5} more</div>
                   )}
                 </div>
               )}
@@ -399,14 +402,16 @@ function OpportunityCard({
 
         {/* Dismiss/Restore button */}
         <button
+          type="button"
           className={cn(
             'mt-0.5 shrink-0 p-1 rounded transition-colors',
             isDismissed
-              ? 'text-text-muted hover:text-emerald-400 hover:bg-emerald-500/10'
-              : 'text-text-muted/50 hover:text-red-400 hover:bg-red-500/10',
+              ? 'text-text-muted hover:text-emerald-700 dark:hover:text-emerald-300 hover:bg-emerald-500/10'
+              : 'text-text-muted hover:text-red-700 dark:hover:text-red-300 hover:bg-red-500/10',
           )}
           onClick={() => isDismissed ? onRestore(item.id) : onDismiss(item.id)}
           title={isDismissed ? 'Restore' : 'Dismiss'}
+          aria-label={isDismissed ? `Restore ${item.title}` : `Dismiss ${item.title}`}
         >
           {isDismissed ? <RotateCcw className="h-3.5 w-3.5" /> : <X className="h-3.5 w-3.5" />}
         </button>
@@ -437,9 +442,11 @@ function AnalyzerGroup({
   for (const i of items) sevCounts[i.severity] = (sevCounts[i.severity] || 0) + 1;
 
   return (
-    <div className="border-b border-border/50">
+    <div className="border-b border-border">
       <button
-        className="w-full flex items-center justify-between px-4 py-2.5 hover:bg-surface-raised/30 transition-colors"
+        type="button"
+        aria-expanded={expanded}
+        className="w-full flex items-center justify-between px-4 py-2.5 hover:bg-surface-raised/50 transition-colors"
         onClick={() => setExpanded(!expanded)}
       >
         <div className="flex items-center gap-2.5">
@@ -452,7 +459,7 @@ function AnalyzerGroup({
           <span className="text-xs font-semibold text-text capitalize">
             {analyzer.replace(/_/g, ' ')}
           </span>
-          <span className="text-[10px] text-text-muted bg-surface-raised rounded-full px-2 py-0.5 font-medium">
+          <span className="text-xs tabular-nums text-text-muted bg-surface-raised border border-border-subtle rounded-full px-2 py-0.5 font-medium">
             {items.length}
           </span>
         </div>
@@ -482,6 +489,78 @@ function AnalyzerGroup({
   );
 }
 
+// ── Portaled Menu Overlay (escapes overflow-hidden stage containers) ──
+
+function PortaledMenu({
+  open,
+  anchorRef,
+  align = 'left',
+  minWidth = 140,
+  onClose,
+  children,
+}: {
+  open: boolean;
+  anchorRef: React.RefObject<HTMLElement | null>;
+  align?: 'left' | 'right';
+  minWidth?: number;
+  onClose: () => void;
+  children: React.ReactNode;
+}) {
+  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+
+    const updatePos = () => {
+      const rect = anchorRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+      const rawLeft = align === 'right' ? rect.right - minWidth : rect.left;
+      const clampedLeft = Math.max(8, Math.min(rawLeft, vw - minWidth - 8));
+      setPos({ top: rect.bottom + 4, left: clampedLeft });
+    };
+
+    updatePos();
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
+    };
+
+    window.addEventListener('resize', updatePos);
+    window.addEventListener('scroll', updatePos, true);
+    document.addEventListener('keydown', handleKeyDown, true);
+    return () => {
+      window.removeEventListener('resize', updatePos);
+      window.removeEventListener('scroll', updatePos, true);
+      document.removeEventListener('keydown', handleKeyDown, true);
+    };
+  }, [open, anchorRef, align, minWidth, onClose]);
+
+  if (!open || !pos || typeof document === 'undefined') return null;
+
+  return createPortal(
+    <>
+      <div
+        className="fixed inset-0 z-[90]"
+        onClick={onClose}
+        aria-hidden="true"
+      />
+      <div
+        role="menu"
+        className="fixed z-[91] rounded-md border border-border bg-surface shadow-lg overflow-hidden"
+        style={{ top: pos.top, left: pos.left, minWidth }}
+      >
+        {children}
+      </div>
+    </>,
+    document.body,
+  );
+}
+
 // ── Filter dropdown ────────────────────────────────────────────
 
 function FilterDropdown({
@@ -496,48 +575,58 @@ function FilterDropdown({
   onChange: (v: string | null) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
 
   return (
     <div className="relative">
       <button
+        ref={triggerRef}
+        type="button"
+        aria-haspopup="menu"
+        aria-expanded={open}
         className={cn(
-          'flex items-center gap-1 px-2 py-1 text-[10px] font-medium rounded-md transition-colors border',
+          'flex items-center gap-1 px-2 py-1 text-xs font-medium rounded-md transition-colors border',
           value
             ? 'border-primary/50 bg-primary/10 text-primary'
-            : 'border-border/50 bg-surface-raised/60 text-text-muted hover:text-text',
+            : 'border-border bg-surface-raised text-text-muted hover:text-text',
         )}
-        onClick={() => setOpen(!open)}
+        onClick={() => setOpen((prev) => !prev)}
       >
         {value ? `${label}: ${value}` : label}
-        <ChevronDown className="h-2.5 w-2.5" />
+        <ChevronDown className="h-3 w-3" />
       </button>
 
-      {open && (
-        <>
-          <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
-          <div className="absolute top-full left-0 mt-1 z-50 min-w-[120px] rounded-md border border-border bg-surface shadow-lg overflow-hidden">
-            <button
-              className="w-full px-3 py-1.5 text-xs text-left text-text-muted hover:bg-surface-raised transition-colors"
-              onClick={() => { onChange(null); setOpen(false); }}
-            >
-              All
-            </button>
-            {options.map(opt => (
-              <button
-                key={opt.id}
-                className={cn(
-                  'w-full px-3 py-1.5 text-xs text-left hover:bg-surface-raised transition-colors flex justify-between',
-                  value === opt.id ? 'text-primary font-medium' : 'text-text',
-                )}
-                onClick={() => { onChange(opt.id); setOpen(false); }}
-              >
-                <span>{opt.label}</span>
-                {opt.count != null && <span className="text-text-muted">{opt.count}</span>}
-              </button>
-            ))}
-          </div>
-        </>
-      )}
+      <PortaledMenu
+        open={open}
+        anchorRef={triggerRef}
+        align="left"
+        minWidth={150}
+        onClose={() => setOpen(false)}
+      >
+        <button
+          type="button"
+          role="menuitem"
+          className="w-full px-3 py-1.5 text-xs text-left text-text-muted hover:bg-surface-raised hover:text-text transition-colors"
+          onClick={() => { onChange(null); setOpen(false); }}
+        >
+          All
+        </button>
+        {options.map(opt => (
+          <button
+            key={opt.id}
+            type="button"
+            role="menuitem"
+            className={cn(
+              'w-full px-3 py-1.5 text-xs text-left hover:bg-surface-raised transition-colors flex justify-between gap-3',
+              value === opt.id ? 'text-primary font-medium' : 'text-text',
+            )}
+            onClick={() => { onChange(opt.id); setOpen(false); }}
+          >
+            <span>{opt.label}</span>
+            {opt.count != null && <span className="tabular-nums text-text-muted">{opt.count}</span>}
+          </button>
+        ))}
+      </PortaledMenu>
     </div>
   );
 }
@@ -567,6 +656,7 @@ export function OpportunitiesPanel({
 }: OpportunitiesPanelProps) {
   const [exportOpen, setExportOpen] = useState(false);
   const [groupByAnalyzer, setGroupByAnalyzer] = useState(false);
+  const exportBtnRef = useRef<HTMLDivElement>(null);
 
   // Apply client-side filters
   const filteredItems = useMemo(() => {
@@ -639,8 +729,8 @@ export function OpportunitiesPanel({
   // Empty state
   if (!loading && items.length === 0 && !error) {
     return (
-      <div className={cn('flex h-full flex-col items-center justify-center gap-4 p-8 text-center', className)}>
-        <Lightbulb className={cn('h-12 w-12 text-text-muted/30', refreshing && 'animate-pulse')} />
+      <div className={cn('flex h-full flex-col items-center justify-center gap-4 bg-surface p-8 text-center text-text', className)}>
+        <Lightbulb className={cn('h-12 w-12 text-text-subtle', refreshing && 'animate-pulse')} />
         <p className="text-sm font-medium text-text">
           {refreshing ? 'Scanning for opportunities...' : 'No opportunities yet'}
         </p>
@@ -660,10 +750,10 @@ export function OpportunitiesPanel({
   }
 
   return (
-    <div className={cn('flex h-full flex-col', className)}>
+    <div className={cn('flex h-full flex-col bg-surface text-text', className)}>
       {/* ── Top bar: Actions ──────────────────────────────────── */}
-      <div className="flex items-center justify-between border-b border-border bg-surface px-3 py-2 gap-2">
-        <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center justify-between border-b border-border bg-surface px-3 py-2 gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             variant="default"
             size="sm"
@@ -671,13 +761,13 @@ export function OpportunitiesPanel({
             disabled={refreshing}
             className="gap-1 h-7 text-xs"
           >
-            {refreshing ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
+            {refreshing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
             {refreshing ? 'Scanning...' : 'Refresh'}
           </Button>
 
           {/* Filter buttons */}
-          <div className="flex items-center gap-1">
-            <Filter className="h-3 w-3 text-text-muted" />
+          <div className="flex items-center gap-1.5">
+            <Filter className="h-3.5 w-3.5 text-text-muted" />
             <FilterDropdown
               label="Priority"
               value={priorityFilter}
@@ -700,7 +790,8 @@ export function OpportunitiesPanel({
 
           {hasFilters && (
             <button
-              className="text-[10px] text-text-muted hover:text-primary transition-colors"
+              type="button"
+              className="text-xs font-medium text-primary hover:underline transition-colors"
               onClick={() => {
                 onCategoryFilterChange(null);
                 onPriorityFilterChange(null);
@@ -715,24 +806,28 @@ export function OpportunitiesPanel({
         <div className="flex items-center gap-1.5">
           {/* Dismissed toggle */}
           <button
+            type="button"
+            aria-pressed={showDismissed}
             className={cn(
-              'flex items-center gap-1 px-2 py-1 text-[10px] rounded-md transition-colors',
-              showDismissed ? 'text-text-muted bg-surface-raised' : 'text-text-muted/50 hover:text-text-muted',
+              'flex items-center gap-1 px-2 py-1 text-xs rounded-md transition-colors tabular-nums',
+              showDismissed ? 'text-text bg-surface-raised border border-border' : 'text-text-muted hover:text-text hover:bg-surface-raised',
             )}
             onClick={() => onShowDismissedChange(!showDismissed)}
             title={showDismissed ? 'Hide dismissed' : 'Show dismissed'}
           >
-            {showDismissed ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
+            {showDismissed ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
             {summary?.dismissed || 0}
           </button>
 
           {/* Group by analyzer toggle */}
           <button
+            type="button"
+            aria-pressed={groupByAnalyzer}
             className={cn(
-              'flex items-center gap-1 px-2 py-1 text-[10px] font-medium rounded-md transition-colors border',
+              'flex items-center gap-1 px-2 py-1 text-xs font-medium rounded-md transition-colors border',
               groupByAnalyzer
                 ? 'border-primary/50 bg-primary/10 text-primary'
-                : 'border-border/50 bg-surface-raised/60 text-text-muted hover:text-text',
+                : 'border-border bg-surface-raised text-text-muted hover:text-text',
             )}
             onClick={() => setGroupByAnalyzer(!groupByAnalyzer)}
             title="Group items by analyzer"
@@ -741,51 +836,56 @@ export function OpportunitiesPanel({
           </button>
 
           {/* Export dropdown */}
-          <div className="relative">
+          <div className="relative" ref={exportBtnRef}>
             <Button
               variant="ghost"
               size="sm"
-              onClick={() => setExportOpen(!exportOpen)}
+              aria-haspopup="menu"
+              aria-expanded={exportOpen}
+              onClick={() => setExportOpen((prev) => !prev)}
               className="gap-1 h-7 text-xs"
             >
-              <Download className="h-3 w-3" />
+              <Download className="h-3.5 w-3.5" />
               Export
-              <ChevronDown className="h-2.5 w-2.5" />
+              <ChevronDown className="h-3 w-3" />
             </Button>
-            {exportOpen && (
-              <>
-                <div className="fixed inset-0 z-40" onClick={() => setExportOpen(false)} />
-                <div className="absolute top-full right-0 mt-1 z-50 min-w-[140px] rounded-md border border-border bg-surface shadow-lg overflow-hidden">
-                  {EXPORT_FORMATS.map(fmt => {
-                    const Icon = fmt.icon;
-                    return (
-                      <button
-                        key={fmt.id}
-                        className="w-full px-3 py-2 text-xs text-left text-text hover:bg-surface-raised transition-colors flex items-center gap-2"
-                        onClick={() => { onExport(fmt.id); setExportOpen(false); }}
-                      >
-                        <Icon className="h-3 w-3 text-text-muted" />
-                        {fmt.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </>
-            )}
+            <PortaledMenu
+              open={exportOpen}
+              anchorRef={exportBtnRef}
+              align="right"
+              minWidth={150}
+              onClose={() => setExportOpen(false)}
+            >
+              {EXPORT_FORMATS.map(fmt => {
+                const Icon = fmt.icon;
+                return (
+                  <button
+                    key={fmt.id}
+                    type="button"
+                    role="menuitem"
+                    className="w-full px-3 py-2 text-xs text-left text-text hover:bg-surface-raised transition-colors flex items-center gap-2"
+                    onClick={() => { onExport(fmt.id); setExportOpen(false); }}
+                  >
+                    <Icon className="h-3.5 w-3.5 text-text-muted" />
+                    {fmt.label}
+                  </button>
+                );
+              })}
+            </PortaledMenu>
           </div>
         </div>
       </div>
 
       {/* ── Summary bar ──────────────────────────────────────── */}
       {summary && summary.total > 0 && (
-        <div className="px-4 py-3 border-b border-border/50 space-y-2">
+        <div className="px-4 py-3 border-b border-border-subtle space-y-2">
           <div className="flex items-center justify-between">
-            <span className="text-xs text-text-muted">
+            <span className="text-xs text-text-muted tabular-nums">
               <span className="font-semibold text-text">{filteredItems.length}</span>
               {filteredItems.length !== summary.total && ` of ${summary.total}`} opportunities
             </span>
             {summary.last_refresh && (
-              <span className="text-[10px] text-text-muted/60">
+              <span className="text-xs text-text-subtle">
                 Last: {new Date(summary.last_refresh).toLocaleString()}
               </span>
             )}
@@ -799,7 +899,7 @@ export function OpportunitiesPanel({
 
       {/* ── Error bar ────────────────────────────────────────── */}
       {error && (
-        <div className="px-4 py-2 bg-red-500/10 text-red-400 text-xs border-b border-red-500/20">
+        <div className="px-4 py-2 bg-red-500/10 text-red-700 dark:text-red-300 text-xs border-b border-red-600/25 dark:border-red-400/30">
           {error}
         </div>
       )}
@@ -807,7 +907,7 @@ export function OpportunitiesPanel({
       {/* ── Loading state ────────────────────────────────────── */}
       {loading && items.length === 0 && (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8">
-          <Loader2 className="h-8 w-8 text-text-muted/50 animate-spin" />
+          <Loader2 className="h-8 w-8 text-text-muted animate-spin" />
           <p className="text-xs text-text-muted">Loading opportunities...</p>
         </div>
       )}
@@ -843,7 +943,7 @@ export function OpportunitiesPanel({
       {/* ── Empty after filter ───────────────────────────────── */}
       {!loading && filteredItems.length === 0 && items.length > 0 && (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
-          <Filter className="h-8 w-8 text-text-muted/30" />
+          <Filter className="h-8 w-8 text-text-subtle" />
           <p className="text-sm font-medium text-text">No matches</p>
           <p className="text-xs text-text-muted">
             {hasFilters
@@ -855,12 +955,12 @@ export function OpportunitiesPanel({
 
       {/* ── Bottom helper ────────────────────────────────────── */}
       {filteredItems.length > 0 && (
-        <div className="border-t border-border bg-surface-raised/60 px-4 py-2 flex items-center justify-between text-[10px] text-text-muted">
+        <div className="border-t border-border bg-surface-raised px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-text-muted">
           <span>
-            Export: <code>prep opportunities --format sarif | json | csv | ai_prompt</code>
+            Export: <code className="font-mono text-text">prep opportunities --format sarif | json | csv | ai_prompt</code>
           </span>
           <span>
-            MCP: <code>prep_audit</code>
+            MCP: <code className="font-mono text-text">prep_audit</code>
           </span>
         </div>
       )}

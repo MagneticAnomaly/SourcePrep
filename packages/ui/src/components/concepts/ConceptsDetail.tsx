@@ -12,6 +12,8 @@ import {
   Search,
   RefreshCw,
 } from 'lucide-react';
+import { cn } from '../../lib/utils';
+import { Button } from '../primitives/Button';
 import type { ConceptItem, ConceptQuestionItem, ConceptStats } from './ConceptsPanel';
 
 // ── Types ────────────────────────────────────────────────────────
@@ -29,70 +31,91 @@ export interface ConceptsDetailProps {
   onRefresh?: () => void;
 }
 
-// ── Category Colors (shared with panel) ─────────────────────────
+// ── Category Styles (WCAG 2.2 AA in Light & Dark) ───────────────
 
-const CATEGORY_COLORS: Record<string, { bg: string; text: string; border: string }> = {
-  architecture: { bg: 'rgba(56, 189, 248, 0.12)',  text: '#38bdf8', border: 'rgba(56, 189, 248, 0.3)' },
-  domain:       { bg: 'rgba(52, 211, 153, 0.12)',  text: '#34d399', border: 'rgba(52, 211, 153, 0.3)' },
-  product:      { bg: 'rgba(74, 222, 128, 0.12)',  text: '#4ade80', border: 'rgba(74, 222, 128, 0.3)' },
-  epistemic:    { bg: 'rgba(192, 132, 252, 0.12)', text: '#c084fc', border: 'rgba(192, 132, 252, 0.3)' },
-  process:      { bg: 'rgba(251, 191, 36, 0.12)',  text: '#fbbf24', border: 'rgba(251, 191, 36, 0.3)' },
-  brand:        { bg: 'rgba(244, 114, 182, 0.12)', text: '#f472b6', border: 'rgba(244, 114, 182, 0.3)' },
-  security:     { bg: 'rgba(251, 113, 133, 0.12)', text: '#fb7185', border: 'rgba(251, 113, 133, 0.3)' },
-  technical:    { bg: 'rgba(96, 165, 250, 0.12)',  text: '#60a5fa', border: 'rgba(96, 165, 250, 0.3)' },
-  pattern:      { bg: 'rgba(167, 139, 250, 0.12)', text: '#a78bfa', border: 'rgba(167, 139, 250, 0.3)' },
-  constraint:   { bg: 'rgba(248, 113, 113, 0.12)', text: '#f87171', border: 'rgba(248, 113, 113, 0.3)' },
-  decision:     { bg: 'rgba(251, 146, 60, 0.12)',  text: '#fb923c', border: 'rgba(251, 146, 60, 0.3)' },
+const CATEGORY_CLASSES: Record<string, string> = {
+  architecture: 'bg-sky-500/10 text-sky-800 dark:text-sky-300 border-sky-600/25 dark:border-sky-400/30',
+  domain:       'bg-emerald-500/10 text-emerald-800 dark:text-emerald-300 border-emerald-600/25 dark:border-emerald-400/30',
+  product:      'bg-green-500/10 text-green-800 dark:text-green-300 border-green-600/25 dark:border-green-400/30',
+  epistemic:    'bg-purple-500/10 text-purple-800 dark:text-purple-300 border-purple-600/25 dark:border-purple-400/30',
+  process:      'bg-amber-500/10 text-amber-800 dark:text-amber-300 border-amber-600/25 dark:border-amber-400/30',
+  brand:        'bg-pink-500/10 text-pink-800 dark:text-pink-300 border-pink-600/25 dark:border-pink-400/30',
+  security:     'bg-rose-500/10 text-rose-800 dark:text-rose-300 border-rose-600/25 dark:border-rose-400/30',
+  technical:    'bg-blue-500/10 text-blue-800 dark:text-blue-300 border-blue-600/25 dark:border-blue-400/30',
+  pattern:      'bg-violet-500/10 text-violet-800 dark:text-violet-300 border-violet-600/25 dark:border-violet-400/30',
+  constraint:   'bg-red-500/10 text-red-800 dark:text-red-300 border-red-600/25 dark:border-red-400/30',
+  decision:     'bg-orange-500/10 text-orange-800 dark:text-orange-300 border-orange-600/25 dark:border-orange-400/30',
 };
 
 // ── Subcomponents ───────────────────────────────────────────────
 
 function CategoryBadge({ category, onClick, active }: { category: string; onClick?: () => void; active?: boolean }) {
-  const colors = CATEGORY_COLORS[category] || CATEGORY_COLORS.technical;
-  return (
-    <button
-      onClick={onClick}
-      style={{
-        display: 'inline-flex', alignItems: 'center', gap: '4px',
-        fontSize: '11px', fontWeight: 600, letterSpacing: '0.04em', textTransform: 'uppercase',
-        padding: '3px 8px', borderRadius: '4px',
-        background: active ? colors.text : colors.bg,
-        color: active ? '#0f172a' : colors.text,
-        border: `1px solid ${colors.border}`,
-        cursor: onClick ? 'pointer' : 'default',
-        transition: 'all 0.15s ease',
-      }}
-    >
-      <Tag size={10} />
+  const colorClass = CATEGORY_CLASSES[category] || CATEGORY_CLASSES.technical;
+  const content = (
+    <>
+      <Tag className="h-3 w-3 shrink-0" />
       {category}
-    </button>
+    </>
+  );
+
+  if (onClick) {
+    return (
+      <button
+        type="button"
+        aria-pressed={active}
+        onClick={onClick}
+        className={cn(
+          'inline-flex items-center gap-1 rounded border px-2 py-1 text-xs font-medium capitalize transition-colors',
+          active
+            ? 'border-primary bg-primary text-primary-foreground'
+            : cn(colorClass, 'hover:bg-surface-raised'),
+        )}
+      >
+        {content}
+      </button>
+    );
+  }
+
+  return (
+    <span
+      className={cn(
+        'inline-flex items-center gap-1 rounded border px-2 py-0.5 text-xs font-medium capitalize',
+        colorClass,
+      )}
+    >
+      {content}
+    </span>
   );
 }
 
 function StatusFilter({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   const options = [
     { key: 'all', label: 'All' },
-    { key: 'active', label: 'Active', color: '#34d399' },
-    { key: 'seed', label: 'Seeds', color: '#fbbf24' },
+    { key: 'active', label: 'Active', dotClass: 'bg-emerald-500' },
+    { key: 'seed', label: 'Seeds', dotClass: 'bg-amber-500' },
   ];
   return (
-    <div style={{ display: 'flex', gap: '4px' }}>
-      {options.map((opt) => (
-        <button
-          key={opt.key}
-          onClick={() => onChange(opt.key)}
-          style={{
-            fontSize: '11px', fontWeight: 500, padding: '3px 10px', borderRadius: '4px',
-            border: `1px solid ${value === opt.key ? 'rgba(167, 139, 250, 0.5)' : 'rgba(255,255,255,0.08)'}`,
-            background: value === opt.key ? 'rgba(167, 139, 250, 0.15)' : 'transparent',
-            color: value === opt.key ? '#a78bfa' : '#94a3b8',
-            cursor: 'pointer', transition: 'all 0.15s',
-          }}
-        >
-          {opt.color && <span style={{ display: 'inline-block', width: '6px', height: '6px', borderRadius: '50%', background: opt.color, marginRight: '4px' }} />}
-          {opt.label}
-        </button>
-      ))}
+    <div className="flex items-center gap-1" role="group" aria-label="Filter by status">
+      {options.map((opt) => {
+        const isActive = value === opt.key;
+        return (
+          <button
+            key={opt.key}
+            type="button"
+            aria-pressed={isActive}
+            onClick={() => onChange(opt.key)}
+            className={cn(
+              'inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors',
+              isActive
+                ? 'border-primary/50 bg-primary/10 text-primary'
+                : 'border-border bg-surface text-text-muted hover:bg-surface-raised hover:text-text',
+            )}
+          >
+            {opt.dotClass && <span className={cn('h-2 w-2 rounded-full shrink-0', opt.dotClass)} />}
+            {opt.label}
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -106,44 +129,35 @@ function DetailConceptCard({
   onDelete: (id: string) => void;
   onMarkFresh?: (id: string) => void;
 }) {
-  const colors = CATEGORY_COLORS[concept.category] || CATEGORY_COLORS.technical;
   return (
-    <div style={{
-      padding: '14px 16px', borderRadius: '8px',
-      background: 'rgba(255,255,255,0.02)',
-      border: '1px solid rgba(255,255,255,0.06)',
-      display: 'flex', flexDirection: 'column', gap: '8px',
-    }}>
+    <div className="flex flex-col gap-2.5 rounded-lg border border-border-subtle bg-surface p-4">
       {/* Header */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-        <span style={{ fontSize: '14px', fontWeight: 600, color: '#e2e8f0', flex: 1 }}>
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="min-w-0 flex-1 text-sm font-semibold text-text">
           {concept.title}
         </span>
-        <span style={{
-          fontSize: '10px', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em',
-          padding: '2px 6px', borderRadius: '4px',
-          background: colors.bg, color: colors.text, border: `1px solid ${colors.border}`,
-        }}>
-          <Tag size={9} style={{ display: 'inline', verticalAlign: '-1px', marginRight: '3px' }} />
-          {concept.category}
-        </span>
+        <CategoryBadge category={concept.category} />
         {concept.status === 'seed' && (
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '3px', fontSize: '10px', color: '#fbbf24' }}>
-            <Sparkles size={10} /> seed
+          <span className="inline-flex items-center gap-1 text-xs font-medium text-amber-800 dark:text-amber-300">
+            <Sparkles className="h-3 w-3 shrink-0" />
+            seed
           </span>
         )}
         {concept.status === 'active' && (
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '3px', fontSize: '10px', color: '#34d399' }}>
-            <CheckCircle2 size={10} /> active
+          <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 dark:text-emerald-300">
+            <CheckCircle2 className="h-3 w-3 shrink-0" />
+            active
           </span>
         )}
         {concept.stale && (
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '3px', fontSize: '10px', color: '#f87171' }}>
-            <AlertTriangle size={10} /> stale
+          <span className="inline-flex items-center gap-1 text-xs font-medium text-red-700 dark:text-red-300">
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+            stale
             {onMarkFresh && (
               <button
+                type="button"
                 onClick={() => onMarkFresh(concept.id)}
-                style={{ fontSize: '10px', padding: '0 4px', borderRadius: '3px', border: '1px solid rgba(248,113,113,0.3)', background: 'rgba(248,113,113,0.08)', color: '#f87171', cursor: 'pointer', marginLeft: '2px' }}
+                className="ml-1 rounded border border-red-600/30 bg-red-500/10 px-1.5 py-0.5 text-xs font-medium text-red-700 transition-colors hover:bg-red-500/20 dark:border-red-400/30 dark:text-red-300"
               >
                 dismiss
               </button>
@@ -151,26 +165,25 @@ function DetailConceptCard({
           </span>
         )}
         {concept.confidence != null && concept.confidence < 1.0 && (
-          <span style={{ fontSize: '10px', color: '#64748b' }}>
+          <span className="text-xs tabular-nums text-text-muted">
             {Math.round(concept.confidence * 100)}% conf
           </span>
         )}
       </div>
 
       {/* Content */}
-      <p style={{ margin: 0, fontSize: '13px', color: '#cbd5e1', lineHeight: '1.6' }}>
+      <p className="text-sm leading-relaxed text-text-muted">
         {concept.content}
       </p>
 
       {/* Anchors */}
       {concept.anchors && concept.anchors.length > 0 && (
-        <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
+        <div className="flex flex-wrap gap-1.5">
           {concept.anchors.map((a) => (
-            <span key={a} style={{
-              fontSize: '10px', color: '#64748b',
-              background: 'rgba(255,255,255,0.04)', padding: '2px 6px', borderRadius: '3px',
-              fontFamily: 'monospace',
-            }}>
+            <span
+              key={a}
+              className="rounded border border-border-subtle bg-surface-raised px-2 py-0.5 font-mono text-xs text-text-muted"
+            >
               {a}
             </span>
           ))}
@@ -179,12 +192,12 @@ function DetailConceptCard({
 
       {/* Tags */}
       {concept.tags && concept.tags.length > 0 && (
-        <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
+        <div className="flex flex-wrap gap-1.5">
           {concept.tags.map((t) => (
-            <span key={t} style={{
-              fontSize: '10px', color: '#94a3b8',
-              background: 'rgba(255,255,255,0.03)', padding: '1px 5px', borderRadius: '3px',
-            }}>
+            <span
+              key={t}
+              className="rounded bg-surface-raised px-2 py-0.5 text-xs text-text-muted"
+            >
               #{t}
             </span>
           ))}
@@ -192,37 +205,36 @@ function DetailConceptCard({
       )}
 
       {/* Actions */}
-      <div style={{ display: 'flex', gap: '6px', marginTop: '2px' }}>
+      <div className="mt-0.5 flex items-center gap-1.5">
         {concept.status === 'seed' && (
           <>
-            <button onClick={() => onApprove(concept.id)} style={actionBtnStyle('#34d399')}>
-              <CheckCircle2 size={11} /> Approve
-            </button>
-            <button onClick={() => onArchive(concept.id)} style={actionBtnStyle('#64748b')}>
+            <Button variant="pill" tone="success" onClick={() => onApprove(concept.id)}>
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              Approve
+            </Button>
+            <Button variant="pill" tone="default" onClick={() => onArchive(concept.id)}>
               Dismiss
-            </button>
+            </Button>
           </>
         )}
         {concept.status === 'active' && (
-          <button onClick={() => onArchive(concept.id)} style={actionBtnStyle('#64748b')}>
+          <Button variant="pill" tone="default" onClick={() => onArchive(concept.id)}>
             Archive
-          </button>
+          </Button>
         )}
-        <button onClick={() => onDelete(concept.id)} style={{ ...actionBtnStyle('#64748b'), marginLeft: 'auto', opacity: 0.5 }} title="Delete">
-          <Trash2 size={11} />
-        </button>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          onClick={() => onDelete(concept.id)}
+          className="ml-auto text-text-muted hover:text-error"
+          title="Delete"
+          aria-label={`Delete concept ${concept.title}`}
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+        </Button>
       </div>
     </div>
   );
-}
-
-function actionBtnStyle(color: string): React.CSSProperties {
-  return {
-    display: 'inline-flex', alignItems: 'center', gap: '4px',
-    fontSize: '11px', padding: '3px 10px', borderRadius: '4px',
-    border: `1px solid ${color}33`, background: `${color}15`,
-    color, cursor: 'pointer',
-  };
 }
 
 function DetailQuestionRow({ question, onAnswer }: {
@@ -232,74 +244,62 @@ function DetailQuestionRow({ question, onAnswer }: {
   const [expanded, setExpanded] = useState(false);
   const [answerText, setAnswerText] = useState('');
 
+  const submitAnswer = () => {
+    if (!answerText.trim()) return;
+    onAnswer(question.id, answerText.trim());
+    setAnswerText('');
+    setExpanded(false);
+  };
+
   return (
-    <div style={{
-      padding: '12px 16px', borderRadius: '8px',
-      background: 'rgba(167, 139, 250, 0.04)',
-      border: '1px solid rgba(167, 139, 250, 0.12)',
-      display: 'flex', flexDirection: 'column', gap: '8px',
-    }}>
-      <div
-        style={{ display: 'flex', alignItems: 'flex-start', gap: '10px', cursor: 'pointer' }}
-        onClick={() => setExpanded(!expanded)}
+    <div className="flex flex-col gap-2.5 rounded-lg border border-border-subtle bg-surface-raised/50 p-4">
+      <button
+        type="button"
+        aria-expanded={expanded}
+        onClick={() => setExpanded((prev) => !prev)}
+        className="flex w-full items-start gap-2.5 text-left"
       >
-        <MessageCircleQuestion size={16} style={{ color: '#a78bfa', marginTop: '2px', flexShrink: 0 }} />
-        <div style={{ flex: 1 }}>
-          <span style={{ fontSize: '13px', fontWeight: 500, color: '#e2e8f0' }}>
+        <MessageCircleQuestion className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+        <div className="min-w-0 flex-1">
+          <span className="text-sm font-medium text-text">
             {question.question}
           </span>
           {question.context && (
-            <p style={{ margin: '4px 0 0', fontSize: '12px', color: '#64748b', lineHeight: '1.5' }}>
+            <p className="mt-1 text-xs leading-relaxed text-text-muted">
               {question.context}
             </p>
           )}
           {question.target_module && (
-            <span style={{ fontSize: '10px', color: '#64748b', fontFamily: 'monospace', marginTop: '2px', display: 'inline-block' }}>
+            <span className="mt-1 inline-block font-mono text-xs text-text-muted">
               Module: {question.target_module}
             </span>
           )}
         </div>
         <CategoryBadge category={question.suggested_category} />
-      </div>
+      </button>
       {expanded && (
-        <div style={{ display: 'flex', gap: '8px', paddingLeft: '26px' }}>
+        <div className="flex gap-2 pl-6">
           <input
             type="text"
             value={answerText}
             onChange={(e) => setAnswerText(e.target.value)}
             placeholder="Type your answer..."
+            aria-label={`Answer for: ${question.question}`}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && answerText.trim()) {
-                onAnswer(question.id, answerText.trim());
-                setAnswerText('');
-                setExpanded(false);
-              }
+              if (e.key === 'Enter') submitAnswer();
             }}
-            style={{
-              flex: 1, fontSize: '13px', padding: '6px 10px', borderRadius: '6px',
-              border: '1px solid rgba(255,255,255,0.1)', background: 'rgba(255,255,255,0.04)',
-              color: '#e2e8f0', outline: 'none',
-            }}
+            className="flex-1 rounded-md border border-border bg-surface px-3 py-1.5 text-sm text-text placeholder:text-text-subtle focus:outline-none focus:ring-2 focus:ring-primary"
           />
-          <button
-            onClick={() => {
-              if (answerText.trim()) {
-                onAnswer(question.id, answerText.trim());
-                setAnswerText('');
-                setExpanded(false);
-              }
-            }}
+          <Button
+            variant="default"
+            size="sm"
+            onClick={submitAnswer}
             disabled={!answerText.trim()}
-            style={{
-              padding: '6px 12px', borderRadius: '6px', border: 'none',
-              background: answerText.trim() ? 'rgba(167, 139, 250, 0.2)' : 'transparent',
-              color: answerText.trim() ? '#a78bfa' : '#64748b',
-              cursor: answerText.trim() ? 'pointer' : 'default',
-              display: 'flex', alignItems: 'center', gap: '4px', fontSize: '12px',
-            }}
+            className="gap-1.5 text-xs"
           >
-            <Send size={13} /> Answer
-          </button>
+            <Send className="h-3.5 w-3.5" />
+            Answer
+          </Button>
         </div>
       )}
     </div>
@@ -315,31 +315,44 @@ function CoverageSection({ stats }: { stats: ConceptStats }) {
   const uncovered = total - covered;
   if (total === 0) return null;
 
+  const pctTextTone =
+    pct >= 80
+      ? 'text-emerald-700 dark:text-emerald-300'
+      : pct >= 50
+        ? 'text-amber-800 dark:text-amber-300'
+        : 'text-red-700 dark:text-red-300';
+
+  const barTone =
+    pct >= 80
+      ? 'bg-emerald-600 dark:bg-emerald-400'
+      : pct >= 50
+        ? 'bg-amber-600 dark:bg-amber-400'
+        : 'bg-red-600 dark:bg-red-400';
+
   return (
-    <div style={{
-      padding: '16px', borderRadius: '8px',
-      background: 'rgba(255,255,255,0.02)', border: '1px solid rgba(255,255,255,0.06)',
-    }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-        <span style={{ fontSize: '13px', fontWeight: 600, color: '#e2e8f0' }}>
+    <div className="rounded-lg border border-border-subtle bg-surface p-4">
+      <div className="mb-2 flex items-center justify-between">
+        <span className="text-sm font-semibold text-text">
           Module Coverage
         </span>
-        <span style={{ fontSize: '13px', fontWeight: 700, color: pct >= 80 ? '#34d399' : pct >= 50 ? '#fbbf24' : '#f87171' }}>
+        <span className={cn('text-sm font-bold tabular-nums', pctTextTone)}>
           {pct}%
         </span>
       </div>
-      <div style={{ height: '6px', borderRadius: '3px', background: 'rgba(255,255,255,0.06)', overflow: 'hidden', marginBottom: '8px' }}>
-        <div style={{
-          height: '100%', borderRadius: '3px',
-          width: `${Math.min(pct, 100)}%`,
-          background: pct >= 80 ? '#34d399' : pct >= 50 ? '#fbbf24' : '#f87171',
-          transition: 'width 0.3s ease',
-        }} />
+      <div className="mb-2 h-1.5 overflow-hidden rounded-full bg-surface-raised">
+        <div
+          className={cn('h-full rounded-full transition-[width] duration-300 ease-out', barTone)}
+          style={{ width: `${Math.min(pct, 100)}%` }}
+        />
       </div>
-      <span style={{ fontSize: '12px', color: '#94a3b8' }}>
-        {covered} of {total} modules have concept coverage
-        {uncovered > 0 && <> — <strong style={{ color: '#e2e8f0' }}>{uncovered}</strong> uncovered</>}
-      </span>
+      <p className="text-xs text-text-muted">
+        <span className="tabular-nums">{covered}</span> of <span className="tabular-nums">{total}</span> modules have concept coverage
+        {uncovered > 0 && (
+          <>
+            {' '}— <strong className="font-semibold tabular-nums text-text">{uncovered}</strong> uncovered
+          </>
+        )}
+      </p>
     </div>
   );
 }
@@ -384,32 +397,29 @@ export function ConceptsDetail({
   }, [concepts, statusFilter, categoryFilter, searchQuery]);
 
   return (
-    <div style={{ maxWidth: '960px', margin: '0 auto', width: '100%', padding: '24px', display: 'flex', flexDirection: 'column', gap: '20px' }}>
-
+    <div className="mx-auto flex w-full max-w-4xl flex-col gap-5 p-6 text-text">
       {/* Header */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-        <Brain size={24} style={{ color: '#a78bfa' }} />
-        <div style={{ flex: 1 }}>
-          <h2 style={{ margin: 0, fontSize: '18px', fontWeight: 700, color: '#e2e8f0' }}>
+      <div className="flex items-center gap-3">
+        <Brain className="h-6 w-6 shrink-0 text-primary" />
+        <div className="min-w-0 flex-1">
+          <h2 className="text-lg font-semibold text-text">
             Codebase Concepts
           </h2>
-          <p style={{ margin: '2px 0 0', fontSize: '13px', color: '#94a3b8' }}>
+          <p className="mt-0.5 text-sm text-text-muted tabular-nums">
             {stats ? `${stats.active} active · ${stats.seeds} seeds · ${stats.stale} stale` : 'Loading...'}
           </p>
         </div>
         {onRefresh && (
-          <button
+          <Button
+            variant="outline"
+            size="sm"
             onClick={onRefresh}
             disabled={loading}
-            style={{
-              display: 'flex', alignItems: 'center', gap: '6px',
-              padding: '6px 14px', borderRadius: '6px',
-              border: '1px solid rgba(255,255,255,0.1)', background: 'transparent',
-              color: '#94a3b8', fontSize: '12px', cursor: loading ? 'default' : 'pointer',
-            }}
+            className="gap-1.5 text-xs"
           >
-            <RefreshCw size={13} className={loading ? 'animate-spin' : ''} /> Refresh
-          </button>
+            <RefreshCw className={cn('h-3.5 w-3.5', loading && 'animate-spin')} />
+            Refresh
+          </Button>
         )}
       </div>
 
@@ -417,22 +427,16 @@ export function ConceptsDetail({
       {stats && <CoverageSection stats={stats} />}
 
       {/* Filters */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
-        <div style={{
-          display: 'flex', alignItems: 'center', gap: '6px', flex: 1, minWidth: '200px',
-          padding: '5px 10px', borderRadius: '6px',
-          border: '1px solid rgba(255,255,255,0.08)', background: 'rgba(255,255,255,0.03)',
-        }}>
-          <Search size={14} style={{ color: '#64748b' }} />
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="flex min-w-[200px] flex-1 items-center gap-2 rounded-md border border-border bg-surface-raised px-2.5 py-1.5 focus-within:ring-2 focus-within:ring-primary">
+          <Search className="h-4 w-4 shrink-0 text-text-muted" />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search concepts..."
-            style={{
-              flex: 1, fontSize: '13px', background: 'transparent', border: 'none',
-              color: '#e2e8f0', outline: 'none',
-            }}
+            aria-label="Search concepts"
+            className="flex-1 bg-transparent text-sm text-text placeholder:text-text-subtle focus:outline-none"
           />
         </div>
         <StatusFilter value={statusFilter} onChange={setStatusFilter} />
@@ -440,8 +444,8 @@ export function ConceptsDetail({
 
       {/* Category pills */}
       {categories.length > 0 && (
-        <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
-          <Filter size={13} style={{ color: '#64748b' }} />
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Filter className="h-3.5 w-3.5 shrink-0 text-text-muted" />
           {categories.map(([cat]) => (
             <CategoryBadge
               key={cat}
@@ -452,24 +456,25 @@ export function ConceptsDetail({
           ))}
           {categoryFilter && (
             <button
+              type="button"
               onClick={() => setCategoryFilter(null)}
-              style={{ fontSize: '11px', color: '#64748b', background: 'none', border: 'none', cursor: 'pointer', textDecoration: 'underline' }}
+              className="ml-1 text-xs font-medium text-primary hover:underline"
             >
-              clear
+              Clear
             </button>
           )}
         </div>
       )}
 
       {/* Concept list */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+      <div className="flex flex-col gap-2.5">
         {filtered.length === 0 ? (
-          <div style={{ padding: '40px', textAlign: 'center', color: '#64748b', fontSize: '13px' }}>
+          <div className="rounded-lg border border-border-subtle bg-surface p-10 text-center text-sm text-text-muted">
             {concepts.length === 0 ? 'No concepts yet.' : 'No concepts match your filters.'}
           </div>
         ) : (
           <>
-            <div style={{ fontSize: '11px', color: '#64748b', fontWeight: 500 }}>
+            <div className="text-xs font-medium tabular-nums text-text-muted">
               {filtered.length} concept{filtered.length !== 1 ? 's' : ''}
               {filtered.length !== concepts.length && ` of ${concepts.length}`}
             </div>
@@ -489,15 +494,12 @@ export function ConceptsDetail({
 
       {/* Questions section */}
       {questions.length > 0 && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-          <div style={{
-            display: 'flex', alignItems: 'center', gap: '6px',
-            fontSize: '14px', fontWeight: 600, color: '#a78bfa',
-          }}>
-            <MessageCircleQuestion size={16} />
+        <div className="flex flex-col gap-2.5">
+          <div className="flex items-center gap-2 text-sm font-semibold text-primary">
+            <MessageCircleQuestion className="h-4 w-4 shrink-0" />
             Clarifying Questions ({questions.length})
           </div>
-          <p style={{ margin: 0, fontSize: '12px', color: '#94a3b8' }}>
+          <p className="text-xs text-text-muted">
             These questions target areas where conceptual understanding is missing. Answer them to create new concepts.
           </p>
           {questions.map((q) => (

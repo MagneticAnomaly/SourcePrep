@@ -439,3 +439,51 @@ export type {
   SwarmLogFile,
   SwarmLogEvent,
 } from './components/concurrency/RecentSwarmLogs';
+
+// Phase 150 single-source pipeline headline selector
+export { pipelineHeadline, groupRunViewsFrom, resolveStageState } from './components/trace/stageResolver';
+export type {
+  PipelineHeadline,
+  PipelineHeadlineState,
+  PipelineHeadlineInput,
+  PipelineIncidentAnchor,
+  GroupKey,
+  GroupRunView,
+  GroupRunViews,
+} from './components/trace/stageResolver';
+
+// Phase 150 Plan B — Antigravity / Claude 3-Zone Workspace Design System
+export {
+  BannerStack,
+  RightAuxPane,
+  ProjectHeader,
+  WorkspaceShell,
+  OverviewCanvas,
+  UnifiedSearchView,
+  UnifiedScopeView,
+  ProjectRowOverflowMenu,
+} from './components/workspace';
+export type {
+  BannerStackProps,
+  RightAuxPaneProps,
+  RightAuxTabDef,
+  ProjectHeaderProps,
+  WorkspaceShellProps,
+  WorkspaceAIGatewayPill,
+  OverviewCanvasProps,
+  UnifiedSearchViewProps,
+  UnifiedScopeViewProps,
+  ProjectRowOverflowMenuProps,
+  WorkspaceSection,
+  ExploreSubTab,
+  HealthSubTab,
+  RightAuxTab,
+  BannerKind,
+  WorkspaceBanner,
+  AgentRecentCall,
+  AgentActivityAlert,
+  AgentActivityData,
+  OverviewFreshnessSummary,
+  WorkspaceSubTabItem,
+  ProjectHeaderMetadata,
+} from './components/workspace';

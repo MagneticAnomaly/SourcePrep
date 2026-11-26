@@ -188,6 +188,12 @@ export interface GraphEnrichmentPipelineProps {
   onCancelArcheology?: () => void;
   onDiscardArcheology?: () => void;
   onRerunArcheology?: () => void;
+  /** When true, exposes a 1-click "Show 15 stages" / "Hide 15 stages" disclosure
+   *  toggle while idle, auto-expanding whenever a run is active, paused, rebuilding,
+   *  blocked by a barrier, or failed. Keeps [data-testid="pipeline-panel"] mounted. */
+  collapsible?: boolean;
+  /** When paired with `collapsible`, starts with the 3×5 stage list collapsed while idle. */
+  defaultCollapsedWhenIdle?: boolean;
   className?: string;
 }
 
@@ -708,15 +714,15 @@ function computeDeepKnowledgeState(
 const STATE_STYLES: Record<StageState, { bg: string; border: string; text: string; icon: string }> = {
   disabled: { bg: 'bg-surface-raised', border: 'border-border', text: 'text-text-subtle', icon: 'text-text-subtle' },
   not_built: { bg: 'bg-surface-raised', border: 'border-border', text: 'text-text-muted', icon: 'text-text-muted' },
-  waiting: { bg: 'bg-amber-500/10', border: 'border-amber-500/30', text: 'text-amber-400', icon: 'text-amber-400' },
-  queued: { bg: 'bg-purple-500/10', border: 'border-purple-500/30', text: 'text-purple-400', icon: 'text-purple-400' },
-  running: { bg: 'bg-blue-500/10', border: 'border-blue-500/30', text: 'text-blue-400', icon: 'text-blue-400' },
-  rerunning: { bg: 'bg-purple-500/10', border: 'border-purple-500/30', text: 'text-purple-400', icon: 'text-purple-400' },
-  rebuilding: { bg: 'bg-blue-500/10', border: 'border-blue-500/30', text: 'text-blue-400', icon: 'text-blue-400' },
-  stale: { bg: 'bg-amber-500/10', border: 'border-amber-500/30', text: 'text-amber-400', icon: 'text-amber-400' },
-  complete: { bg: 'bg-success/10', border: 'border-success/30', text: 'text-success', icon: 'text-success' },
-  warning: { bg: 'bg-orange-500/10', border: 'border-orange-500/30', text: 'text-orange-400', icon: 'text-orange-400' },
-  error: { bg: 'bg-red-500/10', border: 'border-red-500/30', text: 'text-red-400', icon: 'text-red-400' },
+  waiting: { bg: 'bg-amber-500/10', border: 'border-amber-600/30 dark:border-amber-400/30', text: 'text-amber-800 dark:text-amber-300', icon: 'text-amber-800 dark:text-amber-300' },
+  queued: { bg: 'bg-purple-500/10', border: 'border-purple-600/30 dark:border-purple-400/30', text: 'text-purple-700 dark:text-purple-300', icon: 'text-purple-700 dark:text-purple-300' },
+  running: { bg: 'bg-blue-500/10', border: 'border-blue-600/30 dark:border-blue-400/30', text: 'text-blue-700 dark:text-blue-300', icon: 'text-blue-700 dark:text-blue-300' },
+  rerunning: { bg: 'bg-purple-500/10', border: 'border-purple-600/30 dark:border-purple-400/30', text: 'text-purple-700 dark:text-purple-300', icon: 'text-purple-700 dark:text-purple-300' },
+  rebuilding: { bg: 'bg-blue-500/10', border: 'border-blue-600/30 dark:border-blue-400/30', text: 'text-blue-700 dark:text-blue-300', icon: 'text-blue-700 dark:text-blue-300' },
+  stale: { bg: 'bg-amber-500/10', border: 'border-amber-600/30 dark:border-amber-400/30', text: 'text-amber-800 dark:text-amber-300', icon: 'text-amber-800 dark:text-amber-300' },
+  complete: { bg: 'bg-emerald-500/10', border: 'border-emerald-600/30 dark:border-emerald-400/30', text: 'text-emerald-700 dark:text-emerald-300', icon: 'text-emerald-700 dark:text-emerald-300' },
+  warning: { bg: 'bg-orange-500/10', border: 'border-orange-600/30 dark:border-orange-400/30', text: 'text-orange-800 dark:text-orange-300', icon: 'text-orange-800 dark:text-orange-300' },
+  error: { bg: 'bg-red-500/10', border: 'border-red-600/30 dark:border-red-400/30', text: 'text-red-700 dark:text-red-300', icon: 'text-red-700 dark:text-red-300' },
   idle: { bg: 'bg-surface-raised', border: 'border-border', text: 'text-text-muted', icon: 'text-text-muted' },
 };
 
@@ -774,12 +780,12 @@ function CondensedGroupRow({
   groupRebuildPercent?: number;
 }) {
   const stateToStyle: Record<GroupRollup['state'], { bg: string; border: string; text: string; icon: React.ComponentType<{ className?: string }> }> = {
-    complete:  { bg: 'bg-success/10',  border: 'border-success/30',  text: 'text-success',    icon: CheckCircle2 },
-    disabled:  { bg: 'bg-surface',     border: 'border-border',      text: 'text-text-subtle', icon: Circle },
-    idle:      { bg: 'bg-surface-raised', border: 'border-border',   text: 'text-text-muted', icon: Clock },
-    running:   { bg: 'bg-blue-500/10', border: 'border-blue-500/30', text: 'text-blue-400',   icon: Loader2 },
-    error:     { bg: 'bg-red-500/10',  border: 'border-red-500/30',  text: 'text-red-400',    icon: AlertTriangle },
-    mixed:     { bg: 'bg-amber-500/10', border: 'border-amber-500/30', text: 'text-amber-400', icon: AlertTriangle },
+    complete:  { bg: 'bg-emerald-500/10', border: 'border-emerald-600/30 dark:border-emerald-400/30', text: 'text-emerald-700 dark:text-emerald-300', icon: CheckCircle2 },
+    disabled:  { bg: 'bg-surface',        border: 'border-border',                                    text: 'text-text-subtle',                       icon: Circle },
+    idle:      { bg: 'bg-surface-raised', border: 'border-border',                                    text: 'text-text-muted',                        icon: Clock },
+    running:   { bg: 'bg-blue-500/10',    border: 'border-blue-600/30 dark:border-blue-400/30',       text: 'text-blue-700 dark:text-blue-300',       icon: Loader2 },
+    error:     { bg: 'bg-red-500/10',     border: 'border-red-600/30 dark:border-red-400/30',         text: 'text-red-700 dark:text-red-300',         icon: AlertTriangle },
+    mixed:     { bg: 'bg-amber-500/10',   border: 'border-amber-600/30 dark:border-amber-400/30',     text: 'text-amber-800 dark:text-amber-300',     icon: AlertTriangle },
   };
   const s = stateToStyle[rollup.state];
   const IconComponent = s.icon;
@@ -794,7 +800,7 @@ function CondensedGroupRow({
         <IconComponent className={cn('w-4 h-4', isRunning && 'animate-spin')} />
       </div>
       <div className="flex-1 min-w-0">
-        <p className={cn('text-[10px] leading-tight truncate', s.text)}>{rollup.stats}</p>
+        <p className={cn('text-xs leading-snug truncate', s.text)}>{rollup.stats}</p>
         {isRebuilding ? (
           <StageProgressBar
             variant="rebuild"
@@ -854,7 +860,7 @@ function StageRow({
       {/* Icon Bubble */}
       <div className={cn(
         "w-8 h-8 rounded-full border flex items-center justify-center shrink-0 z-10 transition-colors",
-        isPaused ? 'bg-amber-500/10 border-amber-500/30 text-amber-400' : s.bg,
+        isPaused ? 'bg-amber-500/10 border-amber-600/30 dark:border-amber-400/30 text-amber-800 dark:text-amber-300' : s.bg,
         isPaused ? '' : s.border,
         isPaused ? '' : s.text,
       )}>
@@ -865,19 +871,19 @@ function StageRow({
       <div className="flex-1 min-w-0 py-0.5">
         <div className="flex items-center justify-between mb-0.5">
           <div className="flex items-center gap-2">
-            <span className={cn("text-xs font-semibold", isPaused ? 'text-amber-400' : s.text)}>{stage.label}</span>
+            <span className={cn("text-xs font-semibold", isPaused ? 'text-amber-800 dark:text-amber-300' : s.text)}>{stage.label}</span>
             {showDetails && stage.modelTag && (
-              <span className="text-[10px] text-text-muted px-1.5 py-0.5 rounded bg-surface-raised border border-border">
+              <span className="text-xs text-text-muted px-1.5 py-0.5 rounded bg-surface-raised border border-border">
                 {stage.modelTag}
               </span>
             )}
           </div>
           <div className="flex items-center gap-1.5">
             {isRunning && stage.progress !== undefined && (
-              <span className="text-[10px] text-blue-400 opacity-80">{stage.progress}%</span>
+              <span className="text-xs tabular-nums text-blue-700 dark:text-blue-300">{stage.progress}%</span>
             )}
             {isPaused && stage.progress !== undefined && (
-              <span className="text-[10px] text-amber-400 opacity-80">{stage.progress}%</span>
+              <span className="text-xs tabular-nums text-amber-800 dark:text-amber-300">{stage.progress}%</span>
             )}
             {/* Fixed-size container for spinner/pause/play to prevent layout shift.
                 Phase 145 UAT I13: this container is the "current stage" affordance
@@ -895,22 +901,24 @@ function StageRow({
             >
               {isPaused && onResume ? (
                 <button
+                  type="button"
                   onClick={(e) => { e.stopPropagation(); onResume(group); }}
-                  className="p-0.5 rounded hover:bg-green-500/20 transition-colors"
+                  className="p-0.5 rounded hover:bg-emerald-500/20 transition-colors"
                   title="Resume pipeline from where it paused"
                 >
-                  <Play className="w-3.5 h-3.5 text-green-400" />
+                  <Play className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
                 </button>
               ) : isRunning && hovered && onPause ? (
                 <button
+                  type="button"
                   onClick={(e) => { e.stopPropagation(); onPause(group); }}
                   className="p-0.5 rounded hover:bg-amber-500/20 transition-colors"
                   title="Pause pipeline (saves progress)"
                 >
-                  <Pause className="w-3.5 h-3.5 text-amber-400" />
+                  <Pause className="w-3.5 h-3.5 text-amber-800 dark:text-amber-300" />
                 </button>
               ) : isPaused ? (
-                <Pause className="w-3.5 h-3.5 text-amber-400" />
+                <Pause className="w-3.5 h-3.5 text-amber-800 dark:text-amber-300" />
               ) : (
                 <StateIcon state={stage.state} />
               )}
@@ -966,22 +974,22 @@ function StageRow({
               />
             </div>
             {stage.stats && (
-              <p className="text-[10px] text-blue-400/60 truncate leading-tight">
+              <p className="text-xs text-blue-700 dark:text-blue-300 truncate leading-snug">
                 {stage.stats}
               </p>
             )}
           </div>
         ) : isPaused ? (
-          <p className="text-[10px] text-amber-400/70 truncate leading-tight">
+          <p className="text-xs text-amber-800 dark:text-amber-300 truncate leading-snug">
             Paused {stage.stats ? `· ${stage.stats}` : ''}
           </p>
         ) : stage.state === 'queued' ? (
-          <p className="text-[10px] text-purple-400/70 truncate leading-tight">
+          <p className="text-xs text-purple-700 dark:text-purple-300 truncate leading-snug">
             Waiting for compute capacity…
           </p>
         ) : (
           stage.stats && (
-            <p className="text-[10px] text-text-muted truncate leading-tight">
+            <p className="text-xs text-text-muted truncate leading-snug">
               {stage.stats}
             </p>
           )
@@ -999,9 +1007,9 @@ function StageRow({
           <p
             data-testid="last-run-chip"
             className={cn(
-              "text-[9px] truncate leading-tight mt-0.5",
-              isStaleAge(stage.provenance.age_days) === 'old' ? 'text-red-400/70' :
-                isStaleAge(stage.provenance.age_days) === 'warn' ? 'text-amber-400/70' :
+              "text-xs truncate leading-snug mt-0.5",
+              isStaleAge(stage.provenance.age_days) === 'old' ? 'text-red-700 dark:text-red-300' :
+                isStaleAge(stage.provenance.age_days) === 'warn' ? 'text-amber-800 dark:text-amber-300' :
                   'text-text-subtle'
             )}
           >
@@ -1009,7 +1017,7 @@ function StageRow({
           </p>
         )}
         {showDetails && !stage.provenance && (stage.state === 'complete' || stage.state === 'stale' || stage.state === 'warning') && (
-          <p className="text-[9px] text-text-subtle/50 truncate leading-tight mt-0.5">
+          <p className="text-xs text-text-subtle truncate leading-snug mt-0.5">
             No run data
           </p>
         )}
@@ -1100,6 +1108,8 @@ export function GraphEnrichmentPipeline({
   onRebuild,
   onStopRebuild,
   rebuildProvenance,
+  collapsible = false,
+  defaultCollapsedWhenIdle = false,
   className,
 }: GraphEnrichmentPipelineProps) {
   const fastPaused = fastPausedProp ?? false;
@@ -1245,6 +1255,11 @@ export function GraphEnrichmentPipeline({
     setShowDetails(next);
     try { localStorage.setItem('prep_pipeline_details', String(next)); } catch { /* localStorage unavailable */ }
   };
+
+  // ── Optional idle disclosure toggle (for inline Overview mount) ──
+  const [stagesExpanded, setStagesExpanded] = useState<boolean>(
+    () => !(collapsible && defaultCollapsedWhenIdle),
+  );
 
   // ── Fade-in when transitioning from hero/building → pipeline ──
   const [fadeIn, setFadeIn] = useState(false);
@@ -2017,7 +2032,7 @@ export function GraphEnrichmentPipeline({
             Build Trace Graph
           </button>
         ) : (
-          <p className="text-[10px] text-text-subtle">No project selected</p>
+          <p className="text-xs text-text-subtle">No project selected</p>
         )}
       </div>
     );
@@ -2065,6 +2080,18 @@ export function GraphEnrichmentPipeline({
   }
   const safeCurrentIndex = currentStageIndex >= 0 ? currentStageIndex : 0;
   const currentStageLabel = stagesInScope[safeCurrentIndex]?.label ?? '';
+
+  const hasFailedStage = allStates.some(s => s === 'error');
+  const pipelineNeedsAttention = Boolean(
+    anyPipelineActive ||
+    trace.building ||
+    isRebuilding ||
+    isPipelinePaused ||
+    barrier?.active ||
+    hasFailedStage ||
+    archeology?.enabled
+  );
+  const isStagesCollapsed = Boolean(collapsible && !pipelineNeedsAttention && !stagesExpanded);
 
   return (
     <div
@@ -2119,11 +2146,59 @@ export function GraphEnrichmentPipeline({
       {/* ── Phase 114: Pipeline Health Badge ─────────── */}
       {health && <div className="px-1"><HealthBadge health={health} /></div>}
 
+      {/* ── Collapsible Idle Disclosure Bar ─────────── */}
+      {collapsible && !pipelineNeedsAttention && (
+        <div className="flex items-center justify-between gap-2 rounded-lg border border-border-subtle bg-surface-raised/50 px-3 py-2">
+          <button
+            type="button"
+            data-testid="pipeline-stages-toggle"
+            aria-expanded={!isStagesCollapsed}
+            onClick={() => setStagesExpanded((prev) => !prev)}
+            className="flex min-w-0 items-center gap-2 text-xs font-medium text-text transition-colors hover:text-primary"
+          >
+            {isStagesCollapsed ? (
+              <ChevronRight className="h-3.5 w-3.5 shrink-0 text-text-muted" />
+            ) : (
+              <ChevronDown className="h-3.5 w-3.5 shrink-0 text-text-muted" />
+            )}
+            <span>{isStagesCollapsed ? `Show ${allStates.length} stages` : `Hide ${allStates.length} stages`}</span>
+            <span className="tabular-nums text-text-muted">
+              · {completedStages}/{allStates.length} complete ({roundedProgress}%)
+            </span>
+          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {isStagesCollapsed && fastAuto && <StatusBadge status="fresh" labelOverride="Watching" />}
+            {isStagesCollapsed && !autoRunEnabled && onRunAll && (() => {
+              const runDisabled = anyPipelineActive || isRebuilding || limitReached;
+              return (
+                <Button
+                  variant="pill"
+                  tone={runDisabled ? 'default' : 'success'}
+                  data-testid="pipeline-run-all"
+                  onClick={onRunAll}
+                  disabled={runDisabled}
+                  title={
+                    runDisabled
+                      ? (limitReached ? 'Project limit reached.' : 'A pipeline is already running.')
+                      : 'Run all stages (1–15): fast sync, deep enrichment, finalize'
+                  }
+                >
+                  <Play className="w-3.5 h-3.5" />
+                  Run
+                </Button>
+              );
+            })()}
+          </div>
+        </div>
+      )}
+
+      {!isStagesCollapsed && (
+      <>
       {/* ── Fast Sync Group ─────────────────────────── */}
       <div data-testid="pipeline-group-fast_sync" data-group-running={fastRunning || undefined} className="flex items-center justify-between py-1.5 px-1">
         <div className="flex items-center gap-2">
           <ChevronButton collapsed={fastCollapsed} onClick={onToggleFastCollapsed} />
-          <span className="text-[10px] font-semibold text-text-muted uppercase tracking-wider">Fast Sync</span>
+          <span className="text-xs font-semibold text-text-muted uppercase tracking-wider">Fast Sync</span>
           {fastAuto && <StatusBadge status="fresh" labelOverride="Watching" />}
         </div>
         <div className="flex items-center gap-2">
@@ -2222,7 +2297,7 @@ export function GraphEnrichmentPipeline({
       <div data-testid="pipeline-group-deep_enrichment" data-group-running={deepRunning || undefined} className="flex items-center justify-between py-1.5 px-1">
         <div className="flex items-center gap-2">
           <ChevronButton collapsed={deepCollapsed} onClick={onToggleDeepCollapsed} />
-          <span className="text-[10px] font-semibold text-text-muted uppercase tracking-wider">Deep Enrichment</span>
+          <span className="text-xs font-semibold text-text-muted uppercase tracking-wider">Deep Enrichment</span>
         </div>
         <div className="flex items-center gap-2">
           {effectiveDeepPaused && onResumePipeline && !deepRunning && (
@@ -2295,7 +2370,7 @@ export function GraphEnrichmentPipeline({
       <div data-testid="pipeline-group-finalize" data-group-running={finalizeRunning || undefined} className="flex items-center justify-between py-1.5 px-1">
         <div className="flex items-center gap-2">
           <ChevronButton collapsed={finalizeCollapsed} onClick={onToggleFinalizeCollapsed} />
-          <span className="text-[10px] font-semibold text-text-muted uppercase tracking-wider">Finalize</span>
+          <span className="text-xs font-semibold text-text-muted uppercase tracking-wider">Finalize</span>
         </div>
         <div className="flex items-center gap-2">
           {effectiveFinalizePaused && onResumePipeline && !finalizeRunning && (
@@ -2362,17 +2437,19 @@ export function GraphEnrichmentPipeline({
 
       {/* Footer / Summary */}
       <div className="pt-3 border-t border-border">
-        <div className="flex items-center justify-between text-[10px] text-text-muted">
+        <div className="flex items-center justify-between text-xs text-text-muted">
           <span>Overall Health</span>
           <div className="flex items-center gap-2">
-            <span>{roundedProgress}% ({completedStages}/{allStates.length})</span>
+            <span className="tabular-nums">{roundedProgress}% ({completedStages}/{allStates.length})</span>
             <button
+              type="button"
               onClick={toggleDetails}
+              aria-pressed={showDetails}
               className={cn(
-                "text-[9px] px-1.5 py-0.5 rounded border transition-colors",
+                "text-xs px-2 py-0.5 rounded border transition-colors",
                 showDetails
                   ? "bg-primary/10 border-primary/30 text-primary"
-                  : "bg-surface-raised border-border text-text-subtle hover:text-text"
+                  : "bg-surface-raised border-border text-text-muted hover:text-text"
               )}
             >
               Details
@@ -2383,6 +2460,8 @@ export function GraphEnrichmentPipeline({
           progress={roundedProgress}
         />
       </div>
+      </>
+      )}
 
     </div>
   );

@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { Snowflake, ShieldCheck, Eye, ClipboardCopy, RefreshCw, AlertTriangle } from 'lucide-react';
 import type { ArcheologyStatus } from '../../types';
 import { cn } from '../../lib/utils';
@@ -7,56 +8,90 @@ import { Button } from '../primitives/Button';
 export interface ArcheologyFreezeBadgeProps {
   /** Archeology snapshot status from GET /pipeline/status (`archeology` block). */
   status: ArcheologyStatus | undefined;
-  /** Open the Subsystem Blueprints panel (registry id 'subsystem-blueprints'). */
+  /** Open the Subsystem Blueprints view. */
   onViewBlueprints?: () => void;
   /** Copy the MCP agent prompt snippet for this project's archeology surface. */
   onCopyMcpSnippet?: () => void;
   /** Re-launch the pre-flight modal for a fresh snapshot. */
   onRerun?: () => void;
+  /** Render a compact header label (e.g. "Archeology: Frozen"). */
+  compact?: boolean;
   className?: string;
 }
 
 /**
- * ArcheologyFreezeBadge (Plan 2026-09-08 §5.5, addendum B4)
+ * ArcheologyFreezeBadge
  *
- * Header badge shown when a project has a completed archeology snapshot.
- * The "Frozen" state derives from the manifest via /pipeline/status —
- * the UI holds no separate frozen flag. When the snapshot is stale
- * (any indexed file changed since the snapshot was built, addendum C3)
- * the badge shows a warning treatment; staleness never auto-repairs —
- * re-run is explicit through the pre-flight modal.
+ * Header pill shown when a project has an active or completed archeology snapshot.
+ * Its quick-action menu is portaled to `document.body` so CSS containment or
+ * sticky header overflow never clips or mis-anchors it.
  */
 export function ArcheologyFreezeBadge({
   status,
   onViewBlueprints,
   onCopyMcpSnippet,
   onRerun,
+  compact = false,
   className,
 }: ArcheologyFreezeBadgeProps) {
   const [open, setOpen] = useState(false);
-  const rootRef = useRef<HTMLDivElement>(null);
-  const [dropdownStyle, setDropdownStyle] = useState<React.CSSProperties>({});
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const [coords, setCoords] = useState({ top: 0, right: 12 });
 
   const updatePosition = useCallback(() => {
-    if (!rootRef.current) return;
-    const rect = rootRef.current.getBoundingClientRect();
-    setDropdownStyle({
-      position: 'fixed' as const,
+    if (!triggerRef.current) return;
+    const rect = triggerRef.current.getBoundingClientRect();
+    setCoords({
       top: rect.bottom + 6,
       right: Math.max(8, window.innerWidth - rect.right),
-      minWidth: 260,
-      zIndex: 50,
     });
   }, []);
 
   useEffect(() => {
-    if (open) updatePosition();
+    if (!open) return;
+    updatePosition();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setOpen(false);
+        triggerRef.current?.focus();
+      }
+    };
+    const onOutside = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (triggerRef.current?.contains(target) || menuRef.current?.contains(target)) return;
+      setOpen(false);
+    };
+    const onViewport = () => updatePosition();
+    document.addEventListener('keydown', onKey);
+    document.addEventListener('mousedown', onOutside);
+    window.addEventListener('resize', onViewport);
+    window.addEventListener('scroll', onViewport, true);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.removeEventListener('mousedown', onOutside);
+      window.removeEventListener('resize', onViewport);
+      window.removeEventListener('scroll', onViewport, true);
+    };
   }, [open, updatePosition]);
 
   if (!status?.enabled) return null;
 
   const stale = status.stale;
   const frozen = status.snapshot_complete && !stale;
+
+  const label = compact
+    ? frozen
+      ? 'Archeology: Frozen'
+      : stale
+        ? 'Archeology: Stale'
+        : 'Archeology: Building'
+    : frozen
+      ? 'Archeology Snapshot: Complete (Frozen)'
+      : stale
+        ? 'Archeology Snapshot: Stale'
+        : 'Archeology Snapshot: Building';
 
   const items: Array<{
     key: string;
@@ -67,79 +102,77 @@ export function ArcheologyFreezeBadge({
     {
       key: 'view',
       label: 'View Subsystem Blueprints',
-      icon: <Eye className="w-3.5 h-3.5" />,
+      icon: <Eye className="w-3.5 h-3.5" aria-hidden="true" />,
       action: onViewBlueprints,
     },
     {
       key: 'copy',
       label: 'Copy MCP Agent Prompt Snippet',
-      icon: <ClipboardCopy className="w-3.5 h-3.5" />,
+      icon: <ClipboardCopy className="w-3.5 h-3.5" aria-hidden="true" />,
       action: onCopyMcpSnippet,
     },
     {
       key: 'rerun',
       label: 'Re-Run Archeology Snapshot…',
-      icon: <RefreshCw className="w-3.5 h-3.5" />,
+      icon: <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />,
       action: onRerun,
     },
   ];
 
   return (
-    <div ref={rootRef} className={cn('relative', className)}>
+    <div className={cn('relative inline-flex', className)}>
       <button
+        ref={triggerRef}
         type="button"
         onClick={() => setOpen((v) => !v)}
+        aria-haspopup="menu"
+        aria-expanded={open}
         title={
           stale
             ? 'Archeology snapshot is stale — built from an earlier tree'
             : 'Archeology snapshot is complete and frozen'
         }
         className={cn(
-          'flex items-center gap-1.5 px-2 py-1 text-xs font-medium rounded-md border transition-colors',
+          'inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md border transition-colors',
+          'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
           stale
-            ? 'bg-amber-50 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800'
-            : 'bg-violet-50 dark:bg-violet-900/30 text-violet-700 dark:text-violet-300 border-violet-200 dark:border-violet-800',
+            ? 'bg-warning/10 text-warning border-warning/30 hover:bg-warning/15'
+            : 'bg-primary/10 text-primary border-primary/30 hover:bg-primary/15',
         )}
         data-testid="archeology-freeze-badge"
       >
         {stale ? (
-          <AlertTriangle className="w-3.5 h-3.5" />
+          <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
         ) : (
-          <Snowflake className="w-3.5 h-3.5" />
+          <Snowflake className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
         )}
-        <span>
-          {frozen
-            ? 'Archeology Snapshot: Complete (Frozen)'
-            : stale
-              ? 'Archeology Snapshot: Stale'
-              : 'Archeology Snapshot: Building'}
-        </span>
+        <span className="truncate max-w-[220px]">{label}</span>
         {!stale && status.snapshot_complete && (
-          <ShieldCheck className="w-3 h-3 opacity-70" />
+          <ShieldCheck className="w-3.5 h-3.5 shrink-0 opacity-80" aria-hidden="true" />
         )}
       </button>
 
-      {open && (
-        <>
-          {/* Backdrop */}
-          <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
-
-          {/* Quick-action popover — fixed position to escape overflow parents */}
+      {open &&
+        typeof document !== 'undefined' &&
+        createPortal(
           <div
-            style={dropdownStyle}
-            className="bg-surface border border-border rounded-lg shadow-lg overflow-hidden"
+            ref={menuRef}
+            role="menu"
+            aria-label="Archeology snapshot actions"
+            style={{ top: coords.top, right: coords.right }}
+            className="fixed z-[90] min-w-[260px] bg-surface border border-border rounded-lg shadow-lg overflow-hidden"
           >
-            <div className="p-2 border-b border-border space-y-0.5">
-              <span className="block text-xs font-medium text-text-muted uppercase tracking-wide">
+            <div className="p-2.5 border-b border-border-subtle space-y-1">
+              <span className="block text-xs font-semibold text-text">
                 Archeology Snapshot
               </span>
               {stale && (
-                <span className="block text-[11px] text-amber-600 dark:text-amber-400">
+                <span className="block text-xs text-warning">
                   Built from an earlier tree — re-run to refresh.
                 </span>
               )}
               {status.reflexion && (
-                <span className="block text-[11px] text-text-muted">
+                <span className="block text-xs text-text-muted tabular-nums">
                   Convergence {Math.round((status.reflexion.convergence_rate ?? 0) * 100)}%
                   {' · '}
                   {status.reflexion.divergences} divergences
@@ -152,9 +185,10 @@ export function ArcheologyFreezeBadge({
               {items.map((item) => (
                 <Button
                   key={item.key}
+                  role="menuitem"
                   variant="ghost"
                   size="sm"
-                  className="w-full justify-start gap-2"
+                  className="w-full justify-start gap-2 text-xs"
                   disabled={!item.action}
                   onClick={() => {
                     setOpen(false);
@@ -167,9 +201,9 @@ export function ArcheologyFreezeBadge({
                 </Button>
               ))}
             </div>
-          </div>
-        </>
-      )}
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }

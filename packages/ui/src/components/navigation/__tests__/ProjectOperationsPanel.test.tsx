@@ -47,9 +47,12 @@ function setup(over: Partial<ComponentProps<typeof ProjectOperationsPanel>> = {}
 }
 
 /** Stand in for a modal the panel launched, or one launched over it. */
-function withRole(role: 'dialog' | 'alertdialog', run: () => void) {
+function withRole(role: 'dialog' | 'alertdialog', run: () => void, opts?: { modal?: boolean }) {
   const el = document.createElement('div');
   el.setAttribute('role', role);
+  if (role === 'dialog' && opts?.modal !== false) {
+    el.setAttribute('aria-modal', 'true');
+  }
   document.body.appendChild(el);
   try {
     run();
@@ -211,6 +214,18 @@ describe('ProjectOperationsPanel Escape precedence', () => {
       fireEvent.keyDown(document, { key: 'Escape' });
       expect(onClose).not.toHaveBeenCalled();
     });
+  });
+
+  it('does NOT yield Escape to a non-modal inline role="dialog" (DEC-8 rollback)', () => {
+    const { onClose } = setup();
+    withRole(
+      'dialog',
+      () => {
+        fireEvent.keyDown(document, { key: 'Escape' });
+        expect(onClose).toHaveBeenCalledTimes(1);
+      },
+      { modal: false },
+    );
   });
 
   it('closes on the next Escape once the dialog above it has gone', () => {
