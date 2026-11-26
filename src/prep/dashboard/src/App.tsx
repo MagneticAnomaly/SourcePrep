@@ -1451,6 +1451,9 @@ function App() {
           await handleAddProject(...args)
           setAddModalOpen(false)
         }}
+        // In a browser there is no native folder dialog, so the daemon lists
+        // folders for the picker. The desktop app keeps its native dialog.
+        listFolders={(path, opts) => api.listFolders(path, opts)}
       />
 
       <ArcheologyPreflightModal

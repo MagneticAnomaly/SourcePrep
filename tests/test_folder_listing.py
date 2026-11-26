@@ -190,6 +190,16 @@ def test_places_list_mounted_volumes(tree, tmp_path, monkeypatch):
     ]
 
 
+def test_places_leave_out_macos_system_mounts(tree, tmp_path, monkeypatch):
+    """/Volumes also holds mounts macOS makes for itself, such as Time Machine snapshots."""
+    volumes = tmp_path / "Volumes"
+    (volumes / "com.apple.TimeMachine.localsnapshots").mkdir(parents=True)
+    (volumes / "Data").mkdir()
+    monkeypatch.setattr(fl, "_home", lambda: str(tree))
+    monkeypatch.setattr(fl, "_volume_parents", lambda: [str(volumes)])
+    assert [p["label"] for p in places()] == ["Home", "Data"]
+
+
 def test_places_list_windows_drives(tree, monkeypatch):
     """Windows has no single root, so each drive is a place."""
     monkeypatch.setattr(fl, "_home", lambda: str(tree))
@@ -209,6 +219,19 @@ def test_a_refused_folder_on_macos_says_where_to_grant_access(tree, monkeypatch)
     err = _refusal(str(tree))
     assert err.code == "PATH_NOT_READABLE"
     assert "Privacy & Security" in (err.hint or "")
+
+
+def test_an_ordinary_permission_refusal_does_not_blame_macos_privacy(tree, monkeypatch):
+    """Privacy controls answer EPERM. EACCES is the folder's own permissions."""
+
+    def deny(_path):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(fl.os, "scandir", deny)
+    monkeypatch.setattr(fl.sys, "platform", "darwin")
+    err = _refusal(str(tree))
+    assert (err.code, err.status_code) == ("PATH_NOT_READABLE", 403)
+    assert "Privacy" not in (err.hint or "")
 
 
 def test_a_listing_carries_the_places(tree, monkeypatch):

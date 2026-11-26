@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react';
 import { useState } from 'react';
 import { PathInput } from '../../components/primitives/PathInput';
+import { MockApiClient } from '../../api/mock';
 
 const meta: Meta<typeof PathInput> = {
   title: 'Primitives/PathInput',
@@ -144,4 +145,25 @@ export const CustomBrowse: Story = {
     };
     return <Demo />;
   },
+};
+
+const mockApi = new MockApiClient();
+
+export const FolderBrowser: Story = {
+  name: 'Folder Browser (in a browser)',
+  render: () => (
+    <div className="max-w-md space-y-4">
+      <p className="text-sm text-text-muted">
+        A page in a browser cannot read the absolute path of a folder the user picks. Given{' '}
+        <code>listFolders</code>, the browse button opens a folder browser that lists folders
+        through the daemon. The desktop app keeps its native dialog.
+      </p>
+      <PathInputDemo
+        label="Project Path"
+        placeholder="/path/to/your/project"
+        hint="Type or paste the absolute path to the project root directory"
+        listFolders={(path, opts) => mockApi.listFolders(path, opts)}
+      />
+    </div>
+  ),
 };
