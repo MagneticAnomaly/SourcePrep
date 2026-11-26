@@ -150,29 +150,6 @@ export class DaemonManager implements vscode.Disposable {
 
   // ── Feature Gating Helpers ──────────────────────────────────
 
-  isFeatureAvailable(feature: keyof LicenseStatus['features']): boolean {
-    if (!this._license) { return false; }
-    return !!this._license.features[feature];
-  }
-
-  async requireFeature(feature: keyof LicenseStatus['features'], label: string): Promise<boolean> {
-    if (this._state !== 'connected') {
-      vscode.window.showWarningMessage('SourcePrep daemon is not running. Start it first.');
-      return false;
-    }
-    if (!this.isFeatureAvailable(feature)) {
-      const action = await vscode.window.showWarningMessage(
-        `"${label}" requires a Pro license. Upgrade at sourceprep.io/pricing`,
-        'Open Pricing',
-      );
-      if (action === 'Open Pricing') {
-        vscode.env.openExternal(vscode.Uri.parse('https://sourceprep.io/pricing'));
-      }
-      return false;
-    }
-    return true;
-  }
-
   async requireConnected(): Promise<boolean> {
     if (this._state !== 'connected') {
       const action = await vscode.window.showWarningMessage(

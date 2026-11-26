@@ -34,11 +34,6 @@ describe('GraphEnrichmentPipeline — auto-run', () => {
     expect(screen.getByText('Watching')).toBeInTheDocument();
   });
 
-  it('disables Run when the project limit is reached', () => {
-    render(<GraphEnrichmentPipeline {...base} autoRunEnabled={false} onRunAll={() => {}} limitReached />);
-    expect(screen.getByTestId('pipeline-run-all')).toBeDisabled();
-  });
-
   it('renders no mode pills anywhere', () => {
     render(<GraphEnrichmentPipeline {...base} autoRunEnabled={false} onRunAll={() => {}} fastCollapsed={false} deepCollapsed={false} finalizeCollapsed={false} />);
     expect(screen.queryByText('Manual')).toBeNull();

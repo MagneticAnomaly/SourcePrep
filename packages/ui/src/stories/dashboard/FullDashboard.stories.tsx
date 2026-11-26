@@ -806,7 +806,6 @@ function PipelinePanelDemo() {
         onToggleFastCollapsed={() => setFastCollapsed((c) => !c)}
         onToggleDeepCollapsed={() => setDeepCollapsed((c) => !c)}
         onToggleFinalizeCollapsed={() => setFinalizeCollapsed((c) => !c)}
-        isPro={true}
         onRebuild={(scope) => console.log('[Story] onRebuild', scope)}
         onStopRebuild={() => console.log('[Story] onStopRebuild')}
         onRunFastSync={() => console.log('[Story] onRunFastSync')}

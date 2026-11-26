@@ -182,7 +182,6 @@ function App() {
   const [schedulerStatus, setSchedulerStatus] = useState<any>(null)
   const [computeNodes, setComputeNodes] = useState<any[]>([])
   const [dashboardLayout, setDashboardLayout] = useState<DashboardLayout | null>(null)
-  const [projectLimitBannerDismissed, setProjectLimitBannerDismissed] = useState(false)
   const [devRoleOverride, setDevRoleOverride] = useState<UserRole | null>(() => {
     const stored = localStorage.getItem('prep_dev_role_override')
     return stored ? stored as UserRole : null
@@ -979,17 +978,10 @@ function App() {
     return () => clearInterval(interval)
   }, [selectedProjectId, anyPipelineRunning, fetchProvenance, hydration.signal, hydration.isHydrating])
 
-  // ── Project limit ───────────────────────────────────────────
-  // Free tier: hard cap of 1 total project.
-  // Pro+ tiers: unlimited projects (maxActiveProjects only limits concurrent pipelines, not total count).
-  const projectLimit = effectiveTier === 'free' ? 1 : Infinity
-  const isOverProjectLimit = project.projects.length > projectLimit
-  const isAtProjectLimit = project.projects.length >= projectLimit
-
   // ── Dashboard panels (hook) ─────────────────────────────────
   const { panelContent, panelDetails, allPanelDefs, PINNED_PREFIX: pinnedPrefix } = useDashboardPanels({
     // Cross-cutting
-    projectStatus, projectStatusUnreachable, selectedProject, selectedProjectId, projectConfig, isPro, limitReached: isOverProjectLimit,
+    projectStatus, projectStatusUnreachable, selectedProject, selectedProjectId, projectConfig, isPro,
     // Serve over MCP is exposure only; only an archived (locked) project has its builds disabled.
     inactive: selectedProject?.activity_status === 'locked',
     scopeStatus: selectedProjectId ? scopeEvents[selectedProjectId] : undefined,
@@ -1156,27 +1148,6 @@ function App() {
     <>
       <Toast message={toast} onClose={() => setToast(null)} />
       <UpdateBanner />
-      {isOverProjectLimit && !projectLimitBannerDismissed && (
-        <div className="fixed inset-x-0 top-0 z-[95] bg-amber-500/90 backdrop-blur text-white px-4 py-2 text-sm font-medium flex items-center justify-center gap-2 shadow-lg">
-          <AlertTriangle className="w-4 h-4" />
-          <span>
-            You have {project.projects.length} projects but your {effectiveTier === 'free' ? 'Free' : effectiveTier.charAt(0).toUpperCase() + effectiveTier.slice(1)} plan supports {projectLimit === Infinity ? 'unlimited' : projectLimit}. Project updates and syncing are paused.
-          </span>
-          <button
-            onClick={() => openSettingsAt('license')}
-            className="ml-2 px-2 py-0.5 bg-white/20 hover:bg-white/30 rounded font-semibold transition-colors"
-          >
-            Upgrade to Pro
-          </button>
-          <button
-            onClick={() => setProjectLimitBannerDismissed(true)}
-            className="ml-2 p-1 hover:bg-white/20 rounded transition-colors"
-            title="Dismiss"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-      )}
       {staleCode && staleCode.changed_count > staleCodeDismissedAt && !isDaemonUnhealthy && (
         <div
           data-testid="stale-daemon-banner"
@@ -1490,10 +1461,6 @@ function App() {
           await handleAddProject(...args)
           setAddModalOpen(false)
         }}
-        limitReached={isAtProjectLimit}
-        currentTierLabel={effectiveTier === 'free' ? 'Free' : effectiveTier === 'starter' ? 'Starter' : undefined}
-        currentLimit={projectLimit === Infinity ? undefined : projectLimit}
-        onUpgrade={() => { setAddModalOpen(false); openSettingsAt('license') }}
       />
 
       <ArcheologyPreflightModal

@@ -309,7 +309,6 @@ export interface DashboardPanelsProps {
   selectedProjectId: string | null
   projectConfig: ProjectConfig
   isPro: boolean
-  limitReached?: boolean
   inactive?: boolean
   scopeStatus?: ScopeStatus
   logs: any[]
@@ -847,8 +846,6 @@ export function useDashboardPanels(props: DashboardPanelsProps) {
           traceChunks={p.traceStatus.counts?.nodes ?? 0}
           autoRebuild={p.projectConfig?.auto_rebuild?.enabled ?? false}
           onAutoRebuildChange={(auto) => { if (p.selectedProjectId) p.handleSetAutoBuild(p.selectedProjectId, auto) }}
-          isPro={p.isPro}
-          limitReached={p.limitReached}
           inactive={p.inactive}
           statsUnreachable={p.projectStatusUnreachable}
           className="h-full border-none shadow-none bg-transparent"
@@ -1107,8 +1104,6 @@ export function useDashboardPanels(props: DashboardPanelsProps) {
           antibodiesStatus={p.antibodiesStatus}
           autoRunEnabled={p.projectConfig?.auto_rebuild?.enabled ?? false}
           onRunAll={p.handleRunAll}
-          isPro={p.isPro}
-          limitReached={p.limitReached}
           staleCounts={{
             total: p.traceCoverage.summary?.traced ?? 0,
             stale: p.traceCoverage.summary?.stale ?? 0

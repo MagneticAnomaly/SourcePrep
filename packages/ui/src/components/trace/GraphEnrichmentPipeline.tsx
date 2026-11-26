@@ -93,10 +93,6 @@ export interface GraphEnrichmentPipelineProps {
   autoRunEnabled?: boolean;
   /** Runs stages 1–15 (fast sync → deep enrichment → finalize). Shown only when auto-run is off. */
   onRunAll?: () => void;
-  /** Whether the user has a pro/paid plan (used by ProjectList for slot management; automation is unlocked for all tiers) */
-  isPro?: boolean;
-  /** Whether the user is over their project limit */
-  limitReached?: boolean;
   /** Stale file counts for rerun visualization */
   staleCounts?: { total: number; stale: number };
   /** Phase 49: per-stage provenance data keyed by output filename or stage_id */
@@ -1055,8 +1051,6 @@ export function GraphEnrichmentPipeline({
   deepKnowledgeBuilding = false,
   autoRunEnabled = false,
   onRunAll,
-  isPro: _isPro = false,
-  limitReached = false,
   // Per-stage handlers kept in props interface but not used directly;
   // group-level handlers trigger the full set.
   onRunFastSync,
@@ -2005,13 +1999,7 @@ export function GraphEnrichmentPipeline({
           <button
             data-testid="pipeline-build-trace-hero"
             onClick={onRunAll ?? onRunFastSync}
-            disabled={limitReached}
-            className={cn(
-              "inline-flex items-center gap-2 rounded-full border px-5 py-2 text-sm font-semibold transition-colors",
-              limitReached
-                ? "border-border bg-surface text-text-subtle cursor-not-allowed"
-                : "border-primary/40 bg-primary/10 text-primary hover:bg-primary/20"
-            )}
+            className="inline-flex items-center gap-2 rounded-full border px-5 py-2 text-sm font-semibold transition-colors border-primary/40 bg-primary/10 text-primary hover:bg-primary/20"
           >
             <Play className="w-4 h-4" />
             Build Trace Graph
@@ -2139,7 +2127,7 @@ export function GraphEnrichmentPipeline({
             </Button>
           )}
           {!autoRunEnabled && onRunAll && !effectiveFastPaused && (() => {
-            const runDisabled = anyPipelineActive || isRebuilding || limitReached;
+            const runDisabled = anyPipelineActive || isRebuilding;
             return (
               <Button
                 variant="pill"
@@ -2149,7 +2137,7 @@ export function GraphEnrichmentPipeline({
                 disabled={runDisabled}
                 title={
                   runDisabled
-                    ? (limitReached ? 'Project limit reached.' : 'A pipeline is already running.')
+                    ? 'A pipeline is already running.'
                     : 'Run all stages (1–15): fast sync, deep enrichment, finalize'
                 }
               >

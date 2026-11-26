@@ -92,7 +92,7 @@ export const Inactive: Story = {
 export const LockedOnFree: Story = {
   render: () => (
     <Case
-      caption="Locked — archived, or over the Free-tier project limit. A locked row is never selectable, which is why the operations trigger has to be reachable without selecting it."
+      caption="Locked — archived. A locked row is never selectable, which is why the operations trigger has to be reachable without selecting it."
       project={project({ activity_status: 'locked' })}
     />
   ),

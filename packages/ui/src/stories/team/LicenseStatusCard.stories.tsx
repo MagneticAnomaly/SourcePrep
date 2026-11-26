@@ -14,14 +14,13 @@ const meta: Meta<typeof LicenseStatusCard> = {
 export default meta;
 type Story = StoryObj<typeof LicenseStatusCard>;
 
-/** Free tier with upgrade CTA */
+/** Open source tier: the full product, no license */
 export const Free: Story = {
   args: {
     license: {
       tier: 'free', valid: true,
-      features: ['5 projects', 'Basic search', 'Manual builds'],
+      features: ['Unlimited projects', 'Every capability'],
     },
-    onUpgrade: () => console.log('Upgrade clicked'),
   },
 };
 
@@ -71,7 +70,6 @@ export const Expired: Story = {
       expires_at: '2025-12-31',
       features: ['Unlimited projects', 'Auto-rebuild'],
     },
-    onUpgrade: () => console.log('Renew'),
     onManageLicense: () => console.log('Manage'),
   },
 };
