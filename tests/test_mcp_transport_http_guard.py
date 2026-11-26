@@ -25,13 +25,15 @@ def test_http_transport_available_when_fastapi_and_uvicorn_installed():
     )
 
 
-def test_base_http_middleware_is_a_real_class_not_the_object_fallback():
-    """BaseHTTPMiddleware must be the real Starlette class, not the `object` stub."""
+def test_origin_middleware_base_is_a_real_class_not_the_object_fallback():
+    """TrustedOriginMiddleware must subclass the real Origin guard, not the `object` stub."""
     pytest.importorskip("starlette")
 
+    from prep.api.security import OriginGuardMiddleware
     from prep.mcp import transport
 
-    assert transport.BaseHTTPMiddleware is not object, (
-        "BaseHTTPMiddleware fell back to `object`, so any middleware "
-        "subclassing it silently loses its ASGI behaviour."
+    assert transport.OriginGuardMiddleware is not object, (
+        "OriginGuardMiddleware fell back to `object`, so the transport's "
+        "Origin middleware silently loses its ASGI behaviour."
     )
+    assert issubclass(transport.TrustedOriginMiddleware, OriginGuardMiddleware)

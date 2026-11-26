@@ -23,10 +23,11 @@ import logging
 import os
 import uuid
 from typing import Any, Dict, Optional
-from urllib.parse import urlparse
 
 from fastapi import APIRouter, Request, Response
 from fastapi.responses import StreamingResponse
+
+from prep.api.security import origin_allowed
 
 logger = logging.getLogger(__name__)
 
@@ -80,21 +81,26 @@ def _new_session_server() -> Any:
     )
 
 
-def _origin_allowed(origin: Optional[str]) -> bool:
-    """Reject cross-origin SSE to blunt DNS-rebinding against a local daemon.
+def _origin_allowed(request: Request) -> bool:
+    """Apply the daemon's Origin policy (prep.api.security) to an MCP request.
 
-    Absent Origin is allowed: non-browser MCP clients do not send one.
+    The daemon's OriginGuardMiddleware covers writes only, and opening the
+    SSE stream is a GET that starts a full MCP session, so the stream needs
+    its own check. ``/mcp/message`` repeats it so the routes stay guarded if
+    they are mounted on an app without that middleware. A missing Origin
+    passes, because mcp-remote and other native MCP clients send none.
     """
-    if not origin or origin == "null":
-        return True
-    host = urlparse(origin).hostname
-    return host in {"127.0.0.1", "localhost", "::1"}
+    return origin_allowed(
+        request.headers.get("origin"),
+        scheme=request.url.scheme,
+        host=request.headers.get("host"),
+    )
 
 
 @router.get("/mcp/sse")
 async def mcp_sse(request: Request) -> Response:
     """Open an MCP session and stream server->client messages."""
-    if not _origin_allowed(request.headers.get("origin")):
+    if not _origin_allowed(request):
         return Response(status_code=403, content="Origin not allowed")
 
     session_id = uuid.uuid4().hex
@@ -154,6 +160,9 @@ async def mcp_sse(request: Request) -> Response:
 @router.post("/mcp/message")
 async def mcp_message(request: Request, sessionId: str) -> Response:
     """Accept a client->server JSON-RPC message for an open SSE session."""
+    if not _origin_allowed(request):
+        return Response(status_code=403, content="Origin not allowed")
+
     session = _sessions.get(sessionId)
     if session is None:
         return Response(status_code=404, content="Session not found")

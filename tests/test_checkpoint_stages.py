@@ -1,8 +1,8 @@
 from prep.services.pipeline_checkpoint import (
+    _GOLDEN_FILES,
     CHECKPOINT_STAGES,
     STAGE_OUTPUTS,
     TRACE_FILES,
-    _GOLDEN_FILES,
 )
 
 
@@ -101,7 +101,16 @@ def test_trace_files_covers_every_stage_output():
     )
 
 
-def test_golden_files_covers_every_stage_output():
+def test_pre_rebuild_checkpoint_covers_every_stage_output():
+    """Attempt-scoped Stop cannot restore an output absent from its snapshot."""
+    from prep.services.pipeline.stages import STAGE_MANIFEST_FILE, STAGE_OUTPUT_FILE
+    from prep.services.pipeline_checkpoint import PRE_REBUILD_FILES
+
+    declared = set(STAGE_OUTPUT_FILE.values()) | set(STAGE_MANIFEST_FILE.values())
+    for files in STAGE_OUTPUTS.values():
+        declared.update(files)
+    declared.discard(None)
+    assert declared <= set(PRE_REBUILD_FILES)
     """Golden snapshot must cover every stage output file.
 
     The 2026-05-27 incident also exposed that ``trace_group_reasoning.jsonl``

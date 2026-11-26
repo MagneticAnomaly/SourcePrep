@@ -396,6 +396,8 @@ def get_project_watcher_status(project: Project, watchers: Dict[str, AutoRebuild
             "stale_since": None,
             "pending": False,
             "pending_paths_count": 0,
+            "consecutive_trigger_failures": 0,
+            "decisions": [],
         }
     return watcher.status()
 
@@ -696,16 +698,53 @@ def compute_index_membership(project_id: str) -> set[str]:
     - project.config.included_paths (the user's global Scope panel selection)
     - scope.paths for every named scope in the project's scope store
 
-    Used by the build pipeline as the source of truth for "what to embed."
-    Replaces the prior `pcfg.get("included_paths")` direct reads.
+    A set cannot say "the user never set a scope", so build triggers use
+    ``resolve_included_paths``; this function serves membership diffs
+    (``api/routers/scopes.py``), where only the paths matter.
     """
     proj = require_project(project_id)
     cfg = proj.config or {}
-    members: set[str] = set(cfg.get("included_paths") or [])
     from prep.core.scope_store import scope_store
-    for rec in scope_store.list(project_id):
+    return _scope_union(cfg, scope_store.list(project_id))
+
+
+def _scope_union(cfg: dict[str, Any], named_scopes: list[Any]) -> set[str]:
+    members: set[str] = set(cfg.get("included_paths") or [])
+    for rec in named_scopes:
         members.update(rec.paths)
     return members
+
+
+def resolve_included_paths(
+    project_id: str, cfg: dict[str, Any] | None = None
+) -> list[str] | None:
+    """Tri-state Knowledge Scope for a CodeIndex build.
+
+    - ``None``: the scope was never set (no ``included_paths`` key and no
+      named scope), so the build embeds the whole repo. ``included_paths``
+      is written only by the Scope panel and scope endpoints, so its absence
+      is the only record that a project was never scoped.
+    - ``[]``: the scope was explicitly cleared; the build embeds nothing.
+    - otherwise: the sorted union of the global list and every named scope.
+
+    ``CodeIndex.build`` reads ``[]`` as "replace the index with an empty
+    one", so every build trigger must decide this here rather than sorting
+    ``compute_index_membership``'s set, which turns "never set" into ``[]``
+    (Phase 154, C2).
+
+    ``cfg`` lets a caller that already holds the project's config skip a
+    registry read; named scopes are always read from the scope store.
+    """
+    if cfg is None:
+        proj = require_project(project_id)
+        cfg = proj.config if isinstance(proj.config, dict) else {}
+    elif not isinstance(cfg, dict):
+        cfg = {}
+    from prep.core.scope_store import scope_store
+    named_scopes = scope_store.list(project_id)
+    if "included_paths" not in cfg and not named_scopes:
+        return None
+    return sorted(_scope_union(cfg, named_scopes))
 
 
 def mutate_global_scope(

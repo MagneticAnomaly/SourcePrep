@@ -1165,7 +1165,7 @@ export interface ProjectStatus {
 export interface PipelineGroupRun {
   project_id: string;
   group: string;
-  phase: 'idle' | 'queued' | 'running' | 'pausing' | 'paused' | 'cancelling' | 'cancelled' | 'completed' | 'failed' | 'recovering';
+  phase: 'idle' | 'queued' | 'running' | 'pausing' | 'paused' | 'cancelling' | 'cancelled' | 'completed' | 'failed';
   current_stage: string | null;
   current_stage_index: number;
   total_stages: number;

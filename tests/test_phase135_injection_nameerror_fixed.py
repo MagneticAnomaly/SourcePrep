@@ -111,7 +111,12 @@ def test_deepening_worker_no_nameerror(tmp_path: Path, fake_changeset: Changeset
     fake_loop = MagicMock()
     # The deepening worker accesses result.iterations and result.convergence as
     # attributes, not dict keys, so we need a MagicMock, not a plain dict.
-    fake_loop.run.return_value = MagicMock(iterations=0, convergence=True)
+    # convergence itself is a dict (ConvergenceState.to_dict()); since M3c
+    # Gate 1 the worker reads its "paused" and "pause_info" keys.
+    fake_loop.run.return_value = MagicMock(
+        iterations=0,
+        convergence={"converged": True, "reason": "converged"},
+    )
     fake_loop.drift_detector = MagicMock()
 
     with patch("prep.core.DeepeningLoop", return_value=fake_loop), \

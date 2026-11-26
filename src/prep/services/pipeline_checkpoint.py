@@ -97,6 +97,31 @@ STAGE_OUTPUTS: Dict[str, List[str]] = {
     "antibodies":     ["antibodies_manifest.json"],
 }
 
+# Attempt-scoped Stop also owns these declared outputs. Unlike TRACE_FILES,
+# this includes atomic-swap stores and every stage manifest: their bytes must
+# be captured before a forced run, even when ordinary recovery ignores them.
+from .pipeline.stages import STAGE_MANIFEST_FILE, STAGE_OUTPUT_FILE
+
+PRE_REBUILD_FILES = sorted(set(TRACE_FILES + [
+    filename
+    for files in STAGE_OUTPUTS.values()
+    for filename in files
+] + [
+    filename
+    for mapping in (STAGE_OUTPUT_FILE, STAGE_MANIFEST_FILE)
+    for filename in mapping.values()
+    if filename
+] + [
+    "knowledge_documents.json",
+    "knowledge_embeddings.npy",
+    "deepening_manifest.json",
+    "deep_knowledge_manifest.json",
+    "atlas_manifest.json",
+    "atlas_updated.signal",
+    "trace_inferred_hashes.json",
+    "trace_cluster_swarm_synthesis.json",
+]))
+
 # Stages where a checkpoint is created before the stage runs.
 # Previously limited to stages that modify earlier files, now expanded
 # to all stages that produce trace files — ensures every stage can
@@ -150,7 +175,24 @@ def create_pre_rebuild_checkpoint(index_dir: Path, checkpoint_id: str) -> str | 
     """
     if not checkpoint_id.startswith("pre_rebuild_"):
         raise ValueError("pre-rebuild checkpoint ids must start with 'pre_rebuild_'")
-    return _copy_trace_checkpoint(index_dir, checkpoint_id, "pre_rebuild")
+    checkpoint_dir = index_dir / ".checkpoints" / checkpoint_id
+    checkpoint_dir.mkdir(parents=True, exist_ok=True)
+    copied = 0
+    for filename in PRE_REBUILD_FILES:
+        source = index_dir / filename
+        if source.is_file():
+            try:
+                shutil.copy2(source, checkpoint_dir / filename)
+                copied += 1
+            except OSError:
+                logger.warning("Pre-rebuild checkpoint: failed to copy %s", filename, exc_info=True)
+    if copied:
+        return str(checkpoint_dir)
+    try:
+        checkpoint_dir.rmdir()
+    except OSError:
+        pass
+    return None
 
 
 def _copy_trace_checkpoint(index_dir: Path, run_id: str, stage: str) -> str | None:
@@ -395,14 +437,24 @@ def create_golden_checkpoint(index_dir: Path) -> Optional[str]:
 def prune_old_checkpoints(index_dir: Path, keep: int = 3) -> int:
     """Remove old run checkpoints, keeping only the N most recent.
 
-    The golden checkpoint (`_golden`) is never removed.
+    The golden checkpoint (`_golden`) is never removed, nor is the
+    pre-rebuild checkpoint of the index's current rebuild attempt: DEC-8
+    rollback restores only from that attempt's own checkpoint. Neither
+    counts against ``keep``.
     Checkpoints are sorted by directory modification time (newest first).
 
     Returns the number of directories removed.
     """
+    from .pipeline.rebuild_attempt import RebuildAttempt
+
     cp_root = index_dir / ".checkpoints"
     if not cp_root.is_dir():
         return 0
+    attempt = RebuildAttempt.load(index_dir)
+    attempt_checkpoint = (
+        attempt.checkpoint_id
+        if attempt is not None and not attempt.checkpoint_untrusted else None
+    )
 
     # Collect run checkpoint dirs (exclude _golden and other special dirs)
     run_dirs: List[Path] = []
@@ -411,6 +463,8 @@ def prune_old_checkpoints(index_dir: Path, keep: int = 3) -> int:
             continue
         if d.name.startswith("_"):
             continue  # Skip _golden and any future protected dirs
+        if d.name == attempt_checkpoint:
+            continue
         run_dirs.append(d)
 
     if len(run_dirs) <= keep:

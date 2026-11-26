@@ -446,17 +446,22 @@ impl TraceGraph {
     ///
     /// Unresolvable imports remain as `ext:*` nodes (external dependencies).
     pub fn resolve_imports(&mut self, repo_root: &Path) {
-        // Collect all file paths in the project (for resolution targets)
-        let file_paths: Vec<String> = self
+        // Collect all file paths in the project (for resolution targets).
+        // Sorted, because the stem fallback below keeps the first of several
+        // equally good candidates and node iteration order is per-process.
+        let mut file_paths: Vec<String> = self
             .nodes
             .values()
             .filter(|n| n.kind == "file")
             .map(|n| n.file_path.clone())
             .collect();
+        file_paths.sort();
 
         if file_paths.is_empty() {
             return;
         }
+
+        let first_party = first_party_roots(&file_paths);
 
         // Build lookup indexes for resolution
         // 1. file_stem → [file_path] (e.g., "Router" → ["src/Router.tsx", "lib/Router.js"])
@@ -475,18 +480,29 @@ impl TraceGraph {
             }
         }
 
-        // 3. Build symbol table: exported symbol name → file_path
-        let mut symbol_to_file: HashMap<String, String> = HashMap::new();
-        for node in self.nodes.values() {
-            if node.kind == "symbol" && !node.file_path.is_empty() {
-                let is_public = node.metadata.is_public.unwrap_or(false);
-                if is_public {
-                    symbol_to_file
-                        .entry(node.name.to_lowercase())
-                        .or_insert_with(|| node.file_path.clone());
-                }
+        // 3. Build symbol table: exported symbol name → file_path.
+        // A name defined in more than one file is left out: picking one of
+        // them is a guess, and with first-insertion-wins over a HashMap the
+        // guess changed between builds of the same tree.
+        let mut symbol_files: HashMap<String, std::collections::BTreeSet<&str>> = HashMap::new();
+        for node in self.sorted_nodes() {
+            if node.kind == "symbol"
+                && !node.file_path.is_empty()
+                && node.metadata.is_public.unwrap_or(false)
+            {
+                symbol_files
+                    .entry(node.name.to_lowercase())
+                    .or_default()
+                    .insert(node.file_path.as_str());
             }
         }
+        let symbol_to_file: HashMap<String, String> = symbol_files
+            .into_iter()
+            .filter_map(|(name, files)| match files.len() {
+                1 => files.into_iter().next().map(|f| (name, f.to_string())),
+                _ => None,
+            })
+            .collect();
 
         // Collect external_module nodes to attempt resolution
         let ext_nodes: Vec<(String, String)> = self
@@ -512,14 +528,14 @@ impl TraceGraph {
             }
         }
 
-        let extensions = [
-            ".py", ".ts", ".tsx", ".js", ".jsx", ".go", ".rs", ".java",
-            ".kt", ".php", ".rb", ".c", ".cpp", ".h", ".hpp", ".swift",
-        ];
-        let index_files = [
-            "index.ts", "index.tsx", "index.js", "index.jsx",
-            "__init__.py", "mod.rs",
-        ];
+        let tsconfigs = TsConfigs::new(repo_root);
+        let index = ImportIndex {
+            path_set: &path_set,
+            stem_to_paths: &stem_to_paths,
+            symbol_to_file: &symbol_to_file,
+            first_party: &first_party,
+            tsconfigs: &tsconfigs,
+        };
 
         let mut rewrites: HashMap<String, String> = HashMap::new(); // ext_id → file_node_id
 
@@ -528,15 +544,13 @@ impl TraceGraph {
                 continue;
             }
 
-            let resolved = self.try_resolve_import(
+            let resolved = Self::try_resolve_import(
                 module_name,
-                ext_importers.get(ext_id).and_then(|v| v.first()).map(|s| s.as_str()),
-                &path_set,
-                &stem_to_paths,
-                &symbol_to_file,
-                &extensions,
-                &index_files,
-                repo_root,
+                ext_importers
+                    .get(ext_id)
+                    .and_then(|v| v.first())
+                    .map(|s| s.as_str()),
+                &index,
             );
 
             if let Some(file_path) = resolved {
@@ -595,43 +609,52 @@ impl TraceGraph {
 
     /// Try to resolve a single import string to an in-project file path.
     fn try_resolve_import(
-        &self,
         module_name: &str,
         importer_path: Option<&str>,
-        path_set: &std::collections::HashSet<String>,
-        stem_to_paths: &HashMap<String, Vec<String>>,
-        symbol_to_file: &HashMap<String, String>,
-        extensions: &[&str],
-        index_files: &[&str],
-        _repo_root: &Path,
+        idx: &ImportIndex,
     ) -> Option<String> {
+        let family = importer_path.and_then(code_family);
+        // A candidate must be a walked file the importer's language can
+        // import: Python resolved `from types import X` to src/types.ts
+        // when the parser started recording modules.
+        let accept = |candidate: &str| {
+            idx.path_set.contains(candidate) && importable_from(family, candidate)
+        };
+        let relative = module_name.starts_with("./") || module_name.starts_with("../");
+
         // Strategy 1: Relative path resolution (./foo, ../bar)
-        if module_name.starts_with("./") || module_name.starts_with("../") {
+        if relative {
             if let Some(importer) = importer_path {
                 let importer_dir = Path::new(importer).parent().unwrap_or(Path::new(""));
                 let resolved_base = importer_dir.join(module_name);
                 let base_str = resolved_base.to_string_lossy().to_string();
                 // Normalize path (remove ../.. etc.)
                 let normalized = normalize_path(&base_str);
+                if let Some(found) = first_accepted(&normalized, &accept) {
+                    return Some(found);
+                }
+            }
+        }
 
-                // Try exact match first
-                if path_set.contains(&normalized) {
-                    return Some(normalized);
-                }
-                // Try with extensions
-                for ext in extensions {
-                    let candidate = format!("{}{}", normalized, ext);
-                    if path_set.contains(&candidate) {
-                        return Some(candidate);
-                    }
-                }
-                // Try as directory with index file
-                for idx in index_files {
-                    let candidate = format!("{}/{}", normalized.trim_end_matches('/'), idx);
-                    if path_set.contains(&candidate) {
-                        return Some(candidate);
-                    }
-                }
+        // The parser has already tried the roots Python itself would; a
+        // standard-library module is never a project file, even where a
+        // project directory or nested file has its name (top-level html/,
+        // myapp/logging/handlers.py).
+        if family == Some(CodeFamily::Python) {
+            let top = module_name.split('.').next().unwrap_or(module_name);
+            if PYTHON_STDLIB_MODULES.binary_search(&top).is_ok() {
+                return None;
+            }
+        }
+
+        // Strategy 1b (JS/TS): the importer's nearest tsconfig.json or
+        // jsconfig.json, whose `paths` and `baseUrl` say where a
+        // non-relative specifier lives. Only the repository-root config
+        // was read before (resolve_path_aliases), so aliases and baseUrl
+        // in an app's own config resolved only by guessing from file stems.
+        if family == Some(CodeFamily::JsTs) && !relative && !module_name.starts_with("node:") {
+            if let Some(found) = idx.tsconfigs.resolve(module_name, importer_path, &accept) {
+                return Some(found);
             }
         }
 
@@ -641,48 +664,54 @@ impl TraceGraph {
         // Rust:   crate::core::trace → src/core/trace.rs or src/core/trace/mod.rs
         // Go:     ./internal/router → internal/router (relative)
         let path_mapped = module_name
-            .replace('\\', "/")  // PHP namespaces
-            .replace("::", "/")  // Rust mod paths
-            .replace('.', "/");  // Python module paths
+            .replace('\\', "/") // PHP namespaces
+            .replace("::", "/") // Rust mod paths
+            .replace('.', "/"); // Python module paths
 
         // Strip common prefixes
         let stripped = path_mapped
-            .strip_prefix("crate/")    // Rust crate:: prefix
+            .strip_prefix("crate/") // Rust crate:: prefix
             .or_else(|| path_mapped.strip_prefix("src/"))
             .unwrap_or(&path_mapped);
 
-        // Try direct path match
-        if path_set.contains(stripped) {
-            return Some(stripped.to_string());
-        }
-
-        // Try with various src/ prefixes
+        // Try with various src/ prefixes; the empty prefix also covers a
+        // direct path match.
         for prefix in &["", "src/", "lib/", "app/", "pkg/"] {
             let base = format!("{}{}", prefix, stripped);
-
-            // Try exact
-            if path_set.contains(&base) {
-                return Some(base);
-            }
-
-            // Try with extensions
-            for ext in extensions {
-                let candidate = format!("{}{}", base, ext);
-                if path_set.contains(&candidate) {
-                    return Some(candidate);
-                }
-            }
-
-            // Try as directory with index file
-            for idx in index_files {
-                let candidate = format!("{}/{}", base.trim_end_matches('/'), idx);
-                if path_set.contains(&candidate) {
-                    return Some(candidate);
-                }
+            if let Some(found) = first_accepted(&base, &accept) {
+                return Some(found);
             }
         }
 
-        // Strategy 3: Leaf name matching (last segment of module path)
+        if family == Some(CodeFamily::Python) {
+            return resolve_python_from_ancestors(
+                &path_mapped,
+                importer_path,
+                idx.path_set,
+                &accept,
+            );
+        }
+
+        // Strategy 3: Leaf name matching (last segment of module path).
+        // A `node:` specifier names a Node built-in, which is never a
+        // project file, so no leaf of it may match one.
+        if module_name.starts_with("node:") {
+            return None;
+        }
+
+        // From a JS/TS importer, a specifier that does not point into the
+        // project names a package: JS/TS reach project files through
+        // relative paths, aliases and baseUrl, all tried above. Matching
+        // such a leaf against project file stems wired
+        // `import React from 'react'` to react.tsx. Other languages keep
+        // the stem fallback, because their in-project module paths (Java
+        // packages under src/main/java, Go module paths) do not start at a
+        // first-party root.
+        let in_project = points_into_project(module_name, idx.first_party);
+        if !in_project && family == Some(CodeFamily::JsTs) {
+            return None;
+        }
+
         let leaf = module_name
             .rsplit(|c: char| c == '.' || c == '/' || c == '\\' || c == ':')
             .next()
@@ -691,37 +720,53 @@ impl TraceGraph {
         if !leaf.is_empty() && leaf.len() > 1 {
             let leaf_lower = leaf.to_lowercase();
 
-            // Check symbol table first (most precise)
-            if let Some(file_path) = symbol_to_file.get(&leaf_lower) {
-                return Some(file_path.clone());
+            // Check symbol table first (most precise), but only for
+            // specifiers that point into the project: a leaf of a
+            // third-party path is a third-party name, and matching it
+            // against project symbols wired `from pathlib import Path` to
+            // whichever file defined a public `path`.
+            if in_project {
+                if let Some(file_path) = idx.symbol_to_file.get(&leaf_lower) {
+                    if importable_from(family, file_path) {
+                        return Some(file_path.clone());
+                    }
+                }
             }
 
             // Check file stems
-            if let Some(candidates) = stem_to_paths.get(&leaf_lower) {
+            if let Some(all) = idx.stem_to_paths.get(&leaf_lower) {
+                let candidates: Vec<&String> =
+                    all.iter().filter(|c| importable_from(family, c)).collect();
                 if candidates.len() == 1 {
                     // Unique match — high confidence
                     return Some(candidates[0].clone());
                 }
                 // Multiple candidates — try to disambiguate using the module path
-                if candidates.len() <= 5 {
-                    // Pick the candidate whose path best matches the module path
+                if !candidates.is_empty() && candidates.len() <= 5 {
                     let path_parts: Vec<&str> = module_name
                         .split(|c: char| c == '.' || c == '/' || c == '\\' || c == ':')
                         .filter(|s| !s.is_empty())
                         .collect();
 
-                    let mut best: Option<(&String, usize)> = None;
+                    // The candidate whose path best matches the module path;
+                    // among equals, the one sharing the most directories with
+                    // the importer, which is usually its own project or
+                    // package. Candidates are sorted, so a full tie keeps the
+                    // first by path.
+                    let mut best: Option<(&String, (usize, usize))> = None;
                     for c in candidates {
                         let c_lower = c.to_lowercase();
                         let matching_parts = path_parts
                             .iter()
                             .filter(|p| c_lower.contains(&p.to_lowercase()))
                             .count();
-                        if best.is_none() || matching_parts > best.unwrap().1 {
-                            best = Some((c, matching_parts));
+                        let proximity = importer_path.map_or(0, |i| shared_dir_depth(c, i));
+                        let key = (matching_parts, proximity);
+                        if best.is_none_or(|(_, best_key)| key > best_key) {
+                            best = Some((c, key));
                         }
                     }
-                    if let Some((best_path, score)) = best {
+                    if let Some((best_path, (score, _))) = best {
                         if score >= 2 {
                             return Some(best_path.clone());
                         }
@@ -948,6 +993,537 @@ fn load_path_aliases(repo_root: &Path) -> HashMap<String, String> {
         break; // Use first config found
     }
     aliases
+}
+
+/// Lowercased names of the project's top-level packages: each directory or
+/// module stem at the repository root, and directly under `src/`, `lib/` and
+/// each `packages/<name>/`. A specifier whose first segment is one of these
+/// points into the project.
+///
+/// Rust's `crate`, `self` and `super` are included because a path starting
+/// with them names an item of the importing crate by definition, and so is
+/// the name of each crate in the tree (the directory holding `src/lib.rs`
+/// or `src/main.rs`, with `-` as `_`), which `use other_crate::Item` names
+/// from a sibling crate of a workspace.
+fn first_party_roots(file_paths: &[String]) -> std::collections::HashSet<String> {
+    let mut roots: std::collections::HashSet<String> = ["crate", "self", "super"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    for path in file_paths {
+        let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
+        if let [.., krate, "src", "lib.rs" | "main.rs"] = parts.as_slice() {
+            roots.insert(krate.replace('-', "_").to_lowercase());
+        }
+        let mut add = |index: usize| {
+            if let Some(part) = parts.get(index) {
+                let name = if index + 1 == parts.len() {
+                    Path::new(part)
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or(part)
+                } else {
+                    part
+                };
+                if !name.is_empty() {
+                    roots.insert(name.to_lowercase());
+                }
+            }
+        };
+        add(0);
+        match parts.first().copied() {
+            Some("src") | Some("lib") => add(1),
+            Some("packages") => add(2),
+            _ => {}
+        }
+    }
+    roots
+}
+
+/// Whether `module_name` points into the project, which gates resolving it
+/// through the symbol table and, for JS/TS importers, through file stems.
+/// Python importers never reach either (see `resolve_python_from_ancestors`).
+/// Relative specifiers and the `@/` and `~/` path
+/// aliases point into the project by construction; an npm scope always has
+/// a name after `@`. A bare name (one segment, such as `path` or `react`)
+/// names a package, and a dotted specifier counts only when its first
+/// segment is a first-party root. `node:` specifiers are rejected before
+/// this is consulted.
+fn points_into_project(module_name: &str, first_party: &std::collections::HashSet<String>) -> bool {
+    if ["./", "../", "@/", "~/"]
+        .iter()
+        .any(|p| module_name.starts_with(p))
+    {
+        return true;
+    }
+    let segments: Vec<&str> = module_name
+        .split(['.', '/', '\\', ':'])
+        .filter(|s| !s.is_empty())
+        .collect();
+    segments.len() >= 2 && first_party.contains(&segments[0].to_lowercase())
+}
+
+/// Extensions tried after a module path in Strategies 1 and 2.
+const RESOLVE_EXTENSIONS: [&str; 16] = [
+    ".py", ".ts", ".tsx", ".js", ".jsx", ".go", ".rs", ".java", ".kt", ".php", ".rb", ".c", ".cpp",
+    ".h", ".hpp", ".swift",
+];
+
+/// Files that stand for their directory in Strategies 1 and 2.
+const RESOLVE_INDEX_FILES: [&str; 6] = [
+    "index.ts",
+    "index.tsx",
+    "index.js",
+    "index.jsx",
+    "__init__.py",
+    "mod.rs",
+];
+
+/// Lookup tables [`TraceGraph::resolve_imports`] builds once per graph.
+struct ImportIndex<'a> {
+    path_set: &'a std::collections::HashSet<String>,
+    stem_to_paths: &'a HashMap<String, Vec<String>>,
+    symbol_to_file: &'a HashMap<String, String>,
+    first_party: &'a std::collections::HashSet<String>,
+    tsconfigs: &'a TsConfigs<'a>,
+}
+
+/// Languages whose files import each other. JVM languages share classes
+/// across Java, Kotlin and Scala, and C and C++ share headers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CodeFamily {
+    Python,
+    JsTs,
+    Jvm,
+    Go,
+    Rust,
+    C,
+    Php,
+    Ruby,
+    Swift,
+}
+
+/// The code family of a file by extension; `None` for anything that is not
+/// source code (markdown, JSON, CSS, ...).
+fn code_family(path: &str) -> Option<CodeFamily> {
+    let ext = Path::new(path).extension()?.to_str()?;
+    Some(match ext {
+        "py" | "pyi" => CodeFamily::Python,
+        "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" | "mts" | "cts" => CodeFamily::JsTs,
+        "java" | "kt" | "kts" | "scala" => CodeFamily::Jvm,
+        "go" => CodeFamily::Go,
+        "rs" => CodeFamily::Rust,
+        "c" | "h" | "cc" | "cpp" | "cxx" | "hh" | "hpp" | "hxx" => CodeFamily::C,
+        "php" => CodeFamily::Php,
+        "rb" => CodeFamily::Ruby,
+        "swift" => CodeFamily::Swift,
+        _ => return None,
+    })
+}
+
+/// Whether a file of family `importer` can import `target`. Python
+/// imports only Python files. Other code can import non-code files (JSON,
+/// CSS, assets) but never another language's source.
+fn importable_from(importer: Option<CodeFamily>, target: &str) -> bool {
+    match (importer, code_family(target)) {
+        (None, _) => true,
+        (Some(CodeFamily::Python), target_family) => target_family == Some(CodeFamily::Python),
+        (Some(_), None) => true,
+        (Some(importer), Some(target_family)) => importer == target_family,
+    }
+}
+
+/// `base` itself, `base` plus a known extension, or `base`'s index file —
+/// the first that `accept` takes.
+fn first_accepted(base: &str, accept: &dyn Fn(&str) -> bool) -> Option<String> {
+    if !base.is_empty() && accept(base) {
+        return Some(base.to_string());
+    }
+    for ext in RESOLVE_EXTENSIONS {
+        let candidate = format!("{}{}", base, ext);
+        if accept(&candidate) {
+            return Some(candidate);
+        }
+    }
+    for idx in RESOLVE_INDEX_FILES {
+        let candidate = if base.is_empty() {
+            idx.to_string()
+        } else {
+            format!("{}/{}", base.trim_end_matches('/'), idx)
+        };
+        if accept(&candidate) {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+/// Resolve a Python module path from the importer's ancestor directories,
+/// nearest first.
+///
+/// One of a file's ancestors is on sys.path when it runs — the repository
+/// root, `backend/` for a Django or FastAPI project under it, a script's
+/// own directory — so `<ancestor>/<module>.py` is how Python finds the
+/// module. The parser tried the importer's own root, `""` and `src` on
+/// disk; this adds the ancestors above the importer's root, which a test
+/// directory outside the package (backend/tests importing `app`) and
+/// namespace packages without `__init__.py` need. A directory that has an
+/// `__init__.py` is inside a package and never a sys.path entry, so it is
+/// skipped: `import config` in a package does not mean its sibling
+/// config.py.
+fn resolve_python_from_ancestors(
+    module_path: &str,
+    importer_path: Option<&str>,
+    path_set: &std::collections::HashSet<String>,
+    accept: &dyn Fn(&str) -> bool,
+) -> Option<String> {
+    let importer = importer_path?;
+    let mut dirs: Vec<&str> = importer.split('/').collect();
+    dirs.pop();
+    loop {
+        let dir = dirs.join("/");
+        let is_package = path_set.contains(&if dir.is_empty() {
+            "__init__.py".to_string()
+        } else {
+            format!("{}/__init__.py", dir)
+        });
+        if !is_package {
+            let base = if dir.is_empty() {
+                module_path.to_string()
+            } else {
+                format!("{}/{}", dir, module_path)
+            };
+            for candidate in [format!("{}.py", base), format!("{}/__init__.py", base)] {
+                if accept(&candidate) {
+                    return Some(candidate);
+                }
+            }
+        }
+        // The repository root was the last directory to try.
+        dirs.pop()?;
+    }
+}
+
+/// Number of leading directories two repo-relative file paths share.
+fn shared_dir_depth(a: &str, b: &str) -> usize {
+    let dir = |p: &str| p.rsplit_once('/').map_or("", |(d, _)| d).to_string();
+    let (da, db) = (dir(a), dir(b));
+    da.split('/')
+        .zip(db.split('/'))
+        .take_while(|(x, y)| !x.is_empty() && x == y)
+        .count()
+}
+
+/// Top-level module names of the Python standard library (CPython 3.11
+/// `sys.stdlib_module_names` without private names), sorted for binary
+/// search.
+#[rustfmt::skip]
+const PYTHON_STDLIB_MODULES: [&str; 217] = [
+    "abc", "aifc", "antigravity", "argparse", "array", "ast", "asynchat", "asyncio", "asyncore",
+    "atexit", "audioop", "base64", "bdb", "binascii", "bisect", "builtins", "bz2", "cProfile",
+    "calendar", "cgi", "cgitb", "chunk", "cmath", "cmd", "code", "codecs", "codeop",
+    "collections", "colorsys", "compileall", "concurrent", "configparser", "contextlib",
+    "contextvars", "copy", "copyreg", "crypt", "csv", "ctypes", "curses", "dataclasses",
+    "datetime", "dbm", "decimal", "difflib", "dis", "distutils", "doctest", "email", "encodings",
+    "ensurepip", "enum", "errno", "faulthandler", "fcntl", "filecmp", "fileinput", "fnmatch",
+    "fractions", "ftplib", "functools", "gc", "genericpath", "getopt", "getpass", "gettext",
+    "glob", "graphlib", "grp", "gzip", "hashlib", "heapq", "hmac", "html", "http", "idlelib",
+    "imaplib", "imghdr", "imp", "importlib", "inspect", "io", "ipaddress", "itertools", "json",
+    "keyword", "lib2to3", "linecache", "locale", "logging", "lzma", "mailbox", "mailcap",
+    "marshal", "math", "mimetypes", "mmap", "modulefinder", "msilib", "msvcrt", "multiprocessing",
+    "netrc", "nis", "nntplib", "nt", "ntpath", "nturl2path", "numbers", "opcode", "operator",
+    "optparse", "os", "ossaudiodev", "pathlib", "pdb", "pickle", "pickletools", "pipes",
+    "pkgutil", "platform", "plistlib", "poplib", "posix", "posixpath", "pprint", "profile",
+    "pstats", "pty", "pwd", "py_compile", "pyclbr", "pydoc", "pydoc_data", "pyexpat", "queue",
+    "quopri", "random", "re", "readline", "reprlib", "resource", "rlcompleter", "runpy", "sched",
+    "secrets", "select", "selectors", "shelve", "shlex", "shutil", "signal", "site", "smtpd",
+    "smtplib", "sndhdr", "socket", "socketserver", "spwd", "sqlite3", "sre_compile",
+    "sre_constants", "sre_parse", "ssl", "stat", "statistics", "string", "stringprep", "struct",
+    "subprocess", "sunau", "symtable", "sys", "sysconfig", "syslog", "tabnanny", "tarfile",
+    "telnetlib", "tempfile", "termios", "textwrap", "this", "threading", "time", "timeit",
+    "tkinter", "token", "tokenize", "tomllib", "trace", "traceback", "tracemalloc", "tty",
+    "turtle", "turtledemo", "types", "typing", "unicodedata", "unittest", "urllib", "uu", "uuid",
+    "venv", "warnings", "wave", "weakref", "webbrowser", "winreg", "winsound", "wsgiref",
+    "xdrlib", "xml", "xmlrpc", "zipapp", "zipfile", "zipimport", "zlib", "zoneinfo",
+];
+
+/// `compilerOptions.baseUrl` and `paths` of one tsconfig.json or
+/// jsconfig.json after following its relative `extends` chain, with every
+/// directory repo-relative.
+#[derive(Debug, Default)]
+struct TsPaths {
+    /// Directory non-relative specifiers resolve from, when set.
+    base_url: Option<String>,
+    /// `(pattern, targets)` in declaration order; each target already
+    /// joined to the directory paths resolve from.
+    paths: Vec<(String, Vec<String>)>,
+}
+
+impl TsPaths {
+    /// Candidate base paths for `specifier`, most specific first: the
+    /// targets of the matching `paths` pattern with the longest prefix
+    /// (TypeScript's rule), then `baseUrl` joined with the specifier.
+    fn candidates(&self, specifier: &str) -> Vec<String> {
+        let mut best: Option<(usize, &Vec<String>, String)> = None;
+        for (pattern, targets) in &self.paths {
+            let captured = match pattern.split_once('*') {
+                None if pattern == specifier => Some(String::new()),
+                None => None,
+                Some((prefix, suffix)) => {
+                    let fits = specifier.len() >= prefix.len() + suffix.len()
+                        && specifier.starts_with(prefix)
+                        && specifier.ends_with(suffix);
+                    fits.then(|| {
+                        specifier[prefix.len()..specifier.len() - suffix.len()].to_string()
+                    })
+                }
+            };
+            if let Some(captured) = captured {
+                let prefix_len = pattern.split('*').next().map_or(0, str::len);
+                let exact_bonus = usize::from(!pattern.contains('*'));
+                let rank = prefix_len * 2 + exact_bonus;
+                if best.as_ref().is_none_or(|(r, _, _)| rank > *r) {
+                    best = Some((rank, targets, captured));
+                }
+            }
+        }
+        let mut out: Vec<String> = best
+            .map(|(_, targets, captured)| {
+                targets
+                    .iter()
+                    .map(|t| normalize_path(&t.replacen('*', &captured, 1)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if let Some(base) = &self.base_url {
+            out.push(normalize_path(&format!("{}/{}", base, specifier)));
+        }
+        out
+    }
+}
+
+/// The nearest tsconfig.json or jsconfig.json of each directory, read from
+/// disk on first use.
+struct TsConfigs<'a> {
+    repo_root: &'a Path,
+    by_dir: std::cell::RefCell<HashMap<String, Option<std::rc::Rc<TsPaths>>>>,
+}
+
+impl<'a> TsConfigs<'a> {
+    fn new(repo_root: &'a Path) -> Self {
+        TsConfigs {
+            repo_root,
+            by_dir: std::cell::RefCell::new(HashMap::new()),
+        }
+    }
+
+    /// Resolve a non-relative JS/TS specifier through the importer's
+    /// nearest config.
+    fn resolve(
+        &self,
+        specifier: &str,
+        importer_path: Option<&str>,
+        accept: &dyn Fn(&str) -> bool,
+    ) -> Option<String> {
+        let importer = importer_path?;
+        let dir = importer.rsplit_once('/').map_or("", |(d, _)| d);
+        let config = self.nearest(dir)?;
+        config
+            .candidates(specifier)
+            .iter()
+            .find_map(|base| first_accepted(base, accept))
+    }
+
+    fn nearest(&self, dir: &str) -> Option<std::rc::Rc<TsPaths>> {
+        if let Some(cached) = self.by_dir.borrow().get(dir) {
+            return cached.clone();
+        }
+        let own = ["tsconfig.json", "jsconfig.json"].iter().find_map(|name| {
+            let rel = if dir.is_empty() {
+                name.to_string()
+            } else {
+                format!("{}/{}", dir, name)
+            };
+            read_ts_config(self.repo_root, &rel, 0).map(|raw| std::rc::Rc::new(raw.into_paths()))
+        });
+        let found = match own {
+            Some(config) => Some(config),
+            None if dir.is_empty() => None,
+            None => self.nearest(dir.rsplit_once('/').map_or("", |(d, _)| d)),
+        };
+        self.by_dir
+            .borrow_mut()
+            .insert(dir.to_string(), found.clone());
+        found
+    }
+}
+
+/// The compiler options of one config as read, before the `paths` root is
+/// settled.
+#[derive(Default)]
+struct RawTsConfig {
+    /// Repo-relative `baseUrl`, resolved against the config that set it.
+    base_url: Option<String>,
+    /// `paths` and the directory of the config that set it.
+    paths: Option<(serde_json::Map<String, serde_json::Value>, String)>,
+}
+
+impl RawTsConfig {
+    /// `paths` targets resolve from `baseUrl` when one is set, and from the
+    /// directory of the config that declared them otherwise (TypeScript
+    /// 4.1 and later).
+    fn into_paths(self) -> TsPaths {
+        let mut out = TsPaths {
+            base_url: self.base_url.clone(),
+            paths: Vec::new(),
+        };
+        if let Some((paths, paths_dir)) = self.paths {
+            let root = self.base_url.unwrap_or(paths_dir);
+            for (pattern, targets) in paths {
+                let targets: Vec<String> = targets
+                    .as_array()
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|t| t.as_str())
+                            .map(|t| normalize_path(&format!("{}/{}", root, t)))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                out.paths.push((pattern, targets));
+            }
+        }
+        out
+    }
+}
+
+/// Read a tsconfig/jsconfig and the relative configs it extends. Configs
+/// allow comments and trailing commas, which strict JSON parsing rejects.
+fn read_ts_config(repo_root: &Path, rel_file: &str, depth: u8) -> Option<RawTsConfig> {
+    // A cycle of `extends` is a broken config; stop instead of recursing.
+    if depth > 8 {
+        return None;
+    }
+    let text = std::fs::read_to_string(repo_root.join(rel_file)).ok()?;
+    let data: serde_json::Value = serde_json::from_str(&strip_jsonc(&text)).ok()?;
+    let dir = rel_file.rsplit_once('/').map_or("", |(d, _)| d);
+    let mut raw = RawTsConfig::default();
+
+    // The child's options override those of the configs it extends, so the
+    // bases are read first. Package bases (`@tsconfig/node18`) live in
+    // node_modules, outside the walked tree, and are skipped.
+    let bases: Vec<&str> = match data.get("extends") {
+        Some(serde_json::Value::String(s)) => vec![s.as_str()],
+        Some(serde_json::Value::Array(a)) => a.iter().filter_map(|v| v.as_str()).collect(),
+        _ => Vec::new(),
+    };
+    for base in bases {
+        if !(base.starts_with("./") || base.starts_with("../")) {
+            continue;
+        }
+        let mut target = normalize_path(&format!("{}/{}", dir, base));
+        if !target.ends_with(".json") && !repo_root.join(&target).is_file() {
+            target.push_str(".json");
+        }
+        if let Some(inherited) = read_ts_config(repo_root, &target, depth + 1) {
+            if inherited.base_url.is_some() {
+                raw.base_url = inherited.base_url;
+            }
+            if inherited.paths.is_some() {
+                raw.paths = inherited.paths;
+            }
+        }
+    }
+
+    let options = data.get("compilerOptions");
+    if let Some(base_url) = options
+        .and_then(|o| o.get("baseUrl"))
+        .and_then(|b| b.as_str())
+    {
+        raw.base_url = Some(normalize_path(&format!("{}/{}", dir, base_url)));
+    }
+    if let Some(paths) = options
+        .and_then(|o| o.get("paths"))
+        .and_then(|p| p.as_object())
+    {
+        raw.paths = Some((paths.clone(), dir.to_string()));
+    }
+    Some(raw)
+}
+
+/// JSON with comments (`//`, `/* */`) and trailing commas, as tsconfig
+/// files allow, turned into strict JSON. String contents are left alone,
+/// so a pattern such as `"@/*"` keeps its `/*`.
+fn strip_jsonc(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut no_comments = String::with_capacity(text.len());
+    let mut i = 0;
+    let mut in_string = false;
+    while i < chars.len() {
+        let c = chars[i];
+        if in_string {
+            no_comments.push(c);
+            if c == '\\' && i + 1 < chars.len() {
+                no_comments.push(chars[i + 1]);
+                i += 2;
+                continue;
+            }
+            if c == '"' {
+                in_string = false;
+            }
+            i += 1;
+        } else if c == '"' {
+            in_string = true;
+            no_comments.push(c);
+            i += 1;
+        } else if c == '/' && chars.get(i + 1) == Some(&'/') {
+            while i < chars.len() && chars[i] != '\n' {
+                i += 1;
+            }
+        } else if c == '/' && chars.get(i + 1) == Some(&'*') {
+            i += 2;
+            while i < chars.len() && !(chars[i] == '*' && chars.get(i + 1) == Some(&'/')) {
+                i += 1;
+            }
+            i += 2;
+        } else {
+            no_comments.push(c);
+            i += 1;
+        }
+    }
+
+    // Drop a comma whose next non-space character closes an object or
+    // array; comments are already gone, so whitespace is all that remains
+    // between them.
+    let chars: Vec<char> = no_comments.chars().collect();
+    let mut out = String::with_capacity(no_comments.len());
+    let mut in_string = false;
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if in_string {
+            out.push(c);
+            if c == '\\' && i + 1 < chars.len() {
+                out.push(chars[i + 1]);
+                i += 2;
+                continue;
+            }
+            if c == '"' {
+                in_string = false;
+            }
+        } else if c == '"' {
+            in_string = true;
+            out.push(c);
+        } else if c == ',' {
+            let next = chars[i + 1..].iter().find(|ch| !ch.is_whitespace());
+            if !matches!(next, Some('}') | Some(']')) {
+                out.push(c);
+            }
+        } else {
+            out.push(c);
+        }
+        i += 1;
+    }
+    out
 }
 
 /// Normalize a relative path by resolving `.` and `..` components.
@@ -1762,5 +2338,605 @@ mod tests {
 
         // No stray .tmp file from the atomic write.
         assert!(!dir.path().join("trace_manifest.json.tmp").exists());
+    }
+
+    // ── Import resolution through the symbol table (Phase 154 H1) ──
+
+    fn file_node(path: &str) -> ParsedNode {
+        ParsedNode {
+            id: prep_parser::stable_file_node_id(path),
+            kind: "file".to_string(),
+            name: path.rsplit('/').next().unwrap_or(path).to_string(),
+            file_path: path.to_string(),
+            span: None,
+            language: Some("python".to_string()),
+            metadata: Default::default(),
+        }
+    }
+
+    fn public_symbol(name: &str, path: &str, line: usize) -> ParsedNode {
+        ParsedNode {
+            id: prep_parser::stable_symbol_node_id(name, path, line),
+            kind: "symbol".to_string(),
+            name: name.to_string(),
+            file_path: path.to_string(),
+            span: Some(Span {
+                start_line: line,
+                end_line: line + 1,
+            }),
+            language: Some("python".to_string()),
+            metadata: prep_parser::NodeMetadata {
+                is_public: Some(true),
+                ..Default::default()
+            },
+        }
+    }
+
+    fn external_module(name: &str) -> ParsedNode {
+        ParsedNode {
+            id: prep_parser::stable_external_module_id(name),
+            kind: "external_module".to_string(),
+            name: name.to_string(),
+            file_path: String::new(),
+            span: None,
+            language: None,
+            metadata: prep_parser::NodeMetadata {
+                external: Some(true),
+                ..Default::default()
+            },
+        }
+    }
+
+    fn external_import(source_path: &str, module: &str, line: usize) -> ParsedEdge {
+        let source = prep_parser::stable_file_node_id(source_path);
+        let target = prep_parser::stable_external_module_id(module);
+        ParsedEdge {
+            id: prep_parser::stable_edge_id(
+                "imports",
+                &source,
+                &target,
+                &format!("{}:{}", module, line),
+            ),
+            kind: "imports".to_string(),
+            source,
+            target,
+            metadata: prep_parser::EdgeMetadata {
+                confidence: 0.5,
+                import_str: Some(module.to_string()),
+                line: Some(line),
+                external: Some(true),
+                ..Default::default()
+            },
+        }
+    }
+
+    fn import_targets(graph: &TraceGraph) -> Vec<(String, String)> {
+        graph
+            .sorted_edges()
+            .into_iter()
+            .filter(|e| e.kind == "imports")
+            .map(|e| (e.source.clone(), e.target.clone()))
+            .collect()
+    }
+
+    #[test]
+    fn test_external_modules_do_not_resolve_through_symbol_collisions() {
+        // A first-party file that happens to define a public `path`, and
+        // importers of four specifiers whose leaf is `path` or `pathlib`.
+        let logger = "src/prep/core/swarm_event_logger.py";
+        let nodes = vec![
+            file_node(logger),
+            public_symbol("path", logger, 70),
+            file_node("src/prep/a.py"),
+            file_node("web/b.ts"),
+            external_module("os.path"),
+            external_module("pathlib"),
+            external_module("node:path"),
+            external_module("path"),
+        ];
+        let edges = vec![
+            external_import("src/prep/a.py", "os.path", 1),
+            external_import("src/prep/a.py", "pathlib", 2),
+            external_import("web/b.ts", "node:path", 1),
+            external_import("web/b.ts", "path", 2),
+        ];
+        let mut graph = TraceGraph::from_parts(nodes, edges);
+        graph.resolve_imports(Path::new("."));
+
+        for (source, target) in import_targets(&graph) {
+            assert!(
+                target.starts_with("ext:"),
+                "{source} -> {target}: an external module was wired to a project file",
+            );
+        }
+    }
+
+    #[test]
+    fn test_symbol_collision_is_ambiguous_and_stable() {
+        // Two first-party files define a public `list`. Neither the bare
+        // name nor a first-party dotted specifier may pick one of them, and
+        // the outcome must not depend on HashMap iteration order.
+        let build = || {
+            let nodes = vec![
+                file_node("app/store/a.py"),
+                public_symbol("list", "app/store/a.py", 10),
+                file_node("app/store/b.py"),
+                public_symbol("list", "app/store/b.py", 20),
+                file_node("app/main.py"),
+                external_module("list"),
+                external_module("app.store.list"),
+            ];
+            let edges = vec![
+                external_import("app/main.py", "list", 1),
+                external_import("app/main.py", "app.store.list", 2),
+            ];
+            let mut graph = TraceGraph::from_parts(nodes, edges);
+            graph.resolve_imports(Path::new("."));
+            graph
+                .sorted_edges()
+                .into_iter()
+                .map(|e| (e.id.clone(), e.target.clone()))
+                .collect::<Vec<_>>()
+        };
+
+        let first = build();
+        for (_, target) in &first {
+            assert!(
+                target.starts_with("ext:"),
+                "ambiguous symbol resolved to {target}"
+            );
+        }
+        for _ in 0..20 {
+            assert_eq!(build(), first, "two builds of the same graph disagree");
+        }
+    }
+
+    #[test]
+    fn test_first_party_specifier_resolves_through_unique_symbol() {
+        // The symbol table stays useful for specifiers that name an item
+        // (a Rust path) rooted in the importing crate, whose leaf is a
+        // symbol, not a file. Python and JS/TS specifiers name modules, so
+        // their leaf is never a symbol (see the Python test below).
+        let nodes = vec![
+            file_node("src/widgets/core.rs"),
+            public_symbol("Gadget", "src/widgets/core.rs", 5),
+            file_node("src/main.rs"),
+            external_module("crate::widgets::Gadget"),
+        ];
+        let edges = vec![external_import("src/main.rs", "crate::widgets::Gadget", 1)];
+        let mut graph = TraceGraph::from_parts(nodes, edges);
+        graph.resolve_imports(Path::new("."));
+
+        assert_eq!(
+            import_targets(&graph),
+            vec![(
+                "file:src/main.rs".to_string(),
+                "file:src/widgets/core.rs".to_string(),
+            )],
+        );
+    }
+
+    #[test]
+    fn test_rust_cross_crate_use_resolves_through_symbol() {
+        // `use prep_walker::WalkConfig` names the crate in
+        // engine/crates/prep-walker; a crate's name is its directory's
+        // name with '-' as '_', so it is first-party.
+        let nodes = vec![
+            file_node("engine/crates/prep-walker/src/lib.rs"),
+            public_symbol("WalkConfig", "engine/crates/prep-walker/src/lib.rs", 40),
+            file_node("engine/crates/prep-graph/src/lib.rs"),
+            external_module("prep_walker::WalkConfig"),
+        ];
+        let edges = vec![external_import(
+            "engine/crates/prep-graph/src/lib.rs",
+            "prep_walker::WalkConfig",
+            13,
+        )];
+        let mut graph = TraceGraph::from_parts(nodes, edges);
+        graph.resolve_imports(Path::new("."));
+
+        assert_eq!(
+            import_targets(&graph)[0].1,
+            "file:engine/crates/prep-walker/src/lib.rs",
+        );
+    }
+
+    #[test]
+    fn test_python_module_leaf_never_resolves_through_symbol() {
+        // A Python specifier names a module; a public `client` symbol in
+        // some file is not the module `client`.
+        let nodes = vec![
+            file_node("app/session.py"),
+            public_symbol("client", "app/session.py", 3),
+            file_node("app/main.py"),
+            external_module("app.client"),
+        ];
+        let edges = vec![external_import("app/main.py", "app.client", 1)];
+        let mut graph = TraceGraph::from_parts(nodes, edges);
+        graph.resolve_imports(Path::new("."));
+
+        assert_eq!(import_targets(&graph)[0].1, "ext:app.client");
+    }
+
+    #[test]
+    fn test_python_stdlib_table_is_sorted_for_binary_search() {
+        assert!(PYTHON_STDLIB_MODULES.windows(2).all(|w| w[0] < w[1]));
+    }
+
+    #[test]
+    fn test_python_importer_resolves_only_to_python_files() {
+        // Python can import neither TypeScript nor anything else that is
+        // not a .py file, however well the module path fits.
+        let nodes = vec![
+            file_node("src/app.tsx"),
+            file_node("src/utils.ts"),
+            file_node("src/types.ts"),
+            file_node("lib/models/user.go"),
+            file_node("scripts/run.py"),
+            external_module("app"),
+            external_module("utils"),
+            external_module("types"),
+            external_module("models.user"),
+        ];
+        let edges = vec![
+            external_import("scripts/run.py", "app", 1),
+            external_import("scripts/run.py", "utils", 2),
+            external_import("scripts/run.py", "types", 3),
+            external_import("scripts/run.py", "models.user", 4),
+        ];
+        let mut graph = TraceGraph::from_parts(nodes, edges);
+        graph.resolve_imports(Path::new("."));
+
+        for (source, target) in import_targets(&graph) {
+            assert!(target.starts_with("ext:"), "{source} -> {target}");
+        }
+    }
+
+    #[test]
+    fn test_typescript_importer_does_not_resolve_to_python_files() {
+        let nodes = vec![
+            file_node("web/utils.py"),
+            file_node("web/page.ts"),
+            external_module("./utils"),
+        ];
+        let edges = vec![external_import("web/page.ts", "./utils", 1)];
+        let mut graph = TraceGraph::from_parts(nodes, edges);
+        graph.resolve_imports(Path::new("."));
+
+        assert_eq!(import_targets(&graph)[0].1, "ext:./utils");
+    }
+
+    #[test]
+    fn test_python_stdlib_specifier_stays_external_despite_same_named_dirs() {
+        // Top-level html/ and http/ directories, and a project file whose
+        // path ends in logging/handlers.py, do not make the standard
+        // library's modules first-party.
+        let nodes = vec![
+            file_node("html/README.md"),
+            file_node("http/README.md"),
+            file_node("http/client.py"),
+            file_node("web/parser.ts"),
+            file_node("svc/session.py"),
+            public_symbol("client", "svc/session.py", 3),
+            file_node("myapp/logging/handlers.py"),
+            file_node("tool.py"),
+            external_module("html.parser"),
+            external_module("http.client"),
+            external_module("logging.handlers"),
+        ];
+        let edges = vec![
+            external_import("tool.py", "html.parser", 1),
+            external_import("tool.py", "http.client", 2),
+            external_import("tool.py", "logging.handlers", 3),
+        ];
+        let mut graph = TraceGraph::from_parts(nodes, edges);
+        graph.resolve_imports(Path::new("."));
+
+        for (source, target) in import_targets(&graph) {
+            assert!(target.starts_with("ext:"), "{source} -> {target}");
+        }
+    }
+
+    #[test]
+    fn test_python_package_under_a_nested_root_resolves_from_outside_it() {
+        // backend/app is the top-most package, so backend is a source
+        // root; a test directory outside the package (no __init__.py, so
+        // the parser could not see backend as its root) still reaches it.
+        let nodes = vec![
+            file_node("backend/app/__init__.py"),
+            file_node("backend/app/models.py"),
+            file_node("backend/tests/test_api.py"),
+            external_module("app.models"),
+            external_module("app"),
+        ];
+        let edges = vec![
+            external_import("backend/tests/test_api.py", "app.models", 1),
+            external_import("backend/tests/test_api.py", "app", 2),
+        ];
+        let mut graph = TraceGraph::from_parts(nodes, edges);
+        graph.resolve_imports(Path::new("."));
+
+        let mut targets: Vec<String> = import_targets(&graph).into_iter().map(|(_, t)| t).collect();
+        targets.sort();
+        assert_eq!(
+            targets,
+            vec!["file:backend/app/__init__.py", "file:backend/app/models.py"],
+        );
+    }
+
+    #[test]
+    fn test_python_namespace_package_resolves_by_module_path_suffix() {
+        // Without __init__.py files no root can be inferred, but a file
+        // whose path ends with the module's segments is that module.
+        let nodes = vec![
+            file_node("backend/myapp/models.py"),
+            file_node("backend/myapp/services/billing.py"),
+            file_node("backend/myapp/views.py"),
+            external_module("myapp.models"),
+            external_module("myapp.services.billing"),
+        ];
+        let edges = vec![
+            external_import("backend/myapp/views.py", "myapp.models", 1),
+            external_import("backend/myapp/views.py", "myapp.services.billing", 2),
+        ];
+        let mut graph = TraceGraph::from_parts(nodes, edges);
+        graph.resolve_imports(Path::new("."));
+
+        let mut targets: Vec<String> = import_targets(&graph).into_iter().map(|(_, t)| t).collect();
+        targets.sort();
+        assert_eq!(
+            targets,
+            vec![
+                "file:backend/myapp/models.py",
+                "file:backend/myapp/services/billing.py"
+            ],
+        );
+    }
+
+    #[test]
+    fn test_python_suffix_match_prefers_the_candidate_nearest_the_importer() {
+        // Both files end with pkg/scheduler; the one sharing the longest
+        // directory prefix with the importer is the importer's package.
+        // `src.scheduler` used to go to the lexicographically first
+        // candidate, src/prep/core/scheduler.py.
+        let nodes = vec![
+            file_node("src/prep/core/scheduler.py"),
+            file_node("a/pkg/mod.py"),
+            file_node("b/pkg/mod.py"),
+            file_node("tests/fixtures/bench/src/scheduler.py"),
+            file_node("tests/fixtures/bench/tests/test_scheduler.py"),
+            file_node("b/main.py"),
+            external_module("src.scheduler"),
+            external_module("pkg.mod"),
+        ];
+        let edges = vec![
+            external_import(
+                "tests/fixtures/bench/tests/test_scheduler.py",
+                "src.scheduler",
+                1,
+            ),
+            external_import("b/main.py", "pkg.mod", 1),
+        ];
+        let mut graph = TraceGraph::from_parts(nodes, edges);
+        graph.resolve_imports(Path::new("."));
+
+        let targets: HashMap<String, String> = import_targets(&graph).into_iter().collect();
+        assert_eq!(
+            targets["file:tests/fixtures/bench/tests/test_scheduler.py"],
+            "file:tests/fixtures/bench/src/scheduler.py",
+        );
+        assert_eq!(targets["file:b/main.py"], "file:b/pkg/mod.py");
+    }
+
+    #[test]
+    fn test_stem_tie_breaks_toward_the_importer() {
+        // Two Java candidates match the package path equally well; the
+        // one in the importer's own tree wins, not the first by name.
+        let nodes = vec![
+            file_node("a/src/x/util/Foo.java"),
+            file_node("b/src/x/util/Foo.java"),
+            file_node("b/src/x/App.java"),
+            external_module("x.util.Foo"),
+        ];
+        let edges = vec![external_import("b/src/x/App.java", "x.util.Foo", 3)];
+        let mut graph = TraceGraph::from_parts(nodes, edges);
+        graph.resolve_imports(Path::new("."));
+
+        assert_eq!(import_targets(&graph)[0].1, "file:b/src/x/util/Foo.java");
+    }
+
+    /// Writes `files` (path, content) under a fresh directory.
+    fn write_repo(files: &[(&str, &str)]) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        for (path, content) in files {
+            let full = dir.path().join(path);
+            std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+            std::fs::write(full, content).unwrap();
+        }
+        dir
+    }
+
+    #[test]
+    fn test_nested_tsconfig_paths_and_base_url_resolve() {
+        // Alias and baseUrl configuration lives in each app's own
+        // tsconfig.json or jsconfig.json, often with comments, trailing
+        // commas and an `extends` chain; only the root config was read.
+        let repo = write_repo(&[
+            (
+                "apps/web/tsconfig.json",
+                r#"{
+                  // SvelteKit-style aliases
+                  "compilerOptions": {
+                    "baseUrl": ".",
+                    "paths": {
+                      "$lib/*": ["src/lib/*"],
+                      "@components/*": ["src/components/*"], /* trailing */
+                    },
+                  },
+                }"#,
+            ),
+            (
+                "web/apps/site/jsconfig.json",
+                r#"{ "compilerOptions": { "baseUrl": "src" } }"#,
+            ),
+            (
+                "pkgs/app/tsconfig.json",
+                r#"{ "extends": "./tsconfig.base.json", "compilerOptions": {} }"#,
+            ),
+            (
+                "pkgs/app/tsconfig.base.json",
+                r#"{ "compilerOptions": { "paths": {
+                    "@prep/ui": ["../ui/src/index.ts"],
+                    "@prep/ui/*": ["../ui/src/*"]
+                } } }"#,
+            ),
+        ]);
+        let nodes = vec![
+            file_node("apps/web/src/lib/utils.ts"),
+            file_node("apps/web/src/components/Button.tsx"),
+            file_node("apps/web/src/routes/page.ts"),
+            file_node("web/apps/site/src/components/Card.tsx"),
+            file_node("web/apps/site/src/pages/index.tsx"),
+            file_node("pkgs/ui/src/index.ts"),
+            file_node("pkgs/ui/src/lib/saver.ts"),
+            file_node("pkgs/app/src/main.ts"),
+            external_module("$lib/utils"),
+            external_module("@components/Button"),
+            external_module("components/Card"),
+            external_module("@prep/ui"),
+            external_module("@prep/ui/lib/saver"),
+        ];
+        let edges = vec![
+            external_import("apps/web/src/routes/page.ts", "$lib/utils", 1),
+            external_import("apps/web/src/routes/page.ts", "@components/Button", 2),
+            external_import("web/apps/site/src/pages/index.tsx", "components/Card", 1),
+            external_import("pkgs/app/src/main.ts", "@prep/ui", 1),
+            external_import("pkgs/app/src/main.ts", "@prep/ui/lib/saver", 2),
+        ];
+        let mut graph = TraceGraph::from_parts(nodes, edges);
+        graph.resolve_imports(repo.path());
+
+        let mut resolved: Vec<(String, String)> = import_targets(&graph);
+        resolved.sort();
+        assert_eq!(
+            resolved,
+            vec![
+                (
+                    "file:apps/web/src/routes/page.ts".to_string(),
+                    "file:apps/web/src/components/Button.tsx".to_string(),
+                ),
+                (
+                    "file:apps/web/src/routes/page.ts".to_string(),
+                    "file:apps/web/src/lib/utils.ts".to_string(),
+                ),
+                (
+                    "file:pkgs/app/src/main.ts".to_string(),
+                    "file:pkgs/ui/src/index.ts".to_string(),
+                ),
+                (
+                    "file:pkgs/app/src/main.ts".to_string(),
+                    "file:pkgs/ui/src/lib/saver.ts".to_string(),
+                ),
+                (
+                    "file:web/apps/site/src/pages/index.tsx".to_string(),
+                    "file:web/apps/site/src/components/Card.tsx".to_string(),
+                ),
+            ],
+        );
+    }
+
+    #[test]
+    fn test_npm_subpath_stays_external_without_a_matching_config() {
+        // `firebase/auth` is a package subpath; a project file at
+        // src/lib/firebase/auth.ts is not it unless a tsconfig maps it.
+        let repo = write_repo(&[(
+            "tsconfig.json",
+            r#"{ "compilerOptions": { "baseUrl": "." } }"#,
+        )]);
+        let nodes = vec![
+            file_node("src/lib/firebase/auth.ts"),
+            file_node("src/app.ts"),
+            external_module("firebase/auth"),
+        ];
+        let edges = vec![external_import("src/app.ts", "firebase/auth", 1)];
+        let mut graph = TraceGraph::from_parts(nodes, edges);
+        graph.resolve_imports(repo.path());
+
+        assert_eq!(import_targets(&graph)[0].1, "ext:firebase/auth");
+    }
+
+    #[test]
+    fn test_package_specifiers_do_not_resolve_by_file_stem() {
+        // With the Python parser recording `unittest.mock` instead of the
+        // imported name, its leaf matched the unique stem of mock.ts and
+        // made it a hub of 168 Python test files. npm packages have the
+        // same shape: `react` and `@storybook/react` matched react.tsx.
+        let nodes = vec![
+            file_node("packages/ui/src/api/mock.ts"),
+            file_node("packages/ui/src/api/react.tsx"),
+            file_node("tests/test_a.py"),
+            file_node("packages/ui/src/view.tsx"),
+            external_module("unittest.mock"),
+            external_module("react"),
+            external_module("@storybook/react"),
+        ];
+        let edges = vec![
+            external_import("tests/test_a.py", "unittest.mock", 1),
+            external_import("packages/ui/src/view.tsx", "react", 1),
+            external_import("packages/ui/src/view.tsx", "@storybook/react", 2),
+        ];
+        let mut graph = TraceGraph::from_parts(nodes, edges);
+        graph.resolve_imports(Path::new("."));
+
+        for (source, target) in import_targets(&graph) {
+            assert!(target.starts_with("ext:"), "{source} -> {target}");
+        }
+    }
+
+    #[test]
+    fn test_path_alias_specifier_still_resolves_by_file_stem() {
+        // `@/` is a tsconfig path alias, not an npm scope; when the alias
+        // config is not at the repository root the stem fallback is what
+        // resolves it.
+        let nodes = vec![
+            file_node("websites/apps/marketing/src/lib/links.ts"),
+            file_node("websites/apps/marketing/src/app/page.tsx"),
+            external_module("@/lib/links"),
+        ];
+        let edges = vec![external_import(
+            "websites/apps/marketing/src/app/page.tsx",
+            "@/lib/links",
+            1,
+        )];
+        let mut graph = TraceGraph::from_parts(nodes, edges);
+        graph.resolve_imports(Path::new("."));
+
+        assert_eq!(
+            import_targets(&graph)[0].1,
+            "file:websites/apps/marketing/src/lib/links.ts",
+        );
+    }
+
+    #[test]
+    fn test_java_package_specifier_still_resolves_by_file_stem() {
+        // Java packages live under src/main/java, so `com` is not a
+        // first-party root; the stem fallback keeps resolving them.
+        let nodes = vec![
+            file_node("src/main/java/com/example/Foo.java"),
+            file_node("src/main/java/com/example/App.java"),
+            external_module("com.example.Foo"),
+        ];
+        let edges = vec![external_import(
+            "src/main/java/com/example/App.java",
+            "com.example.Foo",
+            3,
+        )];
+        let mut graph = TraceGraph::from_parts(nodes, edges);
+        graph.resolve_imports(Path::new("."));
+
+        assert_eq!(
+            import_targets(&graph)[0].1,
+            "file:src/main/java/com/example/Foo.java",
+        );
     }
 }

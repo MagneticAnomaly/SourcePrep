@@ -83,6 +83,39 @@ export interface HealthResponse {
   code?: DaemonCodeFreshness | null;
 }
 
+/** What a rebuild Stop would restore for the current attempt (DEC-8). */
+export interface RebuildRollbackPreview {
+  attempt_id: string | null;
+  files: string[];
+  conflicts: string[];
+  missing_evidence: string[];
+  missing_checkpoint: boolean;
+  /** Stages whose cleared rows cannot be restored; they re-run instead. */
+  rerun_stages?: string[];
+  /** Files a confirmation restores now (or removes, if the rebuild created them). */
+  to_restore?: string[];
+  /** The running stage's files, restored once that stage's worker stops. */
+  in_flight?: string[];
+}
+
+export interface RebuildRollbackResult {
+  restored: string[];
+  preserved_conflicts: string[];
+  missing_evidence?: string[];
+  /** Files whose copy or removal failed; a retry can complete them. */
+  restore_failures?: string[];
+  rerun_stages?: string[];
+  barrier_cleared?: boolean;
+  complete: boolean;
+}
+
+export interface RebuildDiscardResult {
+  stopped: boolean;
+  discarded: boolean;
+  barrier_cleared: boolean;
+  rerun_stages: string[];
+}
+
 export interface ApiClient {
   // Configuration
   readonly baseUrl: string;
@@ -240,6 +273,13 @@ export interface ApiClient {
   runPipelineAll(projectId: string): Promise<{ started: boolean; group: string }>;
   rebuildPipeline(projectId: string): Promise<{ started: boolean; group: string; mode: string }>;
   rebuildPipelineStop(projectId: string): Promise<{ stopped: boolean; was_active: boolean; cancelled: boolean }>;
+  rebuildRollbackPreview(projectId: string): Promise<RebuildRollbackPreview>;
+  confirmRebuildRollback(projectId: string, attemptId: string): Promise<{
+    stopped: boolean;
+    rollback: RebuildRollbackResult;
+  }>;
+  /** DEC-8 decision D1: keep the current data, ending the attempt without restoring. */
+  discardRebuildAttempt(projectId: string, attemptId: string): Promise<RebuildDiscardResult>;
   /** last completed duration (seconds) for each rebuild scope. Null when no history. */
   getLastRebuildDuration(projectId: string): Promise<{ sync: number | null; enrichment: number | null; all: number | null }>;
   getPipelineStatus(projectId: string): Promise<PipelineStatus>;
@@ -1406,6 +1446,27 @@ export class PrepApiClient implements ApiClient {
     return this.requestEnvelope<{ stopped: boolean; was_active: boolean; cancelled: boolean }>(
       `/projects/${projectId}/pipeline/rebuild/stop`,
       { method: 'POST' },
+    );
+  }
+
+  async rebuildRollbackPreview(projectId: string) {
+    return this.requestEnvelope<RebuildRollbackPreview>(
+      `/projects/${encodeURIComponent(projectId)}/pipeline/rebuild/stop`,
+      { method: 'POST', body: { preview: true } },
+    );
+  }
+
+  async confirmRebuildRollback(projectId: string, attemptId: string) {
+    return this.requestEnvelope<{ stopped: boolean; rollback: RebuildRollbackResult }>(
+      `/projects/${encodeURIComponent(projectId)}/pipeline/rebuild/stop`,
+      { method: 'POST', body: { confirm_attempt_id: attemptId } },
+    );
+  }
+
+  async discardRebuildAttempt(projectId: string, attemptId: string) {
+    return this.requestEnvelope<RebuildDiscardResult>(
+      `/projects/${encodeURIComponent(projectId)}/pipeline/rebuild/stop`,
+      { method: 'POST', body: { discard_attempt_id: attemptId } },
     );
   }
 

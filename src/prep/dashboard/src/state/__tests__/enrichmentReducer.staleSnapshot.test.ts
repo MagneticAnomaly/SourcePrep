@@ -44,7 +44,7 @@ const groups = (fin: PipelineGroupRun | null): PipelineGroupRuns => ({
 
 /** What a status body for `fin` derives, as useEnrichment dispatches it. */
 function snapshot(fin: PipelineGroupRun | null): EnrichmentAction {
-  const active = fin != null && ['running', 'queued', 'pausing', 'recovering'].includes(fin.phase)
+  const active = fin != null && ['running', 'queued', 'pausing'].includes(fin.phase)
   return {
     type: 'PIPELINE_SNAPSHOT',
     groups: groups(fin),

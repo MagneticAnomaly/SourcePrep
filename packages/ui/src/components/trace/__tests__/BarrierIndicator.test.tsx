@@ -19,7 +19,10 @@
  *   7. BarrierStatus type — active+reason+age shape satisfies contract
  *   8. BarrierIndicator — returns a non-null element when barrier is active
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import '@testing-library/jest-dom/vitest';
+import type { ApiClient } from '../../../api/client';
 import { isBarrierStale, BarrierIndicator, barrierGuidance } from '../BarrierIndicator';
 import type { BarrierStatus } from '../../../types';
 
@@ -111,6 +114,54 @@ describe('BarrierIndicator', () => {
     const result = BarrierIndicator({ barrier: FRESH_BARRIER });
     expect(result).not.toBeNull();
   });
+
+  it('keeps an interrupted rebuild visible when confirmation is incomplete', async () => {
+    const apiClient = {
+      rebuildRollbackPreview: vi.fn().mockResolvedValue({
+        attempt_id: 'attempt-1', files: ['trace_nodes.jsonl'], conflicts: [],
+        missing_evidence: ['trace_nodes.jsonl'], missing_checkpoint: true,
+      }),
+      confirmRebuildRollback: vi.fn().mockRejectedValue(new Error('Missing evidence; barrier retained')),
+    } as unknown as ApiClient;
+    const onClear = vi.fn();
+    render(<BarrierIndicator
+      barrier={{ active: true, reason: 'rebuild', age_seconds: 30 }}
+      apiClient={apiClient} projectId="proj-1" onClear={onClear}
+    />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Restore prior data' }));
+    expect(await screen.findByRole('dialog')).toHaveTextContent('trace_nodes.jsonl');
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm rollback' }));
+
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('barrier retained'));
+    expect(screen.getByTestId('pipeline-barrier-indicator')).toBeInTheDocument();
+    expect(onClear).not.toHaveBeenCalled();
+    expect(apiClient.confirmRebuildRollback).toHaveBeenCalledWith('proj-1', 'attempt-1');
+    cleanup();
+  });
+
+  it('clears a rebuild barrier with no restore record through Keep current data', async () => {
+    const apiClient = {
+      rebuildRollbackPreview: vi.fn().mockResolvedValue({
+        attempt_id: null, files: [], conflicts: [], missing_evidence: [], missing_checkpoint: true,
+      }),
+      confirmRebuildRollback: vi.fn(),
+      discardRebuildAttempt: vi.fn(),
+    } as unknown as ApiClient;
+    const onClear = vi.fn();
+    render(<BarrierIndicator
+      barrier={{ active: true, reason: 'rebuild', age_seconds: 30 }}
+      apiClient={apiClient} projectId="proj-1" onClear={onClear}
+    />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Restore prior data' }));
+    await screen.findByRole('dialog', { name: 'No rebuild restore record' });
+    fireEvent.click(screen.getByRole('button', { name: 'Keep current data' }));
+
+    await waitFor(() => expect(onClear).toHaveBeenCalledTimes(1));
+    expect(apiClient.discardRebuildAttempt).not.toHaveBeenCalled();
+    cleanup();
+  });
 });
 
 // ── barrierGuidance ──────────────────────────────────────────
@@ -131,10 +182,13 @@ describe('barrierGuidance', () => {
     expect(msg.length).toBeGreaterThan(0);
   });
 
-  it('offers Resume or Discard when a rebuild barrier is incomplete', () => {
-    const b: BarrierStatus = { active: true, age_seconds: 7200, reason: 'rebuild' };
+  it.each([30, 7200])('names the rebuild choices that exist (age %is)', (age) => {
+    const b: BarrierStatus = { active: true, age_seconds: age, reason: 'rebuild' };
     const msg = barrierGuidance(b);
-    expect(msg).toMatch(/Resume|Discard/i);
+    expect(msg).toMatch(/Resume/);
+    expect(msg).toMatch(/Restore prior data/);
+    expect(msg).toMatch(/Keep current data/);
+    expect(msg).not.toMatch(/Discard/);
   });
 
   it('describes interruption when reason is startup_recovery', () => {

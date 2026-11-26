@@ -35,7 +35,6 @@ router = APIRouter(prefix="/system/pipeline-queue", tags=["queue"])
 _PHASE_ORDER = {
     "running": 0,
     "pausing": 0,  # treat as running
-    "recovering": 0,
     "paused": 1,
     "queued": 2,
     "failed": 3,

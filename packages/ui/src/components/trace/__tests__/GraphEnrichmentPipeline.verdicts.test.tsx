@@ -5,7 +5,7 @@
  *    resolver anchors on. A paused or cancelling rebuild (A7) leaves the
  *    rows downstream of its current stage not_built; freeze-green must not
  *    repaint them green because the legacy current-stage props are unset
- *    outside running/queued/pausing/recovering.
+ *    outside running/queued/pausing.
  * V2 a failed finalize verdict reads 'Failed', never 'Not run', next to
  *    its red badge; a failed fast or deep verdict whose status payload is
  *    absent reads 'Failed', never 'Complete' (or validation's '0 issues
@@ -104,7 +104,7 @@ describe('GraphEnrichmentPipeline — Task 6 review pins (Phase 145 v2 M1)', () 
       expect(FAST.map(stateOf)).toEqual(FAST.map(() => 'complete'));
 
       // No fastCurrentStage: the dashboard sets it only for running /
-      // queued / pausing / recovering, so a paused or cancelling run
+      // queued / pausing, so a paused or cancelling run
       // reaches the panel through pipelineGroups alone.
       rerender(
         <GraphEnrichmentPipeline

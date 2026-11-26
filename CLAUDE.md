@@ -165,6 +165,16 @@ under `~/.local/share/sourceprep/launchagent/`). Antigravity's direct stdio
 wiring tolerates daemon-down at client start (tool calls return a clean
 `DaemonUnavailableError` until the daemon is up).
 
+The daemon refuses writes and CORS reads from browser origins it does not
+know (`src/prep/api/security.py`). The plist sets `PREP_DEV_ORIGINS` to the
+dashboard and Storybook dev origins from `scripts/dev_origins.sh`, the same
+list `dev.sh` exports, so a dashboard dev server started on its own works
+against the agent's daemon. An agent installed before that gets
+`403 ORIGIN_NOT_ALLOWED` on dashboard writes until the installer is re-run,
+which restarts the daemon. `--print-plist` shows the plist without
+installing. A non-loopback `prep serve --host` also needs the names clients
+use listed in `PREP_ALLOWED_HOSTS`.
+
 ## Daemon State Location
 
 Phase 113 consolidated daemon-wide state (SQLite stores, ui_config,
@@ -186,6 +196,14 @@ row-count / size heuristics; losers preserved as
 
 Per-project indexes (embedded mode's `.sourceprep/`, standalone mode's
 `<data_dir>/projects/<id>/`) are unchanged.
+
+## Pipeline state contract (must-update)
+
+`docs/Phase145_Pipeline-UI-Reliability/REFERENCE_canonical-pipeline-behavior.md`
+says which store owns each pipeline question and what every action and
+event does. Update it, with a changelog row, in the same change whenever
+you add or alter a pipeline state, event, `stage_results` value, status
+field, or the dashboard's row resolution (`stageResolver.ts`).
 
 ## Embedder behavior and memory (Phase 139, 2026-05-15)
 

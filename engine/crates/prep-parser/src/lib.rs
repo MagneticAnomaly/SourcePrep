@@ -14,6 +14,15 @@ pub mod markdown;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+/// Version of what the parsers and the parse-time import resolver emit.
+/// Bump it with any change to the nodes or edges a parse produces, so
+/// callers can tell builds apart by asking rather than by reproducing a
+/// bug: `tests/test_import_analyzer_parity.py` skips a binding older than
+/// the version it was written against. Version 1 is the Phase 154 H1
+/// import resolver (module recorded for from-imports, relative imports,
+/// importer roots, case-exact file matching).
+pub const PARSER_VERSION: u32 = 1;
+
 #[derive(Error, Debug)]
 pub enum ParserError {
     #[error("unsupported language: {0}")]

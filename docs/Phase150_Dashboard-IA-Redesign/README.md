@@ -12,10 +12,16 @@
 > hierarchy and the density/readability problems largely dissolve as a
 > side effect.
 
-**Status:** Open — research phase. **No solution chosen.** This phase
-records the audit, defines seven research paths, and will collect their
-findings. The design pass (`D1`) is explicitly required to return
-*competing* options, not a single recommendation.
+**Status (2026-11-17):** Open — build not started. The left edge (D1a)
+**shipped 2026-09-11**. The Standard panel grid is designed (**D1b Rev 2**,
+the single committed design — D1's competing-options mandate was
+superseded for the grid on 2026-11-06) and planned (`D1b_PLAN`, T0–T18);
+only Task 0's merge has landed. The chrome (S2), sidebar (S3) and Compact
+(S4) specs are unwritten. The 2026-11-17 review
+([`02_REVIEW_2026-11-17_plan-critique.md`](02_REVIEW_2026-11-17_plan-critique.md))
+found the grid design sound and the plan not ready to execute.
+*(The research-phase status written on 2026-09-04 is preserved in git
+history.)*
 
 **Owner:** Eric (created 2026-09-04).
 
@@ -177,6 +183,27 @@ Decisions made so far, and by whom. Append; do not rewrite.
 | 2026-11-07 | **Rev 1 factual defects corrected** — naming table rebuilt from real registry titles; killed count 13→11; devOnly state corrected (`architecture` and `subsystem-blueprints` are un-flagged in code today; `opportunities` IS devOnly); R4 §7.3 mis-citation replaced; ~45KB flagged as estimate; `<main>`-occupant inventory completed. | Deterministic verification findings (D1a-review method). The spec is the implementation session's source of truth. |
 | 2026-11-15 | **D1b implementation plan authored** — `D1b_PLAN_panel-grid.md`, 19 tasks T0–T18, subagent-driven, D1a format. | Built from 3 parallel Explore passes + a Plan-agent design pass, all file:line-verified, then reviewed. Task 0 merges **local** main (605e9430 — unpushed, carries the useEnrichment fix) and re-records every baseline; the plan's one backend change is a log-tail endpoint (incident identity was already in payloads); the cutover (T10) inverts polling gates for the always-visible rail and deletes SyncStatusCard/usage-guide with call-site repairs. S9 executes from this plan. |
 
+#### Rows recorded retroactively on 2026-11-17
+
+These decisions shaped the sidebar and the Serve model but were never
+logged here. Dates are when they were made.
+
+| Date | Decision | Rationale |
+|---|---|---|
+| 2026-09-10 | **Two left panels: keep the sidebar as the project list and add a per-project operations panel beside it** (founder directive, `D1a_ADDENDUM_two-left-panels.md:5-8`). Overrides R6's four "empty the sidebar into the header" verdicts. | Shipped as D1a on 2026-09-11 (`42de36d2`…`308778c2`): passive row indicators, `ProjectOperationsPanel` in an AppShell `overlay` slot, controls moved off the row. |
+| 2026-09-11 | **Amendment A1 — two independent toggles: "Serve over MCP" and "Auto-run incremental builds".** | `50e4a85c`. Replaces the single active/inactive switch. |
+| 2026-09-16 | **Auto-run single authority.** Serve over MCP is exposure only; `auto_rebuild.enabled` drives every pipeline gate; one Run button. | Spec `acdf82bf`; `dc5b234c`, `2339bb0e`, `1421d7b7`, `f7df02b5`. Delivers Phase 148's Serve/Build requirement in a different shape — Phase 148 §7.2's per-row Serve/Build pills are superseded for Phase 150. |
+| 2026-11-17 | **Plan review — impeccable critique of D1b Rev 2 + the plan + phase composition: 22/40, 5 verified P1s; plan not ready to execute.** | [`02_REVIEW_2026-11-17_plan-critique.md`](02_REVIEW_2026-11-17_plan-critique.md); snapshot in `.impeccable/critique/`. Not like-for-like with Rev 1's 27/40 (this run also scored the plan). Eric's four decisions follow. |
+| 2026-11-17 | **Sequencing: specs → stories → build.** Write S2 chrome and S4 Compact as one-page specs first (S4 is the truth contract; Standard expands it), refresh the D1b plan, build the T3–T9 primitives as Storybook stories, run a *visual* impeccable critique on them, then execute from T10. | Eric, from the 2026-11-17 review. The plan built the grid ahead of its chrome and Compact, and no visual evidence of D1b existed. This also restores the 2026-09-08 S8 "stories first" decision, which the plan had inverted to T17. |
+| 2026-11-17 | **The Agent pane is built from existing data.** `AgentOpsPanel` (Paperclip engine config) moves to Settings. The Agent pane reads Serve-over-MCP state, `mcp_tool_call` telemetry and `GET /projects/{id}/observations` through one read-only endpoint, and the situation cell's agent branch goes live with two deterministic alerts ("not served over MCP"; "the agent's last N searches returned nothing"). | Eric. Supersedes D1b §6.1's "not yet available" reserved slot and the "inert until G1/G8" rule. G1/G8 now enrich the pane rather than gate it. Review §3.4. |
+| 2026-11-17 | **Minimal Search, seated visible.** `results` merges into the Search pane (query, intent chips, ranked path:line results). Search and Impact are visible by default. Plan T1 is corrected to the spec's *target* defaults, not the "Registry state today" column. | Eric, carrying out D-e (2026-11-06). Review §3.3. Graph Scope's queue, exclude patterns and Retrace-stale also need an explicit merge task into Scope. |
+| 2026-11-17 | **Compact is a mode of the same app**, entered explicitly (a toggle or shortcut). On desktop the window resizes to the Compact size; the browser renders the same view. It is not a second window and not a tray popover. | Eric. Groundwork (`00c_EVIDENCE` §E2): the Tauri v1 shell can't build today (missing sidecar, devPath 5174≠5274, stale Info.plist) and has no multi-window or tray. A mode works now, needs no shell work, and later fits a VS Code panel. Zoomed users never land in Compact automatically, which resolves the D1b §3.5 "route T0 to Compact" tension. |
+| 2026-11-17 | **Compact scope: the selected project's four answers plus one cross-project daemon line.** | Eric. Cross-project running state is cheap (`/system/pipeline-queue`, ~0.1s, plus SSE). Cross-project freshness is not: one `/status` call per project at up to ~9s each. |
+| 2026-11-17 | **Compact controls: monitor, plus per-run pause / resume / cancel** on existing endpoints. Cancel is confirmed. Also "Open full app" and alert drill-through to the evidence. Pause All stays deferred. | Eric. The sidebar queue already calls these endpoints. |
+| 2026-11-17 | **PRODUCT.md written at the repo root** (impeccable init). Audience: the individual developer supervising their own agents. **Accessibility target: WCAG 2.2 AA**, light and dark. Contrast, 200% reflow, keyboard and reduced motion are blocking, not polish. | Eric approved the draft built from verified repo evidence (`00c_EVIDENCE` §E1). The review's §3.6 accessibility findings are now P1 by definition. |
+| 2026-11-17 | **Main app first; Compact is parked.** The Standard dashboard (header, Agent pane, explore, the refreshed D1b plan, then the build) comes before any Compact work. This reverses the same day's "write S4 Compact first as the truth contract" sequencing. The Compact concept round was abandoned. | Eric: *"none of this makes any sense … we need to focus on the main app before the compact version of the main app."* The round's options were abstract, and one (a "heartbeat timeline") assumed a clock/schedule concept the app does not have; scheduling is rarely used and may be deprecated. The Compact form/scope/controls rows above stand, parked. |
+| 2026-11-17 | **The 2026-09-08 merge gate is lifted. Pause All is deferred.** Phase 150 builds without Phase 148's S0. Compact ships without Pause All until S0 exists. | Eric. Items 1 and 3 of the gate landed; Phase 148's external review never happened, and code merged anyway (D1a, T0). This records the de facto state. |
+
 ### Resolved 2026-09-04
 
 Three questions that were open at phase start are now decided; see the
@@ -266,7 +293,12 @@ Short version: **the contested real estate is the chrome layer and the
 sidebar, not the panel grid** — and the design of those has to precede
 D1, not follow it.
 
-### Still open for Eric
+### Still open for Eric — *status 2026-11-17: both items below are answered or moved*
+
+- VS Code panel → moved to the unwritten **S4** (D1b's T0 tier routes narrow surfaces to Compact).
+- Search flow → **answered 2026-11-06** (decision log, D-e: "yes, built properly this time"). The 2026-11-17 review found the plan contradicts that answer (T1 hides Search) — see the review §3.3.
+
+*Original text, kept for the record:*
 
 - **Does the VS Code panel become a real third surface?** Eric flagged
   it as interesting, not decided. `D1` should probe whether Compact's

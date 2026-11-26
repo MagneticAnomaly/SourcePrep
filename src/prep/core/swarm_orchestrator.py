@@ -24,7 +24,12 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from prep.core.llm_client import LLMClient, _parse_json_response
 from prep.core.swarm_event_logger import SwarmEventLogger, default_log_dir
 from prep.services.cancellation import PipelinePausedError
-from prep.services.pipeline.holds import HoldAwareMixin, HoldPausedError
+from prep.services.pipeline.holds import (
+    HoldAwareMixin,
+    HoldPausedError,
+    hold_paused_for_llm,
+    raise_hold_paused_for_llm,
+)
 from prep.services.token_telemetry import set_swarm_role
 
 logger = logging.getLogger(__name__)

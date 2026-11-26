@@ -283,7 +283,7 @@
         "prep.daemon.host": {
           "type": "string",
           "default": "127.0.0.1",
-          "description": "SourcePrep daemon host address"
+          "description": "SourcePrep daemon host address: the address the extension binds a daemon it starts to, and the address it connects to. The daemon refuses requests addressed to anything other than 127.0.0.1, localhost or ::1 unless PREP_ALLOWED_HOSTS lists that address."
         },
         "prep.daemon.port": {
           "type": "number",

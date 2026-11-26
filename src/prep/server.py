@@ -29,6 +29,11 @@ from fastapi.staticfiles import StaticFiles
 from prep import __version__
 
 from prep.api.envelope import install_api_exception_handlers
+from prep.api.security import (
+    LoopbackCORSMiddleware,
+    LoopbackHostMiddleware,
+    OriginGuardMiddleware,
+)
 from prep.core import CodeIndex
 from prep.core.events import BroadcastLogHandler, get_event_bus, get_progress_manager
 from prep.core.feature_gate import FeatureGateError
@@ -210,10 +215,16 @@ async def _feature_gate_handler(request, exc: FeatureGateError):
     )
 
 
-# CORS for dashboard (restricted to known origins).
-# Starlette's CORSMiddleware does NOT support wildcard port patterns like
-# "http://localhost:*".  Use allow_origin_regex for port-flexible matching.
-# In development, set PREP_CORS_ALLOW_ALL=1 to revert to allow_origins=["*"].
+# CORS decides which cross-origin pages may read responses. The built
+# dashboard under /ui is same-origin and needs none, so only the desktop
+# app's webview and the origins in PREP_DEV_ORIGINS get read access. Any
+# other localhost port is refused: a page served there (a dev server, a docs
+# preview, a notebook) could otherwise read saved API keys.
+# PREP_CORS_ALLOW_ALL=1 sends "Access-Control-Allow-Origin: *", which lets
+# every website the user opens read every GET response, saved API keys from
+# /global/config included. The Host and Origin guards below do not stop
+# that: they refuse foreign Hosts and cross-site writes, not cross-site
+# reads. Use it only for short local experiments.
 if os.environ.get("PREP_CORS_ALLOW_ALL"):
     app.add_middleware(
         CORSMiddleware,
@@ -224,9 +235,7 @@ if os.environ.get("PREP_CORS_ALLOW_ALL"):
     )
 else:
     app.add_middleware(
-        CORSMiddleware,
-        allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$",
-        allow_origins=["tauri://localhost", "https://tauri.localhost"],
+        LoopbackCORSMiddleware,
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
@@ -250,6 +259,15 @@ async def verify_ipc_token(request: Request, call_next):
             return JSONResponse(status_code=403, content={"success": False, "error": {"message": "Invalid daemon token"}})
 
     return await call_next(request)
+
+
+# Host and Origin checks are added last so they are the outermost layers:
+# a DNS-rebound request (foreign Host) or a cross-site write (foreign Origin)
+# is refused before the token check, CORS or any route runs. Starlette wraps
+# middleware in reverse order of registration, so the Host check, added
+# last, runs first. See prep.api.security for the attacks they stop.
+app.add_middleware(OriginGuardMiddleware)
+app.add_middleware(LoopbackHostMiddleware)
 
 # ── Build Manager (Phase 23 Sprint 14) ────────────────────────────
 # All index caches, build threads, and locks live in the BuildManager
@@ -483,8 +501,8 @@ def _start_project_knowledge_build(project: Project) -> bool:
     """
     return _bm.start_project_knowledge_build(project)
 
-def _start_project_build(project: Project, roots, include_globs, exclude_globs, max_file_bytes: int, hard_limit_bytes: int, use_gitignore: bool = False, included_paths=None) -> bool:
-    return _bm.start_project_build(project, roots, include_globs, exclude_globs, max_file_bytes, hard_limit_bytes, use_gitignore, included_paths=included_paths)
+def _start_project_build(project: Project, roots, include_globs, exclude_globs, max_file_bytes: int, hard_limit_bytes: int, use_gitignore: bool = False, included_paths=None, allow_empty_scope: bool = False) -> bool:
+    return _bm.start_project_build(project, roots, include_globs, exclude_globs, max_file_bytes, hard_limit_bytes, use_gitignore, included_paths=included_paths, allow_empty_scope=allow_empty_scope)
 
 def _start_project_trace_build(project: Project, include_globs=None, exclude_globs=None, max_file_bytes: int = 500_000, hard_limit_bytes: int = 100_000_000, use_gitignore: bool = False) -> bool:
     return _bm.start_project_trace_build(project, include_globs, exclude_globs, max_file_bytes, hard_limit_bytes, use_gitignore)

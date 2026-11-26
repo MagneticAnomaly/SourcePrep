@@ -535,7 +535,7 @@ def api_stage_verdict(
     `{"running"}` only, silently blinding desync detection during paused
     windows. `paused` has a STABLE `current_stage` (worker stopped cleanly
     at checkpoint) so per-stage ordering is well-defined and verdicts are
-    accurate. `pausing`/`cancelling`/`recovering` are EXCLUDED because
+    accurate. `pausing`/`cancelling` are EXCLUDED because
     their `current_stage` is mid-transition — emitting verdicts would
     produce false positives the docstring forbids. See
     `_VERDICT_ELIGIBLE_PHASES` definition for the canonical set.
@@ -549,7 +549,7 @@ def api_stage_verdict(
     current_stage = gslot.get("current_stage") or gslot.get("stage")
     if phase not in _VERDICT_ELIGIBLE_PHASES:
         # Groups can report idle/completed/failed/cancelled/queued plus the
-        # transitional pausing/cancelling/recovering — we only claim a
+        # transitional pausing/cancelling — we only claim a
         # verdict where `current_stage` is stable. Let the idle-branch
         # handle stale displays.
         return None, None
@@ -682,7 +682,7 @@ _NON_RUNNING_PHASES: frozenset[str] = frozenset({
 # §9.3 second-pass audit — phases where `current_stage` is stable enough
 # for per-stage ordering verdicts. `running` (worker actively at stage)
 # and `paused` (worker stopped cleanly at checkpoint) qualify;
-# `pausing`/`cancelling`/`recovering` do NOT because their `current_stage`
+# `pausing`/`cancelling` do NOT because their `current_stage`
 # is mid-transition. Used by `api_stage_verdict` + `_check_disk_consistency`
 # to gate verdict emission without producing false positives.
 # Pinned by `TestVerdictEligiblePhases` in tests/test_phase145_run_session.py.
@@ -924,8 +924,6 @@ def _queue_snapshot_for(api: Api, pid: str) -> Optional[dict[str, Any]]:
 #     flipped to 'running' but the dashboard has not yet committed the SSE
 #     update; isPaused and isRunning are both false on every row → I13
 #     would fire once before the next tick made it pass again.
-#   - I1/I3/I13 during a 'recovering' phase whose current_stage briefly
-#     points at a stale slot — same shape.
 #
 # Requiring the same evidence-signature to be observed on PERSISTENCE
 # consecutive ticks before emitting absorbs both classes without
@@ -2172,7 +2170,7 @@ def watch_until_idle(
             #   1. Persistence gate: the failure must persist across
             #      INVARIANT_PERSISTENCE_TICKS consecutive polls before
             #      firing (absorbs SSE/DOM commit-lag races during
-            #      pause→resume and recovering windows); a shorter streak
+            #      pause→resume windows); a shorter streak
             #      is logged as `invariant_transient`.
             #   2. Dedup: once emitted, identical re-observations are
             #      suppressed until the evidence-signature changes.

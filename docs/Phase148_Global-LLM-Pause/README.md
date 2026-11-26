@@ -62,6 +62,10 @@ Investigation into the serve/build split, per-project controls, global resource 
 5. **Explicit pause/resume is common in IDEs and build tools** (Webpack `suspend()/resume()`, JetBrains Processes dialog, VS Code C/C++ `pauseParsing`). SourcePrep should follow this pattern, not the search-engine atomic-swap pattern.
 6. **UI blue-sky seeds:** global control bar, per-project serve/build pills, resource toggle panel, cost dashboard, freshness envelope indicator, per-project LLM budget.
 
+### Proposal status (2026-11-17)
+
+[`PROPOSAL_global-orchestrator-state-machine-v2.md`](PROPOSAL_global-orchestrator-state-machine-v2.md) supersedes v1. Its independent scrutiny, [`SCRUTINY_v2_global-orchestrator-state-machine.md`](SCRUTINY_v2_global-orchestrator-state-machine.md), found 3 critical defects and 7 product questions (roadmap DEC-9). The next step is a v3 written against current `main`, after those questions are answered.
+
 ### 3. Research Questions
 
 **File:** [`RESEARCH_QUESTIONS.md`](RESEARCH_QUESTIONS.md)

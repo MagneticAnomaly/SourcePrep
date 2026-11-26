@@ -16,7 +16,6 @@ States:
     CANCELLED   — Cancelled by user
     COMPLETED   — All stages finished successfully
     FAILED      — A stage failed (actual error, not pause/cancel)
-    RECOVERING  — Crash detected, restoring from checkpoint
 
 Valid transitions::
 
@@ -33,10 +32,6 @@ Valid transitions::
       │         CANCELLING ──→ CANCELLED
       │
       │         FAILED ←── (stage error from RUNNING)
-      │
-      └──── RECOVERING ──→ RUNNING (resume from checkpoint)
-                   │
-                   └──→ FAILED (recovery failed)
 
 Ownership (Phase 145, 2026-10-06):
     This machine is the canonical store for "is the group's run active",
@@ -93,7 +88,10 @@ Ownership (Phase 145, 2026-10-06):
       ``POST /pipeline/stages/{id}/restore``; Phase 145 M1 review). Takes
       the lock; no event, no history. Journaled (``stage_restored``).
 
-    RECOVERING and CRASH_DETECTED / RECOVERY_* have no callers.
+    Crash recovery is not an S1 state: the journal marks a run whose
+    heartbeat stopped ``crashed`` and the crashed-runs banner offers
+    ``recover_crashed_runs``. RECOVERING and its three events were never
+    fired and were deleted 2026-11-17 (Phase 145 DEC-6).
 """
 
 from __future__ import annotations
@@ -171,7 +169,6 @@ class PipelineState(str, enum.Enum):
     CANCELLED = "cancelled"
     COMPLETED = "completed"
     FAILED = "failed"
-    RECOVERING = "recovering"
 
 
 # ── Transition table ─────────────────────────────────────────────
@@ -181,6 +178,7 @@ class PipelineState(str, enum.Enum):
 
 class Event(str, enum.Enum):
     START = "start"
+    STAGE_RECORDED = "stage_recorded"
     ENQUEUE = "enqueue"                    # No compute capacity → wait in queue
     CAPACITY_AVAILABLE = "capacity_available"  # Slot freed → can start running
     STAGE_COMPLETED = "stage_completed"
@@ -191,9 +189,6 @@ class Event(str, enum.Enum):
     CANCEL = "cancel"
     STAGE_STOPPED = "stage_stopped"
     STAGE_FAILED = "stage_failed"
-    CRASH_DETECTED = "crash_detected"
-    RECOVERY_SUCCEEDED = "recovery_succeeded"
-    RECOVERY_FAILED = "recovery_failed"
     RESET = "reset"
 
 
@@ -258,11 +253,6 @@ _TRANSITIONS: Dict[tuple, PipelineState] = {
     (PipelineState.RUNNING, Event.STAGE_FAILED): PipelineState.FAILED,
     (PipelineState.PAUSING, Event.STAGE_FAILED): PipelineState.FAILED,
 
-    # Crash recovery
-    (PipelineState.IDLE, Event.CRASH_DETECTED): PipelineState.RECOVERING,
-    (PipelineState.RECOVERING, Event.RECOVERY_SUCCEEDED): PipelineState.RUNNING,
-    (PipelineState.RECOVERING, Event.RECOVERY_FAILED): PipelineState.FAILED,
-
     # Reset (return to idle from any terminal state)
     (PipelineState.COMPLETED, Event.RESET): PipelineState.IDLE,
     (PipelineState.FAILED, Event.RESET): PipelineState.IDLE,
@@ -284,7 +274,6 @@ ACTIVE_STATES: Set[PipelineState] = {
     PipelineState.RUNNING,
     PipelineState.PAUSING,
     PipelineState.CANCELLING,
-    PipelineState.RECOVERING,
 }
 
 
@@ -348,6 +337,14 @@ class PipelineGroupStateMachine:
     # stages that an earlier run completed.
     resumed_from: int = 0
     rebuild: bool = False
+    # Opaque forced-rebuild owner. Stop checks this before cancelling a run;
+    # an older confirmation must never cancel or roll back a newer attempt.
+    rebuild_attempt_id: Optional[str] = None
+    # For a run no attempt owns: the reset barrier's written_at and the
+    # project's rebuild attempt id when the run was admitted. Its completion
+    # clears only that barrier and retires only that attempt, never a newer
+    # one admitted meanwhile (DEC-8 review round 3, finding 2).
+    scope_owner: tuple[float | None, str | None] | None = None
     started_at: Optional[float] = None
     finished_at: Optional[float] = None
     error: Optional[str] = None
@@ -450,6 +447,54 @@ class PipelineGroupStateMachine:
             detail="reconciled: paused with all stages complete",
         )
 
+    def _record_stage_result(
+        self, stage: str, result: str, *, detail: str | None = None,
+        advance: bool = False, terminal_only: bool = False,
+    ) -> bool:
+        """Write a stage verdict under S1's lock and append its history."""
+        with self._lock:
+            if stage not in self.stages or (terminal_only and self.state not in TERMINAL_STATES):
+                return False
+            if advance and self.state in TERMINAL_STATES:
+                return False
+            old_state = self.state
+            self.stage_results[stage] = result
+            self.stage_errors.pop(stage, None)
+            if advance:
+                self.current_stage_index += 1
+            record = TransitionRecord(
+                timestamp=time.time(), from_state=old_state, to_state=self.state,
+                event=Event.STAGE_RECORDED, stage_index=self.current_stage_index,
+                detail=detail or f"{stage}={result}",
+            )
+            self.history.append(record)
+            if len(self.history) > self._max_history:
+                self.history = self.history[-self._max_history:]
+        self._notify_transition(record)
+        return True
+
+    def mark_stage_skipped(self, stage: str, *, advance: bool = False) -> bool:
+        return self._record_stage_result(stage, "skipped", advance=advance)
+
+    def mark_user_stopped(self, stage: str) -> bool:
+        return self._record_stage_result(stage, "user_stopped")
+
+    def mark_restored_from_backup(self, stage: str, *, advance: bool = False) -> bool:
+        return self._record_stage_result(stage, "restored_from_backup", advance=advance)
+
+    def mark_prior_stages_completed(self, count: int) -> None:
+        """Record the stages before a resume/hydration frontier in one lock hold."""
+        with self._lock:
+            for stage in self.stages[:max(0, min(count, len(self.stages)))]:
+                self.stage_results[stage] = "completed"
+                self.history.append(TransitionRecord(
+                    timestamp=time.time(), from_state=self.state, to_state=self.state,
+                    event=Event.STAGE_RECORDED, stage_index=self.current_stage_index,
+                    detail=f"{stage}=completed",
+                ))
+            if len(self.history) > self._max_history:
+                self.history = self.history[-self._max_history:]
+
     def record_restored_from_backup(self, stage: str) -> bool:
         """Mark ``stage`` ``"restored_from_backup"`` in a run that has ended.
 
@@ -460,12 +505,55 @@ class PipelineGroupStateMachine:
         (module docstring, Known gaps). Returns False, writing nothing, for
         a run that is not terminal or does not cover ``stage``.
         """
+        return self._record_stage_result(
+            stage, "restored_from_backup", terminal_only=True,
+        )
+
+    def fail_completed_stage(self, stage: str, detail: str) -> bool:
+        """Fail ``stage`` after ``STAGE_COMPLETED`` has already moved past it.
+
+        The write guard and the post-structural check reject a stage's
+        output in its completion handler, after ``STAGE_COMPLETED`` recorded
+        the stage and advanced the index. A plain ``STAGE_FAILED`` there
+        failed the next stage (or, after a group's last stage, none) while
+        the journal failed the guarded one. This moves the index back to
+        ``stage`` and fails it in one lock hold, so S1 and the journal name
+        the same stage. Returns False, changing nothing, when the run cannot
+        take ``STAGE_FAILED`` or ``stage`` is not one of its stages.
+        """
         with self._lock:
-            if self.state not in TERMINAL_STATES or stage not in self.stages:
+            if stage not in self.stages or (self.state, Event.STAGE_FAILED) not in _TRANSITIONS:
                 return False
-            self.stage_results[stage] = "restored_from_backup"
-            self.stage_errors.pop(stage, None)
-            return True
+            frontier = self.current_stage_index
+            self.current_stage_index = self.stages.index(stage)
+            record = self._transition_locked(Event.STAGE_FAILED, detail)
+            if record is None:
+                self.current_stage_index = frontier
+                return False
+        self._notify_transition(record)
+        return True
+
+    def cancel_after_pause_flush(self) -> bool:
+        """Closes a run whose Stop arrived while its pause was flushing.
+
+        The worker has left its slot, so there is no later STAGE_STOPPED to
+        complete CANCELLING. S1 closes as cancelled; the orchestrator then
+        performs its normal journal, scheduler, and marker retirement.
+        """
+        with self._lock:
+            if self.state not in (PipelineState.PAUSING, PipelineState.PAUSED, PipelineState.CANCELLING):
+                return False
+            old_state = self.state
+            self.state = PipelineState.CANCELLED
+            self.finished_at = time.time()
+            record = TransitionRecord(
+                timestamp=time.time(), from_state=old_state, to_state=self.state,
+                event=Event.STAGE_STOPPED, stage_index=self.current_stage_index,
+                detail="cancel completed after pause flush",
+            )
+            self.history.append(record)
+        self._notify_transition(record)
+        return True
 
     def can_transition(self, event: Event) -> bool:
         """Check if a transition is valid without performing it."""
@@ -592,10 +680,6 @@ class PipelineGroupStateMachine:
         elif event == Event.RESUME:
             self.finished_at = None
             self.error = None
-
-        elif event == Event.RECOVERY_FAILED:
-            self.error = detail or "Crash recovery failed"
-            self.finished_at = now
 
         elif event == Event.RESET:
             self.current_stage_index = 0

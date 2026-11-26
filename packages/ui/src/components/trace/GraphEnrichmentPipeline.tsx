@@ -84,7 +84,6 @@ export interface GraphEnrichmentPipelineProps {
   inferredEdgesRunning?: boolean;
   epistemicRunning?: boolean;
   clusterRunning?: boolean;
-  atlasRunning?: boolean;
   deepeningRunning?: boolean;
   groupReasoningRunning?: boolean;
   fastKnowledgeBuilding?: boolean;
@@ -167,7 +166,8 @@ export interface GraphEnrichmentPipelineProps {
   onStageRestored?: (stageId: string, snapshotId: string) => void;
   /** Phase 114: reset barrier banner above the stage groups */
   barrier?: BarrierStatus;
-  onClearBarrier?: () => void;
+  /** May return a promise; rejecting means the barrier was not cleared. */
+  onClearBarrier?: () => unknown;
   /** Phase 114: pipeline health snapshot rendered as badge in header */
   health?: PipelineHealth;
   /** Phase 117: trigger a scoped rebuild from ProvenanceChip drift/recovered_stub
@@ -175,7 +175,8 @@ export interface GraphEnrichmentPipelineProps {
    *  (Phase 117b), so this prop is now reachable only from per-stage drift chips. */
   onRebuild?: (scope: RebuildScope) => void;
   /** Phase 117: stop the currently-running rebuild (from RebuildingRow). */
-  onStopRebuild: () => void;
+  /** May return a promise; rejecting means the rebuild was not stopped. */
+  onStopRebuild: () => unknown;
   /** Phase 117: per-stage rebuild provenance keyed by stage_id (from /pipeline/status). */
   rebuildProvenance?: Record<string, StageRebuildProvenance>;
   /** Plan 2026-09-08 (S2/C2): archeology snapshot status, its own block on
@@ -531,7 +532,6 @@ function computeEpistemicState(
   ep?: EpistemicStatus,
   running?: boolean,
   clusterRunning?: boolean,
-  atlasRunning?: boolean,
   deepeningRunning?: boolean,
   deepKnowledgeBuilding?: boolean
 ): StageState {
@@ -545,7 +545,7 @@ function computeEpistemicState(
   // few seconds of a new run.
   if (running || ep?.running) return 'running';
   // SSE flags as forward-progression hint (only when API doesn't claim this stage is running)
-  if (clusterRunning || atlasRunning || deepeningRunning || deepKnowledgeBuilding) return 'complete';
+  if (clusterRunning || deepeningRunning || deepKnowledgeBuilding) return 'complete';
   // Cold state checks
   if (!trace.exists) return 'disabled';
   if (!aug || !aug.enabled || aug.augmented_nodes === 0) return 'disabled';
@@ -559,14 +559,13 @@ function computeModuleState(
   ep?: EpistemicStatus,
   mod?: ModuleStatus,
   running?: boolean,
-  atlasRunning?: boolean,
   deepeningRunning?: boolean,
   deepKnowledgeBuilding?: boolean
 ): StageState {
   // F-NEW-3 (Phase 118): see computeEnrichmentState — honor THIS stage's
   // running flag first.
   if (running || mod?.running) return 'running';
-  if (atlasRunning || deepeningRunning || deepKnowledgeBuilding) return 'complete';
+  if (deepeningRunning || deepKnowledgeBuilding) return 'complete';
   // Cold state checks
   if (!ep || !ep.enabled || ep.enriched_nodes === 0) return 'disabled';
   if (!mod || !mod.enabled) return 'not_built';
@@ -578,14 +577,14 @@ function computeAtlasState(
   ep?: EpistemicStatus,
   mod?: ModuleStatus,
   atlas?: AtlasStatus,
-  running?: boolean,
   deepeningRunning?: boolean,
   deepKnowledgeBuilding?: boolean,
   deep?: DeepeningStatus
 ): StageState {
   // F-NEW-3 (Phase 118): see computeEnrichmentState — honor THIS stage's
-  // running flag first.
-  if (running || atlas?.running) return 'running';
+  // running flag first. Atlas is a finalize stage; its own status is the
+  // only running signal (the deep-group atlasRunning flag was dead, E16).
+  if (atlas?.running) return 'running';
   if (deepeningRunning || deepKnowledgeBuilding) return 'complete';
   // Cold state checks
   if (!ep || !ep.enabled || ep.enriched_nodes === 0) return 'disabled';
@@ -1050,7 +1049,6 @@ export function GraphEnrichmentPipeline({
   inferredEdgesRunning = false,
   epistemicRunning = false,
   clusterRunning = false,
-  atlasRunning = false,
   deepeningRunning = false,
   groupReasoningRunning = false,
   fastKnowledgeBuilding = false,
@@ -1371,7 +1369,7 @@ export function GraphEnrichmentPipeline({
   })();
 
   // 4. Epistemic Enrichment (Thinking)
-  const enrichmentState = computeEpistemicState(trace, augmentation, epistemic, epistemicRunning, clusterRunning, atlasRunning, deepeningRunning, deepKnowledgeBuilding);
+  const enrichmentState = computeEpistemicState(trace, augmentation, epistemic, epistemicRunning, clusterRunning, deepeningRunning, deepKnowledgeBuilding);
   const enrichmentStats = (() => {
     // §9.3 #30 — see structuralStats above.
     const safeState = resolveRow('enrichment', enrichmentState);
@@ -1391,7 +1389,7 @@ export function GraphEnrichmentPipeline({
   })();
 
   // 5. Cluster Synthesis (Thinking)
-  const clusteringState = computeModuleState(epistemic, modules, clusterRunning, atlasRunning, deepeningRunning, deepKnowledgeBuilding);
+  const clusteringState = computeModuleState(epistemic, modules, clusterRunning, deepeningRunning, deepKnowledgeBuilding);
   const clusteringStats = (() => {
     // §9.3 #30 — see structuralStats above.
     const safeState = resolveRow('clustering', clusteringState);
@@ -1403,7 +1401,7 @@ export function GraphEnrichmentPipeline({
   })();
 
   // 6. Atlas Building (Thinking)
-  const atlasState = computeAtlasState(epistemic, modules, atlas, atlasRunning, deepeningRunning, deepKnowledgeBuilding, deepening);
+  const atlasState = computeAtlasState(epistemic, modules, atlas, deepeningRunning, deepKnowledgeBuilding, deepening);
   const atlasStats = (() => {
     // §9.3 #30 — see structuralStats above. Atlas is in the finalize group.
     // §9.3 #33 PR-F F4 — gate ONLY on safeState. The previous form ORed the
@@ -1553,7 +1551,7 @@ export function GraphEnrichmentPipeline({
         if (groupReasoningRunning || groupReasoning?.slot_phase === 'running' || groupReasoning?.running) return 'running' as StageState;
         if (!epistemic?.enabled || !epistemic?.enriched_nodes) return 'disabled' as StageState;
         // If a later stage is running or already complete, group_reasoning must have finished
-        if (clusterRunning || atlasRunning || deepeningRunning || deepKnowledgeBuilding) return 'complete' as StageState;
+        if (clusterRunning || deepeningRunning || deepKnowledgeBuilding) return 'complete' as StageState;
         if (clusteringState === 'complete' || atlasState === 'complete' || deepeningState === 'complete' || deepeningState === 'stale') return 'complete' as StageState;
         if (groupReasoning?.enabled && groupReasoning?.group_count > 0) return 'complete' as StageState;
         return 'not_built' as StageState;
@@ -1568,7 +1566,7 @@ export function GraphEnrichmentPipeline({
         const groupReasoningState: StageState = (() => {
           if (groupReasoningRunning || groupReasoning?.slot_phase === 'running' || groupReasoning?.running) return 'running';
           if (!epistemic?.enabled || !epistemic?.enriched_nodes) return 'disabled';
-          if (clusterRunning || atlasRunning || deepeningRunning || deepKnowledgeBuilding) return 'complete';
+          if (clusterRunning || deepeningRunning || deepKnowledgeBuilding) return 'complete';
           if (clusteringState === 'complete' || atlasState === 'complete' || deepeningState === 'complete' || deepeningState === 'stale') return 'complete';
           if (groupReasoning?.enabled && groupReasoning?.group_count > 0) return 'complete';
           return 'not_built';
@@ -1967,7 +1965,7 @@ export function GraphEnrichmentPipeline({
   const anyPipelineActive = !!(
     inferredEdgesRunning || augmenting || validating || fastKnowledgeBuilding
     || epistemicRunning || groupReasoningRunning || clusterRunning
-    || atlasRunning || deepeningRunning || deepKnowledgeBuilding
+    || deepeningRunning || deepKnowledgeBuilding
     || finalizeGroupRunning
   );
   const traceNotBuilt = !trace.exists && !trace.building && !isRebuilding && !anyPipelineActive;
@@ -2107,13 +2105,15 @@ export function GraphEnrichmentPipeline({
             currentStageLabel={currentStageLabel}
             percent={overallRebuildPercent}
             onStop={onStopRebuild}
+            apiClient={apiClient}
+            projectId={projectId}
           />
         </div>
       )}
 
       {/* ── Phase 114: Reset Barrier Banner ─────────── */}
       {barrier?.active && (
-        <BarrierIndicator barrier={barrier} onClear={onClearBarrier} pipelineActive={anyPipelineActive || isRebuilding} />
+        <BarrierIndicator barrier={barrier} onClear={onClearBarrier} pipelineActive={anyPipelineActive || isRebuilding} apiClient={apiClient} projectId={projectId} />
       )}
 
       {/* ── Phase 114: Pipeline Health Badge ─────────── */}

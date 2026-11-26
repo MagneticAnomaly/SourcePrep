@@ -212,8 +212,6 @@ describe('step 2 — positional rules (live runs only)', () => {
     expect(r('complete', 'audit', live('pausing', 'rules'))).toBe('not_built');
     expect(r('complete', 'audit', live('cancelling', 'rules'))).toBe('not_built');
     expect(r('complete', 'audit', live('queued', 'rules'))).toBe('not_built');
-    // RECOVERING is not positional: nothing fires CRASH_DETECTED.
-    expect(r('complete', 'audit', live('recovering', 'rules'))).toBe('complete');
   });
 
   it('legacy props: a current stage with no phase anchors like a running group', () => {
@@ -319,7 +317,7 @@ describe('groupRunViewsFrom', () => {
   it('A4: no journal view while any live run is active, even with stale last_runs', () => {
     // SSE delivers a fresh fast_sync run before the next poll nulls last_runs.
     const lastRuns = { fast_sync: null, deep_enrichment: null, finalize: last({ antibodies: 'completed' }) };
-    for (const phase of ['queued', 'running', 'pausing', 'cancelling', 'recovering'] as const) {
+    for (const phase of ['queued', 'running', 'pausing', 'cancelling'] as const) {
       const v = groupRunViewsFrom(
         { fast_sync: run('fast_sync', phase, 'structural', {}), deep_enrichment: null, finalize: null },
         lastRuns,
@@ -376,7 +374,7 @@ describe('helpers', () => {
     for (const phase of ['queued', 'running', 'pausing', 'paused', 'cancelling']) {
       expect(positionalAnchor(live(phase, 'catalogue'))).toBe('catalogue');
     }
-    for (const phase of ['completed', 'failed', 'cancelled', 'idle', 'recovering']) {
+    for (const phase of ['completed', 'failed', 'cancelled', 'idle']) {
       expect(positionalAnchor(live(phase, 'catalogue'))).toBeUndefined();
     }
     expect(positionalAnchor(live('running'))).toBeUndefined();

@@ -22,6 +22,12 @@ export default function Page() {
           </p>
           <ul className="list-disc pl-5 text-sm text-text-muted">
             <li><code>--port</code>: Port to listen on (default: 8400).</li>
+            <li>
+              <code>--host</code>: Address to bind (default: <code>127.0.0.1</code>). The daemon
+              answers only requests addressed to a loopback name, so for any other address list
+              the names clients use in <code>PREP_ALLOWED_HOSTS</code>;{' '}
+              <code>prep serve</code> warns at startup when they are missing.
+            </li>
             <li><code>--reload</code>: Enable auto-reload (for development).</li>
           </ul>
           <p className="text-sm mt-2 text-text-muted">

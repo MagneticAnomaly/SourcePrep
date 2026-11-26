@@ -177,10 +177,12 @@ F2_SITES: list[tuple[object, int]] = [
     # _segment_prompt_for) before _generate_root_atlas, plus 4 prompt
     # imports — shifting all four sites down. Re-anchored again after T-S2.4
     # added _atlas_deep_dirs + threaded extra_deep_dirs to 4 call sites.
+    # Re-anchored 2026-11-17: M3c Gate 1 (8d67ff94) added the hold-result
+    # conversions above the last three sites, shifting them by +8.
     (atlas_generator_mod, 260),
-    (atlas_generator_mod, 736),
-    (atlas_generator_mod, 884),
-    (atlas_generator_mod, 1045),
+    (atlas_generator_mod, 744),
+    (atlas_generator_mod, 892),
+    (atlas_generator_mod, 1053),
     # group_reasoning.py — GroupReasoningEngine.  Three direct dispatch sites.
     # Re-anchored 2026-09-08 (plan O8 / H4.3): _synthesize_incremental and
     # _coordinator_client were inserted before analyze_group_with_angle, and
@@ -202,9 +204,10 @@ F2_SITES: list[tuple[object, int]] = [
     # Step 2 Follow-up B (C1 routing fix) swapped the if/elif at line
     # 1013 and pulled in a 9-line comment block, shifting the third
     # llm.generate site +9 (1420 → 1429).
-    (concept_seeder_mod, 341),
-    (concept_seeder_mod, 933),
-    (concept_seeder_mod, 1438),
+    # Re-anchored 2026-11-17: M3c Gate 1 (8d67ff94) shifted all three by +3.
+    (concept_seeder_mod, 344),
+    (concept_seeder_mod, 936),
+    (concept_seeder_mod, 1441),
 ]
 
 

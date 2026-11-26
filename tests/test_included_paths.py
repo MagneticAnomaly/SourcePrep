@@ -69,6 +69,19 @@ def scoped_repo(tmp_path: Path) -> Path:
     return repo
 
 
+def _seed_populated_manifest(idx_dir: Path) -> None:
+    """Make ``idx_dir`` read as a populated CodeIndex.
+
+    An explicit Knowledge Scope clear on a populated index is the case the
+    empty-scope writer exists for, and the only empty build a populated
+    index accepts (``allow_empty_scope``). A guard that ran against a
+    directory with no manifest would pass even if that build were refused.
+    """
+    (idx_dir / "manifest.json").write_text(
+        json.dumps({"count": 12, "build": {"mode": "full", "files_total": 6}})
+    )
+
+
 @pytest.fixture
 def registry(tmp_path: Path) -> ProjectRegistry:
     """Create an isolated ProjectRegistry for testing."""
@@ -425,15 +438,17 @@ class TestBuildWithIncludedPaths:
         (idx_dir / ".checkpoints" / "run-deadbeef" / "trace_nodes.jsonl").write_text(
             '{"snapshot":true}\n'
         )
+        _seed_populated_manifest(idx_dir)
 
-        # Run an empty-scope build — equivalent to "user cleared the
-        # Knowledge Scope and the watcher fired".
+        # Run an empty-scope build — the scope build that follows a user's
+        # explicit Knowledge Scope clear.
         embedder = FakeEmbedder()
         idx = CodeIndex(index_dir=idx_dir, embedder=embedder)
         idx.build(
             repo_root=scoped_repo,
             include_globs=["**/*.py", "**/*.md"],
             included_paths=[],
+            allow_empty_scope=True,
         )
 
         # CodeIndex itself is empty — that's the design.
@@ -513,14 +528,17 @@ class TestBuildWithIncludedPaths:
         (idx_dir / "fts.sqlite3").write_bytes(stale_fts_bytes)
         (idx_dir / "fts.sqlite3-wal").write_bytes(b"STALE_WAL")
         (idx_dir / "fts.sqlite3-shm").write_bytes(b"STALE_SHM")
+        _seed_populated_manifest(idx_dir)
 
-        # Run an empty-scope build.
+        # Run an empty-scope build — the scope build that follows a user's
+        # explicit Knowledge Scope clear.
         embedder = FakeEmbedder()
         idx = CodeIndex(index_dir=idx_dir, embedder=embedder)
         idx.build(
             repo_root=scoped_repo,
             include_globs=["**/*.py", "**/*.md"],
             included_paths=[],
+            allow_empty_scope=True,
         )
 
         # 1. fts.sqlite3 is the new file — not the stale bytes.
@@ -542,6 +560,8 @@ class TestBuildWithIncludedPaths:
         assert not (idx_dir / "fts.sqlite3-shm").exists(), (
             "Stale fts.sqlite3-shm survived the empty-scope build."
         )
+        manifest = json.loads((idx_dir / "manifest.json").read_text())
+        assert manifest["build"]["mode"] == "empty_scope"
 
 
 # ---------------------------------------------------------------------------

@@ -12,6 +12,40 @@ from typing import Any, Dict, List, Optional
 
 TRACE_MANIFEST_VERSION = "1.0"
 
+# Edge kinds where the source depends on the target: changing the target can
+# break the source. Impact analysis (prep_impact, the pre-edit brief) follows
+# only these by default, because documentation edges ("references",
+# "links_to") outnumber imports in a doc-heavy repository and pushed real
+# importers past the result caps. "configures" is the federated-graph edge
+# from a config file to the runtime discovery it configures (Phase 151).
+DEPENDENCY_EDGE_KINDS: tuple[str, ...] = (
+    "imports", "calls", "inherits", "implements", "configures",
+)
+
+# Edge kinds from documentation to the files it mentions. Impact reports
+# them as a count beside the dependents instead of mixing them in.
+DOC_REFERENCE_EDGE_KINDS: tuple[str, ...] = ("references", "links_to")
+
+# Languages whose files the graph can find dependents of: the Rust analyzer
+# (prep_parser::parse_file) extracts their imports, links or references and
+# the resolver maps them to files. A file in any other language has no
+# dependents in the graph even when other files use it, so an empty impact
+# list is not evidence. C and C++ are absent: #include targets are recorded
+# but never resolved to files.
+DEPENDENCY_PARSED_LANGUAGES = frozenset({
+    "python", "typescript", "javascript", "go", "rust", "java", "markdown",
+})
+
+# Languages in DEPENDENCY_PARSED_LANGUAGES with a common dependency form the
+# graph does not track, and what that form is. Impact on such a file says
+# its list may be incomplete instead of asserting there are no dependents.
+PARTIAL_DEPENDENCY_LANGUAGES: dict[str, str] = {
+    "rust": (
+        "Rust `mod` declarations and grouped `use crate::{...}` imports are not "
+        "tracked, so a module reached only through them shows no dependents"
+    ),
+}
+
 PYTHON_EXTENSIONS = {".py"}
 TYPESCRIPT_EXTENSIONS = {".ts", ".tsx", ".js", ".jsx"}
 GO_EXTENSIONS = {".go"}

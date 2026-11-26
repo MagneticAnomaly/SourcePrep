@@ -16,7 +16,8 @@ export interface UsePipelineHealthReturn {
  * - Skips when document.hidden or another fetch is in flight.
  * - Resets state on project change.
  * - Returns refetch() for action-triggered refresh (e.g. after a stage restore).
- * - Returns clearBarrier() that calls the DELETE endpoint then refetches.
+ * - Returns clearBarrier() that calls the DELETE endpoint, refetches, and
+ *   rejects when the barrier could not be cleared.
  */
 export function usePipelineHealth(
   projectId: string | null,
@@ -49,10 +50,12 @@ export function usePipelineHealth(
     if (!projectId) return
     try {
       await api.clearResetBarrier(projectId)
-    } catch {
-      // surfaced via subsequent refetch returning barrier still active
+    } finally {
+      // Refresh either way, then let a failure reach the caller: the
+      // rebuild dialog's Keep current data closes only on a real clear
+      // (a 409 while a rollback holds the fence included).
+      await refetch()
     }
-    await refetch()
   }, [api, projectId, refetch])
 
   // Reset state on project change

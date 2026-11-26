@@ -119,7 +119,6 @@ const phase30Fixture: GraphEnrichmentPipelineProps = {
   deepCurrentStage: undefined,
   epistemicRunning: false,
   clusterRunning: false,
-  atlasRunning: false,
   deepeningRunning: false,
   groupReasoningRunning: false,
   deepKnowledgeBuilding: false,

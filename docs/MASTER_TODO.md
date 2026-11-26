@@ -85,27 +85,24 @@ The list below covers phases opened after the original 1-19 sequence.
 These don't all carry per-phase TODO.md files; the README.md plus the
 per-phase RESULTS.md is authoritative.
 
-- **Phase 150 (Dashboard-IA-Redesign) — reoriented 2026-09-08; scoping,
-  no implementation.** Tracker: `docs/Phase150_Dashboard-IA-Redesign/TODO.md`;
-  scopes S0–S9 in `01_REORIENTATION_2026-09-08.md`.
-  Research (R1–R6) complete and reviewed. Since then **Phase 148's S0
-  proposal (§7 UI), the archeology Sonnet packet (S3 adds a panel), and a
-  sidebar handoff all target the same chrome + sidebar** — so chrome (S2)
-  and sidebar (S3) specs now *precede* the D1 panel-grid pass instead of
-  following it. Decisions held: no free-form arrangement, no per-user
-  layout persistence, Compact = small desktop-app window.
-  **Decided 2026-09-08:** code merges wait on the archeology UI packet +
-  Phase 148 review + branch→main; Phase 150 owns chrome/sidebar/Compact
-  (148 + archeology deliver requirements); Compact = fresh · running ·
-  agent-context · alerts with Pause All; Storybook is the spec home for
-  the new components. Nothing blocking on Eric.
-  **Can proceed now, docs only:** S2 chrome spec, S4 compact spec, S5
-  reworks, S7 registry rule (`devOnly` for new panels). **Quick wins**
-  (grid width fix, `devOnly` on 11 panels, dead code) design now, merge
-  when in-flight work lands. **Retracted 2026-09-08:** the "Knowledge
-  Status vs Graph Scope contradiction" — two denominators by design;
-  it is a labeling issue for D1.
-  **Largest untouched area:** accessibility — nothing was audited.
+- **Phase 150 (Dashboard-IA-Redesign) — designed and planned; build not
+  started; plan reviewed 2026-11-17 and found not ready to execute.**
+  Tracker: `docs/Phase150_Dashboard-IA-Redesign/TODO.md`; review +
+  per-task readiness: `02_REVIEW_2026-11-17_plan-critique.md`.
+  **Shipped:** D1a left edge (row indicators + operations panel, A1 two
+  toggles) 2026-09-11; auto-run single authority 2026-09-16 (supersedes
+  Phase 148's Serve/Build split for this phase); archeology launch / waves
+  / freeze-badge states. **Designed:** D1b Rev 2 panel grid (single
+  committed design). **Planned:** `D1b_PLAN` T0–T18 — only Task 0's merge
+  landed (`5864bc6e`); install, baselines and boot check outstanding.
+  **Never written:** S2 chrome, S3 sidebar, S4 Compact.
+  **Review (impeccable, 22/40, 5 verified P1s):** grid built ahead of its
+  chrome and Compact; 25 plan claims drifted/false (ProjectTabs live, I16
+  taken, docs-site build breaks, T12 collides with uncommitted DEC-8 work);
+  explore hidden by default; pinned "Agent" is Paperclip config, not the
+  user's agent; status/snippet/guide deleted with no home.
+  **Blocking Eric:** sequencing, Agent pane, Search, and whether the
+  2026-09-08 merge gate is lifted.
 - **Phase 145 (Pipeline-UI-Reliability) — state ownership roadmap
   2026-10-06.** The June state-machine re-centering was diagnosed but
   never executed; corpus re-verified against code (28 corrections),

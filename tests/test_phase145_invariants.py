@@ -619,22 +619,6 @@ def test_I13_cancelled_phase_is_na(page: Page) -> None:
     assert I13_current_stage_decoration_exists(page, api).passed
 
 
-def test_I13_fires_for_recovering_phase(page: Page) -> None:
-    # Adversarial review (2026-06-22): recovering was in the phase set but
-    # had no test. Daemon restart mid-stage — current_stage points to the
-    # stage being recovered; indicator must mark it.
-    page.set_content(
-        _html(
-            _row("group_reasoning", "running"),  # no current indicator
-            _row("clustering", "pending"),
-        )
-    )
-    api = {"deep_enrichment": {"phase": "recovering", "current_stage": "group_reasoning"}}
-    r = I13_current_stage_decoration_exists(page, api)
-    assert not r.passed
-    assert r.evidence["failures"][0]["phase"] == "recovering"
-
-
 def test_I13_fires_for_pausing_phase(page: Page) -> None:
     page.set_content(_html(_row("structural", "pausing")))  # no current indicator
     api = {"fast_sync": {"phase": "pausing", "current_stage": "structural"}}
@@ -767,7 +751,7 @@ def test_I13_passes_when_all_active_groups_collapsed(page: Page) -> None:
     api = {
         "fast_sync": {"phase": "running", "current_stage": "structural"},
         "deep_enrichment": {"phase": "paused", "current_stage": "enrichment"},
-        "finalize": {"phase": "recovering", "current_stage": "atlas"},
+        "finalize": {"phase": "cancelling", "current_stage": "atlas"},
     }
     r = I13_current_stage_decoration_exists(page, api)
     assert r.passed

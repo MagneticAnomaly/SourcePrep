@@ -35,15 +35,6 @@ _MAX_CONCEPT_TITLES = 3
 _MAX_DEPENDENT_NAMES = 4
 _MAX_OBS_SNIPPET = 90
 
-# Edge kinds that are documentation, not dependency (bug-6.2 class):
-# counting them as "direct dependents" would have docs dominate the
-# brief — and the HUB threshold — in a 46%-markdown corpus.
-_NON_DEPENDENCY_EDGE_KINDS = {"references", "links_to", "contains"}
-
-# Cap for the neighbor query; counts above this are reported as N+ ("50+
-# direct dependents") rather than traversed further.
-_MAX_DEPENDENT_SCAN = 200
-
 
 def _relativize(proj_path: str, requested: str) -> str:
     """Normalize an absolute-or-relative path to project-relative."""
@@ -95,6 +86,7 @@ def _anchored_observations(project_id: str, rel_path: str) -> dict[str, Any]:
 def _direct_dependents(project_id: str, rel_path: str) -> dict[str, Any]:
     """In-edge count and a sample of names from the trace graph."""
     from prep.core.ids import stable_file_node_id
+    from prep.core.trace.models import DEPENDENCY_EDGE_KINDS
     from prep.server import _get_project_trace_index
     from prep.services.project_helpers import require_project
 
@@ -109,25 +101,30 @@ def _direct_dependents(project_id: str, rel_path: str) -> dict[str, Any]:
     if node is None:
         return {"count": 0, "names": [], "hub": False}
 
-    neighbors = trace_idx.get_neighbors(
-        node_id, direction="in", max_nodes=_MAX_DEPENDENT_SCAN
-    )
-    sources = []
-    for edge in neighbors.get("in_edges", []):
-        # Doc cross-references and intra-file containment are not
-        # dependencies (bug-6.2 class — a live corpus has thousands of
-        # doc->code 'references' edges).
-        if edge.get("kind", "") in _NON_DEPENDENCY_EDGE_KINDS:
-            continue
-        src = edge.get("source", "")
-        # Only file-level sources are actionable dependents.
-        if src.startswith("file:"):
-            sources.append(src[5:])
-    count = min(len(sources), _MAX_DEPENDENT_SCAN)
+    # Counted by the same helper and edge kinds as prep_impact's
+    # total_direct, so the brief and the tool report the same number.
+    # Documents are excluded by construction (bug-6.2 class — a live
+    # corpus has thousands of doc->code 'references' edges that would
+    # dominate the brief and the HUB test), and distinct importers are
+    # counted before any cap, because the parser emits one edge per
+    # import statement.
+    direct = trace_idx.get_direct_dependents(node_id, edge_kinds=DEPENDENCY_EDGE_KINDS)
+    names: list[str] = []
+    for item in direct["dependents"]:
+        source = str(item["edge"].get("source", ""))
+        path = item["node"].get("file_path") or (
+            source[5:] if source.startswith("file:") else source
+        )
+        if path and path not in names:
+            names.append(path)
+        if len(names) >= _MAX_DEPENDENT_NAMES:
+            break
+    count = int(direct["total"])
     return {
         "count": count,
-        "capped": len(sources) >= _MAX_DEPENDENT_SCAN,
-        "names": sources[:_MAX_DEPENDENT_NAMES],
+        # The edge window filled, so the count is a lower bound.
+        "capped": bool(direct["truncated"]),
+        "names": names,
         "hub": count >= _HUB_IN_DEGREE,
     }
 

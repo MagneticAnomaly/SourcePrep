@@ -7,12 +7,29 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from .models import SUPPORTED_LANGUAGES
+from .models import (
+    DEPENDENCY_EDGE_KINDS,
+    DEPENDENCY_PARSED_LANGUAGES,
+    DOC_REFERENCE_EDGE_KINDS,
+    PARTIAL_DEPENDENCY_LANGUAGES,
+    SUPPORTED_LANGUAGES,
+)
 
 logger = logging.getLogger(__name__)
+
+# Upper bound on the document in-edges read to count doc references; a
+# count above it is reported as the bound.
+_MAX_DOC_REFERENCE_SCAN = 500
+
+# Upper bound on the in-edges read per node to find its direct dependents.
+# The parser emits one edge per import statement, so a hub's in-edges can
+# outnumber its importers many times over; the bound is set well above any
+# real hub's edge count and a full window is reported as truncation.
+_MAX_DEPENDENT_EDGE_SCAN = 5000
 
 # --- Rust engine availability (set in core/__init__.py) ---
 try:
@@ -563,49 +580,127 @@ class TraceIndex:
 
         return "\n".join(lines)
 
-    def get_impact_graph(
+    def get_direct_dependents(
         self,
         node_id: str,
-        max_hops: int = 2,
-        max_nodes: int = 30,
-    ) -> Dict[str, Any]:
-        """BFS reverse traversal: everything that depends on ``node_id``.
+        edge_kinds: Sequence[str] | None = DEPENDENCY_EDGE_KINDS,
+        max_edges: int = _MAX_DEPENDENT_EDGE_SCAN,
+    ) -> dict[str, Any]:
+        """Distinct sources of ``node_id``'s in-edges of ``edge_kinds``.
 
-        Follows in-edges only (callers, importers) up to ``max_hops`` hops.
-        Returns LOD-compressed result: distance-1 nodes get full signature,
-        distance-2+ nodes get file path + name only.
+        Sources are counted before any cap on what a caller shows: a file
+        that imports the target on sixty lines is one dependent, and
+        capping edges first let it crowd every other importer out.
+        ``prep_impact`` and the pre-edit brief both count through here so
+        they report the same number. ``edge_kinds=None`` follows every
+        kind.
 
         Returns::
 
             {
-                "target": {node info},
-                "dependents": [{"path", "name", "kind", "distance", "signature"}],
-                "total_dependents": int,
+                "dependents": [{"edge": dict, "node": dict}],  # one per source,
+                                                               # in edge order
+                "total": int,
+                "truncated": bool,  # the edge window filled, so more may exist
             }
         """
         if not self._loaded:
             self.load()
 
+        kinds = list(edge_kinds) if edge_kinds else None
+        neighbors = self.get_neighbors(
+            node_id, direction="in", edge_kinds=kinds, max_nodes=max_edges
+        )
+        in_edges = neighbors.get("in_edges", [])
+        # Look nodes up by id rather than zipping: the Rust backend omits a
+        # node it cannot find, which would shift every later pairing.
+        nodes_by_id = {
+            n.get("id"): n for n in neighbors.get("in_nodes", []) if n.get("id")
+        }
+        seen: set[str] = set()
+        dependents: list[dict[str, Any]] = []
+        for edge in in_edges:
+            source = edge.get("source", "")
+            if not source or source == node_id or source in seen:
+                continue
+            seen.add(source)
+            node = nodes_by_id.get(source) or self._nodes.get(source) or {
+                "id": source, "name": source, "kind": "", "file_path": "",
+            }
+            dependents.append({"edge": edge, "node": node})
+        return {
+            "dependents": dependents,
+            "total": len(dependents),
+            "truncated": len(in_edges) >= max_edges,
+        }
+
+    def get_impact_graph(
+        self,
+        node_id: str,
+        max_hops: int = 2,
+        max_nodes: int = 30,
+        edge_kinds: Sequence[str] | None = DEPENDENCY_EDGE_KINDS,
+    ) -> Dict[str, Any]:
+        """BFS reverse traversal: everything that depends on ``node_id``.
+
+        Follows in-edges of ``edge_kinds`` only (importers, callers,
+        subclasses by default; ``None`` follows every kind) up to
+        ``max_hops`` hops. Returns LOD-compressed result: distance-1 nodes
+        get full signature, distance-2+ nodes get file path + name only.
+
+        Returns::
+
+            {
+                "target": {node info, including "language"},
+                "dependents": [{"path", "name", "kind", "distance", "signature"}],
+                "total_dependents": int, # len(dependents), at most max_nodes
+                "total_direct": int,     # distinct direct dependents, uncapped;
+                                         # the same count the pre-edit brief shows
+                "truncated": bool,       # dependents exist beyond the list
+                "doc_references": int,   # documents mentioning the target,
+                                         # unless edge_kinds already lists them
+                "language_parsed": bool, # False: the graph cannot see this
+                                         # file's dependents, so none is not
+                                         # evidence of none
+                "dependency_coverage": "full" | "partial" | "none",
+                "coverage_note": str,    # what a partial language misses
+            }
+        """
+        if not self._loaded:
+            self.load()
+
+        kinds: list[str] | None = list(edge_kinds) if edge_kinds else None
         target_node = self._nodes.get(node_id) or {}
+
+        direct = self.get_direct_dependents(node_id, edge_kinds=kinds)
+        truncated = bool(direct["truncated"])
 
         visited: Set[str] = {node_id}
         queue: List[Tuple[str, int]] = [(node_id, 0)]  # (node_id, distance)
         dependents: List[Dict[str, Any]] = []
+        full = False
 
-        while queue and len(dependents) < max_nodes:
+        while queue and not full:
             current_id, dist = queue.pop(0)
             if dist >= max_hops:
                 continue
 
-            # Get in-edges (callers/importers of current node)
-            neighbors = self.get_neighbors(current_id, direction="in", max_nodes=50)
-            for edge, node in zip(
-                neighbors.get("in_edges", []),
-                neighbors.get("in_nodes", []),
-            ):
-                nid = node.get("id", "")
+            # Distinct in-neighbours of the current node. Counting sources
+            # before any cap keeps one many-line importer, or documents,
+            # from crowding the others out.
+            found = direct if current_id == node_id else self.get_direct_dependents(
+                current_id, edge_kinds=kinds
+            )
+            truncated = truncated or bool(found["truncated"])
+            for item in found["dependents"]:
+                edge, node = item["edge"], item["node"]
+                nid = node.get("id") or edge.get("source", "")
                 if nid in visited:
                     continue
+                if len(dependents) >= max_nodes:
+                    # An unlisted dependent exists, so say the list is cut.
+                    truncated = full = True
+                    break
                 visited.add(nid)
 
                 fp = node.get("file_path", "")
@@ -637,22 +732,49 @@ class TraceIndex:
 
                 dependents.append(dep_info)
 
-                if len(dependents) >= max_nodes:
-                    break
-
                 # Enqueue for further traversal
                 queue.append((nid, next_dist))
+
+        # Documents that mention the target, counted by distinct source so
+        # a file mentioned twice by one document counts once.
+        doc_references = 0
+        doc_kinds = [k for k in DOC_REFERENCE_EDGE_KINDS if kinds is not None and k not in kinds]
+        if doc_kinds:
+            doc_neighbors = self.get_neighbors(
+                node_id, direction="in", edge_kinds=doc_kinds, max_nodes=_MAX_DOC_REFERENCE_SCAN
+            )
+            doc_references = len({e.get("source") for e in doc_neighbors.get("in_edges", [])})
+
+        target_kind = target_node.get("kind", "")
+        target_language = target_node.get("language")
+        coverage_note = ""
+        if target_kind != "file":
+            coverage = "full"
+        elif target_language in PARTIAL_DEPENDENCY_LANGUAGES:
+            coverage = "partial"
+            coverage_note = PARTIAL_DEPENDENCY_LANGUAGES[target_language]
+        elif target_language in DEPENDENCY_PARSED_LANGUAGES:
+            coverage = "full"
+        else:
+            coverage = "none"
 
         return {
             "target": {
                 "id": node_id,
                 "name": target_node.get("name", ""),
                 "file_path": target_node.get("file_path", ""),
-                "kind": target_node.get("kind", ""),
+                "kind": target_kind,
+                "language": target_language,
             },
             "dependents": dependents,
             "total_dependents": len(dependents),
+            "total_direct": direct["total"],
+            "truncated": truncated,
             "max_hops": max_hops,
+            "doc_references": doc_references,
+            "language_parsed": coverage != "none",
+            "dependency_coverage": coverage,
+            "coverage_note": coverage_note,
         }
 
     def get_hub_files(

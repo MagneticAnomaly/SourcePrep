@@ -60,6 +60,9 @@ class CancellationToken:
 
     def __init__(self) -> None:
         self._event = threading.Event()
+        # The pipeline binds this when dispatching a forced rebuild. Stop uses
+        # it to wait only for that attempt's workers, not unrelated jobs.
+        self.attempt_id: Optional[str] = None
         self._reason: Optional[CancelReason] = None
         self._lock = threading.Lock()
 

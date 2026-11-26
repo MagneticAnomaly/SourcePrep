@@ -473,6 +473,7 @@ class TestA3BlockingRunLiveness:
         orch._lock = threading.Lock()
         orch._runs = {}
         orch._force_from_start_runs = set()
+        orch._rollback_fences = set()
         orch._changed_paths = {}
         orch._incremental_runs = set()
         orch._check_project_active = MagicMock(return_value=True)

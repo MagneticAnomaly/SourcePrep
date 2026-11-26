@@ -225,6 +225,8 @@ Task 0 first, then strictly in order — later tasks depend on earlier ones by f
 
 **Goal:** The D-m strip beneath every pane header.
 
+**Amendment 2026-11-17 (Phase 145 roadmap M5):** `pipelineStrip(ps)` must not derive pipeline state from the raw status payload on its own. Build it from `groupRunViewsFrom(ps.fast_sync/deep_enrichment/finalize, ps.last_runs, …)` and `ps.zero_output_stages` (`packages/ui/src/components/trace/stageResolver.ts`), so the strip and the pipeline panel's rows read one source and cannot disagree. Define "STALLED" in `docs/Phase145_Pipeline-UI-Reliability/REFERENCE_canonical-pipeline-behavior.md` §7 before shipping it, and add a test that a strip and its panel show the same state for the same payload.
+
 **Spec:** §7 (strip), D-m, §6.1.
 
 - [ ] Create `packages/ui/src/components/layout/StateStrip.tsx` (~90): props `state`, `number?`, `denominator?`, `ageLabel?`, `alert?`; text+icon; degrades at T2-low width (state word + number survive, denominator truncates last); `data-strip-state` on the root (the harness's invariant-8 contract — the `data-stage-state` precedent at `GraphEnrichmentPipeline.tsx:820-826`).

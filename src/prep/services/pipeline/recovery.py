@@ -253,11 +253,21 @@ def write_reset_barrier(
         return False
 
 
-def clear_reset_barrier(project_id: str) -> bool:
-    """Remove the reset barrier. Called on scope-group or finalize completion."""
+def clear_reset_barrier(project_id: str, *, expected_attempt_id: str | None = None) -> bool:
+    """Remove the reset barrier, optionally only for its current durable owner."""
     idx_dir = _resolve_idx_dir(project_id)
     if idx_dir is None:
         return False
+    if expected_attempt_id is not None:
+        from .rebuild_attempt import RebuildAttempt
+
+        attempt = RebuildAttempt.load(idx_dir)
+        if attempt is None or attempt.attempt_id != expected_attempt_id:
+            logger.warning(
+                "Refusing to clear %s's reset barrier for superseded attempt %s",
+                project_id, expected_attempt_id,
+            )
+            return False
     barrier = idx_dir / _RESET_BARRIER_FILENAME
     if not barrier.is_file():
         return False
@@ -362,19 +372,40 @@ def is_reuse_blocked(project_id: str, *, stage_group: str) -> bool:
     return stage_group in blocks
 
 
-def maybe_clear_scoped_barrier(project_id: str, completed_group: str) -> bool:
-    """Clear the reset barrier iff ``completed_group`` is the boundary for its scope.
+def _hydrated_run_identity(
+    project_id: str, group: str, pause_payload: dict[str, Any] | None,
+) -> str | None:
+    """The journal run a hydrated group continues, for attempt ownership.
 
-    Called by the orchestrator after each group finishes. Returns True if the
-    barrier was cleared, False otherwise (wrong boundary, or no barrier set).
+    A recorded pause names its run. A crashed or failed run leaves no pause
+    marker, so the group's latest journal row is the run whose partial state
+    hydrates. Ownership still requires the attempt manifest to have recorded
+    that exact run ID; this only supplies the identity to compare.
     """
+    run_id = (pause_payload or {}).get("run_id")
+    if isinstance(run_id, str) and run_id:
+        return run_id
+    try:
+        from prep.services.pipeline_journal import journal
+
+        latest = journal.get_latest_run(project_id, group)
+    except Exception:
+        logger.exception("Journal read failed while hydrating %s/%s", project_id, group)
+        return None
+    return getattr(latest, "run_id", None) if latest is not None else None
+
+
+def maybe_clear_scoped_barrier(
+    project_id: str, completed_group: str, *, expected_attempt_id: str | None = None,
+) -> bool:
+    """Clear a scope boundary only for its current attempt, when supplied."""
     info = read_reset_barrier(project_id)
     if info is None:
         return False
     boundary = _SCOPE_BOUNDARY.get(info.get("scope", "all"))
     if boundary != completed_group:
         return False
-    return clear_reset_barrier(project_id)
+    return clear_reset_barrier(project_id, expected_attempt_id=expected_attempt_id)
 
 
 class RecoveryManager:
@@ -864,8 +895,7 @@ class RecoveryManager:
             )
 
             # Mark as restored — the orchestrator wrapper handles advancing
-            run.stage_results[stage.value] = "restored_from_backup"
-            run.current_stage_index += 1
+            run.mark_restored_from_backup(stage.value, advance=True)
             return True
 
         except Exception:
@@ -1351,6 +1381,7 @@ class RecoveryManager:
         register_run_fn: Callable[[str, str, PipelineGroupStateMachine], None],
         is_run_active_fn: Callable[[str], bool],
         default_guard: Any,
+        resolve_rebuild_attempt_fn: Callable[[str], Any] | None = None,
     ) -> None:
         """Scan all projects and create PAUSED state machines for incomplete work.
 
@@ -1359,6 +1390,9 @@ class RecoveryManager:
             register_run_fn: (project_id, group, sm) -> None
             is_run_active_fn: (project_id) -> bool
             default_guard: Guard to add to state machines
+            resolve_rebuild_attempt_fn: Optional callback returning the project's
+                persisted rebuild attempt. Its run IDs must match the pause's
+                journal row before the hydrated machine receives ownership.
         """
         try:
             from prep.services.project_helpers import get_registry
@@ -1408,6 +1442,11 @@ class RecoveryManager:
             # Skip if any group is already active
             if is_run_active_fn(pid):
                 continue
+
+            rebuild_attempt = (
+                resolve_rebuild_attempt_fn(pid)
+                if resolve_rebuild_attempt_fn is not None else None
+            )
 
             # SIMPLIFIED RULE (per user request): paused is the default
             # state after server restart. Any group with partial state
@@ -1545,6 +1584,17 @@ class RecoveryManager:
                     project_id=pid,
                     group=group,
                     stages=[s.value for s in stages],
+                    rebuild=(
+                        user_pause_payload is not None
+                        and user_pause_payload.get("barrier_reason") == "rebuild"
+                    ),
+                    rebuild_attempt_id=(
+                        rebuild_attempt.attempt_id
+                        if rebuild_attempt is not None and rebuild_attempt.owns_run(
+                            group, _hydrated_run_identity(pid, group, user_pause_payload),
+                        )
+                        else None
+                    ),
                 )
                 sm.add_guard(default_guard)
                 if not sm.transition(Event.START):
@@ -1557,15 +1607,10 @@ class RecoveryManager:
                 sm.journal_run_id = None
                 sm.pause_run_id = (user_pause_payload or {}).get("run_id")
                 sm.pause_origin = (user_pause_payload or {}).get("origin") or "user"
-                sm.rebuild = (
-                    user_pause_payload is not None
-                    and (user_pause_payload.get("barrier_reason") == "rebuild")
-                )
                 sm.pause_info = dict((user_pause_payload or {}).get("pause_info") or {})
                 sm.hold_retry_pending = sm.pause_origin == "soft_hold"
                 sm.current_stage_index = resume
-                for i in range(resume):
-                    sm.stage_results[stages[i].value] = "completed"
+                sm.mark_prior_stages_completed(resume)
                 sm.transition(Event.PAUSE)
                 sm.transition(Event.STAGE_FLUSHED)
                 register_run_fn(pid, group, sm)

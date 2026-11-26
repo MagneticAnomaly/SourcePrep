@@ -89,6 +89,27 @@ export default function Page() {
                     Enable development mode — required for <code>PREP_TIER</code> to override the license tier.
                   </td>
                 </tr>
+                <tr className="border-b border-border/50">
+                  <td className="py-2 pr-4 font-mono">PREP_ALLOWED_HOSTS</td>
+                  <td className="py-2 pr-4">comma-separated host names or IPs</td>
+                  <td className="py-2">
+                    Extra <code>Host</code> header values the daemon accepts. By default it answers
+                    only requests addressed to <code>127.0.0.1</code>, <code>localhost</code> or{' '}
+                    <code>::1</code> and refuses the rest with 403 <code>HOST_NOT_ALLOWED</code>, which
+                    blocks DNS-rebinding pages. After <code>prep serve --host</code> with another
+                    address, list the names and addresses clients use to reach it.
+                  </td>
+                </tr>
+                <tr className="border-b border-border/50">
+                  <td className="py-2 pr-4 font-mono">PREP_DEV_ORIGINS</td>
+                  <td className="py-2 pr-4">comma-separated origins</td>
+                  <td className="py-2">
+                    Browser origins of development pages that may call the daemon, such as{' '}
+                    <code>http://127.0.0.1:5274</code> for the dashboard&apos;s dev server. Other web
+                    origins get no CORS read access, and their writes are refused with 403{' '}
+                    <code>ORIGIN_NOT_ALLOWED</code>.
+                  </td>
+                </tr>
               </tbody>
             </table>
           </div>

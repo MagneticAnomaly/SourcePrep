@@ -43,6 +43,8 @@ curl -s localhost:8400/projects | jq '.data.projects[] | {id, name, path}'
 
 If you don't have both servers, run `scripts/dev.sh` from the repo root — it brings up the daemon, dashboard, and storybook. The harness will fail fast with a clear error if either is missing.
 
+The daemon refuses dashboard writes (rebuild, reset, pause) from the dev server's origin unless `PREP_DEV_ORIGINS` lists it. `dev.sh` and the launchagent's plist both set it from `scripts/dev_origins.sh`; a launchagent installed before the plist carried it answers `403 ORIGIN_NOT_ALLOWED` until `scripts/install_launchagent.sh` is re-run, which restarts the daemon.
+
 ## 2. The three modes
 
 | Mode | What it does | When to use |

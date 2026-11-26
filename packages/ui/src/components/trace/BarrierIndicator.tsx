@@ -1,11 +1,14 @@
 import { AlertTriangle } from 'lucide-react';
+import { RebuildRollbackConfirmation } from './RebuildRollbackConfirmation';
+import type { ApiClient } from '../../api/client';
 import type { BarrierStatus } from '../../types';
 
 const STALE_THRESHOLD_SECONDS = 60 * 60;
 
 export interface BarrierIndicatorProps {
   barrier: BarrierStatus;
-  onClear?: () => void;
+  /** May return a promise; the rebuild dialog waits for it and reports a rejection. */
+  onClear?: () => unknown;
   /**
    * when a pipeline group is actively running we hide the
    * banner entirely — the rebuild progress bar already shows the user
@@ -13,6 +16,8 @@ export interface BarrierIndicatorProps {
    * is just clutter that exposes internal plumbing terms.
    */
   pipelineActive?: boolean;
+  apiClient?: ApiClient;
+  projectId?: string;
 }
 
 export function isBarrierStale(barrier: BarrierStatus): boolean {
@@ -47,13 +52,13 @@ export function barrierUiCopy(barrier: BarrierStatus): BarrierUiCopy {
     return stale
       ? {
           title: 'Rebuild not finished',
-          body: "It's been over an hour since the rebuild was running. Click Resume to continue, or Discard to keep the prior data and stop trying.",
-          actionLabel: 'Discard',
+          body: "It's been over an hour since the rebuild was running. Click Resume to continue, or Restore prior data to undo the rebuild or Keep current data to end it.",
+          actionLabel: 'Keep current data',
         }
       : {
           title: 'Rebuild incomplete',
-          body: 'The rebuild was interrupted. Some stages still show their prior data, untouched. Click Resume to continue from where it stopped, or Discard to keep prior data.',
-          actionLabel: 'Discard',
+          body: 'The rebuild was interrupted. Some stages still show their prior data, untouched. Click Resume to continue from where it stopped, or Restore prior data to undo the rebuild or Keep current data to end it.',
+          actionLabel: 'Keep current data',
         };
   }
 
@@ -116,7 +121,7 @@ export function barrierGuidance(barrier: BarrierStatus): string {
   return barrierUiCopy(barrier).body;
 }
 
-export function BarrierIndicator({ barrier, onClear, pipelineActive }: BarrierIndicatorProps) {
+export function BarrierIndicator({ barrier, onClear, pipelineActive, apiClient, projectId }: BarrierIndicatorProps) {
   if (!barrier.active) return null;
   // hide entirely while a pipeline group is actively running.
   // The rebuild progress bar at the top of the panel already tells the user
@@ -153,10 +158,22 @@ export function BarrierIndicator({ barrier, onClear, pipelineActive }: BarrierIn
         </div>
         <p className="mt-1 text-[11px] opacity-80 leading-snug">{copy.body}</p>
       </div>
-      {onClear && (
+      {barrier.reason === 'rebuild' && apiClient && projectId ? (
+        <RebuildRollbackConfirmation
+          apiClient={apiClient}
+          projectId={projectId}
+          actionLabel="Restore prior data"
+          onKeepCurrentWithoutAttempt={onClear}
+          onError={(message) => console.error(message)}
+        />
+      ) : onClear && (
         <button
           type="button"
-          onClick={onClear}
+          onClick={() => {
+            // The clear may reject (the barrier stays and the next health
+            // poll shows it); never leave that rejection unhandled.
+            void Promise.resolve(onClear()).catch((cause: unknown) => console.error(cause));
+          }}
           className="rounded border border-current px-2 py-0.5 text-xs hover:bg-current/10 shrink-0"
           aria-label={copy.actionLabel}
         >

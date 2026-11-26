@@ -196,7 +196,9 @@ class TestWatcherStatusFields:
         expected_fields = {
             "enabled", "state", "debounce_ms", "stale", "stale_since",
             "pending", "pending_paths_count", "next_rebuild_at",
-            "last_event_at", "last_rebuild_at"
+            "last_event_at", "last_rebuild_at",
+            # M3d (2026-11-17): trigger-failure backoff and decision history.
+            "consecutive_trigger_failures", "decisions",
         }
         
         assert set(status.keys()) == expected_fields
