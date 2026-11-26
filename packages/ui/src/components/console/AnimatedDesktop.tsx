@@ -30,23 +30,6 @@ const C = {
   green: '#5A9A6E',
 };
 
-/** Claude's starburst logomark, simplified — tapered radial rays. */
-function Spark({ size = 14, color = C.accent, className = '' }: { size?: number; color?: string; className?: string }) {
-  const rays = Array.from({ length: 12 }, (_, i) => (i * 360) / 12);
-  return (
-    <svg width={size} height={size} viewBox="-10 -10 20 20" className={className} aria-hidden>
-      {rays.map((deg) => (
-        <path
-          key={deg}
-          d="M0 -1.4 L0.55 -7.2 L-0.55 -7.2 Z"
-          fill={color}
-          transform={`rotate(${deg})`}
-        />
-      ))}
-    </svg>
-  );
-}
-
 interface ChatItem {
   id: number;
   kind: 'user' | 'assistant';
@@ -57,9 +40,9 @@ interface ChatItem {
  * AnimatedDesktop — the Claude Desktop-style playback engine.
  *
  * Renders a CliScript as a polished desktop app conversation: user asks a
- * plain question, SourcePrep's MCP work shows as a quiet activity pill
- * (Desktop never renders the wire protocol — we honor that), and Claude
- * answers in warm serif prose grounded in the files it just read.
+ * plain question, SourcePrep's MCP work stays invisible behind the
+ * three-dot pulse (Desktop's only in-progress indicator), and Claude
+ * answers in warm sans-serif prose grounded in the files it just read.
  */
 export function AnimatedDesktop({
   script,
@@ -174,22 +157,24 @@ export function AnimatedDesktop({
       }
 
       case 'tool_call': {
-        // The SourcePrep activity pill — spinning while the MCP tool runs.
-        setMcpActive({ label: event.statusText ?? 'consulting SourcePrep' });
+        // Desktop's only in-progress indicator: the three-dot pulse.
+        // SourcePrep's MCP work happens behind it, invisible — which is
+        // exactly how Desktop surfaces MCP tool use.
+        setMcpActive({ label: event.statusText ?? '' });
         const timer = setTimeout(() => advance(), event.durationMs);
         return () => clearTimeout(timer);
       }
 
       case 'tool_result': {
-        // Claude Desktop renders no tool-result lines — the pill simply
-        // disappears when the work is done. Nothing to commit.
-        setMcpActive(null);
+        // Desktop renders no tool-result lines, and the dots keep pulsing
+        // between background calls — only the response replaces them.
         advance();
         break;
       }
 
       case 'agent_output': {
-        // Serif typewriter response.
+        // The dots stop the moment real text begins streaming.
+        setMcpActive(null);
         setPhase('responding');
         setStreamText('');
         let charIdx = 0;
@@ -314,66 +299,39 @@ export function AnimatedDesktop({
                 </div>
               );
             }
-            // assistant
+            // assistant — plain prose on the ivory, no avatar, no chrome
             return (
-              <div key={item.id} className="flex gap-3">
-                <div className="w-7 h-7 shrink-0 flex items-center justify-center mt-0.5">
-                  <Spark size={13} />
-                </div>
-                <div
-                  className="text-[13.5px] leading-[1.75] whitespace-pre-wrap max-w-[85%]"
-                  style={{ color: C.text, fontFamily: 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif' }}
-                >
-                  {item.text}
-                </div>
+              <div key={item.id}
+                className="text-[13.5px] leading-[1.75] whitespace-pre-wrap"
+                style={{ color: C.text, fontFamily: 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif' }}
+              >
+                {item.text}
               </div>
             );
           })}
 
-          {/* Streaming response */}
+          {/* Streaming response — same plain treatment */}
           {responding && (
-            <div className="flex gap-3">
-              <div className="w-7 h-7 shrink-0 flex items-center justify-center mt-0.5">
-                <Spark size={13} />
-              </div>
-              <div
-                className="text-[13.5px] leading-[1.75] whitespace-pre-wrap max-w-[85%]"
-                style={{ color: C.text, fontFamily: 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif' }}
-              >
-                {streamText}
-              </div>
+            <div
+              className="text-[13.5px] leading-[1.75] whitespace-pre-wrap"
+              style={{ color: C.text, fontFamily: 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif' }}
+            >
+              {streamText}
             </div>
           )}
 
-          {/* Thinking pulse */}
-          {thinking && (
-            <div className="flex gap-3 items-center">
-              <div className="w-7 h-7 shrink-0 flex items-center justify-center">
-                <Spark size={13} />
-              </div>
-              <div className="flex gap-1.5 items-center py-1">
-                {[0, 1, 2].map(i => (
-                  <span
-                    key={i}
-                    className="w-[5px] h-[5px] rounded-full animate-bounce"
-                    style={{ backgroundColor: C.accent, animationDelay: `${i * 160}ms`, animationDuration: '900ms' }}
-                  />
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* SourcePrep activity — flat inline status, no surrounding chrome.
-              Desktop never boxes tool activity; the pill look read as a second
-              bubble next to the user's. */}
-          {mcpActive && (
-            <div className="flex items-center gap-2 text-[12px]" style={{ color: C.textMuted }}>
-              <span
-                className="inline-block w-[11px] h-[11px] rounded-full border-[1.5px] animate-spin shrink-0"
-                style={{ borderColor: C.border, borderTopColor: C.accent, animationDuration: '700ms' }}
-              />
-              <span className="font-medium" style={{ color: C.text }}>SourcePrep</span>
-              <span>{mcpActive.label}…</span>
+          {/* The dots — Desktop's only in-progress indicator. They pulse
+              while Claude thinks AND while SourcePrep's MCP tools run in
+              the background; no other preliminary indicator exists. */}
+          {(thinking || mcpActive) && (
+            <div className="flex gap-1.5 items-center py-1">
+              {[0, 1, 2].map(i => (
+                <span
+                  key={i}
+                  className="w-[5px] h-[5px] rounded-full animate-bounce"
+                  style={{ backgroundColor: C.accent, animationDelay: `${i * 160}ms`, animationDuration: '900ms' }}
+                />
+              ))}
             </div>
           )}
         </div>
