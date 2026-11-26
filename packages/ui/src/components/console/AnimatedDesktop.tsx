@@ -31,6 +31,27 @@ const C = {
   green: '#5A9A6E',
 };
 
+/** The tool-activity line — small gray tool icon left, `›` right, on the
+ *  warm pill background, exactly as Desktop renders MCP use. */
+function ToolLine({ text }: { text: string }) {
+  return (
+    <div
+      className="inline-flex items-center gap-2 rounded-lg px-3 py-1.5"
+      style={{ backgroundColor: C.bubble }}
+    >
+      <svg
+        width="13" height="13" viewBox="0 0 24 24" fill="none"
+        stroke={C.textMuted} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
+        aria-hidden
+      >
+        <path d="M14.7 6.03a4 4 0 0 1-5.08 5.08L4.4 15.4a2 2 0 0 1-2.83-2.83l5.3-5.22a4 4 0 0 1 5.08-5.08l-2.28 2.28.7 2.05 2.05.7 2.28-2.27z" />
+      </svg>
+      <span className="text-[12.5px]" style={{ color: C.text }}>{text}</span>
+      <span className="text-[13px] leading-none" style={{ color: C.textMuted }}>›</span>
+    </div>
+  );
+}
+
 interface ChatItem {
   id: number;
   kind: 'user' | 'assistant' | 'thought';
@@ -199,7 +220,7 @@ export function AnimatedDesktop({
         // line above the response, exactly as Desktop renders it.
         const total = Math.max(1, Math.floor((Date.now() - (thinkStartRef.current ?? Date.now())) / 1000));
         if (mcpActive) {
-          commitItem({ kind: 'thought', text: `${mcpActive.label} ${total}s ›` });
+          commitItem({ kind: 'thought', text: `${mcpActive.label} ${total}s` });
         }
         setMcpActive(null);
         thinkStartRef.current = null;
@@ -329,11 +350,7 @@ export function AnimatedDesktop({
             }
             // assistant — plain prose on the ivory, no avatar, no chrome
             if (item.kind === 'thought') {
-              return (
-                <div key={item.id} className="text-[11.5px]" style={{ color: C.textMuted }}>
-                  {item.text}
-                </div>
-              );
+              return <ToolLine key={item.id} text={item.text} />;
             }
             return (
               <div key={item.id}
@@ -355,24 +372,22 @@ export function AnimatedDesktop({
             </div>
           )}
 
-          {/* The dots — Desktop's only in-progress indicator. They pulse
-              while Claude thinks and while SourcePrep's MCP tools run,
-              with the live activity label and per-call counter beside them. */}
-          {(thinking || mcpActive) && (
-            <div className="flex gap-2.5 items-center py-1">
-              <div className="flex gap-1.5 items-center">
-                {[0, 1, 2].map(i => (
-                  <span
-                    key={i}
-                    className="w-[5px] h-[5px] rounded-full animate-bounce"
-                    style={{ backgroundColor: C.accent, animationDelay: `${i * 160}ms`, animationDuration: '900ms' }}
-                  />
-                ))}
-              </div>
-              <span className="text-[11.5px]" style={{ color: C.textMuted }}>
-                {(mcpActive?.label ?? 'Thinking') + (thinkSeconds > 0 ? ` ${thinkSeconds}s` : '')}
-              </span>
-              {mcpActive && <span className="text-[11.5px]" style={{ color: C.textMuted }}>›</span>}
+          {/* Live tool activity — the same ToolLine pill, counter ticking. */}
+          {mcpActive && (
+            <ToolLine text={`${mcpActive.label} ${thinkSeconds}s`} />
+          )}
+
+          {/* The dots — Desktop's own thinking indicator, shown alone when
+              no tool is running. */}
+          {thinking && !mcpActive && (
+            <div className="flex gap-1.5 items-center py-1">
+              {[0, 1, 2].map(i => (
+                <span
+                  key={i}
+                  className="w-[5px] h-[5px] rounded-full animate-bounce"
+                  style={{ backgroundColor: C.accent, animationDelay: `${i * 160}ms`, animationDuration: '900ms' }}
+                />
+              ))}
             </div>
           )}
         </div>
