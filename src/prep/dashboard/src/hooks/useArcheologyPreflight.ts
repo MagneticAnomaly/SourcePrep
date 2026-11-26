@@ -46,8 +46,8 @@ export function useArcheologyPreflight(
 
   /**
    * Opens the modal and refetches. The estimate is never reused: it can be
-   * refused three separate ways (`fits`, `locality.satisfied`, `gate.allowed`),
-   * all of which move, and api/client.ts:516-517 says the same at the source.
+   * refused two separate ways (`fits`, `locality.satisfied`), both of which
+   * move, and api/client.ts:516-517 says the same at the source.
    * A failed measure closes the modal rather than leaving it spinning — there
    * is nothing to consent to without an estimate.
    */

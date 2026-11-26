@@ -34,7 +34,6 @@ export interface StatusBadgeProps { status; className?; showLabel?; labelOverrid
 // packages/ui/src/components/navigation/ProjectRowIndicators.tsx
 export interface ProjectRowIndicatorsProps {
   project: ProjectSummary;
-  isPro: boolean;                 // required — drives the locked->inactive normalisation of §7
   deprioritized?: boolean;        // NOT isDeprioritized
   collapsed?: boolean;
   className?: string;
@@ -52,12 +51,10 @@ export interface ProjectOperationsPanelProps {
 // packages/ui/src/components/navigation/ProjectOperationsPanel.sections.tsx
 export interface ProjectOperationsSectionsProps {
   project: ProjectSummary;
-  isPro: boolean;                                  // required
   onSetActive(active: boolean): void;
   onSetPriority(level: PriorityLevel): void;
-  onArchive(): void;                               // rendered only when !isPro (§7)
   onUnarchive(): void;                             // required
-  onDelete(purge: boolean): void;                  // purge === !isPro (§7)
+  onDelete(): void;                                // never purges (§7)
   onLaunchArcheologyPreflight?(): void;
 }
 // NO onSetAutoBuild. Auto-build is READ-ONLY here (§6).
@@ -130,16 +127,25 @@ localStorage flag (`prep_index_auto_rebuild`, `useTraceSystem.ts:136` -> `usePro
   explain. No `onSetAutoBuild`, no `handleSetAutoBuild`.
 - The two-switch divergence is a real product bug -> TODO row, not fixed here.
 
-## 7. Tier semantics — carried over exactly as the row encodes them today
+## 7. One rule set on every tier (amended 2026-11-26)
 
-- `onDelete(purge)` where **`purge === !isPro`** (`ProjectList.tsx:116`). Never always-purge.
-- Active is disabled when **`(!isPro && isActive) || isLocked`** (`ProjectList.tsx:57`).
-- **Archive renders only when `!isPro`** (`ProjectList.tsx:96`). On Pro it is a one-way trip.
-- **Unarchive** is how a locked project comes back (`ProjectList.tsx:63`) — the panel must offer it.
-- Pro normalises a stale `'locked'` to `'inactive'` (`ProjectList.tsx:51`). `ProjectRowIndicators`
-  applies the **same** normalisation via its required `isPro` — it never recomputes from raw data.
+The app is the same on every license tier (Phase 142 decision D9, `OPEN_CORE_SPLIT.md`). This
+section used to carry the Free/Pro rules over from the row. They are retired, and `isPro` is gone
+from every component.
+
+- `locked` means **archived**, on every tier. The row and `ProjectRowIndicators` read
+  `activity_status` as it arrives; nothing normalises `locked` to `inactive`.
+- Serve over MCP is disabled only while the project is archived.
+- **Archive is not offered.** It existed to free a slot under the Free-tier project limit.
+- **Unarchive** is how an archived project comes back — the panel must offer it, and clicking a
+  locked row still calls `onUnarchive()`.
+- `onDelete()` takes no argument. Delete never purges; the index files stay on disk.
 - A locked row shows **one** padlock: the strip's glyph. Task 9 drops the scrim's inner badge
   (`ProjectList.tsx:138-140`).
+
+Before the amendment: `purge === !isPro`; Active was disabled when
+`(!isPro && isActive) || isLocked`; Archive rendered only when `!isPro`; Pro normalised a stale
+`locked` to `inactive`.
 
 ## 8. The panel's interaction model — one decision each
 
@@ -159,8 +165,8 @@ localStorage flag (`prep_index_auto_rebuild`, `useTraceSystem.ts:136` -> `usePro
   `e.stopImmediatePropagation()` before `onCloseRef.current()`.
 - **Delete uses `ConfirmDialog`** (`primitives/ConfirmDialog.tsx`) — `children` for the typed input,
   `confirmDisabled` for the gate. Do not hand-roll. Its own Escape already calls `stopPropagation()`.
-- **Archive is confirmed too** — R6 §2.3 wants archive and delete distinct but neither unconfirmed.
-  Archive uses `ConfirmDialog` without a typed gate.
+- Archive has no control in the panel since the 2026-11-26 amendment (§7), so it has no
+  confirmation step.
 - Panel width `w-[22rem]` with `max-w-full` so a narrow main area clips nothing.
 - The `overlay` slot is `absolute inset-y-0 left-0 z-[45]`; it must **not** cover `AppShell`'s
   `tabs` slot — position it below the tabs row, not at `top: 0` of the main area.

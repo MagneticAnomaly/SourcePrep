@@ -1,6 +1,16 @@
-# Distribution & Revenue Plan — AUTHORITATIVE
+# Distribution & Revenue Plan — superseded in part
 
-> **Status:** AUTHORITATIVE — This is the single source of truth for Prep's distribution,
+> **SUPERSEDED IN PART (decided 2026-07-17, marked 2026-11-26).** The pricing, the
+> tier table in section 7, the Free 3-project limit, and the closed-source
+> desktop-app model in this document are no longer the plan. The current plan is
+> `docs/Phase142_OSS-First/OPEN_CORE_SPLIT.md`, the single source of truth for
+> pricing and the open-core boundary (decision D10 in
+> `docs/Phase142_OSS-First/DECISION_MEMO_2026-07-17.md`). The marketing pricing
+> page is its public statement. `OPEN_CORE_SPLIT.md` lists which other sections
+> of this document still apply.
+
+> **Original status (2026-02-12; no longer true for pricing and tiers):**
+> AUTHORITATIVE — This is the single source of truth for Prep's distribution,
 > payments, and licensing strategy. All other docs (Phase 10, Phase 11, Phase 12) are
 > historical research. If they conflict with this document, **this document wins.**
 >

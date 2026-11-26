@@ -41,7 +41,6 @@ const PREFLIGHT: ArcheologyPreflight = {
   resolution: 1,
   locality: { required: false, satisfied: true, detail: '', tasks: [] },
   endpoint: { id: 'e1', display_name: 'Local endpoint', context_window: 200_000 },
-  gate: { allowed: true, tier: 'pro', current_tier: 'pro' },
 }
 
 /**

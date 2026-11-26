@@ -148,29 +148,17 @@ def require_project(project_id: str) -> Project:
     return proj
 
 
-def is_over_project_limit() -> bool:
-    """Check if the user has more active projects than their current tier allows."""
-    from prep.core.feature_gate import get_feature_limit
-    limit = get_feature_limit("projects_max")
-    if limit >= 999:
-        return False
-    reg = get_registry()
-    count = sum(1 for p in reg.list_projects() if get_project_activity_status(p.id) == "active")
-    return count > limit
-
-
 # ── Project Activity Status ────────────────────────────────────
-# Pro tier: projects have an explicit active/inactive toggle in config.
-# Free tier: unlimited projects, but max 3 active. Others must be "archived" (locked).
-# Paid tiers (Monthly/Perpetual/Team/Enterprise): all projects are writable
-# if config.active is True (default).
-
+# A project's status comes from its own config. The license tier plays no
+# part: the Free tier's three active slots were retired with decision D9
+# (docs/Phase142_OSS-First/DECISION_MEMO_2026-07-17.md).
+#
 # Activity status values:
 #   "active"   — full functionality (build, pipeline, watcher, MCP)
-#   "inactive" — Pro explicit toggle: no auto-sync, manual-only
-#   "archived" — Free tier explicit toggle: locked, requires Pro to unlock
+#   "inactive" — switched off in config (`active: false`)
+#   "locked"   — archived (`archived: true`) or not registered; read-only
+#                until it is unarchived
 
-_FREE_ACTIVE_SLOTS = 3
 
 def is_project_archived(project: Project) -> bool:
     """Check if a project is archived."""
@@ -178,7 +166,7 @@ def is_project_archived(project: Project) -> bool:
     return cfg.get("archived", False)
 
 def is_project_active(project: Project) -> bool:
-    """Check if a project is marked active in its config (Pro tier toggle).
+    """Check if a project is marked active in its config.
 
     Defaults to True for backward compatibility — all existing projects
     are active unless explicitly deactivated or archived.
@@ -189,74 +177,22 @@ def is_project_active(project: Project) -> bool:
     return cfg.get("active", True)
 
 
-def get_free_tier_slots(
-    projects: List[Project],
-) -> Dict[str, str]:
-    """Determine activity status for each project on the Free tier.
-
-    Projects explicitly marked as 'archived' in config are 'locked'.
-    Up to 3 unarchived projects (sorted by updated_at descending) are 'active'.
-    Any unarchived projects beyond the limit are forced to 'locked' (must be archived/deleted).
-
-    Returns: { project_id: "active" | "locked" }
-    """
-    result: Dict[str, str] = {}
-    
-    # First pass: explicitly archived projects are locked
-    unarchived = []
-    for proj in projects:
-        if is_project_archived(proj):
-            result[proj.id] = "locked"
-        else:
-            unarchived.append(proj)
-
-    # Sort unarchived by updated_at descending (most recent first)
-    sorted_unarchived = sorted(
-        unarchived,
-        key=lambda p: p.updated_at or "",
-        reverse=True,
-    )
-
-    for i, proj in enumerate(sorted_unarchived):
-        if i < _FREE_ACTIVE_SLOTS:
-            result[proj.id] = "active"
-        else:
-            # Over the limit but not explicitly archived - treat as locked
-            result[proj.id] = "locked"
-            
-    return result
-
-
 def get_project_activity_status(project_id: str) -> str:
-    """Get the activity status of a project, respecting the current tier.
+    """Get the activity status of a project.
 
-    Returns: "active" | "inactive" | "locked"
-
-    - Paid tiers (Pro/Team/Enterprise): checks config.active (default True).
-      Returns "active" or "inactive". If a project was archived on Free tier,
-      it remains "locked" until explicitly unarchived.
-    - Free tier: checks limit and archive status.
-      Returns "active" or "locked".
+    Returns "locked" for an archived or unregistered project, otherwise
+    "active" or "inactive" from ``config.active`` (default True). The answer
+    is the same on every license tier.
     """
-    from prep.core.feature_gate import get_license, Tier
-
-    lic = get_license()
     proj = get_registry().get_project(project_id)
-    
+
     if proj is None:
         return "locked"
 
     if is_project_archived(proj):
         return "locked"
 
-    if lic.tier >= Tier.MONTHLY:
-        # Paid tier: explicit active/inactive toggle
-        return "active" if is_project_active(proj) else "inactive"
-
-    # Free tier: slot-based and archive-aware
-    projects = get_registry().list_projects()
-    slots = get_free_tier_slots(projects)
-    return slots.get(project_id, "locked")
+    return "active" if is_project_active(proj) else "inactive"
 
 
 def require_project_writable(project_id: str) -> Project:
@@ -274,8 +210,8 @@ def require_project_writable(project_id: str) -> Project:
         raise ApiException(
             status_code=403,
             code="PROJECT_LOCKED",
-            message=f"Project '{proj.name}' is locked or archived.",
-            hint="Upgrade to Pro to unlock this project, or delete another active project to free up a slot.",
+            message=f"Project '{proj.name}' is archived.",
+            hint="Unarchive the project to make changes.",
         )
 
     return proj

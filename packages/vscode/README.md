@@ -17,7 +17,7 @@ Assemble prompt-ready context for your LLM.
 - **Cited**: Every chunk includes file path and line numbers.
 - **Copy-paste ready**: One click to copy formatted context for ChatGPT, Claude, or local LLMs.
 
-### 🕸️ Trace Index (Pro)
+### 🕸️ Trace Index
 Understand code structure with graph-based analysis.
 - **Navigate**: explore callers, callees, and imports visually.
 - **Deep context**: expand search results to include relevant dependencies.
@@ -51,10 +51,9 @@ Understand code structure with graph-based analysis.
 
 ## License
 
-- **Free Tier**: 3 active projects, all features included.
-- **Pro Tier**: Unlimited projects.
+SourcePrep is open source under Apache 2.0. Every feature is included, with unlimited projects.
 
-[Upgrade to Pro](https://sourceprep.io/pricing) to unlock advanced features.
+Paid tiers add convenience and hosted team services, never capabilities. See [pricing](https://sourceprep.io/pricing).
 
 ## Requirements
 

@@ -1,18 +1,19 @@
 import { cn } from '../../lib/utils';
 import type { LicenseInfo, LicenseTier } from '../../types';
-import { CreditCard, AlertCircle, Users, Calendar, ArrowUpCircle, Settings } from 'lucide-react';
+import { CreditCard, AlertCircle, Users, Calendar, Settings } from 'lucide-react';
 import { Button } from '../primitives/Button';
 import { InfoTooltip } from '../primitives/InfoTooltip';
 
 export interface LicenseStatusCardProps {
   license: LicenseInfo;
-  onUpgrade?: () => void;
   onManageLicense?: () => void;
   className?: string;
 }
 
+// Every tier has the full product; a paid tier adds convenience and hosted
+// services. The card reports the tier and never sells one.
 const tierConfig: Record<LicenseTier, { label: string; color: string }> = {
-  free: { label: 'Free Plan', color: 'bg-surface-raised text-text-muted border-border' },
+  free: { label: 'Open Source', color: 'bg-surface-raised text-text-muted border-border' },
   pro: { label: 'Pro', color: 'bg-primary-muted/10 text-primary border-primary-muted/20' },
   team: { label: 'Team', color: 'bg-success-muted/10 text-success border-success-muted/20' },
   enterprise: { label: 'Enterprise', color: 'bg-purple-500/10 text-purple-600 border-purple-500/20 dark:text-purple-400' },
@@ -20,7 +21,6 @@ const tierConfig: Record<LicenseTier, { label: string; color: string }> = {
 
 export function LicenseStatusCard({
   license,
-  onUpgrade,
   onManageLicense,
   className,
 }: LicenseStatusCardProps) {
@@ -105,15 +105,6 @@ export function LicenseStatusCard({
       
       {/* Actions */}
       <div className="flex gap-2">
-        {license.tier === 'free' && onUpgrade && (
-          <Button 
-            onClick={onUpgrade}
-            size="sm"
-            icon={ArrowUpCircle}
-          >
-            Upgrade to Pro
-          </Button>
-        )}
         {onManageLicense && (
           <Button 
             onClick={onManageLicense}

@@ -806,7 +806,6 @@ function PipelinePanelDemo() {
         onToggleFastCollapsed={() => setFastCollapsed((c) => !c)}
         onToggleDeepCollapsed={() => setDeepCollapsed((c) => !c)}
         onToggleFinalizeCollapsed={() => setFinalizeCollapsed((c) => !c)}
-        isPro={true}
         onRebuild={(scope) => console.log('[Story] onRebuild', scope)}
         onStopRebuild={() => console.log('[Story] onStopRebuild')}
         onRunFastSync={() => console.log('[Story] onRunFastSync')}
@@ -1435,7 +1434,6 @@ export const FullDashboard: StoryObj = {
               onProjectSelect={noop}
               onAddProject={noop}
               onUnarchiveProject={noop}
-              isPro={true}
               collapsed={sidebarCollapsed}
               onToggleOperations={(id) => setOpsProjectId((cur) => (cur === id ? null : id))}
               operationsProjectId={opsProjectId}
@@ -1457,11 +1455,9 @@ export const FullDashboard: StoryObj = {
             >
               <ProjectOperationsSections
                 project={opsProject}
-                isPro
                 onSetActive={handleSetActive}
                 onSetAutoBuild={noop}
                 onSetPriority={handleSetPriority}
-                onArchive={noop}
                 onUnarchive={noop}
                 onDelete={handleDelete}
               />

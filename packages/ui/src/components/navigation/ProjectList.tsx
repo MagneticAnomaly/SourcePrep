@@ -23,7 +23,6 @@ export interface ProjectListProps {
    * which owns the glyph.
    */
   exclusiveProjectId?: string | null;
-  isPro?: boolean;
   /**
    * The sidebar is collapsed to its 64px rail (`Sidebar.tsx:86` — `w-16`). The
    * rows stay, because a collapsed sidebar must still be able to switch
@@ -39,7 +38,7 @@ export interface ProjectListProps {
    * Id of the project whose operations panel is open, or null.
    *
    * The panel binds to its own project, not to `selectedProjectId` (contract
-   * §8): a locked row can never become the selected row on the Free tier
+   * §8): a locked row can never become the selected row
    * (`handleClick`, `:72-82`, returns before `onClick()`), so a
    * selection-gated panel would leave an archived project with no lifecycle
    * controls at all once the row's own delete and archive are removed.
@@ -53,7 +52,6 @@ export interface ProjectListProps {
 export interface ProjectListItemProps {
   project: ProjectSummary;
   selected: boolean;
-  isPro: boolean;
   onClick: () => void;
   onUnarchive?: () => void;
   /** Whether another project holds exclusive priority. */
@@ -72,18 +70,15 @@ export interface ProjectListItemProps {
  * The row reports; the operations panel changes. The only control on the row
  * besides the name is the operations trigger.
  */
-function ProjectListItem({ project, selected, isPro, onClick, onUnarchive, deprioritized, onToggleOperations, operationsOpen, collapsed = false }: ProjectListItemProps) {
-  const rawStatus = project.activity_status ?? 'active';
-  // In Pro tier, there are no locked projects — only active/inactive.
-  // Force any stale locked from a race condition to "inactive".
-  const status = isPro && rawStatus === 'locked' ? 'inactive' : rawStatus;
+function ProjectListItem({ project, selected, onClick, onUnarchive, deprioritized, onToggleOperations, operationsOpen, collapsed = false }: ProjectListItemProps) {
+  // `locked` means archived. It reads the same on every tier.
+  const status = project.activity_status ?? 'active';
   const isLocked = status === 'locked';
   const isInactive = status === 'inactive';
 
   const handleClick = () => {
-    if (isLocked && !isPro) {
-      // Locked projects on Free tier shouldn't be selectable
-      // Instead, they might trigger an upsell modal (handled by parent or via unarchive)
+    if (isLocked) {
+      // An archived project is not selectable; clicking it unarchives it.
       if (onUnarchive) {
         onUnarchive();
       }
@@ -148,7 +143,6 @@ function ProjectListItem({ project, selected, isPro, onClick, onUnarchive, depri
 
           <ProjectRowIndicators
             project={project}
-            isPro={isPro}
             deprioritized={deprioritized}
             collapsed
           />
@@ -233,7 +227,6 @@ function ProjectListItem({ project, selected, isPro, onClick, onUnarchive, depri
         <div className="flex items-center gap-1 shrink-0">
           <ProjectRowIndicators
             project={project}
-            isPro={isPro}
             deprioritized={deprioritized}
           />
           {onToggleOperations && (
@@ -277,7 +270,6 @@ export function ProjectList({
   onAddProject,
   onUnarchiveProject,
   exclusiveProjectId,
-  isPro = false,
   onToggleOperations,
   operationsProjectId = null,
   collapsed = false,
@@ -306,7 +298,6 @@ export function ProjectList({
               key={project.id}
               project={project}
               selected={project.id === selectedProjectId}
-              isPro={isPro}
               onClick={() => onProjectSelect(project.id)}
               onUnarchive={onUnarchiveProject ? () => onUnarchiveProject(project.id) : undefined}
               deprioritized={!!exclusiveProjectId && exclusiveProjectId !== project.id}

@@ -45,12 +45,10 @@ const GROUNDS: Array<{ label: string; className: string }> = [
 function Case({
   caption,
   project: p,
-  isPro = false,
   deprioritized = false,
 }: {
   caption: string;
   project: ProjectSummary;
-  isPro?: boolean;
   deprioritized?: boolean;
 }) {
   return (
@@ -63,7 +61,7 @@ function Case({
             className={`flex items-center justify-between gap-2 border-b border-border px-4 py-3 last:border-b-0 ${ground.className}`}
           >
             <span className="truncate text-sm text-text-subtle">{ground.label}</span>
-            <ProjectRowIndicators project={p} isPro={isPro} deprioritized={deprioritized} />
+            <ProjectRowIndicators project={p} deprioritized={deprioritized} />
           </div>
         ))}
       </div>
@@ -92,18 +90,8 @@ export const Inactive: Story = {
 export const LockedOnFree: Story = {
   render: () => (
     <Case
-      caption="Locked — archived, or over the Free-tier project limit. A locked row is never selectable, which is why the operations trigger has to be reachable without selecting it."
+      caption="Locked — archived. A locked row is never selectable, which is why the operations trigger has to be reachable without selecting it."
       project={project({ activity_status: 'locked' })}
-    />
-  ),
-};
-
-export const LockedNormalisedOnPro: Story = {
-  render: () => (
-    <Case
-      caption="The same payload with isPro. Paid tiers have no locked state, so a stale 'locked' reads as Inactive — the same rule the row applies to its own styling, run once and passed in, not recomputed here from raw data."
-      project={project({ activity_status: 'locked' })}
-      isPro
     />
   ),
 };
@@ -228,7 +216,6 @@ export const CollapsedRail: Story = {
               </span>
               <ProjectRowIndicators
                 project={row.p}
-                isPro={false}
                 deprioritized={row.deprioritized}
                 collapsed
               />

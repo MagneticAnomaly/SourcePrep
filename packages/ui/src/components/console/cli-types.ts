@@ -14,7 +14,8 @@ export type CliEvent =
   | CliFileOpen
   | CliCodeEdit
   | CliPause
-  | CliClear;
+  | CliClear
+  | CliTurnEnd;
 
 export interface CliUserInput {
   type: 'user_input';
@@ -73,6 +74,18 @@ export interface CliPause {
 
 export interface CliClear {
   type: 'clear';
+}
+
+/**
+ * Claude Code turn-end marker: `✻ Worked for 8s` — dim, appended
+ * after the assistant finishes responding.
+ */
+export interface CliTurnEnd {
+  type: 'turn_end';
+  /** Formatted duration, e.g. "8s" or "1m 05s". */
+  duration: string;
+  /** Verb hashed from the message id in real CC; default "Worked". */
+  verb?: string;
 }
 
 export interface CliScript {

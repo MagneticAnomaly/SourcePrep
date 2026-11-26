@@ -141,7 +141,7 @@ def scope_add_files(project_id: str, req: ScopeFilesRequest) -> Dict[str, Any]:
     """Add files to the Knowledge Scope.
 
     Persists the updated included_paths set to project config (SQLite),
-    then triggers a debounced CodeIndex rebuild (Pro) or marks as stale (Free).
+    then schedules a debounced CodeIndex rebuild.
     """
     from prep.server import _require_project
     _require_project(project_id)
@@ -171,7 +171,7 @@ def scope_remove_files(project_id: str, req: ScopeFilesRequest) -> Dict[str, Any
     """Remove files from the Knowledge Scope.
 
     Persists the updated included_paths set to project config (SQLite),
-    then triggers a debounced CodeIndex rebuild (Pro) or marks as stale (Free).
+    then schedules a debounced CodeIndex rebuild.
     """
     from prep.server import _require_project
     _require_project(project_id)

@@ -7,7 +7,7 @@
  * include glob matches this `__tests__/` sibling, so no config change is needed.
  *
  * Four contract clauses are pinned here and nowhere else:
- *   §7  a stale `locked` is Inactive on Pro and Locked on Free — the strip runs
+ *   §7  `locked` means archived and reads Locked on every tier — the strip runs
  *       the SAME rule as the row, never a second one.
  *   §5  the build dot is gated on `status_known`, i.e. on knowledge, never on
  *       selection. There is no `selected` prop to gate on.
@@ -72,21 +72,21 @@ describe('ProjectRowIndicators — activity, under the row\'s own rule', () => {
     // back "active", nothing is configured, and status_known is false, so the
     // whole strip is one blue dot. That is the §5 decision working — show
     // nothing rather than a false 'pending'.
-    render(<ProjectRowIndicators project={project()} isPro={false} />);
+    render(<ProjectRowIndicators project={project()} />);
     expect(screen.getByRole('img', { name: 'Active' })).toBeInTheDocument();
     expect(screen.queryAllByRole('img')).toHaveLength(1);
   });
 
   it('announces an inactive project', () => {
     render(
-      <ProjectRowIndicators project={project({ activity_status: 'inactive' })} isPro={false} />,
+      <ProjectRowIndicators project={project({ activity_status: 'inactive' })} />,
     );
     expect(screen.getByRole('img', { name: 'Inactive' })).toBeInTheDocument();
   });
 
-  it('announces a locked project on the Free tier', () => {
+  it('announces a locked project', () => {
     render(
-      <ProjectRowIndicators project={project({ activity_status: 'locked' })} isPro={false} />,
+      <ProjectRowIndicators project={project({ activity_status: 'locked' })} />,
     );
     const lock = screen.getByRole('img', { name: 'Locked' });
     expect(lock).toBeInTheDocument();
@@ -95,17 +95,9 @@ describe('ProjectRowIndicators — activity, under the row\'s own rule', () => {
     expect(classOf(lock)).not.toContain('text-text-subtle');
   });
 
-  it('shows Inactive, not Locked, for a stale locked project on Pro', () => {
-    render(
-      <ProjectRowIndicators project={project({ activity_status: 'locked' })} isPro />,
-    );
-    expect(screen.getByRole('img', { name: 'Inactive' })).toBeInTheDocument();
-    expect(screen.queryByRole('img', { name: 'Locked' })).toBeNull();
-  });
-
   it('treats a missing activity_status as active', () => {
     render(
-      <ProjectRowIndicators project={project({ activity_status: undefined })} isPro={false} />,
+      <ProjectRowIndicators project={project({ activity_status: undefined })} />,
     );
     expect(screen.getByRole('img', { name: 'Active' })).toBeInTheDocument();
   });
@@ -113,13 +105,13 @@ describe('ProjectRowIndicators — activity, under the row\'s own rule', () => {
 
 describe('ProjectRowIndicators — configuration', () => {
   it('hides the auto-run glyph when auto-run is off', () => {
-    render(<ProjectRowIndicators project={project()} isPro={false} />);
+    render(<ProjectRowIndicators project={project()} />);
     expect(screen.queryByRole('img', { name: /auto-run/i })).toBeNull();
   });
 
   it('announces auto-run as on, never as armed or running', () => {
     render(
-      <ProjectRowIndicators project={project({ auto_rebuild_enabled: true })} isPro={false} />,
+      <ProjectRowIndicators project={project({ auto_rebuild_enabled: true })} />,
     );
     // Amendment A1: the per-project flag is a live control now, but the row
     // indicator still distinguishes configured from running — the watcher
@@ -131,13 +123,13 @@ describe('ProjectRowIndicators — configuration', () => {
   });
 
   it('shows no priority glyph at level none', () => {
-    render(<ProjectRowIndicators project={project()} isPro={false} />);
+    render(<ProjectRowIndicators project={project()} />);
     expect(screen.queryByRole('img', { name: /priority/i })).toBeNull();
   });
 
   it('announces a boosted project', () => {
     render(
-      <ProjectRowIndicators project={project({ priority_level: 'boost' })} isPro={false} />,
+      <ProjectRowIndicators project={project({ priority_level: 'boost' })} />,
     );
     const star = screen.getByRole('img', { name: 'Boosted priority' });
     expect(star).toBeInTheDocument();
@@ -146,7 +138,7 @@ describe('ProjectRowIndicators — configuration', () => {
 
   it('announces an exclusive project distinctly from a boosted one', () => {
     render(
-      <ProjectRowIndicators project={project({ priority_level: 'exclusive' })} isPro={false} />,
+      <ProjectRowIndicators project={project({ priority_level: 'exclusive' })} />,
     );
     const star = screen.getByRole('img', { name: 'Exclusive priority' });
     expect(star).toBeInTheDocument();
@@ -158,7 +150,6 @@ describe('ProjectRowIndicators — configuration', () => {
     render(
       <ProjectRowIndicators
         project={project({ priority_level: undefined, is_starred: true })}
-        isPro={false}
       />,
     );
     expect(screen.getByRole('img', { name: 'Boosted priority' })).toBeInTheDocument();
@@ -167,7 +158,7 @@ describe('ProjectRowIndicators — configuration', () => {
 
 describe('ProjectRowIndicators — queued behind an exclusive holder', () => {
   it('flags a project queued behind the holder, at full strength', () => {
-    render(<ProjectRowIndicators project={project()} isPro={false} deprioritized />);
+    render(<ProjectRowIndicators project={project()} deprioritized />);
     const glyph = screen.getByRole('img', { name: 'Queued behind an exclusive project' });
     expect(glyph).toBeInTheDocument();
     // Contract §5a names this mark: no opacity-60. With it, --error measures
@@ -179,7 +170,7 @@ describe('ProjectRowIndicators — queued behind an exclusive holder', () => {
   });
 
   it('flags nothing when no project holds exclusive', () => {
-    render(<ProjectRowIndicators project={project()} isPro={false} />);
+    render(<ProjectRowIndicators project={project()} />);
     expect(screen.queryByRole('img', { name: /queued/i })).toBeNull();
   });
 
@@ -187,7 +178,7 @@ describe('ProjectRowIndicators — queued behind an exclusive holder', () => {
     // The row's old tooltip was 'Queued — another project has exclusive
     // priority'. Reinstating that string here would make every /priority/i
     // assertion above ambiguous.
-    render(<ProjectRowIndicators project={project()} isPro={false} deprioritized />);
+    render(<ProjectRowIndicators project={project()} deprioritized />);
     expect(screen.queryByRole('img', { name: /priority/i })).toBeNull();
   });
 
@@ -195,7 +186,6 @@ describe('ProjectRowIndicators — queued behind an exclusive holder', () => {
     render(
       <ProjectRowIndicators
         project={project({ priority_level: 'boost' })}
-        isPro={false}
         deprioritized
       />,
     );
@@ -209,7 +199,6 @@ describe('ProjectRowIndicators — build status', () => {
     render(
       <ProjectRowIndicators
         project={project({ status: 'fresh', status_known: false })}
-        isPro={false}
       />,
     );
     expect(screen.queryByRole('img', { name: 'Fresh' })).toBeNull();
@@ -220,7 +209,6 @@ describe('ProjectRowIndicators — build status', () => {
     render(
       <ProjectRowIndicators
         project={project({ status: 'fresh', status_known: true })}
-        isPro={false}
       />,
     );
     expect(screen.getByRole('img', { name: 'Fresh' })).toBeInTheDocument();
@@ -230,7 +218,6 @@ describe('ProjectRowIndicators — build status', () => {
     render(
       <ProjectRowIndicators
         project={project({ status: 'building', status_known: true })}
-        isPro={false}
       />,
     );
     expect(screen.getByRole('img', { name: 'Building' })).toBeInTheDocument();
@@ -240,7 +227,6 @@ describe('ProjectRowIndicators — build status', () => {
     const { container } = render(
       <ProjectRowIndicators
         project={project({ status: 'fresh', status_known: true })}
-        isPro={false}
       />,
     );
     const rule = container.querySelector('[aria-hidden="true"]');
@@ -258,7 +244,6 @@ describe('ProjectRowIndicators — collapsed rail', () => {
     const { container } = render(
       <ProjectRowIndicators
         project={project({ status: 'fresh', status_known: true })}
-        isPro={false}
         collapsed
       />,
     );
@@ -269,7 +254,7 @@ describe('ProjectRowIndicators — collapsed rail', () => {
 
   it('does not wrap when expanded', () => {
     const { container } = render(
-      <ProjectRowIndicators project={project()} isPro={false} />,
+      <ProjectRowIndicators project={project()} />,
     );
     const strip = container.firstElementChild as HTMLElement;
     expect(strip.className.split(/\s+/)).toContain('grid-cols-6');
@@ -284,7 +269,6 @@ describe('ProjectRowIndicators — collapsed rail', () => {
           status: 'fresh',
           status_known: true,
         })}
-        isPro={false}
         collapsed
       />,
     );
@@ -304,7 +288,6 @@ describe('ProjectRowIndicators — contract', () => {
           status: 'building',
           status_known: true,
         })}
-        isPro={false}
         deprioritized
       />,
     );
@@ -327,7 +310,7 @@ describe('ProjectRowIndicators — contract', () => {
     // non-collision test asserts no build-status tone may resolve to. The loop
     // over the constant is deliberate — hard-coding the tokens here would be
     // the geometry re-typed in a second place, which is what §2 forbids.
-    render(<ProjectRowIndicators project={project()} isPro={false} />);
+    render(<ProjectRowIndicators project={project()} />);
     const dot = screen.getByRole('img', { name: 'Active' });
     const classes = classOf(dot).split(/\s+/);
     for (const token of STATUS_DOT_BASE.split(' ')) {
@@ -339,7 +322,7 @@ describe('ProjectRowIndicators — contract', () => {
 
   it('paints the inactive dot with the other measured tone', () => {
     render(
-      <ProjectRowIndicators project={project({ activity_status: 'inactive' })} isPro={false} />,
+      <ProjectRowIndicators project={project({ activity_status: 'inactive' })} />,
     );
     const classes = classOf(screen.getByRole('img', { name: 'Inactive' })).split(/\s+/);
     expect(classes).toContain('bg-transparent');

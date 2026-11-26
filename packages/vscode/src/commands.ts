@@ -241,17 +241,17 @@ export function registerCommands(
 
     try {
       await daemon.client.deactivateLicense();
-      vscode.window.showInformationMessage('License deactivated. Reverted to Free tier.');
+      vscode.window.showInformationMessage('License deactivated.');
       daemon.updateClient(daemon.client);
     } catch (err) {
       vscode.window.showErrorMessage(`Deactivation failed: ${err instanceof Error ? err.message : String(err)}`);
     }
   });
 
-  // ── Watcher (Pro) ───────────────────────────────────────────
+  // ── Watcher ───────────────────────────────────────────
 
   reg('prep.startWatcher', async () => {
-    if (!(await daemon.requireFeature('auto_rebuild', 'Real-time Watcher'))) { return; }
+    if (!(await daemon.requireConnected())) { return; }
     const projectId = getSelectedProjectId(projectsTree);
     if (!projectId) { return; }
 
@@ -278,17 +278,11 @@ export function registerCommands(
     }
   });
 
-  // ── Trace (Pro) ─────────────────────────────────────────────
+  // ── Trace ─────────────────────────────────────────────
 
   reg('prep.traceLookup', async () => {
     const projectId = getSelectedProjectId(projectsTree);
     if (!projectId) { return; }
-
-    // If Free tier, show upsell panel immediately
-    if (!daemon.isFeatureAvailable('trace_search')) {
-      TracePanel.createOrShow(context.extensionUri, { isFree: true });
-      return;
-    }
 
     const query = await vscode.window.showInputBox({
       prompt: 'Search for a symbol in the trace index',
@@ -299,7 +293,7 @@ export function registerCommands(
 
     try {
       const resp = await daemon.client.searchTrace(projectId, query);
-      TracePanel.createOrShow(context.extensionUri, { isFree: false, query, ...resp });
+      TracePanel.createOrShow(context.extensionUri, { query, ...resp });
     } catch (err) {
       vscode.window.showErrorMessage(`Trace lookup failed: ${err instanceof Error ? err.message : String(err)}`);
     }

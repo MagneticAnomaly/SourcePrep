@@ -118,12 +118,8 @@ export class IndexStatusTreeDataProvider implements vscode.TreeDataProvider<Stat
       ? `Trace: ${s.trace.counts.nodes} nodes, ${s.trace.counts.edges} edges`
       : 'Trace: disabled';
     const traceItem = new vscode.TreeItem(traceLabel);
-    traceItem.iconPath = new vscode.ThemeIcon(s.trace.enabled ? 'type-hierarchy' : 'lock');
+    traceItem.iconPath = new vscode.ThemeIcon(s.trace.enabled ? 'type-hierarchy' : 'circle-slash');
     traceItem.contextValue = 'trace';
-    if (!s.trace.enabled && this._daemon.tier === 'free') {
-      traceItem.description = 'PRO';
-      traceItem.tooltip = 'Trace Index requires a Pro license';
-    }
     items.push(traceItem);
 
     // Watcher
@@ -133,10 +129,6 @@ export class IndexStatusTreeDataProvider implements vscode.TreeDataProvider<Stat
     const watchItem = new vscode.TreeItem(watchLabel);
     watchItem.iconPath = new vscode.ThemeIcon(s.watch.enabled ? 'eye' : 'eye-closed');
     watchItem.contextValue = s.watch.enabled ? 'watcher_enabled' : 'watcher_disabled';
-    if (!s.watch.enabled && this._daemon.tier === 'free') {
-      watchItem.description = 'PRO';
-      watchItem.tooltip = 'Real-time watcher requires a Pro license';
-    }
     items.push(watchItem);
 
     return items;

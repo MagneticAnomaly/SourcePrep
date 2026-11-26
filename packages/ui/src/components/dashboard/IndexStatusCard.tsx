@@ -45,10 +45,6 @@ export interface IndexStatusCardProps {
   autoRebuild?: boolean;
   /** Called when auto-rebuild toggle changes */
   onAutoRebuildChange?: (auto: boolean) => void;
-  /** Whether user has pro plan (free users get manual-only) */
-  isPro?: boolean;
-  /** Whether the user is over their project limit */
-  limitReached?: boolean;
   className?: string;
   bare?: boolean;
   /** Whether to hide the distribution chart (e.g. during transient completion state) */
@@ -78,21 +74,18 @@ export function IndexStatusCard({
   traceChunks = 0,
   autoRebuild,
   onAutoRebuildChange,
-  isPro = false,
   className,
   bare = false,
   hideChart = false,
-  limitReached = false,
   inactive = false,
   statsUnreachable = false,
 }: IndexStatusCardProps) {
   const showAutoToggle = onAutoRebuildChange !== undefined;
-  // All tiers have automation — isPro only affects project slot management
   const isAuto = autoRebuild ?? false;
 
   // Debug: trace disabled state for rebuild button
-  if (!isAuto && onBuild && stats.loaded && (building || limitReached || inactive)) {
-    console.warn('[IndexStatusCard] Rebuild button disabled in Manual mode:', { building, limitReached, inactive, isPro, stale });
+  if (!isAuto && onBuild && stats.loaded && (building || inactive)) {
+    console.warn('[IndexStatusCard] Rebuild button disabled in Manual mode:', { building, inactive, stale });
   }
   const Container = bare ? 'div' : Card;
   
@@ -162,15 +155,14 @@ export function IndexStatusCard({
         {onBuild && (!stats.loaded || !isAuto) && (
           <button
             onClick={inactive ? undefined : onBuild}
-            disabled={building || limitReached || inactive}
+            disabled={building || inactive}
             title={
               building ? "A build is already in progress." :
-              inactive ? "Activate this project to run builds." :
-              limitReached ? "Project limit reached. Upgrade to resume syncing." : undefined
+              inactive ? "Activate this project to run builds." : undefined
             }
             className={cn(
               "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition-colors",
-              (building || limitReached || inactive)
+              (building || inactive)
                 ? "border-border bg-surface text-text-subtle cursor-not-allowed"
                 : !stats.loaded
                   ? "border-primary/40 bg-primary/10 text-primary hover:bg-primary/20" // Initialize style

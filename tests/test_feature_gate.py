@@ -26,8 +26,14 @@ from prep.core.feature_gate import (
 
 
 @pytest.fixture(autouse=True)
-def _clear_cache():
+def _clear_cache(monkeypatch, tmp_path):
     """Clear license cache before and after each test."""
+    # Never read the developer's own ~/.sourceprep/license.json: a dev
+    # license there makes the "defaults to FREE" tests fail on that machine.
+    monkeypatch.setattr(
+        "prep.core.feature_gate._resolve_license_path",
+        lambda: tmp_path / "license.json",
+    )
     clear_license_cache()
     old_tier = os.environ.pop("PREP_TIER", None)
     old_dev = os.environ.pop("PREP_DEV_MODE", None)
@@ -133,10 +139,22 @@ class TestFeatureChecks:
         assert check_feature("auto_trace") is True
 
 
+class TestOneAppOnEveryTier:
+    def test_only_the_hosted_team_services_are_gated(self):
+        """Every capability of the app itself is free. Team sync and audit
+        logging belong to the hosted Teams and Enterprise services."""
+        gated = {
+            name: tier for name, tier in FEATURE_TIERS.items()
+            if isinstance(tier, Tier) and tier > Tier.FREE
+        }
+        assert gated == {"team_config": Tier.TEAM, "audit_log": Tier.ENTERPRISE}
+
+
 class TestProjectLimits:
-    def test_free_limit_is_3(self):
+    def test_free_tier_has_no_project_limit(self):
+        """Decision D9 (2026-07-17): the Free project limit is retired."""
         os.environ["PREP_TIER"] = "free"
-        assert get_feature_limit("projects_max") == 3
+        assert get_feature_limit("projects_max") == 999
 
     def test_monthly_limit_is_999(self):
         os.environ["PREP_TIER"] = "monthly"
@@ -197,7 +215,7 @@ class TestLicenseEndpoint:
         assert data["license"]["tier"] == "free"
         assert data["features"]["auto_rebuild"] is True
         assert data["features"]["trace_index"] is True
-        assert data["features"]["projects_max"] == 3
+        assert data["features"]["projects_max"] == 999
 
     def test_license_endpoint_perpetual(self):
         os.environ["PREP_TIER"] = "perpetual"

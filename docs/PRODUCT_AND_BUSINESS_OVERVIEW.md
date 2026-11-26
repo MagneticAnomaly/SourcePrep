@@ -1,5 +1,13 @@
 # Prep — Product and Business Overview
 
+> **SUPERSEDED IN PART (decided 2026-07-17, marked 2026-11-26).** The pricing
+> approach and the distribution plan in this document predate the open-source
+> decision and are no longer the plan. The current plan is
+> `docs/Phase142_OSS-First/OPEN_CORE_SPLIT.md`, the single source of truth for
+> pricing and the open-core boundary (decision D10 in
+> `docs/Phase142_OSS-First/DECISION_MEMO_2026-07-17.md`). The marketing pricing
+> page is its public statement.
+
 ## Purpose
 This document is a thorough, end-to-end overview of Prep as:
 - a product memo for stakeholders evaluating the opportunity

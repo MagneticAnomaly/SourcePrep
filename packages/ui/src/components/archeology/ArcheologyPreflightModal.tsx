@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AlertTriangle, Lock, Loader2, Microscope, ShieldAlert } from 'lucide-react';
+import { AlertTriangle, Loader2, Microscope, ShieldAlert } from 'lucide-react';
 import type { ArcheologyAuthorizeArgs, ArcheologyPreflight } from '../../types';
 import { cn } from '../../lib/utils';
 import { Button } from '../primitives/Button';
@@ -31,10 +31,10 @@ function fmt(n: number): string {
  * endpoint, how big it is, and what it will cost. Authorize stays disabled
  * until the user has said where the code came from and acknowledged that.
  *
- * Four separate things can refuse a run, and each says so in its own words
+ * Three separate things can refuse a run, and each says so in its own words
  * rather than collapsing into one grey "can't": an unknown context window
- * (which the user can answer inline), a cluster too big for the window, the
- * licence gate, and the model-locality policy.
+ * (which the user can answer inline), a cluster too big for the window, and
+ * the model-locality policy.
  *
  * A1: no vendor model name and no price appears here. The endpoint's display
  * name, its window, and a computed token estimate.
@@ -175,14 +175,13 @@ function PreflightBody({
   const ceilingTooLow = !Number.isFinite(ceiling) || ceiling < data.total_input_tokens;
 
   const localityBlocked = data.locality.required && !data.locality.satisfied;
-  const gateBlocked = !data.gate.allowed;
   // `fits` is false whenever the window is unknown, which the user can answer
   // right here — so an answered window lifts that particular refusal.
   const sizeBlocked = !data.fits && !localityBlocked && !(windowUnknown && windowAnswered);
 
   const consentGiven = origin.trim().length > 0 && acknowledged;
   const canAuthorize =
-    consentGiven && windowAnswered && !ceilingTooLow && !localityBlocked && !gateBlocked && !sizeBlocked;
+    consentGiven && windowAnswered && !ceilingTooLow && !localityBlocked && !sizeBlocked;
 
   return (
     <>
@@ -207,12 +206,6 @@ function PreflightBody({
         )}
 
         {/* ── the refusals, each in its own words ── */}
-        {gateBlocked && (
-          <Notice tone="warn" testId="archeology-preflight-gate" icon={<Lock className="w-4 h-4" />}>
-            Deep archeology is not available on the {data.gate.current_tier} tier. It requires {data.gate.tier}.
-          </Notice>
-        )}
-
         {localityBlocked && (
           <Notice tone="error" testId="archeology-preflight-locality" icon={<ShieldAlert className="w-4 h-4" />}>
             {data.locality.detail}

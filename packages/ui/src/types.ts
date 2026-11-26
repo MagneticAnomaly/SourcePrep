@@ -54,7 +54,7 @@ export interface CodeChunk {
  * Project activity status (Phase 97)
  * - active: full functionality
  * - inactive: Pro explicit deactivation (manual-only)
- * - locked: archived or over Free tier limit
+ * - locked: archived
  */
 export type ActivityStatus = 'active' | 'inactive' | 'locked';
 
@@ -1023,7 +1023,7 @@ export interface ProjectConfig {
   include_globs: string[];
   exclude_globs: string[];
   max_file_bytes: number;
-  active?: boolean;  // Pro tier: explicit active/inactive toggle (default true)
+  active?: boolean;  // explicit active/inactive toggle (default true)
   /** @deprecated Use priority_level instead */
   is_starred?: boolean;
   priority_level?: PriorityLevel;
@@ -1357,7 +1357,6 @@ export interface ArcheologyPreflight {
   /** Model-locality gate. `required` follows the project's admin policy. */
   locality: { required: boolean; satisfied: boolean; detail: string; tasks: string[] };
   endpoint: { id: string; display_name: string; context_window: number | null } | null;
-  gate: { allowed: boolean; tier: string; current_tier: string };
 }
 
 /** Body of POST /projects/{id}/archeology/run, minus the acknowledgement flag. */
