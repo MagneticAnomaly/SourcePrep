@@ -59,21 +59,17 @@ function Host({ children }: { children: ReactNode }) {
 
 function Sections({
   project,
-  isPro = false,
   onLaunchArcheologyPreflight,
 }: {
   project: ProjectSummary;
-  isPro?: boolean;
   onLaunchArcheologyPreflight?: () => void;
 }) {
   return (
     <ProjectOperationsSections
       project={project}
-      isPro={isPro}
       onSetActive={noop}
       onSetAutoBuild={noop}
       onSetPriority={noop}
-      onArchive={noop}
       onUnarchive={noop}
       onDelete={noop}
       onLaunchArcheologyPreflight={onLaunchArcheologyPreflight}
@@ -114,7 +110,7 @@ export const LockedProject: Story = {
     docs: {
       description: {
         story:
-          'An archived project on the Free tier. It can never be the selected row, so this is the only place its lifecycle controls exist. Active is disabled with the reason attached to the control, not merely printed beside it; the way back is Unarchive, which replaces Archive while the project is locked.',
+          'An archived project. It can never be the selected row, so this is the only place its lifecycle controls exist. Active is disabled with the reason attached to the control, not merely printed beside it; the way back is Unarchive, which replaces Archive while the project is locked.',
       },
     },
   },
@@ -147,7 +143,7 @@ export const ProProject: Story = {
   render: () => (
     <Host>
       <ProjectOperationsPanel open project={demo} onClose={noop}>
-        <Sections project={demo} isPro />
+        <Sections project={demo} />
       </ProjectOperationsPanel>
     </Host>
   ),

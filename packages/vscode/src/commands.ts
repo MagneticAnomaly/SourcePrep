@@ -241,7 +241,7 @@ export function registerCommands(
 
     try {
       await daemon.client.deactivateLicense();
-      vscode.window.showInformationMessage('License deactivated. Reverted to Free tier.');
+      vscode.window.showInformationMessage('License deactivated.');
       daemon.updateClient(daemon.client);
     } catch (err) {
       vscode.window.showErrorMessage(`Deactivation failed: ${err instanceof Error ? err.message : String(err)}`);

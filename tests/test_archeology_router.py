@@ -63,7 +63,6 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(arch, "_ui_config", lambda: {"llm_config": {"saved_endpoints": [
         {"id": "ep-1", "name": "Local frontier", "context_window": 1_000_000},
     ]}})
-    monkeypatch.setattr(arch, "_gate", lambda: {"allowed": True, "tier": "pro", "current_tier": "pro"})
     return TestClient(app), proj.id, idx, repo
 
 
@@ -84,7 +83,7 @@ def test_preflight_lists_clusters_and_fits(env):
     assert d["fits"] is True and d["reason"] == "ok"
     assert d["total_input_tokens"] > 0
     assert d["endpoint"]["display_name"] == "Local frontier"
-    assert d["gate"]["allowed"] is True
+    assert "gate" not in d  # archeology has no license gate
 
 
 def test_preflight_never_names_the_model(env):
@@ -161,12 +160,15 @@ def test_run_refuses_when_no_model_is_assigned(env, monkeypatch):
     assert r.json()["error"]["code"] == "ARCHEOLOGY_NO_MODEL"
 
 
-def test_run_refuses_when_the_gate_denies(env, monkeypatch):
+def test_run_does_not_consult_the_license_tier(env, monkeypatch):
+    """A Free install gets as far as the size check, like any other tier."""
+    from prep.core.feature_gate import clear_license_cache
     client, pid, _idx, _repo = env
-    monkeypatch.setattr(arch, "_gate", lambda: {"allowed": False, "tier": "pro", "current_tier": "free"})
-    r = client.post(f"/projects/{pid}/archeology/run", json=_run_body())
+    monkeypatch.setenv("PREP_TIER", "free")
+    clear_license_cache()
+    r = client.post(f"/projects/{pid}/archeology/run", json=_run_body(window_tokens=5_000))
     assert r.status_code == 409
-    assert r.json()["error"]["code"] == "ARCHEOLOGY_GATED"
+    assert r.json()["error"]["code"] == "ARCHEOLOGY_DOES_NOT_FIT"
 
 
 def test_run_refuses_when_a_cluster_does_not_fit(env, monkeypatch):
@@ -239,9 +241,10 @@ def test_discard_leaves_the_rest_of_the_index_alone(env):
     assert (idx / "trace_manifest.json").is_file()
 
 
-def test_archeology_is_a_gated_feature():
-    from prep.core.feature_gate import FEATURE_TIERS
-    assert "archeology" in FEATURE_TIERS
+def test_archeology_is_open_on_every_tier():
+    """Paid tiers add convenience and hosted services, never capabilities."""
+    from prep.core.feature_gate import FEATURE_TIERS, Tier
+    assert FEATURE_TIERS["archeology"] == Tier.FREE
 
 
 def test_discard_refuses_while_a_build_is_running(env, monkeypatch):

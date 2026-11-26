@@ -39,6 +39,8 @@ RETIRED = {
         r"\b(limitReached|isOverProjectLimit|isAtProjectLimit|projectLimit|currentLimit)\b"
     ),
     "a retired price": re.compile(r"\$79\b|\$7\s?/\s?mo"),
+    # One app on every tier: no component branches on a Free/Pro flag.
+    "a Free/Pro flag": re.compile(r"\bisPro\b|\bisFree\b|Free tier|Pro tier|on Pro\b"),
 }
 
 

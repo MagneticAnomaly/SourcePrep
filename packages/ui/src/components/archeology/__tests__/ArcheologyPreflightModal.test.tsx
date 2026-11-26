@@ -26,7 +26,6 @@ const BASE: ArcheologyPreflight = {
   resolution: 0.8,
   locality: { required: false, satisfied: true, detail: '', tasks: [] },
   endpoint: { id: 'ep-1', display_name: 'Local frontier', context_window: 1_000_000 },
-  gate: { allowed: true, tier: 'pro', current_tier: 'pro' },
 };
 
 function setup(data: Partial<ArcheologyPreflight> | null = {}, props = {}) {
@@ -135,13 +134,6 @@ describe('ArcheologyPreflightModal', () => {
     const rows = screen.getAllByTestId(/^archeology-preflight-cluster-/);
     expect(rows[0].getAttribute('data-oversize')).toBe('true');
     expect(rows[1].getAttribute('data-oversize')).toBe('false');
-  });
-
-  it('blocks on the licence gate and shows the tier needed', () => {
-    setup({ gate: { allowed: false, tier: 'pro', current_tier: 'free' } });
-    consent();
-    expect(authorize().hasAttribute('disabled')).toBe(true);
-    expect(screen.getByTestId('archeology-preflight-gate')).toBeTruthy();
   });
 
   it('blocks on model locality and shows which tasks are at fault', () => {

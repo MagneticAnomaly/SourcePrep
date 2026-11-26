@@ -82,11 +82,6 @@ def add_project(req: AddProjectRequest, background: BackgroundTasks) -> Dict[str
                 message=f"Invalid index_path: {e}",
             )
 
-    # Determine defaults based on tier
-    lic = get_license()
-    # Auto-rebuild is enabled by default for Monthly tier and above
-    auto_rebuild_default = lic.tier >= 1  # Tier.MONTHLY = 1
-
     reg = _srv()._get_registry()
     default_cfg: Dict[str, Any] = {
         "include_globs": list(_srv()._default_ui_config().get("include_globs") or []),
@@ -98,7 +93,7 @@ def add_project(req: AddProjectRequest, background: BackgroundTasks) -> Dict[str
         # `mode` above already means standalone/embedded/custom.
         "pipeline_mode": "production",
         "auto_rebuild": {
-            "enabled": auto_rebuild_default,
+            "enabled": True,  # the same default on every tier
             "debounce_ms": 5000,
         },
     }

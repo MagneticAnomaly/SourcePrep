@@ -14,8 +14,9 @@ Tiers:
 
 No tier limits the number of projects. The Free tier's three-project limit
 was retired by decision D9 (DECISION_MEMO_2026-07-17.md); the Tier enum is
-kept for forward compatibility. What FEATURE_TIERS still gates: team_config,
-audit_log, and archeology, whose tier is provisional.
+kept for forward compatibility. The app is the same on every tier. The only
+entries FEATURE_TIERS still gates are team_config and audit_log, which belong
+to the hosted Teams and Enterprise services.
 
 License is read from ~/.sourceprep/license.json (offline Ed25519 signed
 token). New license writes go to .sourceprep. May be overridden via
@@ -73,9 +74,7 @@ FEATURE_TIERS = {
     "auto_fast_sync": Tier.FREE,        # Auto Fast Sync on file changes
     "auto_deep_enrichment": Tier.FREE,  # Auto/scheduled Deep Enrichment
     "auto_scope_rebuild": Tier.FREE,    # Auto Knowledge Scope rebuild on selection change
-    # Plan 2026-09-08 (B9): Deep Codebase Archeology. Provisionally Pro —
-    # the tier is a product decision that has not been ruled on yet.
-    "archeology": Tier.MONTHLY,         # One-time frontier reverse-engineering snapshot
+    "archeology": Tier.FREE,            # One-time frontier reverse-engineering snapshot
 }
 
 

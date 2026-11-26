@@ -139,6 +139,17 @@ class TestFeatureChecks:
         assert check_feature("auto_trace") is True
 
 
+class TestOneAppOnEveryTier:
+    def test_only_the_hosted_team_services_are_gated(self):
+        """Every capability of the app itself is free. Team sync and audit
+        logging belong to the hosted Teams and Enterprise services."""
+        gated = {
+            name: tier for name, tier in FEATURE_TIERS.items()
+            if isinstance(tier, Tier) and tier > Tier.FREE
+        }
+        assert gated == {"team_config": Tier.TEAM, "audit_log": Tier.ENTERPRISE}
+
+
 class TestProjectLimits:
     def test_free_tier_has_no_project_limit(self):
         """Decision D9 (2026-07-17): the Free project limit is retired."""

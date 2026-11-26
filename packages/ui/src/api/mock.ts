@@ -122,7 +122,6 @@ export class MockApiClient implements ApiClient {
       resolution: 1,
       locality: { required: false, satisfied: true, detail: '', tasks: [] },
       endpoint: null,
-      gate: { allowed: false, tier: 'pro', current_tier: 'free' },
     };
   }
 

@@ -106,3 +106,12 @@ def test_a_locked_project_tells_the_user_to_unarchive_it(client, tmp_path):
     assert excinfo.value.code == "PROJECT_LOCKED"
     assert "unarchive" in excinfo.value.hint.lower()
     assert "upgrade" not in excinfo.value.hint.lower()
+
+
+def test_a_new_project_gets_auto_run_on_like_every_other_tier(client, tmp_path):
+    """The default used to be off on Free and on for paid tiers."""
+    pid = _create(client, tmp_path, "proj")
+
+    config = client.get(f"/projects/{pid}").json()["data"]["project"]["config"]
+
+    assert config["auto_rebuild"]["enabled"] is True

@@ -308,7 +308,8 @@ export interface DashboardPanelsProps {
   selectedProject: ProjectListItem | null
   selectedProjectId: string | null
   projectConfig: ProjectConfig
-  isPro: boolean
+  /** The license tier as reported by the daemon. Shown in diagnostics; nothing branches on it. */
+  licenseTier: string
   inactive?: boolean
   scopeStatus?: ScopeStatus
   logs: any[]
@@ -739,7 +740,7 @@ export function useDashboardPanels(props: DashboardPanelsProps) {
         className="h-full border-none shadow-none bg-transparent"
         defaultExpanded={true}
         diagnosticData={{
-          license_tier: p.isPro ? 'pro+' : 'free',
+          license_tier: p.licenseTier,
           project: p.selectedProject ? {
             id: p.selectedProject.id,
             name: p.selectedProject.name,
@@ -1468,7 +1469,7 @@ export function useDashboardPanels(props: DashboardPanelsProps) {
     'enterprise-admin': (
       <div className="max-w-6xl mx-auto w-full p-6 space-y-8">
         <EnterpriseAdminPanel
-          tier={p.isPro ? 'enterprise' : 'free'}
+          tier={p.licenseTier === 'free' ? 'free' : 'enterprise'}
           role="admin" // Hardcoded for now until role is wired up
           computeNodes={p.computeNodes}
           schedulerStatus={p.schedulerStatus}

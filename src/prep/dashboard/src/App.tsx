@@ -205,9 +205,8 @@ function App() {
     handleDevTierOverrideChange,
   } = useLicenseSystem()
 
-  // Derive isPro from dev tier override or actual license
+  // The license tier is reported, never branched on: the app is the same on every tier.
   const effectiveTier = devTierOverride ?? licenseStatus?.license?.tier ?? 'free'
-  const isPro = effectiveTier !== 'free'
 
   const licTier = licenseStatus?.license?.tier
   useEffect(() => {
@@ -257,7 +256,7 @@ function App() {
     selectedProjectId, selectedProject, projectStatus, projectStatusUnreachable, projectSummaries,
     projectConfig, configLoadedFor, configLoadFailed, configDirty, configEditRev, transientCompleteProjects,
     setSelectedProjectId, refreshProjects, refreshStatus,
-    handleAddProject, handleArchiveProject, handleUnarchiveProject, handleDeleteProject, handleBuild,
+    handleAddProject, handleUnarchiveProject, handleDeleteProject, handleBuild,
     handleSaveConfig, handleProjectConfigChange, retryConfigLoad, handleDetectStack,
     handleToggleActive, handleSetAutoBuild, handleSetPriority, handleSetPipelineMode,
     gateState, vendorScan,
@@ -981,7 +980,7 @@ function App() {
   // ── Dashboard panels (hook) ─────────────────────────────────
   const { panelContent, panelDetails, allPanelDefs, PINNED_PREFIX: pinnedPrefix } = useDashboardPanels({
     // Cross-cutting
-    projectStatus, projectStatusUnreachable, selectedProject, selectedProjectId, projectConfig, isPro,
+    projectStatus, projectStatusUnreachable, selectedProject, selectedProjectId, projectConfig, licenseTier: effectiveTier,
     // Serve over MCP is exposure only; only an archived (locked) project has its builds disabled.
     inactive: selectedProject?.activity_status === 'locked',
     scopeStatus: selectedProjectId ? scopeEvents[selectedProjectId] : undefined,
@@ -1297,7 +1296,6 @@ function App() {
                 onAddProject={() => setAddModalOpen(true)}
                 onUnarchiveProject={handleUnarchiveProject}
                 exclusiveProjectId={exclusiveProjectId}
-                isPro={isPro}
                 operationsProjectId={opsProjectId}
                 onToggleOperations={(projectId: string) =>
                   setOpsProjectId((prev) => (prev === projectId ? null : projectId))
@@ -1331,15 +1329,9 @@ function App() {
           // Bound once, so nothing below can disagree about which project
           // these five callbacks act on.
           const projectId = summary.id
-          // touch = !isPro mirrors what the row's own projects.map forwards
-          // (`onToggleActive(project.id, active, !isPro)`) — the Free tier
-          // needs updated_at bumped to steal an active slot. purge is NOT
-          // decided here: ProjectOperationsSections derives it from the tier,
-          // exactly as the row's confirm branch does with `onDelete?.(!isPro)`,
-          // because on Pro purge=false is what leaves the built index on disk.
-          // handleArchiveProject and handleUnarchiveProject rethrow after
-          // toasting, so their rejections are swallowed here; the other three
-          // catch their own errors and never reject.
+          // handleUnarchiveProject rethrows after toasting, so its rejection
+          // is swallowed here; the others catch their own errors and never
+          // reject.
           return (
             <ProjectOperationsPanel
               open
@@ -1348,14 +1340,12 @@ function App() {
             >
               <ProjectOperationsSections
                 project={summary}
-                isPro={isPro}
-                onSetActive={(active) => handleToggleActive(projectId, active, !isPro)}
+                onSetActive={(active) => handleToggleActive(projectId, active)}
                 onSetAutoBuild={(enabled) => handleSetAutoBuild(projectId, enabled)}
                 onSetPriority={(level) => handleSetPriority(projectId, level)}
                 onSetPipelineMode={(mode) => { void handleSetPipelineMode(projectId, mode) }}
-                onArchive={() => { handleArchiveProject(projectId).catch(() => {}) }}
                 onUnarchive={() => { handleUnarchiveProject(projectId).catch(() => {}) }}
-                onDelete={(purge) => handleDeleteProject(projectId, purge)}
+                onDelete={() => handleDeleteProject(projectId, false)}
                 onLaunchArcheologyPreflight={openPreflight}
               />
             </ProjectOperationsPanel>

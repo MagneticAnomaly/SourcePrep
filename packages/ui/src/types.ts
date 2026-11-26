@@ -1357,7 +1357,6 @@ export interface ArcheologyPreflight {
   /** Model-locality gate. `required` follows the project's admin policy. */
   locality: { required: boolean; satisfied: boolean; detail: string; tasks: string[] };
   endpoint: { id: string; display_name: string; context_window: number | null } | null;
-  gate: { allowed: boolean; tier: string; current_tier: string };
 }
 
 /** Body of POST /projects/{id}/archeology/run, minus the acknowledgement flag. */

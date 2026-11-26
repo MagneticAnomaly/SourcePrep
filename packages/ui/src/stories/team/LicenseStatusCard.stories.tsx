@@ -24,7 +24,7 @@ export const Free: Story = {
   },
 };
 
-/** Pro tier */
+/** Pro license */
 export const Pro: Story = {
   args: {
     license: {

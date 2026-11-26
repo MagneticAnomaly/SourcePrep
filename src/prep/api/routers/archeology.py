@@ -45,7 +45,6 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["archeology"])
 
-FEATURE = "archeology"
 ARCHEOLOGY_FILES = (BLUEPRINTS_FILE, PROTOCOLS_FILE, REFLEXION_FILE, MANIFEST_FILE)
 
 
@@ -77,14 +76,6 @@ def _save_ui_config(cfg: Dict[str, Any]) -> None:
 
 
 # ── helpers ──────────────────────────────────────────────────────────
-
-def _gate() -> Dict[str, Any]:
-    from prep.core.feature_gate import FEATURE_TIERS, License, Tier, check_feature, get_license
-    req = FEATURE_TIERS.get(FEATURE)
-    tier = License._display_tier(req) if isinstance(req, Tier) else "pro"
-    return {"allowed": bool(check_feature(FEATURE)), "tier": tier,
-            "current_tier": License._display_tier(get_license().tier)}
-
 
 def _endpoint_record(endpoint_id: str) -> Optional[Dict[str, Any]]:
     llm_cfg = (_ui_config().get("llm_config") or {})
@@ -244,7 +235,6 @@ def archeology_preflight(
             "display_name": (record or {}).get("name") or endpoint_id or "assigned endpoint",
             "context_window": window,
         },
-        "gate": _gate(),
     })
 
 
@@ -344,13 +334,6 @@ def archeology_run(project_id: str, req: RunRequest) -> Dict[str, Any]:
     from prep.core.archeology.build import make_archeology_worker
     from prep.services.build_orchestrator import BuildType, build_orchestrator
 
-    gate = _gate()
-    if not gate["allowed"]:
-        raise ApiException(
-            status_code=409, code="ARCHEOLOGY_GATED",
-            message="Deep Codebase Archeology is not available on this licence tier.",
-            hint=f"Requires the {gate['tier']} tier.", details=gate,
-        )
     if req.consent is None or not req.consent.acknowledged or not req.consent.origin.strip():
         raise ApiException(
             status_code=409, code="ARCHEOLOGY_CONSENT_REQUIRED",
