@@ -1,5 +1,6 @@
 "use client";
 
+import type { CSSProperties } from 'react';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import type { CliScript, CliEvent } from './cli-types';
 import { TOOL_TITLES } from './mcp-display';
@@ -36,6 +37,44 @@ interface ChatItem {
   kind: 'user' | 'assistant' | 'thought';
   text: string;
 }
+
+/* --------------------------------------------------------------------------
+ * Line icons — thin-stroke (1.5px), rounded caps, muted warm gray.
+ * Matches Claude Desktop's icon set: pencil-square (new chat), search,
+ * attachment, mic, up-arrow send.
+ * ------------------------------------------------------------------------ */
+function Icon({ d, size = 16, className = '', style }: { d: string; size?: number; className?: string; style?: CSSProperties }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      className={`shrink-0 ${className}`}
+      style={style}
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+    >
+      <path d={d} />
+    </svg>
+  );
+}
+
+const ICON_PATHS = {
+  /** Pencil inside a rounded square — "new chat" */
+  newChat: 'M12 3H7a4 4 0 0 0-4 4v10a4 4 0 0 0 4 4h10a4 4 0 0 0 4-4v-5M18.375 2.625a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.375-9.375Z',
+  /** Magnifier — search */
+  search: 'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16ZM21 21l-4.35-4.35',
+  /** Attachment paperclip-style clip */
+  attach: 'M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48',
+  /** Microphone */
+  mic: 'M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3ZM19 10v2a7 7 0 0 1-14 0v-2M12 19v3',
+  /** Up arrow — send */
+  arrowUp: 'M12 19V5M5 12l7-7 7 7',
+};
 
 /**
  * AnimatedDesktop — the Claude Desktop-style playback engine.
@@ -269,13 +308,14 @@ export function AnimatedDesktop({
             className="w-full flex items-center gap-2 rounded-lg px-3 py-2 text-[13px] font-medium transition-colors"
             style={{ color: C.text }}
           >
-            <span className="text-[16px] leading-none" style={{ color: C.accent }}>+</span>
+            <Icon d={ICON_PATHS.newChat} size={15} style={{ color: C.text }} />
             New chat
           </button>
         </div>
         <div className="flex-1 px-2 space-y-0.5 overflow-hidden">
-          <div className="px-3 pt-2 pb-1 text-[11px] font-medium uppercase tracking-wide" style={{ color: C.textMuted }}>
-            Today
+          <div className="flex items-center gap-1.5 px-3 pt-2 pb-1">
+            <Icon d={ICON_PATHS.search} size={13} style={{ color: C.textMuted }} />
+            <span className="text-[11px] font-medium" style={{ color: C.textMuted }}>Today</span>
           </div>
           {['Save button spins forever', 'Payment retry question', 'Onboarding email'].map((t, i) => (
             <div
@@ -390,25 +430,19 @@ export function AnimatedDesktop({
             </div>
           </div>
           <div
-            className="flex items-center gap-2 rounded-2xl border px-3.5 py-2.5 shadow-sm"
+            className="flex items-center gap-2.5 rounded-2xl border px-3 py-2.5 shadow-sm"
             style={{ backgroundColor: C.composerBg, borderColor: C.border }}
           >
-            <div
-              className="w-7 h-7 rounded-full flex items-center justify-center shrink-0 border"
-              style={{ borderColor: C.border }}
-            >
-              <span className="text-[15px] leading-none select-none" style={{ color: C.textMuted }}>+</span>
-            </div>
+            <Icon d={ICON_PATHS.attach} size={17} style={{ color: C.textMuted }} />
             <div className="flex-1 text-[13px] truncate" style={{ color: composerText ? C.text : C.textMuted }}>
               {composerText || 'How can I help you today?'}
             </div>
+            <Icon d={ICON_PATHS.mic} size={16} style={{ color: C.textMuted }} />
             <div
               className="w-7 h-7 rounded-full flex items-center justify-center shrink-0 transition-colors"
               style={{ backgroundColor: composerText ? C.accent : C.accentMuted }}
             >
-              <svg width="11" height="11" viewBox="0 0 12 12" fill="none">
-                <path d="M6 1.5v9M2.5 6h7" stroke="#fff" strokeWidth="1.6" strokeLinecap="round" />
-              </svg>
+              <Icon d={ICON_PATHS.arrowUp} size={14} style={{ color: '#fff' }} />
             </div>
           </div>
         </div>
