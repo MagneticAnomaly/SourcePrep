@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef, useCallback } from 'react';
 import type { CliScript, CliEvent } from './cli-types';
+import { TOOL_TITLES } from './mcp-display';
 
 export interface AnimatedDesktopProps {
   /** Single script. Backwards-compatible. */
@@ -163,7 +164,7 @@ export function AnimatedDesktop({
       }
 
       case 'agent_thinking': {
-        // Desktop's three-dot thinking pulse + the live "Thinking" counter.
+        // Desktop's three-dot thinking pulse with its live "Thinking" label.
         thinkStartRef.current = Date.now();
         setThinkSeconds(0);
         setPhase('thinking');
@@ -175,10 +176,13 @@ export function AnimatedDesktop({
       }
 
       case 'tool_call': {
-        // Desktop's only in-progress indicator: the three-dot pulse.
-        // SourcePrep's MCP work happens behind it, invisible — which is
-        // exactly how Desktop surfaces MCP tool use.
-        setMcpActive({ label: event.statusText ?? '' });
+        // Desktop surfaces MCP use as "Using <server>: <Tool Title>" with
+        // a per-call seconds counter — the dots keep pulsing beneath it.
+        thinkStartRef.current = Date.now();
+        setThinkSeconds(0);
+        setMcpActive({
+          label: `Using prep: ${TOOL_TITLES[event.tool] ?? event.tool}`,
+        });
         const timer = setTimeout(() => advance(), event.durationMs);
         return () => clearTimeout(timer);
       }
@@ -191,11 +195,13 @@ export function AnimatedDesktop({
       }
 
       case 'agent_output': {
-        // The dots stop and their counter freezes as a "Thought for Xs"
-        // line above the response — exactly how Desktop shows it.
-        setMcpActive(null);
+        // The dots stop and the last activity label freezes into the dim
+        // line above the response, exactly as Desktop renders it.
         const total = Math.max(1, Math.floor((Date.now() - (thinkStartRef.current ?? Date.now())) / 1000));
-        commitItem({ kind: 'thought', text: `Thought for ${total}s` });
+        if (mcpActive) {
+          commitItem({ kind: 'thought', text: `${mcpActive.label} ${total}s ›` });
+        }
+        setMcpActive(null);
         thinkStartRef.current = null;
         setPhase('responding');
         setStreamText('');
@@ -350,8 +356,8 @@ export function AnimatedDesktop({
           )}
 
           {/* The dots — Desktop's only in-progress indicator. They pulse
-              while Claude thinks AND while SourcePrep's MCP tools run in
-              the background, with the live "Thinking" counter beside them. */}
+              while Claude thinks and while SourcePrep's MCP tools run,
+              with the live activity label and per-call counter beside them. */}
           {(thinking || mcpActive) && (
             <div className="flex gap-2.5 items-center py-1">
               <div className="flex gap-1.5 items-center">
@@ -364,8 +370,9 @@ export function AnimatedDesktop({
                 ))}
               </div>
               <span className="text-[11.5px]" style={{ color: C.textMuted }}>
-                Thinking{thinkSeconds > 0 ? ` · ${thinkSeconds}s` : ''}
+                {(mcpActive?.label ?? 'Thinking') + (thinkSeconds > 0 ? ` ${thinkSeconds}s` : '')}
               </span>
+              {mcpActive && <span className="text-[11.5px]" style={{ color: C.textMuted }}>›</span>}
             </div>
           )}
         </div>
