@@ -1,19 +1,28 @@
 """
 Feature gating for SourcePrep tiers.
 
+SourcePrep is open source, and paid tiers sell convenience and hosted
+services rather than capabilities. The plan of record is
+docs/Phase142_OSS-First/OPEN_CORE_SPLIT.md, which also holds the prices.
+
 Tiers:
-  - free:       3 projects, all features (project limit only)
-  - monthly:    full Pro features, $7/month subscription
-  - perpetual:  full Pro features, $79 one-time license (never expires)
-  - team:       perpetual + shared config, centralized policy
-  - enterprise: team + air-gapped, SSO, audit
+  - free:       the full product, unlimited projects
+  - monthly:    displays as "pro"
+  - perpetual:  displays as "pro"
+  - team:       pro + shared team configuration
+  - enterprise: team + audit logging
+
+No tier limits the number of projects. The Free tier's three-project limit
+was retired by decision D9 (DECISION_MEMO_2026-07-17.md); the Tier enum is
+kept for forward compatibility. What FEATURE_TIERS still gates: team_config,
+audit_log, and archeology, whose tier is provisional.
 
 License is read from ~/.sourceprep/license.json (offline Ed25519 signed
 token). New license writes go to .sourceprep. May be overridden via
 PREP_TIER env var for development.
 
-Note: MONTHLY and PERPETUAL are feature-identical. The only difference is
-the payment model and expiry: monthly licenses carry an expires_at date.
+Note: MONTHLY and PERPETUAL are feature-identical. A monthly license
+carries an expires_at date; a perpetual one does not.
 """
 
 from __future__ import annotations
@@ -41,8 +50,10 @@ class Tier(IntEnum):
 # Feature → minimum tier required
 # Note: MONTHLY and PERPETUAL are feature-identical. MONTHLY has an expiry date.
 FEATURE_TIERS = {
+    # No tier limits projects (decision D9). The entry stays so /license keeps
+    # reporting a number to clients that read `projects_max`.
     "projects_max": {
-        Tier.FREE: 3,
+        Tier.FREE: 999,
         Tier.MONTHLY: 999,
         Tier.PERPETUAL: 999,
         Tier.TEAM: 999,

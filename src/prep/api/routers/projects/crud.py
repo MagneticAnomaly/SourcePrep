@@ -10,9 +10,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, BackgroundTasks
 
 from prep.api.envelope import ApiException, ok
-from prep.core.feature_gate import (
-    License, get_license, get_feature_limit, FeatureGateError, Tier
-)
+from prep.core.feature_gate import Tier, get_license
 from prep.core.project_registry import (
     ProjectAlreadyExists, ProjectNotFound, Project, project_index_dir,
 )
@@ -53,20 +51,6 @@ def list_projects() -> Dict[str, Any]:
 def add_project(req: AddProjectRequest, background: BackgroundTasks) -> Dict[str, Any]:
     if req.mode not in ("standalone", "embedded", "custom"):
         raise ApiException(status_code=400, code="VALIDATION_ERROR", message=f"Invalid mode: {req.mode}")
-
-    # Check project count limit for current tier
-    from prep.services.project_helpers import get_project_activity_status
-    reg = _srv()._get_registry()
-    active_count = sum(1 for p in reg.list_projects() if get_project_activity_status(p.id) == "active")
-    max_projects = get_feature_limit("projects_max")
-    
-    if active_count >= max_projects:
-        lic = get_license()
-        raise FeatureGateError(
-            feature="projects_max",
-            current_tier=License._display_tier(lic.tier),
-            required_tier="pro",
-        )
 
     p = Path(str(req.path)).expanduser().resolve()
     if not p.exists() or not p.is_dir():
@@ -639,12 +623,7 @@ def _persist_included_paths(proj, paths: List[str]):
 @router.delete("/projects/{project_id}")
 def delete_project(project_id: str, purge: bool = False) -> Dict[str, Any]:
     reg = _srv()._get_registry()
-    
-    # Enforce purge=True for Free tier
-    lic = get_license()
-    if lic.tier < Tier.MONTHLY:
-        purge = True
-        
+
     try:
         reg.remove_project(project_id, purge=bool(purge))
     except ProjectNotFound:
@@ -669,7 +648,7 @@ def delete_project(project_id: str, purge: bool = False) -> Dict[str, Any]:
 
 @router.post("/projects/{project_id}/archive")
 def archive_project(project_id: str) -> Dict[str, Any]:
-    """Archive a project (Free tier explicit lock)"""
+    """Archive a project: it stays registered but is read-only until unarchived."""
     proj = _srv()._require_project(project_id)
     reg = _srv()._get_registry()
     
@@ -685,26 +664,10 @@ def archive_project(project_id: str) -> Dict[str, Any]:
 
 @router.post("/projects/{project_id}/unarchive")
 def unarchive_project(project_id: str) -> Dict[str, Any]:
-    """Unarchive a project (requires Pro tier or available Free slots)"""
+    """Unarchive a project, making it active and writable again."""
     proj = _srv()._require_project(project_id)
     reg = _srv()._get_registry()
-    
-    lic = get_license()
-    
-    # On Free tier, check if we have room
-    if lic.tier < Tier.MONTHLY:
-        from prep.services.project_helpers import get_project_activity_status
-        active_count = sum(1 for p in reg.list_projects() if get_project_activity_status(p.id) == "active")
-        max_projects = get_feature_limit("projects_max")
-        
-        if active_count >= max_projects:
-            raise ApiException(
-                status_code=403,
-                code="PROJECTS_MAX_REACHED",
-                message=f"You have reached the maximum of {max_projects} active projects.",
-                hint="Upgrade to Pro to unlock unlimited active projects.",
-            )
-            
+
     new_config = dict(proj.config)
     new_config["archived"] = False
     new_config["active"] = True
