@@ -488,17 +488,17 @@ def test_bind_host_warning_names_the_allowlist(monkeypatch: pytest.MonkeyPatch) 
 def test_prep_serve_warns_on_a_non_loopback_bind(monkeypatch: pytest.MonkeyPatch) -> None:
     """``prep serve --host`` prints the warning before the server starts.
 
-    uvicorn.run, configure and mount_dashboard are stubbed so nothing binds a
+    run_daemon, configure and mount_dashboard are stubbed so nothing binds a
     port or touches a data directory; the CLI and the security module run
     as shipped.
     """
-    import uvicorn
     from typer.testing import CliRunner
 
+    import prep.api.shutdown as shutdown
     import prep.cli as cli
 
     runs: list[dict[str, Any]] = []
-    monkeypatch.setattr(uvicorn, "run", lambda *_a, **k: runs.append(k))
+    monkeypatch.setattr(shutdown, "run_daemon", lambda *_a, **k: runs.append(k))
     monkeypatch.setattr(server, "configure", lambda *_a, **_k: None)
     monkeypatch.setattr(server, "mount_dashboard", lambda *_a, **_k: None)
     monkeypatch.delenv("PREP_ALLOWED_HOSTS", raising=False)

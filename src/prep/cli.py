@@ -260,12 +260,25 @@ def serve(
         console.print(f"[yellow]Warning:[/yellow] {escape(bind_warning)}", highlight=False)
 
     import uvicorn
+    from prep.api.shutdown import run_daemon, shutdown_grace_seconds
     from prep.server import app as fastapi_app, configure, mount_dashboard
 
     configure()
     mount_dashboard()
-    
-    uvicorn.run("prep.server:app" if reload else fastapi_app, host=host, port=port, reload=reload)
+
+    if reload:
+        # The reloader needs an import string and runs the app in a child
+        # process, so the streams there cannot see a stop request. The grace
+        # period still ends the wait for them.
+        uvicorn.run(
+            "prep.server:app",
+            host=host,
+            port=port,
+            reload=True,
+            timeout_graceful_shutdown=shutdown_grace_seconds(),
+        )
+    else:
+        run_daemon(fastapi_app, host=host, port=port)
 
 
 @app.command()

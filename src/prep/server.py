@@ -1385,9 +1385,10 @@ def main():
 
     mount_dashboard()
 
-    import uvicorn
+    from prep.api.shutdown import run_daemon
+
     logger.info("Starting SourcePrep server on %s:%d", args.host, args.port)
-    uvicorn.run(app, host=args.host, port=args.port)
+    run_daemon(app, host=args.host, port=args.port)
 
 
 if __name__ == "__main__":

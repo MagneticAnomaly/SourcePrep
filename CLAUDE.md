@@ -194,6 +194,24 @@ which restarts the daemon. `--print-plist` shows the plist without
 installing. A non-loopback `prep serve --host` also needs the names clients
 use listed in `PREP_ALLOWED_HOSTS`.
 
+## Stopping the daemon
+
+Ctrl-C or SIGTERM stops `prep serve` while clients stay connected
+(`src/prep/api/shutdown.py`). uvicorn waits for open connections before it
+exits, with no limit unless it is given one, and the streams below never end
+by themselves.
+
+- The dashboard's `/events` stream ends itself on the stop request, so a
+  daemon with a dashboard tab open exits at once.
+- Anything still open after `PREP_SHUTDOWN_GRACE_SEC` seconds (default 5,
+  `0` does not wait) is cancelled, and uvicorn logs
+  `Cancel N running task(s), timeout graceful shutdown exceeded`. An MCP
+  client attached to `/mcp/sse` and a request stalled half way end this way.
+
+A new long-lived stream should poll `daemon_stopping(request.app)` the way
+`/events` does. `prep serve --reload` has the grace period only: the reloader
+runs the app in a child process, where no server is recorded on the app.
+
 ## Daemon State Location
 
 Phase 113 consolidated daemon-wide state (SQLite stores, ui_config,

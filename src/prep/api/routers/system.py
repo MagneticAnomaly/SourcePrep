@@ -43,6 +43,7 @@ from pydantic import BaseModel
 
 from prep import __version__
 from prep.api.envelope import ApiException, ok
+from prep.api.shutdown import daemon_stopping
 from prep.core.events import get_event_bus
 from prep.mcp_config import generate_mcp_configs
 
@@ -175,7 +176,9 @@ async def events_endpoint(request: Request):
             heartbeat_interval = 15  # seconds between heartbeats
             last_heartbeat = _time.time()
 
-            while True:
+            # The stream ends when the daemon is told to stop. uvicorn waits
+            # for open responses before it exits, and this one never ends.
+            while not daemon_stopping(request.app):
                 # Drain all available events (non-blocking)
                 had_events = False
                 try:
