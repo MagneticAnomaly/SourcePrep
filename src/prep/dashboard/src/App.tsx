@@ -36,6 +36,7 @@ import { StartupScreen } from './components/StartupScreen'
 import { UpdateBanner } from './components/UpdateBanner'
 import { SettingsOverlay } from './components/settings/v2/SettingsOverlay'
 import { renderSettingsPage } from './components/settings/v2/pages'
+import type { AppearanceMode } from './components/settings/v2/pages/Appearance'
 import type { SettingsPageId } from './components/settings/v2/routeParser'
 import { Toast, makeToast } from './components/Toast'
 import type { ToastMessage, ToastVariant } from './components/Toast'
@@ -148,13 +149,29 @@ function App() {
   // would strand archived projects with no lifecycle controls at all.
   const [opsProjectId, setOpsProjectId] = useState<string | null>(null)
 
-  // ── UI preferences ─────────────────────────────────────────
-  const [uiMode, setUiMode] = useState<'light' | 'dark'>(() =>
-    (localStorage.getItem('prep_ui_mode') as 'light' | 'dark') ?? 'light'
+  // ── UI preferences (Light / Dark / System — all legacy A–N style pickers scrapped) ──
+  const [uiMode, setUiMode] = useState<AppearanceMode>(() => {
+    try {
+      const saved = localStorage.getItem('prep_ui_mode')
+      if (saved === 'light' || saved === 'dark' || saved === 'system') return saved
+    } catch { /* private mode */ }
+    return 'system'
+  })
+  const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(() =>
+    typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches
+      ? true
+      : false,
   )
-  const [uiTheme, setUiTheme] = useState<string>(() =>
-    localStorage.getItem('prep_ui_theme') ?? 'none'
-  )
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return
+    const mq = window.matchMedia('(prefers-color-scheme: dark)')
+    const sync = () => setSystemPrefersDark(mq.matches)
+    sync()
+    mq.addEventListener('change', sync)
+    return () => mq.removeEventListener('change', sync)
+  }, [])
+  const resolvedColorMode: 'light' | 'dark' =
+    uiMode === 'system' ? (systemPrefersDark ? 'dark' : 'light') : uiMode
   // Opens the V2 settings overlay at a specific page by pushing
   // `?settings=<page>` into the URL and firing a popstate so the
   // overlay's useSettingsRoute hook picks it up.
@@ -164,9 +181,6 @@ function App() {
     window.history.pushState(window.history.state, '', next.toString())
     window.dispatchEvent(new PopStateEvent('popstate'))
   }, [])
-  const [bgImage, setBgImage] = useState<string | null>(() =>
-    localStorage.getItem('prep_bg_image') ?? null
-  )
   const [fastCollapsed, setFastCollapsed] = useState<boolean>(true);
   const [deepCollapsed, setDeepCollapsed] = useState<boolean>(true);
   const [finalizeCollapsed, setFinalizeCollapsed] = useState<boolean>(true);
@@ -639,17 +653,23 @@ function App() {
     },
   })
 
-  // ── Theme effect ───────────────────────────────────────────
+  // ── Theme effect (canonical Light / Dark — clears any stale data-prep-theme) ──
   useEffect(() => {
     const root = document.documentElement
-    if (uiMode === 'dark') root.classList.add('dark')
-    else root.classList.remove('dark')
-    root.setAttribute('data-prep-theme', uiTheme === 'none' ? 'a' : uiTheme)
-    localStorage.setItem('prep_ui_mode', uiMode)
-    localStorage.setItem('prep_ui_theme', uiTheme)
-    if (bgImage) localStorage.setItem('prep_bg_image', bgImage)
-    else localStorage.removeItem('prep_bg_image')
-  }, [uiMode, uiTheme, bgImage])
+    root.removeAttribute('data-prep-theme')
+    if (resolvedColorMode === 'dark') {
+      root.classList.add('dark')
+      root.setAttribute('data-theme', 'dark')
+    } else {
+      root.classList.remove('dark')
+      root.setAttribute('data-theme', 'light')
+    }
+    try {
+      localStorage.setItem('prep_ui_mode', uiMode)
+      localStorage.removeItem('prep_ui_theme')
+      localStorage.removeItem('prep_bg_image')
+    } catch { /* private mode */ }
+  }, [uiMode, resolvedColorMode])
 
   // ── Persist UI preferences to backend ─────────────────────
   const uiPrefsInitialMount = useRef(true)
@@ -657,11 +677,11 @@ function App() {
     if (uiPrefsInitialMount.current) { uiPrefsInitialMount.current = false; return }
     const timeout = setTimeout(() => {
       api.updateGlobalConfig({
-        ui_preferences: { mode: uiMode, theme: uiTheme, bg_image: bgImage },
+        ui_preferences: { mode: resolvedColorMode },
       }).catch(() => { })
     }, 500)
     return () => clearTimeout(timeout)
-  }, [api, uiMode, uiTheme, bgImage])
+  }, [api, resolvedColorMode])
 
   const handleMaxActiveProjectsChange = useCallback((value: number | 'infinite') => {
     setMaxActiveProjects(value)
@@ -839,9 +859,7 @@ function App() {
           // selected project's schedule and saved the result to it.
           if (globalCfg.ui_preferences) {
             const prefs = globalCfg.ui_preferences
-            if (prefs.mode) setUiMode(prefs.mode)
-            if (prefs.theme) setUiTheme(prefs.theme)
-            if (prefs.bg_image !== undefined) setBgImage(prefs.bg_image)
+            if (prefs.mode === 'light' || prefs.mode === 'dark') setUiMode(prefs.mode)
           }
           if (globalCfg.pipeline_ui) {
             const pui = globalCfg.pipeline_ui;
@@ -1219,10 +1237,6 @@ function App() {
           },
           uiMode,
           onModeChange: setUiMode,
-          uiTheme,
-          onThemeChange: setUiTheme,
-          bgImage,
-          onBgImageChange: setBgImage,
           globalAdvanced,
           onGlobalAdvancedChange: handleGlobalAdvancedChange,
           maxActiveProjects,
@@ -1256,13 +1270,6 @@ function App() {
       >
         <Settings className="w-5 h-5" />
       </Button>
-      {/* Background image overlay */}
-      {bgImage && (
-        <div
-          className="fixed inset-0 z-[-1] bg-cover bg-center opacity-10 pointer-events-none"
-          style={{ backgroundImage: `url(${bgImage})` }}
-        />
-      )}
       <AppShell
         sidebar={
           <Sidebar

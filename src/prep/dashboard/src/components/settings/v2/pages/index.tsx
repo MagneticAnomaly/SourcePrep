@@ -6,7 +6,7 @@ import { SourcesPage } from './Sources';
 import { TraceIndexingPage } from './TraceIndexing';
 import { DeepAnalysisPage } from './DeepAnalysis';
 import { DangerZonePage } from './DangerZone';
-import { AppearancePage } from './Appearance';
+import { AppearancePage, type AppearanceMode } from './Appearance';
 import { ChunkingEmbeddingsPage } from './ChunkingEmbeddings';
 import { PipelineDefaultsPage } from './PipelineDefaults';
 import { LicensePage } from './License';
@@ -58,15 +58,10 @@ export interface PageHostProps {
   onRebuildScoped: (scope: 'all' | 'sync' | 'enrichment') => void;
   onResetScoped: (scope: 'all' | 'enrichment' | 'finalize' | 'code-index') => void;
 
-  // ── Global-scope: Appearance page (Task 18) ───────────────────────
-  // Autosave — App.tsx useEffect on [uiMode, uiTheme, bgImage] persists via
-  // localStorage + llm_config API. No Save/Discard/dirty wiring.
-  uiMode: 'light' | 'dark';
-  onModeChange: (mode: 'light' | 'dark') => void;
-  uiTheme: string;
-  onThemeChange: (theme: string) => void;
-  bgImage: string | null;
-  onBgImageChange: (url: string | null) => void;
+  // ── Global-scope: Appearance page (Phase 150 Plan B) ──────────────
+  // Autosave — App.tsx useEffect on [uiMode] persists via localStorage + global config.
+  uiMode: AppearanceMode;
+  onModeChange: (mode: AppearanceMode) => void;
 
   // ── Global-scope: Chunking & Embeddings page (Task 19) ────────────
   // Autosave — onGlobalAdvancedChange persists immediately via App.tsx.
@@ -201,10 +196,6 @@ export function renderSettingsPage(id: SettingsPageId, host: PageHostProps) {
         <AppearancePage
           uiMode={host.uiMode}
           onModeChange={host.onModeChange}
-          uiTheme={host.uiTheme}
-          onThemeChange={host.onThemeChange}
-          bgImage={host.bgImage}
-          onBgImageChange={host.onBgImageChange}
         />
       );
     case 'chunking-embeddings':
