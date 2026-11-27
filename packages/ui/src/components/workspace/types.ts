@@ -15,7 +15,7 @@ export type HealthSubTab = 'audit' | 'opportunities' | 'concepts';
 export type RightAuxTab = 'pipeline' | 'logs' | 'ai' | 'inspector' | 'connect';
 
 /** Priority levels for the unified in-flow BannerStack (highest priority first). */
-export type BannerKind = 'daemon_lost' | 'stale_daemon' | 'update' | 'project_limit';
+export type BannerKind = 'daemon_lost' | 'stale_daemon' | 'update' | 'notice';
 
 export interface WorkspaceBanner {
   id: string;
@@ -105,5 +105,4 @@ export interface ProjectHeaderMetadata {
   priority: PriorityLevel;
   pipelineMode: PipelineMode;
   isLocked?: boolean;
-  isPro?: boolean;
 }

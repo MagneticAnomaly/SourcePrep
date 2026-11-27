@@ -46,11 +46,11 @@ export const MultipleBannersOverflow: Story = {
   args: {
     banners: [
       {
-        id: 'limit',
-        kind: 'project_limit',
-        severity: 'warning',
-        message: 'You have 4 projects registered on the Free plan.',
-        actionLabel: 'Manage License',
+        id: 'notice',
+        kind: 'notice',
+        severity: 'info',
+        message: 'Team configuration synced from repository.',
+        actionLabel: 'View Details',
         onAction: () => {},
         dismissible: true,
         onDismiss: () => {},

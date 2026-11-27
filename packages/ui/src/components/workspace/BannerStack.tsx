@@ -12,7 +12,7 @@ const PRIORITY_ORDER: Record<BannerKind, number> = {
   daemon_lost: 0,
   stale_daemon: 1,
   update: 2,
-  project_limit: 3,
+  notice: 3,
 };
 
 function severityStyle(severity: WorkspaceBanner['severity']) {

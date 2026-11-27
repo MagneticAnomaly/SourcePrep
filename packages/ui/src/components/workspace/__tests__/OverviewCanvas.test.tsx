@@ -73,9 +73,9 @@ describe('OverviewCanvas', () => {
     // Pipeline slot stays mounted in DOM for Phase 145 Playwright smoke even when collapsed
     expect(screen.getByTestId('pipeline-panel')).toBeInTheDocument();
 
-    // Redacted preview is hidden until row click
+    // Redacted preview is hidden until row click; tool uses human title from mcp-display.ts
     expect(screen.queryByText(/how does stageResolver/)).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: /prep_search/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Prep: Code Search/i }));
     expect(screen.getByText(/how does stageResolver/)).toBeInTheDocument();
   });
 

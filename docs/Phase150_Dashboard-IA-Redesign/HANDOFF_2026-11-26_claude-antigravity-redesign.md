@@ -1,9 +1,9 @@
 # Phase 150 Master Handoff & Planning Document: Claude Desktop / Google Antigravity Redesign (Plan B)
 
-**Date:** 2026-11-26  
+**Date:** 2026-11-26 *(updated 2026-11-27 with `main` `b4eea67b6` sync)*  
 **Owner:** Eric Bintner  
-**Status:** **Phase 2A Complete & Committed** (`@prep/ui` Canonical Light/Dark Design System + 3-Zone Workspace Components + Polished Panels + Storybook Source of Truth + `GET /projects/{project_id}/agent-activity` API). **Phase 2B (`src/prep/dashboard/src/**` Cutover)** is fully planned and ready to execute cleanly in the next session.  
-**Isolated Worktree:** `/Volumes/4TB-BAD/HumanAI/CoDRAG/.claude/worktrees/adjustable-panel-layout-ab3a77` (branch `claude/adjustable-panel-layout-ab3a77`, synced from `main` `2a341bc11`).  
+**Status:** **Phase 2A Complete & Committed** (`@prep/ui` Canonical Light/Dark Design System + 3-Zone Workspace Components + Polished Panels + Storybook Source of Truth + `GET /projects/{project_id}/agent-activity` API + `main` `b4eea67b6` merge). **Phase 2B (`src/prep/dashboard/src/**` Cutover)** is fully planned and ready to execute cleanly in the next session.  
+**Isolated Worktree:** `/Volumes/4TB-BAD/HumanAI/CoDRAG/.claude/worktrees/adjustable-panel-layout-ab3a77` (branch `claude/adjustable-panel-layout-ab3a77`, synced through `main` `b4eea67b6`).  
 **Root Checkout Guarantee:** `/Volumes/4TB-BAD/HumanAI/CoDRAG` remains **100% untouched** (71 pre-existing WIP entries, 8 stashes).  
 **Live Worktree Servers:**
 - **Dashboard Vite:** `http://127.0.0.1:5274/` (`--port 5274 --strictPort`, backed by healthy daemon `http://127.0.0.1:8400`)
@@ -217,6 +217,12 @@ All code below is already implemented, typechecked (`0` errors), unit-tested (`p
     ```
   - **Privacy:** `query_preview` is `null` unless `include_query_previews=true`, in which case every query runs through `prep.core.secret_scan._redact` and is capped at 80 chars.
 
+### 4.5 `main` (`b4eea67b6`) Sync — Claude Desktop Demo, Browser Folder Picker & Tier Retirement (2026-11-27)
+Merged `2a341bc11..b4eea67b6` cleanly into `claude/adjustable-panel-layout-ab3a77` and aligned all Phase 2A workspace components:
+- **Claude Desktop Screen Animation (`AnimatedDesktop.tsx`, `demo-scripts.ts`, `mcp-display.ts`):** Present in `packages/ui/src/components/console/` and exported from `packages/ui/src/index.ts` alongside `claudeDesktopDemo` (with `AnimatedCLI`/`AnimatedIDE` shims intact). `OverviewCanvas.tsx` now formats recent MCP tool calls through `TOOL_TITLES` from `mcp-display.ts` (e.g., `Prep: Code Search`) instead of raw wire names.
+- **Browser Folder Picker (`FolderBrowser.tsx` + `GET /folders`):** Already wired into `AddProjectModal.tsx` and `PathInput.tsx` from `main` (`b4f7449de`/`412b74a49`) — preserve intact during Phase 2B.
+- **Free-Tier Project Limit & Pro Upsell Retirement (`e2ab21b29`/`f45fd3c5f`/`ff71bd13e`):** One app on every tier with unlimited projects. Removed `isPro` from `ProjectList.tsx` and `ProjectHeaderMetadata` (`workspace/types.ts`), removed stale `limitReached` from `GraphEnrichmentPipeline.tsx`, and retired `BannerKind: 'project_limit'` in favor of `'notice'` (`BannerStack.tsx`, tests, stories) so `tests/test_no_tier_upsell_in_ui.py` and `tests/test_free_tier_project_limit_retired.py` pass 100%.
+
 ---
 
 ## §5. Turnkey Step-by-Step Phase 2B Dashboard Cutover Plan
@@ -238,7 +244,7 @@ Execute all steps strictly inside `/Volumes/4TB-BAD/HumanAI/CoDRAG/.claude/workt
 
 ### Step 3 — Wire `App.tsx` onto `@prep/ui`'s 3-Zone `WorkspaceShell`
 - Replace `<AppShell>` + `<Sidebar>` + `<ProjectOperationsPanel>` + `<SyncStatusCard>` + `<ModularDashboard>` + floating bottom-right Settings FAB with `<WorkspaceShell>`:
-  - **Banners:** Build `WorkspaceBanner[]` from `isDaemonUnhealthy` (`daemon_lost`), `staleCode` (`stale_daemon`, preserving `testId: 'stale-daemon-banner'`), Tauri `UpdateBanner` state (`update`), and `isOverProjectLimit` (`project_limit`).
+  - **Banners:** Build `WorkspaceBanner[]` from `isDaemonUnhealthy` (`daemon_lost`), `staleCode` (`stale_daemon`, preserving `testId: 'stale-daemon-banner'`), Tauri `UpdateBanner` state (`update`), and any general informational notice (`notice`). *(The legacy Free-tier `project_limit` banner is retired on `main` `f45fd3c5f` — do NOT re-introduce it or any `isPro`/`limitReached` check!)*
   - **Left Rail `projectsSlot`:** Mount `<ProjectList compactStatusMode projectHeadlines={...} renderRowAction={(p, { isLocked }) => <ProjectRowOverflowMenu ... />} />` (reusing existing `handleUnarchiveProject`, `handleArchiveProject`, `handleDeleteProject` via `ConfirmDialog`).
   - **Header (`ProjectHeader`):** Compute `headline = pipelineHeadline({ live: pipelineGroups, lastRuns: pipelineLastRuns, barrier, archeology: archeologyStatus, zeroOutputStages })`. Wire `onToggleServe` → `handleToggleActive`, `onToggleAutoRun` → `handleSetAutoBuild`, `onRunOrPause` → pause/resume/run, `onSyncNow` → `api.syncNow`, `onViewBlueprints` → switch to `explore` / `blueprints`, `onToggleAux` → open/close `RightAuxPane`, lifecycle actions (`Priority`, `PipelineMode`, `ArcheologyPreflight`, `Archive`, `Delete`).
   - **4 Focused Views (`activeSection`):**
@@ -259,7 +265,7 @@ Execute all steps strictly inside `/Volumes/4TB-BAD/HumanAI/CoDRAG/.claude/workt
 - **Unify Toasts:** Replace all `showToast(...)` calls in `App.tsx` with `useToast().push(...)` from `@prep/ui`'s `ToastProvider` (already mounted in `main.tsx:33-35`). Delete `src/prep/dashboard/src/components/ErrorToast.tsx` and `src/prep/dashboard/src/components/Toast.tsx`.
 - **Settings › Integrations (`src/prep/dashboard/src/components/settings/v2/pages/Integrations.tsx`):** Add `<McpSnippetCard resolveConfig={resolveMcpConfig} />` and Paperclip `<MCPConnectionCard>` (titled `"Paperclip skill"`) + move HR/Researcher/Custodian engine controls to Project Settings.
 - **Modal & Banner Fixes:**
-  - `packages/ui/src/components/project/AddProjectModal.tsx`: Add `role="dialog" aria-modal="true"` and `Escape` close handler.
+  - `packages/ui/src/components/project/AddProjectModal.tsx`: Keep `main`'s `FolderBrowser` / `PathInput` picker intact while adding `role="dialog" aria-modal="true"` and `Escape` close handler.
   - `src/prep/dashboard/src/components/UpdateBanner.tsx`: Fix release URL `MagneticAnomaly/SourcePrep-MCP/releases` → `MagneticAnomaly/SourcePrep/releases` and use Tauri `shell.open` when in Tauri.
 - **Stop Idle Polling Waste:**
   - Remove/gate unconditional hydration calls for `useSpaghettiSystem`, `useGoalpostsSystem`, and `useRoadmapSystem` in `App.tsx`.
@@ -282,7 +288,10 @@ cd websites/apps/marketing && npx tsc --noEmit -p tsconfig.json && cd ../../..
 npm --workspace=packages/ui test -- --run
 npm --workspace=src/prep/dashboard test -- --run
 npm --workspace=src/prep/dashboard run build
-.venv/bin/pytest tests/test_project_agent_activity.py -q
+PYTHONPATH=src /Volumes/4TB-BAD/HumanAI/CoDRAG/.venv/bin/pytest \
+  tests/test_no_tier_upsell_in_ui.py \
+  tests/test_free_tier_project_limit_retired.py \
+  tests/test_project_agent_activity.py -q
 
 # 3. Mechanical Impeccable detector
 /Users/ericbintner/.gemini/config/skills/impeccable/scripts/impeccable detect --json \

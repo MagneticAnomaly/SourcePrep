@@ -18,8 +18,14 @@ import {
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { Button } from '../primitives/Button';
+import { TOOL_TITLES } from '../console/mcp-display';
 import type { PipelineHeadline } from '../trace/stageResolver';
 import type { AgentActivityData, OverviewFreshnessSummary } from './types';
+
+function formatMcpToolTitle(rawTool: string): string {
+  const normalized = rawTool.replace(/^mcp__prep__/, '');
+  return TOOL_TITLES[normalized] ?? normalized;
+}
 
 export interface OverviewCanvasProps {
   projectName: string;
@@ -598,7 +604,7 @@ export function OverviewCanvas({
                     className="w-full px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-left hover:bg-surface-raised/60 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
-                      <code className="font-mono font-medium text-text">{call.tool}</code>
+                      <span className="font-medium text-text">{formatMcpToolTitle(call.tool)}</span>
                       {call.intent && (
                         <span className="px-1.5 py-0.5 rounded bg-surface-raised text-text-muted font-mono">
                           {call.intent}
