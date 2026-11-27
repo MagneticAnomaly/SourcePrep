@@ -1,8 +1,8 @@
 # Phase 150 Master Handoff & Planning Document: Claude Desktop / Google Antigravity Redesign (Plan B)
 
-**Date:** 2026-11-26 *(updated 2026-11-27 with `main` `b4eea67b6` sync)*  
+**Date:** 2026-11-26 *(updated 2026-11-27 — `main` `b4eea67b6` synced & Phase 2B Dashboard Cutover Complete)*  
 **Owner:** Eric Bintner  
-**Status:** **Phase 2A Complete & Committed** (`@prep/ui` Canonical Light/Dark Design System + 3-Zone Workspace Components + Polished Panels + Storybook Source of Truth + `GET /projects/{project_id}/agent-activity` API + `main` `b4eea67b6` merge). **Phase 2B (`src/prep/dashboard/src/**` Cutover)** is fully planned and ready to execute cleanly in the next session.  
+**Status:** **Phase 2A + Phase 2B Complete & Committed** (`@prep/ui` Canonical Light/Dark Design System + 3-Zone Workspace Components + Polished Panels + Storybook Source of Truth + `GET /projects/{project_id}/agent-activity` API + `main` `b4eea67b6` merge + full `src/prep/dashboard` `<WorkspaceShell />` cutover, A–N style picker removal, hoisted modals, unified toasts, and lazy tabs).  
 **Isolated Worktree:** `/Volumes/4TB-BAD/HumanAI/CoDRAG/.claude/worktrees/adjustable-panel-layout-ab3a77` (branch `claude/adjustable-panel-layout-ab3a77`, synced through `main` `b4eea67b6`).  
 **Root Checkout Guarantee:** `/Volumes/4TB-BAD/HumanAI/CoDRAG` remains **100% untouched** (71 pre-existing WIP entries, 8 stashes).  
 **Live Worktree Servers:**
@@ -225,7 +225,12 @@ Merged `2a341bc11..b4eea67b6` cleanly into `claude/adjustable-panel-layout-ab3a7
 
 ---
 
-## §5. Turnkey Step-by-Step Phase 2B Dashboard Cutover Plan
+## §5. Phase 2B Dashboard Cutover (Completed 2026-11-27)
+
+All steps below were executed and verified strictly inside `/Volumes/4TB-BAD/HumanAI/CoDRAG/.claude/worktrees/adjustable-panel-layout-ab3a77` (root checkout untouched; zero `Co-Authored-By` trailers):
+- **Commit B1 (`44c1d55e4`):** Added `src/prep/dashboard/src/hooks/useAgentActivity.ts` (+ unit tests with graceful HTTP 404 fallback when live `:8400` predates restart) and replaced `Appearance.tsx`'s legacy A–N `THEME_OPTIONS` picker + `data-prep-theme` with a clean accessible `Light / Dark / System` control synced with the Left Rail footer toggle.
+- **Commit B2 (`08b1230ba`):** Wired `src/prep/dashboard/src/App.tsx` and `hooks/useDashboardPanels.tsx` onto `@prep/ui`'s `<WorkspaceShell>`, `<BannerStack>`, `<ProjectHeader>`, `<OverviewCanvas>` (mounting `<GraphEnrichmentPipeline collapsible defaultCollapsedWhenIdle />` inline so `[data-testid="pipeline-panel"]` stays live in DOM), `<UnifiedSearchView>`, `<UnifiedScopeView>`, `<RightAuxPane>`, Explore sub-tabs (`search` | `impact` | `atlas` | `architecture` [direct `<ArchitectureDiagramDetail>`] | `blueprints`), and Health sub-tabs (`audit` | `opportunities` | `concepts`). Hoisted `<GitignoreHygieneModal>` to `App.tsx` root, unified toasts onto `@prep/ui`'s `ToastProvider` (deleted `ErrorToast.tsx` & local `Toast.tsx`), added `McpSnippetCard` & Paperclip `MCPConnectionCard` to `Settings › Integrations`, added `role="dialog" aria-modal="true"` + `Escape` to `AddProjectModal.tsx` (preserving `FolderBrowser`), fixed `UpdateBanner.tsx` releases URL + Tauri `shell.open` + `useUpdateBanner()`, retired dead hooks (`useSpaghettiSystem`, `useGoalpostsSystem`, `useRoadmapSystem`), deduplicated `useOpportunitiesSystem`'s 30s `/pipeline/status` poll, lazy-fetched secondary tabs, and dropped `react-grid-layout` / `react-resizable` CSS imports from `App.tsx`.
+- **Verification Gate Results:** `tsc --noEmit` **PASS** (`packages/ui`, `src/prep/dashboard`, `websites/apps/marketing`, `0` new errors in `websites/apps/docs`), `packages/ui` Vitest **48/48 files (630/630 tests) PASS**, `src/prep/dashboard` Vitest **20/20 files (242 passed, 1 skipped) PASS**, `npm --workspace=src/prep/dashboard run build` **PASS**, worktree pytest (`test_no_tier_upsell_in_ui.py`, `test_free_tier_project_limit_retired.py`, `test_project_agent_activity.py`) **17/17 PASS**, and `impeccable detect --json` **`[]` (0 findings)**.
 
 Execute all steps strictly inside `/Volumes/4TB-BAD/HumanAI/CoDRAG/.claude/worktrees/adjustable-panel-layout-ab3a77` (never touch root checkout; **zero `Co-Authored-By` trailers**).
 
