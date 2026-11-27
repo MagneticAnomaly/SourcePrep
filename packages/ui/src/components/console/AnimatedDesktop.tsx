@@ -68,8 +68,8 @@ const ICON_PATHS = {
   newChat: 'M12 3H7a4 4 0 0 0-4 4v10a4 4 0 0 0 4 4h10a4 4 0 0 0 4-4v-5M18.375 2.625a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.375-9.375Z',
   /** Magnifier — search */
   search: 'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16ZM21 21l-4.35-4.35',
-  /** Attachment paperclip-style clip */
-  attach: 'M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48',
+  /** Plain plus — composer's left button */
+  plus: 'M12 5v14M5 12h14',
   /** Microphone */
   mic: 'M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3ZM19 10v2a7 7 0 0 1-14 0v-2M12 19v3',
   /** Up arrow — send */
@@ -424,17 +424,17 @@ export function AnimatedDesktop({
             className="flex items-center gap-2.5 rounded-2xl border px-3 py-2.5 shadow-sm"
             style={{ backgroundColor: C.composerBg, borderColor: C.border }}
           >
-            <Icon d={ICON_PATHS.attach} size={17} style={{ color: C.textMuted }} />
+            <Icon d={ICON_PATHS.plus} size={17} style={{ color: C.textMuted }} />
             <div className="flex-1 text-[13px] truncate" style={{ color: composerText ? C.text : C.textMuted }}>
               {composerText || 'How can I help you today?'}
             </div>
-            <Icon d={ICON_PATHS.mic} size={16} style={{ color: C.textMuted }} />
             <div
               className="w-7 h-7 rounded-full flex items-center justify-center shrink-0 transition-colors"
               style={{ backgroundColor: composerText ? C.accent : C.accentMuted }}
             >
               <Icon d={ICON_PATHS.arrowUp} size={14} style={{ color: '#fff' }} />
             </div>
+            <Icon d={ICON_PATHS.mic} size={16} style={{ color: C.textMuted }} />
           </div>
           {/* Status bar — model name, effort, mode, context icon */}
           <div className="flex items-center justify-center gap-4 pt-2.5 text-[11px]" style={{ color: C.textMuted }}>
