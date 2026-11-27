@@ -18,8 +18,6 @@ export class TracePanel {
           if (this._pendingData) {
             this.postMessage(this._pendingData);
           }
-        } else if (message.command === 'openPricing') {
-          vscode.env.openExternal(vscode.Uri.parse('https://sourceprep.io/pricing'));
         }
       },
       null,

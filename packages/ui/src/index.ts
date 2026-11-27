@@ -120,7 +120,9 @@ export type { StatusBadgeProps, StatusCardProps, BuildProgressProps, ProgressInd
 
 // Components - Console
 export {
-  LogConsole, AnimatedCLI, TerminalFrame, AnimatedIDE,
+  LogConsole, AnimatedCLI, TerminalFrame, AnimatedIDE, AnimatedDesktop,
+  // The canonical Claude Desktop demo — one typical interaction
+  claudeDesktopDemo, claudeCodeDemo,
   // Sequence arrays (cycle through multiple demos)
   prepDemos, prepSearchDemos, prepImpactDemos, prepAuditDemos, prepObserveDemos, prepConceptsDemos, ideDemos,
   // Single-script aliases (first pick of each sequence)
@@ -170,6 +172,9 @@ export { Select } from './components/primitives/Select';
 export type { SelectProps, SelectOption } from './components/primitives/Select';
 export { PathInput } from './components/primitives/PathInput';
 export type { PathInputProps, PathPickerMode } from './components/primitives/PathInput';
+export { FolderBrowser } from './components/primitives/FolderBrowser';
+export type { FolderBrowserProps, FolderLister } from './components/primitives/FolderBrowser';
+export type { FolderListing, FolderEntry, FolderCrumb, FolderPlace } from './types';
 export { Toggle } from './components/primitives/Toggle';
 export type { ToggleProps } from './components/primitives/Toggle';
 export { SlidingSwitch2, SlidingSwitch3 } from './components/primitives/SlidingSwitch';
@@ -238,8 +243,8 @@ export { PanelChrome, DashboardGrid, PanelPicker, ModularDashboard, useLayoutPer
 export type { PanelChromeProps, DashboardGridProps, PanelPickerProps, ModularDashboardProps, PanelContentMap, DashboardLayoutApi } from './components/layout';
 
 // Components - Marketing & Site (Phase 12)
-export { MarketingHero, FeatureBlocks, prepFeatures, marketingFeatures, TierComparison, tierComparisonFeatures, TechStackMatrix, techStackComponents, CompetitorMatrix, DetailPageLayout } from './components/marketing';
-export type { MarketingHeroProps, FeatureBlocksProps, Feature, TierComparisonProps, TierFeature, TechStackMatrixProps, StackComponent, CompetitorMatrixProps, DetailPageLayoutProps, DetailPageSection } from './components/marketing';
+export { MarketingHero, FeatureBlocks, prepFeatures, marketingFeatures, TechStackMatrix, techStackComponents, CompetitorMatrix, DetailPageLayout } from './components/marketing';
+export type { MarketingHeroProps, FeatureBlocksProps, Feature, TechStackMatrixProps, StackComponent, CompetitorMatrixProps, DetailPageLayoutProps, DetailPageSection } from './components/marketing';
 export { SiteHeader, SiteFooter, XIcon, buildFooterSections } from './components/site';
 export type { SiteHeaderProps, SiteFooterProps, NavLink, FooterSection, FooterLink } from './components/site';
 

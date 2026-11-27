@@ -308,8 +308,8 @@ export interface DashboardPanelsProps {
   selectedProject: ProjectListItem | null
   selectedProjectId: string | null
   projectConfig: ProjectConfig
-  isPro: boolean
-  limitReached?: boolean
+  /** The license tier as reported by the daemon. Shown in diagnostics; nothing branches on it. */
+  licenseTier: string
   inactive?: boolean
   scopeStatus?: ScopeStatus
   logs: any[]
@@ -740,7 +740,7 @@ export function useDashboardPanels(props: DashboardPanelsProps) {
         className="h-full border-none shadow-none bg-transparent"
         defaultExpanded={true}
         diagnosticData={{
-          license_tier: p.isPro ? 'pro+' : 'free',
+          license_tier: p.licenseTier,
           project: p.selectedProject ? {
             id: p.selectedProject.id,
             name: p.selectedProject.name,
@@ -847,8 +847,6 @@ export function useDashboardPanels(props: DashboardPanelsProps) {
           traceChunks={p.traceStatus.counts?.nodes ?? 0}
           autoRebuild={p.projectConfig?.auto_rebuild?.enabled ?? false}
           onAutoRebuildChange={(auto) => { if (p.selectedProjectId) p.handleSetAutoBuild(p.selectedProjectId, auto) }}
-          isPro={p.isPro}
-          limitReached={p.limitReached}
           inactive={p.inactive}
           statsUnreachable={p.projectStatusUnreachable}
           className="h-full border-none shadow-none bg-transparent"
@@ -1107,8 +1105,6 @@ export function useDashboardPanels(props: DashboardPanelsProps) {
           antibodiesStatus={p.antibodiesStatus}
           autoRunEnabled={p.projectConfig?.auto_rebuild?.enabled ?? false}
           onRunAll={p.handleRunAll}
-          isPro={p.isPro}
-          limitReached={p.limitReached}
           staleCounts={{
             total: p.traceCoverage.summary?.traced ?? 0,
             stale: p.traceCoverage.summary?.stale ?? 0
@@ -1473,7 +1469,7 @@ export function useDashboardPanels(props: DashboardPanelsProps) {
     'enterprise-admin': (
       <div className="max-w-6xl mx-auto w-full p-6 space-y-8">
         <EnterpriseAdminPanel
-          tier={p.isPro ? 'enterprise' : 'free'}
+          tier={p.licenseTier === 'free' ? 'free' : 'enterprise'}
           role="admin" // Hardcoded for now until role is wired up
           computeNodes={p.computeNodes}
           schedulerStatus={p.schedulerStatus}

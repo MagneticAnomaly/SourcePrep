@@ -8,17 +8,13 @@ import { ConfirmDialog } from '../primitives/ConfirmDialog';
 export interface ProjectOperationsSectionsProps {
   /** The project these controls act on. */
   project: ProjectSummary;
-  /** The account tier. Free and paid tiers offer different lifecycle controls. */
-  isPro: boolean;
   onSetActive(active: boolean): void;
   onSetAutoBuild(enabled: boolean): void;
   onSetPriority(level: PriorityLevel): void;
   onSetPipelineMode?(mode: PipelineMode): void;
-  /** Rendered only on the Free tier; on paid tiers archiving is a one-way trip. */
-  onArchive(): void;
   onUnarchive(): void;
-  /** `purge` is true on the Free tier, matching what the row does today. */
-  onDelete(purge: boolean): void;
+  /** Removes the project from SourcePrep. Its index files stay on disk. */
+  onDelete(): void;
   onLaunchArcheologyPreflight?(): void;
 }
 
@@ -134,12 +130,10 @@ function ControlRow({
  * star becomes three named priority levels, and the bare toggle becomes a
  * labelled checkbox that says what it does.
  *
- * The tier rules are carried over from the row rather than reinvented. Delete
- * purges only on the Free tier; Active is dead while the Free tier's project is
- * the active one, and while any project is archived; Archive is offered only on
- * the Free tier, because on paid tiers nothing else brings the project back;
- * and a stale archived status on a paid tier is read as merely inactive, the
- * same normalisation the row performs.
+ * The controls are the same on every license tier. Serve over MCP is dead only
+ * while the project is archived. Delete leaves the index on disk. Archive is not
+ * offered: it existed to free a slot under the retired Free-tier project limit.
+ * A project that is already archived keeps Unarchive, so it is never stranded.
  *
  * Auto-build is a live control (Amendment A1): independent of the MCP-exposure
  * toggle, disabled only for reverse-engineer projects and locked projects.
@@ -150,18 +144,16 @@ function ControlRow({
  */
 export function ProjectOperationsSections({
   project,
-  isPro,
   onSetActive,
   onSetAutoBuild,
   onSetPriority,
   onSetPipelineMode,
-  onArchive,
   onUnarchive,
   onDelete,
   onLaunchArcheologyPreflight,
 }: ProjectOperationsSectionsProps) {
   const uid = useId();
-  const [confirming, setConfirming] = useState<'archive' | 'delete' | null>(null);
+  const [confirming, setConfirming] = useState<'delete' | null>(null);
   const [typed, setTyped] = useState('');
   const nameInputRef = useRef<HTMLInputElement>(null);
 
@@ -171,24 +163,11 @@ export function ProjectOperationsSections({
     if (confirming === 'delete') nameInputRef.current?.focus();
   }, [confirming]);
 
-  // ProjectList.tsx:48-51 — on Pro there are no locked projects, only
-  // active/inactive; a stale `locked` from a race is forced to `inactive`.
-  const rawStatus: ActivityStatus = project.activity_status ?? 'active';
-  const status: ActivityStatus = isPro && rawStatus === 'locked' ? 'inactive' : rawStatus;
-
-  // Archived-ness reads the RAW value on purpose. The normalisation above is a
-  // display convention for the activity control; is_project_archived() is
-  // checked before the tier branch server-side
-  // (services/project_helpers.py:249-250), so a Pro project reporting `locked`
-  // really is archived and must keep a reachable way back.
-  const archived = rawStatus === 'locked';
-
-  // ProjectList.tsx:57, computed on the normalised status.
-  const activeDisabled = (!isPro && status === 'active') || status === 'locked';
-  const activeReason =
-    status === 'locked'
-      ? 'This project is archived — unarchive it first.'
-      : 'Cannot deactivate active project on Free tier; activate another project to swap.';
+  // `locked` means archived (services/project_helpers.py). An archived project
+  // is read-only until it is unarchived, on every tier.
+  const status: ActivityStatus = project.activity_status ?? 'active';
+  const archived = status === 'locked';
+  const activeReason = 'This project is archived — unarchive it first.';
 
   const priority = project.priority_level ?? 'none';
   const autoBuild = project.auto_rebuild_enabled ?? false;
@@ -210,7 +189,7 @@ export function ProjectOperationsSections({
             label="Serve over MCP"
             description="Expose this project's index to connected tools."
             checked={status === 'active'}
-            disabled={activeDisabled}
+            disabled={archived}
             disabledReason={activeReason}
             onCheckedChange={onSetActive}
           />
@@ -221,8 +200,7 @@ export function ProjectOperationsSections({
             reverse_engineer project (crud.py:377-383, AUTO_REBUILD_NOT_ALLOWED),
             so the toggle is disabled with an explanation for those rather than
             firing a 400 the panel cannot explain. Locked projects cannot
-            auto-build either. No tier guard — auto-run is not the Free-tier
-            active slot.
+            auto-build either.
           */}
           <ControlRow
             id={`${uid}-autobuild`}
@@ -345,18 +323,7 @@ export function ProjectOperationsSections({
             <Button variant="outline" size="sm" onClick={onUnarchive} className="justify-start">
               Unarchive project
             </Button>
-          ) : (
-            !isPro && (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setConfirming('archive')}
-                className="justify-start"
-              >
-                Archive project
-              </Button>
-            )
-          )}
+          ) : null}
 
           <Button
             variant="outline"
@@ -364,40 +331,21 @@ export function ProjectOperationsSections({
             onClick={() => setConfirming('delete')}
             className="justify-start text-error border-error/40 hover:bg-error/10"
           >
-            {isPro ? 'Delete project…' : 'Delete & purge index…'}
+            Delete project…
           </Button>
         </div>
       </Section>
 
       <ConfirmDialog
-        open={confirming === 'archive'}
-        title="Archive project?"
-        description="Locks the project and stops its builds. The index stays on disk — select the project in the list to bring it back."
-        warning=""
-        confirmLabel="Archive"
-        variant="default"
-        onCancel={closeConfirm}
-        onConfirm={() => {
-          closeConfirm();
-          onArchive();
-        }}
-        testId="project-archive-confirm"
-      />
-
-      <ConfirmDialog
         open={confirming === 'delete'}
         title="Delete project?"
-        description={
-          isPro
-            ? 'This removes the project from SourcePrep. Its index files stay on disk.'
-            : 'This removes the project and deletes its index from disk. Archiving instead locks the project and keeps the index.'
-        }
+        description="This removes the project from SourcePrep. Its index files stay on disk."
         confirmLabel="Delete"
         confirmDisabled={typed !== project.name}
         onCancel={closeConfirm}
         onConfirm={() => {
           closeConfirm();
-          onDelete(!isPro);
+          onDelete();
         }}
         testId="project-delete-confirm"
       >

@@ -6,13 +6,6 @@ import { StatusBadge, STATUS_DOT_BASE } from '../status/StatusBadge';
 export interface ProjectRowIndicatorsProps {
   /** The row's project. Nothing here mutates it. */
   project: ProjectSummary;
-  /**
-   * The account tier. Paid tiers have no locked state, so a project still
-   * reported as locked is shown as inactive — the same rule the row applies to
-   * its own styling and click behaviour. Required, so every call site is
-   * checked rather than defaulted.
-   */
-  isPro: boolean;
   /** True when a different project currently holds exclusive priority. */
   deprioritized?: boolean;
   /** True in the collapsed sidebar rail, where the strip wraps instead of overflowing. */
@@ -82,14 +75,12 @@ function Slot({ children, emptyLabel, present }: SlotProps) {
  */
 export function ProjectRowIndicators({
   project,
-  isPro,
   deprioritized = false,
   collapsed = false,
   className,
 }: ProjectRowIndicatorsProps) {
-  const rawActivity = project.activity_status ?? 'active';
-  const activity: ActivityStatus =
-    isPro && rawActivity === 'locked' ? 'inactive' : rawActivity;
+  // `locked` means archived, on every tier — the same rule the row applies.
+  const activity: ActivityStatus = project.activity_status ?? 'active';
   const isLocked = activity === 'locked';
 
   const priority: PriorityLevel =

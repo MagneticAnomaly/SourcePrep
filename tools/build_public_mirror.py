@@ -84,6 +84,7 @@ ALLOW_TOP = [
     "AGENTS.md",                # public-safe generated AGENTS.md (no frankness)
     # Build config (public):
     "pyproject.toml",
+    "hatch_build.py",            # wheel build hook named by pyproject.toml
     "uv.lock",
     "package.json",
     "package-lock.json",

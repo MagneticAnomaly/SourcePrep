@@ -1117,7 +1117,7 @@ Add brief notes here after completing a sprint:
  **Tier enforcement audit — all gates now wired:**
  | Enforcement Point | Feature | Status |
  |---|---|---|
- | `POST /projects` | `projects_max` (count limit) | ✅ Wired |
+ | `POST /projects` | `projects_max` (count limit) | Retired 2026-11-26 (Phase 142 D9): no tier limits projects |
  | `POST /watch/start` | `auto_rebuild` (STARTER+) | ✅ Wired |
  | `_apply_compression()` | LOD compression (all tiers) | ✅ Free |
  | `context_project()` trace_expand | `mcp_trace_expand` (PRO+) | ✅ Wired |

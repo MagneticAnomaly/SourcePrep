@@ -754,14 +754,13 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
     return before
   }, [])
 
-  const handleToggleActive = useCallback(async (projectId: string, active: boolean, touch: boolean = false) => {
+  const handleToggleActive = useCallback(async (projectId: string, active: boolean) => {
     // Optimistic UI update: immediately update the project summary activity_status so the toggle is responsive
     setProjects(prev => prev.map(p => {
       if (p.id === projectId) {
         return {
           ...p,
           // If we are making it active, just say active. If we are turning it off, it's inactive.
-          // Note: free tier projects can't be toggled, so this only runs on Pro tier projects anyway.
           activity_status: active ? 'active' : 'inactive',
           config: { ...(p.config || {}), active } as ProjectConfig
         };
@@ -782,7 +781,6 @@ export function useProjectManager(deps: UseProjectManagerDeps) {
       // Send the active flag directly — F-63 merge preserves other config fields
       const res = await trackConfigWrite(projectId, api.updateProject(projectId, {
         config: { active },
-        touch, // If true, bumps updated_at (needed for Free tier slot stealing)
       }));
       // Refresh to ensure we have the authoritative state
       refreshProjects();

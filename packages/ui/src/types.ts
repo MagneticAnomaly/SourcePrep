@@ -54,7 +54,7 @@ export interface CodeChunk {
  * Project activity status (Phase 97)
  * - active: full functionality
  * - inactive: Pro explicit deactivation (manual-only)
- * - locked: archived or over Free tier limit
+ * - locked: archived
  */
 export type ActivityStatus = 'active' | 'inactive' | 'locked';
 
@@ -1023,7 +1023,7 @@ export interface ProjectConfig {
   include_globs: string[];
   exclude_globs: string[];
   max_file_bytes: number;
-  active?: boolean;  // Pro tier: explicit active/inactive toggle (default true)
+  active?: boolean;  // explicit active/inactive toggle (default true)
   /** @deprecated Use priority_level instead */
   is_starred?: boolean;
   priority_level?: PriorityLevel;
@@ -1357,7 +1357,6 @@ export interface ArcheologyPreflight {
   /** Model-locality gate. `required` follows the project's admin policy. */
   locality: { required: boolean; satisfied: boolean; detail: string; tasks: string[] };
   endpoint: { id: string; display_name: string; context_window: number | null } | null;
-  gate: { allowed: boolean; tier: string; current_tier: string };
 }
 
 /** Body of POST /projects/{id}/archeology/run, minus the acknowledgement flag. */
@@ -2245,4 +2244,45 @@ export interface ScopeSummary {
 
 export interface ScopesListResponse {
   scopes: ScopeSummary[];
+}
+
+// ============================================================
+// Folder browser (POST /folders/list)
+// ============================================================
+
+/** A folder inside the folder being listed. */
+export interface FolderEntry {
+  name: string;
+  /** Absolute path on the daemon's machine. */
+  path: string;
+  /** True when the folder holds a `.git` entry. */
+  is_repo: boolean;
+}
+
+export interface FolderCrumb {
+  name: string;
+  path: string;
+}
+
+/** A starting point for browsing: the home folder, a drive or a mounted volume. */
+export interface FolderPlace {
+  label: string;
+  path: string;
+}
+
+/**
+ * The folders inside one folder on the daemon's machine. Folders only: a
+ * listing never names a file. Paths arrive ready to use, so the UI never
+ * splits or joins one and works the same against a Windows daemon.
+ */
+export interface FolderListing {
+  path: string;
+  /** null at the root of a disk. */
+  parent: string | null;
+  /** From the root down to `path`. */
+  crumbs: FolderCrumb[];
+  entries: FolderEntry[];
+  /** True when the folder has more subfolders than the daemon lists. */
+  truncated: boolean;
+  places: FolderPlace[];
 }

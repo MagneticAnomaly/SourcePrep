@@ -2,12 +2,16 @@ import * as React from 'react';
 import { useState, useCallback, useRef } from 'react';
 import { cn } from '../../lib/utils';
 import { FolderOpen } from 'lucide-react';
+import { FolderBrowser } from './FolderBrowser';
+import type { FolderLister } from './FolderBrowser';
 
 /**
  * How the file/folder picker button behaves.
  *
- * - `'auto'`    — detect runtime: Tauri native dialog → browser File System
- *                 Access API → hidden if neither is available.
+ * - `'auto'`    — detect runtime: Tauri native dialog → the folder browser,
+ *                 when `listFolders` is given → hidden otherwise. The
+ *                 browser's own picker is never used here: it returns a
+ *                 folder's name, not its path.
  * - `'browser'` — always use the browser File System Access API (shows
  *                 the "Allow this site…" permission prompt).
  * - `'none'`    — hide the picker button entirely. Best for remote / network
@@ -31,25 +35,26 @@ export interface PathInputProps {
   pickerMode?: PathPickerMode;
   /** Custom browse handler — required when pickerMode is 'custom'. */
   onBrowse?: () => void;
+  /**
+   * Lists folders on the daemon's machine. In a browser, where no native
+   * dialog exists, the Browse button opens a folder browser fed by it.
+   */
+  listFolders?: FolderLister;
   className?: string;
 }
 
 /**
- * PathInput — a molecule combining a text input with a native folder/file
- * picker button and a subtle drag-and-drop zone.
+ * PathInput — a molecule combining a text input with a folder/file picker
+ * button and a subtle drag-and-drop zone.
  *
- * On supported browsers the folder button opens the File System Access API
- * directory picker. In all environments the user can also drag a folder from
- * Finder / Explorer onto the input to populate the path.
+ * In the desktop app the button opens the native dialog. In a browser it
+ * opens a folder browser that lists folders through the daemon, when
+ * `listFolders` is given. In all environments the user can also drag a folder
+ * from Finder / Explorer onto the input to populate the path.
  */
 /** Detect whether we're running inside a Tauri webview. */
 function isTauri(): boolean {
   return typeof window !== 'undefined' && '__TAURI__' in window;
-}
-
-/** Detect whether the browser supports the File System Access API. */
-function hasFSAccessAPI(): boolean {
-  return typeof window !== 'undefined' && 'showDirectoryPicker' in window;
 }
 
 export function PathInput({
@@ -62,16 +67,20 @@ export function PathInput({
   directory = true,
   pickerMode = 'auto',
   onBrowse,
+  listFolders,
   className,
 }: PathInputProps) {
   const [isDragOver, setIsDragOver] = useState(false);
+  const [browsing, setBrowsing] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
   // ── Resolve effective picker strategy ─────────────────────────
+  // The folder browser lists folders only, so it cannot pick a file.
+  const browsesDaemon = pickerMode === 'auto' && !isTauri() && directory && !!listFolders;
   const showPickerButton =
     pickerMode === 'browser' ||
     pickerMode === 'custom' ||
-    (pickerMode === 'auto' && (isTauri() || hasFSAccessAPI()));
+    (pickerMode === 'auto' && (isTauri() || browsesDaemon));
 
   // ── Pick handler (environment-aware) ──────────────────────────
   const handlePickFolder = useCallback(async () => {
@@ -96,9 +105,14 @@ export function PathInput({
       return;
     }
 
+    // Folder browser fed by the daemon
+    if (browsesDaemon) {
+      setBrowsing((open) => !open);
+      return;
+    }
+
     // Browser File System Access API
     // NOTE: This only returns the folder/file NAME, not the full path.
-    // In 'auto' mode this branch is unreachable (button hidden).
     // Only reached when pickerMode is explicitly 'browser'.
     try {
       if ('showDirectoryPicker' in window && directory) {
@@ -111,7 +125,7 @@ export function PathInput({
     } catch {
       // User cancelled — ignore
     }
-  }, [directory, onChange, pickerMode, onBrowse]);
+  }, [directory, onChange, pickerMode, onBrowse, browsesDaemon]);
 
   // ── Drag & drop ──────────────────────────────────────────────
   const handleDragOver = useCallback((e: React.DragEvent) => {
@@ -192,6 +206,8 @@ export function PathInput({
             onClick={handlePickFolder}
             disabled={disabled}
             title={directory ? 'Browse for folder' : 'Browse for file'}
+            aria-label={directory ? 'Browse for folder' : 'Browse for file'}
+            aria-expanded={browsesDaemon ? browsing : undefined}
             className={cn(
               'flex-shrink-0 flex items-center justify-center px-2.5 py-2',
               'text-text-muted hover:text-primary transition-colors',
@@ -203,6 +219,17 @@ export function PathInput({
           </button>
         )}
       </div>
+      {browsing && browsesDaemon && listFolders && (
+        <FolderBrowser
+          listFolders={listFolders}
+          initialPath={value}
+          onSelect={(picked) => {
+            onChange(picked);
+            setBrowsing(false);
+          }}
+          onCancel={() => setBrowsing(false)}
+        />
+      )}
       {hint && (
         <p className="text-xs text-text-subtle">{hint}</p>
       )}

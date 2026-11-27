@@ -184,7 +184,6 @@ export const ManualWithRunButtons: Story = {
     autoRunEnabled: false,
     onRunAll: () => alert('Running stages 1–15…'),
     onRunFastSync: () => alert('Running Fast Sync set...'),
-    isPro: true,
   },
 };
 
@@ -196,7 +195,6 @@ export const AutoMode: Story = {
     deepAnalysis: deepRan,
     autoRunEnabled: true,
     onRunFastSync: () => alert('Running Fast Sync set...'),
-    isPro: true,
   },
 };
 
@@ -207,7 +205,6 @@ export const FreeUser: Story = {
     augmentation: augFull,
     deepAnalysis: deepRan,
     onRunFastSync: () => alert('Running Fast Sync set...'),
-    isPro: false,
   },
 };
 
@@ -218,7 +215,6 @@ export const FastSyncRunning: Story = {
     augmentation: augFull,
     deepAnalysis: deepRan,
     onRunFastSync: () => alert('Running Fast Sync set...'),
-    isPro: true,
   },
 };
 
@@ -243,7 +239,6 @@ export const FullPipeline10Stages: Story = {
     deepening: deepComplete,
     knowledge: knowComplete,
     onRunFastSync: () => alert('Running Fast Sync...'),
-    isPro: true,
   },
 };
 

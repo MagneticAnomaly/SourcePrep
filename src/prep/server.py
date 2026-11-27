@@ -857,6 +857,7 @@ from prep.api.routers.audit import router as audit_router
 from prep.api.routers.collaboration import router as collaboration_router
 from prep.api.routers.compute import router as compute_router
 from prep.api.routers.concepts import router as concepts_router
+from prep.api.routers.folders import router as folders_router
 from prep.api.routers.goalposts import router as goalposts_router
 from prep.api.routers.knowledge import router as knowledge_router
 from prep.api.routers.license import router as license_router
@@ -905,6 +906,7 @@ app.include_router(mcp_setup_router)
 app.include_router(mcp_sse_router)
 app.include_router(collaboration_router)
 app.include_router(queue_router)
+app.include_router(folders_router)
 
 
 # =============================================================================

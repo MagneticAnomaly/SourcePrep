@@ -121,7 +121,7 @@ export function StartupScreen({ apiBaseUrl, onReady, timeoutMs = 30000, stage: e
             
             {/* Transparent Logo */}
             <img 
-              src="/prep-logo.png" 
+              src="prep-logo.png" 
               alt="SourcePrep Logo" 
               className="w-16 h-16 object-contain animate-loading-pulse-fast"
               style={{ filter: 'drop-shadow(0 0 15px hsl(var(--primary) / 0.5))' }}

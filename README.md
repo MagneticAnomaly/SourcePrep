@@ -217,6 +217,24 @@ prep add /path/to/your/project --name "MyProject"
 prep ui
 ```
 
+### Without the desktop app
+
+SourcePrep also runs as a plain Python install: the daemon serves the dashboard in your
+browser. The wheels are not on a package index yet, so build them from a checkout:
+
+```bash
+scripts/build_wheel.sh                    # dist/prep-<version>-py3-none-any.whl, dashboard included
+(cd engine && maturin build --release)    # engine/target/wheels/prep_engine-<version>-*.whl
+
+pip install dist/prep-*.whl engine/target/wheels/prep_engine-*.whl
+prep serve                                # then open http://localhost:8400/ui
+```
+
+Building the wheels needs Node 20 and a Rust toolchain. Installing them needs neither.
+
+A page in a browser cannot open a native folder dialog, so Add Project browses folders
+through the daemon: it lists folder names on the machine the daemon runs on, never files.
+
 ### With Ollama
 
 ```bash

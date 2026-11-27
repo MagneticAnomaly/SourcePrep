@@ -51,7 +51,8 @@ The vendor knows the data model (a code index), so the dashboard is opinionated 
 - **Per-project controls:** *Serve over MCP* (exposure only — whether agents can see the project) and *Auto-run* (the single authority for every pipeline gate), plus one Run button.
 - **Pipeline:** three groups — Sync, Enrich, Finalize — of five stages each. Pipeline state has a documented history of being shown wrongly (7 of 17 Phase 145 findings are "is it running" answered wrong), so every displayed status has one owning source.
 - **Agent signals:** per-call MCP telemetry (tool, client, intent, empty result, latency, result size) exists locally; most calls are attributable to a project. Whether a client is connected right now is not detectable for stdio clients; recent activity is the honest proxy.
-- **Undecided product facts:** tier limits (the pricing page states no capability gates; `feature_gate.py` still carries a Free project cap and a provisional Pro gate on archeology); whether "epistemic context" remains the lead positioning phrase.
+- **Tiers:** the app is the same on every license tier. Paid tiers add signed installers, auto-updates and hosted team services, never capabilities (decided 2026-07-17; carried out in code 2026-11-26).
+- **Undecided product facts:** whether "epistemic context" remains the lead positioning phrase.
 - **Terminology:** SourcePrep (user-facing) vs `prep` (code, CLI, MCP tools, packages); Serve over MCP; Auto-run; Pipeline (Sync → Enrich → Finalize); Coverage; Atlas; Concepts; Observations; Immune System / antibodies; Standard (explore surface) vs Compact (monitor surface).
 
 ## Brand Commitments

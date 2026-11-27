@@ -5,9 +5,8 @@
  *
  * 1. THE TRIGGER IS ON EVERY ROW (contract §8). A trigger gated on `selected`
  *    would strand archived projects: `ProjectList.tsx:75-85` early-returns from
- *    handleClick for `isLocked && !isPro` and calls `onUnarchive()` instead of
- *    `onClick()`, so a locked row can never become the selected row on the Free
- *    tier. The row's always-visible `×` (`:277-288`, deliberately NOT
+ *    handleClick for `isLocked` and calls `onUnarchive()` instead of
+ *    `onClick()`, so a locked row can never become the selected row. The row's always-visible `×` (`:277-288`, deliberately NOT
  *    hover-gated when locked) is an archived project's only other affordance,
  *    and Task 9 removes it. Hence `Beta` below is locked on purpose.
  *

@@ -90,7 +90,6 @@ export const ManualWithRebuild: IndexStatusStory = {
     autoRebuild: false,
     onAutoRebuildChange: (auto) => console.log('Auto rebuild:', auto),
     onBuild: () => alert('Rebuilding index...'),
-    isPro: true,
   },
 };
 
@@ -102,7 +101,6 @@ export const AutoMode: IndexStatusStory = {
     autoRebuild: true,
     onAutoRebuildChange: (auto) => console.log('Auto rebuild:', auto),
     onBuild: () => alert('Rebuilding index...'),
-    isPro: true,
   },
 };
 
@@ -114,7 +112,6 @@ export const FreeUserManualOnly: IndexStatusStory = {
     autoRebuild: false,
     onAutoRebuildChange: (auto) => console.log('Auto rebuild:', auto),
     onBuild: () => alert('Rebuilding index...'),
-    isPro: false,
   },
 };
 
@@ -130,7 +127,6 @@ export const StaleManual: IndexStatusStory = {
     autoRebuild: false,
     onAutoRebuildChange: (auto) => console.log('Auto rebuild:', auto),
     onBuild: () => alert('Rebuilding stale index...'),
-    isPro: true,
   },
 };
 

@@ -5,6 +5,10 @@ const uiSrcPath = new URL('../../../packages/ui/src', import.meta.url).pathname
 const repoRootPath = new URL('../../..', import.meta.url).pathname
 
 export default defineConfig({
+  // Relative asset URLs. The daemon serves this bundle under /ui and the
+  // desktop app loads it from its webview root; the default `/` only works
+  // for the second, and left /ui a blank page.
+  base: './',
   plugins: [react()],
   resolve: {
     alias: [

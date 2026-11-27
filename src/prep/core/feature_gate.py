@@ -1,19 +1,29 @@
 """
 Feature gating for SourcePrep tiers.
 
+SourcePrep is open source, and paid tiers sell convenience and hosted
+services rather than capabilities. The plan of record is
+docs/Phase142_OSS-First/OPEN_CORE_SPLIT.md, which also holds the prices.
+
 Tiers:
-  - free:       3 projects, all features (project limit only)
-  - monthly:    full Pro features, $7/month subscription
-  - perpetual:  full Pro features, $79 one-time license (never expires)
-  - team:       perpetual + shared config, centralized policy
-  - enterprise: team + air-gapped, SSO, audit
+  - free:       the full product, unlimited projects
+  - monthly:    displays as "pro"
+  - perpetual:  displays as "pro"
+  - team:       pro + shared team configuration
+  - enterprise: team + audit logging
+
+No tier limits the number of projects. The Free tier's three-project limit
+was retired by decision D9 (DECISION_MEMO_2026-07-17.md); the Tier enum is
+kept for forward compatibility. The app is the same on every tier. The only
+entries FEATURE_TIERS still gates are team_config and audit_log, which belong
+to the hosted Teams and Enterprise services.
 
 License is read from ~/.sourceprep/license.json (offline Ed25519 signed
 token). New license writes go to .sourceprep. May be overridden via
 PREP_TIER env var for development.
 
-Note: MONTHLY and PERPETUAL are feature-identical. The only difference is
-the payment model and expiry: monthly licenses carry an expires_at date.
+Note: MONTHLY and PERPETUAL are feature-identical. A monthly license
+carries an expires_at date; a perpetual one does not.
 """
 
 from __future__ import annotations
@@ -41,8 +51,10 @@ class Tier(IntEnum):
 # Feature → minimum tier required
 # Note: MONTHLY and PERPETUAL are feature-identical. MONTHLY has an expiry date.
 FEATURE_TIERS = {
+    # No tier limits projects (decision D9). The entry stays so /license keeps
+    # reporting a number to clients that read `projects_max`.
     "projects_max": {
-        Tier.FREE: 3,
+        Tier.FREE: 999,
         Tier.MONTHLY: 999,
         Tier.PERPETUAL: 999,
         Tier.TEAM: 999,
@@ -62,9 +74,7 @@ FEATURE_TIERS = {
     "auto_fast_sync": Tier.FREE,        # Auto Fast Sync on file changes
     "auto_deep_enrichment": Tier.FREE,  # Auto/scheduled Deep Enrichment
     "auto_scope_rebuild": Tier.FREE,    # Auto Knowledge Scope rebuild on selection change
-    # Plan 2026-09-08 (B9): Deep Codebase Archeology. Provisionally Pro —
-    # the tier is a product decision that has not been ruled on yet.
-    "archeology": Tier.MONTHLY,         # One-time frontier reverse-engineering snapshot
+    "archeology": Tier.FREE,            # One-time frontier reverse-engineering snapshot
 }
 
 

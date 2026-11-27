@@ -202,12 +202,6 @@ describe('ProjectList row — locked rows', () => {
     expect(scrim).not.toBeNull();
     expect(scrim!.querySelectorAll('svg')).toHaveLength(0);
   });
-
-  it('agrees with the row body that a paid tier has no locked projects', () => {
-    setup({ projects: lockedOnly, selectedProjectId: undefined, isPro: true });
-    expect(screen.getByRole('img', { name: 'Inactive' })).toBeTruthy();
-    expect(screen.queryByRole('img', { name: 'Locked' })).toBeNull();
-  });
 });
 
 describe('ProjectList row — structural accessibility', () => {

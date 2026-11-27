@@ -1,23 +1,21 @@
 import { useState } from 'react';
 import { cn } from '../../lib/utils';
 import type { ProjectMode } from '../../types';
-import { FolderPlus, X, Folder, Layout, HardDrive, Info, ChevronDown, ChevronUp, Zap, Check } from 'lucide-react';
+import { FolderPlus, X, Folder, Layout, HardDrive, Info, ChevronDown, ChevronUp } from 'lucide-react';
 import { Button } from '../primitives/Button';
 import { PathInput } from '../primitives/PathInput';
+import type { FolderLister } from '../primitives/FolderBrowser';
 
 export interface AddProjectModalProps {
   isOpen: boolean;
   onClose: () => void;
   onAdd: (path: string, name: string, mode: ProjectMode, indexPath?: string) => void;
+  /**
+   * Lists folders on the daemon's machine. With it, the path fields get a
+   * Browse button in a browser, where no native folder dialog exists.
+   */
+  listFolders?: FolderLister;
   className?: string;
-  /** When true, replace the form with an upgrade prompt */
-  limitReached?: boolean;
-  /** Current tier label shown in the upgrade prompt */
-  currentTierLabel?: string;
-  /** Max projects for current tier */
-  currentLimit?: number;
-  /** Called when user clicks the upgrade CTA */
-  onUpgrade?: () => void;
 }
 
 const INDEX_LOCATION_INFO: Record<ProjectMode, { best: string; detail: string }> = {
@@ -39,11 +37,8 @@ export function AddProjectModal({
   isOpen,
   onClose,
   onAdd,
+  listFolders,
   className,
-  limitReached = false,
-  currentTierLabel = 'Free',
-  currentLimit = 1,
-  onUpgrade,
 }: AddProjectModalProps) {
   const [path, setPath] = useState('');
   const [name, setName] = useState('');
@@ -119,59 +114,7 @@ export function AddProjectModal({
           </Button>
         </div>
         
-        {limitReached ? (
-          <div className="p-6 flex flex-col items-center text-center">
-            <div className="relative mb-6 mt-2">
-              <div className="absolute inset-0 bg-primary/20 blur-xl rounded-full" />
-              <div className="relative flex items-center justify-center w-16 h-16 rounded-2xl bg-gradient-to-b from-surface to-surface-raised border border-border shadow-lg">
-                <Zap className="w-8 h-8 text-primary" />
-              </div>
-            </div>
-            
-            <h3 className="text-xl font-bold text-text mb-2">
-              Unlock Unlimited Projects
-            </h3>
-            
-            <p className="text-sm text-text-muted mb-6 max-w-[320px]">
-              Your {currentTierLabel} plan {currentLimit === 1 ? 'only supports a single project' : `supports up to ${currentLimit} projects`}. Upgrade to Pro for unlimited workspaces and advanced features.
-            </p>
-
-            <div className="w-full rounded-xl border border-primary/20 bg-primary-muted/5 p-4 text-left space-y-3 mb-8">
-              <div className="flex items-center gap-2.5">
-                <div className="flex items-center justify-center w-5 h-5 rounded-full bg-primary/10 border border-primary/20">
-                  <Check className="w-3.5 h-3.5 text-primary" strokeWidth={3} />
-                </div>
-                <span className="text-sm font-medium text-text">Unlimited active projects</span>
-              </div>
-              <div className="flex items-center gap-2.5">
-                <div className="flex items-center justify-center w-5 h-5 rounded-full bg-primary/10 border border-primary/20">
-                  <Check className="w-3.5 h-3.5 text-primary" strokeWidth={3} />
-                </div>
-                <span className="text-sm font-medium text-text">Live Sync file watcher</span>
-              </div>
-              <div className="flex items-center gap-2.5">
-                <div className="flex items-center justify-center w-5 h-5 rounded-full bg-primary/10 border border-primary/20">
-                  <Check className="w-3.5 h-3.5 text-primary" strokeWidth={3} />
-                </div>
-                <span className="text-sm font-medium text-text">Continuous Deepening</span>
-              </div>
-            </div>
-
-            <div className="flex gap-3 w-full">
-              <Button variant="outline" onClick={onClose} className="flex-1">
-                Maybe Later
-              </Button>
-              {onUpgrade && (
-                <Button onClick={() => { onUpgrade(); onClose(); }} className="flex-1 gap-1.5 shadow-primary/25 shadow-lg hover:shadow-primary/40 transition-shadow">
-                  <Zap className="w-4 h-4" />
-                  Upgrade to Pro
-                </Button>
-              )}
-            </div>
-          </div>
-        ) : (
-        <>
-        <div className="p-6 space-y-5">
+        <div className="p-6 space-y-5 max-h-[calc(100vh-11rem)] overflow-y-auto">
           {/* Path input */}
           <PathInput
             label="Project Path"
@@ -180,6 +123,7 @@ export function AddProjectModal({
             placeholder="/path/to/your/project"
             hint="Type or paste the absolute path to the project root directory"
             directory
+            listFolders={listFolders}
           />
           
           {/* Name input */}
@@ -226,6 +170,7 @@ export function AddProjectModal({
                   placeholder="/fast-drive/prep-indexes"
                   hint="Path where the index database will be stored"
                   directory
+                  listFolders={listFolders}
                 />
               </div>
             )}
@@ -287,8 +232,6 @@ export function AddProjectModal({
             {isSubmitting ? 'Adding...' : 'Add Project'}
           </Button>
         </div>
-        </>
-        )}
       </div>
     </div>
   );
