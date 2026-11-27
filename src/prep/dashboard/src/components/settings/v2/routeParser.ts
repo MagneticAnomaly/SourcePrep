@@ -3,7 +3,7 @@ export const PROJECT_PAGES = [
 ] as const;
 
 export const GLOBAL_PAGES = [
-  'appearance', 'chunking-embeddings', 'pipeline-defaults', 'license', 'integrations',
+  'appearance', 'ai-models', 'chunking-embeddings', 'pipeline-defaults', 'license', 'integrations',
 ] as const;
 
 export const DEVELOPER_PAGES = [

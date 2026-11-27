@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { Button } from '@prep/ui';
 import type { AdvancedConfig, DeepAnalysisSchedule, LicenseStatus, LicenseTier, MCPInstallResult, MCPStatusData, ProjectConfig, UserRole } from '@prep/ui';
 import type { SettingsPageId } from '../routeParser';
@@ -62,6 +63,9 @@ export interface PageHostProps {
   // Autosave — App.tsx useEffect on [uiMode] persists via localStorage + global config.
   uiMode: AppearanceMode;
   onModeChange: (mode: AppearanceMode) => void;
+
+  // ── Global-scope: AI Models page (full-width endpoint & concurrency config) ──
+  aiModelsContent?: ReactNode;
 
   // ── Global-scope: Chunking & Embeddings page (Task 19) ────────────
   // Autosave — onGlobalAdvancedChange persists immediately via App.tsx.
@@ -204,6 +208,16 @@ export function renderSettingsPage(id: SettingsPageId, host: PageHostProps) {
           uiMode={host.uiMode}
           onModeChange={host.onModeChange}
         />
+      );
+    case 'ai-models':
+      return (
+        <SettingsPage
+          title="AI Models"
+          scope="global"
+          description="Model slots, endpoints, and cloud concurrency reset."
+        >
+          {host.aiModelsContent}
+        </SettingsPage>
       );
     case 'chunking-embeddings':
       return (

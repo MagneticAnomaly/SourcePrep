@@ -31,7 +31,7 @@ export interface WorkspaceShellProps {
   /** Optional brand title/logo for the top of the left rail. */
   brand?: ReactNode;
   /** Project list / switcher rendered inside the Left Rail. */
-  projectsSlot: ReactNode;
+  projectsSlot: ReactNode | ((ctx: { collapsed: boolean; isNarrow: boolean }) => ReactNode);
   /** Active top-level workspace section (`overview` | `explore` | `health` | `scope`). */
   activeSection: WorkspaceSection;
   onSectionChange: (section: WorkspaceSection) => void;
@@ -40,7 +40,7 @@ export interface WorkspaceShellProps {
   activeSubTab?: string;
   onSubTabChange?: (subTabId: string) => void;
   /** Sticky ProjectHeader rendered at the top of the primary stage. */
-  header?: ReactNode;
+  header?: ReactNode | ((ctx: { isNarrow: boolean }) => ReactNode);
   /** In-flow priority system banners (BannerStack). */
   banners?: WorkspaceBanner[];
   /** Primary stage content for the selected view. */
@@ -250,6 +250,12 @@ export function WorkspaceShell({
           ? 'bg-primary motion-safe:animate-pulse'
           : 'bg-success';
 
+  const resolvedProjectsSlot =
+    typeof projectsSlot === 'function'
+      ? projectsSlot({ collapsed: effectiveRailCollapsed, isNarrow })
+      : projectsSlot;
+  const resolvedHeader = typeof header === 'function' ? header({ isNarrow }) : header;
+
   const railContent = (
     <aside
       data-testid="workspace-left-rail"
@@ -335,7 +341,7 @@ export function WorkspaceShell({
             Projects
           </div>
         )}
-        <div className="flex-1 min-h-0 overflow-y-auto">{projectsSlot}</div>
+        <div className="flex-1 min-h-0 overflow-y-auto">{resolvedProjectsSlot}</div>
       </div>
 
       {/* Footer Anchor: AI Gateway pill + Light/Dark toggle + Settings */}
@@ -429,7 +435,7 @@ export function WorkspaceShell({
 
         {/* Zone 2: Focused Primary Stage */}
         <div className="flex-1 min-w-0 min-h-0 flex flex-col bg-surface">
-          {header}
+          {resolvedHeader}
 
           {/* Accessible Single-Row Sub-Tab Bar (when active section has sub-views) */}
           {subTabs && subTabs.length > 0 && onSubTabChange && (

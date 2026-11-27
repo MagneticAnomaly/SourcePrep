@@ -229,15 +229,14 @@ function App() {
     if (licTier) project.refreshProjects()
   }, [licTier]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Open AI Gateway in Right Auxiliary Pane when triggered from Settings › Integrations
+  // Open full-width Settings › AI Models when triggered via event
   useEffect(() => {
     const handler = () => {
-      setAuxTab('ai')
-      setAuxOpen(true)
+      openSettingsAt('ai-models')
     }
     window.addEventListener('prep:open-ai-gateway', handler)
     return () => window.removeEventListener('prep:open-ai-gateway', handler)
-  }, [])
+  }, [openSettingsAt])
 
   // ── Watch & Project Manager ─────────────────────────────────
   const watchHookPlaceholder = useRef<ReturnType<typeof useWatchSystem> | null>(null)
@@ -754,11 +753,8 @@ function App() {
   )
 
   const handleOpenAiGateway = useCallback(() => {
-    const next = new URL(window.location.href)
-    next.searchParams.delete('settings')
-    window.history.replaceState(window.history.state, '', next.toString())
-    window.dispatchEvent(new CustomEvent('prep:open-ai-gateway'))
-  }, [])
+    openSettingsAt('ai-models')
+  }, [openSettingsAt])
 
   const handleGlobalAdvancedChange = useCallback(
     (patch: Partial<AdvancedConfig>) => {
@@ -1055,6 +1051,7 @@ function App() {
       setAuxTab('inspector')
       setAuxOpen(true)
     },
+    onOpenAiModelsSettings: handleOpenAiGateway,
     search: {
       query,
       setQuery,
@@ -1604,6 +1601,7 @@ function App() {
             },
             uiMode,
             onModeChange: setUiMode,
+            aiModelsContent: auxViews.aiModelsSettingsView,
             globalAdvanced,
             onGlobalAdvancedChange: handleGlobalAdvancedChange,
             maxActiveProjects,
@@ -1656,9 +1654,9 @@ function App() {
         colorMode={resolvedColorMode}
         onToggleColorMode={() => setUiMode(resolvedColorMode === 'dark' ? 'light' : 'dark')}
         onOpenSettings={() => openSettingsAt(selectedProjectId ? 'sources' : 'appearance')}
-        projectsSlot={
+        projectsSlot={({ collapsed: railCollapsed }) => (
           <ProjectList
-            collapsed={sidebarCollapsed}
+            collapsed={railCollapsed}
             compactStatusMode
             projectHeadlines={projectHeadlines}
             projects={projectSummaries}
@@ -1681,10 +1679,11 @@ function App() {
               />
             )}
           />
-        }
-        header={
+        )}
+        header={({ isNarrow }) =>
           selectedProject ? (
             <ProjectHeader
+              compact={isNarrow}
               meta={{
                 projectName: selectedProject.name,
                 projectPath: selectedProject.path,

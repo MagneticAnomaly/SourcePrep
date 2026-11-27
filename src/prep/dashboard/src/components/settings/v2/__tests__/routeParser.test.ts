@@ -16,6 +16,7 @@ describe('parseSettingsParam', () => {
   });
   it('preserves hyphenated page ids', () => {
     expect(parseSettingsParam('?settings=trace-indexing')).toBe('trace-indexing');
+    expect(parseSettingsParam('?settings=ai-models')).toBe('ai-models');
   });
 });
 

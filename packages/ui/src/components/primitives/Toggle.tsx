@@ -27,12 +27,12 @@ export function Toggle({
     sm: {
       track: 'w-8 h-4',
       thumb: 'w-3 h-3',
-      translate: 'translate-x-4',
+      translate: 'translate-x-3.5',
     },
     md: {
       track: 'w-10 h-5',
       thumb: 'w-4 h-4',
-      translate: 'translate-x-5',
+      translate: 'translate-x-[18px]',
     },
   };
 
@@ -47,19 +47,18 @@ export function Toggle({
       disabled={disabled}
       onClick={() => !disabled && onChange(!checked)}
       className={cn(
-        'relative inline-flex shrink-0 cursor-pointer rounded-full transition-colors duration-200 ease-in-out focus:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2',
+        'relative inline-flex items-center px-0.5 shrink-0 cursor-pointer rounded-full border transition-colors duration-200 ease-in-out focus:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2',
         s.track,
-        checked ? 'bg-primary' : 'bg-muted',
+        checked ? 'bg-primary border-transparent' : 'bg-surface-raised border-border',
         disabled && 'cursor-not-allowed opacity-50',
         className
       )}
     >
       <span
         className={cn(
-          'pointer-events-none inline-block rounded-full shadow-sm ring-0 transition-all duration-200 ease-in-out',
-          checked ? 'bg-white' : 'bg-gray-400',
+          'pointer-events-none inline-block rounded-full shadow-sm ring-0 transition-transform duration-200 ease-in-out',
+          checked ? 'bg-primary-foreground' : 'bg-text-muted',
           s.thumb,
-          'translate-y-0.5 translate-x-0.5',
           checked && s.translate
         )}
       />

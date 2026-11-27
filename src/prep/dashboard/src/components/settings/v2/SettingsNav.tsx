@@ -15,6 +15,7 @@ const LABELS: Record<SettingsPageId, string> = {
   'deep-analysis': 'Deep Analysis',
   'danger-zone': 'Danger Zone',
   'appearance': 'Appearance',
+  'ai-models': 'AI Models',
   'chunking-embeddings': 'Chunking & Embeddings',
   'pipeline-defaults': 'Pipeline Defaults',
   'license': 'License',

@@ -11,6 +11,8 @@ import { AtlasLensContainer } from '../components/AtlasLensContainer'
 import {
   McpSnippetCard,
   AIModelsSettings,
+  SidebarAIGateway,
+  Button,
   TraceExplorer,
   GraphEnrichmentPipeline,
   type MCPStatusData,
@@ -300,6 +302,7 @@ export interface DashboardPanelsProps {
   transientComplete: boolean
   tracePipelinePanelVisible?: boolean
   onInspectConcept?: () => void
+  onOpenAiModelsSettings?: () => void
   search: PanelSearchProps
   files: PanelFileSystemProps
   trace: PanelTraceProps
@@ -916,9 +919,48 @@ export function useDashboardPanels(props: DashboardPanelsProps) {
     [auditProps, opportunitiesProps, conceptsProps, props.onInspectConcept],
   )
 
-  // ── Right Auxiliary Pane Views ──────────────────────────────
+  // ── Full-width AI Models Settings (rendered in Settings › AI Models) ──
+  const aiModelsSettingsView = (
+    <AIModelsSettings
+      config={p.llmConfig}
+      onConfigChange={p.handleLLMConfigChange}
+      onAddEndpoint={p.handleAddEndpoint}
+      onEditEndpoint={p.handleEditEndpoint}
+      onDeleteEndpoint={p.handleDeleteEndpoint}
+      onTestEndpoint={p.handleTestEndpoint}
+      onFetchModels={p.handleFetchModels}
+      onFetchCloudModels={p.handleFetchCloudModels}
+      onTestModel={p.handleTestModel}
+      onClearTestResult={p.handleClearTestResult}
+      onHFDownload={p.handleDownloadModel}
+      availableModels={p.availableModels}
+      modelDetails={p.modelDetails}
+      loadingModels={p.loadingModels}
+      cloudModels={p.cloudModels}
+      loadingCloudModels={p.loadingCloudModels}
+      testingSlot={p.testingSlot}
+      testResults={p.testResults}
+      maxActiveProjects={p.maxActiveProjects}
+      onMaxActiveProjectsChange={p.onMaxActiveProjectsChange}
+      schedulerStatus={p.schedulerStatus}
+      computeNodes={p.computeNodes}
+      onComputeNodeAdd={p.onComputeNodeAdd}
+      onComputeNodeUpdate={p.onComputeNodeUpdate}
+      onComputeNodeDelete={p.onComputeNodeDelete}
+      onEndpointNodeChange={p.onEndpointNodeChange}
+      baseUrl={apiClient.baseUrl}
+    />
+  )
+
+  // ── Drawer-sized AI & Budget Summary (380px Right Auxiliary Pane) ──
   const aiGatewayView = (
-    <div className="space-y-6">
+    <div className="space-y-4">
+      <div className="rounded-lg border border-border-subtle bg-background/40 overflow-hidden">
+        <SidebarAIGateway
+          slotsStatus={p.llmSlotsStatus}
+          onOpenDetails={props.onOpenAiModelsSettings}
+        />
+      </div>
       <TokenBudgetPanel
         data={
           p.deepAnalysisSchedule.budget_enabled
@@ -933,35 +975,17 @@ export function useDashboardPanels(props: DashboardPanelsProps) {
         }
         deepMode={p.deepAnalysisSchedule.mode}
       />
-      <AIModelsSettings
-        config={p.llmConfig}
-        onConfigChange={p.handleLLMConfigChange}
-        onAddEndpoint={p.handleAddEndpoint}
-        onEditEndpoint={p.handleEditEndpoint}
-        onDeleteEndpoint={p.handleDeleteEndpoint}
-        onTestEndpoint={p.handleTestEndpoint}
-        onFetchModels={p.handleFetchModels}
-        onFetchCloudModels={p.handleFetchCloudModels}
-        onTestModel={p.handleTestModel}
-        onClearTestResult={p.handleClearTestResult}
-        onHFDownload={p.handleDownloadModel}
-        availableModels={p.availableModels}
-        modelDetails={p.modelDetails}
-        loadingModels={p.loadingModels}
-        cloudModels={p.cloudModels}
-        loadingCloudModels={p.loadingCloudModels}
-        testingSlot={p.testingSlot}
-        testResults={p.testResults}
-        maxActiveProjects={p.maxActiveProjects}
-        onMaxActiveProjectsChange={p.onMaxActiveProjectsChange}
-        schedulerStatus={p.schedulerStatus}
-        computeNodes={p.computeNodes}
-        onComputeNodeAdd={p.onComputeNodeAdd}
-        onComputeNodeUpdate={p.onComputeNodeUpdate}
-        onComputeNodeDelete={p.onComputeNodeDelete}
-        onEndpointNodeChange={p.onEndpointNodeChange}
-        baseUrl={apiClient.baseUrl}
-      />
+      {props.onOpenAiModelsSettings && (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={props.onOpenAiModelsSettings}
+          className="w-full justify-center text-xs"
+        >
+          Configure AI Models &amp; Concurrency →
+        </Button>
+      )}
     </div>
   )
 
@@ -1102,6 +1126,7 @@ export function useDashboardPanels(props: DashboardPanelsProps) {
     auxViews: {
       logConsoleView,
       aiGatewayView,
+      aiModelsSettingsView,
       mcpSnippetView,
       pinnedFilesView,
     },

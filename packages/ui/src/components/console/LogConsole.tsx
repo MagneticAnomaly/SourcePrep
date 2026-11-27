@@ -187,19 +187,29 @@ export function LogConsole({
           </div>
         ) : (
           filteredLogs.map((log, i) => (
-            <div key={i} className="flex gap-2 leading-relaxed hover:bg-surface/80 dark:hover:bg-white/5 px-1.5 py-0.5 rounded-sm group">
-              <span className="text-text-subtle tabular-nums select-none shrink-0 w-[68px]">
-                {new Date(log.timestamp * 1000).toLocaleTimeString([], { hour12: false, hour: '2-digit', minute:'2-digit', second:'2-digit' })}
-              </span>
-              <span className={cn("shrink-0 w-[62px] font-semibold", levelColor(log.level))}>
-                {log.level}
-              </span>
-              <span className="text-text-subtle shrink-0 w-[130px] truncate" title={log.logger}>
-                [{log.logger}]
-              </span>
-              <span className="text-text break-all whitespace-pre-wrap flex-1">
+            <div
+              key={i}
+              className="flex flex-col gap-0.5 border-b border-border-subtle/60 last:border-b-0 hover:bg-surface/80 px-2 py-1.5 rounded-sm group"
+            >
+              <div className="flex items-center gap-2 text-xs leading-tight min-w-0">
+                <span className="text-text-subtle tabular-nums select-none shrink-0">
+                  {new Date(log.timestamp * 1000).toLocaleTimeString([], {
+                    hour12: false,
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    second: '2-digit',
+                  })}
+                </span>
+                <span className={cn('shrink-0 font-semibold', levelColor(log.level))}>
+                  {log.level}
+                </span>
+                <span className="text-text-subtle truncate min-w-0" title={log.logger}>
+                  [{log.logger}]
+                </span>
+              </div>
+              <div className="text-text break-words whitespace-pre-wrap leading-relaxed">
                 {log.message}
-              </span>
+              </div>
             </div>
           ))
         )}
