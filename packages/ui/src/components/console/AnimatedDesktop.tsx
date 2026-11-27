@@ -418,17 +418,8 @@ export function AnimatedDesktop({
           )}
         </div>
 
-        {/* Connector chip + composer */}
-        <div className="px-5 sm:px-10 pb-5 pt-1 shrink-0">
-          <div className="flex justify-center mb-2.5">
-            <div
-              className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] border"
-              style={{ backgroundColor: '#FFFFFF', borderColor: C.border, color: C.textMuted }}
-            >
-              <span className="w-[6px] h-[6px] rounded-full" style={{ backgroundColor: C.green }} />
-              SourcePrep · my-project
-            </div>
-          </div>
+        {/* Composer + status bar */}
+        <div className="px-5 sm:px-10 pb-4 pt-1 shrink-0">
           <div
             className="flex items-center gap-2.5 rounded-2xl border px-3 py-2.5 shadow-sm"
             style={{ backgroundColor: C.composerBg, borderColor: C.border }}
@@ -444,6 +435,13 @@ export function AnimatedDesktop({
             >
               <Icon d={ICON_PATHS.arrowUp} size={14} style={{ color: '#fff' }} />
             </div>
+          </div>
+          {/* Status bar — model name, effort, mode, context icon */}
+          <div className="flex items-center justify-center gap-4 pt-2.5 text-[11px]" style={{ color: C.textMuted }}>
+            <span>Opus X.X High</span>
+            <span className="w-1 h-1 rounded-full" style={{ backgroundColor: C.textMuted }} />
+            <span>Auto</span>
+            <span className="w-[9px] h-[9px] rounded-full shrink-0" style={{ backgroundColor: C.textMuted }} />
           </div>
         </div>
       </div>
