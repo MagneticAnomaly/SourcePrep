@@ -19,6 +19,10 @@ export TOKENIZERS_PARALLELISM=false
 # model-download button. Found 2026-09-22 (Halbert security findings §11).
 export HF_HUB_DISABLE_IMPLICIT_TOKEN=1
 
+# The watchdog's stop file. Only the watchdog reads it; the launchagent has
+# its own, so stopping dev.sh does not stop the agent.
+DAEMON_STOP_FILE="${PREP_DAEMON_STOP_FILE:-/tmp/prep_daemon_stop}"
+
 # F-81: Ensure the daemon watchdog and all dev-server children die when
 # dev.sh exits (Ctrl-C, SIGTERM, normal exit). Without this the watchdog
 # survives the script teardown and keeps respawning the daemon.
@@ -26,11 +30,18 @@ cleanup_all() {
     # Disable the trap so we don't recurse
     trap - EXIT INT TERM HUP
     log_info "Shutting down all services..."
-    # Tell watchdog to stop gracefully (so it doesn't re-spawn daemon)
-    touch /tmp/prep_daemon_stop 2>/dev/null || true
+    # Stop only the daemon this script's watchdog started. When the
+    # launchagent's daemon serves the port instead, it is not ours to kill.
+    local own=""
+    if [ -n "${DAEMON_PID:-}" ]; then
+        own=$(pgrep -P "$DAEMON_PID" 2>/dev/null | tr '\n' ' ')
+    fi
+    # Tell watchdog to stop gracefully (so it doesn't re-spawn daemon). Its
+    # TERM trap signals its daemon.
+    touch "$DAEMON_STOP_FILE" 2>/dev/null || true
     pkill -f "daemon_watchdog.sh" 2>/dev/null || true
+    stop_pids $own
     # Kill processes on known dev ports
-    kill_port $DAEMON_PORT
     kill_port $DASHBOARD_PORT
     kill_port $STORYBOOK_PORT
     kill_port $STORYBOOK_PUBLIC_PORT
@@ -76,16 +87,37 @@ log_success() { echo -e "${GREEN}[OK]${NC} $1"; }
 log_warn() { echo -e "${YELLOW}[WARN]${NC} $1"; }
 log_error() { echo -e "${RED}[ERROR]${NC} $1"; }
 
-# Kill process on a specific port if it exists
+# Kill the process listening on a port, if there is one. Listeners only:
+# `lsof -i :PORT` also lists every client connected to the port (browsers on
+# the dashboard, the mcp-remote bridges of Claude's apps, the vite proxy),
+# and an app whose bridge is killed does not start it again.
 kill_port() {
     local port=$1
-    local pid=$(lsof -ti :$port 2>/dev/null || true)
+    local pid=$(lsof -nP -t -iTCP:"$port" -sTCP:LISTEN 2>/dev/null | tr '\n' ' ' || true)
     if [ -n "$pid" ]; then
-        log_warn "Port $port in use by PID $pid - killing..."
+        log_warn "Port $port in use by PID $pid- killing..."
         kill -9 $pid 2>/dev/null || true
         sleep 0.5
         log_success "Port $port freed"
     fi
+}
+
+# Wait up to 10 s for the given pids to exit, then SIGKILL the rest. A daemon
+# in graceful shutdown waits, with no time limit, for SSE clients to leave.
+stop_pids() {
+    local pid left i=0
+    [ $# -gt 0 ] || return 0
+    while [ $i -lt 20 ]; do
+        left=""
+        for pid in "$@"; do
+            if kill -0 "$pid" 2>/dev/null; then left="$left $pid"; fi
+        done
+        [ -n "$left" ] || return 0
+        sleep 0.5
+        i=$((i + 1))
+    done
+    log_warn "PID$left did not exit in 10 s - killing..."
+    kill -9 $left 2>/dev/null || true
 }
 
 # Check if nvm is available and load it
@@ -155,8 +187,16 @@ main() {
     # If the launchagent (scripts/install_launchagent.sh) is loaded too, it
     # respawns the daemon killed above, and whichever daemon binds first
     # serves: the other supervisor waits and takes over when it goes away.
-    if launchctl list 2>/dev/null | awk '{print $3}' | grep -qx "com.magneticanomaly.sourceprep.daemon"; then
-        log_warn "The SourcePrep launchagent is loaded and also supervises :$DAEMON_PORT; whichever daemon binds first serves and the other waits. To have this watchdog's daemon serve: scripts/install_launchagent.sh --unload"
+    # An agent installed before that change does not wait, so compare its
+    # installed scripts with this checkout's.
+    AGENT_DIR="$HOME/.local/share/sourceprep/launchagent"
+    if launchctl list 2>/dev/null | awk '$3 == "com.magneticanomaly.sourceprep.daemon" { f = 1 } END { exit !f }'; then
+        if cmp -s "$SCRIPT_DIR/launchagent_bootstrap.sh" "$AGENT_DIR/launchagent_bootstrap.sh" &&
+            cmp -s "$SCRIPT_DIR/daemon_supervisor_lib.sh" "$AGENT_DIR/daemon_supervisor_lib.sh"; then
+            log_warn "The SourcePrep launchagent is loaded and also supervises :$DAEMON_PORT. Whichever daemon binds first serves; the other supervisor waits. To have this watchdog's daemon serve, run scripts/install_launchagent.sh --unload: the agent's daemon stops with it, and this watchdog starts its own within about 20 s."
+        else
+            log_warn "The SourcePrep launchagent is loaded, and its scripts in $AGENT_DIR differ from this checkout's, so it may not wait for this watchdog's daemon: an agent installed before 2026-11-27 starts a daemon every 10-40 s that cannot bind. Re-run scripts/install_launchagent.sh to update it, or stop it with scripts/install_launchagent.sh --unload."
+        fi
     fi
     PROJECT_ROOT="$PROJECT_ROOT" DAEMON_PORT="$DAEMON_PORT" \
       "$PROJECT_ROOT/scripts/daemon_watchdog.sh" &

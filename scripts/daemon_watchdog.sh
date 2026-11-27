@@ -6,7 +6,8 @@
 # Usage (from dev.sh or standalone):
 #   PROJECT_ROOT=/path/to/Prep DAEMON_PORT=8400 scripts/daemon_watchdog.sh
 #
-# Stops: Ctrl-C, SIGTERM, or touch /tmp/prep_daemon_stop
+# Stops: Ctrl-C, SIGTERM, or touch /tmp/prep_daemon_stop. Only this script
+# reads that file; the launchd agent has its own (/tmp/prep_agent_stop).
 #
 # The launchd agent (scripts/install_launchagent.sh) may already be serving
 # the port. Before each spawn this script waits while another daemon serves,
@@ -43,6 +44,7 @@ STOP_REQUESTED=0
 cleanup() {
   STOP_REQUESTED=1
   sup_log "shutting down, killing child PID ${CHILD_PID:-?}"
+  sup_stop_helpers
   if [ -n "${CHILD_PID:-}" ]; then
     kill "$CHILD_PID" 2>/dev/null
     # Kill everything the watchdog spawned (daemon subshell + tee)
@@ -62,7 +64,7 @@ MAX_FAST_CRASHES=5
 fast_crashes=0
 
 sup_log "started pid=$$ port=$DAEMON_PORT log_dir=$LOG_DIR"
-sup_prune_run_logs
+sup_prune_run_logs_bg
 
 while true; do
   # Returns at once when the port is free; fails when the stop file appears.
@@ -71,7 +73,7 @@ while true; do
     rm -f "$STOP_FILE"
     exit 0
   fi
-  sup_prune_run_logs
+  sup_prune_run_logs_bg
 
   ts=$(date -u +%Y%m%d_%H%M%S)
   run_log="$LOG_DIR/daemon_${ts}.log"
@@ -95,6 +97,7 @@ while true; do
     PYTHONPATH="$PROJECT_ROOT/src" exec "$DAEMON_PY" -m prep.cli serve --port "$DAEMON_PORT" 2>&1
   ) | tee "$run_log" &
   CHILD_PID=$!
+  sup_spawn_started "$CHILD_PID"
 
   wait "$CHILD_PID"
   exit_code=$?
@@ -129,9 +132,9 @@ while true; do
       sup_log "$MAX_FAST_CRASHES fast crashes in a row — stopping to avoid thrash. Fix the issue and restart manually."
       exit 1
     fi
-    sleep "$COOLDOWN"
+    sup_sleep "$COOLDOWN"
   else
     fast_crashes=0
-    sleep 1
+    sup_sleep 1
   fi
 done
