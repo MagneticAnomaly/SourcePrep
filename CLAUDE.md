@@ -179,10 +179,44 @@ scripts/install_launchagent.sh --status   # agent + port state
 scripts/install_launchagent.sh --unload   # stop the agent
 ```
 
-The agent runs `scripts/daemon_watchdog.sh` (crash-loop guard, per-run logs
-under `~/.local/share/sourceprep/launchagent/`). Antigravity's direct stdio
-wiring tolerates daemon-down at client start (tool calls return a clean
-`DaemonUnavailableError` until the daemon is up).
+The agent runs a copy of `scripts/launchagent_bootstrap.sh` and
+`scripts/daemon_supervisor_lib.sh` installed under
+`~/.local/share/sourceprep/launchagent/` (launchd children cannot read
+scripts on /Volumes). It has a crash-loop guard and keeps per-run logs in
+that folder. Antigravity's direct stdio wiring tolerates daemon-down at
+client start (tool calls return a clean `DaemonUnavailableError` until the
+daemon is up).
+
+**Two supervisors, one port.** The agent and `dev.sh`'s
+`scripts/daemon_watchdog.sh` can both be running. Before each spawn, each
+one checks the port and waits instead of spawning while:
+
+- another daemon serves it (a healthy `GET /health`),
+- something else holds it (a new daemon could not bind), or
+- a `prep.cli serve --port N` process is still starting up to bind it.
+
+That last wait gives up after 120s. The waiting supervisor re-checks every
+10s with a bare TCP connect, which the serving daemon does not log. It logs
+once per change of state, and takes over when the port is free on two checks
+in a row. Whichever daemon binds first serves. To make `dev.sh`'s daemon the
+one serving, run `--unload`. Before 2026-11-27 the losing supervisor started
+a daemon every 10-40s, each of which ran the full startup and died on
+`[Errno 48]`.
+
+Both supervisors keep their logs bounded. They keep the newest 20
+`daemon_<ts>.log` run logs. When `history.log` passes 5 MB it is cut to its
+newest half. Both export `TOKENIZERS_PARALLELISM=false` and
+`HF_HUB_DISABLE_IMPLICIT_TOKEN=1`. The agent picks up script changes only
+when `scripts/install_launchagent.sh` is re-run.
+
+| Env var | Default | Purpose |
+|---|---|---|
+| `PREP_SUPERVISOR_POLL_SEC` | 10 | Re-check interval while another daemon has the port. |
+| `PREP_SUPERVISOR_STARTING_GRACE_SEC` | 120 | How long to wait for a daemon process that has not bound the port yet. |
+| `PREP_SUPERVISOR_HEALTH_TIMEOUT_SEC` | 3 | Timeout for the `GET /health` probe. |
+| `PREP_SUPERVISOR_KEEP_RUN_LOGS` | 20 | Run logs kept per log folder, the next run's included. |
+| `PREP_SUPERVISOR_HISTORY_MAX_KB` | 5120 | Size at which `history.log` is cut to its newest half. |
+| `PREP_DAEMON_STOP_FILE` | `/tmp/prep_daemon_stop` | Stop file both supervisors watch (tests point it elsewhere). |
 
 The daemon refuses writes and CORS reads from browser origins it does not
 know (`src/prep/api/security.py`). The plist sets `PREP_DEV_ORIGINS` to the

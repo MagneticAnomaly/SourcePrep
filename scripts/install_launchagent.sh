@@ -13,7 +13,12 @@
 # (/Volumes/*), but CAN execute binaries there (venv python runs). So the
 # agent runs launchagent_bootstrap.sh copied to the internal disk
 # (~/.local/share/sourceprep/launchagent/), which contains the watchdog logic
-# inline and execs the venv python directly.
+# inline and execs the venv python directly. daemon_supervisor_lib.sh, which
+# it sources, is copied next to it for the same reason.
+#
+# The agent and dev.sh's watchdog can both be running. Each waits while the
+# other's daemon serves the port and takes over when it comes free, so
+# installing this while dev.sh runs is safe: the agent starts out waiting.
 #
 # Usage:
 #   scripts/install_launchagent.sh            # install + load (daemon starts now)
@@ -46,6 +51,8 @@ PLIST="$HOME/Library/LaunchAgents/${LABEL}.plist"
 BOOTSTRAP_SRC="$SCRIPT_DIR/launchagent_bootstrap.sh"
 AGENT_DIR="$HOME/.local/share/sourceprep/launchagent"
 BOOTSTRAP_DST="$AGENT_DIR/launchagent_bootstrap.sh"
+LIB_SRC="$SCRIPT_DIR/daemon_supervisor_lib.sh"
+LIB_DST="$AGENT_DIR/daemon_supervisor_lib.sh"
 LOG_DIR="${PREP_AGENT_LOG_DIR:-$AGENT_DIR}"
 DAEMON_PORT="${PREP_DAEMON_PORT:-8400}"
 PYTHON_BIN="${PREP_PYTHON_BIN:-$PROJECT_ROOT/.venv/bin/python}"
@@ -53,10 +60,12 @@ DEV_ORIGINS="${PREP_DEV_ORIGINS:+$PREP_DEV_ORIGINS,}$(prep_dev_origins)"
 
 ACTION="${1:-install}"
 
-if [ ! -f "$BOOTSTRAP_SRC" ]; then
-  echo "error: $BOOTSTRAP_SRC not found" >&2
-  exit 1
-fi
+for src in "$BOOTSTRAP_SRC" "$LIB_SRC"; do
+  if [ ! -f "$src" ]; then
+    echo "error: $src not found" >&2
+    exit 1
+  fi
+done
 
 _plist_loaded() {
   launchctl list 2>/dev/null | awk '{print $3}' | grep -qx "$LABEL"
@@ -136,6 +145,7 @@ case "$ACTION" in
     # Copy the bootstrap to the internal disk: launchd can read it there.
     # (External-volume scripts are unreadable to launchd children — see header.)
     cp "$BOOTSTRAP_SRC" "$BOOTSTRAP_DST"
+    cp "$LIB_SRC" "$LIB_DST"
     chmod +x "$BOOTSTRAP_DST"
 
     _render_plist > "$PLIST"
@@ -147,10 +157,10 @@ case "$ACTION" in
     launchctl bootstrap "gui/$(id -u)" "$PLIST"
     launchctl enable "gui/$(id -u)/$LABEL" 2>/dev/null || true
 
-    # Wait briefly for the agent to bring the port up (first boot). If a
-    # daemon was already running outside launchd, the agent's spawn will
-    # fail on bind-conflict and retry per its crash-loop guard — stop the
-    # old daemon so the agent owns the port.
+    # Wait briefly for the port to come up (first boot). If a daemon was
+    # already running outside launchd (dev.sh's watchdog), the agent waits
+    # instead of spawning and takes over when that daemon goes away; its
+    # history.log says which. The port is up either way.
     for _ in $(seq 1 30); do
       if _daemon_running; then
         echo "installed: daemon listening on :$DAEMON_PORT (label $LABEL)"

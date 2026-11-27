@@ -152,6 +152,12 @@ main() {
     # automatically. history.log records every spawn/exit with exit code
     # + last 40 lines of that run's log so you can see WHY it died.
     # Bails after 5 consecutive fast crashes (<30s uptime) to avoid thrash.
+    # If the launchagent (scripts/install_launchagent.sh) is loaded too, it
+    # respawns the daemon killed above, and whichever daemon binds first
+    # serves: the other supervisor waits and takes over when it goes away.
+    if launchctl list 2>/dev/null | awk '{print $3}' | grep -qx "com.magneticanomaly.sourceprep.daemon"; then
+        log_warn "The SourcePrep launchagent is loaded and also supervises :$DAEMON_PORT; whichever daemon binds first serves and the other waits. To have this watchdog's daemon serve: scripts/install_launchagent.sh --unload"
+    fi
     PROJECT_ROOT="$PROJECT_ROOT" DAEMON_PORT="$DAEMON_PORT" \
       "$PROJECT_ROOT/scripts/daemon_watchdog.sh" &
     DAEMON_PID=$!

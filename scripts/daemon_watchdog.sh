@@ -7,13 +7,25 @@
 #   PROJECT_ROOT=/path/to/Prep DAEMON_PORT=8400 scripts/daemon_watchdog.sh
 #
 # Stops: Ctrl-C, SIGTERM, or touch /tmp/prep_daemon_stop
+#
+# The launchd agent (scripts/install_launchagent.sh) may already be serving
+# the port. Before each spawn this script waits while another daemon serves,
+# holds, or is starting on the port, and takes over when it comes free. The
+# checks and the log bounds are shared with the agent in
+# daemon_supervisor_lib.sh.
 
 set -u
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="${PROJECT_ROOT:-/Volumes/4TB-BAD/HumanAI/Prep}"
 DAEMON_PORT="${DAEMON_PORT:-8400}"
 LOG_DIR="${LOG_DIR:-/tmp/prep_daemon_logs}"
-STOP_FILE="/tmp/prep_daemon_stop"
+STOP_FILE="${PREP_DAEMON_STOP_FILE:-/tmp/prep_daemon_stop}"
 HISTORY_LOG="$LOG_DIR/history.log"
+SUP_TAG="[watchdog]"
+SUP_ECHO=1
+
+# shellcheck source=daemon_supervisor_lib.sh
+. "$SCRIPT_DIR/daemon_supervisor_lib.sh" || exit 1
 
 # Prevent huggingface/tokenizers fork-after-parallelism deadlock when
 # the daemon spawns subprocesses after tokenizer init. (Standalone
@@ -30,7 +42,7 @@ rm -f "$STOP_FILE"
 STOP_REQUESTED=0
 cleanup() {
   STOP_REQUESTED=1
-  echo "[watchdog] shutting down, killing child PID ${CHILD_PID:-?}" | tee -a "$HISTORY_LOG"
+  sup_log "shutting down, killing child PID ${CHILD_PID:-?}"
   if [ -n "${CHILD_PID:-}" ]; then
     kill "$CHILD_PID" 2>/dev/null
     # Kill everything the watchdog spawned (daemon subshell + tee)
@@ -49,19 +61,22 @@ COOLDOWN=5
 MAX_FAST_CRASHES=5
 fast_crashes=0
 
-echo "[watchdog] started pid=$$ port=$DAEMON_PORT log_dir=$LOG_DIR" | tee -a "$HISTORY_LOG"
+sup_log "started pid=$$ port=$DAEMON_PORT log_dir=$LOG_DIR"
+sup_prune_run_logs
 
 while true; do
-  if [ -f "$STOP_FILE" ]; then
-    echo "[watchdog] stop file present, exiting" | tee -a "$HISTORY_LOG"
+  # Returns at once when the port is free; fails when the stop file appears.
+  if ! sup_wait_for_free_port; then
+    sup_log "stop file present, exiting"
     rm -f "$STOP_FILE"
     exit 0
   fi
+  sup_prune_run_logs
 
   ts=$(date -u +%Y%m%d_%H%M%S)
   run_log="$LOG_DIR/daemon_${ts}.log"
   started_at=$(date -u +%s)
-  echo "[watchdog] $(date -u +%Y-%m-%dT%H:%M:%SZ) spawning daemon → $run_log" | tee -a "$HISTORY_LOG"
+  sup_log "$(date -u +%Y-%m-%dT%H:%M:%SZ) spawning daemon → $run_log"
 
   # Launch in its own process group so we can send signals cleanly.
   # Tee to both the per-run log and our own stdout for live monitoring.
@@ -83,13 +98,16 @@ while true; do
 
   wait "$CHILD_PID"
   exit_code=$?
+  # Cleared so a later TERM, possibly hours into a wait, signals no
+  # recycled pid.
+  CHILD_PID=""
   ended_at=$(date -u +%s)
   uptime=$((ended_at - started_at))
 
   # If cleanup was triggered or stop file appeared while we were waiting,
   # don't respawn — exit cleanly.
   if [ "$STOP_REQUESTED" -eq 1 ] || [ -f "$STOP_FILE" ]; then
-    echo "[watchdog] stop requested, not respawning" | tee -a "$HISTORY_LOG"
+    sup_log "stop requested, not respawning"
     rm -f "$STOP_FILE"
     exit 0
   fi
@@ -106,9 +124,9 @@ while true; do
 
   if [ "$uptime" -lt "$MIN_UPTIME" ]; then
     fast_crashes=$((fast_crashes + 1))
-    echo "[watchdog] fast crash #$fast_crashes (uptime=${uptime}s < ${MIN_UPTIME}s)" | tee -a "$HISTORY_LOG"
+    sup_log "fast crash #$fast_crashes (uptime=${uptime}s < ${MIN_UPTIME}s)"
     if [ "$fast_crashes" -ge "$MAX_FAST_CRASHES" ]; then
-      echo "[watchdog] $MAX_FAST_CRASHES fast crashes in a row — stopping to avoid thrash. Fix the issue and restart manually." | tee -a "$HISTORY_LOG"
+      sup_log "$MAX_FAST_CRASHES fast crashes in a row — stopping to avoid thrash. Fix the issue and restart manually."
       exit 1
     fi
     sleep "$COOLDOWN"
