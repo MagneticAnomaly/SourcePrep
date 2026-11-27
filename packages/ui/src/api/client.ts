@@ -19,7 +19,7 @@ import type {
   SearchResponse,
   WatchActionResponse,
 } from './types';
-import type { LLMStatus, LicenseStatus, Project, ProjectSummary, ProjectStatus, TraceCoverage, TraceCoverageSummary, TraceStatus, WatchStatus, GlobalConfig, ModelStatusResult, ModelReadinessStatus, AugmentationStatus, DeepAnalysisRunStatus, LLMSlotsStatus, EpistemicStatus, ModuleStatus, DeepeningStatus, KnowledgeEmbeddingStatus, GraphEngineStatus, PipelineStatus, PipelinePauseResult, PipelineResumeResult, CrashedPipelineRun, AssignmentMode, LLMAssignmentBlock, ScopeRecord, ScopesListResponse, SyncStatus, ArcheologyPreflight, ArcheologyAuthorizeArgs, ArcheologySnapshot } from '../types';
+import type { LLMStatus, LicenseStatus, Project, ProjectSummary, ProjectStatus, TraceCoverage, TraceCoverageSummary, TraceStatus, WatchStatus, GlobalConfig, ModelStatusResult, ModelReadinessStatus, AugmentationStatus, DeepAnalysisRunStatus, LLMSlotsStatus, EpistemicStatus, ModuleStatus, DeepeningStatus, KnowledgeEmbeddingStatus, GraphEngineStatus, PipelineStatus, PipelinePauseResult, PipelineResumeResult, CrashedPipelineRun, AssignmentMode, LLMAssignmentBlock, ScopeRecord, ScopesListResponse, SyncStatus, ArcheologyPreflight, ArcheologyAuthorizeArgs, ArcheologySnapshot, FolderListing } from '../types';
 
 export interface FileTreeNode {
   name: string;
@@ -122,6 +122,10 @@ export interface ApiClient {
 
   // Health
   getHealth(): Promise<HealthResponse>;
+
+  // Folder browser: the folders inside a folder on the daemon's machine.
+  // No path lists the home folder.
+  listFolders(path?: string, opts?: { showHidden?: boolean }): Promise<FolderListing>;
 
   // Projects CRUD
   listProjects(): Promise<ListProjectsResponse>;
@@ -520,6 +524,19 @@ export class PrepApiClient implements ApiClient {
     });
     if (!res.ok) throw new ApiClientError(`Health check failed: HTTP ${res.status}`);
     return res.json();
+  }
+
+  // ── Folder browser ─────────────────────────────────────────
+
+  /**
+   * A POST although it changes nothing: the daemon's Origin check covers
+   * writes only, and a path in a query string would land in its access log.
+   */
+  async listFolders(path?: string, opts?: { showHidden?: boolean }): Promise<FolderListing> {
+    return this.requestEnvelope<FolderListing>('/folders/list', {
+      method: 'POST',
+      body: { path: path ?? null, show_hidden: opts?.showHidden ?? false },
+    });
   }
 
   // ── Projects CRUD ──────────────────────────────────────────

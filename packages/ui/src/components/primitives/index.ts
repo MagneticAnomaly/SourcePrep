@@ -22,6 +22,9 @@ export type { SearchableSelectProps } from './SearchableSelect';
 export { PathInput } from './PathInput';
 export type { PathInputProps, PathPickerMode } from './PathInput';
 
+export { FolderBrowser } from './FolderBrowser';
+export type { FolderBrowserProps, FolderLister } from './FolderBrowser';
+
 export { InfoTooltip } from './InfoTooltip';
 export type { InfoTooltipProps } from './InfoTooltip';
 

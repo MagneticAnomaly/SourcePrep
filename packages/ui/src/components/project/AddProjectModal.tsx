@@ -4,11 +4,17 @@ import type { ProjectMode } from '../../types';
 import { FolderPlus, X, Folder, Layout, HardDrive, Info, ChevronDown, ChevronUp } from 'lucide-react';
 import { Button } from '../primitives/Button';
 import { PathInput } from '../primitives/PathInput';
+import type { FolderLister } from '../primitives/FolderBrowser';
 
 export interface AddProjectModalProps {
   isOpen: boolean;
   onClose: () => void;
   onAdd: (path: string, name: string, mode: ProjectMode, indexPath?: string) => void;
+  /**
+   * Lists folders on the daemon's machine. With it, the path fields get a
+   * Browse button in a browser, where no native folder dialog exists.
+   */
+  listFolders?: FolderLister;
   className?: string;
 }
 
@@ -31,6 +37,7 @@ export function AddProjectModal({
   isOpen,
   onClose,
   onAdd,
+  listFolders,
   className,
 }: AddProjectModalProps) {
   const [path, setPath] = useState('');
@@ -107,7 +114,7 @@ export function AddProjectModal({
           </Button>
         </div>
         
-        <div className="p-6 space-y-5">
+        <div className="p-6 space-y-5 max-h-[calc(100vh-11rem)] overflow-y-auto">
           {/* Path input */}
           <PathInput
             label="Project Path"
@@ -116,6 +123,7 @@ export function AddProjectModal({
             placeholder="/path/to/your/project"
             hint="Type or paste the absolute path to the project root directory"
             directory
+            listFolders={listFolders}
           />
           
           {/* Name input */}
@@ -162,6 +170,7 @@ export function AddProjectModal({
                   placeholder="/fast-drive/prep-indexes"
                   hint="Path where the index database will be stored"
                   directory
+                  listFolders={listFolders}
                 />
               </div>
             )}

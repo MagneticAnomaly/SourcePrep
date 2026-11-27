@@ -8,7 +8,8 @@ import type {
   RebuildRollbackResult,
   VendorScanResult,
 } from './client';
-import type { PipelinePauseResult, PipelineResumeResult } from '../types';
+import type { FolderListing, PipelinePauseResult, PipelineResumeResult } from '../types';
+import { ApiClientError } from './errors';
 
 const MOCK_PROJECT = {
   id: 'proj_mock_001',
@@ -45,6 +46,24 @@ const MOCK_STATUS = {
   },
 };
 
+/** A small pretend disk for the folder browser in Storybook: folder to subfolders. */
+const MOCK_HOME = '/Users/dev';
+const MOCK_FOLDERS: Record<string, string[]> = {
+  '/': ['Applications', 'Users', 'Volumes'],
+  '/Users': ['dev'],
+  '/Users/dev': ['.config', 'code', 'Documents', 'Downloads'],
+  '/Users/dev/code': ['demo-project', 'notes', 'website'],
+  '/Users/dev/code/demo-project': ['.git', 'docs', 'src', 'tests'],
+  '/Users/dev/code/website': ['.git', 'public', 'src'],
+  '/Volumes': ['Fast Disk'],
+  '/Volumes/Fast Disk': ['indexes', 'repos'],
+};
+
+function mockParent(path: string): string | null {
+  if (path === '/') return null;
+  return path.slice(0, path.lastIndexOf('/')) || '/';
+}
+
 export class MockApiClient implements ApiClient {
   public readonly baseUrl = 'mock://local';
 
@@ -57,6 +76,40 @@ export class MockApiClient implements ApiClient {
 
   async getHealth(): Promise<HealthResponse> {
     return { status: 'ok', version: '0.1.0-mock' };
+  }
+
+  async listFolders(path?: string, opts?: { showHidden?: boolean }): Promise<FolderListing> {
+    const typed = (path ?? '').trim();
+    const target = typed ? typed.replace(/\/+$/, '') || '/' : MOCK_HOME;
+    const parent = mockParent(target);
+    const name = target.slice(target.lastIndexOf('/') + 1);
+    const known = target in MOCK_FOLDERS || (parent !== null && MOCK_FOLDERS[parent]?.includes(name));
+    if (!known) {
+      throw new ApiClientError(`'${target}' does not exist.`, { status: 404, code: 'PATH_NOT_FOUND' });
+    }
+    const join = (child: string) => (target === '/' ? `/${child}` : `${target}/${child}`);
+    const crumbs = [{ name: '/', path: '/' }];
+    for (const part of target.split('/').filter(Boolean)) {
+      const last = crumbs[crumbs.length - 1].path;
+      crumbs.push({ name: part, path: last === '/' ? `/${part}` : `${last}/${part}` });
+    }
+    return {
+      path: target,
+      parent,
+      crumbs,
+      entries: (MOCK_FOLDERS[target] ?? [])
+        .filter((child) => opts?.showHidden || !child.startsWith('.'))
+        .map((child) => ({
+          name: child,
+          path: join(child),
+          is_repo: MOCK_FOLDERS[join(child)]?.includes('.git') ?? false,
+        })),
+      truncated: false,
+      places: [
+        { label: 'Home', path: MOCK_HOME },
+        { label: 'Fast Disk', path: '/Volumes/Fast Disk' },
+      ],
+    };
   }
 
   async listProjects(): Promise<any> {

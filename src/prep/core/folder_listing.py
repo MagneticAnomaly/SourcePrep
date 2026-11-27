@@ -10,6 +10,7 @@ content, and it never changes anything on disk.
 """
 from __future__ import annotations
 
+import errno
 import os
 import string
 import sys
@@ -93,6 +94,9 @@ def places() -> list[dict[str, str]]:
         except OSError:
             continue
         for name in names:
+            # Mounts macOS makes for itself, such as Time Machine snapshots.
+            if name.startswith("com.apple."):
+                continue
             path = os.path.join(parent, name)
             # macOS lists the boot volume as a symlink to the root.
             if os.path.realpath(path) == _root():
@@ -132,7 +136,9 @@ def _unreadable(path: str, exc: OSError) -> FolderListingError:
             "PATH_NOT_READABLE", f"'{path}' could not be read: {exc.strerror or exc}."
         )
     hint = None
-    if sys.platform == "darwin":
+    # macOS privacy controls (Desktop, Documents, external disks) answer EPERM;
+    # a folder's own permissions answer EACCES, which no setting changes.
+    if sys.platform == "darwin" and exc.errno == errno.EPERM:
         hint = (
             "macOS may be blocking it. Grant access to the app that started the daemon "
             "(your terminal, for example) under System Settings › Privacy & Security › "
