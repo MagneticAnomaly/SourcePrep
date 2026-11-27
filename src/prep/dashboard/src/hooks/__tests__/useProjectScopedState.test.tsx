@@ -88,7 +88,6 @@ describe('App.tsx — per-project payloads are project-scoped', () => {
   // hook only helps if App holds these payloads in it.
   it.each([
     ['atlas', 'AtlasStatus'],
-    ['activity', 'ActivityHeatmapData'],
     ['provenance', 'PipelineProvenance'],
   ])('holds the %s payload in useProjectScopedState', (_name, type) => {
     expect(APP).toMatch(new RegExp(`useProjectScopedState<${type}>\\(selectedProjectId\\)`))

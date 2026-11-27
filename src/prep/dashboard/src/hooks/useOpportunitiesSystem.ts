@@ -66,7 +66,14 @@ export interface UseOpportunitiesSystemReturn {
 
 export function useOpportunitiesSystem(
   selectedProjectId: string | null,
-  options?: { signal?: AbortSignal; isHydrating?: boolean; visibleProjectId?: string | null }
+  options?: {
+    signal?: AbortSignal
+    isHydrating?: boolean
+    visibleProjectId?: string | null
+    enabled?: boolean
+    /** Set false when caller feeds pipeline status centrally (stops duplicate 30s /pipeline/status poll). */
+    pollPipelineAgent?: boolean
+  }
 ): UseOpportunitiesSystemReturn {
   const api = useApiClient()
 
@@ -74,6 +81,8 @@ export function useOpportunitiesSystem(
   // for, and hidden while another project is selected (useProjectBoundState).
   // The filters below are view state the project switch resets.
   const visible = options?.visibleProjectId
+  const enabled = options?.enabled ?? true
+  const pollPipelineAgent = options?.pollPipelineAgent ?? true
   const [items, setItems] = useProjectBoundState<OpportunityItem[]>(selectedProjectId, [], visible)
   const [summary, setSummary] = useProjectBoundState<OpportunitiesSummary | null>(selectedProjectId, null, visible)
   const [loading, setLoading] = useProjectBoundState(selectedProjectId, false, visible)
@@ -92,7 +101,7 @@ export function useOpportunitiesSystem(
   const isHydratingRef = useRef(options?.isHydrating)
   isHydratingRef.current = options?.isHydrating
 
-  // Hydrate on project change
+  // Reset on project switch
   useEffect(() => {
     setItems([])
     setSummary(null)
@@ -103,8 +112,11 @@ export function useOpportunitiesSystem(
     setPriorityFilter(null)
     setSourceFilter(null)
     setShowDismissed(false)
+  }, [selectedProjectId])
 
-    if (!selectedProjectId) return
+  // Lazy-hydrate when selected and tab is active
+  useEffect(() => {
+    if (!selectedProjectId || !enabled) return
 
     setLoading(true)
     const signal = options?.signal
@@ -130,12 +142,12 @@ export function useOpportunitiesSystem(
         console.warn('[Opportunities] Failed to load:', e.message)
       })
       .finally(() => { if (!signal?.aborted) setLoading(false) })
-  }, [selectedProjectId, api])
+  }, [selectedProjectId, enabled, api])
 
-  // Phase 66: Poll pipeline status for agent data
+  // Phase 66: Poll pipeline status for agent data (only when enabled & not deduplicated)
   useEffect(() => {
-    if (!selectedProjectId) {
-      setAgentStatus(null)
+    if (!selectedProjectId || !enabled || !pollPipelineAgent) {
+      if (!selectedProjectId) setAgentStatus(null)
       return
     }
 
@@ -154,8 +166,6 @@ export function useOpportunitiesSystem(
     fetchAgent()
 
     // Poll every 30s (agent runs are async, user wants to see updates).
-    // F-11: skip when tab is hidden so backgrounded dashboards don't
-    // contribute to the polling storm.
     agentPollRef.current = setInterval(() => {
       if (document.hidden) return
       fetchAgent()
@@ -164,7 +174,7 @@ export function useOpportunitiesSystem(
     return () => {
       if (agentPollRef.current) clearInterval(agentPollRef.current)
     }
-  }, [selectedProjectId, api])
+  }, [selectedProjectId, enabled, pollPipelineAgent, api])
 
   // Refresh: run fresh scan
   const handleRefresh = useCallback(() => {

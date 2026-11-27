@@ -17,34 +17,32 @@ export interface UseAuditSystemReturn {
 
 export function useAuditSystem(
   selectedProjectId: string | null,
-  options?: { signal?: AbortSignal; isHydrating?: boolean; visibleProjectId?: string | null }
+  options?: { signal?: AbortSignal; isHydrating?: boolean; visibleProjectId?: string | null; enabled?: boolean }
 ): UseAuditSystemReturn {
   const api = useApiClient()
-
-  // Silence unused signal (Phase 105b: legacy polling ref removed alongside
-  // the direct-call audit trigger; the shared useStageRegenerate hook now
-  // handles completion polling).
-  void options
 
   // Phase 145 P3: bound to the project they were fetched for, and hidden
   // while another project is selected (useProjectBoundState).
   const visible = options?.visibleProjectId
+  const enabled = options?.enabled ?? true
   const [auditStatus, setAuditStatus] = useProjectBoundState<AuditStatus | null>(selectedProjectId, null, visible)
   const [auditFindings, setAuditFindings] = useProjectBoundState<AuditFinding[]>(selectedProjectId, [], visible)
   const [auditReports, setAuditReports] = useProjectBoundState<AuditReport[]>(selectedProjectId, [], visible)
   const [auditReportContent, setAuditReportContent] = useProjectBoundState<string | null>(selectedProjectId, null, visible)
   const [viewingAuditReport, setViewingAuditReport] = useProjectBoundState<string | null>(selectedProjectId, null, visible)
 
-  // Hydrate audit data on project change
+  // Reset on project switch
   useEffect(() => {
-    // Always clear previous project's data immediately to prevent cross-contamination
     setAuditStatus(null)
     setAuditFindings([])
     setAuditReports([])
     setAuditReportContent(null)
     setViewingAuditReport(null)
+  }, [selectedProjectId])
 
-    if (!selectedProjectId) return
+  // Lazy-hydrate audit data when project is selected and tab is active
+  useEffect(() => {
+    if (!selectedProjectId || !enabled) return
 
     const signal = options?.signal
 
@@ -62,7 +60,7 @@ export function useAuditSystem(
         }
       })
       .catch(() => {})
-  }, [selectedProjectId, api])
+  }, [selectedProjectId, enabled, api])
 
   // Phase 105b: after the orchestrator-backed audit run completes, refresh
   // status + findings + reports so the panel reflects the new data.

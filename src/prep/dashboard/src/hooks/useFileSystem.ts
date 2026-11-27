@@ -61,8 +61,8 @@ function getExplodedPaths(nodes: TreeNode[], ancestorPath: string, targetPath: s
 // ── Dependencies ──────────────────────────────────────────────
 
 interface UseFileSystemDeps {
-  /** Ref to dashboard layout API for pinned panel management */
-  layoutApiRef: React.RefObject<DashboardLayoutApi | null>
+  /** Optional ref to legacy dashboard layout API for pinned panel management */
+  layoutApiRef?: React.RefObject<DashboardLayoutApi | null>
   /** AbortSignal from hydration controller — aborted on project switch */
   signal?: AbortSignal
 }
@@ -360,7 +360,7 @@ export function useFileSystem(selectedProjectId: string | null, deps: UseFileSys
     })
     // Add as a dashboard panel
     const panelId = `${PINNED_PREFIX}${path}`
-    deps.layoutApiRef.current?.addPanel(panelId, { height: 8, w: 6 })
+    deps.layoutApiRef?.current?.addPanel(panelId, { height: 8, w: 6 })
   }, [deps.layoutApiRef, selectedProjectId])
 
   const handleUnpinFile = useCallback((pathOrPanelId: string) => {
@@ -377,7 +377,7 @@ export function useFileSystem(selectedProjectId: string | null, deps: UseFileSys
       return next
     })
     setPinnedFiles((prev) => prev.filter((f) => f.id !== path))
-    deps.layoutApiRef.current?.removePanel(panelId)
+    deps.layoutApiRef?.current?.removePanel(panelId)
   }, [deps.layoutApiRef, selectedProjectId])
 
   const handleLoadFileContent = useCallback(async (path: string): Promise<string> => {
@@ -435,7 +435,7 @@ export function useFileSystem(selectedProjectId: string | null, deps: UseFileSys
   // ── Sync pinned paths to dashboard layout ───────────────────
 
   useEffect(() => {
-    if (!deps.layoutApiRef.current) return
+    if (!deps.layoutApiRef?.current) return
     for (const path of pinnedPaths) {
       const panelId = `${PINNED_PREFIX}${path}`
       deps.layoutApiRef.current.addPanel(panelId, { height: 8, w: 6 })

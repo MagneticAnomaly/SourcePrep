@@ -1,5 +1,5 @@
 import { Button } from '@prep/ui';
-import type { AdvancedConfig, DeepAnalysisSchedule, LicenseStatus, LicenseTier, ProjectConfig, UserRole } from '@prep/ui';
+import type { AdvancedConfig, DeepAnalysisSchedule, LicenseStatus, LicenseTier, MCPInstallResult, MCPStatusData, ProjectConfig, UserRole } from '@prep/ui';
 import type { SettingsPageId } from '../routeParser';
 import { SettingsPage } from '../SettingsPage';
 import { SourcesPage } from './Sources';
@@ -88,11 +88,18 @@ export interface PageHostProps {
   licenseError: string | null;
   devTierOverride: LicenseTier | null;
 
-  // ── Global-scope: Integrations page (Task 22) ─────────────────────
+  // ── Global-scope: Integrations page (Task 22 + Phase 150 Plan B) ──
   // onOpenAiGateway closes the overlay (drops ?settings= from URL) and
   // dispatches 'prep:open-ai-gateway' which App.tsx routes to the
-  // AI Gateway details panel. The AI Gateway itself is not moved.
+  // Right Auxiliary Pane AI & Budget tab.
   onOpenAiGateway: () => void;
+  resolveMcpConfig?: (
+    ideId: string,
+  ) => Promise<{ file: string; path_hint?: string; config: object } | null>;
+  mcpStatus?: MCPStatusData | null;
+  onMCPInstall?: () => Promise<MCPInstallResult>;
+  onMCPUninstall?: () => Promise<void>;
+  onMCPRefresh?: () => void;
 
   // ── Developer-scope: Debug Toggles / Diagnostics / Selective Reset (Task 23)
   // Dev-gated via devGate.filterPagesForBuild — the nav hides these in
@@ -228,7 +235,16 @@ export function renderSettingsPage(id: SettingsPageId, host: PageHostProps) {
         />
       );
     case 'integrations':
-      return <IntegrationsPage onOpenAiGateway={host.onOpenAiGateway} />;
+      return (
+        <IntegrationsPage
+          onOpenAiGateway={host.onOpenAiGateway}
+          resolveMcpConfig={host.resolveMcpConfig}
+          mcpStatus={host.mcpStatus}
+          onMCPInstall={host.onMCPInstall}
+          onMCPUninstall={host.onMCPUninstall}
+          onMCPRefresh={host.onMCPRefresh}
+        />
+      );
     case 'developer-debug':
       return (
         <DevTogglesPage

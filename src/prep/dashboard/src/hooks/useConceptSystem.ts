@@ -21,11 +21,12 @@ export interface UseConceptSystemReturn {
 
 export function useConceptSystem(
   projectId: string | null,
-  opts: { signal?: AbortSignal; visibleProjectId?: string | null } = {},
+  opts: { signal?: AbortSignal; visibleProjectId?: string | null; enabled?: boolean } = {},
 ): UseConceptSystemReturn {
   // Phase 145 P3: bound to the project they were fetched for, and hidden
   // while another project is selected (useProjectBoundState).
   const visible = opts.visibleProjectId;
+  const enabled = opts.enabled ?? true;
   const [concepts, setConcepts] = useProjectBoundState<ConceptItem[]>(projectId, [], visible);
   const [questions, setQuestions] = useProjectBoundState<ConceptQuestionItem[]>(projectId, [], visible);
   const [stats, setStats] = useProjectBoundState<ConceptStats | null>(projectId, null, visible);
@@ -81,10 +82,13 @@ export function useConceptSystem(
     setStats(null);
     setQuestions([]);
     setError(null);
-    if (projectId) {
+  }, [projectId]);
+
+  useEffect(() => {
+    if (projectId && enabled) {
       fetchConcepts();
     }
-  }, [projectId, fetchConcepts]);
+  }, [projectId, enabled, fetchConcepts]);
 
   // Phase 105b: concept seeding routes through the orchestrator
   // (POST /pipeline/stages/concepts/run?force=true) so it shares queue,

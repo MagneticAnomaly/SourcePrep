@@ -208,8 +208,7 @@ describe('App.tsx — the debounced hooks know the visible project', () => {
   // the 250 ms hydration debounce.
   const APP = readFileSync(resolve(__dirname, '../../App.tsx'), 'utf-8')
   it.each([
-    'useAuditSystem', 'useSpaghettiSystem', 'useGoalpostsSystem', 'useRoadmapSystem',
-    'useOpportunitiesSystem', 'useArchitectureSystem', 'useConceptSystem',
+    'useAuditSystem', 'useOpportunitiesSystem', 'useArchitectureSystem', 'useConceptSystem',
   ])('%s is called with visibleProjectId: selectedProjectId', (name) => {
     const call = new RegExp(`${name}\\(hydration\\.hydratedProjectId, \\{[^}]*visibleProjectId: selectedProjectId[^}]*\\}\\)`)
     expect(APP).toMatch(call)

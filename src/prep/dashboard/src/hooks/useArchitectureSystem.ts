@@ -38,7 +38,7 @@ export interface UseArchitectureSystemReturn {
 
 export function useArchitectureSystem(
   selectedProjectId: string | null,
-  options?: { signal?: AbortSignal; visibleProjectId?: string | null },
+  options?: { signal?: AbortSignal; visibleProjectId?: string | null; enabled?: boolean },
 ): UseArchitectureSystemReturn {
   const api = useApiClient();
 
@@ -47,6 +47,7 @@ export function useArchitectureSystem(
   // Layer path, selected node and the orphans toggle are view state the
   // project switch resets.
   const visible = options?.visibleProjectId;
+  const enabled = options?.enabled ?? true;
   const [summary, setSummary] = useProjectBoundState<ArchSummaryResponse | null>(selectedProjectId, null, visible);
   const [graph, setGraph] = useProjectBoundState<ArchGraphResponse | null>(selectedProjectId, null, visible);
   const [notes, setNotes] = useProjectBoundState<ArchNote[]>(selectedProjectId, [], visible);
@@ -61,7 +62,7 @@ export function useArchitectureSystem(
 
   const saveDebounce = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // ── Hydrate on project change ────────────────────────────────────
+  // ── Reset on project switch ──────────────────────────────────────
 
   useEffect(() => {
     setSummary(null);
@@ -73,8 +74,12 @@ export function useArchitectureSystem(
     setLayerPath([]);
     setError(null);
     setSelectedNodeId(null);
+  }, [selectedProjectId]);
 
-    if (!selectedProjectId) return;
+  // ── Lazy-hydrate when project is selected and Architecture tab is active ──
+
+  useEffect(() => {
+    if (!selectedProjectId || !enabled) return;
 
     setLoading(true);
 
@@ -102,7 +107,7 @@ export function useArchitectureSystem(
       .finally(() => {
         if (!options?.signal?.aborted) setLoading(false);
       });
-  }, [selectedProjectId, api]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [selectedProjectId, enabled, api]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Navigation ───────────────────────────────────────────────────
 

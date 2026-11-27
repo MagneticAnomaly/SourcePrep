@@ -114,10 +114,18 @@ export function StartupScreen({ apiBaseUrl, onReady, timeoutMs = 30000, stage: e
         <div className="relative z-10 flex flex-col items-center">
           {/* Logo Container */}
           <div className="relative w-32 h-32 mb-8 flex items-center justify-center animate-loading-float">
-            {/* Spinning Rings */}
-            <div className="absolute inset-0 border-t-2 border-l-2 border-primary/80 rounded-full animate-spin"></div>
-            <div className="absolute inset-2 border-r-2 border-b-2 border-primary/50 rounded-full animate-[spin_3s_linear_infinite_reverse]"></div>
-            <div className="absolute inset-4 border-t-2 border-primary/30 rounded-full animate-[spin_4s_linear_infinite]"></div>
+            {/* Crisp concentric SVG rings */}
+            <svg
+              className="absolute inset-0 w-full h-full text-primary motion-safe:animate-spin"
+              style={{ animationDuration: '2.4s' }}
+              viewBox="0 0 128 128"
+              fill="none"
+              aria-hidden="true"
+            >
+              <circle cx="64" cy="64" r="60" stroke="currentColor" strokeOpacity="0.2" strokeWidth="1.5" />
+              <path d="M64 4 A60 60 0 0 1 124 64" stroke="currentColor" strokeOpacity="0.85" strokeWidth="2" strokeLinecap="round" />
+              <path d="M64 112 A48 48 0 0 1 16 64" stroke="currentColor" strokeOpacity="0.45" strokeWidth="1.5" strokeLinecap="round" />
+            </svg>
             
             {/* Transparent Logo */}
             <img 

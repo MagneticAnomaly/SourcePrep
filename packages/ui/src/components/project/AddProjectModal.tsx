@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { cn } from '../../lib/utils';
 import type { ProjectMode } from '../../types';
 import { FolderPlus, X, Folder, Layout, HardDrive, Info, ChevronDown, ChevronUp } from 'lucide-react';
@@ -81,6 +81,19 @@ export function AddProjectModal({
     onClose();
   };
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => document.removeEventListener('keydown', onKeyDown, true);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   const modes: { key: ProjectMode; label: string; icon: typeof Folder; desc: string }[] = [
@@ -98,9 +111,14 @@ export function AddProjectModal({
       />
       
       {/* Modal */}
-      <div className="relative z-10 w-full max-w-md rounded-lg border border-border bg-surface shadow-xl animate-in fade-in zoom-in-95 duration-200">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="add-project-modal-title"
+        className="relative z-10 w-full max-w-md rounded-lg border border-border bg-surface shadow-xl animate-in fade-in zoom-in-95 duration-200 overscroll-contain"
+      >
         <div className="flex items-center justify-between p-4 border-b border-border">
-          <h2 className="text-lg font-semibold text-text flex items-center gap-2">
+          <h2 id="add-project-modal-title" className="text-lg font-semibold text-text flex items-center gap-2">
             <FolderPlus className="w-5 h-5 text-primary" />
             Add Project
           </h2>
@@ -156,7 +174,7 @@ export function AddProjectModal({
                 >
                   <Icon className="w-5 h-5" />
                   <span className="font-medium text-xs">{label}</span>
-                  <span className="text-[10px] opacity-80 text-center leading-tight">{desc}</span>
+                  <span className="text-xs opacity-80 text-center leading-tight">{desc}</span>
                 </button>
               ))}
             </div>

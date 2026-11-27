@@ -48,12 +48,13 @@ export function useSearchContext(selectedProjectId: string | null, { onError }: 
 
   // ── Handlers ────────────────────────────────────────────────
 
-  const handleSearch = useCallback(async () => {
-    if (!query.trim() || !selectedProjectId) return
+  const handleSearch = useCallback(async (queryOverride?: string) => {
+    const effectiveQuery = (typeof queryOverride === 'string' ? queryOverride : query).trim()
+    if (!effectiveQuery || !selectedProjectId) return
     setSearchLoading(true)
     try {
       const data = await api.search(selectedProjectId, {
-        query: query.trim(),
+        query: effectiveQuery,
         k: searchK,
         min_score: minScore,
       })
