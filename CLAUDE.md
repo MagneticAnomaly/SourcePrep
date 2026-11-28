@@ -201,16 +201,22 @@ Ctrl-C or SIGTERM stops `prep serve` while clients stay connected
 exits, with no limit unless it is given one, and the streams below never end
 by themselves.
 
-- The dashboard's `/events` stream ends itself on the stop request, so a
-  daemon with a dashboard tab open exits at once.
+- The dashboard's `/events` stream and an MCP client's `/mcp/sse` stream end
+  themselves on the stop request, so a daemon with a dashboard tab or an
+  agent attached exits at once. An MCP stream first answers the requests its
+  client has already sent; a tool call that reaches the daemon after the
+  port has closed gets a "Cannot connect to Prep daemon" answer.
 - Anything still open after `PREP_SHUTDOWN_GRACE_SEC` seconds (default 5,
   `0` does not wait) is cancelled, and uvicorn logs
-  `Cancel N running task(s), timeout graceful shutdown exceeded`. An MCP
-  client attached to `/mcp/sse` and a request stalled half way end this way.
+  `Cancel N running task(s), timeout graceful shutdown exceeded`. A request
+  stalled half way and an MCP tool call that outlasts the grace period end
+  this way.
 
 A new long-lived stream should poll `daemon_stopping(request.app)` the way
-`/events` does. `prep serve --reload` has the grace period only: the reloader
+those two do. `prep serve --reload` has the grace period only: the reloader
 runs the app in a child process, where no server is recorded on the app.
+The separate `prep mcp --transport http` server has neither: with a client
+attached it does not exit on Ctrl-C.
 
 ## Daemon State Location
 

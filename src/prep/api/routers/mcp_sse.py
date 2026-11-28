@@ -28,6 +28,7 @@ from fastapi import APIRouter, Request, Response
 from fastapi.responses import StreamingResponse
 
 from prep.api.security import origin_allowed
+from prep.api.shutdown import daemon_stopping
 
 logger = logging.getLogger(__name__)
 
@@ -57,7 +58,16 @@ def _keepalive_interval() -> float:
         logger.warning("Invalid PREP_SSE_KEEPALIVE_SEC=%r, using default", raw)
         return _DEFAULT_KEEPALIVE_SEC
 
-# sessionId -> {"queue": asyncio.Queue, "server": MCPServer}
+# Seconds between an open stream's checks for a stop request, the cadence
+# /events checks at.
+_STOP_POLL_SEC = 0.2
+
+# Queue sentinel that ends a stream: the daemon is stopping and the session
+# has nothing left to answer.
+_STOP = object()
+
+# sessionId -> {"queue": asyncio.Queue, "server": MCPServer, "in_flight": int}
+# in_flight counts the client requests accepted and not yet answered.
 _sessions: Dict[str, Dict[str, Any]] = {}
 
 
@@ -112,7 +122,8 @@ async def mcp_sse(request: Request) -> Response:
         await q.put(notification)
 
     server._notification_callback = _notify
-    _sessions[session_id] = {"queue": queue, "server": server}
+    session: dict[str, Any] = {"queue": queue, "server": server, "in_flight": 0}
+    _sessions[session_id] = session
 
     async def event_generator():
         yield f"event: endpoint\ndata: /mcp/message?sessionId={session_id}\n\n"
@@ -130,9 +141,24 @@ async def mcp_sse(request: Request) -> Response:
                     await queue.put(None)
 
             pump = asyncio.create_task(_keepalive_pump())
+
+        # The stream ends when the daemon is told to stop: uvicorn waits for
+        # open responses before it exits, and this one never ends. A request
+        # the session has already sent is answered first. The daemon finishes
+        # the work it has accepted before it exits, so ending the stream
+        # sooner would only throw that answer away. The stop goes through the
+        # queue, like the keepalive, so queue.get() is still never cancelled.
+        async def _stop_watch() -> None:
+            while not daemon_stopping(request.app) or session["in_flight"]:
+                await asyncio.sleep(_STOP_POLL_SEC)
+            await queue.put(_STOP)
+
+        watch = asyncio.create_task(_stop_watch())
         try:
             while True:
                 message = await queue.get()
+                if message is _STOP:
+                    break
                 if message is None:
                     # SSE comment frame: ignored by every EventSource parser,
                     # but resets the client's idle body timer so the stream is
@@ -143,10 +169,12 @@ async def mcp_sse(request: Request) -> Response:
         except asyncio.CancelledError:
             pass
         finally:
-            if pump is not None:
-                pump.cancel()
+            for task in (pump, watch):
+                if task is None:
+                    continue
+                task.cancel()
                 try:
-                    await pump
+                    await task
                 except BaseException:
                     # CancelledError from the cancel() itself; anything else
                     # from teardown is non-fatal — the session is closing.
@@ -183,6 +211,11 @@ async def mcp_message(request: Request, sessionId: str) -> Response:
                 await queue.put(response)
         except Exception as e:
             logger.error("MCP SSE: error processing request: %s", e)
+        finally:
+            session["in_flight"] -= 1
 
+    # Counted before the task starts, so a stop request arriving in between
+    # still waits for this answer.
+    session["in_flight"] += 1
     asyncio.create_task(process())
     return Response(status_code=202)

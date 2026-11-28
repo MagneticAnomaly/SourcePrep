@@ -9,10 +9,12 @@ port and stay alive until the tab went away.
 Two things end that wait:
 
 - A long-lived stream polls :func:`daemon_stopping` and ends itself, so the
-  usual stop is immediate and quiet. ``/events`` does.
+  usual stop is immediate and quiet. ``/events`` and ``/mcp/sse`` do. An MCP
+  stream first answers the requests its client has already sent.
 - Anything still open after :func:`shutdown_grace_seconds` is cancelled by
-  uvicorn, which logs an error for it. ``/mcp/sse`` and a client that stalls
-  half way through a request end this way.
+  uvicorn, which logs an error for it. A client that stalls half way through
+  a request ends this way, and so does an MCP request that outlasts the
+  grace period.
 
 :func:`run_daemon` sets up both.
 """

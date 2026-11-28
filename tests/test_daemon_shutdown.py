@@ -8,8 +8,8 @@ away.
 
 Two things end that wait (``prep.api.shutdown``):
 
-- ``/events`` sees the stop request and ends, so stopping with a dashboard
-  open is immediate and quiet.
+- ``/events`` and an MCP client's ``/mcp/sse`` see the stop request and end,
+  so stopping with a dashboard or an agent attached is immediate and quiet.
 - Anything still open after the grace period is cancelled by uvicorn.
 """
 
@@ -31,8 +31,10 @@ from typing import Any
 import httpx
 import pytest
 from fastapi import FastAPI
+from starlette.requests import Request
 
 import prep
+import prep.api.routers.mcp_sse as mcp_sse
 import prep.api.shutdown as shutdown
 import prep.server as server
 
@@ -98,18 +100,153 @@ async def test_events_stream_ends_once_the_daemon_is_stopping() -> None:
 
     app.state.uvicorn_server.should_exit = True
 
-    async def drain() -> list[Any]:
-        return [chunk async for chunk in chunks]
+    rest = asyncio.ensure_future(_collect(chunks))
+    try:
+        assert await _ended(rest, within=2), "still open 2s after the stop request"
+        assert rest.result() == []
+    finally:
+        await _abandon(rest)
 
-    # asyncio.wait, not wait_for: the stream swallows a cancellation and ends
-    # normally, so a wait_for timeout would look like the stream ending.
-    rest = asyncio.ensure_future(drain())
-    done, _pending = await asyncio.wait({rest}, timeout=2)
-    if not done:
-        rest.cancel()
-        await asyncio.gather(rest, return_exceptions=True)
-        pytest.fail("the stream was still open 2s after the stop request")
-    assert rest.result() == []
+
+async def _collect(chunks: Any) -> list[Any]:
+    return [chunk async for chunk in chunks]
+
+
+async def _ended(rest: asyncio.Future[list[Any]], *, within: float) -> bool:
+    """Whether the stream being collected ends within that many seconds.
+
+    asyncio.wait, not wait_for: these streams swallow a cancellation and end
+    normally, so a wait_for timeout would look like the stream ending.
+    """
+    done, _pending = await asyncio.wait({rest}, timeout=within)
+    return bool(done)
+
+
+async def _abandon(rest: asyncio.Future[list[Any]]) -> None:
+    rest.cancel()
+    await asyncio.gather(rest, return_exceptions=True)
+
+
+# ── an MCP client's stream ends on the stop request too ─────────
+
+
+class _SessionServer:
+    """Stands in for the MCPServer behind one /mcp/sse session. A request
+    stays unanswered until ``answer`` is set."""
+
+    def __init__(self, *, fails: bool = False) -> None:
+        self.answer = asyncio.Event()
+        self.fails = fails
+        self.closed = False
+        self._notification_callback: Any = None
+
+    async def handle_request(self, body: dict[str, Any]) -> dict[str, Any]:
+        await self.answer.wait()
+        if self.fails:
+            raise RuntimeError("the tool call failed")
+        return {"jsonrpc": "2.0", "id": body["id"], "result": {}}
+
+    async def close(self) -> None:
+        self.closed = True
+
+
+def _mcp_request(app: FastAPI, *, body: bytes = b"") -> Request:
+    """What an MCP client sends: no Origin header, the daemon's own Host."""
+
+    async def receive() -> dict[str, Any]:
+        return {"type": "http.request", "body": body, "more_body": False}
+
+    scope = {
+        "type": "http",
+        "method": "POST" if body else "GET",
+        "scheme": "http",
+        "path": "/mcp/message" if body else "/mcp/sse",
+        "query_string": b"",
+        "headers": [(b"host", b"127.0.0.1:8400")],
+        "server": ("127.0.0.1", 8400),
+        "app": app,
+    }
+    return Request(scope, receive)
+
+
+async def _open_mcp_session(
+    monkeypatch: pytest.MonkeyPatch, session_server: _SessionServer
+) -> tuple[FastAPI, Any, str]:
+    """An open /mcp/sse stream on a running daemon: the app, the stream's
+    remaining chunks and the session id from its first event."""
+    monkeypatch.setattr(mcp_sse, "_new_session_server", lambda: session_server)
+    app = FastAPI()
+    app.state.uvicorn_server = SimpleNamespace(should_exit=False)
+
+    response = await mcp_sse.mcp_sse(_mcp_request(app))
+    chunks = response.body_iterator  # type: ignore[attr-defined]
+    endpoint = await asyncio.wait_for(anext(chunks), timeout=2)
+    assert endpoint.startswith("event: endpoint\ndata: /mcp/message?sessionId=")
+    return app, chunks, endpoint.strip().rpartition("sessionId=")[2]
+
+
+async def test_mcp_stream_ends_once_the_daemon_is_stopping(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session_server = _SessionServer()
+    app, chunks, _session_id = await _open_mcp_session(monkeypatch, session_server)
+
+    app.state.uvicorn_server.should_exit = True
+
+    rest = asyncio.ensure_future(_collect(chunks))
+    try:
+        assert await _ended(rest, within=2), "still open 2s after the stop request"
+        assert rest.result() == []
+        assert session_server.closed
+    finally:
+        await _abandon(rest)
+
+
+async def test_mcp_stream_answers_a_request_in_flight_before_it_ends(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """uvicorn finishes a request it has already accepted before it exits, so
+    the answer exists either way. Ending the stream first would throw it away."""
+    session_server = _SessionServer()
+    app, chunks, session_id = await _open_mcp_session(monkeypatch, session_server)
+    call = b'{"jsonrpc": "2.0", "id": 7, "method": "tools/call"}'
+    accepted = await mcp_sse.mcp_message(_mcp_request(app, body=call), sessionId=session_id)
+    assert accepted.status_code == 202
+
+    app.state.uvicorn_server.should_exit = True
+
+    rest = asyncio.ensure_future(_collect(chunks))
+    try:
+        assert not await _ended(rest, within=0.6), "ended with a request unanswered"
+
+        session_server.answer.set()
+
+        assert await _ended(rest, within=2), "still open 2s after the last answer"
+        assert rest.result() == [
+            'event: message\ndata: {"jsonrpc": "2.0", "id": 7, "result": {}}\n\n'
+        ]
+    finally:
+        await _abandon(rest)
+
+
+async def test_mcp_stream_ends_when_the_request_in_flight_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A request that raises has no answer to wait for."""
+    session_server = _SessionServer(fails=True)
+    app, chunks, session_id = await _open_mcp_session(monkeypatch, session_server)
+    call = b'{"jsonrpc": "2.0", "id": 7, "method": "tools/call"}'
+    await mcp_sse.mcp_message(_mcp_request(app, body=call), sessionId=session_id)
+
+    app.state.uvicorn_server.should_exit = True
+    session_server.answer.set()
+
+    rest = asyncio.ensure_future(_collect(chunks))
+    try:
+        assert await _ended(rest, within=2), "still open 2s after the request failed"
+        assert rest.result() == []
+    finally:
+        await _abandon(rest)
 
 
 # ── run_daemon: uvicorn with a bounded stop and a recorded server ──
@@ -321,35 +458,52 @@ def _shutdown_output(log: Path) -> str:
     return log.read_text(errors="replace").partition("Shutting down")[2]
 
 
-@posix_only
-@pytest.mark.parametrize(
+both_stop_signals = pytest.mark.parametrize(
     "stop_signal", [signal.SIGINT, signal.SIGTERM], ids=["ctrl-c", "sigterm"]
 )
-def test_daemon_stops_at_once_with_a_dashboard_tab_open(
-    stop_signal: signal.Signals, tmp_path: Path
-) -> None:
-    """The stream a dashboard tab holds open ends itself on a stop request.
 
-    The grace period is far longer than the time allowed here, so the test
-    passes only if nothing has to be cancelled.
+
+def _stops_at_once_holding(
+    path: str, first_line: str, stop_signal: signal.Signals, tmp_path: Path
+) -> None:
+    """Stop a daemon while a client holds the stream at ``path`` open.
+
+    The grace period is far longer than the time allowed here, so this passes
+    only if the stream ends itself and nothing has to be cancelled.
     """
     with _daemon(tmp_path, grace=120) as (proc, port, log):
         with httpx.Client(timeout=httpx.Timeout(10.0, read=None)) as client:
-            with client.stream("GET", f"http://127.0.0.1:{port}/events") as stream:
+            with client.stream("GET", f"http://127.0.0.1:{port}{path}") as stream:
                 # Keep the iterator: httpx closes the connection as soon as an
                 # abandoned one is collected, and the stream must stay open.
                 lines = stream.iter_lines()
-                assert next(lines) == ": connected"
+                assert next(lines) == first_line
 
                 proc.send_signal(stop_signal)
                 _expect_exit(
-                    proc, within=10, log=log, after=f"{stop_signal.name} with /events open"
+                    proc, within=10, log=log, after=f"{stop_signal.name} with {path} open"
                 )
 
     printed = _shutdown_output(log)
     assert "Application shutdown complete" in printed
     assert "timeout graceful shutdown exceeded" not in printed
     assert "Traceback" not in printed
+
+
+@posix_only
+@both_stop_signals
+def test_daemon_stops_at_once_with_a_dashboard_tab_open(
+    stop_signal: signal.Signals, tmp_path: Path
+) -> None:
+    _stops_at_once_holding("/events", ": connected", stop_signal, tmp_path)
+
+
+@posix_only
+@both_stop_signals
+def test_daemon_stops_at_once_with_an_mcp_client_attached(
+    stop_signal: signal.Signals, tmp_path: Path
+) -> None:
+    _stops_at_once_holding("/mcp/sse", "event: endpoint", stop_signal, tmp_path)
 
 
 @posix_only
