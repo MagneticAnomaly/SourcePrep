@@ -19,9 +19,18 @@ export TOKENIZERS_PARALLELISM=false
 # model-download button. Found 2026-09-22 (Halbert security findings §11).
 export HF_HUB_DISABLE_IMPLICIT_TOKEN=1
 
-# The watchdog's stop file. Only the watchdog reads it; the launchagent has
-# its own, so stopping dev.sh does not stop the agent.
-DAEMON_STOP_FILE="${PREP_DAEMON_STOP_FILE:-/tmp/prep_daemon_stop}"
+# The watchdog started below; empty until then, whatever the environment says.
+DAEMON_PID=""
+
+# Succeed while DAEMON_PID is still the watchdog this script started: alive,
+# a child of this shell, and running daemon_watchdog.sh. A watchdog that has
+# exited (5 fast crashes, its stop file) leaves a pid the system may give to
+# anything.
+own_watchdog() {
+    [ -n "$DAEMON_PID" ] || return 1
+    [ "$(ps -o ppid= -p "$DAEMON_PID" 2>/dev/null | tr -d ' ')" = "$$" ] || return 1
+    ps -o args= -p "$DAEMON_PID" 2>/dev/null | grep -q 'daemon_watchdog[.]sh'
+}
 
 # F-81: Ensure the daemon watchdog and all dev-server children die when
 # dev.sh exits (Ctrl-C, SIGTERM, normal exit). Without this the watchdog
@@ -30,17 +39,17 @@ cleanup_all() {
     # Disable the trap so we don't recurse
     trap - EXIT INT TERM HUP
     log_info "Shutting down all services..."
-    # Stop only the daemon this script's watchdog started. When the
+    # Stop only this script's watchdog and the daemon it started. Not by
+    # pattern (pkill -f daemon_watchdog.sh) or the shared stop file, which
+    # reach every watchdog on the Mac, other worktrees' too. When the
     # launchagent's daemon serves the port instead, it is not ours to kill.
-    local own=""
-    if [ -n "${DAEMON_PID:-}" ]; then
+    if own_watchdog; then
+        local own
         own=$(pgrep -P "$DAEMON_PID" 2>/dev/null | tr '\n' ' ')
+        # Its TERM trap stops its daemon.
+        kill "$DAEMON_PID" 2>/dev/null || true
+        stop_pids "$DAEMON_PID" $own
     fi
-    # Tell watchdog to stop gracefully (so it doesn't re-spawn daemon). Its
-    # TERM trap signals its daemon.
-    touch "$DAEMON_STOP_FILE" 2>/dev/null || true
-    pkill -f "daemon_watchdog.sh" 2>/dev/null || true
-    stop_pids $own
     # Kill processes on known dev ports
     kill_port $DASHBOARD_PORT
     kill_port $STORYBOOK_PORT
@@ -53,7 +62,6 @@ cleanup_all() {
     pkill -P $$ 2>/dev/null || true
     log_success "All services stopped"
 }
-trap cleanup_all EXIT INT TERM HUP
 
 # The dev page ports and their origins live in dev_origins.sh, which the
 # launchagent installer shares, so both supervisors allow the same pages.
@@ -102,22 +110,56 @@ kill_port() {
     fi
 }
 
-# Wait up to 10 s for the given pids to exit, then SIGKILL the rest. A daemon
-# in graceful shutdown waits, with no time limit, for SSE clients to leave.
+# Wait up to 10 s for the given pids to exit, then SIGKILL the ones still
+# running the command they ran when passed in; a pid that exited in the
+# meantime may belong to something else by then. A daemon in uvicorn's
+# graceful shutdown waits for SSE clients for up to PREP_SHUTDOWN_GRACE_SEC
+# (5 s) and then runs the app's shutdown.
+pid_args() {
+    ps -o args= -p "$1" 2>/dev/null | sed 's/^ *//; s/ *$//'
+}
 stop_pids() {
-    local pid left i=0
-    [ $# -gt 0 ] || return 0
+    local pid args snap="" left i=0
+    for pid in "$@"; do
+        args=$(pid_args "$pid")
+        [ -n "$args" ] || continue
+        snap="$snap$pid $args
+"
+    done
+    [ -n "$snap" ] || return 0
     while [ $i -lt 20 ]; do
         left=""
-        for pid in "$@"; do
-            if kill -0 "$pid" 2>/dev/null; then left="$left $pid"; fi
-        done
+        while read -r pid args; do
+            [ -n "$pid" ] || continue
+            if [ "$(pid_args "$pid")" = "$args" ]; then left="$left $pid"; fi
+        done <<EOF_SNAP
+$snap
+EOF_SNAP
         [ -n "$left" ] || return 0
         sleep 0.5
         i=$((i + 1))
     done
     log_warn "PID$left did not exit in 10 s - killing..."
     kill -9 $left 2>/dev/null || true
+}
+
+# Say what the launchagent will do while this script's watchdog runs, when it
+# is loaded. An agent installed before 2026-11-27 has no
+# daemon_supervisor_lib.sh, or one without sup_wait_for_free_port, and does
+# not wait for the watchdog's daemon.
+warn_about_launchagent() {
+    local agent_dir="$HOME/.local/share/sourceprep/launchagent"
+    launchctl list 2>/dev/null |
+        awk '$3 == "com.magneticanomaly.sourceprep.daemon" { f = 1 } END { exit !f }' || return 0
+    if ! grep -q '^sup_wait_for_free_port()' "$agent_dir/daemon_supervisor_lib.sh" 2>/dev/null; then
+        log_warn "The SourcePrep launchagent is loaded, and its scripts in $agent_dir predate 2026-11-27, so it does not wait for this watchdog's daemon: it starts a daemon every 10-40 s that cannot bind. Re-run scripts/install_launchagent.sh to update it, or stop it with scripts/install_launchagent.sh --unload."
+        return 0
+    fi
+    log_warn "The SourcePrep launchagent is loaded and also supervises :$DAEMON_PORT. Whichever daemon binds first serves; the other supervisor waits. To have this watchdog's daemon serve, run scripts/install_launchagent.sh --unload: the agent's daemon stops with it, and this watchdog starts its own within about 20 s."
+    if ! cmp -s "$SCRIPT_DIR/launchagent_bootstrap.sh" "$agent_dir/launchagent_bootstrap.sh" ||
+        ! cmp -s "$SCRIPT_DIR/daemon_supervisor_lib.sh" "$agent_dir/daemon_supervisor_lib.sh"; then
+        log_warn "The launchagent's scripts in $agent_dir differ from this checkout's; re-run scripts/install_launchagent.sh to update it."
+    fi
 }
 
 # Check if nvm is available and load it
@@ -144,6 +186,7 @@ main() {
     echo "╚══════════════════════════════════════════════════════════════╝"
     echo ""
 
+    trap cleanup_all EXIT INT TERM HUP
     cd "$PROJECT_ROOT"
 
     # Kill any existing processes on our ports
@@ -174,6 +217,10 @@ main() {
     # Kill orphaned prep processes that may not be listening on a port.
     # MCP processes hold SQLite connections to prep_settings.db — if they
     # have uncommitted transactions, the daemon can't write to the DB.
+    # These reach every prep daemon, stdio `prep mcp` server and watchdog on
+    # the Mac, not only this checkout's: the launchagent's daemon (which the
+    # agent starts again) and the MCP servers of running IDEs (which their
+    # apps may not start again) among them.
     pkill -f "prep.cli serve" 2>/dev/null || true
     pkill -f "prep serve" 2>/dev/null || true
     pkill -f "prep mcp" 2>/dev/null || true
@@ -187,17 +234,7 @@ main() {
     # If the launchagent (scripts/install_launchagent.sh) is loaded too, it
     # respawns the daemon killed above, and whichever daemon binds first
     # serves: the other supervisor waits and takes over when it goes away.
-    # An agent installed before that change does not wait, so compare its
-    # installed scripts with this checkout's.
-    AGENT_DIR="$HOME/.local/share/sourceprep/launchagent"
-    if launchctl list 2>/dev/null | awk '$3 == "com.magneticanomaly.sourceprep.daemon" { f = 1 } END { exit !f }'; then
-        if cmp -s "$SCRIPT_DIR/launchagent_bootstrap.sh" "$AGENT_DIR/launchagent_bootstrap.sh" &&
-            cmp -s "$SCRIPT_DIR/daemon_supervisor_lib.sh" "$AGENT_DIR/daemon_supervisor_lib.sh"; then
-            log_warn "The SourcePrep launchagent is loaded and also supervises :$DAEMON_PORT. Whichever daemon binds first serves; the other supervisor waits. To have this watchdog's daemon serve, run scripts/install_launchagent.sh --unload: the agent's daemon stops with it, and this watchdog starts its own within about 20 s."
-        else
-            log_warn "The SourcePrep launchagent is loaded, and its scripts in $AGENT_DIR differ from this checkout's, so it may not wait for this watchdog's daemon: an agent installed before 2026-11-27 starts a daemon every 10-40 s that cannot bind. Re-run scripts/install_launchagent.sh to update it, or stop it with scripts/install_launchagent.sh --unload."
-        fi
-    fi
+    warn_about_launchagent
     PROJECT_ROOT="$PROJECT_ROOT" DAEMON_PORT="$DAEMON_PORT" \
       "$PROJECT_ROOT/scripts/daemon_watchdog.sh" &
     DAEMON_PID=$!
@@ -262,7 +299,9 @@ main() {
     wait
 }
 
-# Parse arguments
+# Parse arguments, only when run: the tests source this file for its
+# functions.
+[ "${BASH_SOURCE[0]}" = "$0" ] || return 0
 case "${1:-}" in
     --kill|kill)
         log_info "Killing all dev services..."

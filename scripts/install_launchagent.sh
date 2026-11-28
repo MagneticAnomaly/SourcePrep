@@ -36,10 +36,13 @@
 #   PREP_AGENT_STOP_FILE, PREP_SUPERVISOR_POLL_SEC,
 #   PREP_SUPERVISOR_STARTING_GRACE_SEC, PREP_SUPERVISOR_HEALTH_TIMEOUT_SEC,
 #   PREP_SUPERVISOR_KEEP_RUN_LOGS, PREP_SUPERVISOR_HISTORY_MAX_KB,
-#   PREP_SUPERVISOR_SPAWN_LOCK
+#   PREP_SUPERVISOR_MIN_UPTIME_SEC, PREP_SUPERVISOR_CRASH_COOLDOWN_SEC,
+#   PREP_SUPERVISOR_CRASH_PAUSE_SEC
 #                       written into the plist only when set here; the agent
 #                       reads no other environment, so one set only in your
-#                       shell reaches dev.sh's watchdog and not the agent
+#                       shell reaches dev.sh's watchdog and not the agent.
+#                       Not PREP_SUPERVISOR_SPAWN_LOCK: both supervisors must
+#                       use the same lock, so it stays at its default here.
 #
 # The daemon refuses writes and CORS reads from browser origins it does not
 # know (src/prep/api/security.py). The dashboard dev server run on its own
@@ -48,6 +51,8 @@
 # installed before that needs this script re-run to pick it up.
 #
 # Idempotent: re-running replaces the bootstrap + plist and reloads the agent.
+# The new plist is checked with plutil before the loaded agent is booted out,
+# so a plist that would not load leaves the old agent running.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -81,6 +86,7 @@ _plist_loaded() {
   launchctl list 2>/dev/null | awk -v l="$LABEL" '$3 == l { f = 1 } END { exit !f }'
 }
 
+# Escape a value for the plist: a path with & or < in it breaks the XML.
 _xml() {
   printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'
 }
@@ -91,7 +97,8 @@ _supervisor_env() {
   for name in PREP_AGENT_STOP_FILE PREP_SUPERVISOR_POLL_SEC \
     PREP_SUPERVISOR_STARTING_GRACE_SEC PREP_SUPERVISOR_HEALTH_TIMEOUT_SEC \
     PREP_SUPERVISOR_KEEP_RUN_LOGS PREP_SUPERVISOR_HISTORY_MAX_KB \
-    PREP_SUPERVISOR_SPAWN_LOCK; do
+    PREP_SUPERVISOR_MIN_UPTIME_SEC PREP_SUPERVISOR_CRASH_COOLDOWN_SEC \
+    PREP_SUPERVISOR_CRASH_PAUSE_SEC; do
     if [ -n "${!name:-}" ]; then
       printf '    <key>%s</key>\n    <string>%s</string>\n' "$name" "$(_xml "${!name}")"
     fi
@@ -112,20 +119,20 @@ _render_plist() {
   <string>${LABEL}</string>
   <key>ProgramArguments</key>
   <array>
-    <string>${BOOTSTRAP_DST}</string>
+    <string>$(_xml "$BOOTSTRAP_DST")</string>
   </array>
   <key>EnvironmentVariables</key>
   <dict>
     <key>PREP_PROJECT_ROOT</key>
-    <string>${PROJECT_ROOT}</string>
+    <string>$(_xml "$PROJECT_ROOT")</string>
     <key>PREP_DAEMON_PORT</key>
-    <string>${DAEMON_PORT}</string>
+    <string>$(_xml "$DAEMON_PORT")</string>
     <key>PREP_PYTHON_BIN</key>
-    <string>${PYTHON_BIN}</string>
+    <string>$(_xml "$PYTHON_BIN")</string>
     <key>PREP_AGENT_LOG_DIR</key>
-    <string>${LOG_DIR}</string>
+    <string>$(_xml "$LOG_DIR")</string>
     <key>PREP_DEV_ORIGINS</key>
-    <string>${DEV_ORIGINS}</string>
+    <string>$(_xml "$DEV_ORIGINS")</string>
 $(_supervisor_env)
   </dict>
   <key>RunAtLoad</key>
@@ -133,9 +140,9 @@ $(_supervisor_env)
   <key>KeepAlive</key>
   <true/>
   <key>StandardOutPath</key>
-  <string>${LOG_DIR}/launchagent.log</string>
+  <string>$(_xml "$LOG_DIR/launchagent.log")</string>
   <key>StandardErrorPath</key>
-  <string>${LOG_DIR}/launchagent.log</string>
+  <string>$(_xml "$LOG_DIR/launchagent.log")</string>
   <key>ProcessType</key>
   <string>Background</string>
 </dict>
@@ -173,13 +180,23 @@ case "$ACTION" in
     fi
 
     mkdir -p "$AGENT_DIR" "$HOME/Library/LaunchAgents"
+    _render_plist > "$PLIST.new"
+    if command -v plutil >/dev/null 2>&1 && ! plutil -lint -s "$PLIST.new" >&2; then
+      echo "error: the new plist ($PLIST.new) is not valid; the loaded agent was left alone" >&2
+      exit 1
+    fi
+
     # Copy the bootstrap to the internal disk: launchd can read it there.
     # (External-volume scripts are unreadable to launchd children — see header.)
-    cp "$BOOTSTRAP_SRC" "$BOOTSTRAP_DST"
-    cp "$LIB_SRC" "$LIB_DST"
-    chmod +x "$BOOTSTRAP_DST"
-
-    _render_plist > "$PLIST"
+    # Each copy goes in under a new name and is renamed over the old one, so
+    # the running agent's bash, which reads its script as it goes, keeps
+    # reading the old file until it is booted out.
+    cp "$BOOTSTRAP_SRC" "$BOOTSTRAP_DST.new"
+    chmod +x "$BOOTSTRAP_DST.new"
+    mv -f "$BOOTSTRAP_DST.new" "$BOOTSTRAP_DST"
+    cp "$LIB_SRC" "$LIB_DST.new"
+    mv -f "$LIB_DST.new" "$LIB_DST"
+    mv -f "$PLIST.new" "$PLIST"
 
     # Replace any previously loaded copy, then bootstrap the new one.
     if _plist_loaded; then

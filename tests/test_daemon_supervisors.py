@@ -9,8 +9,13 @@ startup and exited on "[Errno 48] address already in use"; between
 history.log in the agent's folder.
 
 These tests run the real scripts against a fake daemon on a free port. The
-fake is started as `python -m prep.cli serve --port N`, the command line
-both supervisors use, so it looks like the other supervisor's daemon.
+fake is a stand-in prep.cli module, started as `python -m prep.cli serve
+--port N`, the command line both supervisors use, so it looks like the other
+supervisor's daemon.
+
+Nothing here touches the live setup: every test uses a free port, a temp
+HOME, temp log folders and temp stop files, and the dev.sh tests refuse to
+run a cleanup that kills by pattern.
 """
 
 from __future__ import annotations
@@ -28,6 +33,7 @@ import time
 import urllib.request
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -37,6 +43,7 @@ BOOTSTRAP = SCRIPTS / "launchagent_bootstrap.sh"
 WATCHDOG = SCRIPTS / "daemon_watchdog.sh"
 LIB = SCRIPTS / "daemon_supervisor_lib.sh"
 INSTALLER = SCRIPTS / "install_launchagent.sh"
+DEV = SCRIPTS / "dev.sh"
 
 # launchd starts the agent with this PATH; the tests use it for both scripts.
 SYSTEM_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
@@ -51,6 +58,7 @@ pytestmark = pytest.mark.skipif(
 FAKE_DAEMON = r"""
 import http.server
 import os
+import signal
 import sys
 import time
 
@@ -61,12 +69,33 @@ if os.environ.get("FAKE_ENV_DUMP"):
     with open(os.environ["FAKE_ENV_DUMP"], "w") as f:
         for key in ("TOKENIZERS_PARALLELISM", "HF_HUB_DISABLE_IMPLICIT_TOKEN"):
             f.write(f"{key}={os.environ.get(key, '')}\n")
+
+# FAKE_CRASH_FLAG: crash while the file exists. FAKE_CRASH_ONCE: crash once,
+# taking the file away.
+crash = os.environ.get("FAKE_CRASH_FLAG", "")
+once = os.environ.get("FAKE_CRASH_ONCE", "")
+if (crash and os.path.exists(crash)) or (once and os.path.exists(once)):
+    if once and os.path.exists(once):
+        os.unlink(once)
+    print("fake daemon: crashing", flush=True)
+    sys.exit(1)
+
+
+def stop(signum, frame):
+    # The real daemon logs its shutdown; the watchdog's run log must keep it.
+    print("fake daemon: shutting down", flush=True)
+    os._exit(0)
+
+
+signal.signal(signal.SIGTERM, stop)
+
 # The real daemon runs its lifespan startup before it binds the port.
 time.sleep(float(os.environ.get("FAKE_STARTUP_SEC", "0")))
 
 if os.environ.get("FAKE_SHUTTING_DOWN"):
     # uvicorn's graceful shutdown: the listener is closed, and the process
-    # waits, with no time limit, for an attached client to hang up.
+    # waits for an attached client to hang up (up to PREP_SHUTDOWN_GRACE_SEC
+    # since run_daemon, with no limit before it). Here it waits an hour.
     import socket
 
     srv = socket.socket()
@@ -112,13 +141,34 @@ def _free_port() -> int:
         return int(s.getsockname()[1])
 
 
+def _load_scale() -> float:
+    """1, or more on a loaded Mac: the supervisors' checks run ps and lsof,
+    which take seconds at a load average of 100 (the review's runs saw
+    72-165), so a fixed budget for them fails there now and then."""
+    try:
+        per_cpu = os.getloadavg()[0] / (os.cpu_count() or 1)
+    except OSError:
+        return 1.0
+    return min(4.0, max(1.0, per_cpu))
+
+
 def _wait_until(cond: Callable[[], bool], timeout: float = 15.0) -> bool:
-    deadline = time.monotonic() + timeout
+    """Poll cond until it holds or timeout (scaled by the load) runs out."""
+    deadline = time.monotonic() + timeout * _load_scale()
     while time.monotonic() < deadline:
         if cond():
             return True
         time.sleep(0.1)
     return cond()
+
+
+def _alive(pid: int) -> bool:
+    return subprocess.run(["ps", "-p", str(pid)], capture_output=True).returncode == 0
+
+
+def _ps_args(pid: int) -> str:
+    res = subprocess.run(["ps", "-o", "args=", "-p", str(pid)], capture_output=True, text=True)
+    return res.stdout.strip()
 
 
 @contextlib.contextmanager
@@ -170,12 +220,18 @@ class Rig:
         venv_bin = self.project / ".venv" / "bin"
         venv_bin.mkdir(parents=True)
         (tmp_path / "home").mkdir()
-        fake = tmp_path / "fake_daemon.py"
-        fake.write_text(FAKE_DAEMON)
+        # A stand-in prep.cli: `python -m prep.cli serve --port N` runs the
+        # fake, and ps shows exactly that command line.
+        pkg = tmp_path / "fakepkg" / "prep"
+        pkg.mkdir(parents=True)
+        (pkg / "__init__.py").write_text("")
+        (pkg / "cli.py").write_text(FAKE_DAEMON)
         # The watchdog runs <root>/.venv/bin/python; the agent gets it from
         # PREP_PYTHON_BIN. exec keeps the pid, so lsof and pgrep see the fake.
         self.python = venv_bin / "python"
-        self.python.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{fake}" "$@"\n')
+        self.python.write_text(
+            f'#!/bin/sh\nPYTHONPATH="{pkg.parent}" exec "{sys.executable}" "$@"\n'
+        )
         self.python.chmod(0o755)
         self._procs: list[subprocess.Popen[bytes]] = []
         self._other: subprocess.Popen[bytes] | None = None
@@ -252,6 +308,7 @@ class Rig:
         proc = subprocess.Popen(
             [*cmd, "--port", str(self.port)],
             env=env,
+            cwd=self.tmp,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             start_new_session=True,
@@ -442,7 +499,8 @@ def test_supervisor_exits_at_once_on_sigterm_while_waiting(rig: Rig, supervisor:
     proc = rig.start(supervisor, PREP_SUPERVISOR_POLL_SEC="60")
     assert _wait_until(lambda: "served by a healthy daemon" in rig.history(), 10)
     proc.send_signal(signal.SIGTERM)
-    assert proc.wait(3) == 0
+    # Well inside launchd's 20 s, and far short of the 60 s poll.
+    assert proc.wait(10) == 0
     assert _wait_until(lambda: _process_group(proc.pid) == [], 3), _process_group(proc.pid)
 
 
@@ -541,7 +599,9 @@ def test_installed_bootstrap_finds_its_lib_on_the_internal_disk(rig: Rig) -> Non
 # ── The lib's log bounds on their own ────────────────────────────
 
 
-def _run_lib(tmp_path: Path, body: str, **env: str) -> subprocess.CompletedProcess[str]:
+def _run_lib(
+    tmp_path: Path, body: str, timeout: float = 60, **env: str
+) -> subprocess.CompletedProcess[str]:
     logs = tmp_path / "logs"
     logs.mkdir(exist_ok=True)
     return subprocess.run(
@@ -557,7 +617,7 @@ def _run_lib(tmp_path: Path, body: str, **env: str) -> subprocess.CompletedProce
         },
         capture_output=True,
         text=True,
-        timeout=60,
+        timeout=timeout,
     )
 
 
@@ -751,27 +811,60 @@ def test_agent_waits_for_a_prep_serve_console_script_that_is_starting(rig: Rig) 
     assert rig.spawns() == []
 
 
+DAEMON_PS_LINES = [
+    # Matched, on 51234
+    "  101 /v/.venv/bin/python -m prep.cli serve --port 51234",
+    "  102 /v/.venv/bin/python /v/.venv/bin/prep serve --host 127.0.0.1 --port 51234",
+    "  103 /v/.venv/bin/python /v/.venv/bin/prep serve --port=51234 --host 127.0.0.1",
+    "  104 /v/.venv/bin/python -m prep.cli serve -p 51234",
+    "  110 /v/.venv/bin/python -u -X dev -m prep.cli serve -p51234",
+    "  111 /v/.venv/bin/python -m prep.server --repo-root /r --port 51234",
+    "  112 /v/.venv/bin/python3.11 -m prep --port=51234",
+    "  113 /v/.venv/bin/python /v/src/prep/server.py --port 51234",
+    "  114 /v/.venv/bin/python /v/.venv/bin/uvicorn prep.server:app --reload --port 51234",
+    "  115 /Users/x/My Projects/.venv/bin/python -m prep.cli serve --port 51234",
+    "  116 /Applications/SourcePrep.app/Contents/MacOS/prep-daemon --port 51234",
+    # Matched, on 8400 (each start path's default)
+    "  106 /v/.venv/bin/python /v/.venv/bin/prep serve",
+    "  120 python3.11 -m prep.cli serve",
+    "  121 /v/.venv/bin/python -m prep.server",
+    "  122 /Applications/SourcePrep.app/Contents/MacOS/prep-daemon",
+    "  123 /d/src-tauri/binaries/prep-daemon-aarch64-apple-darwin",
+    "  124 /v/.venv/bin/uvicorn prep.server:app --port 8400",
+    # Not matched: other ports, other programs, or only mentioning a daemon
+    "  105 /v/.venv/bin/python -m prep.cli serve --port 512345",
+    "  107 /v/.venv/bin/python -m prep.cli serve --port 5123",
+    "  108 /v/.venv/bin/python -m prep.cli mcp --port 51234",
+    "  109 /bin/bash /v/scripts/daemon_watchdog.sh",
+    "  201 grep prep serve",
+    "  202 vim prep serve notes.md",
+    "  203 /v/.venv/bin/python /v/.venv/bin/pytest -k prep serve",
+    "  204 pkill -f prep serve",
+    "  205 /v/.venv/bin/python -m prep.cli serve --port 8400.5",
+    "  206 /usr/bin/vim prep serve",
+    "  207 /usr/bin/grep /v/.venv/bin/python -m prep.cli serve",
+    "  208 /v/.venv/bin/python -c prep serve",
+    "  209 /v/.venv/bin/python /v/.venv/bin/uvicorn prep.server:app --reload",  # :8000
+    "  210 /v/.venv/bin/uvicorn other.app:app --port 8400",
+    "  211 /v/.venv/bin/python -m prep.cli serve --port",
+]
+
+
 @pytest.mark.parametrize(
     ("port", "expected"),
     [
-        ("51234", ["101", "102", "103", "104"]),
-        ("8400", ["106"]),
+        ("51234", ["101", "102", "103", "104", "110", "111", "112", "113", "114", "115", "116"]),
+        ("8400", ["106", "120", "121", "122", "123", "124"]),
+        ("8000", ["209"]),
     ],
 )
 def test_daemon_command_lines_are_matched_by_port(
     tmp_path: Path, port: str, expected: list[str]
 ) -> None:
-    ps_lines = [
-        "  101 /v/.venv/bin/python -m prep.cli serve --port 51234",
-        "  102 /v/.venv/bin/python /v/.venv/bin/prep serve --host 127.0.0.1 --port 51234",
-        "  103 /v/.venv/bin/python /v/.venv/bin/prep serve --port=51234 --host 127.0.0.1",
-        "  104 /v/.venv/bin/python -m prep.cli serve -p 51234",
-        "  105 /v/.venv/bin/python -m prep.cli serve --port 512345",
-        "  106 /v/.venv/bin/python /v/.venv/bin/prep serve",  # the CLI's default, 8400
-        "  107 /v/.venv/bin/python -m prep.cli serve --port 5123",
-        "  108 /v/.venv/bin/python -m prep.cli mcp --port 51234",
-        "  109 /bin/bash /v/scripts/daemon_watchdog.sh",
-    ]
+    """Every way a daemon is started, with its default port, and nothing that
+    only mentions one: a `grep "prep serve"` counted as a starting daemon cost
+    a takeover the whole 120 s grace."""
+    ps_lines = DAEMON_PS_LINES
     res = _run_lib(
         tmp_path,
         "printf '%s\\n' \"$LINES\" | _sup_daemon_pids_from_ps",
@@ -821,41 +914,43 @@ def test_the_watchdogs_stop_file_does_not_stop_the_agent(rig: Rig) -> None:
 # ── Startup pruning and the crash-loop pause ─────────────────────
 
 
+def _blocking_stub(tmp_path: Path, name: str, real: str, when: str = "") -> Path:
+    """A PATH directory whose `name` waits for tmp_path/release before it runs
+    the real command; with `when`, only when its arguments include that word."""
+    stub_bin = tmp_path / "stubbin"
+    stub_bin.mkdir(exist_ok=True)
+    release = tmp_path / "release"
+    block = f'while [ ! -f "{release}" ]; do sleep 0.2; done'
+    if when:
+        block = f'case " $* " in *" {when} "*) {block} ;; esac'
+    stub = stub_bin / name
+    stub.write_text(f'#!/bin/sh\n{block}\nexec {real} "$@"\n')
+    stub.chmod(0o755)
+    return stub_bin
+
+
 def test_pruning_a_big_backlog_does_not_delay_the_first_spawn(rig: Rig) -> None:
     """The agent's first start after the upgrade had 44,632 run logs to
     delete, 72 s of work at launchd's Background priority, and the installer
-    gave up on the port after 30 s. A slow xargs stands in for that here."""
+    gave up on the port after 30 s. An xargs that waits to be released stands
+    in for that here, so the test does not race a clock."""
     rig.logs.mkdir()
     for i in range(30):
         (rig.logs / f"daemon_20261120_{i:06d}.log").write_text("old run\n")
-    stub_bin = rig.tmp / "slowbin"
-    stub_bin.mkdir()
-    xargs = stub_bin / "xargs"
-    xargs.write_text('#!/bin/sh\nsleep 8\nexec /usr/bin/xargs "$@"\n')
-    xargs.chmod(0o755)
+    stub_bin = _blocking_stub(rig.tmp, "xargs", "/usr/bin/xargs")
 
     rig.start("agent", PATH=f"{stub_bin}:{SYSTEM_PATH}", PREP_SUPERVISOR_KEEP_RUN_LOGS="5")
-    assert _wait_until(lambda: len(rig.spawns()) == 1, 5), rig.history()
-    assert "removed" not in rig.history()
+    assert _wait_until(lambda: len(rig.spawns()) == 1, 15), rig.history()
+    assert _wait_until(rig.healthy, 10)
+    assert "removed" not in rig.history(), "the prune was not held up, so this proves nothing"
 
+    (rig.tmp / "release").touch()
     assert _wait_until(lambda: "removed 26 old run log(s)" in rig.history(), 20), rig.history()
     logs = rig.run_logs()
     assert len(logs) == 5, logs
     assert logs[-1] not in [f"daemon_20261120_{i:06d}.log" for i in range(30)], (
         "the running daemon's log is kept"
     )
-
-
-def test_agent_waits_out_the_pause_its_crash_guard_left(rig: Rig) -> None:
-    """KeepAlive restarts the agent as soon as its crash-loop guard exits, so
-    the guard leaves a pause that the next start waits out."""
-    rig.logs.mkdir()
-    (rig.logs / "crash_pause_sec").write_text("3\n")
-    rig.start("agent")
-    assert _wait_until(lambda: "waiting 3s before starting a daemon" in rig.history(), 5)
-    time.sleep(1.5)
-    assert rig.spawns() == []
-    assert _wait_until(lambda: len(rig.spawns()) == 1, 10), rig.history()
 
 
 # ── The lib on its own ───────────────────────────────────────────
@@ -929,10 +1024,43 @@ def test_supervisor_settings_must_be_plain_decimals(
     assert res.stdout.strip() == expected
 
 
+@pytest.mark.parametrize(("value", "expected"), [("0", "1"), ("7", "7"), ("", "5"), ("08", "5")])
+def test_settings_where_zero_means_no_limit_count_zero_as_one(
+    tmp_path: Path, value: str, expected: str
+) -> None:
+    res = _run_lib(tmp_path, '_sup_min1 "$V" 5', V=value)
+    assert res.stdout.strip() == expected
+
+
+def test_a_zero_health_timeout_still_times_out(tmp_path: Path) -> None:
+    """curl --max-time 0 means no limit: against a hung daemon the supervisor
+    blocked in its health check, where its TERM trap cannot run."""
+    srv = socket.socket()
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(5)  # connects complete, nothing ever answers
+    try:
+        res = _run_lib(
+            tmp_path,
+            'sup_daemon_healthy; echo "rc $?"',
+            timeout=15,
+            DAEMON_PORT=str(srv.getsockname()[1]),
+            PREP_SUPERVISOR_HEALTH_TIMEOUT_SEC="0",
+        )
+    finally:
+        srv.close()
+    assert "rc 1" in res.stdout
+
+
 def test_history_log_with_a_bad_octal_cap_still_logs(tmp_path: Path) -> None:
+    """bash reads 08 as a bad octal number, and the cap's arithmetic failed
+    before the line was written. The cap is read only when history.log
+    exists, so it must exist here."""
+    hist = tmp_path / "logs" / "history.log"
+    hist.parent.mkdir()
+    hist.write_text("first\n")
     res = _run_lib(tmp_path, 'sup_log "entry"', PREP_SUPERVISOR_HISTORY_MAX_KB="08")
     assert res.returncode == 0, res.stderr
-    assert (tmp_path / "logs" / "history.log").read_text() == "[test] entry\n"
+    assert hist.read_text() == "first\n[test] entry\n", res.stderr
 
 
 # ── The installer ────────────────────────────────────────────────
@@ -980,7 +1108,7 @@ def test_plist_carries_the_supervisor_settings_set_at_install(tmp_path: Path) ->
     stub_bin, _ = _stub_launchctl(tmp_path, "")
     (tmp_path / "home").mkdir()
 
-    def render(**extra: str) -> dict[str, str]:
+    def render(**extra: str) -> dict[str, Any]:
         res = subprocess.run(
             ["bash", str(INSTALLER), "--print-plist"],
             env={
@@ -994,13 +1122,606 @@ def test_plist_carries_the_supervisor_settings_set_at_install(tmp_path: Path) ->
             timeout=30,
         )
         assert res.returncode == 0, res.stderr
-        env: dict[str, str] = plistlib.loads(res.stdout.encode())["EnvironmentVariables"]
-        return env
+        plist: dict[str, Any] = plistlib.loads(res.stdout.encode())
+        return plist
 
-    plain = render()
+    plain = render()["EnvironmentVariables"]
     assert not any(k.startswith("PREP_SUPERVISOR_") for k in plain)
     assert "PREP_AGENT_STOP_FILE" not in plain
 
-    env = render(PREP_SUPERVISOR_POLL_SEC="7", PREP_AGENT_STOP_FILE="/tmp/a&b<c>")
+    plist = render(
+        PREP_SUPERVISOR_POLL_SEC="7",
+        PREP_SUPERVISOR_CRASH_PAUSE_SEC="120",
+        PREP_AGENT_STOP_FILE="/tmp/a&b<c>",
+        # The agent and dev.sh's watchdog must use the same lock, and the
+        # watchdog never sees the plist.
+        PREP_SUPERVISOR_SPAWN_LOCK="/tmp/elsewhere",
+        # Every value is escaped, not only the supervisor settings: a checkout
+        # under ~/R&D broke the plist after the old agent was booted out.
+        PREP_PROJECT_ROOT="/tmp/R&D <x>",
+        PREP_PYTHON_BIN="/tmp/R&D <x>/.venv/bin/python",
+        PREP_AGENT_LOG_DIR="/tmp/logs & more",
+        PREP_DEV_ORIGINS="http://a.test:1?x=1&y=2",
+    )
+    env = plist["EnvironmentVariables"]
     assert env["PREP_SUPERVISOR_POLL_SEC"] == "7"
+    assert env["PREP_SUPERVISOR_CRASH_PAUSE_SEC"] == "120"
     assert env["PREP_AGENT_STOP_FILE"] == "/tmp/a&b<c>"
+    assert "PREP_SUPERVISOR_SPAWN_LOCK" not in env
+    assert env["PREP_PROJECT_ROOT"] == "/tmp/R&D <x>"
+    assert env["PREP_PYTHON_BIN"] == "/tmp/R&D <x>/.venv/bin/python"
+    assert env["PREP_AGENT_LOG_DIR"] == "/tmp/logs & more"
+    assert env["PREP_DEV_ORIGINS"].startswith("http://a.test:1?x=1&y=2,")
+    assert plist["StandardOutPath"] == "/tmp/logs & more/launchagent.log"
+
+
+# ── The agent's crash-loop pause ─────────────────────────────────
+
+CRASH_LOOP = {
+    "PREP_SUPERVISOR_MIN_UPTIME_SEC": "3",
+    "PREP_SUPERVISOR_CRASH_COOLDOWN_SEC": "0",
+}
+
+
+def test_agent_crash_pause_doubles_and_a_daemon_that_stays_up_ends_it(rig: Rig) -> None:
+    """KeepAlive starts the agent again as soon as it exits, so its crash
+    guard pauses instead: the first pause, then twice that while the crashes
+    go on. A daemon that stays up MIN_UPTIME ends the streak while it is still
+    running; a healthy daemon may run until the agent is stopped, and a
+    streak noticed only when the daemon exits was never ended at all."""
+    flag = rig.tmp / "crash"
+    flag.touch()
+    rig.start("agent", FAKE_CRASH_FLAG=str(flag), PREP_SUPERVISOR_CRASH_PAUSE_SEC="1", **CRASH_LOOP)
+    assert _wait_until(lambda: "waiting 1s before the next daemon" in rig.history(), 60), (
+        rig.history()
+    )
+    assert _wait_until(lambda: "waiting 2s before the next daemon" in rig.history(), 60), (
+        rig.history()
+    )
+    flag.unlink()
+    assert len(rig.spawns()) == 10
+    assert _wait_until(rig.healthy, 30), rig.history()
+    assert _wait_until(lambda: "the crash streak is over" in rig.history(), 15), rig.history()
+
+    # The next streak starts again from the first pause, not from 4 s.
+    flag.touch()
+    os.kill(int(rig.spawns()[-1]), signal.SIGKILL)
+    assert _wait_until(lambda: rig.history().count("waiting 1s before the next daemon") == 2, 60), (
+        rig.history()
+    )
+    assert "waiting 4s" not in rig.history()
+
+
+def test_a_restarted_agent_starts_without_the_crash_pause(rig: Rig) -> None:
+    """A logout, reboot, reinstall or --unload in a crash pause used to leave
+    the pause behind in a file, and every later start waited it out (up to an
+    hour) on a free port, with the MCP bridges of apps started meanwhile never
+    recovering. The pause now lives only in the agent process."""
+    flag = rig.tmp / "crash"
+    flag.touch()
+    agent = rig.start(
+        "agent", FAKE_CRASH_FLAG=str(flag), PREP_SUPERVISOR_CRASH_PAUSE_SEC="600", **CRASH_LOOP
+    )
+    assert _wait_until(lambda: "waiting 600s before the next daemon" in rig.history(), 60)
+    agent.send_signal(signal.SIGTERM)  # launchd's stop at logout
+    assert agent.wait(10) == 0
+
+    flag.unlink()
+    spawned = len(rig.spawns())
+    rig.start("agent")  # launchd's start at the next login
+    assert _wait_until(lambda: len(rig.spawns()) == spawned + 1, 15), rig.history()
+    assert _wait_until(rig.healthy, 10)
+    assert list(rig.logs.glob("crash_pause*")) == []
+
+
+@pytest.mark.parametrize("ender", ["stop_file", "healthy_daemon"])
+def test_a_crash_pause_ends_early(rig: Rig, ender: str) -> None:
+    """The stop file is read during the pause, and a healthy daemon (the other
+    supervisor's) ends it: the agent then waits for the port as usual and
+    takes over at once when that daemon goes away."""
+    flag = rig.tmp / "crash"
+    flag.touch()
+    agent = rig.start(
+        "agent", FAKE_CRASH_FLAG=str(flag), PREP_SUPERVISOR_CRASH_PAUSE_SEC="600", **CRASH_LOOP
+    )
+    assert _wait_until(lambda: "waiting 600s before the next daemon" in rig.history(), 60)
+    if ender == "stop_file":
+        rig.agent_stop_file.touch()
+        assert agent.wait(15) == 0
+        assert "[agent] stop file present" in rig.history()
+    else:
+        rig.start_other_daemon()
+        assert _wait_until(lambda: "ending the crash pause" in rig.history(), 15)
+        assert _wait_until(lambda: "served by a healthy daemon" in rig.history(), 15)
+        flag.unlink()
+        spawned = len(rig.spawns())
+        rig.stop_other_daemon()
+        assert _wait_until(lambda: len(rig.spawns()) == spawned + 1, 15), rig.history()
+
+
+# ── The watchdog's run log ───────────────────────────────────────
+
+
+def test_watchdog_logs_the_daemons_exit_code_and_shutdown_lines(rig: Rig) -> None:
+    """The daemon ran in a pipe to tee, and $! was tee: every exit was logged
+    as code=0, and the TERM trap killed tee first, so the daemon's shutdown
+    lines never reached its run log."""
+    once = rig.tmp / "crash_once"
+    once.touch()
+    watchdog = rig.start(
+        "watchdog", FAKE_CRASH_ONCE=str(once), PREP_SUPERVISOR_CRASH_COOLDOWN_SEC="0"
+    )
+    assert _wait_until(lambda: "daemon exited code=1" in rig.history(), 20), rig.history()
+    assert "fake daemon: crashing" in rig.history()
+
+    assert _wait_until(rig.healthy, 20), rig.history()
+    daemon = int(rig.spawns()[-1])
+    watchdog.send_signal(signal.SIGTERM)
+    assert watchdog.wait(10) == 0
+    assert _wait_until(lambda: not _alive(daemon), 10)
+    run_log = rig.logs / rig.run_logs()[-1]
+    assert _wait_until(lambda: "fake daemon: shutting down" in run_log.read_text(), 5), (
+        run_log.read_text()
+    )
+
+
+# ── The starting grace, per process ──────────────────────────────
+
+
+def _wait_for_daemon_in_ps(pid: int) -> None:
+    """Until the wrapper's sh has exec'd python (a framework build shows up as
+    .../Python.app/Contents/MacOS/Python): the sh is no daemon."""
+
+    def execd() -> bool:
+        args = _ps_args(pid)
+        return " -m prep.cli serve --port" in args and not args.startswith("/bin/sh")
+
+    assert _wait_until(execd, 10), _ps_args(pid)
+
+
+def test_starting_grace_is_timed_per_process_and_spent_once(rig: Rig) -> None:
+    """The grace was timed from when the state turned "starting", not per
+    process: when a starting daemon died and the other supervisor's
+    replacement was starting by the next check, the replacement was charged
+    the old one's wait, written off, and a second daemon started beside it.
+    And a process whose grace ran out is not waited for again."""
+    first = rig.start_other_daemon(startup_sec=600)
+    _wait_for_daemon_in_ps(first.pid)
+    rig.start(
+        "agent", PREP_SUPERVISOR_STARTING_GRACE_SEC="4", PREP_SUPERVISOR_CRASH_COOLDOWN_SEC="0"
+    )
+    assert _wait_until(lambda: f"is starting (pid {first.pid})" in rig.history(), 15)
+    seen_first = time.monotonic()
+
+    time.sleep(2)
+    second = rig.start_other_daemon(startup_sec=600)
+    _wait_for_daemon_in_ps(second.pid)
+    first.terminate()
+    first.wait(5)
+    assert _wait_until(lambda: f"is starting (pid {second.pid})" in rig.history(), 15), (
+        rig.history()
+    )
+    # The first one's grace would have run out 4 s after it was seen.
+    time.sleep(max(0.0, seen_first + 5.5 - time.monotonic()))
+    assert rig.spawns() == [], rig.history()
+
+    assert _wait_until(lambda: len(rig.spawns()) == 1, 20), rig.history()
+    assert f"pid {second.pid} has not bound" in rig.history()
+    assert f"pid {first.pid} has not bound" not in rig.history()
+
+    # Its own daemon gone, the agent starts another at once: the second one
+    # used up its grace and is not waited for again.
+    assert _wait_until(rig.healthy, 10)
+    os.kill(int(rig.spawns()[-1]), signal.SIGKILL)
+    assert _wait_until(lambda: len(rig.spawns()) == 2, 15), rig.history()
+    assert rig.history().count(f"is starting (pid {second.pid})") == 1
+
+
+# ── The background prune ─────────────────────────────────────────
+
+
+def _old_logs(logs: Path, n: int) -> list[str]:
+    logs.mkdir(exist_ok=True)
+    names = [f"daemon_20261120_{i:06d}.log" for i in range(n)]
+    for name in names:
+        (logs / name).write_text("run\n")
+    return names
+
+
+def test_a_finished_prunes_pid_is_never_signalled(tmp_path: Path) -> None:
+    """SUP_PRUNE_PID outlived the prune. Pids wrap every 7-25 minutes here, so
+    the exit trap signalled whatever had the pid by then (about 3% of stops),
+    and while that process lived no prune ran. Here a sleep stands in for the
+    process that got the pid."""
+    names = _old_logs(tmp_path / "logs", 10)
+    other = subprocess.Popen(["sleep", "60"])
+    try:
+        body = f"""
+SUP_PRUNE_PID={other.pid}
+sup_prune_run_logs_bg
+[ "$SUP_PRUNE_PID" != {other.pid} ] && wait "$SUP_PRUNE_PID"
+SUP_PRUNE_PID={other.pid}
+sup_stop_helpers
+echo done
+"""
+        res = _run_lib(tmp_path, body, PREP_SUPERVISOR_KEEP_RUN_LOGS="3")
+        assert "done" in res.stdout, res.stderr
+        assert other.poll() is None, "signalled a process that only had the prune's old pid"
+    finally:
+        other.kill()
+        other.wait()
+    assert sorted(p.name for p in (tmp_path / "logs").glob("daemon_*.log")) == names[-2:], (
+        "skipped the prune while another process had the old pid"
+    )
+
+
+@pytest.mark.skipif(not HAVE_LSOF, reason="needs lsof")
+@pytest.mark.parametrize("how", ["sigterm", "stop_file"])
+def test_agent_exit_takes_its_whole_prune_with_it(rig: Rig, how: str) -> None:
+    """The prune's lsof runs in a command substitution, a grandchild that
+    `pkill -P` did not reach; and the stop-file exit skipped the helpers
+    altogether. A held-up lsof +d stands in for a long prune."""
+    _old_logs(rig.logs, 30)
+    stub_bin = _blocking_stub(rig.tmp, "lsof", "/usr/sbin/lsof", when="+d")
+    rig.start_other_daemon()  # the agent waits, and reads its stop file
+    agent = rig.start("agent", PATH=f"{stub_bin}:{SYSTEM_PATH}", PREP_SUPERVISOR_KEEP_RUN_LOGS="5")
+    assert _wait_until(lambda: "served by a healthy daemon" in rig.history(), 15)
+    assert _wait_until(lambda: any(" +d " in line for line in _process_group(agent.pid)), 10), (
+        _process_group(agent.pid)
+    )
+
+    if how == "sigterm":
+        agent.send_signal(signal.SIGTERM)
+    else:
+        rig.agent_stop_file.touch()
+    assert agent.wait(15) == 0
+    assert _wait_until(lambda: _process_group(agent.pid) == [], 5), _process_group(agent.pid)
+
+
+@pytest.mark.skipif(not HAVE_LSOF, reason="needs lsof")
+def test_history_is_not_trimmed_while_the_prune_runs(tmp_path: Path) -> None:
+    """A line the prune appends between the trim's tail and its mv goes to the
+    replaced file, so the supervisor does not trim while its prune runs."""
+    _old_logs(tmp_path / "logs", 10)
+    hist = tmp_path / "logs" / "history.log"
+    hist.write_text("".join(f"old line {i:05d} {'x' * 40}\n" for i in range(2000)))
+    stub_bin = _blocking_stub(tmp_path, "lsof", "/usr/sbin/lsof", when="+d")
+    body = f"""
+sup_prune_run_logs_bg
+sleep 1
+sup_log "while pruning"
+echo "trims while pruning: $(grep -c 'history.log passed' "$HISTORY_LOG")"
+touch "{tmp_path / "release"}"
+wait "$SUP_PRUNE_PID"
+sup_log "after the prune"
+"""
+    res = _run_lib(
+        tmp_path,
+        body,
+        PATH=f"{stub_bin}:{SYSTEM_PATH}",
+        PREP_SUPERVISOR_KEEP_RUN_LOGS="3",
+        PREP_SUPERVISOR_HISTORY_MAX_KB="64",
+    )
+    assert "trims while pruning: 0" in res.stdout, res.stdout + res.stderr
+    text = hist.read_text()
+    assert "history.log passed 64 KB" in text
+    for line in ("while pruning", "removed 8 old run log(s)", "after the prune"):
+        assert line in text, line
+    assert hist.stat().st_size < 64 * 1024
+
+
+# ── The spawn lock ───────────────────────────────────────────────
+
+
+def _dead_pid() -> int:
+    dead = subprocess.Popen(["true"])
+    dead.wait()
+    return dead.pid
+
+
+def test_two_supervisors_finding_a_stale_spawn_lock_at_once_take_it_once(
+    tmp_path: Path,
+) -> None:
+    """Both judged a lock left by a dead pid stale, and the second one's
+    rm/rmdir removed the first one's fresh lock: both started a daemon. That
+    needs the second to lag the first by a few ms, so the trials sweep its
+    lag over 0-14 ms, twice (the old lib: 5-7 double winners in 30). A
+    takeover lock lets one through."""
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    lock = tmp_path / "spawnlock"
+    go = tmp_path / "go"
+    # A winner keeps the lock a moment, as a supervisor does until its daemon
+    # shows up; one that exited at once would leave a stale lock to take.
+    script = (
+        f'set -u\n. "{LIB}"\n'
+        f'while [ ! -f "{go}" ]; do :; done\n'
+        'sleep "$LAG"\n'
+        'if sup_take_spawn_lock && [ "$SUP_LOCK_HELD" = 1 ]; then echo WON; sleep 0.5; fi\n'
+    )
+    env = {
+        "PATH": SYSTEM_PATH,
+        "SUP_TAG": "[test]",
+        "LOG_DIR": str(logs),
+        "HISTORY_LOG": str(logs / "history.log"),
+        "DAEMON_PORT": "1",
+        "STOP_FILE": str(tmp_path / "stop"),
+        "PREP_SUPERVISOR_SPAWN_LOCK": str(lock),
+    }
+    winners = []
+    for trial in range(30):
+        shutil.rmtree(lock, ignore_errors=True)
+        shutil.rmtree(f"{lock}.takeover", ignore_errors=True)
+        go.unlink(missing_ok=True)
+        lock.mkdir()
+        (lock / "pid").write_text(f"{_dead_pid()}\n")
+        procs = [
+            subprocess.Popen(
+                ["bash", "-c", script],
+                env={**env, "LAG": f"{lag:.3f}"},
+                stdout=subprocess.PIPE,
+                text=True,
+            )
+            for lag in (0, (trial % 15) * 0.001)
+        ]
+        time.sleep(0.3)
+        go.touch()
+        winners.append(sum("WON" in p.communicate(timeout=30)[0] for p in procs))
+    assert winners == [1] * 30
+
+
+@pytest.mark.parametrize("kind", ["symlink", "file", "missing_parent"])
+def test_a_spawn_lock_that_cannot_be_used_does_not_stop_a_spawn(tmp_path: Path, kind: str) -> None:
+    """A lock path that is a symlink, a file, or under a missing folder made
+    the supervisor wait forever on a free port, and through a symlink the
+    takeover deleted <target>/pid. It now logs once and goes on without."""
+    target = tmp_path / "target"
+    target.mkdir()
+    (target / "pid").write_text(f"{_dead_pid()}\n")
+    lock = tmp_path / "spawnlock"
+    if kind == "symlink":
+        lock.symlink_to(target)
+    elif kind == "file":
+        lock.write_text("not a lock\n")
+    else:
+        lock = tmp_path / "missing" / "spawnlock"
+    res = _run_lib(
+        tmp_path,
+        'sup_wait_for_free_port\necho "returned $?"',
+        timeout=30,
+        DAEMON_PORT=str(_free_port()),
+        PREP_SUPERVISOR_SPAWN_LOCK=str(lock),
+    )
+    assert "returned 0" in res.stdout, res.stdout + res.stderr
+    assert "cannot use the spawn lock" in _lib_history(tmp_path)
+    assert (target / "pid").exists()
+
+
+# ── An IPv6-only listener ────────────────────────────────────────
+
+
+@pytest.mark.skipif(not HAVE_LSOF, reason="needs lsof")
+def test_an_ipv6_only_listener_leaves_the_port_free(tmp_path: Path) -> None:
+    """lsof shows a listener on [::] as *:PORT, as it does one on 0.0.0.0.
+    Taken for a holder, an IPv6-only one kept the supervisor waiting forever,
+    though a daemon's bind to 127.0.0.1 would succeed."""
+    if not socket.has_ipv6:
+        pytest.skip("no IPv6")
+    v6 = socket.socket(socket.AF_INET6)
+    v6.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+    v6.bind(("::", 0))
+    v6.listen(1)
+    port = v6.getsockname()[1]
+    try:
+        with socket.socket() as v4:
+            v4.bind(("127.0.0.1", port))  # 127.0.0.1 is free
+        res = _run_lib(
+            tmp_path,
+            'sup_wait_for_free_port\necho "returned $?"',
+            timeout=30,
+            DAEMON_PORT=str(port),
+            PREP_SUPERVISOR_SPAWN_LOCK=str(tmp_path / "spawnlock"),
+        )
+    finally:
+        v6.close()
+    assert "returned 0" in res.stdout, _lib_history(tmp_path)
+
+
+# ── dev.sh ───────────────────────────────────────────────────────
+
+
+def _run_dev(
+    tmp_path: Path, body: str, path: str = SYSTEM_PATH, timeout: float = 60, **env: str
+) -> subprocess.CompletedProcess[str]:
+    """Source dev.sh for its functions and run body, with HOME in tmp_path.
+
+    Refuses a dev.sh that would start its services when sourced, or whose
+    cleanup_all kills by pattern or touches a stop file: run against one,
+    these tests would reach the real supervisors and dev servers on this
+    Mac (the default stop file is the live watchdog's)."""
+    text = DEV.read_text()
+    assert '[ "${BASH_SOURCE[0]}" = "$0" ] || return 0' in text, "dev.sh runs main when sourced"
+    body_lines = text.split("cleanup_all() {", 1)[1].split("\n}\n", 1)[0].splitlines()
+    cleanup = "\n".join(line for line in body_lines if not line.lstrip().startswith("#"))
+    assert "pkill -f" not in cleanup, "cleanup_all kills by pattern"
+    assert "STOP_FILE" not in cleanup, "cleanup_all touches a stop file"
+    home = tmp_path / "home"
+    home.mkdir(exist_ok=True)
+    return subprocess.run(
+        ["bash", "-c", f'. "{DEV}"\n{body}\n'],
+        env={
+            "PATH": path,
+            "HOME": str(home),
+            "PREP_DAEMON_STOP_FILE": str(tmp_path / "dev_stop"),
+            **env,
+        },
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+    )
+
+
+def _dev_ports(port: int) -> str:
+    """Point cleanup_all's kill_port calls at a port nothing listens on."""
+    names = "DASHBOARD STORYBOOK STORYBOOK_PUBLIC MARKETING DOCS SUPPORT PAYMENTS"
+    return "".join(f"{n}_PORT={port}\n" for n in names.split())
+
+
+LISTENER = r"""
+import socket, sys, time
+srv = socket.socket()
+srv.bind(("127.0.0.1", int(sys.argv[1])))
+srv.listen(8)
+open(sys.argv[2], "w").close()
+conns = []
+while True:
+    conns.append(srv.accept()[0])
+"""
+
+CLIENT = r"""
+import socket, sys, time
+s = socket.create_connection(("127.0.0.1", int(sys.argv[1])))
+open(sys.argv[2], "w").close()
+time.sleep(120)
+"""
+
+
+@pytest.mark.skipif(not HAVE_LSOF, reason="needs lsof")
+def test_dev_kill_port_kills_the_listener_not_its_clients(tmp_path: Path) -> None:
+    """`lsof -ti :PORT` listed every client of the port too: on :8400 that
+    killed the mcp-remote bridges of Claude's apps, which never restart
+    them."""
+    port = _free_port()
+    listening, connected = tmp_path / "listening", tmp_path / "connected"
+    listener = subprocess.Popen([sys.executable, "-c", LISTENER, str(port), str(listening)])
+    client = None
+    try:
+        assert _wait_until(listening.exists, 10)
+        client = subprocess.Popen([sys.executable, "-c", CLIENT, str(port), str(connected)])
+        assert _wait_until(connected.exists, 10)
+        res = _run_dev(tmp_path, f"kill_port {port}")
+        assert f"Port {port} in use by PID {listener.pid}" in res.stdout, res.stdout + res.stderr
+        assert listener.wait(5) is not None
+        assert client.poll() is None, "killed a client of the port"
+    finally:
+        for proc in (listener, client):
+            if proc is not None and proc.poll() is None:
+                proc.kill()
+                proc.wait()
+
+
+def test_dev_stop_pids_does_not_kill_a_pid_that_now_runs_something_else(
+    tmp_path: Path,
+) -> None:
+    """stop_pids SIGKILLs what is left after 10 s. A pid that exited in that
+    time may belong to another process by then; one whose command changed is
+    left alone. A process that execs another program stands in for that."""
+    body = """
+same=$(sh -c 'sleep 60 >/dev/null 2>&1 & echo $!')
+changed=$(sh -c 'sh -c "sleep 2; exec sleep 61" >/dev/null 2>&1 & echo $!')
+stop_pids "$same" "$changed"
+echo "same=$same changed=$changed"
+"""
+    res = _run_dev(tmp_path, body)
+    pids = dict(item.split("=") for item in res.stdout.split() if item.count("=") == 1)
+    same, changed = int(pids["same"]), int(pids["changed"])
+    try:
+        assert _wait_until(lambda: not _alive(same), 5), "left a process that kept its command"
+        assert _alive(changed), "killed a pid whose command had changed"
+        assert f"PID {same} did not exit in 10 s" in res.stdout
+    finally:
+        for pid in (same, changed):
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGKILL)
+
+
+def test_dev_cleanup_leaves_a_pid_that_is_no_longer_its_watchdog(tmp_path: Path) -> None:
+    """cleanup_all trusted DAEMON_PID: after its watchdog had exited and the
+    pid had gone to another process, Ctrl-C SIGKILLed that process's
+    children. DAEMON_PID from the environment was trusted as well."""
+    stranger = subprocess.Popen(
+        ["sh", "-c", "sleep 60 & wait"], stdout=subprocess.DEVNULL, start_new_session=True
+    )
+    try:
+        assert _wait_until(lambda: bool(_children(stranger.pid)), 5)
+        kids = _children(stranger.pid)
+        body = f"""{_dev_ports(_free_port())}
+echo "after sourcing: [$DAEMON_PID]"
+DAEMON_PID={stranger.pid}
+cleanup_all
+"""
+        res = _run_dev(tmp_path, body, DAEMON_PID=str(stranger.pid))
+        assert "after sourcing: []" in res.stdout, res.stdout + res.stderr
+        assert "All services stopped" in res.stdout, res.stdout + res.stderr
+        assert stranger.poll() is None
+        assert all(_alive(int(k)) for k in kids), "killed the children of a stranger"
+    finally:
+        os.killpg(stranger.pid, signal.SIGKILL)
+        stranger.wait()
+
+
+def _children(pid: int) -> list[str]:
+    return subprocess.run(["pgrep", "-P", str(pid)], capture_output=True, text=True).stdout.split()
+
+
+def test_dev_cleanup_stops_its_own_watchdog_and_no_other(rig: Rig) -> None:
+    """Exit ran `pkill -f daemon_watchdog.sh` and touched the shared stop file,
+    which reached every watchdog on the Mac, other worktrees' too, and each
+    one's trap stopped its daemon."""
+    rig.start("watchdog")  # someone else's watchdog, on rig.port
+    assert _wait_until(rig.healthy, 15), rig.history()
+    other_daemon = int(rig.spawns()[0])
+
+    port = _free_port()
+    spawns = rig.tmp / "own_spawns"
+    body = f"""{_dev_ports(_free_port())}
+export FAKE_SPAWNS="{spawns}"
+PROJECT_ROOT="{rig.project}" DAEMON_PORT={port} LOG_DIR="{rig.tmp / "own_logs"}" \\
+  PREP_DAEMON_STOP_FILE="{rig.tmp / "own_stop"}" \\
+  PREP_SUPERVISOR_SPAWN_LOCK="{rig.tmp / "own_lock"}" \\
+  "{WATCHDOG}" >/dev/null 2>&1 &
+DAEMON_PID=$!
+i=0
+until curl -s -o /dev/null "http://127.0.0.1:{port}/health" || [ $i -ge 150 ]; do
+  sleep 0.2; i=$((i + 1))
+done
+cleanup_all
+"""
+    res = _run_dev(rig.tmp, body, timeout=90)
+    assert "All services stopped" in res.stdout, res.stdout + res.stderr
+    assert spawns.exists(), res.stdout + res.stderr
+    own_daemon = int(spawns.read_text().split()[0])
+    assert _wait_until(lambda: not _alive(own_daemon), 10), "its own daemon kept running"
+    assert rig.healthy() and _alive(other_daemon), "stopped another watchdog's daemon"
+    assert not rig.stop_file.exists()
+    time.sleep(2)
+    assert rig.healthy() and len(rig.spawns()) == 1
+
+
+@pytest.mark.parametrize("installed", ["not_loaded", "before_waiting", "differs", "same"])
+def test_dev_says_what_the_loaded_launchagent_will_do(tmp_path: Path, installed: str) -> None:
+    """Any byte difference used to read as "may not wait": a comment-only edit
+    in a worktree warned like an agent from before the supervisors waited."""
+    label = "com.magneticanomaly.sourceprep.daemon"
+    listing = "PID\tStatus\tLabel\n" + ("" if installed == "not_loaded" else f"1\t0\t{label}\n")
+    stub_bin, _ = _stub_launchctl(tmp_path, listing)
+    agent_dir = tmp_path / "home" / ".local" / "share" / "sourceprep" / "launchagent"
+    agent_dir.mkdir(parents=True)
+    shutil.copy(BOOTSTRAP, agent_dir / "launchagent_bootstrap.sh")
+    if installed == "differs":
+        (agent_dir / "daemon_supervisor_lib.sh").write_text("sup_wait_for_free_port() {\n  :\n}\n")
+    elif installed in ("same", "not_loaded"):
+        shutil.copy(LIB, agent_dir / "daemon_supervisor_lib.sh")
+    res = _run_dev(
+        tmp_path, "DAEMON_PORT=8400\nwarn_about_launchagent", path=f"{stub_bin}:{SYSTEM_PATH}"
+    )
+    out = res.stdout
+    waits = "Whichever daemon binds first serves" in out
+    old = "does not wait for this watchdog's daemon" in out
+    stale = "differ from this checkout's" in out
+    assert (waits, old, stale) == {
+        "not_loaded": (False, False, False),
+        "before_waiting": (False, True, False),
+        "differs": (True, False, True),
+        "same": (True, False, False),
+    }[installed], out + res.stderr

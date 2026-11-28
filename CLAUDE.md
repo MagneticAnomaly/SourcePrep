@@ -186,65 +186,86 @@ scripts on /Volumes), and keeps per-run logs in that folder. Antigravity's
 direct stdio wiring tolerates daemon-down at client start (tool calls return
 a clean `DaemonUnavailableError` until the daemon is up).
 
-Both supervisors stop after 5 daemon crashes in a row that each come within
-30 s of the start. For dev.sh's watchdog that is the end until it is started
-again. launchd starts the agent again at once (KeepAlive), so the agent
-leaves `crash_pause_sec` in its folder and the next start waits that long
-before its first daemon: 60 s, doubling to an hour while the crashes go on.
-A daemon that stays up 30 s clears it.
+Both supervisors count a daemon that exits within 30 s of its start as a
+fast crash and act after 5 in a row. dev.sh's watchdog stops until it is
+started again. The agent does not exit, since launchd would start it again at
+once (KeepAlive): it waits 60 s, doubling to an hour while the crashes go on,
+then tries again. A daemon that stays up 30 s ends the streak, noticed while
+it runs. The wait ends early when a healthy daemon serves the port or the
+stop file appears, and it lives only in the agent process: a restarted agent
+(logout, reboot, reinstall, `--unload`) starts with no wait.
 
 **Two supervisors, one port.** The agent and `dev.sh`'s
 `scripts/daemon_watchdog.sh` can both be running. Before each spawn, each
 one checks the port and waits instead of spawning while:
 
 - another daemon serves it (a healthy `GET /health`),
-- something else holds it: a listener that a new daemon's bind would
-  collide with, looked up with `lsof` when a connect fails (a hung daemon
-  with a full accept queue refuses some connects but still holds the port),
-- a daemon process is still starting up to bind it (`prep.cli serve` or the
-  `prep serve` console script, for that port), or
+- something else holds it: a listener on 127.0.0.1 or every IPv4 address
+  that a new daemon's bind would collide with, looked up with `lsof` when a
+  connect fails (a hung daemon with a full accept queue refuses some connects
+  but still holds the port); an IPv6-only listener does not count,
+- a daemon process is still starting up to bind it: `python -m prep.cli
+  serve`, the `prep serve` console script, `python -m prep.server`, the
+  desktop app's `prep-daemon` sidecar or `uvicorn prep.server:app`, for that
+  port, matched on the program and its arguments (a `grep "prep serve"` is no
+  daemon), or
 - the other supervisor holds the spawn lock (`/tmp/prep_daemon_<port>.spawnlock`),
   which each takes between deciding to start a daemon and that daemon showing
   up in the other's check, so two supervisors that find the port free at the
-  same moment do not both start one.
+  same moment do not both start one. A lock left by a supervisor killed while
+  holding it (holder gone, or over a minute old) is taken over by one
+  supervisor only. A lock path that cannot be used (a symlink, a file, another
+  account's stale lock) is logged once, and the supervisor goes on without it.
 
-The starting wait gives up after 120s, once per daemon process. A daemon in
-uvicorn's graceful shutdown (listener closed, an SSE client still attached)
-does not count as starting. The waiting supervisor re-checks every 10s with a
-bare TCP connect, which the serving daemon does not log. It logs once per
-change of state, and takes over when the port is free on two checks in a row.
-Whichever daemon binds first serves. Before 2026-11-27 the losing supervisor
-started a daemon every 10-40s, each of which ran the full startup and died on
-`[Errno 48]`.
+The starting wait gives up after 120s, timed per process: a new starting pid
+gets the whole wait, and one whose wait ran out is not waited for again while
+the supervisor runs (a restarted supervisor waits for it once more). A daemon
+in uvicorn's graceful shutdown (listener closed, clients still attached for up
+to `PREP_SHUTDOWN_GRACE_SEC`) does not count as starting. The waiting
+supervisor re-checks every 10s with a bare TCP connect, which the serving
+daemon does not log. It logs once per change of state, and takes over when the
+port is free on two checks in a row. Whichever daemon binds first serves.
+Before 2026-11-27 the losing supervisor started a daemon every 10-40s, each of
+which ran the full startup and died on `[Errno 48]`.
 
 To make `dev.sh`'s daemon the one serving, run `--unload`. The agent's daemon
 stops with the agent, and the watchdog starts its own within about 20s; do not
 kill the :8400 listener. `dev.sh` warns at start when the agent is loaded, and
-says so when the agent's installed scripts differ from the checkout's (an agent
-installed before 2026-11-27 does not wait). On exit `dev.sh` stops only the
-daemon its own watchdog started, and on start and exit it kills only the
-processes listening on its ports, not the clients connected to them (the
-mcp-remote bridges, which their apps never restart).
+says so when the agent's installed scripts predate the supervisors waiting
+(2026-11-27) or differ from the checkout's. On exit `dev.sh` stops only its
+own watchdog (checked by pid, parent and command) and that watchdog's daemon,
+and kills only the processes listening on its dev ports, not the clients
+connected to them (the mcp-remote bridges, which their apps never restart).
+On start it still stops every prep daemon, watchdog and stdio `prep mcp`
+server on the Mac and whatever listens on :8400, the agent's daemon included
+(the agent then starts another, and the watchdog waits for it).
 
-Each supervisor has its own stop file. `dev.sh` touches the watchdog's,
-`/tmp/prep_daemon_stop`, when it exits. The agent's is `/tmp/prep_agent_stop`;
-since launchd starts the agent again after any exit, touching it restarts the
-agent and its daemon.
+Each supervisor has its own stop file: the watchdog's is
+`/tmp/prep_daemon_stop`, the agent's `/tmp/prep_agent_stop`. A supervisor
+reads its stop file while it waits (for the port, or out the agent's crash
+wait) and when its daemon exits, not while its daemon serves. Touching the
+agent's makes it exit at the next of those moments, and launchd starts it
+again at once; `--unload` stops it.
 
 Both supervisors keep their logs bounded. They prune in the background, so a
 backlog never delays a spawn, keeping the newest 19 finished `daemon_<ts>.log`
 run logs plus the one being written, and never deleting a run log that a
 process still has open. When `history.log` passes 5 MB it is cut to its newest
-half. Give each supervisor its own log folder (the defaults differ): two that
-share one trim the same `history.log`. Both export
+half, but not while the supervisor's own prune runs. Give each supervisor its
+own log folder (the defaults differ): two that share one trim the same
+`history.log`. Every exit of a supervisor stops its poll sleep and its prune
+with everything the prune started. The watchdog's run log is written by a
+`tee` that outlives the daemon, so it keeps the daemon's shutdown lines, and
+history.log has the daemon's own exit code. Both export
 `TOKENIZERS_PARALLELISM=false` and `HF_HUB_DISABLE_IMPLICIT_TOKEN=1`. The
 agent picks up script changes only when `scripts/install_launchagent.sh` is
 re-run.
 
 The agent reads its settings only from its plist. The installer writes each
 `PREP_SUPERVISOR_*` and `PREP_AGENT_STOP_FILE` variable that is set when it
-runs into the plist; one set only in your shell reaches `dev.sh`'s watchdog,
-not the agent.
+runs into the plist, except `PREP_SUPERVISOR_SPAWN_LOCK`; one set only in your
+shell reaches `dev.sh`'s watchdog, not the agent. It checks the new plist with
+`plutil` before it boots out the loaded agent, and escapes every value in it.
 
 | Env var | Default | Purpose |
 |---|---|---|
@@ -253,12 +274,16 @@ not the agent.
 | `PREP_SUPERVISOR_HEALTH_TIMEOUT_SEC` | 3 | Timeout for the `GET /health` probe. |
 | `PREP_SUPERVISOR_KEEP_RUN_LOGS` | 20 | Run logs kept per log folder, the one being written included. |
 | `PREP_SUPERVISOR_HISTORY_MAX_KB` | 5120 | Size at which `history.log` is cut to its newest half. |
-| `PREP_SUPERVISOR_SPAWN_LOCK` | `/tmp/prep_daemon_<port>.spawnlock` | The lock both supervisors take to start a daemon. |
-| `PREP_DAEMON_STOP_FILE` | `/tmp/prep_daemon_stop` | The watchdog's stop file; `dev.sh` touches it on exit. |
+| `PREP_SUPERVISOR_MIN_UPTIME_SEC` | 30 | A daemon that exits sooner is a fast crash. |
+| `PREP_SUPERVISOR_CRASH_COOLDOWN_SEC` | 5 | Wait after a fast crash. |
+| `PREP_SUPERVISOR_CRASH_PAUSE_SEC` | 60 | The agent's first wait after 5 fast crashes; doubles up to an hour. |
+| `PREP_SUPERVISOR_SPAWN_LOCK` | `/tmp/prep_daemon_<port>.spawnlock` | For tests only: both supervisors must see the same path, and the plist does not carry it. |
+| `PREP_DAEMON_STOP_FILE` | `/tmp/prep_daemon_stop` | The watchdog's stop file. |
 | `PREP_AGENT_STOP_FILE` | `/tmp/prep_agent_stop` | The agent's stop file. |
 
 Values must be plain decimal numbers: one with a leading zero, of ten or more
-digits, or with anything but digits falls back to the default.
+digits, or with anything but digits falls back to the default. 0 counts as 1,
+except for the cooldown.
 
 The daemon refuses writes and CORS reads from browser origins it does not
 know (`src/prep/api/security.py`). The plist sets `PREP_DEV_ORIGINS` to the

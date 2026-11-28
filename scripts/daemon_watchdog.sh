@@ -41,16 +41,21 @@ mkdir -p "$LOG_DIR"
 rm -f "$STOP_FILE"
 
 STOP_REQUESTED=0
+CHILD_PID=""
+# Every exit goes through here, so no poll sleep or prune outlives the script.
+quit() {
+  sup_stop_helpers
+  exit "$1"
+}
+# CHILD_PID is the daemon itself. Its tee is its own child and exits once it
+# has written the daemon's last lines, the shutdown ones included.
 cleanup() {
   STOP_REQUESTED=1
   sup_log "shutting down, killing child PID ${CHILD_PID:-?}"
-  sup_stop_helpers
-  if [ -n "${CHILD_PID:-}" ]; then
+  if [ -n "$CHILD_PID" ]; then
     kill "$CHILD_PID" 2>/dev/null
-    # Kill everything the watchdog spawned (daemon subshell + tee)
-    pkill -P $$ 2>/dev/null
   fi
-  exit 0
+  quit 0
 }
 # F-81: Trap HUP too (parent dev.sh teardown sends SIGHUP to children)
 trap cleanup INT TERM HUP
@@ -58,9 +63,7 @@ trap cleanup INT TERM HUP
 # Crash-loop guard: if the daemon dies within MIN_UPTIME seconds, we wait
 # COOLDOWN before trying again, and bail after MAX_FAST_CRASHES consecutive
 # fast crashes so we don't thrash a broken build.
-MIN_UPTIME=30
-COOLDOWN=5
-MAX_FAST_CRASHES=5
+sup_read_crash_settings
 fast_crashes=0
 
 sup_log "started pid=$$ port=$DAEMON_PORT log_dir=$LOG_DIR"
@@ -71,7 +74,7 @@ while true; do
   if ! sup_wait_for_free_port; then
     sup_log "stop file present, exiting"
     rm -f "$STOP_FILE"
-    exit 0
+    quit 0
   fi
   sup_prune_run_logs_bg
 
@@ -80,8 +83,10 @@ while true; do
   started_at=$(date -u +%s)
   sup_log "$(date -u +%Y-%m-%dT%H:%M:%SZ) spawning daemon → $run_log"
 
-  # Launch in its own process group so we can send signals cleanly.
-  # Tee to both the per-run log and our own stdout for live monitoring.
+  # Tee to both the per-run log and our own stdout for live monitoring,
+  # through a process substitution rather than a pipe: $! is then the daemon,
+  # not tee, so wait gives the daemon's exit code and the TERM trap stops the
+  # daemon while its tee still runs to write the shutdown lines.
   # Phase 133: prefer .venv/bin/python over system python3.11. The venv
   # has prep_engine (Rust PyO3 binding) installed via maturin develop;
   # system python3.11 typically does not. After Phase 133, prep_engine
@@ -95,7 +100,7 @@ while true; do
   (
     cd "$PROJECT_ROOT"
     PYTHONPATH="$PROJECT_ROOT/src" exec "$DAEMON_PY" -m prep.cli serve --port "$DAEMON_PORT" 2>&1
-  ) | tee "$run_log" &
+  ) > >(tee "$run_log") &
   CHILD_PID=$!
   sup_spawn_started "$CHILD_PID"
 
@@ -106,13 +111,21 @@ while true; do
   CHILD_PID=""
   ended_at=$(date -u +%s)
   uptime=$((ended_at - started_at))
+  # tee writes the daemon's last lines after the daemon has exited. Give it
+  # up to 2 s, so the tail below has them.
+  i=0
+  while [ "$i" -lt 20 ] && ps -Ao args= 2>/dev/null |
+    awk -v a="tee $run_log" '$0 == a { f = 1 } END { exit !f }'; do
+    sleep 0.1
+    i=$((i + 1))
+  done
 
   # If cleanup was triggered or stop file appeared while we were waiting,
   # don't respawn — exit cleanly.
   if [ "$STOP_REQUESTED" -eq 1 ] || [ -f "$STOP_FILE" ]; then
     sup_log "stop requested, not respawning"
     rm -f "$STOP_FILE"
-    exit 0
+    quit 0
   fi
 
   tail_n=40
@@ -130,7 +143,7 @@ while true; do
     sup_log "fast crash #$fast_crashes (uptime=${uptime}s < ${MIN_UPTIME}s)"
     if [ "$fast_crashes" -ge "$MAX_FAST_CRASHES" ]; then
       sup_log "$MAX_FAST_CRASHES fast crashes in a row — stopping to avoid thrash. Fix the issue and restart manually."
-      exit 1
+      quit 1
     fi
     sup_sleep "$COOLDOWN"
   else
