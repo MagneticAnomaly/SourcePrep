@@ -25,6 +25,7 @@ try:
     from starlette.types import ASGIApp
 
     from prep.api.security import LoopbackHostMiddleware, OriginGuardMiddleware
+    from prep.api.shutdown import daemon_stopping, shutdown_grace_seconds
 except ImportError:
     # Starlette ships with FastAPI; without it run_http exits before any app
     # is built, so the stub only lets the class statement below run.
@@ -38,6 +39,12 @@ if TYPE_CHECKING:
     from .server import MCPServer
 
 logger = logging.getLogger(__name__)
+
+# The HTTP server's /sse stream stops the way the daemon's /mcp/sse does
+# (prep.api.routers.mcp_sse): it checks for a stop request this often, and the
+# sentinel on its queue ends it.
+_STOP_POLL_SEC = 0.2
+_STOP = object()
 
 
 def _safe_write_stdout(data: str) -> bool:
@@ -160,7 +167,9 @@ def build_http_app(
     app.add_middleware(TrustedOriginMiddleware)
     app.add_middleware(LoopbackHostMiddleware)
 
-    # Session state: sessionId -> {"queue": asyncio.Queue, "server": MCPServer}
+    # Session state: sessionId -> {"queue": asyncio.Queue, "server": MCPServer,
+    # "in_flight": int}. in_flight counts the client requests accepted and not
+    # yet answered.
     from .server import MCPServer  # runtime import to avoid circular
     sessions: Dict[str, Dict[str, Any]] = {}
 
@@ -179,8 +188,9 @@ def build_http_app(
             await q.put(notification)
         server._notification_callback = _sse_notify
 
-        sessions[session_id] = {"queue": queue, "server": server}
-        
+        session: dict[str, Any] = {"queue": queue, "server": server, "in_flight": 0}
+        sessions[session_id] = session
+
         async def event_generator():
             endpoint = f"/message?sessionId={session_id}"
             yield f"event: endpoint\ndata: {endpoint}\n\n"
@@ -193,9 +203,23 @@ def build_http_app(
                     await queue.put(None)
 
             pump = asyncio.create_task(_keepalive_pump())
+
+            # The stream ends when this server is told to stop: uvicorn waits
+            # for open responses before it exits, and this one never ends. A
+            # request the session has already sent is answered first. The
+            # stop goes through the queue, like the keepalive, so queue.get()
+            # is still never cancelled.
+            async def _stop_watch() -> None:
+                while not daemon_stopping(request.app) or session["in_flight"]:
+                    await asyncio.sleep(_STOP_POLL_SEC)
+                await queue.put(_STOP)
+
+            watch = asyncio.create_task(_stop_watch())
             try:
                 while True:
                     message = await queue.get()
+                    if message is _STOP:
+                        break
                     if message is None:
                         yield ": keepalive\n\n"
                         continue
@@ -203,11 +227,12 @@ def build_http_app(
             except asyncio.CancelledError:
                 pass
             finally:
-                pump.cancel()
-                try:
-                    await pump
-                except BaseException:
-                    pass
+                for task in (pump, watch):
+                    task.cancel()
+                    try:
+                        await task
+                    except BaseException:
+                        pass
                 await server.close()
                 if session_id in sessions:
                     del sessions[session_id]
@@ -233,7 +258,12 @@ def build_http_app(
                         await queue.put(response)
                 except Exception as e:
                     logger.error(f"Error processing request: {e}")
-            
+                finally:
+                    session["in_flight"] -= 1
+
+            # Counted before the task starts, so a stop request arriving in
+            # between still waits for this answer.
+            session["in_flight"] += 1
             asyncio.create_task(process())
             return Response(status_code=202)
             
@@ -251,7 +281,12 @@ async def run_http(
     host: str,
     port: int
 ) -> None:
-    """Run the MCP server over HTTP SSE transport."""
+    """Run the MCP server over HTTP SSE transport until a stop signal.
+
+    It stops the way the daemon does (``prep.api.shutdown``): an open ``/sse``
+    stream ends itself on the stop request, and anything still open after
+    ``PREP_SHUTDOWN_GRACE_SEC`` is cancelled.
+    """
     if not FastAPI or not uvicorn:
         logger.error("FastAPI/Uvicorn not installed. Cannot run HTTP transport.")
         sys.exit(1)
@@ -259,8 +294,16 @@ async def run_http(
     app = build_http_app(daemon_url, project_id, auto_detect)
 
     print(f"[prep] Starting MCP HTTP server at http://{host}:{port}/sse", file=sys.stderr)
-    config = uvicorn.Config(app, host=host, port=port, log_level="warning")
+    config = uvicorn.Config(
+        app,
+        host=host,
+        port=port,
+        log_level="warning",
+        timeout_graceful_shutdown=shutdown_grace_seconds(),
+    )
     server = uvicorn.Server(config)
+    # Where the /sse stream reads the stop request (daemon_stopping).
+    app.state.uvicorn_server = server
     await server.serve()
 
 

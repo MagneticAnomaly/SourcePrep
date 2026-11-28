@@ -215,8 +215,13 @@ by themselves.
 A new long-lived stream should poll `daemon_stopping(request.app)` the way
 those two do. `prep serve --reload` has the grace period only: the reloader
 runs the app in a child process, where no server is recorded on the app.
-The separate `prep mcp --transport http` server has neither: with a client
-attached it does not exit on Ctrl-C.
+
+The separate `prep mcp --transport http` server stops the same way
+(`run_http` in `src/prep/mcp/transport.py`): its `/sse` stream ends itself
+on the stop request after answering the requests its client has already
+sent, and the same grace period cancels the rest. Its stream loop is a
+second copy of the daemon's, so a change to one belongs in the other;
+`tests/test_daemon_shutdown.py` runs the same stream tests against both.
 
 ## Daemon State Location
 

@@ -16,7 +16,9 @@ Two things end that wait:
   a request ends this way, and so does an MCP request that outlasts the
   grace period.
 
-:func:`run_daemon` sets up both.
+:func:`run_daemon` sets up both. ``prep mcp --transport http`` is a separate
+server with an MCP stream of its own, and ``prep.mcp.transport.run_http``
+sets up both for it.
 """
 
 from __future__ import annotations

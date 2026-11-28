@@ -11,19 +11,23 @@ Two things end that wait (``prep.api.shutdown``):
 - ``/events`` and an MCP client's ``/mcp/sse`` see the stop request and end,
   so stopping with a dashboard or an agent attached is immediate and quiet.
 - Anything still open after the grace period is cancelled by uvicorn.
+
+``prep mcp --transport http`` is a second server that carries an MCP stream,
+on its own port. It stops the same way.
 """
 
 from __future__ import annotations
 
 import asyncio
+import functools
 import os
 import signal
 import socket
 import subprocess
 import sys
 import time
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -128,11 +132,14 @@ async def _abandon(rest: asyncio.Future[list[Any]]) -> None:
 
 
 # ── an MCP client's stream ends on the stop request too ─────────
+#
+# Two servers carry one: the daemon at /mcp/sse and `prep mcp --transport
+# http` at /sse. Each test here runs against both.
 
 
 class _SessionServer:
-    """Stands in for the MCPServer behind one /mcp/sse session. A request
-    stays unanswered until ``answer`` is set."""
+    """Stands in for the MCPServer behind one MCP session. A request stays
+    unanswered until ``answer`` is set."""
 
     def __init__(self, *, fails: bool = False) -> None:
         self.answer = asyncio.Event()
@@ -169,27 +176,70 @@ def _mcp_request(app: FastAPI, *, body: bytes = b"") -> Request:
     return Request(scope, receive)
 
 
-async def _open_mcp_session(
+# An open MCP stream on a running server: the app, the stream's remaining
+# chunks, and a call that sends the session one client request.
+_Send = Callable[[bytes], Awaitable[Any]]
+_OpenStream = tuple[FastAPI, Any, _Send]
+
+
+async def _after_endpoint_event(response: Any, message_route: str) -> tuple[Any, str]:
+    """The stream's remaining chunks and the session id from its first event."""
+    chunks = response.body_iterator
+    endpoint = await asyncio.wait_for(anext(chunks), timeout=2)
+    assert endpoint.startswith(f"event: endpoint\ndata: {message_route}?sessionId=")
+    return chunks, endpoint.strip().rpartition("sessionId=")[2]
+
+
+async def _open_daemon_stream(
     monkeypatch: pytest.MonkeyPatch, session_server: _SessionServer
-) -> tuple[FastAPI, Any, str]:
-    """An open /mcp/sse stream on a running daemon: the app, the stream's
-    remaining chunks and the session id from its first event."""
+) -> _OpenStream:
     monkeypatch.setattr(mcp_sse, "_new_session_server", lambda: session_server)
     app = FastAPI()
     app.state.uvicorn_server = SimpleNamespace(should_exit=False)
+    chunks, session_id = await _after_endpoint_event(
+        await mcp_sse.mcp_sse(_mcp_request(app)), "/mcp/message"
+    )
 
-    response = await mcp_sse.mcp_sse(_mcp_request(app))
-    chunks = response.body_iterator  # type: ignore[attr-defined]
-    endpoint = await asyncio.wait_for(anext(chunks), timeout=2)
-    assert endpoint.startswith("event: endpoint\ndata: /mcp/message?sessionId=")
-    return app, chunks, endpoint.strip().rpartition("sessionId=")[2]
+    async def send(body: bytes) -> Any:
+        return await mcp_sse.mcp_message(_mcp_request(app, body=body), sessionId=session_id)
+
+    return app, chunks, send
 
 
-async def test_mcp_stream_ends_once_the_daemon_is_stopping(
-    monkeypatch: pytest.MonkeyPatch,
+async def _open_standalone_stream(
+    monkeypatch: pytest.MonkeyPatch, session_server: _SessionServer
+) -> _OpenStream:
+    import prep.mcp.server as mcp_server
+    from prep.mcp.transport import build_http_app
+
+    # build_http_app looks MCPServer up when it builds the app.
+    monkeypatch.setattr(mcp_server, "MCPServer", lambda **_k: session_server)
+    app = build_http_app(daemon_url="http://127.0.0.1:1", project_id=None, auto_detect=True)
+    app.state.uvicorn_server = SimpleNamespace(should_exit=False)
+    endpoints = {route.path: route.endpoint for route in app.routes}  # type: ignore[attr-defined]
+    chunks, session_id = await _after_endpoint_event(
+        await endpoints["/sse"](_mcp_request(app)), "/message"
+    )
+
+    async def send(body: bytes) -> Any:
+        return await endpoints["/message"](_mcp_request(app, body=body), sessionId=session_id)
+
+    return app, chunks, send
+
+
+@pytest.fixture(params=[_open_daemon_stream, _open_standalone_stream], ids=["daemon", "standalone"])
+def open_stream(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> Callable[[_SessionServer], Awaitable[_OpenStream]]:
+    """Opens an MCP stream on one of the two servers that carry one."""
+    return functools.partial(request.param, monkeypatch)
+
+
+async def test_mcp_stream_ends_once_its_server_is_stopping(
+    open_stream: Callable[[_SessionServer], Awaitable[_OpenStream]],
 ) -> None:
     session_server = _SessionServer()
-    app, chunks, _session_id = await _open_mcp_session(monkeypatch, session_server)
+    app, chunks, _send = await open_stream(session_server)
 
     app.state.uvicorn_server.should_exit = True
 
@@ -203,14 +253,13 @@ async def test_mcp_stream_ends_once_the_daemon_is_stopping(
 
 
 async def test_mcp_stream_answers_a_request_in_flight_before_it_ends(
-    monkeypatch: pytest.MonkeyPatch,
+    open_stream: Callable[[_SessionServer], Awaitable[_OpenStream]],
 ) -> None:
     """uvicorn finishes a request it has already accepted before it exits, so
     the answer exists either way. Ending the stream first would throw it away."""
     session_server = _SessionServer()
-    app, chunks, session_id = await _open_mcp_session(monkeypatch, session_server)
-    call = b'{"jsonrpc": "2.0", "id": 7, "method": "tools/call"}'
-    accepted = await mcp_sse.mcp_message(_mcp_request(app, body=call), sessionId=session_id)
+    app, chunks, send = await open_stream(session_server)
+    accepted = await send(b'{"jsonrpc": "2.0", "id": 7, "method": "tools/call"}')
     assert accepted.status_code == 202
 
     app.state.uvicorn_server.should_exit = True
@@ -230,13 +279,12 @@ async def test_mcp_stream_answers_a_request_in_flight_before_it_ends(
 
 
 async def test_mcp_stream_ends_when_the_request_in_flight_fails(
-    monkeypatch: pytest.MonkeyPatch,
+    open_stream: Callable[[_SessionServer], Awaitable[_OpenStream]],
 ) -> None:
     """A request that raises has no answer to wait for."""
     session_server = _SessionServer(fails=True)
-    app, chunks, session_id = await _open_mcp_session(monkeypatch, session_server)
-    call = b'{"jsonrpc": "2.0", "id": 7, "method": "tools/call"}'
-    await mcp_sse.mcp_message(_mcp_request(app, body=call), sessionId=session_id)
+    app, chunks, send = await open_stream(session_server)
+    await send(b'{"jsonrpc": "2.0", "id": 7, "method": "tools/call"}')
 
     app.state.uvicorn_server.should_exit = True
     session_server.answer.set()
@@ -274,6 +322,9 @@ def _fake_uvicorn_server(
         def run(self) -> None:
             if raises is not None:
                 raise raises()
+
+        async def serve(self) -> None:
+            self.run()
 
     monkeypatch.setattr(uvicorn, "Server", FakeServer)
     return made
@@ -314,6 +365,28 @@ def test_run_daemon_exits_3_when_the_app_fails_to_start(monkeypatch: pytest.Monk
         shutdown.run_daemon(FastAPI(), host="127.0.0.1", port=18999)
 
     assert stopped.value.code == 3
+
+
+async def test_standalone_mcp_server_bounds_the_shutdown_wait(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """run_http serves ``prep mcp --transport http``."""
+    from prep.mcp.transport import run_http
+
+    made = _fake_uvicorn_server(monkeypatch)
+    monkeypatch.setenv(GRACE_ENV, "7")
+
+    await run_http(
+        daemon_url="http://127.0.0.1:1",
+        project_id=None,
+        auto_detect=True,
+        host="127.0.0.1",
+        port=18999,
+    )
+
+    config = made[0].config
+    assert (config.host, config.port) == ("127.0.0.1", 18999)
+    assert config.timeout_graceful_shutdown == 7
 
 
 # ── every way of starting the daemon goes through it ────────────
@@ -386,11 +459,14 @@ def test_python_m_prep_server_runs_the_daemon(
     assert daemon_runs == [{"app": server.app, "host": "127.0.0.1", "port": 18999}]
 
 
-# ── a real daemon, real connections, real signals ───────────────
+# ── real servers, real connections, real signals ────────────────
 
 posix_only = pytest.mark.skipif(sys.platform == "win32", reason="POSIX stop signals")
 
 STARTS_WITHIN = 90.0
+
+# A running server: its process, its port and its log.
+_Server = AbstractContextManager[tuple[subprocess.Popen[bytes], int, Path]]
 
 
 def _free_port() -> int:
@@ -404,13 +480,13 @@ def _tail(log: Path, lines: int = 25) -> str:
 
 
 @contextmanager
-def _daemon(tmp_path: Path, *, grace: int) -> Iterator[tuple[subprocess.Popen[bytes], int, Path]]:
-    """``prep serve`` as shipped, on a free port with an empty data directory.
-    Yields the process, its port and its log once /health answers."""
-    pytest.importorskip("prep_engine")  # prep serve refuses to start without it
-
+def _prep_server(
+    tmp_path: Path, *command: str, grace: int, is_up: Callable[[str], bool]
+) -> Iterator[tuple[subprocess.Popen[bytes], int, Path]]:
+    """``prep <command> --port <a free port>`` as shipped, with an empty data
+    directory. Yields once ``is_up`` says the server at that address answers."""
     port = _free_port()
-    log = tmp_path / "daemon.log"
+    log = tmp_path / "server.log"
     src = str(Path(prep.__file__).resolve().parents[1])
     env = {
         **os.environ,
@@ -420,24 +496,25 @@ def _daemon(tmp_path: Path, *, grace: int) -> Iterator[tuple[subprocess.Popen[by
     }
     with log.open("wb") as out:
         proc = subprocess.Popen(
-            [sys.executable, "-m", "prep.cli", "serve", "--port", str(port)],
+            [sys.executable, "-m", "prep.cli", *command, "--port", str(port)],
             cwd=tmp_path,
             env=env,
             stdout=out,
             stderr=subprocess.STDOUT,
         )
+    name = f"prep {command[0]}"
     try:
         deadline = time.monotonic() + STARTS_WITHIN
         while True:
             if proc.poll() is not None:
-                pytest.fail(f"daemon exited at startup ({proc.returncode})\n{_tail(log)}")
+                pytest.fail(f"{name} exited at startup ({proc.returncode})\n{_tail(log)}")
             try:
-                if httpx.get(f"http://127.0.0.1:{port}/health", timeout=2.0).status_code == 200:
+                if is_up(f"http://127.0.0.1:{port}"):
                     break
             except httpx.HTTPError:
                 pass
             if time.monotonic() > deadline:
-                pytest.fail(f"daemon not up after {STARTS_WITHIN:.0f}s\n{_tail(log)}")
+                pytest.fail(f"{name} not up after {STARTS_WITHIN:.0f}s\n{_tail(log)}")
             time.sleep(0.2)
         yield proc, port, log
     finally:
@@ -446,11 +523,39 @@ def _daemon(tmp_path: Path, *, grace: int) -> Iterator[tuple[subprocess.Popen[by
             proc.wait(timeout=30)
 
 
+def _daemon(tmp_path: Path, *, grace: int) -> _Server:
+    """``prep serve``, up once /health answers."""
+    pytest.importorskip("prep_engine")  # prep serve refuses to start without it
+    return _prep_server(
+        tmp_path,
+        "serve",
+        grace=grace,
+        is_up=lambda url: httpx.get(f"{url}/health", timeout=2.0).status_code == 200,
+    )
+
+
+def _standalone_mcp_server(tmp_path: Path, *, grace: int) -> _Server:
+    """``prep mcp --transport http``, up once it refuses an unknown session.
+    No daemon runs behind it: a client can hold a stream open without one."""
+    return _prep_server(
+        tmp_path,
+        "mcp",
+        "--transport",
+        "http",
+        "--daemon",
+        "http://127.0.0.1:1",
+        grace=grace,
+        is_up=lambda url: (
+            httpx.post(f"{url}/message?sessionId=none", json={}, timeout=2.0).status_code == 404
+        ),
+    )
+
+
 def _expect_exit(proc: subprocess.Popen[bytes], *, within: float, log: Path, after: str) -> None:
     try:
         proc.wait(timeout=within)
     except subprocess.TimeoutExpired:
-        pytest.fail(f"daemon still running {within:.0f}s after {after}\n{_tail(log)}")
+        pytest.fail(f"still running {within:.0f}s after {after}\n{_tail(log)}")
 
 
 def _shutdown_output(log: Path) -> str:
@@ -463,15 +568,14 @@ both_stop_signals = pytest.mark.parametrize(
 )
 
 
-def _stops_at_once_holding(
-    path: str, first_line: str, stop_signal: signal.Signals, tmp_path: Path
-) -> None:
-    """Stop a daemon while a client holds the stream at ``path`` open.
+def _stop_holding(server: _Server, path: str, first_line: str, stop_signal: signal.Signals) -> Path:
+    """Stop a server while a client holds the stream at ``path`` open, and
+    give back the server's log.
 
-    The grace period is far longer than the time allowed here, so this passes
-    only if the stream ends itself and nothing has to be cancelled.
+    The server's grace period has to be far longer than the time allowed
+    here. It then exits in time only if the stream ends itself.
     """
-    with _daemon(tmp_path, grace=120) as (proc, port, log):
+    with server as (proc, port, log):
         with httpx.Client(timeout=httpx.Timeout(10.0, read=None)) as client:
             with client.stream("GET", f"http://127.0.0.1:{port}{path}") as stream:
                 # Keep the iterator: httpx closes the connection as soon as an
@@ -480,9 +584,14 @@ def _stops_at_once_holding(
                 assert next(lines) == first_line
 
                 proc.send_signal(stop_signal)
-                _expect_exit(
-                    proc, within=10, log=log, after=f"{stop_signal.name} with {path} open"
-                )
+                _expect_exit(proc, within=10, log=log, after=f"{stop_signal.name} with {path} open")
+    return log
+
+
+def _daemon_stops_at_once_holding(
+    path: str, first_line: str, stop_signal: signal.Signals, tmp_path: Path
+) -> None:
+    log = _stop_holding(_daemon(tmp_path, grace=120), path, first_line, stop_signal)
 
     printed = _shutdown_output(log)
     assert "Application shutdown complete" in printed
@@ -495,7 +604,7 @@ def _stops_at_once_holding(
 def test_daemon_stops_at_once_with_a_dashboard_tab_open(
     stop_signal: signal.Signals, tmp_path: Path
 ) -> None:
-    _stops_at_once_holding("/events", ": connected", stop_signal, tmp_path)
+    _daemon_stops_at_once_holding("/events", ": connected", stop_signal, tmp_path)
 
 
 @posix_only
@@ -503,7 +612,21 @@ def test_daemon_stops_at_once_with_a_dashboard_tab_open(
 def test_daemon_stops_at_once_with_an_mcp_client_attached(
     stop_signal: signal.Signals, tmp_path: Path
 ) -> None:
-    _stops_at_once_holding("/mcp/sse", "event: endpoint", stop_signal, tmp_path)
+    _daemon_stops_at_once_holding("/mcp/sse", "event: endpoint", stop_signal, tmp_path)
+
+
+@posix_only
+@both_stop_signals
+def test_standalone_mcp_server_stops_at_once_with_a_client_attached(
+    stop_signal: signal.Signals, tmp_path: Path
+) -> None:
+    log = _stop_holding(
+        _standalone_mcp_server(tmp_path, grace=120), "/sse", "event: endpoint", stop_signal
+    )
+
+    printed = log.read_text(errors="replace")
+    assert "timeout graceful shutdown exceeded" not in printed
+    assert "Traceback" not in printed
 
 
 @posix_only
