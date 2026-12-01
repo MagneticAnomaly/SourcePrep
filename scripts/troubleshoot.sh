@@ -43,10 +43,13 @@ log_ok()   { echo -e "${GREEN}[OK]${NC} $1"; }
 log_warn() { echo -e "${YELLOW}[WARN]${NC} $1"; }
 log_err()  { echo -e "${RED}[ERROR]${NC} $1"; }
 
-# Kill anything on the daemon port + any prep processes
+# Kill the daemon port's listener + any prep processes. Listeners only:
+# `lsof -i :PORT` also lists every client connected to the port (the
+# mcp-remote bridges of Claude's apps, which the apps never start again, and
+# the dashboard's vite proxy).
 kill_daemon() {
     local pid
-    pid=$(lsof -ti :$DAEMON_PORT 2>/dev/null || true)
+    pid=$(lsof -nP -t -iTCP:"$DAEMON_PORT" -sTCP:LISTEN 2>/dev/null | tr '\n' ' ' || true)
     if [ -n "$pid" ]; then
         log_warn "Port $DAEMON_PORT in use by PID $pid - killing..."
         kill -9 $pid 2>/dev/null || true
