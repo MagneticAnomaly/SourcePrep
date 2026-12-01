@@ -174,7 +174,6 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(arch, "_ui_config", lambda: {"llm_config": {"saved_endpoints": [
         {"id": "ep-1", "name": "Frontier", "context_window": 1_000_000},
     ]}})
-    monkeypatch.setattr(arch, "_gate", lambda: {"allowed": True, "tier": "pro", "current_tier": "pro"})
     return TestClient(app), proj.id
 
 
@@ -237,7 +236,6 @@ def test_preflight_is_quiet_for_a_project_without_the_policy(tmp_path, monkeypat
     monkeypatch.setattr(arch, "_client_for_task", lambda t: Client(**CLOUD_TAG))
     monkeypatch.setattr(arch, "_ui_config", lambda: {"llm_config": {"saved_endpoints": [
         {"id": "ep-1", "name": "Frontier", "context_window": 1_000_000}]}})
-    monkeypatch.setattr(arch, "_gate", lambda: {"allowed": True, "tier": "pro", "current_tier": "pro"})
     d = TestClient(app).get(f"/projects/{proj.id}/archeology/preflight").json()["data"]
     assert d["locality"]["required"] is False
     assert d["locality"]["satisfied"] is True
