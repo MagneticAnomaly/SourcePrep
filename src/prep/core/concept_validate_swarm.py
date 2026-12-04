@@ -604,7 +604,7 @@ def _validate_one(
     related_source_excerpts: Iterable[dict] = (),
     source_verification: str = "",
     timeout_s: float,  # noqa: ARG001 — caller-side timeout via as_completed
-    gave_up: Optional[threading.Event] = None,
+    gave_up: threading.Event | None = None,
 ) -> Optional[ValidationVerdict]:
     """One LLM call → one ValidationVerdict (or None on parse failure).
 

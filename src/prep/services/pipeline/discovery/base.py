@@ -38,7 +38,7 @@ class SaturationHint:
     score: float
     suggested_max: Optional[int]
     reason: str
-    family: Optional[str] = None
+    family: str | None = None
 
 
 class DiscoveryAdapter(Protocol):

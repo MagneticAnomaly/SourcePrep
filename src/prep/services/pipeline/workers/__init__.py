@@ -1619,7 +1619,7 @@ class WorkerFactory:
     _CONCEPTS_MAX_THREADS = 32
 
     @staticmethod
-    def _concepts_fanout(llm_client: Any) -> Tuple[int, Optional[int], Optional[int]]:
+    def _concepts_fanout(llm_client: Any) -> tuple[int, int | None, int | None]:
         """How the Concepts stage fans out on this client's endpoint.
 
         Returns ``(swarm_size, generate_threads, validate_threads)``; a
@@ -1871,7 +1871,7 @@ class WorkerFactory:
                         project_id, idx_dir=idx_dir, project_root=project_root,
                     )
                     log_cb("Validating concepts via swarm (Pass 3)", 2, 4)
-                    val_kwargs: Dict[str, Any] = {}
+                    val_kwargs: dict[str, Any] = {}
                     if val_threads is not None:
                         val_kwargs["max_workers"] = val_threads
                     val_report = validate_concepts_swarm(

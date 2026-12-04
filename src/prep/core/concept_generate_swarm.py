@@ -98,7 +98,7 @@ def _read_gen_swarm_manifest(idx_dir: Optional[Path]) -> Optional[dict]:
         return None
 
 
-def invalidate_generate_manifest(idx_dir: Optional[Path]) -> None:
+def invalidate_generate_manifest(idx_dir: Path | None) -> None:
     """Drop the freshness manifest so the next run generates again.
 
     Generate hands its candidates to Validate in memory. When Validate
@@ -456,7 +456,7 @@ def _run_one_worker(
     user: str,
     scope: WorkerScope,
     timeout_s: float,  # noqa: ARG001 — caller-side timeout via as_completed
-    gave_up: Optional[threading.Event] = None,
+    gave_up: threading.Event | None = None,
 ) -> list[SynthesizedConcept]:
     """One worker LLM call → parsed candidates filtered to scope categories.
 

@@ -495,7 +495,7 @@ class LLMClient:
         # once the run was cancelled or this (project, endpoint) was
         # soft-held. Consulted wherever a call waits rather than works: at
         # the request gate of an adaptive endpoint and between retries.
-        self.abort_check: Optional[Callable[[], bool]] = None
+        self.abort_check: Callable[[], bool] | None = None
 
         # F-59: thread-local Sessions for concurrent swarm workers.
         #
@@ -566,7 +566,7 @@ class LLMClient:
         is_429_or_timeout: bool = False,
         headers: Optional[Dict[str, str]] = None,
         status: Optional[int] = None,
-        outcome: Optional[str] = None,
+        outcome: str | None = None,
     ) -> None:
         """Tell the PipelineScheduler how this request ended.
 
@@ -579,7 +579,7 @@ class LLMClient:
         """
         try:
             from prep.services.pipeline.scheduler import pipeline_scheduler
-            extra: Dict[str, Any] = {}
+            extra: dict[str, Any] = {}
             if outcome is not None:
                 extra["outcome"] = outcome
             pipeline_scheduler.record_throughput_for_provider(

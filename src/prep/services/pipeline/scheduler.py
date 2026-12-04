@@ -182,12 +182,12 @@ class ComputeSlot:
     #                 hand, or by _get_slot for an unknown node id). Runs
     #                 the pre-Phase-153 AIMD, with a stated max_concurrent
     #                 as its capacity.
-    capacity_model: Optional[str] = None
+    capacity_model: str | None = None
     # The saved endpoint's provider id, for callers that know a provider
     # but not an endpoint (the prefix fallbacks).
-    provider: Optional[str] = None
+    provider: str | None = None
     # endpoint_fingerprint() of the endpoint this slot was configured from.
-    config_fingerprint: Optional[str] = None
+    config_fingerprint: str | None = None
     # True once a response carried a recognised rate-limit header family.
     saw_predictive_headers: bool = False
     # The endpoint no longer has a slot of this class (its URL moved it
@@ -406,9 +406,9 @@ class PipelineScheduler:
         node_id: str,
         max_concurrent: int,
         *,
-        profile: Optional[ProviderProfile] = None,
-        provider: Optional[str] = None,
-        fingerprint: Optional[str] = None,
+        profile: ProviderProfile | None = None,
+        provider: str | None = None,
+        fingerprint: str | None = None,
     ) -> None:
         """Register or update a compute node's concurrency limit.
 
@@ -439,7 +439,7 @@ class PipelineScheduler:
         adaptive = model == "adaptive"
         fixed_plan = model == "fixed_plan"
         new_max = max(0, max_concurrent) if adaptive else max(1, max_concurrent)
-        store_ops: List[Tuple[Any, ...]] = []
+        store_ops: list[tuple[Any, ...]] = []
         with self._lock:
             if node_id in self._slots:
                 slot = self._slots[node_id]
@@ -639,7 +639,7 @@ class PipelineScheduler:
             node_id, max_concurrent, model,
         )
 
-    def _find_endpoint(self, endpoint_id: Optional[str]) -> Optional[Dict[str, Any]]:
+    def _find_endpoint(self, endpoint_id: str | None) -> dict[str, Any] | None:
         """The saved endpoint with this id, or None. Reads settings."""
         if not endpoint_id:
             return None
@@ -655,7 +655,7 @@ class PipelineScheduler:
 
     def _profile_for_node(
         self, node_id: str,
-    ) -> Tuple[ProviderProfile, Optional[str], Optional[str]]:
+    ) -> tuple[ProviderProfile, str | None, str | None]:
         """Resolve ``(profile, provider id, fingerprint)`` for a node id.
 
         Reads settings, so never call it with ``self._lock`` held on a hot
@@ -683,7 +683,7 @@ class PipelineScheduler:
             return default_cloud_profile(), None, None
         return ProviderProfile(node_id, False, "local", node_id), None, None
 
-    def slot_capacity_model(self, node_id: Optional[str]) -> Optional[str]:
+    def slot_capacity_model(self, node_id: str | None) -> str | None:
         """The capacity model cached on a node's slot, or None."""
         if not node_id:
             return None
@@ -1114,7 +1114,7 @@ class PipelineScheduler:
         is_429_or_timeout: bool = False,
         saturation_hint: Optional[SaturationHint] = None,
         *,
-        outcome: Optional[str] = None,
+        outcome: str | None = None,
     ) -> None:
         """Tell the scheduler how one LLM request on ``node_id`` ended.
 
@@ -1128,7 +1128,7 @@ class PipelineScheduler:
         rejection does.
         """
         changed = False
-        store_ops: List[Tuple[Any, ...]] = []
+        store_ops: list[tuple[Any, ...]] = []
         with self._lock:
             if node_id not in self._slots:
                 return
@@ -1157,7 +1157,7 @@ class PipelineScheduler:
         headers: Optional[Mapping[str, str]] = None,
         status: Optional[int] = None,
         node_id: Optional[str] = None,
-        outcome: Optional[str] = None,
+        outcome: str | None = None,
     ) -> None:
         """Helper for LLMClient: route one request's outcome to its slot(s).
 
@@ -1172,7 +1172,7 @@ class PipelineScheduler:
         """
         if node_id and self.slot_capacity_model(node_id) == "adaptive":
             # Header parsing is pure and cheap; done outside the lock.
-            hint: Optional[SaturationHint] = None
+            hint: SaturationHint | None = None
             if headers is not None:
                 try:
                     hint = predict_saturation(provider, headers, status or 200)
@@ -1248,8 +1248,8 @@ class PipelineScheduler:
         is_429_or_timeout: bool = False,
         saturation_hint: Optional[SaturationHint] = None,
         *,
-        outcome: Optional[str] = None,
-        _store_ops: Optional[List[Tuple[Any, ...]]] = None,
+        outcome: str | None = None,
+        _store_ops: list[tuple[Any, ...]] | None = None,
     ) -> None:
         """Apply one request's outcome to one slot. Caller holds the lock.
 
@@ -1269,7 +1269,7 @@ class PipelineScheduler:
         if slot.capacity_model == "adaptive":
             if outcome is None:
                 outcome = OUTCOME_TRANSIENT if is_429_or_timeout else OUTCOME_SUCCESS
-            ops: List[Tuple[Any, ...]] = [] if _store_ops is None else _store_ops
+            ops: list[tuple[Any, ...]] = [] if _store_ops is None else _store_ops
             self._record_adaptive(slot, outcome, saturation_hint, ops)
             if _store_ops is None:
                 self._flush_store_ops(ops)
@@ -1287,7 +1287,7 @@ class PipelineScheduler:
         slot: ComputeSlot,
         queue_time_ms: float = 0.0,
         is_429_or_timeout: bool = False,
-        saturation_hint: Optional[SaturationHint] = None,
+        saturation_hint: SaturationHint | None = None,
     ) -> None:
         """The pre-Phase-153 AIMD step, for every slot that is not adaptive.
 
@@ -1559,8 +1559,8 @@ class PipelineScheduler:
         self,
         slot: ComputeSlot,
         outcome: str,
-        hint: Optional[SaturationHint],
-        store_ops: List[Tuple[Any, ...]],
+        hint: SaturationHint | None,
+        store_ops: list[tuple[Any, ...]],
     ) -> None:
         """Apply one outcome to an adaptive slot. Caller holds the lock."""
         if hint is not None and getattr(hint, "family", None):
@@ -1589,7 +1589,7 @@ class PipelineScheduler:
         self,
         slot: ComputeSlot,
         now: float,
-        store_ops: List[Tuple[Any, ...]],
+        store_ops: list[tuple[Any, ...]],
     ) -> None:
         """The provider refused a request because of a limit."""
         limit = slot.current_limit
@@ -1637,9 +1637,9 @@ class PipelineScheduler:
     def _adaptive_success(
         self,
         slot: ComputeSlot,
-        hint: Optional[SaturationHint],
+        hint: SaturationHint | None,
         now: float,
-        store_ops: List[Tuple[Any, ...]],
+        store_ops: list[tuple[Any, ...]],
     ) -> None:
         """A request succeeded. Grow only if the limit is what is holding
         work back, and only as far as the load that was really there."""
@@ -1706,7 +1706,7 @@ class PipelineScheduler:
         self,
         slot: ComputeSlot,
         reason: str,
-        store_ops: List[Tuple[Any, ...]],
+        store_ops: list[tuple[Any, ...]],
     ) -> None:
         """Forget what a cloud slot learned and start it as if new.
 
@@ -1751,7 +1751,7 @@ class PipelineScheduler:
         fixed-plan slot goes back to its plan, an adaptive one to the
         start of discovery (under its ceiling, if it has one).
         """
-        store_ops: List[Tuple[Any, ...]] = []
+        store_ops: list[tuple[Any, ...]] = []
         with self._lock:
             slot = self._slots.get(node_id)
             if slot is None or not node_id.startswith("cloud:"):
@@ -1760,14 +1760,14 @@ class PipelineScheduler:
         self._flush_store_ops(store_ops)
         return True
 
-    def _flush_store_ops(self, store_ops: List[Tuple[Any, ...]]) -> None:
+    def _flush_store_ops(self, store_ops: list[tuple[Any, ...]]) -> None:
         """Run deferred ConcurrencyStore writes. Call WITHOUT the lock.
 
         ``("save", node_id)`` writes the slot's state as it is now, not as
         it was when the op was queued, so two flushes racing each other
         both write something current.
         """
-        seen: Set[Tuple[Any, ...]] = set()
+        seen: set[tuple[Any, ...]] = set()
         for op in store_ops:
             if op in seen:
                 continue
@@ -1844,9 +1844,9 @@ class PipelineScheduler:
         nid = node_id or self._default_node_id
         if nid not in self._slots:
             max_c = self._default_max_concurrent
-            model: Optional[str] = None
-            provider: Optional[str] = None
-            fingerprint: Optional[str] = None
+            model: str | None = None
+            provider: str | None = None
+            fingerprint: str | None = None
             if nid.startswith("cloud:"):
                 profile, provider, fingerprint = self._profile_for_node(nid)
                 model = profile.capacity_model
@@ -1961,7 +1961,7 @@ class PipelineScheduler:
         self,
         node_id: str,
         max_concurrent: int,
-        capacity_model: Optional[str] = None,
+        capacity_model: str | None = None,
     ) -> int:
         """F-28: per-node floor for decreases.
 
@@ -2087,9 +2087,9 @@ class PipelineScheduler:
     def acquire_request(
         self,
         node_id: str,
-        timeout: Optional[float] = 120.0,
+        timeout: float | None = 120.0,
         *,
-        abort: Optional[Callable[[], bool]] = None,
+        abort: Callable[[], bool] | None = None,
     ) -> Optional[Tuple[str, int]]:
         """Acquire one in-flight request slot on ``node_id``.
 
@@ -2123,7 +2123,7 @@ class PipelineScheduler:
                             return None
                         if abort is not None and abort():
                             return None
-                        wait_s: Optional[float] = None
+                        wait_s: float | None = None
                         if deadline is not None:
                             wait_s = deadline - time.monotonic()
                             if wait_s <= 0:
@@ -2175,9 +2175,9 @@ class PipelineScheduler:
     def acquire_request_ctx(
         self,
         node_id: str,
-        timeout: Optional[float] = 120.0,
+        timeout: float | None = 120.0,
         *,
-        abort: Optional[Callable[[], bool]] = None,
+        abort: Callable[[], bool] | None = None,
     ):
         """Context-manager wrapper around acquire_request / release_request.
 
@@ -2870,8 +2870,8 @@ class PipelineScheduler:
         return node
 
     def _slots_for_provider(
-        self, provider: str, model: Optional[str],
-    ) -> List[Tuple[str, ComputeSlot]]:
+        self, provider: str, model: str | None,
+    ) -> list[tuple[str, ComputeSlot]]:
         """The slots a caller that knows only ``(provider, model)`` means.
 
         Caller MUST hold ``self._lock``. Used by the budget fallbacks when
@@ -2908,8 +2908,8 @@ class PipelineScheduler:
         return [(nid, slot) for nid, slot in live if nid.startswith(prefix)]
 
     def _slot_for_endpoint(
-        self, endpoint_id: Optional[str],
-    ) -> Optional[ComputeSlot]:
+        self, endpoint_id: str | None,
+    ) -> ComputeSlot | None:
         """The slot of an adaptive cloud endpoint named by the caller.
 
         Caller MUST hold ``self._lock``; no settings are read. Returns
@@ -3028,7 +3028,7 @@ class PipelineScheduler:
     def available_batch_workers_for_provider(
         self, provider: str, model: str | None = None,
         *, project_id: Optional[str] = None,
-        endpoint_id: Optional[str] = None,
+        endpoint_id: str | None = None,
     ) -> Optional[int]:
         """Auto-discover the batch worker budget for a provider.
 
