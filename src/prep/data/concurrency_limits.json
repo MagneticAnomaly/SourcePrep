@@ -1,10 +1,19 @@
 {
-  "version": 1,
-  "updated_at": "2026-04-26",
-  "_doc": "Per-provider concurrency tier table. Single source of truth for the plan-dropdown UI. See docs/Phase119_ConcurrencyStability/05_Cross_Provider_Concurrency_Design.md.",
+  "version": 2,
+  "updated_at": "2026-12-04",
+  "_doc": "Per-provider concurrency table: the single source of truth for how an endpoint's capacity is decided (prep.services.pipeline.provider_profile) and for the plan-dropdown UI. capacity_model is fixed_plan (the provider queues over-limit requests, so the user's plan number is the ceiling: Ollama Cloud only), adaptive (the provider rejects over-limit requests, so capacity is discovered from demand and rejections under an optional user ceiling: every other cloud endpoint) or local (the user's local_concurrency). match rules name provider ids and, optionally, host suffixes; a rule that names the host wins. An endpoint no rule names is classified by its host: local hosts (local_hosts below, single-label names, loopback/private/link-local/CGNAT addresses) get default_local_provider, anything else default_cloud_provider. Entries for known hosts exist for the label and for optional tier presets offered as ceilings; they never change behaviour, so a new OpenAI-compatible provider needs no entry. tiers[].concurrent is a ceiling the user may choose, never a value the scheduler assumes. auto_detect is kept for older readers; the UI offers Auto exactly when capacity_model is adaptive.",
+  "default_cloud_provider": "openai_compatible",
+  "default_local_provider": "local_server",
+  "local_hosts": {
+    "exact": ["localhost", "host.docker.internal"],
+    "suffixes": [".localhost", ".local", ".lan", ".internal", ".home.arpa", ".ts.net"]
+  },
   "providers": {
     "ollama_cloud": {
       "label": "Ollama Cloud",
+      "capacity_model": "fixed_plan",
+      "match": [{"providers": ["ollama"], "hosts": ["ollama.com"]}],
+      "local_slot": "ollama_local",
       "auto_detect": false,
       "auto_detect_reason": "Ollama Cloud silently queues beyond plan concurrency; no 429 or x-ratelimit-* headers (ollama/ollama#15663)",
       "tiers": [
@@ -15,8 +24,10 @@
     },
     "openai": {
       "label": "OpenAI",
+      "capacity_model": "adaptive",
+      "match": [{"providers": ["openai"]}],
       "auto_detect": true,
-      "auto_detect_reason": "x-ratelimit-remaining-requests + x-ratelimit-remaining-tokens headers on every response",
+      "auto_detect_reason": "Adapts to demand and 429 rejections; x-ratelimit-* headers slow growth before a rejection",
       "tiers": [
         {"tier_key": "tier_1", "tier_label": "Tier 1", "concurrent": 5, "source_url": "https://platform.openai.com/docs/guides/rate-limits"},
         {"tier_key": "tier_2", "tier_label": "Tier 2", "concurrent": 10, "source_url": "https://platform.openai.com/docs/guides/rate-limits"},
@@ -27,8 +38,10 @@
     },
     "anthropic": {
       "label": "Anthropic Claude",
+      "capacity_model": "adaptive",
+      "match": [{"providers": ["anthropic"]}],
       "auto_detect": true,
-      "auto_detect_reason": "anthropic-ratelimit-requests-remaining and tokens-remaining headers on every response",
+      "auto_detect_reason": "Adapts to demand and 429/529 rejections; anthropic-ratelimit-* headers slow growth before a rejection",
       "tiers": [
         {"tier_key": "tier_1", "tier_label": "Tier 1 ($5)", "concurrent": 5, "source_url": "https://platform.claude.com/docs/en/api/rate-limits"},
         {"tier_key": "tier_2", "tier_label": "Tier 2 ($40)", "concurrent": 20, "source_url": "https://platform.claude.com/docs/en/api/rate-limits"},
@@ -36,17 +49,83 @@
         {"tier_key": "tier_4", "tier_label": "Tier 4 ($400)", "concurrent": 80, "source_url": "https://platform.claude.com/docs/en/api/rate-limits"}
       ]
     },
-    "openai_compatible": {
-      "label": "OpenAI-compatible BYOK",
+    "azure_openai": {
+      "label": "Azure OpenAI",
+      "capacity_model": "adaptive",
+      "match": [{"providers": ["azure-openai"]}],
       "auto_detect": true,
-      "discovery_mode": "reactive",
-      "auto_detect_reason": "Adaptive concurrency from demand and rate-limit responses; predictive headers are used when supplied",
+      "auto_detect_reason": "Adapts to demand and 429 rejections",
+      "tiers": []
+    },
+    "openai_compatible": {
+      "label": "OpenAI-compatible",
+      "capacity_model": "adaptive",
+      "auto_detect": true,
+      "auto_detect_reason": "Adapts to demand and rate-limit rejections; rate-limit headers are used when the provider sends them",
+      "tiers": []
+    },
+    "openrouter": {
+      "label": "OpenRouter",
+      "capacity_model": "adaptive",
+      "match": [{"providers": ["openai-compatible"], "hosts": ["openrouter.ai"]}],
+      "auto_detect": true,
+      "auto_detect_reason": "Adapts to demand and 429/402 rejections; OpenRouter sends no rate-limit headers on success",
+      "tiers": []
+    },
+    "dashscope": {
+      "label": "Alibaba DashScope (Qwen)",
+      "capacity_model": "adaptive",
+      "match": [{"providers": ["openai-compatible"], "hosts": ["dashscope.aliyuncs.com", "dashscope-intl.aliyuncs.com", "dashscope-us.aliyuncs.com"]}],
+      "auto_detect": true,
+      "auto_detect_reason": "Adapts to demand and 429 rejections",
+      "tiers": []
+    },
+    "deepseek": {
+      "label": "DeepSeek",
+      "capacity_model": "adaptive",
+      "match": [{"providers": ["openai-compatible"], "hosts": ["deepseek.com"]}],
+      "auto_detect": true,
+      "auto_detect_reason": "Adapts to demand and 429 rejections",
+      "tiers": []
+    },
+    "groq": {
+      "label": "Groq",
+      "capacity_model": "adaptive",
+      "match": [{"providers": ["openai-compatible"], "hosts": ["groq.com"]}],
+      "auto_detect": true,
+      "auto_detect_reason": "Adapts to demand and 429 rejections; x-ratelimit-* headers slow growth before a rejection",
+      "tiers": []
+    },
+    "mistral": {
+      "label": "Mistral",
+      "capacity_model": "adaptive",
+      "match": [{"providers": ["openai-compatible"], "hosts": ["mistral.ai"]}],
+      "auto_detect": true,
+      "auto_detect_reason": "Adapts to demand and 429 rejections; x-ratelimit-* headers slow growth before a rejection",
+      "tiers": []
+    },
+    "xai": {
+      "label": "xAI",
+      "capacity_model": "adaptive",
+      "match": [{"providers": ["openai-compatible"], "hosts": ["x.ai"]}],
+      "auto_detect": true,
+      "auto_detect_reason": "Adapts to demand and 429 rejections",
+      "tiers": []
+    },
+    "together": {
+      "label": "Together AI",
+      "capacity_model": "adaptive",
+      "match": [{"providers": ["openai-compatible"], "hosts": ["together.xyz", "together.ai"]}],
+      "auto_detect": true,
+      "auto_detect_reason": "Adapts to demand and 429/503 rejections",
       "tiers": []
     },
     "google_gemini": {
       "label": "Google Gemini",
-      "auto_detect": false,
-      "auto_detect_reason": "No predictive rate-limit headers exposed; reactive 429 + Retry-After only",
+      "capacity_model": "adaptive",
+      "match": [{"providers": ["google"]}],
+      "auto_detect": true,
+      "auto_detect_reason": "Adapts to demand and 429 RESOURCE_EXHAUSTED rejections; Gemini sends no rate-limit headers",
       "tiers": [
         {"tier_key": "free", "tier_label": "Free", "concurrent": 2, "source_url": "https://ai.google.dev/gemini-api/docs/rate-limits"},
         {"tier_key": "tier_1", "tier_label": "Tier 1 (paid)", "concurrent": 10, "source_url": "https://ai.google.dev/gemini-api/docs/rate-limits"},
@@ -56,8 +135,13 @@
     },
     "moonshot_kimi": {
       "label": "Moonshot Kimi (direct)",
-      "auto_detect": false,
-      "auto_detect_reason": "Headers not documented; published explicit concurrent-per-tier in pricing docs",
+      "capacity_model": "adaptive",
+      "match": [
+        {"providers": ["kimi"]},
+        {"providers": ["openai-compatible"], "hosts": ["moonshot.ai", "moonshot.cn"]}
+      ],
+      "auto_detect": true,
+      "auto_detect_reason": "Adapts to demand and 429 rate_limit_reached_error rejections; the tiers are Moonshot's published concurrency, offered as optional ceilings",
       "tiers": [
         {"tier_key": "tier_0", "tier_label": "Tier 0 ($0)", "concurrent": 1, "source_url": "https://platform.kimi.ai/docs/pricing/limits"},
         {"tier_key": "tier_1", "tier_label": "Tier 1 ($10)", "concurrent": 50, "source_url": "https://platform.kimi.ai/docs/pricing/limits"},
@@ -69,11 +153,22 @@
     },
     "ollama_local": {
       "label": "Local Ollama (OSS)",
+      "capacity_model": "local",
+      "match": [{"providers": ["ollama"]}],
+      "cloud_slot": "ollama_cloud",
       "auto_detect": true,
       "auto_detect_reason": "OLLAMA_NUM_PARALLEL env probe via /api/ps",
       "tiers": [
         {"tier_key": "default", "tier_label": "OLLAMA_NUM_PARALLEL (default 4)", "concurrent": 4, "source_url": "https://docs.ollama.com/faq"}
       ]
+    },
+    "local_server": {
+      "label": "Local server",
+      "capacity_model": "local",
+      "match": [{"providers": ["lm-studio"]}],
+      "auto_detect": false,
+      "auto_detect_reason": "Runs on your own hardware; concurrency is the Local GPU setting",
+      "tiers": []
     }
   }
 }

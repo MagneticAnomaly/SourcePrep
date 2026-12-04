@@ -59,14 +59,16 @@ def test_provider_records_auto_detect_capability() -> None:
         assert isinstance(provider["auto_detect"], bool)
 
 
-def test_auto_detect_only_for_header_rich_providers() -> None:
-    """OpenAI, Anthropic have headers -> auto_detect=True. Ollama Cloud and
-    Gemini do not -> auto_detect=False. (Per 05_design.md table.)"""
+def test_auto_is_offered_by_every_cloud_provider_that_rejects() -> None:
+    """Phase 153: Auto is offered wherever the provider rejects over-limit
+    requests, headers or not. Only Ollama Cloud queues them, so only it is
+    denied Auto. Gemini and Kimi reject with a 429 and moved to Auto."""
     data = _load()
     assert data["providers"]["openai"]["auto_detect"] is True
     assert data["providers"]["anthropic"]["auto_detect"] is True
+    assert data["providers"]["google_gemini"]["auto_detect"] is True
+    assert data["providers"]["moonshot_kimi"]["auto_detect"] is True
     assert data["providers"]["ollama_cloud"]["auto_detect"] is False
-    assert data["providers"]["google_gemini"]["auto_detect"] is False
 
 
 def test_concurrent_values_are_positive_ints() -> None:
