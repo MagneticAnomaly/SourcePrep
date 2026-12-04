@@ -62,13 +62,25 @@ rm -f "$STOP_FILE"
 # does: launchd would start this script again at once. A daemon that stays
 # up MIN_UPTIME ends the streak. The pause lives in this process only, so a
 # restart of the agent (logout, reboot, reinstall, --unload) starts with
-# none.
+# none. A pause does not notice that the code was fixed (the daemon runs the
+# checkout's working tree, which other sessions edit): touch the stop file to
+# end it, and launchd starts the agent again with no pause.
 sup_read_crash_settings
 FIRST_PAUSE=$(_sup_min1 "${PREP_SUPERVISOR_CRASH_PAUSE_SEC:-}" 60)
 MAX_PAUSE=3600
 [ "$FIRST_PAUSE" -le "$MAX_PAUSE" ] || FIRST_PAUSE=$MAX_PAUSE
 fast_crashes=0
 pause=0
+
+# The one place a crash streak ends, for a daemon seen up MIN_UPTIME while it
+# runs or counted so when it exits: both counters go back to zero together.
+streak_over() {
+  if [ "$fast_crashes" -gt 0 ] || [ "$pause" -gt 0 ]; then
+    sup_log "$(_sup_now) the daemon has been up ${MIN_UPTIME}s; the crash streak is over"
+  fi
+  fast_crashes=0
+  pause=0
+}
 
 STOP_REQUESTED=0
 CHILD_PID=""
@@ -145,10 +157,8 @@ while true; do
     [ $(($(date -u +%s) - started_at)) -lt "$MIN_UPTIME" ]; do
     sup_sleep 1
   done
-  if kill -0 "$CHILD_PID" 2>/dev/null && { [ "$fast_crashes" -gt 0 ] || [ "$pause" -gt 0 ]; }; then
-    sup_log "$(_sup_now) the daemon has been up ${MIN_UPTIME}s; the crash streak is over"
-    fast_crashes=0
-    pause=0
+  if kill -0 "$CHILD_PID" 2>/dev/null; then
+    streak_over
   fi
 
   wait "$CHILD_PID"
@@ -189,7 +199,8 @@ while true; do
       sup_sleep "$COOLDOWN"
     fi
   else
-    fast_crashes=0
+    # Up MIN_UPTIME, though it exited before the check above saw it.
+    streak_over
     sup_sleep 1
   fi
 done

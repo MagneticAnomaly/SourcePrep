@@ -43,10 +43,19 @@ log_ok()   { echo -e "${GREEN}[OK]${NC} $1"; }
 log_warn() { echo -e "${YELLOW}[WARN]${NC} $1"; }
 log_err()  { echo -e "${RED}[ERROR]${NC} $1"; }
 
-# Kill the daemon port's listener + any prep processes. Listeners only:
-# `lsof -i :PORT` also lists every client connected to the port (the
-# mcp-remote bridges of Claude's apps, which the apps never start again, and
-# the dashboard's vite proxy).
+# The supervisors' daemon matcher (_sup_daemon_pids_from_ps).
+# shellcheck source=daemon_supervisor_lib.sh
+. "$SCRIPT_DIR/daemon_supervisor_lib.sh"
+
+# Kill the daemon port's listener, then any daemon process for this port that
+# has not bound it (yet): one started as prep.cli serve, prep serve, -m
+# prep.server, uvicorn or the app's prep-daemon, matched on its program and
+# arguments as the supervisors match it. Listeners only: `lsof -i :PORT` also
+# lists every client connected to the port (the mcp-remote bridges of
+# Claude's apps, which the apps never start again, and the dashboard's vite
+# proxy). Not by pattern either: pkill -f "prep serve" reached the daemons of
+# every port, other worktrees' too, and pkill -f "prep mcp" the stdio MCP
+# servers of every running IDE, which their apps do not start again.
 kill_daemon() {
     local pid
     pid=$(lsof -nP -t -iTCP:"$DAEMON_PORT" -sTCP:LISTEN 2>/dev/null | tr '\n' ' ' || true)
@@ -55,11 +64,12 @@ kill_daemon() {
         kill -9 $pid 2>/dev/null || true
         sleep 0.5
     fi
-    # Catch orphans not bound to the port
-    pkill -9 -f "prep.cli serve" 2>/dev/null || true
-    pkill -9 -f "prep serve"     2>/dev/null || true
-    pkill -9 -f "prep mcp"       2>/dev/null || true
-    sleep 0.5
+    pid=$(ps -Aww -o pid=,args= 2>/dev/null | _sup_daemon_pids_from_ps | tr '\n' ' ' || true)
+    if [ -n "$pid" ]; then
+        log_warn "Daemon process for :$DAEMON_PORT not on the port, PID $pid - killing..."
+        kill -9 $pid 2>/dev/null || true
+        sleep 0.5
+    fi
     rm -f "$DAEMON_PID_FILE"
     log_ok "Daemon killed"
 }

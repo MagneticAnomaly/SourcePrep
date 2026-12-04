@@ -113,8 +113,9 @@ kill_port() {
 # Wait up to 10 s for the given pids to exit, then SIGKILL the ones still
 # running the command they ran when passed in; a pid that exited in the
 # meantime may belong to something else by then. A daemon in uvicorn's
-# graceful shutdown waits for SSE clients for up to PREP_SHUTDOWN_GRACE_SEC
-# (5 s) and then runs the app's shutdown.
+# graceful shutdown waits up to PREP_SHUTDOWN_GRACE_SEC (5 s) for requests
+# still open (a stalled one, an MCP tool call in flight; /events and /mcp/sse
+# end themselves) and then runs the app's shutdown.
 pid_args() {
     ps -o args= -p "$1" 2>/dev/null | sed 's/^ *//; s/ *$//'
 }
@@ -162,6 +163,29 @@ warn_about_launchagent() {
     fi
 }
 
+# Stop the services on Ctrl-C, TERM, HUP or exit, and on a signal also stop
+# this script: cleanup_all clears the traps and returns, and main used to
+# carry on from where the signal came in and start everything with no trap
+# left, so a second Ctrl-C left the watchdog and its daemon running.
+set_traps() {
+    trap cleanup_all EXIT
+    trap 'cleanup_all; exit 130' INT
+    trap 'cleanup_all; exit 143' TERM
+    trap 'cleanup_all; exit 129' HUP
+}
+
+# Start the daemon's watchdog in the background and set DAEMON_PID. Without
+# PREP_SUPERVISOR_SPAWN_LOCK: that setting is for the tests, and a value
+# exported in this shell would put the watchdog's spawn lock somewhere the
+# launchagent's is not, so both could start a daemon at once.
+start_watchdog() {
+    (
+        unset PREP_SUPERVISOR_SPAWN_LOCK
+        PROJECT_ROOT="$PROJECT_ROOT" DAEMON_PORT="$DAEMON_PORT" exec "$SCRIPT_DIR/daemon_watchdog.sh"
+    ) &
+    DAEMON_PID=$!
+}
+
 # Check if nvm is available and load it
 load_nvm() {
     export NVM_DIR="$HOME/.nvm"
@@ -186,12 +210,27 @@ main() {
     echo "╚══════════════════════════════════════════════════════════════╝"
     echo ""
 
-    trap cleanup_all EXIT INT TERM HUP
+    set_traps
     cd "$PROJECT_ROOT"
 
     # Kill any existing processes on our ports
     log_info "Cleaning up ports..."
     kill_port $DAEMON_PORT
+    # Kill orphaned prep processes that may not be listening on a port.
+    # MCP processes hold SQLite connections to prep_settings.db — if they
+    # have uncommitted transactions, the daemon can't write to the DB.
+    # These patterns match `prep.cli serve` and `prep serve` daemons on every
+    # port, `prep mcp` console-script servers and every daemon_watchdog.sh
+    # on the Mac, not only this checkout's; a daemon started as -m
+    # prep.server, uvicorn or the app's prep-daemon, or an MCP server run as
+    # -m prep.cli mcp, is missed. Run right after the :DAEMON_PORT kill, a
+    # second or so before the launchagent (if loaded) starts its next
+    # daemon, so that daemon survives and the watchdog started below waits
+    # for it.
+    pkill -f "prep.cli serve" 2>/dev/null || true
+    pkill -f "prep serve" 2>/dev/null || true
+    pkill -f "prep mcp" 2>/dev/null || true
+    pkill -f "daemon_watchdog.sh" 2>/dev/null || true
     kill_port $DASHBOARD_PORT
     kill_port $STORYBOOK_PORT
     kill_port $STORYBOOK_PUBLIC_PORT
@@ -214,18 +253,6 @@ main() {
 
     # Start Prep Daemon
     log_info "Starting Prep daemon on port $DAEMON_PORT..."
-    # Kill orphaned prep processes that may not be listening on a port.
-    # MCP processes hold SQLite connections to prep_settings.db — if they
-    # have uncommitted transactions, the daemon can't write to the DB.
-    # These reach every prep daemon, stdio `prep mcp` server and watchdog on
-    # the Mac, not only this checkout's: the launchagent's daemon (which the
-    # agent starts again) and the MCP servers of running IDEs (which their
-    # apps may not start again) among them.
-    pkill -f "prep.cli serve" 2>/dev/null || true
-    pkill -f "prep serve" 2>/dev/null || true
-    pkill -f "prep mcp" 2>/dev/null || true
-    pkill -f "daemon_watchdog.sh" 2>/dev/null || true
-    sleep 1
     # F-81: Launch under a watchdog so crash tracebacks are captured
     # (/tmp/prep_daemon_logs/daemon_<ts>.log) and the daemon respawns
     # automatically. history.log records every spawn/exit with exit code
@@ -233,11 +260,10 @@ main() {
     # Bails after 5 consecutive fast crashes (<30s uptime) to avoid thrash.
     # If the launchagent (scripts/install_launchagent.sh) is loaded too, it
     # respawns the daemon killed above, and whichever daemon binds first
-    # serves: the other supervisor waits and takes over when it goes away.
+    # serves (usually the agent's, started while this script loaded nvm):
+    # the other supervisor waits and takes over when it goes away.
     warn_about_launchagent
-    PROJECT_ROOT="$PROJECT_ROOT" DAEMON_PORT="$DAEMON_PORT" \
-      "$PROJECT_ROOT/scripts/daemon_watchdog.sh" &
-    DAEMON_PID=$!
+    start_watchdog
     sleep 3
     if kill -0 $DAEMON_PID 2>/dev/null; then
         log_success "Prep daemon running under watchdog (PID: $DAEMON_PID, logs: /tmp/prep_daemon_logs/)"

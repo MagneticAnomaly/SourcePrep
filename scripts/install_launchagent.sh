@@ -51,8 +51,20 @@
 # installed before that needs this script re-run to pick it up.
 #
 # Idempotent: re-running replaces the bootstrap + plist and reloads the agent.
-# The new plist is checked with plutil before the loaded agent is booted out,
-# so a plist that would not load leaves the old agent running.
+# The new plist is written in the agent's folder and checked with plutil
+# before the loaded agent is booted out, so a plist that would not load leaves
+# the old agent running and nothing new in ~/Library/LaunchAgents. Each
+# install moves the previous launchagent.log (launchd's stdout and stderr for
+# the agent) to launchagent.log.1.
+#
+# ProcessType is Standard, the same class as no ProcessType (launchd's
+# "daemon" spawn type, PRI 20 here). Background ran the agent and every
+# process it starts at PRI 4 with throttled I/O: under load each lsof or ps
+# check took 12-41 s instead of under 1 s, a takeover took 398 s instead of
+# 16 s, and the daemon it started served every MCP call at that priority.
+# ExitTimeOut is the time launchd gives the agent between its TERM and a
+# SIGKILL (5 s by default here). bash runs the TERM trap only once the command
+# it is in returns, and an lsof or ps can take a few seconds under load.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -70,6 +82,11 @@ LOG_DIR="${PREP_AGENT_LOG_DIR:-$AGENT_DIR}"
 DAEMON_PORT="${PREP_DAEMON_PORT:-8400}"
 PYTHON_BIN="${PREP_PYTHON_BIN:-$PROJECT_ROOT/.venv/bin/python}"
 DEV_ORIGINS="${PREP_DEV_ORIGINS:+$PREP_DEV_ORIGINS,}$(prep_dev_origins)"
+# Seconds launchd waits after the agent's TERM before it SIGKILLs it.
+EXIT_TIMEOUT=20
+# The new plist is written here, outside ~/Library/LaunchAgents, until it has
+# passed plutil: a leftover in the agent's folder is not a second agent.
+STAGED_PLIST="$AGENT_DIR/${LABEL}.plist.new"
 
 ACTION="${1:-install}"
 
@@ -144,7 +161,9 @@ $(_supervisor_env)
   <key>StandardErrorPath</key>
   <string>$(_xml "$LOG_DIR/launchagent.log")</string>
   <key>ProcessType</key>
-  <string>Background</string>
+  <string>Standard</string>
+  <key>ExitTimeOut</key>
+  <integer>${EXIT_TIMEOUT}</integer>
 </dict>
 </plist>
 EOF
@@ -180,9 +199,14 @@ case "$ACTION" in
     fi
 
     mkdir -p "$AGENT_DIR" "$HOME/Library/LaunchAgents"
-    _render_plist > "$PLIST.new"
-    if command -v plutil >/dev/null 2>&1 && ! plutil -lint -s "$PLIST.new" >&2; then
-      echo "error: the new plist ($PLIST.new) is not valid; the loaded agent was left alone" >&2
+    # Whatever stops this install before the renames below leaves no staged
+    # copy behind, except a plist that failed plutil, kept to be looked at.
+    keep_staged=0
+    trap 'rm -f "$BOOTSTRAP_DST.new" "$LIB_DST.new"; [ "$keep_staged" = 1 ] || rm -f "$STAGED_PLIST"' EXIT
+    _render_plist > "$STAGED_PLIST"
+    if command -v plutil >/dev/null 2>&1 && ! plutil -lint -s "$STAGED_PLIST" >&2; then
+      keep_staged=1
+      echo "error: the new plist ($STAGED_PLIST) is not valid; any loaded agent was left alone" >&2
       exit 1
     fi
 
@@ -196,11 +220,16 @@ case "$ACTION" in
     mv -f "$BOOTSTRAP_DST.new" "$BOOTSTRAP_DST"
     cp "$LIB_SRC" "$LIB_DST.new"
     mv -f "$LIB_DST.new" "$LIB_DST"
-    mv -f "$PLIST.new" "$PLIST"
+    mv -f "$STAGED_PLIST" "$PLIST"
 
     # Replace any previously loaded copy, then bootstrap the new one.
     if _plist_loaded; then
       launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
+    fi
+    # One generation of launchd's log for the agent: this install's output
+    # starts a new file, and nothing else ever trims it.
+    if [ -f "$LOG_DIR/launchagent.log" ]; then
+      mv -f "$LOG_DIR/launchagent.log" "$LOG_DIR/launchagent.log.1"
     fi
     launchctl bootstrap "gui/$(id -u)" "$PLIST"
     launchctl enable "gui/$(id -u)/$LABEL" 2>/dev/null || true
