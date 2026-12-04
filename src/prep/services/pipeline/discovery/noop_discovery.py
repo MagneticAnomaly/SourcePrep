@@ -1,9 +1,8 @@
 """Phase 119 Phase B — no-op discovery adapter.
 
-Used by providers that do not expose predictive rate-limit headers
-(Ollama Cloud, Google Gemini direct, Moonshot Kimi direct, and any
-unknown provider). The Phase A soft cap is the operating ceiling for
-these providers; the discovery layer must not perturb growth.
+Used for a response that carries no rate-limit header family we can read
+(Gemini, OpenRouter on success, most OpenAI-compatible hosts). The
+discovery layer must not perturb growth for it.
 """
 from __future__ import annotations
 
@@ -12,7 +11,7 @@ from typing import Mapping
 from .base import SaturationHint
 
 
-_NOOP_REASON = "provider has no predictive headers"
+_NOOP_REASON = "response has no predictive headers"
 
 
 class NoopDiscoveryAdapter:

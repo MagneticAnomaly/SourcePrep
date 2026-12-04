@@ -32,16 +32,43 @@ def test_noop_ignores_429_status() -> None:
     assert hint.suggested_max is None
 
 
-def test_noop_ignores_headers() -> None:
-    """Even if Ollama starts surfacing OpenAI-style headers in some future
-    release, the dispatch table still routes ``ollama`` to no-op until we
-    ship a real adapter for it."""
+def test_parser_follows_the_headers_not_the_provider() -> None:
+    """Phase 153: the parser is chosen by the header family the response
+    carries, never by the provider name, so an OpenAI-compatible host (or
+    anything else) that sends ``x-ratelimit-*`` is read like OpenAI.
+
+    The scheduler asks for a hint only for an adaptive endpoint, so an
+    Ollama response is still never parsed; that guarantee lives in
+    tests/test_ollama_characterization.py.
+    """
     headers = {
         "x-ratelimit-limit-requests": "10",
         "x-ratelimit-remaining-requests": "0",
     }
-    hint = predict_saturation("ollama", headers, 200)
+    for provider in ("openai-compatible", "groq", "some-new-provider", ""):
+        hint = predict_saturation(provider, headers, 200)
+        assert hint.score == 1.0
+        assert hint.family == "openai"
+        assert hint.suggested_max is None
+
+
+def test_anthropic_family_is_read_for_any_provider() -> None:
+    headers = {
+        "anthropic-ratelimit-requests-limit": "100",
+        "anthropic-ratelimit-requests-remaining": "10",
+    }
+    hint = predict_saturation("openai-compatible", headers, 200)
+    assert hint.family == "anthropic"
+    assert 0.85 <= hint.score <= 0.95
+
+
+def test_no_family_means_no_reading() -> None:
+    """Gemini, OpenRouter on success and most compatible hosts send no
+    rate-limit headers. That is a neutral hint, not an error."""
+    hint = predict_saturation("openai", {"content-type": "application/json"}, 200)
     assert hint.score == 0.0
+    assert hint.family is None
+    assert "no predictive headers" in hint.reason
 
 
 def test_noop_handles_none_headers() -> None:

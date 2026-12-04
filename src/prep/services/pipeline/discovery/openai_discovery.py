@@ -39,7 +39,8 @@ def _parse_int(value: Optional[str]) -> Optional[int]:
 
 
 class OpenAIDiscoveryAdapter:
-    """Discovery adapter for ``provider == "openai"``."""
+    """Reads the ``x-ratelimit-*`` header family, whoever sends it
+    (OpenAI, Groq, Mistral, and other OpenAI-shaped APIs)."""
 
     def from_response(
         self, headers: Mapping[str, str], status: int
@@ -88,4 +89,5 @@ class OpenAIDiscoveryAdapter:
         )
         return SaturationHint(
             score=score, suggested_max=suggested_max, reason=reason,
+            family="openai",
         )

@@ -97,4 +97,5 @@ class AnthropicDiscoveryAdapter:
         )
         return SaturationHint(
             score=score, suggested_max=suggested_max, reason=reason,
+            family="anthropic",
         )

@@ -29,10 +29,16 @@ class SaturationHint:
         growth purposes. None means "no opinion; use soft cap".
     reason: str
         Human-readable explanation for logs / health view.
+    family: str | None
+        The rate-limit header family the reading came from (``"openai"``
+        for ``x-ratelimit-*``, ``"anthropic"`` for
+        ``anthropic-ratelimit-*``), or None when the response carried no
+        usable reading.
     """
     score: float
     suggested_max: Optional[int]
     reason: str
+    family: Optional[str] = None
 
 
 class DiscoveryAdapter(Protocol):
