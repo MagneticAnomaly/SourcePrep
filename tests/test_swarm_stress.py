@@ -4,16 +4,23 @@ Stress test for SwarmOrchestrator timeout and stall-detection paths.
 Exercises ALL timeout behaviors with real Ollama cloud calls and
 synthetic slow/stuck workers.  Max 7 concurrent workers per env constraint.
 
-Run:
-    .venv/bin/pytest tests/test_swarm_stress.py -v -s --timeout=300
+Run the synthetic suite:
+    .venv/bin/pytest tests/test_swarm_stress.py -v -s
 
-Requires: Ollama running locally with kimi-k2.5:cloud available.
+Run the live suite as well (real requests, real quota):
+    PREP_LIVE_TESTS=1 .venv/bin/pytest tests/test_swarm_stress.py -v -s
+
+The live suite (``TestLiveCloud``) is opt-in. It needs Ollama running
+locally with kimi-k2.5:cloud available, and without ``PREP_LIVE_TESTS=1``
+it is skipped and Ollama is not even probed: a developer who happens to
+have Ollama up must not spend provider quota by running ``pytest tests/``.
 """
 from __future__ import annotations
 
 import asyncio
 import json
 import logging
+import os
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -41,8 +48,14 @@ logger = logging.getLogger(__name__)
 OLLAMA_URL = "http://localhost:11434"
 CLOUD_MODEL = "kimi-k2.5:cloud"
 
+# Live tests send real requests. They run only when asked for by name.
+LIVE_TESTS_ENV = "PREP_LIVE_TESTS"
+LIVE_TESTS_ENABLED = os.environ.get(LIVE_TESTS_ENV) == "1"
+
 
 def ollama_available() -> bool:
+    if not LIVE_TESTS_ENABLED:
+        return False
     try:
         r = requests.get(f"{OLLAMA_URL}/api/tags", timeout=3)
         return r.status_code == 200
@@ -51,6 +64,8 @@ def ollama_available() -> bool:
 
 
 def cloud_model_available() -> bool:
+    if not LIVE_TESTS_ENABLED:
+        return False
     try:
         r = requests.get(f"{OLLAMA_URL}/api/tags", timeout=3)
         models = [m["name"] for m in r.json().get("models", [])]
@@ -59,6 +74,10 @@ def cloud_model_available() -> bool:
         return False
 
 
+requires_live = pytest.mark.skipif(
+    not LIVE_TESTS_ENABLED,
+    reason=f"live tests are opt-in: set {LIVE_TESTS_ENV}=1 to run them",
+)
 requires_ollama = pytest.mark.skipif(
     not ollama_available(), reason="Ollama not running on localhost:11434"
 )
@@ -406,6 +425,7 @@ class TestDaemonConditions:
 # Test Suite B: Live Ollama cloud tests (real HTTP, real latency)
 # ---------------------------------------------------------------------------
 
+@requires_live
 @requires_ollama
 @requires_cloud
 class TestLiveCloud:
