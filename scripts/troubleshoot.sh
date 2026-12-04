@@ -56,22 +56,49 @@ log_err()  { echo -e "${RED}[ERROR]${NC} $1"; }
 # proxy). Not by pattern either: pkill -f "prep serve" reached the daemons of
 # every port, other worktrees' too, and pkill -f "prep mcp" the stdio MCP
 # servers of every running IDE, which their apps do not start again.
+#
+# SIGKILL goes only to the listener and to this harness's own daemon (its
+# pid file). Any other process the matcher finds gets a TERM, logged: a
+# command line is only a guess at what a process is, and one guess, a lint
+# run of src/prep/server.py, was SIGKILLed before the matcher was fixed.
 kill_daemon() {
-    local pid
+    local pid own others="" alive="" p i
     pid=$(lsof -nP -t -iTCP:"$DAEMON_PORT" -sTCP:LISTEN 2>/dev/null | tr '\n' ' ' || true)
     if [ -n "$pid" ]; then
         log_warn "Port $DAEMON_PORT in use by PID $pid - killing..."
         kill -9 $pid 2>/dev/null || true
         sleep 0.5
     fi
+    own=$(cat "$DAEMON_PID_FILE" 2>/dev/null || true)
     pid=$(ps -Aww -o pid=,args= 2>/dev/null | _sup_daemon_pids_from_ps | tr '\n' ' ' || true)
-    if [ -n "$pid" ]; then
-        log_warn "Daemon process for :$DAEMON_PORT not on the port, PID $pid - killing..."
-        kill -9 $pid 2>/dev/null || true
-        sleep 0.5
+    for p in $pid; do
+        if [ "$p" = "$own" ]; then
+            log_warn "This harness's daemon, PID $p, has not bound :$DAEMON_PORT - killing..."
+            kill -9 "$p" 2>/dev/null || true
+        else
+            others="$others $p"
+        fi
+    done
+    if [ -n "$others" ]; then
+        log_warn "Daemon process for :$DAEMON_PORT not on the port, PID$others - sending TERM..."
+        kill $others 2>/dev/null || true
+        # uvicorn's graceful shutdown takes up to PREP_SHUTDOWN_GRACE_SEC (5 s).
+        for i in $(seq 1 20); do
+            alive=""
+            for p in $others; do
+                if kill -0 "$p" 2>/dev/null; then alive="$alive $p"; fi
+            done
+            if [ -z "$alive" ]; then break; fi
+            sleep 0.5
+        done
+        if [ -n "$alive" ]; then
+            log_warn "Still running 10s after TERM, PID$alive - left alone; check what it is"
+        fi
     fi
     rm -f "$DAEMON_PID_FILE"
-    log_ok "Daemon killed"
+    if [ -z "$alive" ]; then
+        log_ok "Daemon killed"
+    fi
 }
 
 start_daemon() {

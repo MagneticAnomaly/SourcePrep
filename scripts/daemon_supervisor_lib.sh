@@ -264,7 +264,17 @@ sup_listener_pid() {
 # process cannot start). A command line that only mentions these, such as
 # `grep "prep serve"` or `pytest -k "prep serve"`, does not match: the program
 # must be the first word, or the first few when its path has spaces in it.
+#
+# ps joins the arguments with spaces, so a path with spaces in it (the
+# program's or the script's) comes out as several words. Words after an
+# absolute path are tried as the rest of it, but a joined path counts only
+# when that file exists: by their shape alone, `<venv>/bin/mypy
+# src/prep/server.py` reads as the script "<venv>/bin/mypy src/prep/server.py",
+# and a lint or test run of the server file was taken for a daemon.
 _sup_daemon_pids_from_ps() {
+  local pid prog_path script_path
+  # Fields: the pid, then the joined program and script paths to look for
+  # (empty when not joined), split by \037, which IFS does not collapse.
   awk -v port="$DAEMON_PORT" '
     function base(s) { sub(/.*\//, "", s); return s }
     function isprog(b) {
@@ -273,12 +283,16 @@ _sup_daemon_pids_from_ps() {
     {
       # Words after the first can continue its path only when they are not
       # paths or options of their own, and the program word then holds a /.
-      prog = 0
+      prog = 0; progpath = ""; scriptpath = ""
       for (i = 2; i <= NF && i <= 8; i++) {
         if (i > 2 && ($2 !~ /^\// || $i ~ /^[\/-]/)) break
         if (isprog(base($i)) && (i == 2 || $i ~ /\//)) { prog = i; break }
       }
       if (!prog) next
+      if (prog > 2) {
+        progpath = $2
+        for (i = 3; i <= prog; i++) progpath = progpath " " $i
+      }
       b = base($prog); j = prog + 1; kind = ""
       if (b ~ /^[Pp]ython/) {
         # Skip the interpreter options; -X and -W take a value.
@@ -298,9 +312,14 @@ _sup_daemon_pids_from_ps() {
               cand = cand " " $k
             }
             s = base(cand)
-            if (s == "prep" && $(k + 1) == "serve") { kind = "cli"; j = k + 2; break }
-            if (cand ~ /(^|\/)prep\/server[.]py$/) { kind = "server"; j = k + 1; break }
-            if (s == "uvicorn") { kind = "uvicorn"; j = k + 1; break }
+            if (s == "prep" && $(k + 1) == "serve") kind = "cli"
+            else if (cand ~ /(^|\/)prep\/server[.]py$/) kind = "server"
+            else if (s == "uvicorn") kind = "uvicorn"
+            if (kind != "") {
+              if (k > j) scriptpath = cand
+              j = k + (kind == "cli" ? 2 : 1)
+              break
+            }
           }
         }
       } else if (b == "prep") {
@@ -326,14 +345,22 @@ _sup_daemon_pids_from_ps() {
         else continue
         if (v ~ /^[0-9]+$/) p = v; else bad = 1
       }
-      if (!bad && p + 0 == port + 0) print $1
-    }'
+      if (!bad && p + 0 == port + 0) print $1 "\037" progpath "\037" scriptpath
+    }' | while IFS=$'\037' read -r pid prog_path script_path; do
+    [ -z "$prog_path" ] || [ -f "$prog_path" ] || continue
+    [ -z "$script_path" ] || [ -f "$script_path" ] || continue
+    printf '%s\n' "$pid"
+  done
 }
 
 # Print what daemon pid $1 has on DAEMON_PORT, asked once 127.0.0.1:PORT
 # refused a connect:
-#   listen   a listening socket, so on some other address: [::] alone, for a
-#            daemon started with `--host ::`. A new daemon could bind
+#   bound    a listening socket where sup_listener_pid looks (127.0.0.1, or
+#            every IPv4 address): a daemon that bound the port after that
+#            connect and that lookup, which run seconds apart on a busy Mac.
+#            Not a listener elsewhere: it was starting when the connect ran.
+#   listen   a listening socket only on some other address: [::] alone, for
+#            a daemon started with `--host ::`. A new daemon could bind
 #            127.0.0.1 beside it and serve the same data, so the port is held.
 #   closing  connections but no listening socket: a daemon in uvicorn's
 #            graceful shutdown. It closes its listener first, waits for the
@@ -344,12 +371,20 @@ _sup_daemon_pids_from_ps() {
 #            stop.
 #   none     neither: a daemon still starting up.
 _sup_daemon_sockets() {
-  lsof -nP -a -p "$1" -iTCP:"$DAEMON_PORT" -FnT 2>/dev/null | awk -v port="$DAEMON_PORT" '
-    /^f/ { served = 0 }
-    /^n/ { split(substr($0, 2), a, "->"); served = (a[2] != "" && a[1] ~ (":" port "$")) }
-    /^TST=LISTEN$/ { listening = 1 }
+  lsof -nP -a -p "$1" -iTCP:"$DAEMON_PORT" -FntT 2>/dev/null | awk -v port="$DAEMON_PORT" '
+    /^f/ { served = 0; t = ""; name = "" }
+    /^t/ { t = substr($0, 2) }
+    /^n/ {
+      name = substr($0, 2)
+      split(name, a, "->")
+      served = (a[2] != "" && a[1] ~ (":" port "$"))
+    }
+    /^TST=LISTEN$/ {
+      if (name == "127.0.0.1:" port || (name == "*:" port && t == "IPv4")) bound = 1
+      else listening = 1
+    }
     /^TST=/ && served { connected = 1 }
-    END { print (listening ? "listen" : (connected ? "closing" : "none")) }'
+    END { print (bound ? "bound" : (listening ? "listen" : (connected ? "closing" : "none"))) }'
 }
 
 # Print "pid@start-time" for pid $1, which a later process given the same pid
@@ -360,11 +395,14 @@ _sup_proc_key() {
 
 # Print the pid of a daemon process for DAEMON_PORT that may still bind it,
 # and fail when there is none; return 2, with its pid, for a daemon that
-# already listens on the port elsewhere than 127.0.0.1 (see
-# _sup_daemon_sockets). Skips a daemon that is shutting down and one this
-# supervisor already waited the whole grace for (SUP_GRACE_SPENT, keyed by
-# start time, so a new process that reuses the pid is not skipped). Called
-# only between spawns, so it never finds this supervisor's own daemon.
+# already listens on the port, but only elsewhere than 127.0.0.1 (see
+# _sup_daemon_sockets). One that has just bound 127.0.0.1 counts as still
+# starting, as it was when the connect ran: the next check finds the port
+# held and logs who holds it. Skips a daemon that is shutting down and one
+# this supervisor already waited the whole grace for (SUP_GRACE_SPENT, keyed
+# by start time, so a new process that reuses the pid is not skipped).
+# Called only between spawns, so it never finds this supervisor's own
+# daemon.
 sup_daemon_pid() {
   local pid
   for pid in $(ps -Aww -o pid=,args= 2>/dev/null | _sup_daemon_pids_from_ps); do
@@ -464,21 +502,29 @@ _sup_mkdir_lock() {
 }
 
 # Take LOCK.takeover ($1.takeover). Returns 0 when taken, 1 while another
-# supervisor holds it, 2 when it cannot be used. One left by a supervisor
-# killed inside a takeover (SIGKILL: any other signal releases it in
-# sup_stop_helpers) is removed once it is a minute old, and taken in the same
-# call; one that cannot be removed (not empty, another account's) cannot be
-# used.
+# supervisor holds it, 2 when it cannot be used.
+#
+# One left by a supervisor killed inside a takeover (SIGKILL: any other
+# signal releases it in sup_stop_helpers) is removed once it is a minute
+# old, and this call returns 1: the lock is taken on a later check, a poll
+# away. Not in the same call: the age check and the rmdir are two steps, so
+# a second supervisor whose age check came before this one's rmdir could
+# remove the fresh lock this one had just made, and both took the spawn lock
+# over (11 of 120 two-supervisor trials). Now that rmdir has to lag its
+# check by a whole poll to do that.
+#
+# An old one that is still there, still old, after a failed rmdir cannot be
+# used (not empty, another account's, a read-only folder). A failed rmdir
+# that leaves no lock, or a fresh one, means another supervisor removed it
+# first, and possibly took it since: busy, not unusable.
 _sup_take_takeover() {
   local t="$1.takeover" r
   _sup_mkdir_lock "$t"
   r=$?
   if [ "$r" = 1 ] && [ -n "$(find "$t" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then
-    if ! rmdir "$t" 2>/dev/null && [ -d "$t" ]; then
-      return 2
-    fi
-    _sup_mkdir_lock "$t"
-    r=$?
+    rmdir "$t" 2>/dev/null && return 1
+    [ -n "$(find "$t" -maxdepth 0 -mmin +1 2>/dev/null)" ] && return 2
+    return 1
   fi
   if [ "$r" = 0 ]; then
     SUP_TAKEOVER_HELD=1
@@ -644,6 +690,7 @@ sup_stop_helpers() {
 # Logs once per change of state, not once per check.
 sup_wait_for_free_port() {
   local poll grace state prev="" pid now since=0 since_pid="" began=0 spawn why
+  local elsewhere prev_elsewhere=0
   poll=$(_sup_min1 "${PREP_SUPERVISOR_POLL_SEC:-}" 10)
   grace=$(_sup_min1 "${PREP_SUPERVISOR_STARTING_GRACE_SEC:-}" 120)
   while :; do
@@ -654,6 +701,7 @@ sup_wait_for_free_port() {
     _sup_port_state
     state=$SUP_STATE
     pid=$SUP_PID
+    elsewhere=$SUP_HELD_ELSEWHERE
     spawn=0
     why=""
 
@@ -667,9 +715,12 @@ sup_wait_for_free_port() {
         fi
         ;;
       held)
-        if [ "$prev" != held ]; then
+        # Logged again when the holder turns from one kind to the other
+        # with no free check between: a daemon on [::] alone gives way to
+        # one on 127.0.0.1.
+        if [ "$prev" != held ] || [ "$elsewhere" != "$prev_elsewhere" ]; then
           [ -n "$pid" ] || pid=$(sup_listener_pid)
-          if [ "$SUP_HELD_ELSEWHERE" = 1 ]; then
+          if [ "$elsewhere" = 1 ]; then
             sup_log "$(_sup_now) a daemon for :$DAEMON_PORT (pid $pid) listens on that port, though not on 127.0.0.1 (IPv6 only?); not starting another beside it, re-checking every ${poll}s"
           elif sup_daemon_healthy; then
             sup_log "$(_sup_now) :$DAEMON_PORT is served by a healthy daemon (pid $pid) that this supervisor did not start; not starting another, re-checking every ${poll}s"
@@ -721,6 +772,7 @@ sup_wait_for_free_port() {
       began=$now
     fi
     prev=$state
+    prev_elsewhere=$elsewhere
     sup_sleep "$poll"
   done
 }
