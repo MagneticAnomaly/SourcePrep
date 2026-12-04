@@ -165,6 +165,8 @@ export { AIModelsPanel, AIModelsSummary, AI_MODELS_ANCHOR } from './components/l
 export type { AIModelsPanelProps, AIModelsSummaryProps, AIModelsFocus } from './components/llm/models';
 export { PlanDropdown } from './components/llm/PlanDropdown';
 export type { PlanDropdownProps, PlanLimitsTable, PlanLimitProvider, PlanLimitTier } from './components/llm/PlanDropdown';
+export { resolveProviderProfile, isLocalHost, endpointHost } from './components/llm/providerProfile';
+export type { CapacityModel, ProviderProfile, ProviderTable } from './components/llm/providerProfile';
 
 // Components - Primitives
 export { Button } from './components/primitives/Button';

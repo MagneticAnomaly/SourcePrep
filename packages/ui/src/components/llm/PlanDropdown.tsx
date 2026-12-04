@@ -1,3 +1,5 @@
+import type { CapacityModel, ProviderMatchRule } from './providerProfile';
+
 export interface PlanLimitTier {
   tier_key: string;
   tier_label: string;
@@ -7,15 +9,34 @@ export interface PlanLimitTier {
 
 export interface PlanLimitProvider {
   label: string;
+  /**
+   * How the daemon decides this provider's capacity. `adaptive` providers
+   * reject over-limit requests, so capacity is discovered and Auto is
+   * offered; `fixed_plan` (Ollama Cloud) queues them, so a plan must be
+   * picked.
+   */
+  capacity_model?: CapacityModel;
+  /** Which endpoints this entry covers; read by `resolveProviderProfile`. */
+  match?: ProviderMatchRule[];
+  /** Older spelling of "offers Auto"; read only when `capacity_model` is absent. */
   auto_detect: boolean;
   auto_detect_reason?: string;
-  discovery_mode?: 'predictive' | 'reactive';
   tiers: PlanLimitTier[];
 }
 
 export interface PlanLimitsTable {
   version: number;
+  default_cloud_provider?: string;
+  default_local_provider?: string;
+  local_hosts?: { exact?: string[]; suffixes?: string[] };
   providers: Record<string, PlanLimitProvider>;
+}
+
+/** Auto is offered exactly when the provider's capacity is discovered. */
+export function providerOffersAuto(provider: PlanLimitProvider): boolean {
+  return provider.capacity_model
+    ? provider.capacity_model === 'adaptive'
+    : provider.auto_detect;
 }
 
 export interface PlanDropdownProps {
@@ -46,6 +67,8 @@ export function PlanDropdown(props: PlanDropdownProps) {
       </div>
     );
   }
+
+  const offersAuto = providerOffersAuto(provider);
 
   // No local state — `customConcurrent` is the single source of truth (parent-controlled).
   // The input below is fully controlled; every change fires onChange so the
@@ -92,16 +115,16 @@ export function PlanDropdown(props: PlanDropdownProps) {
         {(value === undefined || value === '') && (
           <option value="" disabled>— pick a plan —</option>
         )}
-        {provider.auto_detect && (
+        {offersAuto && (
           <option value={SENTINEL_AUTO}>
-            {provider.discovery_mode === 'reactive'
-              ? 'Auto — adaptive from demand and rate limits (recommended)'
-              : 'Auto — adaptive using rate-limit headers (recommended)'}
+            Auto — adapts to demand and rate limits (recommended)
           </option>
         )}
         {provider.tiers.map((t) => (
           <option key={t.tier_key} value={t.tier_key}>
-            {t.tier_label} — custom worker cap ({t.concurrent})
+            {offersAuto
+              ? `${t.tier_label} — ceiling of ${t.concurrent}`
+              : `${t.tier_label} (${t.concurrent} concurrent)`}
           </option>
         ))}
         <option value={SENTINEL_CUSTOM}>Custom…</option>
