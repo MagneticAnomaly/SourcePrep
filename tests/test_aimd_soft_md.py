@@ -5,6 +5,14 @@ caused 50% halving of ``current_limit`` (10 → 5), costing 5+ minutes of
 additive_increase recovery per blip.  Phase 119 softened MD to 20% (10 → 8),
 recovering in ~30s.  This test pins the constant so a future refactor can't
 silently revert to the punishing halving.
+
+Phase 153 note: the slots these tests build by hand (``ComputeSlot(...)``
+with no ``capacity_model``) run the pre-Phase-153 AIMD, which is still what
+local slots, Ollama Cloud's fixed-plan slot and unconfigured slots run. A
+cloud slot configured from an endpoint, or by ``configure_node`` with no
+saved endpoint, is adaptive and follows the rules pinned in
+``tests/test_p153_adaptive_dynamics.py`` instead: no doubling, growth only
+with requests waiting, ceilings held for minutes.
 """
 from __future__ import annotations
 

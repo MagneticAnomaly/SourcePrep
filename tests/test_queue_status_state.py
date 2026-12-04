@@ -190,7 +190,10 @@ def test_clear_concurrency_full_reset_other_cloud_slot(monkeypatch, tmp_path) ->
     monkeypatch.setattr(paths_mod, "data_dir", lambda: tmp_path)
     store_mod._store = None
 
-    pipeline_scheduler.configure_node("cloud:openrouter_anthropic", max_concurrent=1)
+    # Auto (0). With an explicit ceiling the reset goes back under that
+    # ceiling instead (tests/test_p153_scheduler_paths.py covers both).
+    pipeline_scheduler._slots.pop("cloud:openrouter_anthropic", None)
+    pipeline_scheduler.configure_node("cloud:openrouter_anthropic", max_concurrent=0)
     slot = pipeline_scheduler._slots["cloud:openrouter_anthropic"]
     slot.current_limit = 22
     slot.mode = "congestion_avoidance"

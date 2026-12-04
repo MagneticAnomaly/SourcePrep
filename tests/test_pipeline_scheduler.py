@@ -210,8 +210,6 @@ class TestSchedulerStatus:
 
 # ── Phase 56: Endpoint-aware node resolution ─────────────────────
 
-from prep.services.pipeline.scheduler import CLOUD_PROVIDERS
-
 
 class TestResolveNodeForModel:
     """Test the stage → slot → endpoint → node resolution chain."""
@@ -1336,24 +1334,26 @@ class TestAIMDFloorAndRecovery:
         sched = PipelineScheduler()
         sched.configure_node("cloud:ep-1", 10)
         slot = sched._slots["cloud:ep-1"]
-        # Simulate in-flight load and a rejection (429/5xx/timeout) to trigger backoff
         slot.active_stages["proj-a"] = "concepts"
-        # Backoff would normally cut to in_flight=1, but floor=3 prevents it
-        sched._record_throughput_for_slot(slot, is_429_or_timeout=True)
-        assert slot.current_limit >= 3, (
-            f"current_limit dropped to {slot.current_limit} — should respect floor=3"
-        )
+        slot.current_limit = 4
+        slot.in_flight_requests = 4
+        # A rate limit with the slot full: a fifth off 4 is 3, the floor.
+        sched._record_throughput_for_slot(slot, outcome="rate_limited")
+        assert slot.current_limit == 3
 
     def test_repeated_backoff_does_not_go_below_floor(self):
         sched = PipelineScheduler()
         sched.configure_node("cloud:ep-1", 10)
         slot = sched._slots["cloud:ep-1"]
         slot.active_stages["proj-a"] = "concepts"
-        # Hammer it with backoffs (separated by >2s cooldown each)
+        # Hammer it with rate limits (separated by >2s cooldown each),
+        # the slot full every time.
         for _ in range(5):
             slot._last_backoff_time = 0  # bypass cooldown
-            sched._record_throughput_for_slot(slot, is_429_or_timeout=True)
-        assert slot.current_limit >= 3
+            slot.in_flight_requests = slot.current_limit
+            sched._record_throughput_for_slot(slot, outcome="rate_limited")
+        assert slot.current_limit == 3
+        assert slot.discovered_ceiling == 3
 
     def test_local_node_can_drop_to_1(self):
         sched = PipelineScheduler()
@@ -1365,9 +1365,10 @@ class TestAIMDFloorAndRecovery:
         assert slot.current_limit >= 1
 
     def test_idle_recovery_grows_after_cooldown(self):
+        # The stamp-based recovery is what local slots use.
         sched = PipelineScheduler()
-        sched.configure_node("cloud:ep-1", 10)
-        slot = sched._slots["cloud:ep-1"]
+        sched.configure_node("local:ep-1", 10)
+        slot = sched._slots["local:ep-1"]
         # Force a backed-off state
         slot.current_limit = 4
         slot._last_backoff_time = time.time() - 60  # >30s ago
@@ -1429,46 +1430,57 @@ class TestAIMDFloorAndRecovery:
         sched._maybe_demand_recover(slot)
         assert slot.current_limit == 5
 
-    def test_idle_recovery_unbounded_for_cloud(self):
-        # Cloud slots are unbounded per the Latency-Aware Discovery spec.
-        # max_concurrent on cloud is only the jumpstart seed, not a ceiling.
+    def test_stamp_based_recovery_does_not_grow_an_adaptive_cloud_slot(self):
+        # Phase 153: an adaptive slot has one way up, a full round of
+        # successes with requests waiting at the gate. The recovery keyed
+        # on a 60-second "was binding" stamp let the limit climb with
+        # nothing in flight (5 -> 6 -> 7 here, on every stage acquire).
         sched = PipelineScheduler()
         sched.configure_node("cloud:ep-1", 0)
         slot = sched._slots["cloud:ep-1"]
         slot.current_limit = 5  # Auto seed
         slot._last_backoff_time = 0
         slot._last_recovery_time = 0
-        # Phase 119: stamp demand so the gate doesn't block recovery.
-        # No discovered_ceiling is set, so cloud growth is unbounded.
         slot._gate_binding_until = time.time() + sched._DEMAND_WINDOW_S
 
-        # Should grow 5 -> 6 even though current_limit equals max_concurrent
         sched._maybe_demand_recover(slot)
+        slot._last_recovery_time = 0
+        sched._maybe_demand_recover(slot)
+        assert slot.current_limit == 5
+
+    def test_adaptive_cloud_slot_grows_on_a_round_of_successes_under_demand(self):
+        sched = PipelineScheduler()
+        sched.configure_node("cloud:ep-1", 0)
+        slot = sched._slots["cloud:ep-1"]
+        held = [sched.acquire_request("cloud:ep-1", timeout=1) for _ in range(5)]
+        slot.waiting_requests = 1  # a sixth caller is queued at the gate
+        for _ in range(5):
+            sched.record_throughput("cloud:ep-1", outcome="success")
+        slot.waiting_requests = 0
         assert slot.current_limit == 6
-        # Try again — should keep growing past max (no cloud ceiling)
-        slot._last_recovery_time = 0  # bypass interval gate
-        slot._gate_binding_until = time.time() + sched._DEMAND_WINDOW_S  # refresh demand
-        sched._maybe_demand_recover(slot)
-        assert slot.current_limit == 7
+        for token in held:
+            sched.release_request(token)
 
     def test_backoff_resets_recovery_clock(self):
         sched = PipelineScheduler()
         sched.configure_node("cloud:ep-1", 10)
         slot = sched._slots["cloud:ep-1"]
         slot.current_limit = 6
+        slot.in_flight_requests = 6
         slot.active_stages["proj-a"] = "concepts"
 
         before_recovery = slot._last_recovery_time
-        sched._record_throughput_for_slot(slot, is_429_or_timeout=True)
+        sched._record_throughput_for_slot(slot, outcome="rate_limited")
         # Backoff should have reset the recovery clock to "now"
+        assert slot.current_limit == 5
         assert slot._last_recovery_time > before_recovery
 
     def test_backoff_clamps_against_request_in_flight_not_stage_count(self):
         # Regression: MD previously clamped new_limit to len(active_stages),
         # which is ~1 for any single-stage fan-out — collapsing the cap to
         # the floor on every backoff regardless of actual request-level
-        # concurrency. The clamp should use in_flight_requests (the gate
-        # counter) so a fan-out burst of 40 halves to 29, not to the floor.
+        # concurrency. The decrease is sized from in_flight_requests (the
+        # gate counter): a fifth off the 40 that were in flight.
         sched = PipelineScheduler()
         sched.configure_node("cloud:ep-1", 0)
         slot = sched._slots["cloud:ep-1"]
@@ -1476,19 +1488,20 @@ class TestAIMDFloorAndRecovery:
         slot.active_stages["proj-a"] = "concepts"  # one stage, fan-out pattern
         slot.in_flight_requests = 40                # 40 real LLM calls in flight
 
-        sched._record_throughput_for_slot(slot, is_429_or_timeout=True)
+        sched._record_throughput_for_slot(slot, outcome="rate_limited")
 
-        # Phase 119 uses a 20% cut: min(int(59 * .8), 40) = 40.
-        assert slot.current_limit == 40, (
-            f"MD should apply a 20% cut bounded by in-flight, got {slot.current_limit}. "
+        assert slot.current_limit == 32, (
+            f"expected 40 in flight less a fifth, got {slot.current_limit}. "
             f"If this is 3, the clamp is still using current_load (stage count) "
             f"instead of in_flight_requests."
         )
 
-    def test_backoff_clamps_to_in_flight_when_burst_drained(self):
-        # Drained-tail case: if a tail request fails after the burst has
-        # mostly drained, new_limit should clamp to actual in-flight (still
-        # above floor) rather than collapsing to floor.
+    def test_rejection_after_the_burst_drained_is_not_evidence(self):
+        # Drained-tail case: a tail request is refused after the burst has
+        # mostly drained. Phase 153: with 5 in flight under a limit of 59
+        # the provider has already taken ten times this many at once, so
+        # the refusal says nothing about the limit. (It used to cut 59 to
+        # 5.) Growth pauses; the limit and the absence of a ceiling stay.
         sched = PipelineScheduler()
         sched.configure_node("cloud:ep-1", 0)
         slot = sched._slots["cloud:ep-1"]
@@ -1496,7 +1509,8 @@ class TestAIMDFloorAndRecovery:
         slot.active_stages["proj-a"] = "concepts"
         slot.in_flight_requests = 5                 # burst nearly drained
 
-        sched._record_throughput_for_slot(slot, is_429_or_timeout=True)
+        sched._record_throughput_for_slot(slot, outcome="rate_limited")
 
-        # min(29, 5) = 5, above floor=3 — clamps to real in-flight, not floor.
-        assert slot.current_limit == 5
+        assert slot.current_limit == 59
+        assert slot.discovered_ceiling is None
+        assert slot._growth_paused_until > 0

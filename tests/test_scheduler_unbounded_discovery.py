@@ -3,6 +3,14 @@
 Phase 119 Phase A amendment: cloud slots only run unbounded when
 ``max_concurrent == 0`` (the "Auto" sentinel). Tests that exercise the
 unbounded discovery path now construct slots with ``max_concurrent=0``.
+
+Phase 153 note: the slots these tests build by hand (``ComputeSlot(...)``
+with no ``capacity_model``) run the pre-Phase-153 AIMD, which is still what
+local slots, Ollama Cloud's fixed-plan slot and unconfigured slots run. A
+cloud slot configured from an endpoint, or by ``configure_node`` with no
+saved endpoint, is adaptive and follows the rules pinned in
+``tests/test_p153_adaptive_dynamics.py`` instead: no doubling, growth only
+with requests waiting, ceilings held for minutes.
 """
 from __future__ import annotations
 
@@ -130,9 +138,21 @@ def test_local_aimd_does_not_exceed_max_concurrent() -> None:
 def test_new_cloud_slot_seeds_at_five_jumpstart() -> None:
     """Phase 82 spec: cloud slots seed at current_limit=5, mode=jumpstart."""
     sched = PipelineScheduler()
-    sched.configure_node("cloud:ep-new", max_concurrent=1)
+    sched.configure_node("cloud:ep-new", max_concurrent=0)
     slot = sched._slots["cloud:ep-new"]
     assert slot.current_limit == 5
+    assert slot.mode == "jumpstart"
+
+
+def test_new_cloud_slot_seeds_under_a_user_ceiling() -> None:
+    """Phase 153: a ceiling bounds the seed. Before, a slot configured
+    with a cap of 1 seeded ``current_limit`` at 5 and only the capacity
+    handed out was clamped."""
+    sched = PipelineScheduler()
+    sched.configure_node("cloud:ep-capped", max_concurrent=1)
+    slot = sched._slots["cloud:ep-capped"]
+    assert slot.current_limit == 1
+    assert slot.dynamic_capacity == 1
     assert slot.mode == "jumpstart"
 
 
@@ -150,12 +170,12 @@ def test_reconfigure_cloud_slot_preserves_discovered_limit() -> None:
     reset current_limit — the scheduler has already discovered a real
     ceiling and resetting to 5 would throw that away on a UI slider edit."""
     sched = PipelineScheduler()
-    sched.configure_node("cloud:ep-a", max_concurrent=1)
+    sched.configure_node("cloud:ep-a", max_concurrent=0)
     slot = sched._slots["cloud:ep-a"]
     slot.current_limit = 40
     slot.mode = "congestion_avoidance"
 
-    sched.configure_node("cloud:ep-a", max_concurrent=1)
+    sched.configure_node("cloud:ep-a", max_concurrent=0)
 
     assert slot.current_limit == 40
     assert slot.mode == "congestion_avoidance"
@@ -186,50 +206,42 @@ def test_new_cloud_slot_hydrates_from_store(monkeypatch, tmp_path) -> None:
     assert slot.success_streak == 0
 
 
-def test_aimd_backoff_writes_new_ceiling(monkeypatch, tmp_path) -> None:
-    from prep.core import paths as paths_mod
-    monkeypatch.setattr(paths_mod, "data_dir", lambda: tmp_path)
+def test_aimd_backoff_writes_new_ceiling() -> None:
     from prep.services.pipeline import concurrency_store as mod
-    monkeypatch.setattr(mod, "_store", None)
 
     sched = PipelineScheduler()
-    sched.configure_node("cloud:ep-backoff", max_concurrent=1)
+    sched.configure_node("cloud:ep-backoff", max_concurrent=0)
     slot = sched._slots["cloud:ep-backoff"]
     slot.current_limit = 80
+    slot.in_flight_requests = 80
     slot.mode = "congestion_avoidance"
 
-    # Trigger a backoff via explicit rejection signal (429/5xx/timeout).
-    sched._record_throughput_for_slot(slot, is_429_or_timeout=True)
+    # A rate limit with the slot full.
+    sched._record_throughput_for_slot(slot, outcome="rate_limited")
 
     persisted = mod.concurrency_store().load("cloud:ep-backoff", "__default__")
     assert persisted is not None and persisted < 80, (
         f"Expected backoff to persist a reduced ceiling, got {persisted}"
     )
-    assert persisted == slot.current_limit
+    assert persisted == slot.current_limit == 64
 
 
-def test_aimd_doubling_writes_new_ceiling(monkeypatch, tmp_path) -> None:
-    from prep.core import paths as paths_mod
-    monkeypatch.setattr(paths_mod, "data_dir", lambda: tmp_path)
+def test_growth_step_writes_new_ceiling() -> None:
     from prep.services.pipeline import concurrency_store as mod
-    monkeypatch.setattr(mod, "_store", None)
 
     sched = PipelineScheduler()
     sched.configure_node("cloud:ep-grow", max_concurrent=0)
     slot = sched._slots["cloud:ep-grow"]
-    # Phase 119 amendment: demand-gate the upward AI path. Stamp the gate
-    # so the doubling fires (this test exercises the persist-on-grow path,
-    # which presupposes growth is permitted).
-    slot._gate_binding_until = time.time() + 60.0
+    # Growth needs real demand: five in flight and one more waiting.
+    slot.peak_in_flight = 5
+    slot.waiting_requests = 1
 
-    # Force a jumpstart doubling step.
+    # One full round of successes is one step.
     for _ in range(5):
         sched._record_throughput_for_slot(slot, queue_time_ms=50.0)
 
     persisted = mod.concurrency_store().load("cloud:ep-grow", "__default__")
-    assert persisted == 10, (
-        f"Expected jumpstart doubling (5→10) to persist ceiling=10, got {persisted}"
-    )
+    assert persisted == slot.current_limit == 6
 
 
 def test_remaining_rpm_does_not_clamp_or_persist(monkeypatch, tmp_path) -> None:

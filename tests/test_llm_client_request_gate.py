@@ -15,8 +15,20 @@ from prep.services.pipeline.scheduler import PipelineScheduler
 
 
 def _seed_scheduler(limit: int = 2) -> tuple[PipelineScheduler, str]:
-    """Seed the shared scheduler with a cloud slot at the given limit."""
+    """Seed the shared scheduler with the cloud slot of a saved Ollama
+    endpoint at the given limit.
+
+    The clients below are Ollama clients running a cloud-proxied model, so
+    the slot they gate on is an Ollama endpoint's ``cloud:`` slot: a fixed
+    plan, with the 120 s "proceed uncapped" gate timeout. (A ``cloud:``
+    node with no saved endpoint is adaptive, whose gate never times out.)
+    """
     from prep.services.pipeline import scheduler as sched_mod
+    from prep.services.settings_store import settings
+    settings.set("llm_config", {"saved_endpoints": [{
+        "id": "gate-test", "provider": "ollama",
+        "url": "http://localhost:11434", "cloud_concurrency": limit,
+    }]})
     sched = sched_mod.pipeline_scheduler
     node_id = "cloud:gate-test"
     sched.configure_node(node_id, max_concurrent=limit)

@@ -94,7 +94,7 @@ def test_limit_decrease_via_aimd_does_not_evict_in_flight() -> None:
     assert all(t is not None for t in tokens)
     assert slot.in_flight_requests == 4
 
-    sched._record_throughput_for_slot(slot, is_429_or_timeout=True)
+    sched._record_throughput_for_slot(slot, outcome="rate_limited")
     assert slot.current_limit < 4
     assert slot.in_flight_requests == 4
 

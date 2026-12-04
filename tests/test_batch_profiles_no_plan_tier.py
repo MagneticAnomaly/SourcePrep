@@ -17,7 +17,11 @@ def test_cloud_dispatch_does_not_return_plan_tier_constant() -> None:
     """
     from prep.services.pipeline.scheduler import pipeline_scheduler
 
-    pipeline_scheduler.configure_node("cloud:ep-test-unbounded", max_concurrent=1)
+    # Auto (0): the discovered limit is the capacity. (This test passed a
+    # ceiling of 1 as a throwaway seed and has failed since Phase 119 made
+    # ceilings real; a ceiling of 1 rightly returns 1.)
+    pipeline_scheduler._slots.pop("cloud:ep-test-unbounded", None)
+    pipeline_scheduler.configure_node("cloud:ep-test-unbounded", max_concurrent=0)
     slot = pipeline_scheduler._slots["cloud:ep-test-unbounded"]
     slot.current_limit = 40  # simulate post-discovery
 

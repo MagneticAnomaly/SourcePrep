@@ -31,10 +31,8 @@ Prep System Router — Phase 23 Sprint 9
 
 from __future__ import annotations
 
-import functools
 import json
 import logging
-from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Query, Request, Response
@@ -368,82 +366,28 @@ def get_global_config_v2() -> Dict[str, Any]:
     return ok(_load_ui_config())
 
 
-# Phase 119 Phase A: provider key map from SavedEndpoint.provider →
-# concurrency_limits.json provider key.  Header-rich providers
-# (auto_detect=true) can save with plan_tier='auto'; others must pick a
-# tier or supply an explicit cloud_concurrency.
-_PROVIDER_TO_LIMITS_KEY: Dict[str, str] = {
-    "openai": "openai",
-    "anthropic": "anthropic",
-    "openai-compatible": "openai_compatible",
-    "google": "google_gemini",
-    # Note: 'ollama' resolves to ollama_local for localhost URLs and
-    # ollama_cloud for ollama.com hosts — see _resolve_ollama_provider_key.
-    # Note: 'kimi' is intentionally absent — the LLMProvider TS union does
-    # not include it.  Restore "kimi": "moonshot_kimi" if/when the provider
-    # type is added.
-}
-
-
-@functools.lru_cache(maxsize=1)
-def _load_limits_table() -> Dict[str, Any]:
-    """Read concurrency_limits.json once.  Returns empty dict on read failure.
-
-    Phase 119 Phase A fix-up: cached so a single PUT /global/config that
-    iterates through saved_endpoints does not re-read the file N times.
-    """
-    path = Path(__file__).resolve().parent.parent.parent / "data" / "concurrency_limits.json"
-    try:
-        return json.loads(path.read_text())
-    except Exception as exc:
-        logger.warning("validate-endpoint: cannot read %s: %s", path, exc)
-        return {}
-
-
-def _resolve_ollama_provider_key(url: str) -> str:
-    """An 'ollama' provider can be local (auto_detect via /api/ps) or cloud
-    (no headers).  Use the URL host to disambiguate."""
-    host = ""
-    try:
-        from urllib.parse import urlparse
-        host = (urlparse(url).hostname or "").lower()
-    except Exception:
-        host = ""
-    # ollama.com / *.ollama.com → cloud; everything else (localhost, 127.x,
-    # private LAN) is treated as local OSS.
-    if host == "ollama.com" or host.endswith(".ollama.com"):
-        return "ollama_cloud"
-    return "ollama_local"
-
-
 def _validate_endpoint_concurrency(endpoint: Dict[str, Any]) -> List[str]:
-    """Phase 119 Phase A: warn when a no-auto-detect provider has neither an
-    explicit ``plan_tier`` nor a positive ``cloud_concurrency``.
+    """Warn when a fixed-plan endpoint has neither an explicit ``plan_tier``
+    nor a positive ``cloud_concurrency``.
 
-    Returns a list of warning strings — empty list means OK.  Pulled from
-    src/prep/data/concurrency_limits.json (the GET /llm/plan-limits source).
+    Returns a list of warning strings — empty list means OK.
+
+    Only a fixed-plan provider (Ollama Cloud) needs a plan picked: it queues
+    requests over the plan's concurrency instead of rejecting them, so
+    nothing it returns can tell us the plan. Every other cloud endpoint is
+    adaptive and may be saved on Auto (``cloud_concurrency == 0``). Which
+    is which comes from the provider profile, the same answer the
+    scheduler uses.
     """
     if not isinstance(endpoint, dict):
         return []
-
-    provider = str(endpoint.get("provider", "")).lower().strip()
-    if not provider:
+    if not str(endpoint.get("provider", "")).strip():
         return []
 
-    url = str(endpoint.get("url", ""))
-    if provider == "ollama":
-        table_key = _resolve_ollama_provider_key(url)
-    else:
-        table_key = _PROVIDER_TO_LIMITS_KEY.get(provider)
-    if not table_key:
-        return []  # Unknown / OSS-only provider — nothing to validate.
+    from prep.services.pipeline.provider_profile import resolve_provider_profile
 
-    table = _load_limits_table()
-    if not table:
-        return []  # If the table is unreadable, don't block saves.
-
-    provider_entry = table.get("providers", {}).get(table_key)
-    if not provider_entry:
+    profile = resolve_provider_profile(endpoint)
+    if profile.capacity_model != "fixed_plan":
         return []
 
     plan_tier = endpoint.get("plan_tier")
@@ -452,18 +396,16 @@ def _validate_endpoint_concurrency(endpoint: Dict[str, Any]) -> List[str]:
     has_explicit_concurrency = (
         isinstance(cloud_concurrency, int) and cloud_concurrency > 0
     )
+    if has_explicit_tier or has_explicit_concurrency:
+        return []
 
-    if not provider_entry.get("auto_detect", True) and not (
-        has_explicit_tier or has_explicit_concurrency
-    ):
-        name = endpoint.get("name") or endpoint.get("id") or table_key
-        return [
-            f"Endpoint '{name}' ({provider_entry.get('label', table_key)}): "
-            f"please pick a Plan tier from the dropdown so concurrency can be "
-            f"capped correctly. This provider does not expose rate-limit "
-            f"headers, so we cannot auto-detect."
-        ]
-    return []
+    name = endpoint.get("name") or endpoint.get("id") or profile.table_key
+    return [
+        f"Endpoint '{name}' ({profile.label}): "
+        f"please pick a Plan tier from the dropdown so concurrency can be "
+        f"capped correctly. This provider queues requests beyond the plan "
+        f"instead of rejecting them, so its limit cannot be discovered."
+    ]
 
 
 @router.put("/global/config")
@@ -513,7 +455,6 @@ async def update_global_config_v2(req: Request) -> Dict[str, Any]:
 
     def _do_save() -> Dict[str, Any]:
         current = _load_ui_config()
-        previous_llm_config = dict(current.get("llm_config") or {})
 
         old_emb = (current.get("llm_config") or {}).get("embedding") or {}
         new_emb = (data.get("llm_config") or {}).get("embedding") or {}
@@ -526,14 +467,14 @@ async def update_global_config_v2(req: Request) -> Dict[str, Any]:
         _deep_merge(current, data)
         _save_ui_config(current)
 
-        # Phase 72: Live-sync endpoint concurrency into the scheduler
+        # Phase 72: Live-sync endpoint concurrency into the scheduler. The
+        # scheduler notices for itself when an endpoint's provider, URL,
+        # API key or Auto setting changed and resets what it had learned.
         try:
             from prep.services.pipeline.scheduler import pipeline_scheduler
-            pipeline_scheduler.sync_endpoint_concurrency(
-                previous_llm_config=previous_llm_config,
-            )
+            pipeline_scheduler.sync_endpoint_concurrency()
         except Exception:
-            pass
+            logger.warning("Scheduler sync after config save failed", exc_info=True)
 
         if embedding_changed:
             import prep.server as _srv

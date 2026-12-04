@@ -1,4 +1,13 @@
-"""Phase 119: recovery only fires when the gate has recently been binding."""
+"""Phase 119: recovery only fires when the gate has recently been binding.
+
+Phase 153 note: the slots these tests build by hand (``ComputeSlot(...)``
+with no ``capacity_model``) run the pre-Phase-153 AIMD, which is still what
+local slots, Ollama Cloud's fixed-plan slot and unconfigured slots run. A
+cloud slot configured from an endpoint, or by ``configure_node`` with no
+saved endpoint, is adaptive and follows the rules pinned in
+``tests/test_p153_adaptive_dynamics.py`` instead: no doubling, growth only
+with requests waiting, ceilings held for minutes.
+"""
 from __future__ import annotations
 
 import time
@@ -111,37 +120,33 @@ def test_acquire_request_marks_gate_binding(monkeypatch) -> None:
     assert slot._gate_binding_until > base
 
 
-def test_first_backoff_records_ceiling_with_lock(monkeypatch, tmp_path) -> None:
-    """A backoff in congestion_avoidance mode persists a 24 h-locked ceiling."""
-    from prep.core import paths as paths_mod
+def test_rate_limit_at_the_limit_records_a_short_held_ceiling() -> None:
+    """A rate limit with the slot at least half full learns a ceiling from
+    the in-flight count and holds it for a minute. (Before Phase 153 any
+    failure in congestion_avoidance locked it for 24 hours.)"""
     from prep.services.pipeline import concurrency_store as store_mod
 
-    monkeypatch.setattr(paths_mod, "data_dir", lambda: tmp_path)
-    store_mod._store = None
-
     sched = PipelineScheduler()
+    base = 1_000_000.0
+    sched._now = lambda: base  # type: ignore[method-assign]
     sched.configure_node("cloud:ep-edge", max_concurrent=0)
     slot = sched._slots["cloud:ep-edge"]
     slot.current_limit = 16
     slot.in_flight_requests = 8
     slot.mode = "congestion_avoidance"
 
-    base = 1_000_000.0
-    monkeypatch.setattr("prep.services.pipeline.scheduler.time.time", lambda: base)
+    sched.record_throughput("cloud:ep-edge", outcome="rate_limited")
 
-    sched._record_throughput_for_slot(slot, queue_time_ms=0.0, is_429_or_timeout=True)
-
-    # In-memory state
-    assert slot.discovered_ceiling is not None
-    assert slot.discovered_ceiling == slot.current_limit
-    assert slot.ceiling_locked_until == base + 24 * 3600
+    # In-memory state: 8 in flight, a fifth off.
+    assert slot.current_limit == 7
+    assert slot.discovered_ceiling == 7
+    assert slot.ceiling_locked_until == base + 60.0
 
     # Persisted state
     record = store_mod.concurrency_store().load_full("cloud:ep-edge", "__default__")
     assert record is not None
-    assert record["ceiling"] == slot.discovered_ceiling
-    assert record["locked_until"] == slot.ceiling_locked_until
-    assert record["edge_observed_at"] == base
+    assert record["ceiling"] == 7
+    assert record["locked_until"] == base + 60.0
 
 
 def test_jumpstart_backoff_does_not_lock(monkeypatch, tmp_path) -> None:
@@ -174,84 +179,65 @@ def test_jumpstart_backoff_does_not_lock(monkeypatch, tmp_path) -> None:
         assert record["locked_until"] == 0.0
 
 
-def test_locked_ceiling_blocks_growth_above(monkeypatch, tmp_path) -> None:
-    """Once locked, congestion_avoidance AI cannot push current_limit past ceiling."""
-    from prep.core import paths as paths_mod
-    from prep.services.pipeline import concurrency_store as store_mod
-
-    monkeypatch.setattr(paths_mod, "data_dir", lambda: tmp_path)
-    store_mod._store = None
-
+def test_locked_ceiling_blocks_growth_above() -> None:
+    """While a learned ceiling is held, growth reaches it and stops."""
     sched = PipelineScheduler()
+    base = 1_000_000.0
+    sched._now = lambda: base  # type: ignore[method-assign]
     sched.configure_node("cloud:ep-cap", max_concurrent=0)
     slot = sched._slots["cloud:ep-cap"]
     slot.mode = "congestion_avoidance"
     slot.current_limit = 9
     slot.discovered_ceiling = 10
-
-    # Patch time so the lock is unambiguously in the future.
-    base = 1_000_000.0
     slot.ceiling_locked_until = base + 3600
-    # Phase 119 amendment: stamp the demand gate so growth is permitted on
-    # the demand-gated AI path. The locked-ceiling rule is what should cap
-    # growth at 10 — without the gate stamp, growth would be blocked for a
-    # different reason and the test would falsely pass.
-    slot._gate_binding_until = base + 7200
-    monkeypatch.setattr("prep.services.pipeline.scheduler.time.time", lambda: base)
+    # Real demand, so the held ceiling is what caps growth at 10 and not
+    # the absence of a queue.
+    slot.waiting_requests = 1
+    slot.peak_in_flight = 20
 
-    # 9 successful calls = batch_size complete in CA → would normally grow.
+    # 9 successful calls = one round → one step.
     for _ in range(9):
         sched._record_throughput_for_slot(slot, queue_time_ms=10.0)
 
     # Allowed to climb to ceiling, not above.
     assert slot.current_limit == 10
 
-    # Another full window — still capped.
-    for _ in range(20):
+    # More full rounds — still capped.
+    slot.peak_in_flight = 20
+    for _ in range(40):
         sched._record_throughput_for_slot(slot, queue_time_ms=10.0)
     assert slot.current_limit == 10
 
 
-def test_lock_expires_after_ttl(monkeypatch, tmp_path) -> None:
-    """After locked_until passes, growth is permitted again (one cautious probe)."""
-    from prep.core import paths as paths_mod
-    from prep.services.pipeline import concurrency_store as store_mod
-
-    monkeypatch.setattr(paths_mod, "data_dir", lambda: tmp_path)
-    store_mod._store = None
-
+def test_hold_expires_and_growth_resumes_under_demand() -> None:
+    """After the hold passes, one cautious step above the ceiling."""
     sched = PipelineScheduler()
+    base = 100_000.0
+    sched._now = lambda: base  # type: ignore[method-assign]
     sched.configure_node("cloud:ep-ttl", max_concurrent=0)
     slot = sched._slots["cloud:ep-ttl"]
     slot.mode = "congestion_avoidance"
     slot.current_limit = 10
     slot.discovered_ceiling = 10
     slot.ceiling_locked_until = 100.0  # already in the past
-
-    base = 100_000.0  # well after locked_until
-    # Phase 119 amendment: stamp demand gate so the post-TTL probe path
-    # is exercised. The "cautious +1 probe" is the AI growth path, which
-    # requires gate-binding evidence.
-    slot._gate_binding_until = base + 60.0
-    monkeypatch.setattr("prep.services.pipeline.scheduler.time.time", lambda: base)
+    slot.waiting_requests = 1
+    slot.peak_in_flight = 10
 
     for _ in range(10):
         sched._record_throughput_for_slot(slot, queue_time_ms=10.0)
     # One cautious +1 probe permitted.
     assert slot.current_limit == 11
+    assert slot._history[-1]["reason"] == "demand_recovery"
 
 
-def test_configure_node_hydrates_lock_from_store(monkeypatch, tmp_path) -> None:
-    """A daemon restart preserves the (ceiling, locked_until) record."""
-    from prep.core import paths as paths_mod
+def test_configure_node_hydrates_a_live_hold_from_store() -> None:
+    """A daemon restart keeps a ceiling whose hold has not run out."""
     from prep.services.pipeline import concurrency_store as store_mod
 
-    monkeypatch.setattr(paths_mod, "data_dir", lambda: tmp_path)
-    store_mod._store = None
-    base = 1_000_000.0
+    now = time.time()
     store_mod.concurrency_store().save_edge(
         "cloud:ep-restart", "__default__",
-        ceiling=12, locked_until=base + 1000, edge_observed_at=base - 60,
+        ceiling=12, locked_until=now + 1000, edge_observed_at=now - 60,
     )
 
     sched = PipelineScheduler()
@@ -259,11 +245,28 @@ def test_configure_node_hydrates_lock_from_store(monkeypatch, tmp_path) -> None:
     slot = sched._slots["cloud:ep-restart"]
 
     assert slot.discovered_ceiling == 12
-    assert slot.ceiling_locked_until == base + 1000
+    assert slot.ceiling_locked_until == now + 1000
     # current_limit hydrates to the ceiling (we know it was achievable).
     assert slot.current_limit == 12
     # Mode is congestion_avoidance: we have a known edge, not exploration.
     assert slot.mode == "congestion_avoidance"
+
+
+def test_configure_node_drops_a_hold_that_ran_out_while_stopped() -> None:
+    """A hold that expired while the daemon was down is not a ceiling."""
+    from prep.services.pipeline import concurrency_store as store_mod
+
+    now = time.time()
+    store_mod.concurrency_store().save_edge(
+        "cloud:ep-stale", "__default__",
+        ceiling=12, locked_until=now - 5, edge_observed_at=now - 65,
+    )
+    sched = PipelineScheduler()
+    sched.configure_node("cloud:ep-stale", max_concurrent=0)
+    slot = sched._slots["cloud:ep-stale"]
+    assert slot.current_limit == 12
+    assert slot.discovered_ceiling is None
+    assert slot.ceiling_locked_until == 0.0
 
 
 def test_configure_node_hydrates_ceiling_only_when_unlocked(monkeypatch, tmp_path) -> None:
@@ -294,23 +297,28 @@ def test_configure_node_hydrates_ceiling_only_when_unlocked(monkeypatch, tmp_pat
     assert slot.ceiling_locked_until == 0.0
 
 
-def test_new_cloud_slot_uses_ollama_probe_when_no_persistence(monkeypatch, tmp_path) -> None:
-    """First-time configuration of a cloud-via-Ollama slot probes /api/ps."""
-    from prep.core import paths as paths_mod
-    from prep.services.pipeline import concurrency_store as store_mod
+def test_new_cloud_slot_uses_ollama_probe_when_no_persistence(
+    monkeypatch, saved_endpoints,
+) -> None:
+    """First-time configuration of the default Ollama endpoint's cloud
+    slot probes /api/ps for its starting ``current_limit``. The plan stays
+    the capacity."""
     from prep.services.pipeline import ollama_probe as probe_mod
 
-    monkeypatch.setattr(paths_mod, "data_dir", lambda: tmp_path)
-    store_mod._store = None
     monkeypatch.setattr(probe_mod, "probe_ollama_concurrency", lambda host, timeout=1.5: 12)
+    saved_endpoints([{
+        "id": "default_ollama", "provider": "ollama",
+        "url": "http://localhost:11434", "cloud_concurrency": 10,
+    }])
 
     sched = PipelineScheduler()
-    sched.configure_node("cloud:default_ollama", max_concurrent=1)
+    sched.configure_node("cloud:default_ollama", max_concurrent=10)
     slot = sched._slots["cloud:default_ollama"]
 
-    # Probe seeded the slot at 12 (not the legacy 5 default, not max_concurrent=1).
+    # Probe seeded the slot at 12 (not the legacy 5 default).
     assert slot.current_limit == 12
-    assert slot.mode == "jumpstart"  # still exploring above the probe
+    assert slot.capacity_model == "fixed_plan"
+    assert slot.dynamic_capacity == 10
 
 
 # ───────────────────────────────────────────────────────────────────────
@@ -344,27 +352,22 @@ def test_jumpstart_blocked_when_gate_not_binding(monkeypatch, tmp_path) -> None:
     )
 
 
-def test_jumpstart_grows_when_gate_was_binding(monkeypatch, tmp_path) -> None:
-    """Conversely, when gate WAS binding, jumpstart doubles as designed."""
-    from prep.core import paths as paths_mod
-    from prep.services.pipeline import concurrency_store as store_mod
-
-    monkeypatch.setattr(paths_mod, "data_dir", lambda: tmp_path)
-    store_mod._store = None
-
+def test_fresh_slot_grows_one_step_under_demand_not_double() -> None:
+    """Phase 153: with requests waiting, a full round of successes grows
+    the limit by an eighth (at least 1). The Phase 82 doubling is gone:
+    providers punish fast ramps."""
     sched = PipelineScheduler()
     sched.configure_node("cloud:ep-jump-ok", max_concurrent=0)
     slot = sched._slots["cloud:ep-jump-ok"]
     slot.mode = "jumpstart"
     slot.current_limit = 10
-    slot._gate_binding_until = time.time() + 60.0  # binding observed recently
+    slot.peak_in_flight = 10
+    slot.waiting_requests = 1
 
     for _ in range(10):
         sched._record_throughput_for_slot(slot, queue_time_ms=10.0)
 
-    assert slot.current_limit == 20, (
-        f"Expected jumpstart doubling 10→20 (gate was binding), got {slot.current_limit}"
-    )
+    assert slot.current_limit == 11
 
 
 def test_additive_increase_blocked_when_gate_not_binding(monkeypatch, tmp_path) -> None:
@@ -388,28 +391,25 @@ def test_additive_increase_blocked_when_gate_not_binding(monkeypatch, tmp_path) 
     assert slot.current_limit == 10
 
 
-def test_additive_increase_grows_when_gate_was_binding(monkeypatch, tmp_path) -> None:
-    """Congestion_avoidance +1 growth permitted when gate was binding."""
-    from prep.core import paths as paths_mod
-    from prep.services.pipeline import concurrency_store as store_mod
-
-    monkeypatch.setattr(paths_mod, "data_dir", lambda: tmp_path)
-    store_mod._store = None
-
+def test_a_recent_binding_stamp_alone_does_not_grow() -> None:
+    """Phase 153: growth needs a request waiting now. The 60-second "was
+    binding" stamp that Phase 119 keyed growth on is not demand."""
     sched = PipelineScheduler()
     sched.configure_node("cloud:ep-ca-ok", max_concurrent=0)
     slot = sched._slots["cloud:ep-ca-ok"]
     slot.mode = "congestion_avoidance"
     slot.current_limit = 10
+    slot.peak_in_flight = 10
     slot._gate_binding_until = time.time() + 60.0
 
-    # batch_size = current_limit (10). One batch = one +1.
+    for _ in range(50):
+        sched._record_throughput_for_slot(slot, queue_time_ms=10.0)
+    assert slot.current_limit == 10
+
+    slot.waiting_requests = 1
     for _ in range(10):
         sched._record_throughput_for_slot(slot, queue_time_ms=10.0)
-
-    assert slot.current_limit == 11, (
-        f"Expected additive +1 (10→11) when gate was binding, got {slot.current_limit}"
-    )
+    assert slot.current_limit == 11
 
 
 def test_local_slot_growth_not_demand_gated(monkeypatch, tmp_path) -> None:

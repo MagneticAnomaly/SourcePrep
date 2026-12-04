@@ -441,12 +441,15 @@ def clear_concurrency_lock(node_id: str) -> dict[str, Any]:
     AIMD had grown it to (e.g. 53 inherited from the pre-Phase-119 random
     walk).
 
-    Behavior by node type:
-      * ``cloud:default_ollama`` — re-probe via
-        :func:`prep.services.pipeline.ollama_probe.probe_ollama_concurrency`,
-        using the saved-endpoint base_url; falls back to 5 on any error.
-      * Other ``cloud:*`` slots — reset to the Phase 82 jumpstart seed
-        (5) and switch ``mode`` back to ``"jumpstart"``.
+    Behavior by the slot's capacity model:
+      * fixed plan (Ollama Cloud) — back to the plan the user picked.
+      * adaptive (every other cloud endpoint, Auto or with a ceiling) —
+        discovery starts over: the starting limit, under the user's
+        ceiling if there is one, with nothing held or paused.
+      * ``cloud:default_ollama`` with no saved endpoint — re-probe via
+        :func:`prep.services.pipeline.ollama_probe.probe_ollama_concurrency`;
+        falls back to 5 on any error.
+      * Any other ``cloud:*`` slot — the Phase 82 seed (5), ``"jumpstart"``.
       * Local slots — leave ``current_limit`` at ``max_concurrent`` (the
         VRAM ceiling is a real hardware constraint, not something to
         rediscover).
@@ -479,13 +482,29 @@ def clear_concurrency_lock(node_id: str) -> dict[str, Any]:
     is_cloud = node_id.startswith("cloud:")
     old_limit = int(slot.current_limit)
 
+    if is_cloud and slot.capacity_model == "adaptive" and node_id != "cloud:default_ollama":
+        # One definition of "start over" for an adaptive slot, shared with
+        # the settings-change resets. A slot on Auto has max_concurrent 0;
+        # seeding from that pinned it at 1.
+        pipeline_scheduler.reset_learned_state(node_id, "reset")
+        logger.info(
+            "Concurrency reset: %s old_limit=%d → new_limit=%d mode=%s",
+            node_id, old_limit, slot.current_limit, slot.mode,
+        )
+        return {
+            "status": "ok",
+            "node_id": node_id,
+            "old_limit": old_limit,
+            "new_limit": int(slot.current_limit),
+            "new_mode": slot.mode,
+        }
+
     if is_cloud:
-        # Phase A 8: for no-auto-detect cloud providers (Ollama Cloud /
-        # Gemini / Kimi) the user's max IS the answer.  Reset back to
-        # max_concurrent in CA mode rather than to the legacy jumpstart=5
-        # seed — which would cause an unnecessary 5→10 ramp that the user
-        # sees as "stuck at 5" right after a clear.
-        if not pipeline_scheduler._provider_supports_auto_detect(node_id):
+        # Phase A 8: on a fixed plan (Ollama Cloud) the user's max IS the
+        # answer.  Reset back to max_concurrent in CA mode rather than to
+        # the legacy jumpstart=5 seed — which would cause an unnecessary
+        # 5→10 ramp that the user sees as "stuck at 5" right after a clear.
+        if slot.capacity_model == "fixed_plan":
             new_seed = max(1, slot.max_concurrent)
             new_mode: str = "congestion_avoidance"
         elif node_id == "cloud:default_ollama":

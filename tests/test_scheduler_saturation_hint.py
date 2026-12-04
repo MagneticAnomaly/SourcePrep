@@ -7,6 +7,14 @@ the discovery layer:
 - score >= 0.7 in either mode → skip the +1 grow cycle
 - ``suggested_max`` further clamps growth (never overrides upward)
 - Phase A's ``max_concurrent`` clamp via ``dynamic_capacity`` still wins
+
+Phase 153 note: the slots these tests build by hand (``ComputeSlot(...)``
+with no ``capacity_model``) run the pre-Phase-153 AIMD, which is still what
+local slots, Ollama Cloud's fixed-plan slot and unconfigured slots run. A
+cloud slot configured from an endpoint, or by ``configure_node`` with no
+saved endpoint, is adaptive and follows the rules pinned in
+``tests/test_p153_adaptive_dynamics.py`` instead: no doubling, growth only
+with requests waiting, ceilings held for minutes.
 """
 from __future__ import annotations
 
@@ -169,7 +177,7 @@ def test_phase_a_max_concurrent_still_wins() -> None:
         max_concurrent=10,   # user picked Max plan
         current_limit=8,
         min_limit=3,
-        supports_auto_detect=True,
+        capacity_model="adaptive",
         mode="congestion_avoidance",
     )
     # Phase B says "you have lots of budget — suggested_max=200".

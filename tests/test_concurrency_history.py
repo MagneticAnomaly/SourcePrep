@@ -33,7 +33,9 @@ def _fresh_slot(node_id: str = "cloud:hist-test"):
     # Drop any prior slot from earlier tests.
     pipeline_scheduler._slots.pop(node_id, None)
     pipeline_scheduler._queues.pop(node_id, None)
-    pipeline_scheduler.configure_node(node_id, max_concurrent=1)
+    # Auto: these tests move the limit, and an explicit ceiling of 1 would
+    # (rightly) hold it at 1.
+    pipeline_scheduler.configure_node(node_id, max_concurrent=0)
     slot = pipeline_scheduler._slots[node_id]
     slot._history.clear()
     return slot
@@ -76,25 +78,30 @@ def test_record_history_respects_maxlen() -> None:
 
 
 def test_demand_recovery_appends_event() -> None:
-    """When _maybe_demand_recover successfully grows the limit, a
-    ``demand_recovery`` event is appended."""
+    """Growing back past a learned ceiling, once its hold has run out and
+    requests are waiting, appends a ``demand_recovery`` event.
+
+    Phase 153 rewrote this test, not the code under it. It used to
+    configure the slot with ``max_concurrent=1``, poke ``current_limit``
+    to 5 and expect ``_maybe_demand_recover`` to grow it to 6 off a
+    "was binding" time stamp. That state cannot exist any more (an
+    explicit ceiling bounds ``current_limit``), and that path is the one
+    that let the limit climb with nothing in flight. Recovery now happens
+    where all growth does: a full round of successes under real demand.
+    """
     from prep.services.pipeline.scheduler import pipeline_scheduler
 
     slot = _fresh_slot("cloud:demand-1")
-    # Set up the conditions for demand_recovery to fire:
-    #   - past the backoff cooldown
-    #   - past the idle recovery interval
-    #   - gate_binding_until is in the future (someone hit the gate recently)
-    #   - current_limit < discovered_ceiling (or no ceiling)
     now = time.time()
     slot.current_limit = 5
-    slot.discovered_ceiling = None
-    slot._last_backoff_time = now - 1000  # well past cooldown
-    slot._last_recovery_time = now - 1000  # well past interval
-    slot._gate_binding_until = now + 30    # gate currently binding
+    slot.discovered_ceiling = 5
+    slot.ceiling_locked_until = now - 1     # the hold has run out
+    slot.peak_in_flight = 5
+    slot.waiting_requests = 1               # a request is queued at the gate
 
-    with pipeline_scheduler._lock:
-        pipeline_scheduler._maybe_demand_recover(slot)
+    for _ in range(5):                      # one full round
+        pipeline_scheduler.record_throughput("cloud:demand-1", outcome="success")
+    slot.waiting_requests = 0
 
     # Confirm the grow happened AND was logged.
     assert slot.current_limit == 6
@@ -105,34 +112,35 @@ def test_demand_recovery_appends_event() -> None:
     assert ev["after"] == 6
 
 
-# ── Backoff in CA mode → backoff + edge_lock events ──────────────
-
-
-def test_backoff_in_ca_mode_appends_backoff_and_edge_lock(
-    monkeypatch, tmp_path,
-) -> None:
-    """A backoff while ``mode == "congestion_avoidance"`` records both
-    a ``backoff`` event (the limit shrinking) and an ``edge_lock`` event
-    (the discovered ceiling being persisted).
-    """
-    from prep.core import paths as paths_mod
-    from prep.services.pipeline import concurrency_store as store_mod
+def test_stamp_based_recovery_leaves_an_adaptive_slot_alone() -> None:
     from prep.services.pipeline.scheduler import pipeline_scheduler
 
-    # Redirect persistence to tmp so we don't touch real state.
-    monkeypatch.setattr(paths_mod, "data_dir", lambda: tmp_path)
-    store_mod._store = None
+    slot = _fresh_slot("cloud:demand-2")
+    now = time.time()
+    slot._last_backoff_time = now - 1000
+    slot._last_recovery_time = now - 1000
+    slot._gate_binding_until = now + 30
+    with pipeline_scheduler._lock:
+        pipeline_scheduler._maybe_demand_recover(slot)
+    assert slot.current_limit == 5
+    assert len(slot._history) == 0
+
+
+# ── Rate limit at the limit → backoff + edge_lock events ─────────
+
+
+def test_rate_limit_at_the_limit_appends_backoff_and_edge_lock() -> None:
+    """A rate limit with the slot at least half full records both a
+    ``backoff`` event (the limit shrinking) and an ``edge_lock`` event
+    (the learned ceiling being held)."""
+    from prep.services.pipeline.scheduler import pipeline_scheduler
 
     slot = _fresh_slot("cloud:backoff-1")
     slot.current_limit = 16
-    slot.in_flight_requests = 8  # so MD picks min(8, 8) = 8
+    slot.in_flight_requests = 8
     slot.mode = "congestion_avoidance"
-    slot._last_backoff_time = 0.0  # ensure cooldown doesn't suppress
 
-    with pipeline_scheduler._lock:
-        pipeline_scheduler._record_throughput_for_slot(
-            slot, queue_time_ms=0.0, is_429_or_timeout=True,
-        )
+    pipeline_scheduler.record_throughput("cloud:backoff-1", outcome="rate_limited")
 
     reasons = [ev["reason"] for ev in slot._history]
     assert "backoff" in reasons, f"expected backoff event, got {reasons}"
@@ -140,35 +148,25 @@ def test_backoff_in_ca_mode_appends_backoff_and_edge_lock(
     # The backoff event records the shrink.
     backoff_ev = next(ev for ev in slot._history if ev["reason"] == "backoff")
     assert backoff_ev["before"] == 16
-    assert backoff_ev["after"] < 16
+    assert backoff_ev["after"] == 7
 
 
-def test_backoff_in_jumpstart_mode_does_not_lock_edge(
-    monkeypatch, tmp_path,
-) -> None:
-    """A backoff while ``mode == "jumpstart"`` records ``backoff`` but
-    NOT ``edge_lock`` — jumpstart doublings aren't a confirmed edge."""
-    from prep.core import paths as paths_mod
-    from prep.services.pipeline import concurrency_store as store_mod
+def test_transient_failure_appends_neither_backoff_nor_edge_lock() -> None:
+    """A timeout or a 5xx pauses growth. It is not a backoff and it locks
+    nothing, whatever mode the slot is in."""
     from prep.services.pipeline.scheduler import pipeline_scheduler
-
-    monkeypatch.setattr(paths_mod, "data_dir", lambda: tmp_path)
-    store_mod._store = None
 
     slot = _fresh_slot("cloud:backoff-js")
     slot.current_limit = 8
-    slot.in_flight_requests = 4
+    slot.in_flight_requests = 8
     slot.mode = "jumpstart"
-    slot._last_backoff_time = 0.0
 
-    with pipeline_scheduler._lock:
-        pipeline_scheduler._record_throughput_for_slot(
-            slot, queue_time_ms=0.0, is_429_or_timeout=True,
-        )
+    pipeline_scheduler.record_throughput("cloud:backoff-js", outcome="transient")
 
     reasons = [ev["reason"] for ev in slot._history]
-    assert "backoff" in reasons
-    assert "edge_lock" not in reasons
+    assert reasons == ["growth_paused"]
+    assert slot.current_limit == 8
+    assert slot.discovered_ceiling is None
 
 
 # ── /compute/concurrency/history endpoint ───────────────────────

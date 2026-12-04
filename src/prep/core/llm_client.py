@@ -11,11 +11,12 @@ Providers: ollama, openai, openai-compatible, anthropic, google.
 from __future__ import annotations
 
 import json
+import contextlib
 import logging
 import re
 import time
 from collections import Counter
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -48,17 +49,75 @@ def _is_cloud_model(model: str) -> bool:
     return ":cloud" in model.lower()
 
 
-_CLOUD_PROVIDERS = frozenset(("openai", "anthropic", "google"))
-
-
 def _is_cloud_endpoint(llm: "LLMClient") -> bool:
     """Return True if the LLMClient targets a cloud-hosted endpoint.
 
-    Checks both the model tag (``kimi-k2.5:cloud``) and the provider
-    (OpenAI, Anthropic, Google APIs are always cloud).  Used by swarm
-    callers to set shorter timeouts for sequential cloud processing.
+    Either the model tag says so (``kimi-k2.5:cloud``, a cloud model
+    proxied through Ollama) or the endpoint's provider profile is an
+    adaptive cloud one: OpenAI, Anthropic, Google, or any public
+    OpenAI-compatible host.  Used by swarm callers to set shorter
+    timeouts for sequential cloud processing.
     """
-    return _is_cloud_model(llm.model) or llm.provider in _CLOUD_PROVIDERS
+    if _is_cloud_model(str(llm.model)):
+        return True
+    provider = getattr(llm, "provider", None)
+    url = getattr(llm, "endpoint_url", None)
+    if not isinstance(provider, str):
+        return False
+    try:
+        from prep.services.pipeline.provider_profile import resolve_provider_profile
+        profile = resolve_provider_profile(
+            {"provider": provider, "url": url if isinstance(url, str) else ""},
+        )
+    except Exception:  # pragma: no cover — import guard
+        return False
+    return profile.capacity_model == "adaptive"
+
+
+class LLMRequestAborted(RuntimeError):
+    """An LLM call gave up while waiting, because its caller asked it to.
+
+    Raised from a wait at the request gate or between retries when the
+    client's ``abort_check`` reports that the pipeline was cancelled or
+    soft-held. Nothing was sent after the abort was seen.
+    """
+
+
+@contextlib.contextmanager
+def thread_abort_scope(llm: Any, check: Callable[[], bool]) -> Iterator[None]:
+    """Give the calls this thread makes on ``llm`` an extra reason to abort.
+
+    A fan-out that gives up on its stragglers (a total timeout) uses this
+    so a worker still waiting at the request gate stops there instead of
+    sending a request whose answer nobody will read. Scoped to the calling
+    thread: other threads, and later stages sharing the client, are not
+    affected. A no-op for anything that is not an ``LLMClient``.
+    """
+    local = getattr(llm, "_thread_local", None)
+    if not isinstance(llm, LLMClient) or local is None:
+        yield
+        return
+    previous = getattr(local, "abort_check", None)
+    local.abort_check = check
+    try:
+        yield
+    finally:
+        local.abort_check = previous
+
+
+class _GateLease:
+    """The request-gate lease one ``generate()`` call holds on one thread.
+
+    ``token`` is replaced when a retry gives the lease up for its wait and
+    takes a new one; it is None while no lease is held.
+    """
+
+    __slots__ = ("node_id", "token", "strict")
+
+    def __init__(self, node_id: str, token: Any, strict: bool) -> None:
+        self.node_id = node_id
+        self.token = token
+        self.strict = strict
 
 
 # ── Output safety guards ──────────────────────────────────────────────
@@ -432,6 +491,11 @@ class LLMClient:
         # (typically the Ollama default), masking the real endpoint's
         # AIMD state and saturating the wrong gate.
         self.endpoint_id = endpoint_id
+        # Optional ``() -> bool`` a pipeline stage sets on its client: True
+        # once the run was cancelled or this (project, endpoint) was
+        # soft-held. Consulted wherever a call waits rather than works: at
+        # the request gate of an adaptive endpoint and between retries.
+        self.abort_check: Optional[Callable[[], bool]] = None
 
         # F-59: thread-local Sessions for concurrent swarm workers.
         #
@@ -502,16 +566,22 @@ class LLMClient:
         is_429_or_timeout: bool = False,
         headers: Optional[Dict[str, str]] = None,
         status: Optional[int] = None,
+        outcome: Optional[str] = None,
     ) -> None:
-        """Phase 82: Asynchronously notify the PipelineScheduler of connection health for AIMD adjusting.
+        """Tell the PipelineScheduler how this request ended.
 
-        Phase 119 Phase B: when ``headers`` are passed (OpenAI / Anthropic
-        paths), the scheduler runs the per-provider discovery adapter and
-        slows growth proactively before a 429 fires. Other providers
-        omit ``headers`` and behavior is unchanged.
+        The scheduler decides where the report goes. A client on an
+        adaptive cloud endpoint reports to its own node, with ``outcome``
+        (see ``prep.core.cloud_retry.response_outcome``) and the response
+        headers. Every other client (Ollama, a local server) reports as
+        it did before Phase 153: to every slot of its class, chosen by
+        provider and model.
         """
         try:
             from prep.services.pipeline.scheduler import pipeline_scheduler
+            extra: Dict[str, Any] = {}
+            if outcome is not None:
+                extra["outcome"] = outcome
             pipeline_scheduler.record_throughput_for_provider(
                 self.provider,
                 self.model,
@@ -521,9 +591,14 @@ class LLMClient:
                 headers=headers,
                 status=status,
                 node_id=self._resolve_scheduler_node_id(),
+                **extra,
             )
         except Exception as e:
-            logger.debug("Failed to report latency throughput to scheduler: %s", e)
+            # A report that fails is a scheduler bug, not noise: until
+            # Phase 153 one was raised on every Ollama call and hidden here.
+            logger.warning(
+                "Failed to report throughput to scheduler: %s", e, exc_info=True,
+            )
 
     def _resolve_scheduler_node_id(self) -> Optional[str]:
         """Resolve the PipelineScheduler node_id this client should gate on.
@@ -533,33 +608,35 @@ class LLMClient:
              ``local:{ep}``.  Required for openai-compatible endpoints
              (OpenRouter, Together, Groq) where a generic provider name
              can mean either cloud or local depending on the URL.
-          2. **By URL host** — localhost/private IPs go to ``local:`` slots,
-             public hosts to ``cloud:`` slots.  Catches LLMClient
-             constructions that didn't get an endpoint_id.
-          3. **By provider prefix** — legacy fallback using
-             CLOUD_PROVIDERS, returns the first matching slot.
+          2. **By provider profile** — the first slot of the class the
+             endpoint's profile (provider and URL host) names, or the
+             cloud class for a cloud model proxied through Ollama.
+             Catches LLMClient constructions that didn't get an
+             endpoint_id. The host is classified, never resolved: no DNS.
 
         Returns None if no matching slot exists (gate is skipped).
         """
         try:
-            from prep.services.pipeline.scheduler import (
-                CLOUD_PROVIDERS,
-                pipeline_scheduler,
-            )
+            from prep.services.pipeline.provider_profile import resolve_provider_profile
+            from prep.services.pipeline.scheduler import pipeline_scheduler
         except Exception:  # pragma: no cover — import guard
             return None
 
-        slots = list(pipeline_scheduler._slots.keys())
+        slots = dict(pipeline_scheduler._slots)
+
+        def _live(nid: str) -> bool:
+            slot = slots.get(nid)
+            return slot is not None and not getattr(slot, "retired", False)
 
         # 1) endpoint_id-based exact match — preferred.  Try cloud first
         # because the gating capacity that matters lives on the cloud slot
-        # for endpoints that have both (openai-compatible non-CLOUD_PROVIDERS).
+        # for endpoints that have both.
         if self.endpoint_id:
             cloud_id = f"cloud:{self.endpoint_id}"
             local_id = f"local:{self.endpoint_id}"
-            if cloud_id in slots:
+            if _live(cloud_id):
                 return cloud_id
-            if local_id in slots:
+            if _live(local_id):
                 return local_id
 
         # Subprocess CLI providers without an explicit endpoint_id do not map to
@@ -567,31 +644,14 @@ class LLMClient:
         if self.provider in ("claude-cli", "claude_cli", "claude-code"):
             return None
 
-        # 2) URL-host-based classification.  localhost/private/loopback
-        # → local:.  Anything else with a public host → cloud:.
-        is_cloud = self.provider in CLOUD_PROVIDERS
-        if not is_cloud:
-            try:
-                import urllib.parse, ipaddress, socket as _socket
-                parsed = urllib.parse.urlparse(self.endpoint_url)
-                host = parsed.hostname or ""
-                if host:
-                    if host in ("localhost",):
-                        is_cloud = False
-                    else:
-                        try:
-                            ip = ipaddress.ip_address(
-                                _socket.gethostbyname(host)
-                            )
-                            is_cloud = not (
-                                ip.is_loopback or ip.is_private or ip.is_link_local
-                            )
-                        except (OSError, ValueError):
-                            # DNS failed: assume cloud unless host literally
-                            # contains "localhost".
-                            is_cloud = True
-            except Exception:
-                pass
+        # 2) Class from the provider profile.
+        is_cloud = False
+        try:
+            is_cloud = resolve_provider_profile(
+                {"provider": self.provider, "url": self.endpoint_url},
+            ).is_cloud
+        except Exception:
+            pass
 
         if not is_cloud and self.model:
             try:
@@ -602,13 +662,61 @@ class LLMClient:
                 pass
 
         prefix = "cloud:" if is_cloud else "local:"
-        try:
-            for nid in slots:
-                if nid.startswith(prefix):
-                    return nid
-        except Exception:  # pragma: no cover — defensive
-            return None
+        candidates = [nid for nid in slots if nid.startswith(prefix) and _live(nid)]
+        # A slot configured from an endpoint of this client's provider
+        # before any other slot of the class: an Ollama call must not gate
+        # on, or report to, another provider's endpoint.
+        for nid in candidates:
+            if getattr(slots[nid], "provider", None) == self.provider:
+                return nid
+        # Otherwise the first slot of the class, as before, except that an
+        # adaptive slot belonging to a different provider's endpoint is
+        # never borrowed: its gate does not time out, and its limit is that
+        # endpoint's to learn.
+        for nid in candidates:
+            slot = slots[nid]
+            if (
+                getattr(slot, "capacity_model", None) == "adaptive"
+                and getattr(slot, "provider", None) is not None
+            ):
+                continue
+            return nid
         return None
+
+    def _abort_requested(self) -> bool:
+        """True when the stage (``abort_check``) or the calling thread's
+        own scope (``thread_abort_scope``) says to stop waiting."""
+        for check in (
+            self.abort_check,
+            getattr(self._thread_local, "abort_check", None),
+        ):
+            if check is None:
+                continue
+            try:
+                if check():
+                    return True
+            except Exception:
+                logger.debug(
+                    "abort_check raised; treating as not aborted", exc_info=True,
+                )
+        return False
+
+    def _acquire_gate_token(self, node_id: str, strict: bool) -> Any:
+        """Take a request-gate lease outside ``generate()``'s own (a retry
+        taking its lease back). Raises LLMRequestAborted on abort."""
+        from prep.services.pipeline.scheduler import pipeline_scheduler
+        if strict:
+            token = pipeline_scheduler.acquire_request(
+                node_id, timeout=None, abort=self._abort_requested,
+            )
+            if token is None and self._abort_requested():
+                raise LLMRequestAborted(
+                    f"aborted while waiting for the request gate on {node_id}"
+                )
+            return token
+        return pipeline_scheduler.acquire_request(
+            node_id, timeout=_REQUEST_GATE_TIMEOUT_S,
+        )
 
     def generate(
         self,
@@ -639,10 +747,28 @@ class LLMClient:
                 self._track_active("stop")
 
         from prep.services.pipeline.scheduler import pipeline_scheduler
-        with pipeline_scheduler.acquire_request_ctx(
-            node_id, timeout=_REQUEST_GATE_TIMEOUT_S,
-        ) as token:
+        # An adaptive endpoint's gate is strict: the call waits for a lease
+        # however long that takes (or until abort_check says stop). Its
+        # limit is what we believe the provider accepts, and a user ceiling
+        # is a promise; going ahead "uncapped" after a timeout would break
+        # both and draw the very rejections the limit exists to avoid.
+        # Every other endpoint keeps the 120 s timeout and proceeds
+        # uncapped, as before.
+        strict = pipeline_scheduler.slot_capacity_model(node_id) == "adaptive"
+        if strict:
+            gate = pipeline_scheduler.acquire_request_ctx(
+                node_id, timeout=None, abort=self._abort_requested,
+            )
+        else:
+            gate = pipeline_scheduler.acquire_request_ctx(
+                node_id, timeout=_REQUEST_GATE_TIMEOUT_S,
+            )
+        with gate as token:
             if token is None:
+                if strict and self._abort_requested():
+                    raise LLMRequestAborted(
+                        f"aborted while waiting for the request gate on {node_id}"
+                    )
                 slot = pipeline_scheduler._slots.get(node_id)
                 if slot is not None:
                     logger.warning(
@@ -656,6 +782,10 @@ class LLMClient:
                         "(slot no longer present). Proceeding uncapped.",
                         node_id,
                     )
+            # A retry gives the lease up for its wait and takes a new one;
+            # the lease on this thread is whichever it holds now.
+            lease = _GateLease(node_id, token, strict)
+            self._thread_local.gate_lease = lease
             self._track_active("start")
             try:
                 return self._generate_internal(
@@ -666,39 +796,72 @@ class LLMClient:
                 )
             finally:
                 self._track_active("stop")
+                self._thread_local.gate_lease = None
+                if lease.token is not token:
+                    pipeline_scheduler.release_request(lease.token)
 
     def _cloud_request_with_retries(self, request: Callable[[], Any]) -> Any:
-        """Execute a frontier HTTP request with bounded, reported retries.
+        """Execute an HTTP request with bounded, reported retries.
 
-        The caller's existing request gate lease remains held across retries.
-        Response parsing stays in the provider-specific caller.
+        Returns ``(response, retried)``. Response parsing stays in the
+        provider-specific caller.
+
+        Every rejected attempt is reported to the scheduler once, with what
+        it says about capacity (``response_outcome``). A request that
+        succeeds after a retry reports no success: its rejection is the
+        signal, and a success on top would cancel it.
+
+        A retry's wait does not hold the request-gate lease. Sleeping on a
+        lease would keep other work out of a slot nothing is using, for up
+        to the length of the wait. The lease is released before the wait
+        and taken again after it, and the wait stops at once when
+        ``abort_check`` says the run was cancelled or held.
         """
         import requests
-        from prep.core.cloud_retry import CloudRetryPolicy
+
+        from prep.core.cloud_retry import (
+            RATE_LIMITED,
+            TRANSIENT,
+            CloudRetryPolicy,
+            response_outcome,
+        )
 
         policy = CloudRetryPolicy(max_retries=self._MAX_429_RETRIES)
         while True:
             try:
                 response = request()
             except requests.exceptions.Timeout:
-                self._record_throughput(is_429_or_timeout=True)
+                self._record_throughput(is_429_or_timeout=True, outcome=TRANSIENT)
                 raise
             decision = policy.after_response(response)
             if response.status_code >= 400:
+                headers = dict(response.headers)
+                outcome = response_outcome(response.status_code, headers)
                 self._record_throughput(
-                    is_429_or_timeout=decision.retry or bool(decision.reason),
-                    headers=dict(response.headers),
+                    is_429_or_timeout=outcome in (RATE_LIMITED, TRANSIENT),
+                    headers=headers,
                     status=response.status_code,
+                    outcome=outcome,
                 )
-            if decision.retry:
-                logger.info(
-                    "Cloud request %s; waiting %.2fs",
-                    decision.reason, decision.delay,
+            if not decision.retry:
+                response.raise_for_status()
+                return response, policy.attempted_retries > 0
+
+            logger.info(
+                "Cloud request %s; waiting %.2fs", decision.reason, decision.delay,
+            )
+            lease = getattr(self._thread_local, "gate_lease", None)
+            if lease is not None and lease.token is not None:
+                from prep.services.pipeline.scheduler import pipeline_scheduler
+                pipeline_scheduler.release_request(lease.token)
+                lease.token = None
+            if not policy.sleep(decision.delay, abort=self._abort_requested):
+                raise LLMRequestAborted(
+                    f"aborted before retrying a request that got HTTP "
+                    f"{response.status_code}"
                 )
-                policy.sleep(decision.delay)
-                continue
-            response.raise_for_status()
-            return response, policy.attempted_retries > 0
+            if lease is not None:
+                lease.token = self._acquire_gate_token(lease.node_id, lease.strict)
 
     def _generate_internal(
         self,
@@ -1202,8 +1365,16 @@ class LLMClient:
             url = f"{self.endpoint_url}/openai/deployments/{self.model}/chat/completions"
             params = {"api-version": "2024-02-01"}
 
-            resp = self._session.post(url, json=payload, headers=headers, params=params, timeout=self.timeout)
-            resp.raise_for_status()
+            resp, retried = self._cloud_request_with_retries(
+                lambda: self._session.post(
+                    url, json=payload, headers=headers, params=params,
+                    timeout=self.timeout,
+                )
+            )
+            if not retried:
+                self._record_throughput(
+                    headers=dict(resp.headers), status=resp.status_code,
+                )
             data = resp.json()
 
             choice = data.get("choices", [{}])[0]
@@ -1246,11 +1417,15 @@ class LLMClient:
 
             url = f"{self.endpoint_url}/v1beta/models/{self.model}:generateContent"
             params = {"key": self.api_key} if self.api_key else {}
-            resp, _retried = self._cloud_request_with_retries(
+            resp, retried = self._cloud_request_with_retries(
                 lambda: self._session.post(
                     url, json=payload, params=params, timeout=self.timeout,
                 )
             )
+            if not retried:
+                self._record_throughput(
+                    headers=dict(resp.headers), status=resp.status_code,
+                )
             data = resp.json()
 
             candidates = data.get("candidates", [{}])

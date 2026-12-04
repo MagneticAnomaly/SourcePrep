@@ -94,6 +94,25 @@ def _isolate_audit_log(monkeypatch):
     yield
 
 @pytest.fixture
+def saved_endpoints():
+    """Save LLM endpoints into the settings store and return the setter.
+
+    Writes ``llm_config.saved_endpoints`` through the real settings store
+    (``_init_global_stores`` gives every test its own database), so code
+    that looks an endpoint up reads it the way the daemon does. Nothing is
+    mocked: call it again to simulate the user editing an endpoint.
+    """
+    from prep.services.settings_store import settings
+
+    def _save(endpoints):
+        config = dict(settings.get("llm_config") or {})
+        config["saved_endpoints"] = [dict(ep) for ep in endpoints]
+        settings.set("llm_config", config)
+
+    return _save
+
+
+@pytest.fixture
 def tmp_settings(tmp_path):
     """Swap the settings_store singleton's SQLite file to a tmp_path-backed copy.
 

@@ -569,6 +569,7 @@ class GroupReasoningEngine(Worker):
             from prep.services.pipeline.scheduler import pipeline_scheduler
             full = pipeline_scheduler.full_budget_for_swarm(
                 self.llm.provider, self.llm.model,
+                endpoint_id=getattr(self.llm, "endpoint_id", None),
             )
             if full is not None:
                 concurrency = full

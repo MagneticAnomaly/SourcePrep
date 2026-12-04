@@ -1,23 +1,24 @@
-"""Phase 153: adaptive BYOK must not inherit Ollama's fixed 10 cap."""
+"""Phase 153: adaptive BYOK must not inherit Ollama's fixed 10 cap.
+
+The draft's tests, corrected by the review. Where a test had encoded a
+defect (Auto backing off to 1 on one failure, growth by doubling off a
+time stamp, Gemini treated as fixed plan, a retry test that asserted
+nothing, sleeps patched where the patch could not reach) it now asserts
+the repaired behaviour. Endpoints are saved in the real settings store.
+"""
 from __future__ import annotations
 
 import threading
 import time
-from unittest.mock import patch
 
 import pytest
 import requests
 
+from prep.core.cloud_retry import CloudRetryPolicy
 from prep.core.llm_client import LLMClient
+from prep.services.pipeline import scheduler as sched_mod
+from prep.services.pipeline.concurrency_store import concurrency_store
 from prep.services.pipeline.scheduler import PipelineScheduler
-
-
-def _settings(monkeypatch, endpoints: list[dict]) -> None:
-    monkeypatch.setattr(
-        "prep.services.settings_store.settings.get",
-        lambda key, default=None: {"saved_endpoints": endpoints}
-        if key == "llm_config" else default,
-    )
 
 
 @pytest.fixture
@@ -30,110 +31,31 @@ def endpoint() -> dict:
     }
 
 
-def test_auto_survives_reconfiguration_and_grows_above_ten(monkeypatch, endpoint) -> None:
-    _settings(monkeypatch, [endpoint])
+@pytest.fixture
+def no_sleep(monkeypatch) -> list[float]:
+    """Record retry waits instead of taking them."""
+    slept: list[float] = []
+
+    def _sleep(self, delay, abort=None):
+        slept.append(delay)
+        return True
+
+    monkeypatch.setattr(CloudRetryPolicy, "sleep", _sleep)
+    return slept
+
+
+def _scheduler(saved_endpoints, *endpoints: dict) -> PipelineScheduler:
+    saved_endpoints(list(endpoints))
     sched = PipelineScheduler()
-    sched.configure_node("cloud:router", 0)
-    assert sched._slots["cloud:router"].dynamic_capacity == 5
-    sched.configure_node("cloud:router", 0)
-    assert sched._slots["cloud:router"].max_concurrent == 0
-
-    slot = sched._slots["cloud:router"]
-    for expected in (10, 20):
-        slot.success_streak = slot.current_limit
-        slot._gate_binding_until = time.time() + 60
-        sched.record_throughput("cloud:router")
-        assert slot.dynamic_capacity == expected
-        assert slot.max_concurrent == 0
+    sched.sync_endpoint_concurrency()
+    return sched
 
 
-def test_custom_cap_bounds_jumpstart_and_recovery(monkeypatch, endpoint) -> None:
-    _settings(monkeypatch, [endpoint])
-    sched = PipelineScheduler()
-    sched.configure_node("cloud:router", 8)
-    slot = sched._slots["cloud:router"]
-    slot.current_limit = 8
-    slot.success_streak = 8
-    slot._gate_binding_until = time.time() + 60
-    sched.record_throughput("cloud:router")
-    assert slot.current_limit == 8
-    slot._last_recovery_time = 0
-    sched._maybe_demand_recover(slot)
-    assert slot.current_limit == 8
-
-
-def test_auto_can_back_off_to_one(monkeypatch, endpoint) -> None:
-    _settings(monkeypatch, [endpoint])
-    sched = PipelineScheduler()
-    sched.configure_node("cloud:router", 0)
-    slot = sched._slots["cloud:router"]
-    slot.in_flight_requests = 1
-    sched.record_throughput("cloud:router", is_429_or_timeout=True)
-    assert slot.dynamic_capacity == 1
-    assert slot.min_limit == 1
-
-
-def test_raw_remaining_rpm_does_not_mutate_capacity(monkeypatch, endpoint) -> None:
-    _settings(monkeypatch, [endpoint])
-    sched = PipelineScheduler()
-    sched.configure_node("cloud:router", 20)
-    slot = sched._slots["cloud:router"]
-    slot.current_limit = 20
-    sched.record_throughput("cloud:router", rate_limit_remaining=1)
-    assert slot.max_concurrent == 20
-    assert slot.current_limit == 20
-
-
-def test_explicit_to_auto_transition_clears_old_lock(monkeypatch, endpoint) -> None:
-    _settings(monkeypatch, [endpoint])
-    sched = PipelineScheduler()
-    sched.configure_node("cloud:router", 1)
-    slot = sched._slots["cloud:router"]
-    slot.discovered_ceiling = 1
-    slot.ceiling_locked_until = time.time() + 86400
-    cleared = []
-    with patch("prep.services.pipeline.scheduler.concurrency_store") as mock_store:
-        mock_store.return_value.clear.side_effect = lambda *args: cleared.append(args)
-        sched.sync_endpoint_concurrency(
-            previous_llm_config={"saved_endpoints": [
-                {**endpoint, "cloud_concurrency": 1},
-            ]},
-        )
-    assert cleared
-    assert slot.current_limit == 5
-    assert slot.max_concurrent == 0
-    assert slot.discovered_ceiling is None
-
-
-def test_repeated_auto_sync_keeps_learned_state(monkeypatch, endpoint) -> None:
-    _settings(monkeypatch, [endpoint])
-    sched = PipelineScheduler()
-    sched.configure_node("cloud:router", 0)
-    sched._slots["cloud:router"].current_limit = 17
-    sched.sync_endpoint_concurrency(
-        previous_llm_config={"saved_endpoints": [endpoint]},
+def _client(endpoint: dict) -> LLMClient:
+    return LLMClient(
+        provider=endpoint["provider"], model="test-model",
+        endpoint_url=endpoint["url"], endpoint_id=endpoint["id"],
     )
-    assert sched._slots["cloud:router"].current_limit == 17
-
-
-def test_openrouter_updates_only_its_cloud_slot(monkeypatch, endpoint) -> None:
-    _settings(monkeypatch, [endpoint, {
-        "id": "other", "provider": "openai-compatible",
-        "url": "https://other.example/v1", "cloud_concurrency": 0,
-    }])
-    sched = PipelineScheduler()
-    sched.configure_node("cloud:router", 0)
-    sched.configure_node("cloud:other", 0)
-    client = LLMClient(
-        provider="openai-compatible", model="test-model",
-        endpoint_url=endpoint["url"], endpoint_id="router",
-    )
-    with patch("prep.services.pipeline.scheduler.pipeline_scheduler", sched):
-        client._record_throughput(is_429_or_timeout=True)
-    router = sched._slots["cloud:router"]
-    other = sched._slots["cloud:other"]
-    assert router.current_limit == 1
-    assert other.current_limit == 5
 
 
 class _Response:
@@ -146,50 +68,160 @@ class _Response:
             raise requests.HTTPError(str(self.status_code))
 
 
-def test_transport_reports_final_rejection_once(monkeypatch, endpoint) -> None:
-    _settings(monkeypatch, [endpoint])
-    sched = PipelineScheduler()
-    sched.configure_node("cloud:router", 0)
-    client = LLMClient(
-        provider="openai-compatible", model="test-model",
-        endpoint_url=endpoint["url"], endpoint_id="router",
+def test_auto_survives_reconfiguration_and_grows_above_ten(saved_endpoints, endpoint) -> None:
+    """Auto stays Auto across a re-sync, and demand carries the limit past
+    Ollama Cloud's fixed 10. (The draft got there by doubling off a time
+    stamp; it now takes rounds of successes with requests waiting.)"""
+    sched = _scheduler(saved_endpoints, endpoint)
+    slot = sched._slots["cloud:router"]
+    assert slot.dynamic_capacity == 5
+    sched.sync_endpoint_concurrency()
+    assert slot.max_concurrent == 0
+
+    while slot.current_limit <= 10:
+        held = [sched.acquire_request("cloud:router", timeout=1) for _ in range(slot.current_limit)]
+        slot.waiting_requests = 1                  # one more queued at the gate
+        for _ in range(slot.current_limit):
+            sched.record_throughput("cloud:router", outcome="success")
+        slot.waiting_requests = 0
+        for token in held:
+            sched.release_request(token)
+    assert slot.dynamic_capacity == 11
+    assert slot.max_concurrent == 0
+
+
+def test_custom_cap_bounds_growth_and_recovery(saved_endpoints, endpoint) -> None:
+    sched = _scheduler(saved_endpoints, dict(endpoint, cloud_concurrency=8))
+    slot = sched._slots["cloud:router"]
+    slot.current_limit = 8
+    slot.peak_in_flight = 8
+    slot.waiting_requests = 1
+    for _ in range(40):
+        sched.record_throughput("cloud:router", outcome="success")
+    assert slot.current_limit == 8
+    slot._last_recovery_time = 0
+    sched._maybe_demand_recover(slot)
+    assert slot.current_limit == 8
+    slot.waiting_requests = 0
+
+
+def test_auto_does_not_back_off_below_the_swarm_floor(saved_endpoints, endpoint) -> None:
+    """The draft let one failure with one request in flight take Auto to 1
+    (and locked it there). One request under a limit of 5 is no evidence,
+    and no amount of evidence goes under the floor of 3."""
+    sched = _scheduler(saved_endpoints, endpoint)
+    slot = sched._slots["cloud:router"]
+    slot.in_flight_requests = 1
+    sched.record_throughput("cloud:router", outcome="rate_limited")
+    assert slot.dynamic_capacity == 5
+
+    for _ in range(6):
+        slot._last_backoff_time = 0.0
+        slot.in_flight_requests = slot.current_limit
+        sched.record_throughput("cloud:router", outcome="rate_limited")
+    assert slot.dynamic_capacity == 3
+    assert slot.min_limit == 3
+
+
+def test_raw_remaining_rpm_does_not_mutate_capacity(saved_endpoints, endpoint) -> None:
+    sched = _scheduler(saved_endpoints, dict(endpoint, cloud_concurrency=20))
+    slot = sched._slots["cloud:router"]
+    slot.current_limit = 20
+    sched.record_throughput("cloud:router", rate_limit_remaining=1)
+    assert slot.max_concurrent == 20
+    assert slot.current_limit == 20
+
+
+def test_explicit_to_auto_transition_clears_old_lock(saved_endpoints, endpoint) -> None:
+    sched = _scheduler(saved_endpoints, dict(endpoint, cloud_concurrency=1))
+    slot = sched._slots["cloud:router"]
+    slot.discovered_ceiling = 1
+    slot.ceiling_locked_until = time.time() + 86400
+    concurrency_store().save_edge(
+        "cloud:router", "__default__", ceiling=1,
+        locked_until=slot.ceiling_locked_until, edge_observed_at=time.time(),
     )
-    calls = []
 
-    def fake_record(*args, **kwargs):
-        calls.append((args, kwargs))
+    saved_endpoints([endpoint])                    # the user picks Auto
+    sched.sync_endpoint_concurrency()
 
-    with patch("prep.services.pipeline.scheduler.pipeline_scheduler", sched), \
-         patch("prep.core.cloud_retry.time.sleep"), \
-         patch.object(client, "_record_throughput", fake_record):
-        with pytest.raises(requests.HTTPError):
-            client._cloud_request_with_retries(
-                lambda: _Response(429, {"Retry-After": "0"})
-            )
-    assert len(calls) == 3
+    assert concurrency_store().load_full("cloud:router", "__default__") is None
+    assert slot.current_limit == 5
+    assert slot.max_concurrent == 0
+    assert slot.discovered_ceiling is None
 
 
-def test_recovered_retry_does_not_emit_success_growth(monkeypatch, endpoint) -> None:
-    _settings(monkeypatch, [endpoint])
-    sched = PipelineScheduler()
-    sched.configure_node("cloud:router", 0)
-    client = LLMClient(
-        provider="openai-compatible", model="test-model",
-        endpoint_url=endpoint["url"], endpoint_id="router",
+def test_repeated_auto_sync_keeps_learned_state(saved_endpoints, endpoint) -> None:
+    sched = _scheduler(saved_endpoints, endpoint)
+    sched._slots["cloud:router"].current_limit = 17
+    sched.sync_endpoint_concurrency()
+    sched.load_from_settings()
+    assert sched._slots["cloud:router"].current_limit == 17
+
+
+def test_openrouter_updates_only_its_cloud_slot(saved_endpoints, monkeypatch, endpoint) -> None:
+    other = {"id": "other", "provider": "openai-compatible",
+             "url": "https://other.example/v1", "cloud_concurrency": 0}
+    sched = _scheduler(saved_endpoints, endpoint, other)
+    monkeypatch.setattr(sched_mod, "pipeline_scheduler", sched)
+    router = sched._slots["cloud:router"]
+    router.in_flight_requests = 5
+
+    _client(endpoint)._record_throughput(
+        is_429_or_timeout=True, status=429, outcome="rate_limited",
     )
-    with patch("prep.services.pipeline.scheduler.pipeline_scheduler", sched), \
-         patch("prep.core.cloud_retry.time.sleep"):
-        response, retried = client._cloud_request_with_retries(
-            iter([_Response(429, {"Retry-After": "0"}), _Response(200)]).__next__
+
+    assert router.current_limit == 4
+    assert sched._slots["cloud:other"].current_limit == 5
+    assert sched._slots["cloud:other"]._growth_paused_until == 0.0
+
+
+def test_transport_reports_final_rejection_once(
+    saved_endpoints, monkeypatch, endpoint, no_sleep,
+) -> None:
+    sched = _scheduler(saved_endpoints, endpoint)
+    monkeypatch.setattr(sched_mod, "pipeline_scheduler", sched)
+    client = _client(endpoint)
+    calls: list[dict] = []
+    monkeypatch.setattr(client, "_record_throughput", lambda **kw: calls.append(kw))
+
+    with pytest.raises(requests.HTTPError):
+        client._cloud_request_with_retries(
+            lambda: _Response(429, {"Retry-After": "0"})
         )
+
+    # Three attempts (one request, two retries), each reported exactly once.
+    assert len(calls) == 3
+    assert [c["outcome"] for c in calls] == ["rate_limited"] * 3
+    assert len(no_sleep) == 2
+
+
+def test_recovered_retry_does_not_emit_success_growth(
+    saved_endpoints, monkeypatch, endpoint, no_sleep,
+) -> None:
+    """A request that succeeds after a 429 reports the 429 and nothing
+    else. (The draft's version of this test made no assertion about it.)"""
+    sched = _scheduler(saved_endpoints, endpoint)
+    monkeypatch.setattr(sched_mod, "pipeline_scheduler", sched)
+    client = _client(endpoint)
+    slot = sched._slots["cloud:router"]
+    slot.in_flight_requests = 5                    # a full slot
+    slot.waiting_requests = 1                      # and demand behind it
+    slot.success_streak = 4                        # one success from a step
+
+    responses = iter([_Response(429, {"Retry-After": "0"}), _Response(200)])
+    response, retried = client._cloud_request_with_retries(lambda: next(responses))
+
     assert response.status_code == 200
-    assert retried
+    assert retried is True
+    assert slot.current_limit == 4, "the 429 was reported"
+    assert slot.success_streak == 0, "and no success after it"
+    assert [ev["reason"] for ev in slot._history][-2:] == ["backoff", "edge_lock"]
+    slot.waiting_requests = 0
 
 
-def test_custom_gate_blocks_ninth_request_until_release(monkeypatch, endpoint) -> None:
-    _settings(monkeypatch, [endpoint])
-    sched = PipelineScheduler()
-    sched.configure_node("cloud:router", 8)
+def test_custom_gate_blocks_ninth_request_until_release(saved_endpoints, endpoint) -> None:
+    sched = _scheduler(saved_endpoints, dict(endpoint, cloud_concurrency=8))
     slot = sched._slots["cloud:router"]
     slot.current_limit = 8
     held = [sched.acquire_request("cloud:router", timeout=1) for _ in range(8)]
@@ -209,25 +241,28 @@ def test_custom_gate_blocks_ninth_request_until_release(monkeypatch, endpoint) -
     assert slot.in_flight_requests == 8
 
 
-def test_non_retryable_error_reports_once_without_retry(monkeypatch, endpoint) -> None:
-    _settings(monkeypatch, [endpoint])
-    sched = PipelineScheduler()
-    sched.configure_node("cloud:router", 0)
-    client = LLMClient(
-        provider="openai-compatible", model="test-model",
-        endpoint_url=endpoint["url"], endpoint_id="router",
-    )
-    reports = []
-    with patch("prep.services.pipeline.scheduler.pipeline_scheduler", sched), \
-         patch.object(client, "_record_throughput", lambda **kw: reports.append(kw)):
-        with pytest.raises(requests.HTTPError):
-            client._cloud_request_with_retries(lambda: _Response(400))
+def test_non_retryable_error_reports_once_without_retry(
+    saved_endpoints, monkeypatch, endpoint, no_sleep,
+) -> None:
+    sched = _scheduler(saved_endpoints, endpoint)
+    monkeypatch.setattr(sched_mod, "pipeline_scheduler", sched)
+    client = _client(endpoint)
+    reports: list[dict] = []
+    monkeypatch.setattr(client, "_record_throughput", lambda **kw: reports.append(kw))
+
+    with pytest.raises(requests.HTTPError):
+        client._cloud_request_with_retries(lambda: _Response(400))
+
     assert len(reports) == 1
     assert reports[0]["is_429_or_timeout"] is False
+    assert reports[0]["outcome"] == "neutral"
+    assert no_sleep == []
 
 
-def test_public_openrouter_stage_and_configuration_share_cloud_slot(monkeypatch, endpoint) -> None:
-    _settings(monkeypatch, [endpoint])
+def test_public_openrouter_stage_and_configuration_share_cloud_slot(
+    saved_endpoints, endpoint,
+) -> None:
+    saved_endpoints([endpoint])
     sched = PipelineScheduler()
     assert sched.resolve_node_for_model(
         "openai-compatible", "anthropic/claude-test", "router",
@@ -235,22 +270,31 @@ def test_public_openrouter_stage_and_configuration_share_cloud_slot(monkeypatch,
     sched.load_from_settings()
     assert sched._slots["cloud:router"].max_concurrent == 0
     assert sched._slots["cloud:router"].dynamic_capacity == 5
+    assert "local:router" not in sched._slots
 
 
-def test_google_and_ollama_keep_fixed_cap_on_rejection(monkeypatch) -> None:
-    _settings(monkeypatch, [
-        {"id": "google", "provider": "google", "cloud_concurrency": 10},
-        {"id": "ollama", "provider": "ollama", "url": "http://localhost:11434", "cloud_concurrency": 10},
-    ])
-    sched = PipelineScheduler()
+def test_ollama_keeps_fixed_cap_on_rejection_and_google_adapts(saved_endpoints) -> None:
+    """Only Ollama Cloud queues over-limit requests, so only it keeps a
+    fixed plan. Gemini rejects with 429 RESOURCE_EXHAUSTED and adapts under
+    its ceiling. (The draft kept Gemini fixed.)"""
+    sched = _scheduler(
+        saved_endpoints,
+        {"id": "google", "provider": "google",
+         "url": "https://generativelanguage.googleapis.com", "cloud_concurrency": 10},
+        {"id": "ollama", "provider": "ollama", "url": "http://localhost:11434",
+         "cloud_concurrency": 10},
+    )
     for node in ("cloud:google", "cloud:ollama"):
-        sched.configure_node(node, 10)
-        sched.record_throughput(node, is_429_or_timeout=True)
-        assert sched._slots[node].dynamic_capacity == 10
+        slot = sched._slots[node]
+        slot.current_limit = 10
+        slot.in_flight_requests = 10
+        sched.record_throughput(node, outcome="rate_limited")
+    assert sched._slots["cloud:ollama"].dynamic_capacity == 10
+    assert sched._slots["cloud:google"].dynamic_capacity == 8
 
 
-def test_compatible_local_endpoint_stays_local(monkeypatch) -> None:
-    _settings(monkeypatch, [{
+def test_compatible_local_endpoint_stays_local(saved_endpoints) -> None:
+    saved_endpoints([{
         "id": "local-compatible", "provider": "openai-compatible",
         "url": "http://localhost:1234/v1", "local_concurrency": 2,
     }])
@@ -260,17 +304,19 @@ def test_compatible_local_endpoint_stays_local(monkeypatch) -> None:
     ) == "local:local-compatible"
 
 
-def test_replacement_endpoint_does_not_inherit_old_lock(monkeypatch) -> None:
-    old = {"id": "router", "provider": "ollama", "url": "http://localhost:11434", "cloud_concurrency": 10}
-    new = {"id": "router", "provider": "openai-compatible", "url": "https://openrouter.ai/api/v1", "cloud_concurrency": 0}
-    _settings(monkeypatch, [new])
-    sched = PipelineScheduler()
-    sched.configure_node("cloud:router", 10)
+def test_replacement_endpoint_does_not_inherit_old_lock(saved_endpoints) -> None:
+    old = {"id": "router", "provider": "ollama", "url": "http://localhost:11434",
+           "cloud_concurrency": 10}
+    new = {"id": "router", "provider": "openai-compatible",
+           "url": "https://openrouter.ai/api/v1", "cloud_concurrency": 0}
+    sched = _scheduler(saved_endpoints, old)
     sched._slots["cloud:router"].current_limit = 1
     sched._slots["cloud:router"].discovered_ceiling = 1
-    with patch("prep.services.pipeline.scheduler.concurrency_store"):
-        sched.sync_endpoint_concurrency(
-            previous_llm_config={"saved_endpoints": [old]},
-        )
+
+    saved_endpoints([new])
+    sched.sync_endpoint_concurrency()
+
     assert sched._slots["cloud:router"].discovered_ceiling is None
     assert sched._slots["cloud:router"].dynamic_capacity == 5
+    assert sched._slots["cloud:router"].capacity_model == "adaptive"
+    assert "local:router" not in sched._slots
