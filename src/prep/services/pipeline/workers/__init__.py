@@ -1612,28 +1612,66 @@ class WorkerFactory:
             }
         return worker
 
+    # Upper bound on the threads one Concepts fan-out starts on an adaptive
+    # endpoint. A resource guard (threads, sockets), not a belief about any
+    # provider's concurrency: the scheduler's per-request gate decides how
+    # many of these threads have a request in flight.
+    _CONCEPTS_MAX_THREADS = 32
+
     @staticmethod
-    def _concepts_capacity(llm_client: Any, project_id: str) -> Optional[int]:
-        """Resolve Concepts executor capacity without guessing by provider."""
+    def _concepts_fanout(llm_client: Any) -> Tuple[int, Optional[int], Optional[int]]:
+        """How the Concepts stage fans out on this client's endpoint.
+
+        Returns ``(swarm_size, generate_threads, validate_threads)``; a
+        ``None`` thread count means "the swarm's own default".
+
+        An adaptive cloud endpoint gets one Generate worker per category
+        and one Validate worker per candidate, all submitted at once. The
+        pools are not sized from the endpoint's capacity: a pool no wider
+        than the gate never queues at it, so the scheduler never sees
+        demand and Auto never moves. The gate throttles the calls and the
+        queue behind it is what drives discovery.
+
+        Every other endpoint (Ollama Cloud on any plan, local Ollama, a
+        local server) keeps the fan-out it had: three Generate scopes on
+        three threads, Validate on five.
+        """
+        adaptive = False
+        if llm_client is not None:
+            try:
+                from prep.services.pipeline.scheduler import pipeline_scheduler
+                adaptive = pipeline_scheduler.slot_capacity_model(
+                    llm_client._resolve_scheduler_node_id(),
+                ) == "adaptive"
+            except Exception:
+                logger.debug("Concepts: endpoint capacity model unavailable", exc_info=True)
+        if not adaptive:
+            return 3, None, None
+        return 10, WorkerFactory._CONCEPTS_MAX_THREADS, WorkerFactory._CONCEPTS_MAX_THREADS
+
+    @staticmethod
+    def _bind_pipeline_abort(llm_client: Any, slot: Any, project_id: str) -> None:
+        """Let an LLM client stop waiting when its pipeline run stops.
+
+        Sets ``llm_client.abort_check`` to report a cancelled or paused
+        run (the slot's cancellation token) or a soft-hold on this
+        (project, endpoint). The client consults it where a call waits:
+        at an adaptive endpoint's request gate and between retries.
+        """
         if llm_client is None:
-            return None
+            return
+        token = getattr(slot, "cancel_token", None)
+
+        def _aborted() -> bool:
+            if token is not None and token.is_cancelled:
+                return True
+            from prep.services.pipeline.holds import hold_paused_for_llm
+            return hold_paused_for_llm(llm_client, project_id, logger)
+
         try:
-            from prep.services.pipeline.scheduler import pipeline_scheduler
-            full = pipeline_scheduler.full_budget_for_swarm(
-                llm_client.provider, llm_client.model, project_id=project_id,
-            )
-            if full is not None:
-                return max(1, full)
-            cloud = (
-                llm_client.provider in {"openai", "anthropic", "openai-compatible", "google"}
-                or str(llm_client.model).lower().endswith(":cloud")
-            )
-            return pipeline_scheduler.capacity_for_endpoint(
-                getattr(llm_client, "endpoint_id", None), cloud=cloud,
-            )
-        except Exception:
-            logger.debug("Concepts scheduler capacity unavailable", exc_info=True)
-            return None
+            llm_client.abort_check = _aborted
+        except Exception:  # pragma: no cover — a client that cannot take it
+            logger.debug("Could not bind pipeline abort", exc_info=True)
 
     @staticmethod
     def _concepts_worker(project_id: str):
@@ -1655,6 +1693,7 @@ class WorkerFactory:
                 llm_client = WorkerFactory._get_llm_client_for_task("concepts")
             except RuntimeError:
                 pass
+            WorkerFactory._bind_pipeline_abort(llm_client, slot, project_id)
             model_info = _capture_model_info(llm_client) if llm_client else {}
 
             # Phase 125 fix (2026-05-02): freshness-based skip instead of
@@ -1769,6 +1808,7 @@ class WorkerFactory:
                     load_or_build_docs_grounding,
                 )
                 from prep.core.concept_generate_swarm import (
+                    invalidate_generate_manifest,
                     synthesize_concepts_swarm,
                 )
                 from prep.core.concept_synthesizer import load_grounding
@@ -1779,21 +1819,20 @@ class WorkerFactory:
                 project_name = project_obj.name or ""
 
                 log_cb("Generating concepts via swarm (Pass 2)", 1, 4)
-                concept_capacity = WorkerFactory._concepts_capacity(llm_client, project_id)
-                frontier_byok = llm_client.provider in {
-                    "openai", "anthropic", "openai-compatible",
-                }
+                swarm_size, gen_threads, val_threads = (
+                    WorkerFactory._concepts_fanout(llm_client)
+                )
                 effective_rationale_n = max(rationale_count, concepts_created)
-                # Scale worker fan-out to repo complexity: 12 per-category workers
+                # Scale worker fan-out to repo complexity: 10 per-category workers
                 # on a small (<120 rationale) repo forces niche categories to
                 # scrape single-file trivia and setup docs; 3-axis fan-out
                 # (intent / rules / implementation) produces tighter synthesis.
-                target_swarm_size = 10 if (frontier_byok and effective_rationale_n >= 120) else 3
+                target_swarm_size = swarm_size if effective_rationale_n >= 120 else 3
                 gen_report = synthesize_concepts_swarm(
                     project_id,
                     llm=llm_client,
                     swarm_size=target_swarm_size,
-                    max_workers=concept_capacity,
+                    max_workers=gen_threads,
                     idx_dir=idx_dir,
                     project_root=project_root,
                     project_name=project_name,
@@ -1832,6 +1871,9 @@ class WorkerFactory:
                         project_id, idx_dir=idx_dir, project_root=project_root,
                     )
                     log_cb("Validating concepts via swarm (Pass 3)", 2, 4)
+                    val_kwargs: Dict[str, Any] = {}
+                    if val_threads is not None:
+                        val_kwargs["max_workers"] = val_threads
                     val_report = validate_concepts_swarm(
                         project_id,
                         candidates=gen_report.concepts,
@@ -1842,10 +1884,20 @@ class WorkerFactory:
                         project_root=project_root,
                         replace_existing=False,
                         save=False,
-                        max_workers=min(
-                            len(gen_report.concepts), concept_capacity or 5,
-                        ),
+                        **val_kwargs,
                     )
+                    if val_report.unvalidated:
+                        # Candidates Validate never reached were handed
+                        # over unsaved and exist nowhere. Make the next
+                        # run generate and validate again rather than
+                        # skip both as "fresh".
+                        invalidate_generate_manifest(idx_dir)
+                        logger.warning(
+                            "[Concepts/Pass3] %d candidate(s) not validated "
+                            "(timed out or aborted); next run regenerates",
+                            val_report.unvalidated,
+                        )
+                    val_activated = val_report.activated
                     val_triaged = val_report.triaged
                     val_archived = val_report.archived
                     val_parse_failures = val_report.parse_failures

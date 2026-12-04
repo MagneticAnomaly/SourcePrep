@@ -23,8 +23,10 @@ See ``docs/Phase125c_QualityCheckedConceptSwarm/README.md`` §3.
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import TimeoutError as FuturesTimeoutError
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
@@ -96,6 +98,22 @@ def _read_gen_swarm_manifest(idx_dir: Optional[Path]) -> Optional[dict]:
         return None
 
 
+def invalidate_generate_manifest(idx_dir: Optional[Path]) -> None:
+    """Drop the freshness manifest so the next run generates again.
+
+    Generate hands its candidates to Validate in memory. When Validate
+    cannot finish them (a timeout, an abort), the ones it never reached
+    exist nowhere; without this the unchanged-rationale short-circuit
+    would skip Generate, and with it Validate, on every later run.
+    """
+    if idx_dir is None:
+        return
+    try:
+        (idx_dir / _GEN_SWARM_MANIFEST_FILENAME).unlink(missing_ok=True)
+    except Exception:
+        logger.debug("[GenSwarm] manifest invalidation failed", exc_info=True)
+
+
 def _write_gen_swarm_manifest(idx_dir: Optional[Path], payload: dict) -> None:
     if idx_dir is None:
         return
@@ -130,6 +148,14 @@ class GenerateSwarmReport:
     effective_max_workers: int = 0
     skipped: int = 0
     failed_workers: list[str] = field(default_factory=list)
+    # True when the swarm gave up on workers still running at
+    # ``total_timeout_s``. What finished is kept; the freshness manifest
+    # is not written, so the next run generates every scope again.
+    timed_out: bool = False
+    # Workers stopped before they sent a request (the pipeline was
+    # cancelled or held). Like a timeout, the run is incomplete and does
+    # not mark itself fresh.
+    aborted_workers: int = 0
     elapsed_seconds: float = 0.0
     # Phase 125c T6: deduped candidate list, available for hand-off to
     # the Validate swarm (T3b) when ``save=False``. When ``save=True``
@@ -277,30 +303,54 @@ def synthesize_concepts_swarm(
         return report
 
     # Fire workers in parallel. Each worker is an independent LLM call.
+    # ``max_workers`` bounds threads, not provider concurrency: the
+    # scheduler's per-request gate decides how many calls are in flight.
+    from .llm_client import LLMRequestAborted
+
     all_concepts: list[SynthesizedConcept] = []
-    with ThreadPoolExecutor(
-        max_workers=min(len(scopes), max_workers) if max_workers is not None else len(scopes)
-    ) as pool:
+    gave_up = threading.Event()
+    pool = ThreadPoolExecutor(max_workers=report.effective_max_workers)
+    try:
         future_to_scope = {
             pool.submit(
                 _run_one_worker,
                 llm=llm, system=sys_p, user=usr_p, scope=scope,
-                timeout_s=per_worker_timeout_s,
+                timeout_s=per_worker_timeout_s, gave_up=gave_up,
             ): scope
             for (sys_p, usr_p), scope in zip(prompts, scopes)
         }
-        for fut in as_completed(future_to_scope, timeout=total_timeout_s):
-            scope = future_to_scope[fut]
-            try:
-                worker_concepts = fut.result()
-            except Exception as e:
-                logger.warning(
-                    "[GenSwarm/%s] worker failed: %s", scope.label, e,
-                )
-                report.failed_workers.append(scope.label)
-                continue
-            report.candidates_emitted_per_scope[scope.label] = len(worker_concepts)
-            all_concepts.extend(worker_concepts)
+        try:
+            for fut in as_completed(future_to_scope, timeout=total_timeout_s):
+                scope = future_to_scope[fut]
+                try:
+                    worker_concepts = fut.result()
+                except Exception as e:
+                    logger.warning(
+                        "[GenSwarm/%s] worker failed: %s", scope.label, e,
+                    )
+                    report.failed_workers.append(scope.label)
+                    if isinstance(e, LLMRequestAborted):
+                        report.aborted_workers += 1
+                    continue
+                report.candidates_emitted_per_scope[scope.label] = len(worker_concepts)
+                all_concepts.extend(worker_concepts)
+        except FuturesTimeoutError:
+            # Keep what finished. Leaving the ``with`` block here used to
+            # wait for every queued worker and then raise, so a slow run
+            # paid for all its calls and kept none of them.
+            report.timed_out = True
+            gave_up.set()
+            unfinished = [
+                s.label for f, s in future_to_scope.items() if not f.done()
+            ]
+            report.failed_workers.extend(unfinished)
+            logger.warning(
+                "[GenSwarm] gave up after %.0fs with %d of %d workers "
+                "unfinished: %s",
+                total_timeout_s, len(unfinished), len(scopes), unfinished,
+            )
+    finally:
+        pool.shutdown(wait=not report.timed_out, cancel_futures=True)
 
     report.candidates_emitted_total = len(all_concepts)
 
@@ -342,7 +392,11 @@ def synthesize_concepts_swarm(
     # candidates. Writing on an empty/failed run permanently locks out
     # future runs because the freshness check sees a matching fingerprint
     # and skips — even though the last run produced nothing.
-    if report.candidates_after_dedup > 0:
+    if (
+        report.candidates_after_dedup > 0
+        and not report.timed_out
+        and not report.aborted_workers
+    ):
         try:
             rcount, rts = _rationale_fingerprint(project_id)
             _write_gen_swarm_manifest(idx_dir, {
@@ -380,6 +434,8 @@ def synthesize_concepts_swarm(
                 "candidates_after_dedup": report.candidates_after_dedup,
                 "saved": report.saved,
                 "tier_distribution": tier_dist,
+                "timed_out": report.timed_out,
+                "aborted_workers": report.aborted_workers,
                 "failed_workers": list(report.failed_workers),
                 "per_scope_counts": dict(report.candidates_emitted_per_scope),
                 "elapsed_seconds": time.time() - t0,
@@ -400,6 +456,7 @@ def _run_one_worker(
     user: str,
     scope: WorkerScope,
     timeout_s: float,  # noqa: ARG001 — caller-side timeout via as_completed
+    gave_up: Optional[threading.Event] = None,
 ) -> list[SynthesizedConcept]:
     """One worker LLM call → parsed candidates filtered to scope categories.
 
@@ -407,15 +464,23 @@ def _run_one_worker(
     prompt instructs the worker to emit only its scope's categories, but
     if it strays we drop the off-scope outputs at parse time so cross-
     worker dedup doesn't have to reason about it.
+
+    ``gave_up`` is set when the swarm stops waiting for stragglers. A
+    worker that has not sent its request by then does not send it.
     """
-    text, _tokens = llm.generate(
-        prompt=user,
-        system=system,
-        json_mode=True,
-        temperature=0.1,
-        num_predict=5000,
-        think=False,
-    )
+    from .llm_client import thread_abort_scope
+
+    if gave_up is not None and gave_up.is_set():
+        raise TimeoutError("generate swarm gave up before this worker started")
+    with thread_abort_scope(llm, gave_up.is_set if gave_up is not None else bool):
+        text, _tokens = llm.generate(
+            prompt=user,
+            system=system,
+            json_mode=True,
+            temperature=0.1,
+            num_predict=5000,
+            think=False,
+        )
     parsed = parse_synthesis_response(text or "")
     allowed = set(scope.categories)
     return [c for c in parsed if c.category in allowed]

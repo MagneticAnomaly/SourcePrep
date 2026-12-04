@@ -20,8 +20,10 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import TimeoutError as FuturesTimeoutError
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Optional
@@ -66,6 +68,13 @@ class ValidateSwarmReport:
     failed_workers: int = 0
     saved: int = 0
     effective_max_workers: int = 0
+    # Candidates no worker reached: the swarm gave up at
+    # ``total_timeout_s``, or the call was aborted (pipeline cancelled or
+    # held). They have no verdict, so they are neither promoted nor
+    # archived: nothing is saved for them, and the caller makes the next
+    # run generate and validate again.
+    unvalidated: int = 0
+    timed_out: bool = False
     elapsed_seconds: float = 0.0
     validated_items: list[dict] = field(default_factory=list)
 
@@ -450,12 +459,18 @@ def validate_concepts_swarm(
         report.elapsed_seconds = time.time() - t0
         return report
 
-    # Fan out — bounded parallelism since Validate per-candidate cost is small
-    # and we may be processing many candidates.
+    # Fan out — one worker per candidate. ``max_workers`` bounds threads,
+    # not provider concurrency: the scheduler's per-request gate decides
+    # how many calls are in flight.
+    from .llm_client import LLMRequestAborted
+
     verdicts: dict[int, Optional[ValidationVerdict]] = {}
+    unreached: set[int] = set()
     pool_size = min(max_workers, len(pre_built))
     report.effective_max_workers = pool_size
-    with ThreadPoolExecutor(max_workers=pool_size) as pool:
+    gave_up = threading.Event()
+    pool = ThreadPoolExecutor(max_workers=pool_size)
+    try:
         future_to_idx = {
             pool.submit(
                 _validate_one,
@@ -466,24 +481,48 @@ def validate_concepts_swarm(
                 related_source_excerpts=rs,
                 source_verification=sv,
                 timeout_s=per_worker_timeout_s,
+                gave_up=gave_up,
             ): i
             for i, (cand, rr, rd, ra, rs, sv) in enumerate(pre_built)
         }
-        for fut in as_completed(future_to_idx, timeout=total_timeout_s):
-            i = future_to_idx[fut]
-            try:
-                verdicts[i] = fut.result()
-            except Exception as e:
-                logger.warning(
-                    "[ValSwarm] worker %d failed: %s",
-                    i, e,
-                )
-                verdicts[i] = None
-                report.failed_workers += 1
+        try:
+            for fut in as_completed(future_to_idx, timeout=total_timeout_s):
+                i = future_to_idx[fut]
+                try:
+                    verdicts[i] = fut.result()
+                except LLMRequestAborted:
+                    unreached.add(i)
+                except Exception as e:
+                    logger.warning(
+                        "[ValSwarm] worker %d failed: %s",
+                        i, e,
+                    )
+                    verdicts[i] = None
+                    report.failed_workers += 1
+        except FuturesTimeoutError:
+            # Keep the verdicts that came back. Leaving a ``with`` block
+            # here used to wait for every queued worker and then raise:
+            # each call was paid for, every verdict thrown away, and since
+            # Generate hands its candidates over unsaved, all of them lost.
+            report.timed_out = True
+            gave_up.set()
+            unreached.update(
+                i for f, i in future_to_idx.items() if not f.done()
+            )
+            logger.warning(
+                "[ValSwarm] gave up after %.0fs with %d of %d candidates "
+                "unvalidated",
+                total_timeout_s, len(unreached), len(pre_built),
+            )
+    finally:
+        pool.shutdown(wait=not report.timed_out, cancel_futures=True)
+    report.unvalidated = len(unreached)
 
     # Reconcile + assemble save_dicts.
     save_dicts: list[dict] = []
     for i, (cand, _rr, _rd, _ra, _rs, _sv) in enumerate(pre_built):
+        if i in unreached:
+            continue
         v = verdicts.get(i)
         if _is_release_ceremony_boilerplate(cand) or _is_isolated_leaf_trivia(cand, grounding):
             final_tier, final_status = "REJECT", "archived"
@@ -542,6 +581,8 @@ def validate_concepts_swarm(
                 "archived": report.archived,
                 "parse_failures": report.parse_failures,
                 "failed_workers": report.failed_workers,
+                "unvalidated": report.unvalidated,
+                "timed_out": report.timed_out,
                 "elapsed_seconds": time.time() - t0,
             },
             stage="concepts", project_id=project_id,
@@ -563,8 +604,17 @@ def _validate_one(
     related_source_excerpts: Iterable[dict] = (),
     source_verification: str = "",
     timeout_s: float,  # noqa: ARG001 — caller-side timeout via as_completed
+    gave_up: Optional[threading.Event] = None,
 ) -> Optional[ValidationVerdict]:
-    """One LLM call → one ValidationVerdict (or None on parse failure)."""
+    """One LLM call → one ValidationVerdict (or None on parse failure).
+
+    ``gave_up`` is set when the swarm stops waiting for stragglers. A
+    worker that has not sent its request by then does not send it.
+    """
+    from .llm_client import LLMRequestAborted, thread_abort_scope
+
+    if gave_up is not None and gave_up.is_set():
+        raise LLMRequestAborted("validate swarm gave up before this worker started")
     system, user = build_validate_prompt(
         candidate=candidate,
         related_rationale=related_rationale,
@@ -573,14 +623,15 @@ def _validate_one(
         related_source_excerpts=related_source_excerpts,
         source_verification=source_verification,
     )
-    text, _tokens = llm.generate(
-        prompt=user,
-        system=system,
-        json_mode=True,
-        temperature=0.1,
-        num_predict=1500,   # verdict output is small
-        think=False,
-    )
+    with thread_abort_scope(llm, gave_up.is_set if gave_up is not None else bool):
+        text, _tokens = llm.generate(
+            prompt=user,
+            system=system,
+            json_mode=True,
+            temperature=0.1,
+            num_predict=1500,   # verdict output is small
+            think=False,
+        )
     return parse_verdict_response(text or "")
 
 
