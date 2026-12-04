@@ -1,30 +1,61 @@
-"""Bounded retry timing for frontier cloud HTTP transports.
+"""Bounded retry timing for cloud HTTP transports.
 
-Rate-limit budgets are not connection counts. Retries wait as requested by
-the server (or exponentially with jitter), while the scheduler separately
-controls in-flight capacity.
+Two questions about a response are answered here, for every provider, from
+the status code and headers alone (no per-provider error-code tables):
+
+* :func:`response_outcome` — what the response says about the endpoint's
+  capacity. The scheduler acts on it.
+* :class:`CloudRetryPolicy` — whether to send the request again, and after
+  how long.
+
+Rate-limit budgets are not connection counts. A retry waits as long as the
+server asks (or exponentially with jitter when it does not say), while the
+scheduler separately controls how many requests are in flight.
 """
 from __future__ import annotations
 
+import math
 import random
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from datetime import UTC
 from email.utils import parsedate_to_datetime
 
-_RETRYABLE_STATUSES = frozenset((408, 409, 429, 500, 502, 503, 504, 529))
+# Outcome names. The same strings as prep.services.pipeline.scheduler's
+# OUTCOME_* constants; kept as literals so this module imports nothing
+# from the pipeline package.
+SUCCESS = "success"
+RATE_LIMITED = "rate_limited"
+TRANSIENT = "transient"
+NEUTRAL = "neutral"
 
+# Statuses that mean "you are over a limit" only when the server also says
+# when to come back: OpenRouter's 402 in_flight_budget_exhausted, a 503 or
+# Anthropic's 529 shed with a Retry-After. Without the hint a 402 is about
+# money and a 503/529 is the provider's own trouble.
+_RATE_LIMIT_WITH_HINT = frozenset((402, 503, 529))
 
-def is_retryable_status(status: int) -> bool:
-    return status in _RETRYABLE_STATUSES
+# How long one abortable sleep slice lasts.
+_SLEEP_SLICE_S = 0.25
 
 
 def _header(headers: Mapping[str, str], name: str) -> str | None:
     target = name.lower()
     for key, value in headers.items():
-        if key.lower() == target:
+        if str(key).lower() == target:
             return str(value)
     return None
+
+
+def _finite_non_negative(text: str) -> float | None:
+    try:
+        value = float(text)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(value) or value < 0:
+        return None
+    return value
 
 
 def server_retry_delay(
@@ -32,27 +63,87 @@ def server_retry_delay(
     *,
     wall_time: Callable[[], float] | None = None,
 ) -> float | None:
-    """Parse retry-after-ms / Retry-After; return None for invalid values."""
+    """Seconds the server asked us to wait, or None if it did not say.
+
+    Reads ``retry-after-ms`` first, then ``Retry-After`` as seconds or as
+    an HTTP date. A date without a zone is UTC, as HTTP dates are. Values
+    that are negative, not finite or not parseable count as absent.
+    """
     millis = _header(headers, "retry-after-ms")
     if millis is not None:
-        try:
-            value = float(millis) / 1000.0
-            if value >= 0:
-                return value
-        except ValueError:
-            pass
-    value = _header(headers, "retry-after")
-    if value is None:
+        value = _finite_non_negative(millis)
+        if value is not None:
+            return value / 1000.0
+    raw = _header(headers, "retry-after")
+    if raw is None:
         return None
+    raw = raw.strip()
+    if not raw:
+        return None
+    seconds = _finite_non_negative(raw)
+    if seconds is not None:
+        return seconds
     try:
-        seconds = float(value)
-        return seconds if seconds >= 0 else None
+        float(raw)
     except ValueError:
-        try:
-            now = wall_time() if wall_time else time.time()
-            return max(0.0, parsedate_to_datetime(value).timestamp() - now)
-        except (TypeError, ValueError, OverflowError):
-            return None
+        pass
+    else:
+        return None  # a number, but negative or not finite
+    try:
+        when = parsedate_to_datetime(raw)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=UTC)
+    now = wall_time() if wall_time else time.time()
+    try:
+        return max(0.0, when.timestamp() - now)
+    except (OverflowError, ValueError):
+        return None
+
+
+def _should_not_retry(headers: Mapping[str, str]) -> bool:
+    """``x-should-retry: false``: the server says retrying will not help."""
+    return (_header(headers, "x-should-retry") or "").strip().lower() == "false"
+
+
+def is_retryable_status(status: int, headers: Mapping[str, str] | None = None) -> bool:
+    """Whether a response with this status may be sent again.
+
+    408, 429 and every 5xx (529 included) are. A 402 is only when it
+    carries a retry hint. ``x-should-retry: false`` overrides all of them.
+    """
+    headers = headers or {}
+    if _should_not_retry(headers):
+        return False
+    if status in (408, 429) or 500 <= status <= 599:
+        return True
+    if status == 402:
+        return server_retry_delay(headers) is not None
+    return False
+
+
+def response_outcome(status: int, headers: Mapping[str, str] | None = None) -> str:
+    """What a response says about the endpoint's capacity.
+
+    * 2xx / 3xx: ``success``.
+    * 429, or a 402 / 503 / 529 that carries a retry hint: ``rate_limited``.
+      The only outcome a capacity ceiling may be learned from.
+    * 408 and any other 5xx: ``transient``. The request failed, which says
+      nothing about how many we may send at once.
+    * every other 4xx: ``neutral``. The request was refused for what it
+      was (bad key, bad body, no credit), not for how many there were.
+    """
+    headers = headers or {}
+    if status < 400:
+        return SUCCESS
+    if status == 429:
+        return RATE_LIMITED
+    if status in _RATE_LIMIT_WITH_HINT and server_retry_delay(headers) is not None:
+        return RATE_LIMITED
+    if status == 408 or 500 <= status <= 599:
+        return TRANSIENT
+    return NEUTRAL
 
 
 @dataclass(frozen=True)
@@ -63,23 +154,33 @@ class RetryDecision:
 
 
 class CloudRetryPolicy:
-    """Fixed attempt budget plus a cumulative sleep deadline."""
+    """A fixed number of retries, a cap on each wait and on their sum.
+
+    ``max_delay`` bounds any single wait. A server that asks for longer
+    is not waited for and not retried early either: a retry sent before
+    the server is ready is refused again and, on providers that count
+    failed requests, spends quota. The caller gets the error instead.
+    """
 
     def __init__(
         self,
         max_retries: int = 2,
         *,
         base_delay: float = 5.0,
-        max_delay: float = 60.0,
+        max_delay: float = 30.0,
         max_total_delay: float = 90.0,
-        sleep: Callable[[float], None] = time.sleep,
-        random_source: Callable[[], float] = random.random,
-        wall_time: Callable[[], float] = time.time,
+        hint_jitter: float = 0.25,
+        sleep: Callable[[float], None] | None = None,
+        random_source: Callable[[], float] | None = None,
+        wall_time: Callable[[], float] | None = None,
     ) -> None:
         self.max_retries = max_retries
         self.base_delay = base_delay
         self.max_delay = max_delay
         self.max_total_delay = max_total_delay
+        self.hint_jitter = hint_jitter
+        # Resolved when used, not here: a default bound at definition
+        # would make ``patch("prep.core.cloud_retry.time.sleep")`` a no-op.
         self._sleep = sleep
         self._random = random_source
         self._wall_time = wall_time
@@ -90,31 +191,67 @@ class CloudRetryPolicy:
     def attempted_retries(self) -> int:
         return self._attempt
 
+    def _rand(self) -> float:
+        return (self._random or random.random)()
+
     def after_response(self, response: object) -> RetryDecision:
-        """Report every rejected attempt, then sleep only if retry is viable."""
+        """Decide whether to retry ``response`` and after how long."""
         status = int(getattr(response, "status_code", 0))
-        if not is_retryable_status(status):
-            return RetryDecision(False)
         headers = getattr(response, "headers", {}) or {}
+        if not is_retryable_status(status, headers):
+            return RetryDecision(False)
         if self._attempt >= self.max_retries:
             return RetryDecision(False, reason=f"retry budget exhausted ({status})")
 
-        suggested = server_retry_delay(headers, wall_time=self._wall_time)
-        fallback = min(
-            self.base_delay * (2 ** self._attempt) * (0.75 + 0.5 * self._random()),
-            self.max_delay,
+        suggested = server_retry_delay(
+            headers, wall_time=self._wall_time or time.time,
         )
-        delay = suggested if suggested is not None else fallback
+        if suggested is not None:
+            if suggested > self.max_delay:
+                return RetryDecision(
+                    False,
+                    reason=(
+                        f"server asked for {suggested:.0f}s, over the "
+                        f"{self.max_delay:.0f}s cap on one wait"
+                    ),
+                )
+            # Jitter is added, never subtracted: not before the server
+            # asked, and not all at the same instant as everyone else.
+            delay = min(
+                suggested * (1.0 + self.hint_jitter * self._rand()),
+                self.max_delay,
+            )
+        else:
+            delay = min(
+                self.base_delay * (2 ** self._attempt) * (0.75 + 0.5 * self._rand()),
+                self.max_delay,
+            )
         remaining = self.max_total_delay - self._elapsed_delay
         if remaining <= 0:
             return RetryDecision(False, reason="retry delay budget exhausted")
         if delay > remaining:
-            # An excessive server hint does not permit an unbounded sleep.
             return RetryDecision(False, reason="retry delay exceeds remaining budget")
         self._attempt += 1
         self._elapsed_delay += delay
-        logger_message = f"retryable HTTP {status}; retry {self._attempt}/{self.max_retries}"
-        return RetryDecision(True, delay=delay, reason=logger_message)
+        return RetryDecision(
+            True, delay=delay,
+            reason=f"retryable HTTP {status}; retry {self._attempt}/{self.max_retries}",
+        )
 
-    def sleep(self, delay: float) -> None:
-        self._sleep(delay)
+    def sleep(
+        self, delay: float, abort: Callable[[], bool] | None = None,
+    ) -> bool:
+        """Wait ``delay`` seconds. Returns False if ``abort`` cut it short.
+
+        The wait is taken in short slices so a cancelled or held pipeline
+        stops waiting within a fraction of a second.
+        """
+        sleeper = self._sleep or time.sleep
+        remaining = max(0.0, float(delay))
+        while remaining > 0:
+            if abort is not None and abort():
+                return False
+            step = min(remaining, _SLEEP_SLICE_S)
+            sleeper(step)
+            remaining -= step
+        return not (abort is not None and abort())
