@@ -147,12 +147,14 @@ EOF_SNAP
 # Say what the launchagent will do while this script's watchdog runs, when it
 # is loaded. An agent installed before 2026-11-27 has no
 # daemon_supervisor_lib.sh, or one without sup_wait_for_free_port, and does
-# not wait for the watchdog's daemon.
+# not wait for the watchdog's daemon; nor does one whose bootstrap was rolled
+# back to before then, beside a newer lib it never calls.
 warn_about_launchagent() {
     local agent_dir="$HOME/.local/share/sourceprep/launchagent"
     launchctl list 2>/dev/null |
         awk '$3 == "com.magneticanomaly.sourceprep.daemon" { f = 1 } END { exit !f }' || return 0
-    if ! grep -q '^sup_wait_for_free_port()' "$agent_dir/daemon_supervisor_lib.sh" 2>/dev/null; then
+    if ! grep -q '^sup_wait_for_free_port()' "$agent_dir/daemon_supervisor_lib.sh" 2>/dev/null ||
+        ! grep -q 'sup_wait_for_free_port' "$agent_dir/launchagent_bootstrap.sh" 2>/dev/null; then
         log_warn "The SourcePrep launchagent is loaded, and its scripts in $agent_dir predate 2026-11-27, so it does not wait for this watchdog's daemon: it starts a daemon every 10-40 s that cannot bind. Re-run scripts/install_launchagent.sh to update it, or stop it with scripts/install_launchagent.sh --unload."
         return 0
     fi

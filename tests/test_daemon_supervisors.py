@@ -1787,17 +1787,25 @@ cleanup_all
     assert rig.healthy() and len(rig.spawns()) == 1
 
 
-@pytest.mark.parametrize("installed", ["not_loaded", "before_waiting", "differs", "same"])
+@pytest.mark.parametrize(
+    "installed", ["not_loaded", "before_waiting", "old_bootstrap", "differs", "same"]
+)
 def test_dev_says_what_the_loaded_launchagent_will_do(tmp_path: Path, installed: str) -> None:
     """Any byte difference used to read as "may not wait": a comment-only edit
-    in a worktree warned like an agent from before the supervisors waited."""
+    in a worktree warned like an agent from before the supervisors waited.
+    And a bootstrap rolled back to before then, beside the current lib, was
+    said to wait."""
     label = "com.magneticanomaly.sourceprep.daemon"
     listing = "PID\tStatus\tLabel\n" + ("" if installed == "not_loaded" else f"1\t0\t{label}\n")
     stub_bin, _ = _stub_launchctl(tmp_path, listing)
     agent_dir = tmp_path / "home" / ".local" / "share" / "sourceprep" / "launchagent"
     agent_dir.mkdir(parents=True)
     shutil.copy(BOOTSTRAP, agent_dir / "launchagent_bootstrap.sh")
-    if installed == "differs":
+    if installed == "old_bootstrap":
+        # b4eea67b's bootstrap respawned without looking at the port.
+        (agent_dir / "launchagent_bootstrap.sh").write_text("#!/bin/bash\nwhile true; do :; done\n")
+        shutil.copy(LIB, agent_dir / "daemon_supervisor_lib.sh")
+    elif installed == "differs":
         (agent_dir / "daemon_supervisor_lib.sh").write_text("sup_wait_for_free_port() {\n  :\n}\n")
     elif installed in ("same", "not_loaded"):
         shutil.copy(LIB, agent_dir / "daemon_supervisor_lib.sh")
@@ -1811,6 +1819,7 @@ def test_dev_says_what_the_loaded_launchagent_will_do(tmp_path: Path, installed:
     assert (waits, old, stale) == {
         "not_loaded": (False, False, False),
         "before_waiting": (False, True, False),
+        "old_bootstrap": (False, True, False),
         "differs": (True, False, True),
         "same": (True, False, False),
     }[installed], out + res.stderr
