@@ -166,11 +166,14 @@ F2_SITES: list[tuple[object, int]] = [
     # loader (load_all_build_edges delegation) shifted these by -1 from the
     # Phase-144 anchors; the pins had drifted and the contract guard was
     # silently broken.
+    # Re-anchored 2026-12-04: Phase 153 passes the client's endpoint_id to
+    # full_budget_for_swarm in _run_swarm (one added line), shifting the
+    # last site by +1.
     (cluster_mod, 1306),
     (cluster_mod, 1449),
     (cluster_mod, 1484),
     (cluster_mod, 1522),
-    (cluster_mod, 1878),
+    (cluster_mod, 1879),
     # atlas/generator.py — CodebaseAtlas.  Four direct dispatch sites.
     # Re-anchored 2026-08-24 after T-S2.3 added the profile-keyed prompt
     # selection helpers (_profile_gate/_dominant_profile/_root_prompt_for/
@@ -192,9 +195,12 @@ F2_SITES: list[tuple[object, int]] = [
     # learn about bare locals for this contract to cover it at all.
     # Earlier anchor 2026-08-24: T-S2.5's load_all_build_edges delegation in
     # group_reasoning.load_edges shifted these by -1.
+    # Re-anchored 2026-12-04: Phase 153 passes the client's endpoint_id to
+    # full_budget_for_swarm in _run_swarm (one added line), shifting the
+    # last two sites by +1.
     (group_reasoning_mod, 505),
-    (group_reasoning_mod, 854),
-    (group_reasoning_mod, 945),
+    (group_reasoning_mod, 855),
+    (group_reasoning_mod, 946),
     # concept_seeder.py — module-level workers + a free helper.
     # Re-anchored on phase-136-part09 branch: Step 1's diagnostic helper
     # (_synthesis_diagnostic_fields) added ~70 LoC, and Step 2 Tasks 9-10
