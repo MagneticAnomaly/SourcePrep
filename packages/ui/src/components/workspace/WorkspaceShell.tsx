@@ -10,6 +10,7 @@ import {
   Settings,
   Sun,
   Moon,
+  Monitor,
   Cpu,
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
@@ -18,6 +19,7 @@ import { RightAuxPane, type RightAuxTabDef } from './RightAuxPane';
 import type {
   RightAuxTab,
   WorkspaceBanner,
+  WorkspaceColorModePreference,
   WorkspaceNavBadge,
   WorkspaceSection,
   WorkspaceSubTabItem,
@@ -63,6 +65,9 @@ export interface WorkspaceShellProps {
   /** Current color mode for the Left Rail footer toggle. */
   colorMode?: 'light' | 'dark';
   onToggleColorMode?: () => void;
+  /** Preferred 3-way color mode (Dark / Light / Computer setting). */
+  colorModePreference?: WorkspaceColorModePreference;
+  onColorModePreferenceChange?: (mode: WorkspaceColorModePreference) => void;
   /** Open Settings overlay (`g s` in browser; `⌘,` in Tauri). */
   onOpenSettings: () => void;
   /** Controlled or uncontrolled left rail collapsed state. */
@@ -130,8 +135,10 @@ export function WorkspaceShell({
   auxContent,
   aiGateway,
   onOpenAiGateway,
-  colorMode = 'light',
+  colorMode = 'dark',
   onToggleColorMode,
+  colorModePreference,
+  onColorModePreferenceChange,
   onOpenSettings,
   sidebarCollapsed: controlledCollapsed,
   onSidebarCollapsedChange,
@@ -440,21 +447,91 @@ export function WorkspaceShell({
             {!effectiveRailCollapsed && <span>Settings</span>}
           </button>
 
-          {onToggleColorMode && (
-            <button
-              type="button"
-              onClick={onToggleColorMode}
-              aria-label={colorMode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-              title={colorMode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-              data-testid="rail-theme-toggle"
-              className="p-2 rounded-md text-text-muted hover:text-text hover:bg-surface-raised transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-            >
-              {colorMode === 'dark' ? (
-                <Sun className="w-4 h-4" aria-hidden="true" />
+          {onColorModePreferenceChange ? (
+            (() => {
+              const pref: WorkspaceColorModePreference = colorModePreference ?? colorMode;
+              const nextPref: WorkspaceColorModePreference =
+                pref === 'dark' ? 'light' : pref === 'light' ? 'system' : 'dark';
+              const cycleTitle =
+                pref === 'dark'
+                  ? 'Color mode: Dark (click for Light)'
+                  : pref === 'light'
+                    ? 'Color mode: Light (click for Computer)'
+                    : 'Color mode: Computer (click for Dark)';
+              return effectiveRailCollapsed ? (
+                <button
+                  type="button"
+                  onClick={() => onColorModePreferenceChange(nextPref)}
+                  aria-label={cycleTitle}
+                  title={cycleTitle}
+                  data-testid="rail-theme-cycle"
+                  className="p-2 rounded-md text-text-muted hover:text-text hover:bg-surface-raised transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                >
+                  {pref === 'dark' ? (
+                    <Moon className="w-4 h-4" aria-hidden="true" />
+                  ) : pref === 'light' ? (
+                    <Sun className="w-4 h-4" aria-hidden="true" />
+                  ) : (
+                    <Monitor className="w-4 h-4" aria-hidden="true" />
+                  )}
+                </button>
               ) : (
-                <Moon className="w-4 h-4" aria-hidden="true" />
-              )}
-            </button>
+                <div
+                  role="radiogroup"
+                  aria-label="Color mode"
+                  data-testid="rail-theme-group"
+                  className="inline-flex items-center rounded-md border border-border-subtle bg-surface p-0.5 gap-0.5 shrink-0"
+                >
+                  {(
+                    [
+                      { value: 'dark', icon: Moon, label: 'Dark mode', title: 'Dark mode (default)' },
+                      { value: 'light', icon: Sun, label: 'Light mode', title: 'Light mode' },
+                      { value: 'system', icon: Monitor, label: 'Computer setting', title: 'Match computer setting' },
+                    ] as const
+                  ).map((opt) => {
+                    const Icon = opt.icon;
+                    const selected = pref === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        role="radio"
+                        aria-checked={selected}
+                        aria-label={opt.label}
+                        title={opt.title}
+                        data-testid={`rail-theme-${opt.value}`}
+                        onClick={() => onColorModePreferenceChange(opt.value)}
+                        className={cn(
+                          'p-1.5 rounded transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
+                          selected
+                            ? 'bg-surface-raised text-primary shadow-sm'
+                            : 'text-text-muted hover:text-text',
+                        )}
+                      >
+                        <Icon className="w-3.5 h-3.5" aria-hidden="true" />
+                      </button>
+                    );
+                  })}
+                </div>
+              );
+            })()
+          ) : (
+            onToggleColorMode && (
+              <button
+                type="button"
+                onClick={onToggleColorMode}
+                aria-label={colorMode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+                title={colorMode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+                data-testid="rail-theme-toggle"
+                className="p-2 rounded-md text-text-muted hover:text-text hover:bg-surface-raised transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              >
+                {colorMode === 'dark' ? (
+                  <Sun className="w-4 h-4" aria-hidden="true" />
+                ) : (
+                  <Moon className="w-4 h-4" aria-hidden="true" />
+                )}
+              </button>
+            )
           )}
         </div>
       </div>
@@ -483,7 +560,7 @@ export function WorkspaceShell({
         {railContent}
 
         {/* Zone 2: Focused Primary Stage */}
-        <div className="flex-1 min-w-0 min-h-0 flex flex-col bg-surface">
+        <div className="flex-1 min-w-0 min-h-0 flex flex-col bg-background">
           {resolvedHeader}
 
           {/* Accessible Single-Row Sub-Tab Bar (when active section has sub-views) */}
@@ -530,7 +607,7 @@ export function WorkspaceShell({
           )}
 
           {/* Primary Stage Content */}
-          <main className="flex-1 min-h-0 overflow-y-auto bg-surface">
+          <main className="flex-1 min-h-0 overflow-y-auto bg-background">
             {children}
           </main>
         </div>

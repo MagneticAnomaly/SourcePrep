@@ -238,30 +238,30 @@ h6 {
 
   /* Background & shell rail */
   --background: 230 58% 8%;            /* #090d20 */
-  --foreground: 205 45% 95%;           /* #ecf4f8 */
+  --foreground: 190 88% 92%;           /* #d8f9fe */
 
   /* Surface colors (calm elevated stage & raised controls) */
   --surface: 232 48% 12%;              /* #10142d */
-  --surface-raised: 232 42% 17%;       /* #191e3e */
+  --surface-raised: 232 45% 18%;       /* #191f42 */
 
   /* Structural hairlines */
-  --border: 230 30% 24%;               /* #2b334f */
-  --border-subtle: 232 32% 18%;        /* #1f253d */
+  --border: 192 62% 28%;               /* #1b6274 */
+  --border-subtle: 225 38% 20%;        /* #202946 */
 
-  /* Ink / Text hierarchy (all >=5.10:1 even on --surface-raised) */
-  --text: 205 45% 95%;                 /* #ecf4f8 — 16.2:1 on surface, 14.5:1 on raised */
-  --text-muted: 222 22% 72%;           /* #a8b1c7 — 8.4:1 on surface, 7.5:1 on raised */
-  --text-subtle: 224 18% 60%;          /* #868fa8 — 5.7:1 on surface, 5.1:1 on raised */
+  /* Ink / Text hierarchy (all >=4.5:1 on --surface and --surface-raised) */
+  --text: 190 88% 93%;                 /* #dcfafe */
+  --text-muted: 228 25% 73%;           /* #a8b0cc */
+  --text-subtle: 229 23% 63%;          /* #8b93b6 */
 
   /* Muted backgrounds */
   --muted: 232 48% 12%;                /* #10142d */
-  --muted-foreground: 222 22% 72%;     /* #a8b1c7 */
+  --muted-foreground: 228 25% 73%;     /* #a8b0cc */
 
-  /* Primary accent — Crisp Aurora cyan (12.7:1 dark-on-cyan, 12.0:1 cyan-on-surface) */
-  --primary: 186 100% 52%;             /* #0ae7ff */
-  --primary-hover: 186 100% 62%;       /* #3dedff */
+  /* Primary accent — Electric Aurora cyan matching marketing direction-m */
+  --primary: 185 100% 55%;             /* #1aefff */
+  --primary-hover: 185 100% 65%;       /* #4df3ff */
   --primary-foreground: 230 58% 8%;    /* #090d20 */
-  --primary-muted: 186 100% 52% / 15%;
+  --primary-muted: 185 100% 55% / 16%;
 
   --secondary: var(--surface-raised);
   --secondary-foreground: var(--text);
@@ -292,8 +292,8 @@ h6 {
   --info-foreground: 194 94% 75%;
 
   /* Focus ring & native browser surfaces */
-  --ring: 186 100% 52%;
-  --scrollbar-thumb: 228 24% 38%;
+  --ring: 185 100% 55%;
+  --scrollbar-thumb: 198 38% 36%;
   --scrollbar-track: 230 58% 8%;
 
   /* Calm offset shadows (no neon halo on app panels) */

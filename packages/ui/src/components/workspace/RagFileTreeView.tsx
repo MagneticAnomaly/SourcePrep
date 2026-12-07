@@ -34,9 +34,9 @@ export function RagFileTreeView({
   return (
     <div
       data-testid="rag-file-tree-view"
-      className={cn('h-full min-h-0 flex flex-col bg-surface', className)}
+      className={cn('h-full min-h-0 flex flex-col bg-background', className)}
     >
-      <div className="px-5 py-3.5 border-b border-border-subtle bg-background/30 flex flex-wrap items-center justify-between gap-3 shrink-0">
+      <div className="px-5 py-3.5 border-b border-border-subtle bg-surface flex flex-wrap items-center justify-between gap-3 shrink-0">
         <div className="min-w-0">
           <h2 className="text-sm font-semibold text-text">Inclusive RAG File Tree</h2>
           <p className="text-xs text-text-muted mt-0.5">

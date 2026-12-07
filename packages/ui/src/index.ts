@@ -484,6 +484,7 @@ export type {
   RagFileTreeViewProps,
   ProjectRowOverflowMenuProps,
   WorkspaceSection,
+  WorkspaceColorModePreference,
   WorkspaceNavBadge,
   ExploreSubTab,
   HealthSubTab,

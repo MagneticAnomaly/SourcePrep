@@ -8,6 +8,7 @@ import {
   RagFileTreeView,
   ProjectRowOverflowMenu,
   type WorkspaceSection,
+  type WorkspaceColorModePreference,
   type WorkspaceNavBadge,
   type RightAuxTab,
   type WorkspaceBanner,
@@ -161,6 +162,7 @@ function InteractiveWorkspace({
   const [auxTab, setAuxTab] = useState<RightAuxTab>(initialAuxTab);
   const [served, setServed] = useState(agent.served);
   const [autoRun, setAutoRun] = useState(false);
+  const [colorModePref, setColorModePref] = useState<WorkspaceColorModePreference>('dark');
 
   const selectedProject = SAMPLE_PROJECTS.find((p) => p.id === selectedId) ?? SAMPLE_PROJECTS[0];
 
@@ -208,6 +210,9 @@ function InteractiveWorkspace({
       onAuxTabChange={setAuxTab}
       onAuxOpenChange={setAuxOpen}
       aiGateway={{ label: 'Ollama Cloud · Ready', status: 'ready' }}
+      colorMode={colorModePref === 'light' ? 'light' : 'dark'}
+      colorModePreference={colorModePref}
+      onColorModePreferenceChange={setColorModePref}
       onOpenAiGateway={() => {
         setAuxTab('ai');
         setAuxOpen(true);

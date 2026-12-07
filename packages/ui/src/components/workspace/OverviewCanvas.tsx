@@ -240,7 +240,7 @@ export function OverviewCanvas({
         <section
           data-testid="first-run-onboarding"
           aria-label="Get started with SourcePrep"
-          className="rounded-xl border border-border bg-background/50 p-6 space-y-6"
+          className="rounded-xl border border-border bg-surface shadow-sm p-6 space-y-6"
         >
           <div className="space-y-1.5">
             <h2 className="text-lg font-semibold text-text">
@@ -308,7 +308,7 @@ export function OverviewCanvas({
         <section
           data-testid="overview-freshness-card"
           aria-label="Repository freshness and pipeline queue"
-          className="rounded-xl border border-border bg-background/40 overflow-hidden"
+          className="rounded-xl border border-border dark:border-primary/45 bg-surface shadow-sm overflow-hidden"
         >
           <div className="p-5 space-y-4">
             {/* Hero Top Row: Status & Primary Actions */}
@@ -588,7 +588,7 @@ export function OverviewCanvas({
           {pipelineSlot && (
             <div
               className={cn(
-                'border-t border-border-subtle bg-surface',
+                'border-t border-border-subtle bg-background/45',
                 stagesExpanded ? 'p-4' : 'sr-only',
               )}
             >
@@ -609,7 +609,7 @@ export function OverviewCanvas({
         {/* Card 1: Inclusive RAG File Tree */}
         <div
           data-testid="overview-rag-scope-card"
-          className="rounded-xl border border-border bg-background/40 p-5 flex flex-col justify-between gap-4"
+          className="rounded-xl border border-border bg-surface shadow-sm transition-colors hover:border-primary/40 p-5 flex flex-col justify-between gap-4"
         >
           <div className="space-y-3">
             <div className="flex items-center justify-between gap-2">
@@ -689,7 +689,7 @@ export function OverviewCanvas({
         {/* Card 2: Honest Agent Supervision (MCP) */}
         <div
           data-testid="overview-agent-card"
-          className="rounded-xl border border-border bg-background/40 p-5 flex flex-col justify-between gap-4"
+          className="rounded-xl border border-border bg-surface shadow-sm transition-colors hover:border-primary/40 p-5 flex flex-col justify-between gap-4"
         >
           <div className="space-y-2.5">
             <div className="flex items-center justify-between gap-2">
@@ -824,7 +824,7 @@ export function OverviewCanvas({
               value={searchDraft}
               onChange={(e) => setSearchDraft(e.target.value)}
               placeholder={`Search ${projectName} by meaning, symbol, or architectural question…`}
-              className="w-full h-11 pl-10 pr-24 rounded-lg border border-border bg-background/60 text-sm text-text placeholder:text-text-subtle focus:outline-none focus:ring-2 focus:ring-primary focus:border-primary transition-colors"
+              className="w-full h-11 pl-10 pr-24 rounded-lg border border-border bg-surface shadow-sm text-sm text-text placeholder:text-text-subtle focus:outline-none focus:ring-2 focus:ring-primary focus:border-primary transition-colors"
             />
             <Button
               type="submit"
@@ -849,7 +849,7 @@ export function OverviewCanvas({
             </span>
           </div>
 
-          <div className="rounded-xl border border-border divide-y divide-border-subtle bg-background/30 overflow-hidden">
+          <div className="rounded-xl border border-border divide-y divide-border-subtle bg-surface shadow-sm overflow-hidden">
             {agent.recentCalls.slice(0, 6).map((call, idx) => {
               const expanded = expandedCallIndex === idx;
               return (
@@ -890,7 +890,7 @@ export function OverviewCanvas({
                   </button>
 
                   {expanded && (
-                    <div className="px-4 py-2.5 bg-surface border-t border-border-subtle text-xs text-text-muted">
+                    <div className="px-4 py-2.5 bg-background/50 border-t border-border-subtle text-xs text-text-muted">
                       <span className="font-medium text-text mr-2">Redacted preview:</span>
                       <code className="font-mono text-text-muted break-all">
                         {call.query_preview || '(no query parameter)'}

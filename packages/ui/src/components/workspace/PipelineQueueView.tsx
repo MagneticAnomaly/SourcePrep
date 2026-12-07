@@ -25,13 +25,13 @@ export function PipelineQueueView({
     <div
       data-testid="pipeline-queue-view"
       className={cn(
-        'h-full min-h-0 grid grid-cols-1 xl:grid-cols-12 divide-y xl:divide-y-0 xl:divide-x divide-border bg-surface',
+        'h-full min-h-0 grid grid-cols-1 xl:grid-cols-12 divide-y xl:divide-y-0 xl:divide-x divide-border bg-background',
         className,
       )}
     >
       {/* Left: 3x5 Enrichment Pipeline */}
       <section aria-label="Enrichment pipeline stages" className="xl:col-span-7 min-h-0 flex flex-col">
-        <div className="px-5 py-3 border-b border-border-subtle bg-background/30 shrink-0">
+        <div className="px-5 py-3 border-b border-border-subtle bg-surface shrink-0">
           <h2 className="text-sm font-semibold text-text">Enrichment Pipeline</h2>
           <p className="text-xs text-text-muted mt-0.5">
             Fast Sync, Deep Enrichment, and Finalize stage status and controls
@@ -42,7 +42,7 @@ export function PipelineQueueView({
 
       {/* Right: Pending Queue, Coverage & Ignore Patterns */}
       <section aria-label="Pending queue and coverage" className="xl:col-span-5 min-h-0 flex flex-col">
-        <div className="px-5 py-3 border-b border-border-subtle bg-background/30 shrink-0">
+        <div className="px-5 py-3 border-b border-border-subtle bg-surface shrink-0">
           <h2 className="text-sm font-semibold text-text">Pending Queue &amp; Coverage</h2>
           <p className="text-xs text-text-muted mt-0.5">
             Modified and untraced files waiting for pipeline execution, plus ignore patterns

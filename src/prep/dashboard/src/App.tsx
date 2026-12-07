@@ -153,15 +153,17 @@ function App() {
     }
   }, [sidebarCollapsed])
 
-  // ── Appearance preferences (Light / Dark / System — no legacy A–N pickers) ──
+  // ── Appearance preferences (Dark default, with Light / Computer override) ──
   const [uiMode, setUiMode] = useState<AppearanceMode>(() => {
     try {
-      const saved = localStorage.getItem('prep_ui_mode')
-      if (saved === 'light' || saved === 'dark' || saved === 'system') return saved
+      if (localStorage.getItem('prep_ui_mode_v2') === '1') {
+        const saved = localStorage.getItem('prep_ui_mode')
+        if (saved === 'dark' || saved === 'light' || saved === 'system') return saved
+      }
     } catch {
       /* private mode */
     }
-    return 'system'
+    return 'dark'
   })
   const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(() =>
     typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches
@@ -696,7 +698,7 @@ function App() {
     },
   })
 
-  // ── Theme effect (canonical Light / Dark — clears any stale data-prep-theme) ──
+  // ── Theme effect (canonical Dark / Light — clears any stale data-prep-theme) ──
   useEffect(() => {
     const root = document.documentElement
     root.removeAttribute('data-prep-theme')
@@ -707,8 +709,14 @@ function App() {
       root.classList.remove('dark')
       root.setAttribute('data-theme', 'light')
     }
+    const metaColorScheme = document.querySelector('meta[name="color-scheme"]')
+    if (metaColorScheme) {
+      metaColorScheme.setAttribute('content', resolvedColorMode)
+    }
     try {
-      localStorage.setItem('prep_ui_mode', uiMode)
+      if (localStorage.getItem('prep_ui_mode_v2') === '1') {
+        localStorage.setItem('prep_ui_mode', uiMode)
+      }
       localStorage.removeItem('prep_ui_theme')
       localStorage.removeItem('prep_bg_image')
     } catch {
@@ -716,21 +724,44 @@ function App() {
     }
   }, [uiMode, resolvedColorMode])
 
-  const uiPrefsInitialMount = useRef(true)
   useEffect(() => {
-    if (uiPrefsInitialMount.current) {
-      uiPrefsInitialMount.current = false
-      return
+    if (typeof window === 'undefined') return
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key !== 'prep_ui_mode' && e.key !== 'prep_ui_mode_v2') return
+      try {
+        if (localStorage.getItem('prep_ui_mode_v2') !== '1') {
+          setUiMode('dark')
+          return
+        }
+        const next = localStorage.getItem('prep_ui_mode')
+        if (next === 'dark' || next === 'light' || next === 'system') {
+          setUiMode(next)
+        }
+      } catch {
+        /* private mode */
+      }
     }
-    const timeout = setTimeout(() => {
+    window.addEventListener('storage', handleStorage)
+    return () => window.removeEventListener('storage', handleStorage)
+  }, [])
+
+  const handleUiModeChange = useCallback(
+    (nextMode: AppearanceMode) => {
+      setUiMode(nextMode)
+      try {
+        localStorage.setItem('prep_ui_mode', nextMode)
+        localStorage.setItem('prep_ui_mode_v2', '1')
+      } catch {
+        /* private mode */
+      }
       api
         .updateGlobalConfig({
-          ui_preferences: { mode: resolvedColorMode },
+          ui_preferences: { mode: nextMode, mode_v2: 2 },
         })
         .catch(() => {})
-    }, 500)
-    return () => clearTimeout(timeout)
-  }, [api, resolvedColorMode])
+    },
+    [api],
+  )
 
   const handleMaxActiveProjectsChange = useCallback(
     (value: number | 'infinite') => {
@@ -931,7 +962,26 @@ function App() {
           setTimeout(() => markLLMConfigClean(), 100)
           if (globalCfg.ui_preferences) {
             const prefs = globalCfg.ui_preferences
-            if (prefs.mode === 'light' || prefs.mode === 'dark') setUiMode(prefs.mode)
+            const hasLocalV2 = (() => {
+              try {
+                return localStorage.getItem('prep_ui_mode_v2') === '1'
+              } catch {
+                return false
+              }
+            })()
+            if (
+              !hasLocalV2 &&
+              prefs.mode_v2 === 2 &&
+              (prefs.mode === 'dark' || prefs.mode === 'light' || prefs.mode === 'system')
+            ) {
+              setUiMode(prefs.mode)
+              try {
+                localStorage.setItem('prep_ui_mode', prefs.mode)
+                localStorage.setItem('prep_ui_mode_v2', '1')
+              } catch {
+                /* private mode */
+              }
+            }
           }
           if (globalCfg.pipeline_ui) {
             const pui = globalCfg.pipeline_ui
@@ -1689,7 +1739,8 @@ function App() {
               }
             },
             uiMode,
-            onModeChange: setUiMode,
+            onModeChange: handleUiModeChange,
+            systemPrefersDark,
             aiModelsContent: auxViews.aiModelsSettingsView,
             globalAdvanced,
             onGlobalAdvancedChange: handleGlobalAdvancedChange,
@@ -1742,7 +1793,9 @@ function App() {
           setAuxOpen(true)
         }}
         colorMode={resolvedColorMode}
-        onToggleColorMode={() => setUiMode(resolvedColorMode === 'dark' ? 'light' : 'dark')}
+        onToggleColorMode={() => handleUiModeChange(resolvedColorMode === 'dark' ? 'light' : 'dark')}
+        colorModePreference={uiMode}
+        onColorModePreferenceChange={handleUiModeChange}
         onOpenSettings={() => openSettingsAt(selectedProjectId ? 'sources' : 'appearance')}
         projectsSlot={({ collapsed: railCollapsed }) => (
           <ProjectList

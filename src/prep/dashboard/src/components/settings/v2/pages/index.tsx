@@ -60,9 +60,10 @@ export interface PageHostProps {
   onResetScoped: (scope: 'all' | 'enrichment' | 'finalize' | 'code-index') => void;
 
   // ── Global-scope: Appearance page (Phase 150 Plan B) ──────────────
-  // Autosave — App.tsx useEffect on [uiMode] persists via localStorage + global config.
+  // Autosave — App.tsx handleUiModeChange persists via localStorage + global config.
   uiMode: AppearanceMode;
   onModeChange: (mode: AppearanceMode) => void;
+  systemPrefersDark?: boolean;
 
   // ── Global-scope: AI Models page (full-width endpoint & concurrency config) ──
   aiModelsContent?: ReactNode;
@@ -207,6 +208,7 @@ export function renderSettingsPage(id: SettingsPageId, host: PageHostProps) {
         <AppearancePage
           uiMode={host.uiMode}
           onModeChange={host.onModeChange}
+          systemPrefersDark={host.systemPrefersDark}
         />
       );
     case 'ai-models':

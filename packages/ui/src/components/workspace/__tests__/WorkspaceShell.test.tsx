@@ -240,4 +240,102 @@ describe('WorkspaceShell & RightAuxPane', () => {
     expect(screen.getByTestId('header-freshness-pill')).toHaveTextContent('Fresh · 2,397 traced');
     expect(screen.getByTestId('header-run-button')).toHaveTextContent('Run');
   });
+
+  it('renders 3-way Dark / Light / Computer selector in expanded rail footer and cycles in collapsed rail', () => {
+    const onColorModePreferenceChange = vi.fn();
+
+    const { rerender } = render(
+      <WorkspaceShell
+        projectsSlot={<div>Projects</div>}
+        activeSection="overview"
+        onSectionChange={vi.fn()}
+        auxOpen={false}
+        auxTab="logs"
+        onAuxTabChange={vi.fn()}
+        onAuxOpenChange={vi.fn()}
+        onOpenSettings={vi.fn()}
+        colorMode="dark"
+        colorModePreference="dark"
+        onColorModePreferenceChange={onColorModePreferenceChange}
+      >
+        <div>Stage</div>
+      </WorkspaceShell>,
+    );
+
+    const group = screen.getByTestId('rail-theme-group');
+    expect(group).toBeInTheDocument();
+    expect(screen.getByTestId('rail-theme-dark')).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByTestId('rail-theme-light')).toHaveAttribute('aria-checked', 'false');
+    expect(screen.getByTestId('rail-theme-system')).toHaveAttribute('aria-checked', 'false');
+
+    fireEvent.click(screen.getByTestId('rail-theme-light'));
+    expect(onColorModePreferenceChange).toHaveBeenCalledWith('light');
+
+    fireEvent.click(screen.getByTestId('rail-theme-system'));
+    expect(onColorModePreferenceChange).toHaveBeenCalledWith('system');
+
+    // Collapsed rail renders single cycle button: dark -> light -> system -> dark
+    rerender(
+      <WorkspaceShell
+        sidebarCollapsed
+        projectsSlot={<div>Projects</div>}
+        activeSection="overview"
+        onSectionChange={vi.fn()}
+        auxOpen={false}
+        auxTab="logs"
+        onAuxTabChange={vi.fn()}
+        onAuxOpenChange={vi.fn()}
+        onOpenSettings={vi.fn()}
+        colorMode="dark"
+        colorModePreference="dark"
+        onColorModePreferenceChange={onColorModePreferenceChange}
+      >
+        <div>Stage</div>
+      </WorkspaceShell>,
+    );
+    fireEvent.click(screen.getByTestId('rail-theme-cycle'));
+    expect(onColorModePreferenceChange).toHaveBeenLastCalledWith('light');
+
+    rerender(
+      <WorkspaceShell
+        sidebarCollapsed
+        projectsSlot={<div>Projects</div>}
+        activeSection="overview"
+        onSectionChange={vi.fn()}
+        auxOpen={false}
+        auxTab="logs"
+        onAuxTabChange={vi.fn()}
+        onAuxOpenChange={vi.fn()}
+        onOpenSettings={vi.fn()}
+        colorMode="light"
+        colorModePreference="light"
+        onColorModePreferenceChange={onColorModePreferenceChange}
+      >
+        <div>Stage</div>
+      </WorkspaceShell>,
+    );
+    fireEvent.click(screen.getByTestId('rail-theme-cycle'));
+    expect(onColorModePreferenceChange).toHaveBeenLastCalledWith('system');
+
+    rerender(
+      <WorkspaceShell
+        sidebarCollapsed
+        projectsSlot={<div>Projects</div>}
+        activeSection="overview"
+        onSectionChange={vi.fn()}
+        auxOpen={false}
+        auxTab="logs"
+        onAuxTabChange={vi.fn()}
+        onAuxOpenChange={vi.fn()}
+        onOpenSettings={vi.fn()}
+        colorMode="light"
+        colorModePreference="system"
+        onColorModePreferenceChange={onColorModePreferenceChange}
+      >
+        <div>Stage</div>
+      </WorkspaceShell>,
+    );
+    fireEvent.click(screen.getByTestId('rail-theme-cycle'));
+    expect(onColorModePreferenceChange).toHaveBeenLastCalledWith('dark');
+  });
 });

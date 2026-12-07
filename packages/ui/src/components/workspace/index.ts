@@ -30,6 +30,7 @@ export type { ProjectRowOverflowMenuProps } from './ProjectRowOverflowMenu';
 
 export type {
   WorkspaceSection,
+  WorkspaceColorModePreference,
   WorkspaceNavBadge,
   ExploreSubTab,
   HealthSubTab,

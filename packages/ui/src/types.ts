@@ -1608,7 +1608,8 @@ export interface GlobalConfig {
   llm_config?: LLMConfig;
   deep_analysis?: DeepEnrichmentConfig;
   ui_preferences?: {
-    mode?: 'light' | 'dark';
+    mode?: 'light' | 'dark' | 'system';
+    mode_v2?: number;
     theme?: string;
     bg_image?: string | null;
   };

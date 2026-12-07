@@ -9,28 +9,33 @@ const APPEARANCE_OPTIONS: ReadonlyArray<{
   label: string;
   icon: typeof Sun;
 }> = [
-  { value: 'light', label: 'Light', icon: Sun },
   { value: 'dark', label: 'Dark', icon: Moon },
-  { value: 'system', label: 'System', icon: Monitor },
+  { value: 'light', label: 'Light', icon: Sun },
+  { value: 'system', label: 'Computer', icon: Monitor },
 ];
 
 export interface AppearancePageProps {
   uiMode: AppearanceMode;
   onModeChange: (mode: AppearanceMode) => void;
+  systemPrefersDark?: boolean;
 }
 
-export function AppearancePage({ uiMode, onModeChange }: AppearancePageProps) {
+export function AppearancePage({ uiMode, onModeChange, systemPrefersDark }: AppearancePageProps) {
+  const computerSuffix =
+    systemPrefersDark === undefined
+      ? ''
+      : ` (currently ${systemPrefersDark ? 'Dark' : 'Light'})`;
   return (
     <SettingsPage
       title="Appearance"
       scope="global"
-      description="Choose Light, Dark, or follow your operating system."
+      description="Choose Dark (default), Light, or match your computer setting."
     >
       <Section>
         <SettingRow
           id="appearance-color-mode"
           label="Color Mode"
-          description="Switches between the SourcePrep architectural Light theme and midnight Dark theme."
+          description={`Defaults to the SourcePrep midnight Dark theme. Computer mode follows your OS appearance${computerSuffix}.`}
           control={
             <div
               role="radiogroup"

@@ -5,6 +5,9 @@ import type { ArcheologyStatus, PipelineMode, PriorityLevel, SyncStatus } from '
 /** Top-level focused workspace views (<=5 primary operational sections). */
 export type WorkspaceSection = 'overview' | 'pipeline' | 'scope' | 'explore' | 'health';
 
+/** Color mode preference exposed in Left Rail and Settings -> Appearance. */
+export type WorkspaceColorModePreference = 'dark' | 'light' | 'system';
+
 /** Optional live status badge rendered on a Left Rail navigation item. */
 export interface WorkspaceNavBadge {
   count: number | string;
