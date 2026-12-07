@@ -14,6 +14,9 @@ import {
   Layers,
   Check,
   AlertCircle,
+  AlertTriangle,
+  CheckCircle2,
+  FolderTree,
   Loader2,
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
@@ -37,6 +40,8 @@ export interface ProjectHeaderProps {
   onRunOrPause: () => void;
   runActionDisabled?: boolean;
   onToggleAux: () => void;
+  onOpenPipeline?: () => void;
+  onOpenRagTree?: () => void;
   onSyncNow?: () => void | Promise<void>;
   onViewBlueprints?: () => void;
   onCopyArcheologySnippet?: () => void;
@@ -83,6 +88,8 @@ export function ProjectHeader({
   onRunOrPause,
   runActionDisabled = false,
   onToggleAux,
+  onOpenPipeline,
+  onOpenRagTree,
   onSyncNow,
   onViewBlueprints,
   onCopyArcheologySnippet,
@@ -142,7 +149,48 @@ export function ProjectHeader({
     headlineState === 'queued';
   const isPaused = headlineState === 'paused';
 
-  const runLabel = isRunning ? 'Pause' : isPaused ? 'Resume' : 'Run';
+  const pendingCount = meta.freshness?.pendingPipelineCount ?? 0;
+  const runLabel = isRunning
+    ? 'Pause'
+    : isPaused
+      ? 'Resume'
+      : pendingCount > 0
+        ? `Run (${pendingCount})`
+        : 'Run';
+
+  const freshnessPill = (() => {
+    const f = meta.freshness;
+    if (!f) return null;
+    if (f.coverageLoading && !f.stale && f.pendingPipelineCount === 0) {
+      return {
+        tone: 'neutral' as const,
+        text: 'Checking files…',
+      };
+    }
+    if (!f.indexExists && !f.traceExists) {
+      return {
+        tone: 'neutral' as const,
+        text: 'Not indexed',
+      };
+    }
+    const isStale = f.pendingPipelineCount > 0 || f.stale || f.ragStaleCount > 0;
+    if (isStale) {
+      let text: string;
+      if (f.pendingPipelineCount > 0 && (f.traceStaleCount > 0 || f.stale || f.ragStaleCount > 0)) {
+        text = `Stale · ${f.pendingPipelineCount} file${f.pendingPipelineCount === 1 ? '' : 's'} to run`;
+      } else if (f.pendingPipelineCount > 0) {
+        text = `${f.pendingPipelineCount} file${f.pendingPipelineCount === 1 ? '' : 's'} to run`;
+      } else {
+        const changed = f.ragStaleCount || 1;
+        text = `Stale · ${changed} file${changed === 1 ? '' : 's'} changed`;
+      }
+      return { tone: 'warning' as const, text };
+    }
+    return {
+      tone: 'fresh' as const,
+      text: `Fresh${f.tracedFiles != null ? ` · ${f.tracedFiles.toLocaleString()} traced` : ''}`,
+    };
+  })();
 
   return (
     <header
@@ -190,26 +238,95 @@ export function ProjectHeader({
           />
         )}
 
-        {meta.headline && (isRunning || meta.headline.isAlert || isPaused) && (
-          <span
-            data-testid="header-pipeline-pill"
-            className={cn(
-              'inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs font-medium border tabular-nums',
-              meta.headline.isAlert
-                ? 'bg-error/10 text-error border-error/30'
-                : isPaused
-                  ? 'bg-warning/10 text-warning border-warning/30'
-                  : 'bg-primary/10 text-primary border-primary/30',
-            )}
-          >
-            {meta.headline.isAlert ? (
-              <AlertCircle className="w-3 h-3 shrink-0" aria-hidden="true" />
-            ) : isRunning ? (
-              <Loader2 className="w-3 h-3 shrink-0 motion-safe:animate-spin" aria-hidden="true" />
-            ) : null}
-            <span>{meta.headline.label}</span>
-          </span>
-        )}
+        {meta.headline && (isRunning || meta.headline.isAlert || isPaused) ? (
+          onOpenPipeline ? (
+            <button
+              type="button"
+              onClick={onOpenPipeline}
+              data-testid="header-pipeline-pill"
+              title="Open Pipeline & Queue"
+              className={cn(
+                'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium border tabular-nums transition-colors',
+                'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
+                meta.headline.isAlert
+                  ? 'bg-error-muted text-error-foreground border-error/35 hover:bg-error/20'
+                  : isPaused
+                    ? 'bg-warning-muted text-warning-foreground border-warning/35 hover:bg-warning/20'
+                    : 'bg-primary/10 text-primary border-primary/30 hover:bg-primary/20',
+              )}
+            >
+              {meta.headline.isAlert ? (
+                <AlertCircle className="w-3 h-3 shrink-0" aria-hidden="true" />
+              ) : isRunning ? (
+                <Loader2 className="w-3 h-3 shrink-0 motion-safe:animate-spin" aria-hidden="true" />
+              ) : null}
+              <span>{meta.headline.label}</span>
+            </button>
+          ) : (
+            <span
+              data-testid="header-pipeline-pill"
+              className={cn(
+                'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium border tabular-nums',
+                meta.headline.isAlert
+                  ? 'bg-error-muted text-error-foreground border-error/35'
+                  : isPaused
+                    ? 'bg-warning-muted text-warning-foreground border-warning/35'
+                    : 'bg-primary/10 text-primary border-primary/30',
+              )}
+            >
+              {meta.headline.isAlert ? (
+                <AlertCircle className="w-3 h-3 shrink-0" aria-hidden="true" />
+              ) : isRunning ? (
+                <Loader2 className="w-3 h-3 shrink-0 motion-safe:animate-spin" aria-hidden="true" />
+              ) : null}
+              <span>{meta.headline.label}</span>
+            </span>
+          )
+        ) : freshnessPill ? (
+          onOpenPipeline ? (
+            <button
+              type="button"
+              onClick={onOpenPipeline}
+              data-testid="header-freshness-pill"
+              title="Open Pipeline & Queue"
+              className={cn(
+                'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium border tabular-nums transition-colors',
+                'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
+                freshnessPill.tone === 'warning'
+                  ? 'bg-warning-muted text-warning-foreground border-warning/40 hover:bg-warning/20'
+                  : freshnessPill.tone === 'fresh'
+                    ? 'bg-success-muted text-success-foreground border-success/35 hover:bg-success/20'
+                    : 'bg-surface-raised text-text-muted border-border hover:text-text',
+              )}
+            >
+              {freshnessPill.tone === 'warning' ? (
+                <AlertTriangle className="w-3 h-3 shrink-0" aria-hidden="true" />
+              ) : freshnessPill.tone === 'fresh' ? (
+                <CheckCircle2 className="w-3 h-3 shrink-0" aria-hidden="true" />
+              ) : null}
+              <span>{freshnessPill.text}</span>
+            </button>
+          ) : (
+            <span
+              data-testid="header-freshness-pill"
+              className={cn(
+                'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium border tabular-nums',
+                freshnessPill.tone === 'warning'
+                  ? 'bg-warning-muted text-warning-foreground border-warning/40'
+                  : freshnessPill.tone === 'fresh'
+                    ? 'bg-success-muted text-success-foreground border-success/35'
+                    : 'bg-surface-raised text-text-muted border-border',
+              )}
+            >
+              {freshnessPill.tone === 'warning' ? (
+                <AlertTriangle className="w-3 h-3 shrink-0" aria-hidden="true" />
+              ) : freshnessPill.tone === 'fresh' ? (
+                <CheckCircle2 className="w-3 h-3 shrink-0" aria-hidden="true" />
+              ) : null}
+              <span>{freshnessPill.text}</span>
+            </span>
+          )
+        ) : null}
       </div>
 
       {/* Right: Single-authority controls + Inspector entry + Lifecycle menu */}
@@ -248,15 +365,15 @@ export function ProjectHeader({
           </label>
         </div>
 
-        {/* Single Run / Pause CTA (hidden when auto-run is on and idle, matching PRODUCT.md) */}
-        {(!meta.autoRun || isRunning || isPaused) && (
+        {/* Single Run / Pause CTA (shown when idle only if auto-run off or pending files exist) */}
+        {(!meta.autoRun || isRunning || isPaused || pendingCount > 0) && (
           <Button
             type="button"
             size="sm"
             variant={isRunning ? 'outline' : 'default'}
             onClick={onRunOrPause}
             disabled={runActionDisabled || meta.isLocked}
-            className="h-8 px-3 text-xs gap-1.5"
+            className="h-8 px-3 text-xs gap-1.5 tabular-nums"
             data-testid="header-run-button"
           >
             {isRunning ? (
@@ -266,6 +383,28 @@ export function ProjectHeader({
             )}
             <span>{runLabel}</span>
           </Button>
+        )}
+
+        {/* Quick jump to Inclusive RAG File Tree */}
+        {!compact && onOpenRagTree && (
+          <button
+            type="button"
+            onClick={onOpenRagTree}
+            title="Open Inclusive RAG File Tree (g f)"
+            data-testid="header-rag-tree-button"
+            className={cn(
+              'inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md border border-border bg-surface text-xs font-medium text-text-muted hover:text-text hover:bg-surface-raised transition-colors',
+              'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
+            )}
+          >
+            <FolderTree className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>RAG Tree</span>
+            {meta.includedRagCount != null && meta.includedRagCount > 0 && (
+              <span className="px-1.5 py-0.5 rounded-full bg-surface-raised text-text-muted text-xs font-mono tabular-nums">
+                {meta.includedRagCount}
+              </span>
+            )}
+          </button>
         )}
 
         {!compact && meta.syncStatus?.enabled && (
@@ -334,13 +473,26 @@ export function ProjectHeader({
             className="fixed z-[90] w-64 rounded-lg border border-border bg-surface shadow-lg overflow-hidden text-xs text-text"
           >
             {/* Folded narrow-viewport context */}
-            {compact && (meta.branch || meta.syncStatus?.enabled) && (
+            {compact && (meta.branch || meta.syncStatus?.enabled || onOpenRagTree) && (
               <div className="px-3 py-2 border-b border-border-subtle space-y-1.5 bg-background/60">
                 {meta.branch && (
                   <div className="flex items-center justify-between gap-2 text-text-muted">
                     <span>Branch</span>
                     <code className="font-mono text-text truncate max-w-[140px]">{meta.branch}</code>
                   </div>
+                )}
+                {onOpenRagTree && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onOpenRagTree();
+                    }}
+                    className="w-full text-left font-medium text-primary hover:underline"
+                  >
+                    Open RAG File Tree
+                  </button>
                 )}
                 {meta.syncStatus?.enabled && onSyncNow && (
                   <button

@@ -19,11 +19,18 @@ export type { UnifiedSearchViewProps } from './UnifiedSearchView';
 export { UnifiedScopeView } from './UnifiedScopeView';
 export type { UnifiedScopeViewProps } from './UnifiedScopeView';
 
+export { PipelineQueueView } from './PipelineQueueView';
+export type { PipelineQueueViewProps } from './PipelineQueueView';
+
+export { RagFileTreeView } from './RagFileTreeView';
+export type { RagFileTreeViewProps } from './RagFileTreeView';
+
 export { ProjectRowOverflowMenu } from './ProjectRowOverflowMenu';
 export type { ProjectRowOverflowMenuProps } from './ProjectRowOverflowMenu';
 
 export type {
   WorkspaceSection,
+  WorkspaceNavBadge,
   ExploreSubTab,
   HealthSubTab,
   RightAuxTab,

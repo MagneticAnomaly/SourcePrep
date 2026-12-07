@@ -40,6 +40,8 @@ function HeaderHarness({
         onToggleAutoRun={setAutoRun}
         onRunOrPause={() => {}}
         onToggleAux={() => setAuxOpen((v) => !v)}
+        onOpenPipeline={() => {}}
+        onOpenRagTree={() => {}}
         onSyncNow={() => {}}
         onSetPriority={() => {}}
         onSetPipelineMode={() => {}}
@@ -60,10 +62,44 @@ const BASE_META: ProjectHeaderMetadata = {
   priority: 'none',
   pipelineMode: 'production',
   headline: pipelineHeadline({}),
+  freshness: {
+    stale: false,
+    pendingPipelineCount: 0,
+    traceStaleCount: 0,
+    untracedCount: 0,
+    ragStaleCount: 0,
+    tracedFiles: 2397,
+    totalFiles: 2397,
+    indexExists: true,
+    traceExists: true,
+  },
+  includedRagCount: 3,
 };
 
 export const Steady: Story = {
   render: () => <HeaderHarness initialMeta={BASE_META} />,
+};
+
+export const StalePending55: Story = {
+  render: () => (
+    <HeaderHarness
+      initialMeta={{
+        ...BASE_META,
+        autoRun: true,
+        freshness: {
+          stale: true,
+          pendingPipelineCount: 55,
+          traceStaleCount: 10,
+          untracedCount: 45,
+          ragStaleCount: 0,
+          tracedFiles: 2342,
+          totalFiles: 2397,
+          indexExists: true,
+          traceExists: true,
+        },
+      }}
+    />
+  ),
 };
 
 export const Running: Story = {

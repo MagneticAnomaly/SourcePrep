@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, type ReactNode, type KeyboardEvent } from 'react';
 import {
   LayoutDashboard,
+  Activity,
   Compass,
   ShieldCheck,
   FolderTree,
@@ -17,6 +18,7 @@ import { RightAuxPane, type RightAuxTabDef } from './RightAuxPane';
 import type {
   RightAuxTab,
   WorkspaceBanner,
+  WorkspaceNavBadge,
   WorkspaceSection,
   WorkspaceSubTabItem,
 } from './types';
@@ -32,9 +34,11 @@ export interface WorkspaceShellProps {
   brand?: ReactNode;
   /** Project list / switcher rendered inside the Left Rail. */
   projectsSlot: ReactNode | ((ctx: { collapsed: boolean; isNarrow: boolean }) => ReactNode);
-  /** Active top-level workspace section (`overview` | `explore` | `health` | `scope`). */
+  /** Active top-level workspace section (`overview` | `pipeline` | `scope` | `explore` | `health`). */
   activeSection: WorkspaceSection;
   onSectionChange: (section: WorkspaceSection) => void;
+  /** Optional live status badges rendered on Left Rail navigation items. */
+  navBadges?: Partial<Record<WorkspaceSection, WorkspaceNavBadge>>;
   /** Optional sub-tabs rendered directly below the ProjectHeader (e.g. Explore or Health). */
   subTabs?: WorkspaceSubTabItem[];
   activeSubTab?: string;
@@ -76,9 +80,10 @@ const NAV_ITEMS: Array<{
   icon: typeof LayoutDashboard;
 }> = [
   { id: 'overview', label: 'Overview', shortcut: 'g o', icon: LayoutDashboard },
+  { id: 'pipeline', label: 'Pipeline & Queue', shortcut: 'g p', icon: Activity },
+  { id: 'scope', label: 'RAG File Tree', shortcut: 'g f', icon: FolderTree },
   { id: 'explore', label: 'Explore', shortcut: 'g e', icon: Compass },
-  { id: 'health', label: 'Health', shortcut: 'g h', icon: ShieldCheck },
-  { id: 'scope', label: 'Scope', shortcut: 'g c', icon: FolderTree },
+  { id: 'health', label: 'Code Health', shortcut: 'g h', icon: ShieldCheck },
 ];
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -109,6 +114,7 @@ export function WorkspaceShell({
   projectsSlot,
   activeSection,
   onSectionChange,
+  navBadges,
   subTabs,
   activeSubTab,
   onSubTabChange,
@@ -166,7 +172,7 @@ export function WorkspaceShell({
 
   // Browser-safe keyboard navigation:
   // - Ctrl+` toggles Right Aux Logs
-  // - g o / g e / g h / g c switches top-level sections
+  // - g o / g p / g f (or g c) / g e / g h switches top-level sections
   // - g l toggles Right Aux Logs
   // - g s opens Settings
   useEffect(() => {
@@ -200,15 +206,18 @@ export function WorkspaceShell({
         if (key === 'o') {
           e.preventDefault();
           onSectionChange('overview');
+        } else if (key === 'p') {
+          e.preventDefault();
+          onSectionChange('pipeline');
+        } else if (key === 'f' || key === 'c') {
+          e.preventDefault();
+          onSectionChange('scope');
         } else if (key === 'e') {
           e.preventDefault();
           onSectionChange('explore');
         } else if (key === 'h') {
           e.preventDefault();
           onSectionChange('health');
-        } else if (key === 'c') {
-          e.preventDefault();
-          onSectionChange('scope');
         } else if (key === 'l') {
           e.preventDefault();
           if (auxOpen && auxTab === 'logs') onAuxOpenChange(false);
@@ -297,11 +306,28 @@ export function WorkspaceShell({
         </button>
       </div>
 
-      {/* Top-level Workspace Navigation (4 items — Miller's <=4 rule) */}
+      {/* Top-level Workspace Navigation (<=5 primary operational items) */}
       <nav aria-label="Primary views" className="px-2 py-2.5 space-y-0.5 border-b border-border-subtle shrink-0">
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
           const active = activeSection === item.id;
+          const badge = navBadges?.[item.id];
+          const badgeDotClass =
+            badge?.tone === 'error'
+              ? 'bg-error'
+              : badge?.tone === 'warning'
+                ? 'bg-warning'
+                : badge?.tone === 'active'
+                  ? 'bg-primary motion-safe:animate-pulse'
+                  : null;
+          const badgePillClass =
+            badge?.tone === 'warning'
+              ? 'bg-warning-muted text-warning-foreground border border-warning/35'
+              : badge?.tone === 'error'
+                ? 'bg-error-muted text-error-foreground border border-error/35'
+                : badge?.tone === 'active'
+                  ? 'bg-primary/15 text-primary border border-primary/35'
+                  : 'bg-surface-raised text-text-muted';
           return (
             <button
               key={item.id}
@@ -311,12 +337,16 @@ export function WorkspaceShell({
                 if (isNarrow) setNarrowRailExpanded(false);
               }}
               aria-current={active ? 'page' : undefined}
-              title={effectiveRailCollapsed ? `${item.label} (${item.shortcut})` : undefined}
+              title={
+                effectiveRailCollapsed
+                  ? `${item.label}${badge ? ` (${badge.count})` : ''} (${item.shortcut})`
+                  : undefined
+              }
               data-testid={`workspace-nav-${item.id}`}
               className={cn(
-                'w-full flex items-center rounded-md text-xs font-medium transition-colors',
+                'relative w-full flex items-center rounded-md text-xs font-medium transition-colors',
                 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
-                effectiveRailCollapsed ? 'justify-center p-2' : 'justify-between px-2.5 py-2 gap-2.5',
+                effectiveRailCollapsed ? 'justify-center p-2' : 'justify-between px-2.5 py-2 gap-2',
                 active
                   ? 'bg-primary/12 text-primary'
                   : 'text-text-muted hover:text-text hover:bg-surface-raised',
@@ -326,8 +356,27 @@ export function WorkspaceShell({
                 <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
                 {!effectiveRailCollapsed && <span className="truncate">{item.label}</span>}
               </span>
-              {!effectiveRailCollapsed && (
-                <kbd className="text-xs font-mono text-text-subtle opacity-70">{item.shortcut}</kbd>
+              {effectiveRailCollapsed ? (
+                badgeDotClass && (
+                  <span
+                    className={cn('absolute top-1.5 right-1.5 w-2 h-2 rounded-full', badgeDotClass)}
+                    aria-hidden="true"
+                  />
+                )
+              ) : badge ? (
+                <span
+                  data-testid={`workspace-nav-badge-${item.id}`}
+                  className={cn(
+                    'px-1.5 py-0.5 rounded-full text-xs font-mono font-semibold tabular-nums shrink-0',
+                    badgePillClass,
+                  )}
+                >
+                  {badge.count}
+                </span>
+              ) : (
+                <kbd className="text-xs font-mono text-text-subtle opacity-70 shrink-0">
+                  {item.shortcut}
+                </kbd>
               )}
             </button>
           );

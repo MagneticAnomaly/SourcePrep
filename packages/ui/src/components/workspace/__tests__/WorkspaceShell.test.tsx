@@ -6,7 +6,7 @@ import { ProjectHeader } from '../ProjectHeader';
 afterEach(cleanup);
 
 describe('WorkspaceShell & RightAuxPane', () => {
-  it('renders 4 top-level nav sections, switches via browser-safe g-chords and Ctrl+`', () => {
+  it('renders 5 top-level nav sections with badges, switches via browser-safe g-chords and Ctrl+`', () => {
     const onSectionChange = vi.fn();
     const onAuxTabChange = vi.fn();
     const onAuxOpenChange = vi.fn();
@@ -17,6 +17,10 @@ describe('WorkspaceShell & RightAuxPane', () => {
         projectsSlot={<div>Projects</div>}
         activeSection="overview"
         onSectionChange={onSectionChange}
+        navBadges={{
+          pipeline: { count: 55, tone: 'warning' },
+          scope: { count: 3, tone: 'neutral' },
+        }}
         auxOpen={false}
         auxTab="logs"
         onAuxTabChange={onAuxTabChange}
@@ -28,14 +32,37 @@ describe('WorkspaceShell & RightAuxPane', () => {
     );
 
     expect(screen.getByTestId('workspace-nav-overview')).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByTestId('workspace-nav-pipeline')).toHaveTextContent('Pipeline & Queue');
+    expect(screen.getByTestId('workspace-nav-badge-pipeline')).toHaveTextContent('55');
+    expect(screen.getByTestId('workspace-nav-scope')).toHaveTextContent('RAG File Tree');
+    expect(screen.getByTestId('workspace-nav-badge-scope')).toHaveTextContent('3');
     expect(screen.getByTestId('workspace-nav-explore')).toBeInTheDocument();
-    expect(screen.getByTestId('workspace-nav-health')).toBeInTheDocument();
-    expect(screen.getByTestId('workspace-nav-scope')).toBeInTheDocument();
+    expect(screen.getByTestId('workspace-nav-health')).toHaveTextContent('Code Health');
+
+    // g p -> Pipeline & Queue
+    fireEvent.keyDown(document, { key: 'g' });
+    fireEvent.keyDown(document, { key: 'p' });
+    expect(onSectionChange).toHaveBeenCalledWith('pipeline');
+
+    // g f -> RAG File Tree (scope)
+    fireEvent.keyDown(document, { key: 'g' });
+    fireEvent.keyDown(document, { key: 'f' });
+    expect(onSectionChange).toHaveBeenCalledWith('scope');
+
+    // g c -> legacy shortcut still maps to scope
+    fireEvent.keyDown(document, { key: 'g' });
+    fireEvent.keyDown(document, { key: 'c' });
+    expect(onSectionChange).toHaveBeenCalledWith('scope');
 
     // g e -> Explore
     fireEvent.keyDown(document, { key: 'g' });
     fireEvent.keyDown(document, { key: 'e' });
     expect(onSectionChange).toHaveBeenCalledWith('explore');
+
+    // g h -> Code Health
+    fireEvent.keyDown(document, { key: 'g' });
+    fireEvent.keyDown(document, { key: 'h' });
+    expect(onSectionChange).toHaveBeenCalledWith('health');
 
     // g s -> Settings
     fireEvent.keyDown(document, { key: 'g' });
@@ -120,34 +147,58 @@ describe('WorkspaceShell & RightAuxPane', () => {
     expect(onAuxOpenChange).toHaveBeenCalledWith(false);
   });
 
-  it('ProjectHeader toggles Serve, Auto-run, Run/Pause, Logs, and lifecycle menu', () => {
+  it('ProjectHeader toggles Serve, Auto-run, Run (55), freshness pill, RAG Tree, Logs, and lifecycle menu', () => {
     const onToggleServe = vi.fn();
     const onToggleAutoRun = vi.fn();
     const onRunOrPause = vi.fn();
     const onToggleAux = vi.fn();
+    const onOpenPipeline = vi.fn();
+    const onOpenRagTree = vi.fn();
     const onArchive = vi.fn();
 
-    render(
+    const { rerender } = render(
       <ProjectHeader
         meta={{
           projectName: 'SourcePrep',
           branch: 'main',
           served: true,
-          autoRun: false,
+          autoRun: true,
           priority: 'none',
           pipelineMode: 'production',
+          includedRagCount: 2,
+          freshness: {
+            stale: true,
+            pendingPipelineCount: 55,
+            traceStaleCount: 10,
+            untracedCount: 45,
+            ragStaleCount: 0,
+            tracedFiles: 2342,
+            totalFiles: 2397,
+            indexExists: true,
+            traceExists: true,
+          },
         }}
         alertCount={2}
         onToggleServe={onToggleServe}
         onToggleAutoRun={onToggleAutoRun}
         onRunOrPause={onRunOrPause}
         onToggleAux={onToggleAux}
+        onOpenPipeline={onOpenPipeline}
+        onOpenRagTree={onOpenRagTree}
         onArchive={onArchive}
       />,
     );
 
     expect(screen.getByRole('heading', { name: 'SourcePrep' })).toBeInTheDocument();
     expect(screen.getByText('main')).toBeInTheDocument();
+    expect(screen.getByTestId('header-freshness-pill')).toHaveTextContent('Stale · 55 files to run');
+    expect(screen.getByTestId('header-run-button')).toHaveTextContent('Run (55)');
+
+    fireEvent.click(screen.getByTestId('header-freshness-pill'));
+    expect(onOpenPipeline).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByTestId('header-rag-tree-button'));
+    expect(onOpenRagTree).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByTestId('header-run-button'));
     expect(onRunOrPause).toHaveBeenCalledTimes(1);
@@ -158,5 +209,35 @@ describe('WorkspaceShell & RightAuxPane', () => {
     fireEvent.click(screen.getByTestId('header-project-menu'));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Archive project' }));
     expect(onArchive).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <ProjectHeader
+        meta={{
+          projectName: 'SourcePrep',
+          branch: 'main',
+          served: true,
+          autoRun: false,
+          priority: 'none',
+          pipelineMode: 'production',
+          freshness: {
+            stale: false,
+            pendingPipelineCount: 0,
+            traceStaleCount: 0,
+            untracedCount: 0,
+            ragStaleCount: 0,
+            tracedFiles: 2397,
+            totalFiles: 2397,
+            indexExists: true,
+            traceExists: true,
+          },
+        }}
+        onToggleServe={onToggleServe}
+        onToggleAutoRun={onToggleAutoRun}
+        onRunOrPause={onRunOrPause}
+        onToggleAux={onToggleAux}
+      />,
+    );
+    expect(screen.getByTestId('header-freshness-pill')).toHaveTextContent('Fresh · 2,397 traced');
+    expect(screen.getByTestId('header-run-button')).toHaveTextContent('Run');
   });
 });

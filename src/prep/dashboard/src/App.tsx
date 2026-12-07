@@ -7,6 +7,7 @@ import type {
   PipelineProvenance,
   DaemonCodeFreshness,
   WorkspaceSection,
+  WorkspaceNavBadge,
   ExploreSubTab,
   HealthSubTab,
   RightAuxTab,
@@ -24,7 +25,8 @@ import {
   ProjectHeader,
   OverviewCanvas,
   UnifiedSearchView,
-  UnifiedScopeView,
+  PipelineQueueView,
+  RagFileTreeView,
   ProjectRowOverflowMenu,
   ProjectList,
   SidebarPipelineQueue,
@@ -1030,6 +1032,8 @@ function App() {
     pipelineView,
     unifiedSearchProps,
     unifiedScopeProps,
+    activeScopeName,
+    excludedCount,
     exploreViews,
     healthViews,
     auxViews,
@@ -1247,19 +1251,60 @@ function App() {
     const latestGraphTimestamp =
       lastRunTimestamps.sort((a, b) => Date.parse(b) - Date.parse(a))[0] ?? null
 
+    const traceStaleCount = traceCoverage.summary?.stale ?? 0
+    const untracedCount = traceCoverage.summary?.untraced ?? 0
+    const ragStaleCount = projectStatus?.stale_count ?? 0
+    const pendingPipelineCount = traceStaleCount + untracedCount
+    const tracedFiles = traceCoverage.summary
+      ? traceCoverage.summary.traced + (traceCoverage.summary.pending_embedding ?? 0)
+      : undefined
+    const coverageLoading = traceCoverage.loading && traceCoverage.summary == null
+
+    const totalEnrichableNodes =
+      epistemicStatus.total_file_nodes ||
+      augmentationStatus?.total_nodes ||
+      epistemicStatus.total_nodes ||
+      0
+    const enrichedNodes =
+      totalEnrichableNodes > 0
+        ? Math.min(epistemicStatus.enriched_nodes || 0, totalEnrichableNodes)
+        : 0
+    const deepComplete =
+      (moduleStatus?.module_count ?? 0) > 0 &&
+      (knowledgeStatus?.deep_chunks_embedded ?? 0) > 0 &&
+      !(epistemicStatus.pipeline_running || epistemicStatus.running)
+
+    const pendingFilesPreview = [
+      ...traceCoverage.stale.slice(0, 4).map((f) => ({ path: f.path, kind: 'stale' as const })),
+      ...traceCoverage.untraced
+        .slice(0, 4)
+        .map((f) => ({ path: f.path, kind: 'untraced' as const })),
+    ].slice(0, 4)
+
     return {
       indexExists: projectStatus?.index.exists ?? false,
       traceEnabled: traceStatus.enabled,
       traceExists: traceStatus.exists,
-      stale: projectStatus?.stale ?? false,
-      staleCount: projectStatus?.stale_count ?? 0,
-      untracedCount: traceCoverage.summary?.untraced ?? 0,
+      stale: (projectStatus?.stale ?? false) || traceStaleCount > 0 || ragStaleCount > 0,
+      staleCount: traceStaleCount > 0 ? traceStaleCount : ragStaleCount,
+      traceStaleCount,
+      ragStaleCount,
+      pendingPipelineCount,
+      coverageLoading,
+      untracedCount,
       coveragePct: traceCoverage.summary?.coverage_pct ?? null,
-      tracedFiles: traceCoverage.summary?.traced,
+      tracedFiles,
       totalFiles: traceCoverage.summary?.total,
       totalChunks: projectStatus?.index.total_chunks || knowledgeStatus.chunks_embedded || 0,
       graphNodes: traceStatus.counts?.nodes,
       graphEdges: traceStatus.counts?.edges,
+      enrichedNodes,
+      totalEnrichableNodes,
+      deepComplete,
+      pendingFilesPreview,
+      includedPathsList: [...includedPaths],
+      activeScopeName,
+      excludedCount,
       lastBuildAt: traceStatus.exists
         ? latestGraphTimestamp
         : (projectStatus?.index.last_build_at ?? null),
@@ -1270,10 +1315,40 @@ function App() {
     projectStatus,
     projectStatusUnreachable,
     traceStatus,
-    traceCoverage.summary,
+    traceCoverage,
     knowledgeStatus.chunks_embedded,
+    knowledgeStatus.deep_chunks_embedded,
+    epistemicStatus.enriched_nodes,
+    epistemicStatus.total_file_nodes,
+    epistemicStatus.total_nodes,
+    epistemicStatus.pipeline_running,
+    epistemicStatus.running,
+    augmentationStatus?.total_nodes,
+    moduleStatus?.module_count,
     pipelineLastRuns,
+    includedPaths,
+    activeScopeName,
+    excludedCount,
   ])
+
+  const navBadges = useMemo<Partial<Record<WorkspaceSection, WorkspaceNavBadge>>>(() => {
+    const badges: Partial<Record<WorkspaceSection, WorkspaceNavBadge>> = {}
+    if (headline.isAlert) {
+      badges.pipeline = { count: '!', tone: 'error' }
+    } else if (
+      headline.state === 'running' ||
+      headline.state === 'rebuilding' ||
+      headline.state === 'queued'
+    ) {
+      badges.pipeline = { count: 'Live', tone: 'active' }
+    } else if (freshness.pendingPipelineCount && freshness.pendingPipelineCount > 0) {
+      badges.pipeline = { count: freshness.pendingPipelineCount, tone: 'warning' }
+    }
+    if (includedPaths.size > 0) {
+      badges.scope = { count: includedPaths.size, tone: 'neutral' }
+    }
+    return badges
+  }, [headline, freshness.pendingPipelineCount, includedPaths.size])
 
   // ── Unified in-flow BannerStack notices ─────────────────────
   const updateBanner = useUpdateBanner()
@@ -1524,6 +1599,8 @@ function App() {
         setExploreTab('search')
         void handleSearch(q)
       }}
+      onOpenPipeline={() => setActiveSection('pipeline')}
+      onRunPending={handleRunOrPause}
       onOpenScope={() => setActiveSection('scope')}
       onOpenConnectIde={() => {
         setAuxTab('connect')
@@ -1537,6 +1614,11 @@ function App() {
         if (selectedProjectId) void handleToggleActive(selectedProjectId, true)
       }}
       onPauseOrResume={handleRunOrPause}
+    />
+  ) : activeSection === 'pipeline' ? (
+    <PipelineQueueView
+      pipelineSlot={pipelineView}
+      graphStructureProps={unifiedScopeProps.graphStructureProps}
     />
   ) : activeSection === 'explore' ? (
     exploreTab === 'search' ? (
@@ -1559,7 +1641,14 @@ function App() {
       healthViews.concepts
     )
   ) : (
-    <UnifiedScopeView {...unifiedScopeProps} />
+    <RagFileTreeView
+      folderTreeProps={unifiedScopeProps.folderTreeProps}
+      pinnedFilesSlot={auxViews.pinnedFilesView}
+      includedCount={includedPaths.size}
+      excludedCount={freshness.excludedCount}
+      pendingPipelineCount={freshness.pendingPipelineCount}
+      onOpenPipelineQueue={() => setActiveSection('pipeline')}
+    />
   )
 
   return (
@@ -1636,6 +1725,7 @@ function App() {
         banners={banners}
         activeSection={activeSection}
         onSectionChange={setActiveSection}
+        navBadges={navBadges}
         subTabs={selectedProject ? activeSubTabs : undefined}
         activeSubTab={activeSubTab}
         onSubTabChange={handleSubTabChange}
@@ -1694,6 +1784,19 @@ function App() {
                 archeology: archeologyStatus,
                 syncStatus: projectStatus?.sync,
                 headline,
+                freshness: {
+                  stale: freshness.stale,
+                  pendingPipelineCount: freshness.pendingPipelineCount ?? 0,
+                  traceStaleCount: freshness.traceStaleCount ?? 0,
+                  untracedCount: freshness.untracedCount,
+                  ragStaleCount: freshness.ragStaleCount ?? 0,
+                  tracedFiles: freshness.tracedFiles,
+                  totalFiles: freshness.totalFiles,
+                  coverageLoading: freshness.coverageLoading,
+                  indexExists: freshness.indexExists,
+                  traceExists: freshness.traceExists,
+                },
+                includedRagCount: includedPaths.size,
                 served: (selectedProject.activity_status ?? 'active') === 'active',
                 autoRun: projectConfig?.auto_rebuild?.enabled ?? false,
                 priority: selectedSummary?.priority_level ?? 'none',
@@ -1710,6 +1813,8 @@ function App() {
               }}
               onRunOrPause={handleRunOrPause}
               onToggleAux={() => setAuxOpen((v) => !v)}
+              onOpenPipeline={() => setActiveSection('pipeline')}
+              onOpenRagTree={() => setActiveSection('scope')}
               onSyncNow={async () => {
                 if (!selectedProjectId) return
                 try {

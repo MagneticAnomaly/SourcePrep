@@ -466,6 +466,8 @@ export {
   OverviewCanvas,
   UnifiedSearchView,
   UnifiedScopeView,
+  PipelineQueueView,
+  RagFileTreeView,
   ProjectRowOverflowMenu,
 } from './components/workspace';
 export type {
@@ -478,8 +480,11 @@ export type {
   OverviewCanvasProps,
   UnifiedSearchViewProps,
   UnifiedScopeViewProps,
+  PipelineQueueViewProps,
+  RagFileTreeViewProps,
   ProjectRowOverflowMenuProps,
   WorkspaceSection,
+  WorkspaceNavBadge,
   ExploreSubTab,
   HealthSubTab,
   RightAuxTab,

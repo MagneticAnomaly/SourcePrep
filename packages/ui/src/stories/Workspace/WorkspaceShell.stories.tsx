@@ -4,8 +4,11 @@ import {
   WorkspaceShell,
   ProjectHeader,
   OverviewCanvas,
+  PipelineQueueView,
+  RagFileTreeView,
   ProjectRowOverflowMenu,
   type WorkspaceSection,
+  type WorkspaceNavBadge,
   type RightAuxTab,
   type WorkspaceBanner,
   type AgentActivityData,
@@ -13,6 +16,7 @@ import {
 } from '../../components/workspace';
 import { ProjectList } from '../../components/navigation/ProjectList';
 import { McpSnippetCard } from '../../components/dashboard/McpSnippetCard';
+import { sampleFileTree } from '../../components/project/FolderTree';
 import { pipelineHeadline } from '../../components/trace/stageResolver';
 import type { PipelineHeadline } from '../../components/trace/stageResolver';
 import type { ProjectSummary } from '../../types';
@@ -70,13 +74,22 @@ const SAMPLE_FRESHNESS: OverviewFreshnessSummary = {
   traceExists: true,
   stale: false,
   staleCount: 0,
+  traceStaleCount: 0,
+  ragStaleCount: 0,
+  pendingPipelineCount: 0,
   untracedCount: 0,
   coveragePct: 99.4,
-  tracedFiles: 2333,
-  totalFiles: 2358,
+  tracedFiles: 2397,
+  totalFiles: 2397,
   totalChunks: 14280,
   graphNodes: 33631,
   graphEdges: 92410,
+  enrichedNodes: 2035,
+  totalEnrichableNodes: 2343,
+  deepComplete: true,
+  includedPathsList: ['src', 'packages/ui', 'docs'],
+  activeScopeName: 'Global',
+  excludedCount: 12,
   lastBuildAt: new Date(Date.now() - 4 * 60_000).toISOString(),
 };
 
@@ -167,12 +180,26 @@ function InteractiveWorkspace({
           ]
         : undefined;
 
+  const navBadges: Partial<Record<WorkspaceSection, WorkspaceNavBadge>> = {};
+  const pendingCount =
+    freshness.pendingPipelineCount ?? (freshness.traceStaleCount ?? freshness.staleCount) + freshness.untracedCount;
+  if (headline.isAlert) navBadges.pipeline = { count: '!', tone: 'error' };
+  else if (headline.state === 'running' || headline.state === 'rebuilding') {
+    navBadges.pipeline = { count: 'Live', tone: 'active' };
+  } else if (pendingCount > 0) {
+    navBadges.pipeline = { count: pendingCount, tone: 'warning' };
+  }
+  if ((freshness.includedPathsList?.length ?? 0) > 0) {
+    navBadges.scope = { count: freshness.includedPathsList!.length, tone: 'neutral' };
+  }
+
   return (
     <WorkspaceShell
       forceNarrow={forceNarrow}
       banners={banners}
       activeSection={section}
       onSectionChange={setSection}
+      navBadges={navBadges}
       subTabs={subTabs}
       activeSubTab={section === 'explore' ? exploreTab : healthTab}
       onSubTabChange={(id) => (section === 'explore' ? setExploreTab(id) : setHealthTab(id))}
@@ -206,14 +233,27 @@ function InteractiveWorkspace({
           projectHeadlines={{ [selectedId]: headline }}
         />
       }
-      header={
+      header={({ isNarrow }) => (
         <ProjectHeader
-          compact={forceNarrow}
+          compact={forceNarrow || isNarrow}
           meta={{
             projectName: selectedProject.name,
             projectPath: selectedProject.path,
             branch: 'main',
             headline,
+            freshness: {
+              stale: freshness.stale,
+              pendingPipelineCount: pendingCount,
+              traceStaleCount: freshness.traceStaleCount ?? freshness.staleCount,
+              untracedCount: freshness.untracedCount,
+              ragStaleCount: freshness.ragStaleCount ?? 0,
+              tracedFiles: freshness.tracedFiles,
+              totalFiles: freshness.totalFiles,
+              coverageLoading: freshness.coverageLoading,
+              indexExists: freshness.indexExists,
+              traceExists: freshness.traceExists,
+            },
+            includedRagCount: freshness.includedPathsList?.length ?? 0,
             served,
             autoRun,
             priority: selectedProject.priority_level ?? 'none',
@@ -225,12 +265,14 @@ function InteractiveWorkspace({
           onToggleAutoRun={setAutoRun}
           onRunOrPause={() => {}}
           onToggleAux={() => setAuxOpen((v) => !v)}
+          onOpenPipeline={() => setSection('pipeline')}
+          onOpenRagTree={() => setSection('scope')}
           onSetPriority={() => {}}
           onSetPipelineMode={() => {}}
           onArchive={() => {}}
           onDelete={() => {}}
         />
-      }
+      )}
       auxContent={
         auxTab === 'logs' ? (
           <div className="space-y-2 font-mono text-xs text-text-muted">
@@ -265,6 +307,8 @@ function InteractiveWorkspace({
           mcpSnippetSlot={<McpSnippetCard />}
           onInitializeIndex={() => {}}
           onQuickSearch={() => setSection('explore')}
+          onOpenPipeline={() => setSection('pipeline')}
+          onRunPending={() => setSection('pipeline')}
           onOpenScope={() => setSection('scope')}
           onOpenConnectIde={() => {
             setAuxTab('connect');
@@ -275,6 +319,50 @@ function InteractiveWorkspace({
             setAuxOpen(true);
           }}
           onEnableServe={() => setServed(true)}
+        />
+      ) : section === 'pipeline' ? (
+        <PipelineQueueView
+          pipelineSlot={
+            <div data-testid="pipeline-panel" className="text-xs text-text-muted space-y-2">
+              <div className="font-medium text-text">3 × 5 Pipeline Stages</div>
+              <div>Fast Sync · Deep Enrichment · Finalize</div>
+            </div>
+          }
+          graphStructureProps={{
+            summary: {
+              total: freshness.totalFiles ?? 2397,
+              traced: freshness.tracedFiles ?? 2342,
+              untraced: freshness.untracedCount,
+              stale: freshness.traceStaleCount ?? freshness.staleCount,
+              excluded: freshness.excludedCount ?? 12,
+              coverage_pct: freshness.coveragePct ?? 97.7,
+              last_build_at: freshness.lastBuildAt ?? null,
+            },
+            untracedFiles: [],
+            staleFiles: [],
+            excludedFiles: [],
+            building: false,
+            loading: false,
+            traceExists: freshness.traceExists,
+            onTraceAll: () => {},
+            onRetraceStale: () => {},
+            onAddExcludePattern: () => {},
+            onRemoveExcludePattern: () => {},
+            onRefresh: () => {},
+          }}
+        />
+      ) : section === 'scope' ? (
+        <RagFileTreeView
+          folderTreeProps={{
+            data: sampleFileTree,
+            includedPaths: new Set(freshness.includedPathsList ?? []),
+            excludedPaths: new Set(['node_modules', 'dist']),
+            bare: true,
+          }}
+          includedCount={freshness.includedPathsList?.length ?? 0}
+          excludedCount={freshness.excludedCount ?? 0}
+          pendingPipelineCount={pendingCount}
+          onOpenPipelineQueue={() => setSection('pipeline')}
         />
       ) : (
         <div className="p-6 text-sm text-text-muted">
@@ -427,6 +515,32 @@ export const Narrow200PercentZoom: Story = {
         initialAuxTab="logs"
       />
     </div>
+  ),
+};
+
+export const StalePendingFiles: Story = {
+  render: () => (
+    <InteractiveWorkspace
+      headline={pipelineHeadline({})}
+      freshness={{
+        ...SAMPLE_FRESHNESS,
+        stale: true,
+        staleCount: 10,
+        traceStaleCount: 10,
+        untracedCount: 45,
+        pendingPipelineCount: 55,
+        tracedFiles: 2342,
+        totalFiles: 2397,
+        coveragePct: 97.7,
+        pendingFilesPreview: [
+          { path: 'src/prep/dashboard/src/App.tsx', kind: 'stale' },
+          { path: 'packages/ui/src/components/workspace/OverviewCanvas.tsx', kind: 'stale' },
+          { path: 'docs/Phase150_Dashboard-IA-Redesign/README.md', kind: 'untraced' },
+          { path: 'PRODUCT.md', kind: 'untraced' },
+        ],
+      }}
+      agent={SAMPLE_AGENT}
+    />
   ),
 };
 

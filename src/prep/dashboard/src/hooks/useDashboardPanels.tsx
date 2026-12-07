@@ -571,11 +571,9 @@ export function useDashboardPanels(props: DashboardPanelsProps) {
 
   const excludedPaths = localExcludedPaths
 
-  // ── Inline Collapsible Pipeline View (Overview + Phase 145 DOM contract) ──
+  // ── Inline Pipeline View (Overview + PipelineQueueView + Phase 145 DOM contract) ──
   const pipelineView = (
     <GraphEnrichmentPipeline
-      collapsible
-      defaultCollapsedWhenIdle
       projectLoading={p.projectLoading}
       trace={{
         enabled: p.traceStatus.enabled,
@@ -1116,11 +1114,19 @@ export function useDashboardPanels(props: DashboardPanelsProps) {
     )
   }, [p.pinnedPaths, p.pinnedFiles, p.handleUnpinFile])
 
+  const activeScopeName =
+    scopes.activeScopeId === 'global'
+      ? 'Global'
+      : (scopes.scopes.find((s) => s.id === scopes.activeScopeId)?.display_name ?? 'Custom')
+  const excludedCount = p.traceCoverage.summary?.excluded ?? excludedPaths.size
+
   return {
     health,
     pipelineView,
     unifiedSearchProps,
     unifiedScopeProps,
+    activeScopeName,
+    excludedCount,
     exploreViews,
     healthViews,
     auxViews: {

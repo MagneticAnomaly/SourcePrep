@@ -2,8 +2,14 @@ import type { ReactNode } from 'react';
 import type { PipelineHeadline } from '../trace/stageResolver';
 import type { ArcheologyStatus, PipelineMode, PriorityLevel, SyncStatus } from '../../types';
 
-/** Top-level focused workspace views (Miller's <=4 rule). */
-export type WorkspaceSection = 'overview' | 'explore' | 'health' | 'scope';
+/** Top-level focused workspace views (<=5 primary operational sections). */
+export type WorkspaceSection = 'overview' | 'pipeline' | 'scope' | 'explore' | 'health';
+
+/** Optional live status badge rendered on a Left Rail navigation item. */
+export interface WorkspaceNavBadge {
+  count: number | string;
+  tone?: 'neutral' | 'warning' | 'active' | 'error';
+}
 
 /** Sub-views inside Explore. */
 export type ExploreSubTab = 'search' | 'impact' | 'atlas' | 'architecture' | 'blueprints';
@@ -73,6 +79,13 @@ export interface OverviewFreshnessSummary {
   traceExists: boolean;
   stale: boolean;
   staleCount: number;
+  /** Modified graph files from traceCoverage.summary.stale. */
+  traceStaleCount?: number;
+  /** CodeIndex stale file count from projectStatus.stale_count. */
+  ragStaleCount?: number;
+  /** Total pending files waiting for pipeline run (traceStaleCount + untracedCount). */
+  pendingPipelineCount?: number;
+  coverageLoading?: boolean;
   untracedCount: number;
   coveragePct?: number | null;
   tracedFiles?: number;
@@ -80,6 +93,13 @@ export interface OverviewFreshnessSummary {
   totalChunks?: number;
   graphNodes?: number;
   graphEdges?: number;
+  enrichedNodes?: number;
+  totalEnrichableNodes?: number;
+  deepComplete?: boolean;
+  pendingFilesPreview?: Array<{ path: string; kind: 'stale' | 'untraced' }>;
+  includedPathsList?: string[];
+  activeScopeName?: string;
+  excludedCount?: number;
   lastBuildAt?: string | null;
   lastError?: string | null;
   statusUnreachable?: boolean;
@@ -100,6 +120,19 @@ export interface ProjectHeaderMetadata {
   archeology?: ArcheologyStatus;
   syncStatus?: SyncStatus;
   headline?: PipelineHeadline;
+  freshness?: {
+    stale: boolean;
+    pendingPipelineCount: number;
+    traceStaleCount: number;
+    untracedCount: number;
+    ragStaleCount: number;
+    tracedFiles?: number;
+    totalFiles?: number;
+    coverageLoading?: boolean;
+    indexExists: boolean;
+    traceExists: boolean;
+  };
+  includedRagCount?: number;
   served: boolean;
   autoRun: boolean;
   priority: PriorityLevel;
