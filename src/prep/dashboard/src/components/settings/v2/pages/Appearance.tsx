@@ -11,7 +11,7 @@ const APPEARANCE_OPTIONS: ReadonlyArray<{
 }> = [
   { value: 'dark', label: 'Dark', icon: Moon },
   { value: 'light', label: 'Light', icon: Sun },
-  { value: 'system', label: 'Computer', icon: Monitor },
+  { value: 'system', label: 'System', icon: Monitor },
 ];
 
 export interface AppearancePageProps {
@@ -29,13 +29,13 @@ export function AppearancePage({ uiMode, onModeChange, systemPrefersDark }: Appe
     <SettingsPage
       title="Appearance"
       scope="global"
-      description="Choose Dark (default), Light, or match your computer setting."
+      description="Choose Dark (default), Light, or follow your operating system."
     >
       <Section>
         <SettingRow
           id="appearance-color-mode"
           label="Color Mode"
-          description={`Defaults to the SourcePrep midnight Dark theme. Computer mode follows your OS appearance${computerSuffix}.`}
+          description={`Defaults to the SourcePrep midnight Dark theme. System follows your OS appearance${computerSuffix}.`}
           control={
             <div
               role="radiogroup"

@@ -315,7 +315,7 @@ export function OverviewCanvas({
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div className="space-y-1 min-w-0">
                 <div className="flex flex-wrap items-center gap-2.5">
-                  <h2 className="text-sm font-semibold text-text">Repository &amp; Pipeline</h2>
+                  <h2 className="text-sm font-semibold text-text">Graph Enrichment</h2>
                   <span
                     data-testid="overview-freshness-status"
                     className={cn(
@@ -363,7 +363,7 @@ export function OverviewCanvas({
                     className="h-8 px-3 text-xs gap-1.5 tabular-nums"
                   >
                     <Play className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Run pipeline ({pendingCount})</span>
+                    <span>Run ({pendingCount})</span>
                   </Button>
                 )}
 
@@ -415,7 +415,7 @@ export function OverviewCanvas({
                     className="h-8 px-3 text-xs gap-1.5 tabular-nums"
                   >
                     <Activity className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Pipeline &amp; Queue{pendingCount > 0 ? ` (${pendingCount})` : ''}</span>
+                    <span>Graph Scope{pendingCount > 0 ? ` (${pendingCount})` : ''}</span>
                   </Button>
                 )}
               </div>
@@ -428,7 +428,7 @@ export function OverviewCanvas({
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between gap-2 text-xs">
                     <span className="font-medium text-text">
-                      Structural Graph &amp; Embeddings
+                      Graph Scope
                     </span>
                     <span className="font-mono tabular-nums text-text-muted">
                       {tracedFiles.toLocaleString()}/{totalFiles.toLocaleString()} files traced (
@@ -460,11 +460,11 @@ export function OverviewCanvas({
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-text-muted font-mono tabular-nums">
                     <span className="inline-flex items-center gap-1.5">
                       <span className="w-2 h-2 rounded-full bg-success" aria-hidden="true" />
-                      {tracedFiles.toLocaleString()} traced
+                      {tracedFiles.toLocaleString()} traced &amp; embedded
                     </span>
                     <span className="inline-flex items-center gap-1.5">
                       <span className="w-2 h-2 rounded-full bg-warning" aria-hidden="true" />
-                      {traceStaleCount.toLocaleString()} modified
+                      {traceStaleCount.toLocaleString()} stale
                     </span>
                     <span className="inline-flex items-center gap-1.5">
                       <span className="w-2 h-2 rounded-full bg-border" aria-hidden="true" />
@@ -482,10 +482,11 @@ export function OverviewCanvas({
                 {totalEnrichable > 0 && (
                   <div className="space-y-1.5 pt-2 border-t border-border-subtle">
                     <div className="flex items-center justify-between gap-2 text-xs">
-                      <span className="font-medium text-text">Deep LLM Enrichment</span>
+                      <span className="font-medium text-text">Deep Enrichment</span>
                       <span className="font-mono tabular-nums text-text-muted">
-                        {enrichedNodes.toLocaleString()}/{totalEnrichable.toLocaleString()} file
-                        nodes enriched (<strong className="text-text">{deepPct}%</strong>)
+                        {enrichedNodes.toLocaleString()}/{totalEnrichable.toLocaleString()} nodes{' '}
+                        {freshness.deepComplete ? 'enriched & embedded' : 'enriched'} (
+                        <strong className="text-text">{deepPct}%</strong>)
                       </span>
                     </div>
                     <div
@@ -516,7 +517,7 @@ export function OverviewCanvas({
                 className="pt-3 border-t border-border-subtle flex flex-wrap items-center gap-2"
               >
                 <span className="text-xs font-medium text-text-muted shrink-0">
-                  Waiting for pipeline:
+                  Queue:
                 </span>
                 {pendingPreview.map((item) => (
                   <span
@@ -615,7 +616,7 @@ export function OverviewCanvas({
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
                 <FolderTree className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
-                <h2 className="text-sm font-semibold text-text truncate">Inclusive RAG File Tree</h2>
+                <h2 className="text-sm font-semibold text-text truncate">Knowledge Scope</h2>
               </div>
               <span className="px-2 py-0.5 rounded-full bg-surface-raised border border-border-subtle text-xs font-medium text-text-muted shrink-0">
                 {freshness.activeScopeName ?? 'Global'}
@@ -630,7 +631,7 @@ export function OverviewCanvas({
                 </dd>
               </div>
               <div>
-                <dt className="text-text-subtle">RAG chunks</dt>
+                <dt className="text-text-subtle">Chunks indexed</dt>
                 <dd className="font-mono tabular-nums font-medium text-text mt-0.5">
                   {freshness.totalChunks != null ? freshness.totalChunks.toLocaleString() : '—'}
                 </dd>
@@ -662,14 +663,14 @@ export function OverviewCanvas({
               </div>
             ) : (
               <p className="text-xs text-text-muted leading-relaxed">
-                No specific paths pinned — select folders or files in the RAG File Tree to focus
-                inclusive RAG context.
+                No specific paths pinned — select folders or files in Knowledge Scope to focus
+                codebase knowledge.
               </p>
             )}
           </div>
 
           <div className="flex items-center justify-between pt-2 border-t border-border-subtle">
-            <span className="text-xs text-text-muted">Focus paths &amp; weights</span>
+            <span className="text-xs text-text-muted">Path weights &amp; exclusions</span>
             {onOpenScope && (
               <Button
                 type="button"
@@ -680,20 +681,20 @@ export function OverviewCanvas({
                 className="h-8 px-3 text-xs gap-1.5"
               >
                 <FolderTree className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Open RAG File Tree</span>
+                <span>Open Knowledge Scope</span>
               </Button>
             )}
           </div>
         </div>
 
-        {/* Card 2: Honest Agent Supervision (MCP) */}
+        {/* Card 2: Agent Operations */}
         <div
           data-testid="overview-agent-card"
           className="rounded-xl border border-border bg-surface shadow-sm transition-colors hover:border-primary/40 p-5 flex flex-col justify-between gap-4"
         >
           <div className="space-y-2.5">
             <div className="flex items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold text-text">Agent Supervision (MCP)</h2>
+              <h2 className="text-sm font-semibold text-text">Agent Operations</h2>
               <span
                 className={cn(
                   'inline-flex items-center gap-1.5 text-xs font-medium',
@@ -800,7 +801,7 @@ export function OverviewCanvas({
                 className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded shrink-0"
               >
                 <Plug className="w-3.5 h-3.5" aria-hidden="true" />
-                Connect IDE
+                MCP Setup Snippet
               </button>
             )}
           </div>

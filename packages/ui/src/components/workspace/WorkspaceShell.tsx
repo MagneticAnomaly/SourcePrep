@@ -85,10 +85,10 @@ const NAV_ITEMS: Array<{
   icon: typeof LayoutDashboard;
 }> = [
   { id: 'overview', label: 'Overview', shortcut: 'g o', icon: LayoutDashboard },
-  { id: 'pipeline', label: 'Pipeline & Queue', shortcut: 'g p', icon: Activity },
-  { id: 'scope', label: 'RAG File Tree', shortcut: 'g f', icon: FolderTree },
+  { id: 'pipeline', label: 'Graph Enrichment', shortcut: 'g p', icon: Activity },
+  { id: 'scope', label: 'Knowledge Scope', shortcut: 'g f', icon: FolderTree },
   { id: 'explore', label: 'Explore', shortcut: 'g e', icon: Compass },
-  { id: 'health', label: 'Code Health', shortcut: 'g h', icon: ShieldCheck },
+  { id: 'health', label: 'Knowledge Health', shortcut: 'g h', icon: ShieldCheck },
 ];
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -216,7 +216,7 @@ export function WorkspaceShell({
         } else if (key === 'p') {
           e.preventDefault();
           onSectionChange('pipeline');
-        } else if (key === 'f' || key === 'c') {
+        } else if (key === 'f' || key === 'k' || key === 'c') {
           e.preventDefault();
           onSectionChange('scope');
         } else if (key === 'e') {
@@ -456,8 +456,8 @@ export function WorkspaceShell({
                 pref === 'dark'
                   ? 'Color mode: Dark (click for Light)'
                   : pref === 'light'
-                    ? 'Color mode: Light (click for Computer)'
-                    : 'Color mode: Computer (click for Dark)';
+                    ? 'Color mode: Light (click for System)'
+                    : 'Color mode: System (click for Dark)';
               return effectiveRailCollapsed ? (
                 <button
                   type="button"
@@ -486,7 +486,7 @@ export function WorkspaceShell({
                     [
                       { value: 'dark', icon: Moon, label: 'Dark mode', title: 'Dark mode (default)' },
                       { value: 'light', icon: Sun, label: 'Light mode', title: 'Light mode' },
-                      { value: 'system', icon: Monitor, label: 'Computer setting', title: 'Match computer setting' },
+                      { value: 'system', icon: Monitor, label: 'System theme', title: 'Match system setting' },
                     ] as const
                   ).map((opt) => {
                     const Icon = opt.icon;

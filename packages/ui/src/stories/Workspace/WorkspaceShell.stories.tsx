@@ -170,13 +170,13 @@ function InteractiveWorkspace({
     section === 'explore'
       ? [
           { id: 'search', label: 'Search' },
-          { id: 'impact', label: 'Impact' },
-          { id: 'atlas', label: 'Atlas' },
+          { id: 'impact', label: 'Code Graph Explorer' },
+          { id: 'atlas', label: 'Codebase Atlas' },
           { id: 'architecture', label: 'Architecture' },
         ]
       : section === 'health'
         ? [
-            { id: 'audit', label: 'Audit', badge: 4 },
+            { id: 'audit', label: 'Codebase Audit', badge: 4 },
             { id: 'opportunities', label: 'Opportunities', badge: 12 },
             { id: 'concepts', label: 'Concepts', badge: 19 },
           ]

@@ -1500,19 +1500,19 @@ function App() {
   const exploreSubTabs = useMemo<WorkspaceSubTabItem[]>(() => {
     const tabs: WorkspaceSubTabItem[] = [
       { id: 'search', label: 'Search' },
-      { id: 'impact', label: 'Impact' },
-      { id: 'atlas', label: 'Atlas' },
+      { id: 'impact', label: 'Code Graph Explorer' },
+      { id: 'atlas', label: 'Codebase Atlas' },
       { id: 'architecture', label: 'Architecture' },
     ]
     if (archeologyStatus?.enabled) {
-      tabs.push({ id: 'blueprints', label: 'Blueprints' })
+      tabs.push({ id: 'blueprints', label: 'Subsystem Blueprints' })
     }
     return tabs
   }, [archeologyStatus?.enabled])
 
   const healthSubTabs = useMemo<WorkspaceSubTabItem[]>(
     () => [
-      { id: 'audit', label: 'Audit', badge: audit.auditFindings.length || undefined },
+      { id: 'audit', label: 'Codebase Audit', badge: audit.auditFindings.length || undefined },
       {
         id: 'opportunities',
         label: 'Opportunities',
@@ -1615,7 +1615,7 @@ function App() {
           auxViews.pinnedFilesView ?? (
             <div className="py-12 text-center text-xs text-text-muted space-y-1.5">
               <p className="font-medium text-text">Inspector ready</p>
-              <p>Select a Concept detail or pin a file from Scope to inspect it here.</p>
+              <p>Select a Concept detail or pin a file from Knowledge Scope to inspect it here.</p>
             </div>
           )
         )
@@ -1786,6 +1786,7 @@ function App() {
         auxTab={auxTab}
         onAuxTabChange={setAuxTab}
         onAuxOpenChange={setAuxOpen}
+        auxTitle={auxTab === 'connect' ? 'MCP Setup Snippet' : undefined}
         auxContent={rightAuxContent}
         aiGateway={aiGatewayPill}
         onOpenAiGateway={() => {
@@ -1965,9 +1966,9 @@ function App() {
 
       <ConfirmDialog
         open={!!deleteTarget}
-        title={deleteTarget ? `Remove ${deleteTarget.name}?` : 'Remove project?'}
-        description="Removes this project from SourcePrep. Your repository files on disk are never touched."
-        confirmLabel="Remove project"
+        title={deleteTarget ? `Delete ${deleteTarget.name}?` : 'Delete project?'}
+        description="This removes the project from SourcePrep. Its index files stay on disk."
+        confirmLabel="Delete"
         variant="destructive"
         onConfirm={() => {
           if (deleteTarget) {

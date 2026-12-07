@@ -79,7 +79,7 @@ describe('OverviewCanvas', () => {
     expect(screen.getByText(/how does stageResolver/)).toBeInTheDocument();
   });
 
-  it('renders stale/pending pipeline hero, progress bars, pending file preview, single-click 15-stage toggle, and Inclusive RAG File Tree card', () => {
+  it('renders stale/pending pipeline hero, progress bars, pending file preview, single-click 15-stage toggle, and Knowledge Scope card', () => {
     const onRunPending = vi.fn();
     const onOpenPipeline = vi.fn();
     const onOpenScope = vi.fn();
@@ -137,7 +137,7 @@ describe('OverviewCanvas', () => {
     expect(toggleBtn).toHaveAttribute('aria-expanded', 'true');
     expect(toggleBtn).toHaveTextContent('Hide 15 stages');
 
-    expect(screen.getByTestId('overview-rag-scope-card')).toHaveTextContent('Inclusive RAG File Tree');
+    expect(screen.getByTestId('overview-rag-scope-card')).toHaveTextContent('Knowledge Scope');
     expect(screen.getByTestId('overview-rag-scope-card')).toHaveTextContent('docs');
     fireEvent.click(screen.getByTestId('overview-open-rag-tree-btn'));
     expect(onOpenScope).toHaveBeenCalledTimes(1);

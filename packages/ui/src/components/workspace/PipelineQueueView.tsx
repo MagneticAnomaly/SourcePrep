@@ -32,20 +32,20 @@ export function PipelineQueueView({
       {/* Left: 3x5 Enrichment Pipeline */}
       <section aria-label="Enrichment pipeline stages" className="xl:col-span-7 min-h-0 flex flex-col">
         <div className="px-5 py-3 border-b border-border-subtle bg-surface shrink-0">
-          <h2 className="text-sm font-semibold text-text">Enrichment Pipeline</h2>
+          <h2 className="text-sm font-semibold text-text">Graph Enrichment</h2>
           <p className="text-xs text-text-muted mt-0.5">
-            Fast Sync, Deep Enrichment, and Finalize stage status and controls
+            Fast Sync, Deep Enrichment, and Finalize stage status and controls.
           </p>
         </div>
         <div className="flex-1 min-h-0 overflow-y-auto p-4">{pipelineSlot}</div>
       </section>
 
-      {/* Right: Pending Queue, Coverage & Ignore Patterns */}
-      <section aria-label="Pending queue and coverage" className="xl:col-span-5 min-h-0 flex flex-col">
+      {/* Right: Graph Scope */}
+      <section aria-label="Graph Scope" className="xl:col-span-5 min-h-0 flex flex-col">
         <div className="px-5 py-3 border-b border-border-subtle bg-surface shrink-0">
-          <h2 className="text-sm font-semibold text-text">Pending Queue &amp; Coverage</h2>
+          <h2 className="text-sm font-semibold text-text">Graph Scope</h2>
           <p className="text-xs text-text-muted mt-0.5">
-            Modified and untraced files waiting for pipeline execution, plus ignore patterns
+            Pipeline file inventory: Queue of pending/stale work and active exclude Patterns.
           </p>
         </div>
         <div className="flex-1 min-h-0 overflow-y-auto p-4">

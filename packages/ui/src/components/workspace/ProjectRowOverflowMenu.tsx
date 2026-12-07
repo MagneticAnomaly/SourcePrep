@@ -136,7 +136,7 @@ export function ProjectRowOverflowMenu({
                 className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-error hover:bg-error/10 transition-colors"
               >
                 <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                Remove project
+                Delete project
               </button>
             )}
           </div>,

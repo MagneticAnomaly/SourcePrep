@@ -5,11 +5,11 @@ import { AppearancePage } from '../pages/Appearance';
 afterEach(cleanup);
 
 describe('AppearancePage', () => {
-  it('renders Dark, Light, and Computer options in order with Dark checked by default', () => {
+  it('renders Dark, Light, and System options in order with Dark checked by default', () => {
     render(<AppearancePage uiMode="dark" onModeChange={vi.fn()} systemPrefersDark={false} />);
 
     const radios = screen.getAllByRole('radio');
-    expect(radios.map((r) => r.textContent)).toEqual(['Dark', 'Light', 'Computer']);
+    expect(radios.map((r) => r.textContent)).toEqual(['Dark', 'Light', 'System']);
 
     expect(screen.getByTestId('appearance-mode-dark').getAttribute('aria-checked')).toBe('true');
     expect(screen.getByTestId('appearance-mode-light').getAttribute('aria-checked')).toBe('false');

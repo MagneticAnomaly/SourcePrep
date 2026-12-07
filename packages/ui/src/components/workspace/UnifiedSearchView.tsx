@@ -60,7 +60,7 @@ export function UnifiedSearchView({
       {/* Top query bar + collapsible context assembler controls */}
       <div className="px-6 py-4 border-b border-border space-y-3 bg-background/30 shrink-0">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold text-text">Semantic Code Search</h2>
+          <h2 className="text-sm font-semibold text-text">Search</h2>
           <div className="flex items-center gap-2">
             <Button
               type="button"
@@ -71,7 +71,7 @@ export function UnifiedSearchView({
               className="h-8 px-2.5 text-xs gap-1.5"
             >
               <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
-              Context options
+              Context Assembler
             </Button>
             <Button
               type="button"
@@ -169,7 +169,7 @@ export function UnifiedSearchView({
                   : 'text-text-muted hover:text-text',
               )}
             >
-              Chunk Preview
+              Retrieved Context
             </button>
             <button
               type="button"

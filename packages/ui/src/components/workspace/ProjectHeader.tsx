@@ -56,14 +56,14 @@ export interface ProjectHeaderProps {
 }
 
 const PRIORITY_OPTIONS: Array<{ value: PriorityLevel; label: string }> = [
-  { value: 'none', label: 'Normal' },
+  { value: 'none', label: 'Standard' },
   { value: 'boost', label: 'Boost' },
   { value: 'exclusive', label: 'Exclusive' },
 ];
 
 const MODE_OPTIONS: Array<{ value: PipelineMode; label: string }> = [
   { value: 'production', label: 'Production' },
-  { value: 'reverse_engineer', label: 'Reverse Engineer' },
+  { value: 'reverse_engineer', label: 'Reverse-engineer' },
 ];
 
 /**
@@ -103,9 +103,24 @@ export function ProjectHeader({
   className,
 }: ProjectHeaderProps) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [headerNarrow, setHeaderNarrow] = useState(false);
   const [coords, setCoords] = useState({ top: 0, right: 12 });
+  const headerRef = useRef<HTMLElement>(null);
   const menuBtnRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const el = headerRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver((entries) => {
+      const width = entries[0]?.contentRect.width ?? 0;
+      if (width > 0) setHeaderNarrow(width < 860);
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const isCompact = compact || headerNarrow;
 
   const updateMenuPos = useCallback(() => {
     if (!menuBtnRef.current) return;
@@ -194,6 +209,7 @@ export function ProjectHeader({
 
   return (
     <header
+      ref={headerRef}
       data-testid="project-header"
       className={cn(
         'sticky top-0 z-20 min-h-[52px] px-4 py-2 border-b border-border bg-surface/95 backdrop-blur-sm',
@@ -210,7 +226,7 @@ export function ProjectHeader({
           {meta.projectName}
         </h1>
 
-        {!compact && meta.branch && (
+        {!isCompact && meta.branch && (
           <span
             className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-surface-raised border border-border-subtle text-xs font-mono text-text-muted max-w-[140px]"
             title={`Git branch: ${meta.branch}`}
@@ -228,7 +244,7 @@ export function ProjectHeader({
           </span>
         )}
 
-        {!compact && meta.archeology?.enabled && (
+        {!isCompact && meta.archeology?.enabled && (
           <ArcheologyFreezeBadge
             status={meta.archeology}
             compact
@@ -244,7 +260,7 @@ export function ProjectHeader({
               type="button"
               onClick={onOpenPipeline}
               data-testid="header-pipeline-pill"
-              title="Open Pipeline & Queue"
+              title="Open Graph Enrichment"
               className={cn(
                 'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium border tabular-nums transition-colors',
                 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
@@ -288,7 +304,7 @@ export function ProjectHeader({
               type="button"
               onClick={onOpenPipeline}
               data-testid="header-freshness-pill"
-              title="Open Pipeline & Queue"
+              title="Open Graph Enrichment"
               className={cn(
                 'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium border tabular-nums transition-colors',
                 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
@@ -330,7 +346,7 @@ export function ProjectHeader({
       </div>
 
       {/* Right: Single-authority controls + Inspector entry + Lifecycle menu */}
-      <div className="flex flex-wrap items-center gap-3">
+      <div className="flex flex-wrap items-center gap-2.5">
         {/* Serve over MCP */}
         <div className="flex items-center gap-2">
           <Toggle
@@ -342,9 +358,10 @@ export function ProjectHeader({
           />
           <label
             htmlFor="project-header-serve-toggle"
+            title="Expose this project's index to connected tools."
             className="text-xs font-medium text-text-muted whitespace-nowrap cursor-pointer"
           >
-            Serve
+            Serve over MCP
           </label>
         </div>
 
@@ -359,6 +376,7 @@ export function ProjectHeader({
           />
           <label
             htmlFor="project-header-autorun-toggle"
+            title="Auto-run incremental builds"
             className="text-xs font-medium text-text-muted whitespace-nowrap cursor-pointer"
           >
             Auto-run
@@ -385,12 +403,12 @@ export function ProjectHeader({
           </Button>
         )}
 
-        {/* Quick jump to Inclusive RAG File Tree */}
-        {!compact && onOpenRagTree && (
+        {/* Quick jump to Knowledge Scope */}
+        {!isCompact && onOpenRagTree && (
           <button
             type="button"
             onClick={onOpenRagTree}
-            title="Open Inclusive RAG File Tree (g f)"
+            title="Open Knowledge Scope (g f)"
             data-testid="header-rag-tree-button"
             className={cn(
               'inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md border border-border bg-surface text-xs font-medium text-text-muted hover:text-text hover:bg-surface-raised transition-colors',
@@ -398,7 +416,7 @@ export function ProjectHeader({
             )}
           >
             <FolderTree className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span>RAG Tree</span>
+            <span>Knowledge Scope</span>
             {meta.includedRagCount != null && meta.includedRagCount > 0 && (
               <span className="px-1.5 py-0.5 rounded-full bg-surface-raised text-text-muted text-xs font-mono tabular-nums">
                 {meta.includedRagCount}
@@ -407,7 +425,7 @@ export function ProjectHeader({
           </button>
         )}
 
-        {!compact && meta.syncStatus?.enabled && (
+        {!isCompact && meta.syncStatus?.enabled && (
           <TeamSyncIndicator status={meta.syncStatus} onSyncNow={onSyncNow} />
         )}
 
@@ -418,10 +436,10 @@ export function ProjectHeader({
           aria-pressed={auxOpen}
           aria-label={
             alertCount > 0
-              ? `Toggle inspector and logs (${alertCount} active alerts)`
-              : 'Toggle inspector and logs'
+              ? `Toggle Process Logs and inspector (${alertCount} active alerts)`
+              : 'Toggle Process Logs and inspector'
           }
-          title="Inspector & Logs (Ctrl+` or g l)"
+          title="Process Logs & Inspector (Ctrl+` or g l)"
           data-testid="header-logs-toggle"
           className={cn(
             'inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md border text-xs font-medium transition-colors',
@@ -434,7 +452,7 @@ export function ProjectHeader({
           )}
         >
           <Terminal className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-          <span>Logs</span>
+          <span>Process Logs</span>
           {alertCount > 0 && (
             <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-error text-primary-foreground text-xs font-semibold tabular-nums">
               {alertCount}
@@ -473,7 +491,7 @@ export function ProjectHeader({
             className="fixed z-[90] w-64 rounded-lg border border-border bg-surface shadow-lg overflow-hidden text-xs text-text"
           >
             {/* Folded narrow-viewport context */}
-            {compact && (meta.branch || meta.syncStatus?.enabled || onOpenRagTree) && (
+            {isCompact && (meta.branch || meta.syncStatus?.enabled || onOpenRagTree) && (
               <div className="px-3 py-2 border-b border-border-subtle space-y-1.5 bg-background/60">
                 {meta.branch && (
                   <div className="flex items-center justify-between gap-2 text-text-muted">
@@ -491,7 +509,7 @@ export function ProjectHeader({
                     }}
                     className="w-full text-left font-medium text-primary hover:underline"
                   >
-                    Open RAG File Tree
+                    Open Knowledge Scope
                   </button>
                 )}
                 {meta.syncStatus?.enabled && onSyncNow && (
@@ -515,7 +533,7 @@ export function ProjectHeader({
               <div className="p-2 border-b border-border-subtle">
                 <div className="px-1.5 pb-1.5 font-semibold text-text-muted flex items-center gap-1.5">
                   <Star className="w-3.5 h-3.5" aria-hidden="true" />
-                  Queue priority
+                  Scheduler priority
                 </div>
                 <div className="grid grid-cols-3 gap-1">
                   {PRIORITY_OPTIONS.map((opt) => {
@@ -550,7 +568,7 @@ export function ProjectHeader({
               <div className="p-2 border-b border-border-subtle">
                 <div className="px-1.5 pb-1.5 font-semibold text-text-muted flex items-center gap-1.5">
                   <Layers className="w-3.5 h-3.5" aria-hidden="true" />
-                  Pipeline mode
+                  Pipeline profile
                 </div>
                 {MODE_OPTIONS.map((opt) => {
                   const active = meta.pipelineMode === opt.value;
@@ -587,7 +605,7 @@ export function ProjectHeader({
                   className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-surface-raised transition-colors"
                 >
                   <Sparkles className="w-3.5 h-3.5 text-primary" aria-hidden="true" />
-                  <span>Archeology snapshot…</span>
+                  <span>Reverse-engineering pre-flight…</span>
                 </button>
               )}
 
@@ -632,7 +650,7 @@ export function ProjectHeader({
                   className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-error hover:bg-error/10 transition-colors"
                 >
                   <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Remove project…</span>
+                  <span>Delete project…</span>
                 </button>
               )}
             </div>

@@ -26,10 +26,10 @@ export interface RightAuxPaneProps {
 
 const DEFAULT_TABS: RightAuxTabDef[] = [
   { id: 'pipeline', label: 'Pipeline' },
-  { id: 'logs', label: 'Logs' },
-  { id: 'ai', label: 'AI & Budget' },
+  { id: 'logs', label: 'Process Logs' },
+  { id: 'ai', label: 'AI Gateway' },
   { id: 'inspector', label: 'Inspector' },
-  { id: 'connect', label: 'Connect' },
+  { id: 'connect', label: 'MCP Setup' },
 ];
 
 const TAB_ICONS: Record<RightAuxTab, ReactNode> = {

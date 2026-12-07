@@ -32,21 +32,26 @@ describe('WorkspaceShell & RightAuxPane', () => {
     );
 
     expect(screen.getByTestId('workspace-nav-overview')).toHaveAttribute('aria-current', 'page');
-    expect(screen.getByTestId('workspace-nav-pipeline')).toHaveTextContent('Pipeline & Queue');
+    expect(screen.getByTestId('workspace-nav-pipeline')).toHaveTextContent('Graph Enrichment');
     expect(screen.getByTestId('workspace-nav-badge-pipeline')).toHaveTextContent('55');
-    expect(screen.getByTestId('workspace-nav-scope')).toHaveTextContent('RAG File Tree');
+    expect(screen.getByTestId('workspace-nav-scope')).toHaveTextContent('Knowledge Scope');
     expect(screen.getByTestId('workspace-nav-badge-scope')).toHaveTextContent('3');
     expect(screen.getByTestId('workspace-nav-explore')).toBeInTheDocument();
-    expect(screen.getByTestId('workspace-nav-health')).toHaveTextContent('Code Health');
+    expect(screen.getByTestId('workspace-nav-health')).toHaveTextContent('Knowledge Health');
 
-    // g p -> Pipeline & Queue
+    // g p -> Graph Enrichment
     fireEvent.keyDown(document, { key: 'g' });
     fireEvent.keyDown(document, { key: 'p' });
     expect(onSectionChange).toHaveBeenCalledWith('pipeline');
 
-    // g f -> RAG File Tree (scope)
+    // g f -> Knowledge Scope (scope)
     fireEvent.keyDown(document, { key: 'g' });
     fireEvent.keyDown(document, { key: 'f' });
+    expect(onSectionChange).toHaveBeenCalledWith('scope');
+
+    // g k -> Knowledge Scope alias
+    fireEvent.keyDown(document, { key: 'g' });
+    fireEvent.keyDown(document, { key: 'k' });
     expect(onSectionChange).toHaveBeenCalledWith('scope');
 
     // g c -> legacy shortcut still maps to scope
@@ -241,7 +246,7 @@ describe('WorkspaceShell & RightAuxPane', () => {
     expect(screen.getByTestId('header-run-button')).toHaveTextContent('Run');
   });
 
-  it('renders 3-way Dark / Light / Computer selector in expanded rail footer and cycles in collapsed rail', () => {
+  it('renders 3-way Dark / Light / System selector in expanded rail footer and cycles in collapsed rail', () => {
     const onColorModePreferenceChange = vi.fn();
 
     const { rerender } = render(

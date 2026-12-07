@@ -38,10 +38,10 @@ export function RagFileTreeView({
     >
       <div className="px-5 py-3.5 border-b border-border-subtle bg-surface flex flex-wrap items-center justify-between gap-3 shrink-0">
         <div className="min-w-0">
-          <h2 className="text-sm font-semibold text-text">Inclusive RAG File Tree</h2>
+          <h2 className="text-sm font-semibold text-text">Knowledge Scope</h2>
           <p className="text-xs text-text-muted mt-0.5">
-            Check folders or files to include them in RAG context, set path priority weights, or
-            click the ban icon to exclude noise directories from indexing.
+            Pick which files belong in your codebase knowledge. Boost or suppress folders with
+            per-path weights, or exclude them from indexing.
           </p>
         </div>
 
@@ -58,8 +58,8 @@ export function RagFileTreeView({
             >
               <span>
                 {pendingPipelineCount > 0
-                  ? `Pipeline queue (${pendingPipelineCount})`
-                  : 'Pipeline & ignore patterns'}
+                  ? `Graph Scope (${pendingPipelineCount})`
+                  : 'Graph Scope'}
               </span>
               <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
