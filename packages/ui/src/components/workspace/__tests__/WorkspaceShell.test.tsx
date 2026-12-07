@@ -343,4 +343,145 @@ describe('WorkspaceShell & RightAuxPane', () => {
     fireEvent.click(screen.getByTestId('rail-theme-cycle'));
     expect(onColorModePreferenceChange).toHaveBeenLastCalledWith('dark');
   });
+
+  it('renders StageViewBar for non-Overview views with Back, Close, and layered Escape handling', () => {
+    const onSectionChange = vi.fn();
+    const onBack = vi.fn();
+    const onCloseStageView = vi.fn();
+
+    const { rerender } = render(
+      <WorkspaceShell
+        projectsSlot={<div>Projects</div>}
+        activeSection="overview"
+        onSectionChange={onSectionChange}
+        onBack={onBack}
+        onCloseStageView={onCloseStageView}
+        auxOpen={false}
+        auxTab="logs"
+        onAuxTabChange={vi.fn()}
+        onAuxOpenChange={vi.fn()}
+        onOpenSettings={vi.fn()}
+      >
+        <div>Overview</div>
+      </WorkspaceShell>,
+    );
+
+    expect(screen.queryByTestId('stage-view-bar')).not.toBeInTheDocument();
+
+    // Non-tabbed section (Graph Enrichment) shows StageViewBar with section title
+    rerender(
+      <WorkspaceShell
+        projectsSlot={<div>Projects</div>}
+        activeSection="pipeline"
+        onSectionChange={onSectionChange}
+        onBack={onBack}
+        backLabel="Back to Knowledge Scope"
+        onCloseStageView={onCloseStageView}
+        auxOpen={false}
+        auxTab="logs"
+        onAuxTabChange={vi.fn()}
+        onAuxOpenChange={vi.fn()}
+        onOpenSettings={vi.fn()}
+      >
+        <div>Pipeline</div>
+      </WorkspaceShell>,
+    );
+
+    expect(screen.getByTestId('stage-view-bar')).toBeInTheDocument();
+    expect(screen.getByTestId('stage-view-back')).toHaveTextContent('Back to Knowledge Scope');
+    expect(screen.getByTestId('stage-view-title')).toHaveTextContent('Graph Enrichment');
+
+    fireEvent.click(screen.getByTestId('stage-view-back'));
+    expect(onBack).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByTestId('stage-view-close'));
+    expect(onCloseStageView).toHaveBeenCalledTimes(1);
+
+    // Tabbed section (Explore) integrates subTabs inline inside StageViewBar
+    rerender(
+      <WorkspaceShell
+        projectsSlot={<div>Projects</div>}
+        activeSection="explore"
+        onSectionChange={onSectionChange}
+        onBack={onBack}
+        backLabel="Overview"
+        onCloseStageView={onCloseStageView}
+        subTabs={[
+          { id: 'search', label: 'Search' },
+          { id: 'impact', label: 'Code Graph Explorer' },
+        ]}
+        activeSubTab="search"
+        onSubTabChange={vi.fn()}
+        auxOpen={false}
+        auxTab="logs"
+        onAuxTabChange={vi.fn()}
+        onAuxOpenChange={vi.fn()}
+        onOpenSettings={vi.fn()}
+      >
+        <div>
+          <input aria-label="Search input" />
+        </div>
+      </WorkspaceShell>,
+    );
+
+    expect(screen.getByTestId('stage-view-bar')).toBeInTheDocument();
+    expect(screen.getByRole('tablist', { name: 'explore views' })).toBeInTheDocument();
+
+    // Esc yields when an editable input is the event target
+    const input = screen.getByLabelText('Search input');
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(onCloseStageView).toHaveBeenCalledTimes(1);
+
+    // Esc yields when an inner escape layer is open
+    const innerLayer = document.createElement('div');
+    innerLayer.setAttribute('data-escape-layer', 'inner');
+    document.body.appendChild(innerLayer);
+    try {
+      fireEvent.keyDown(document, { key: 'Escape' });
+      expect(onCloseStageView).toHaveBeenCalledTimes(1);
+    } finally {
+      innerLayer.remove();
+    }
+
+    // Esc closes the stage view when no inner layer / modal / aux pane holds priority
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onCloseStageView).toHaveBeenCalledTimes(2);
+  });
+
+  it('exposes aria-pressed toggle symmetry on ProjectHeader pipeline and Knowledge Scope controls', () => {
+    render(
+      <ProjectHeader
+        meta={{
+          projectName: 'SourcePrep',
+          branch: 'main',
+          served: true,
+          autoRun: false,
+          priority: 'none',
+          pipelineMode: 'production',
+          freshness: {
+            stale: false,
+            pendingPipelineCount: 0,
+            traceStaleCount: 0,
+            untracedCount: 0,
+            ragStaleCount: 0,
+            tracedFiles: 100,
+            totalFiles: 100,
+            indexExists: true,
+            traceExists: true,
+          },
+        }}
+        pipelineActive
+        ragTreeActive
+        onToggleServe={vi.fn()}
+        onToggleAutoRun={vi.fn()}
+        onRunOrPause={vi.fn()}
+        onToggleAux={vi.fn()}
+        onOpenPipeline={vi.fn()}
+        onOpenRagTree={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId('header-freshness-pill')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('header-rag-tree-button')).toHaveAttribute('aria-pressed', 'true');
+  });
 });

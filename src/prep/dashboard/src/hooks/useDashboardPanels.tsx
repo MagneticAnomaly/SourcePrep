@@ -302,6 +302,8 @@ export interface DashboardPanelsProps {
   transientComplete: boolean
   tracePipelinePanelVisible?: boolean
   onInspectConcept?: () => void
+  onBackConceptDetail?: () => void
+  onCloseConceptDetail?: () => void
   onOpenAiModelsSettings?: () => void
   search: PanelSearchProps
   files: PanelFileSystemProps
@@ -703,6 +705,7 @@ export function useDashboardPanels(props: DashboardPanelsProps) {
       selectedResult: p.selectedChunk,
       selectedChunkContent: p.selectedChunk?.content ?? null,
       onSelectResult: p.setSelectedChunk,
+      onClearSelection: () => p.setSelectedChunk(null),
       assembledContext: p.context,
       contextMeta: p.contextMeta,
       onCopyContext: p.handleCopyContext,
@@ -911,10 +914,19 @@ export function useDashboardPanels(props: DashboardPanelsProps) {
           onMarkFresh={conceptsProps.handleMarkFresh}
           onAnswerQuestion={conceptsProps.handleAnswerQuestion}
           onRefresh={conceptsProps.handleRefresh}
+          onBack={props.onBackConceptDetail}
+          onClose={props.onCloseConceptDetail}
         />
       ),
     }),
-    [auditProps, opportunitiesProps, conceptsProps, props.onInspectConcept],
+    [
+      auditProps,
+      opportunitiesProps,
+      conceptsProps,
+      props.onInspectConcept,
+      props.onBackConceptDetail,
+      props.onCloseConceptDetail,
+    ],
   )
 
   // ── Full-width AI Models Settings (rendered in Settings › AI Models) ──

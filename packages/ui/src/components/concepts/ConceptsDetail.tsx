@@ -11,6 +11,8 @@ import {
   Filter,
   Search,
   RefreshCw,
+  ArrowLeft,
+  X,
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { Button } from '../primitives/Button';
@@ -29,6 +31,8 @@ export interface ConceptsDetailProps {
   onMarkFresh?: (id: string) => void;
   onAnswerQuestion: (questionId: string, answer: string) => void;
   onRefresh?: () => void;
+  onBack?: () => void;
+  onClose?: () => void;
 }
 
 // ── Category Styles (WCAG 2.2 AA in Light & Dark) ───────────────
@@ -361,7 +365,7 @@ function CoverageSection({ stats }: { stats: ConceptStats }) {
 
 export function ConceptsDetail({
   concepts, questions, stats, loading,
-  onApprove, onArchive, onDelete, onMarkFresh, onAnswerQuestion, onRefresh,
+  onApprove, onArchive, onDelete, onMarkFresh, onAnswerQuestion, onRefresh, onBack, onClose,
 }: ConceptsDetailProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
@@ -400,6 +404,18 @@ export function ConceptsDetail({
     <div className="mx-auto flex w-full max-w-4xl flex-col gap-5 p-6 text-text">
       {/* Header */}
       <div className="flex items-center gap-3">
+        {onBack && (
+          <Button
+            variant="ghost"
+            size="sm"
+            data-testid="concepts-detail-back"
+            onClick={onBack}
+            className="gap-1.5 shrink-0"
+          >
+            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+            <span>Back</span>
+          </Button>
+        )}
         <Brain className="h-6 w-6 shrink-0 text-primary" />
         <div className="min-w-0 flex-1">
           <h2 className="text-lg font-semibold text-text">
@@ -419,6 +435,18 @@ export function ConceptsDetail({
           >
             <RefreshCw className={cn('h-3.5 w-3.5', loading && 'animate-spin')} />
             Refresh
+          </Button>
+        )}
+        {onClose && (
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            data-testid="concepts-detail-close"
+            onClick={onClose}
+            aria-label="Close Codebase Concepts"
+            title="Close Codebase Concepts"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
           </Button>
         )}
       </div>

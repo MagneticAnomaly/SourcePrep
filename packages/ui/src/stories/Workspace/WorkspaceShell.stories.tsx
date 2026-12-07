@@ -156,6 +156,7 @@ function InteractiveWorkspace({
 }: InteractiveWorkspaceProps) {
   const [selectedId, setSelectedId] = useState(SAMPLE_PROJECTS[0].id);
   const [section, setSection] = useState<WorkspaceSection>('overview');
+  const [navHistory, setNavHistory] = useState<WorkspaceSection[]>([]);
   const [exploreTab, setExploreTab] = useState('search');
   const [healthTab, setHealthTab] = useState('audit');
   const [auxOpen, setAuxOpen] = useState(initialAuxOpen);
@@ -163,6 +164,41 @@ function InteractiveWorkspace({
   const [served, setServed] = useState(agent.served);
   const [autoRun, setAutoRun] = useState(false);
   const [colorModePref, setColorModePref] = useState<WorkspaceColorModePreference>('dark');
+
+  const sectionLabels: Record<WorkspaceSection, string> = {
+    overview: 'Overview',
+    pipeline: 'Graph Enrichment',
+    scope: 'Knowledge Scope',
+    explore: 'Explore',
+    health: 'Knowledge Health',
+  };
+  const prevSection = navHistory[navHistory.length - 1] ?? null;
+  const backLabel = prevSection ? `Back to ${sectionLabels[prevSection]}` : 'Overview';
+
+  const navigateTo = (next: WorkspaceSection) => {
+    if (next === section) return;
+    if (next === 'overview') {
+      setNavHistory([]);
+    } else {
+      setNavHistory((hist) => (hist[hist.length - 1] === section ? hist : [...hist, section]));
+    }
+    setSection(next);
+  };
+
+  const handleBack = () => {
+    if (navHistory.length === 0) {
+      setSection('overview');
+      return;
+    }
+    const prev = navHistory[navHistory.length - 1];
+    setNavHistory((hist) => hist.slice(0, -1));
+    setSection(prev);
+  };
+
+  const handleCloseToOverview = () => {
+    setNavHistory([]);
+    setSection('overview');
+  };
 
   const selectedProject = SAMPLE_PROJECTS.find((p) => p.id === selectedId) ?? SAMPLE_PROJECTS[0];
 
@@ -200,11 +236,15 @@ function InteractiveWorkspace({
       forceNarrow={forceNarrow}
       banners={banners}
       activeSection={section}
-      onSectionChange={setSection}
+      onSectionChange={navigateTo}
       navBadges={navBadges}
       subTabs={subTabs}
       activeSubTab={section === 'explore' ? exploreTab : healthTab}
       onSubTabChange={(id) => (section === 'explore' ? setExploreTab(id) : setHealthTab(id))}
+      onBack={handleBack}
+      backLabel={backLabel}
+      backTitle={prevSection ? `Back to ${sectionLabels[prevSection]}` : 'Back to Overview'}
+      onCloseStageView={handleCloseToOverview}
       auxOpen={auxOpen}
       auxTab={auxTab}
       onAuxTabChange={setAuxTab}
@@ -265,13 +305,15 @@ function InteractiveWorkspace({
             pipelineMode: 'production',
           }}
           auxOpen={auxOpen}
+          pipelineActive={section === 'pipeline'}
+          ragTreeActive={section === 'scope'}
           alertCount={alertCount}
           onToggleServe={setServed}
           onToggleAutoRun={setAutoRun}
           onRunOrPause={() => {}}
           onToggleAux={() => setAuxOpen((v) => !v)}
-          onOpenPipeline={() => setSection('pipeline')}
-          onOpenRagTree={() => setSection('scope')}
+          onOpenPipeline={() => (section === 'pipeline' ? handleCloseToOverview() : navigateTo('pipeline'))}
+          onOpenRagTree={() => (section === 'scope' ? handleCloseToOverview() : navigateTo('scope'))}
           onSetPriority={() => {}}
           onSetPipelineMode={() => {}}
           onArchive={() => {}}
@@ -311,10 +353,10 @@ function InteractiveWorkspace({
           }
           mcpSnippetSlot={<McpSnippetCard />}
           onInitializeIndex={() => {}}
-          onQuickSearch={() => setSection('explore')}
-          onOpenPipeline={() => setSection('pipeline')}
-          onRunPending={() => setSection('pipeline')}
-          onOpenScope={() => setSection('scope')}
+          onQuickSearch={() => navigateTo('explore')}
+          onOpenPipeline={() => navigateTo('pipeline')}
+          onRunPending={() => navigateTo('pipeline')}
+          onOpenScope={() => navigateTo('scope')}
           onOpenConnectIde={() => {
             setAuxTab('connect');
             setAuxOpen(true);

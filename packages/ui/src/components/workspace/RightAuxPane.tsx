@@ -73,7 +73,8 @@ export function RightAuxPane({
     if (!open) return;
     const handleKey = (e: globalThis.KeyboardEvent) => {
       if (e.key !== 'Escape') return;
-      if (document.querySelector('[role="dialog"][aria-modal="true"],[role="alertdialog"]')) {
+      if (e.defaultPrevented) return;
+      if (document.querySelector('[role="dialog"][aria-modal="true"],[role="alertdialog"],[role="menu"]')) {
         return;
       }
       e.stopImmediatePropagation();

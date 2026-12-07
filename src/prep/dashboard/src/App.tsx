@@ -132,11 +132,53 @@ function App() {
   const [preflightProjectId, setPreflightProjectId] = useState<string | null>(null)
 
   const [activeSection, setActiveSection] = useState<WorkspaceSection>('overview')
+  const [navHistory, setNavHistory] = useState<WorkspaceSection[]>([])
   const [exploreTab, setExploreTab] = useState<ExploreSubTab>('search')
   const [healthTab, setHealthTab] = useState<HealthSubTab>('audit')
   const [auxOpen, setAuxOpen] = useState(false)
   const [auxTab, setAuxTab] = useState<RightAuxTab>('logs')
   const [inspectorMode, setInspectorMode] = useState<'files' | 'concepts'>('files')
+
+  const sectionLabels: Record<WorkspaceSection, string> = {
+    overview: 'Overview',
+    pipeline: 'Graph Enrichment',
+    scope: 'Knowledge Scope',
+    explore: 'Explore',
+    health: 'Knowledge Health',
+  }
+  const prevSection = navHistory[navHistory.length - 1] ?? null
+  const stageBackLabel = prevSection ? `Back to ${sectionLabels[prevSection]}` : 'Overview'
+  const stageBackTitle = prevSection ? `Back to ${sectionLabels[prevSection]}` : 'Back to Overview'
+
+  const navigateToSection = useCallback(
+    (next: WorkspaceSection) => {
+      if (next === activeSection) return
+      if (next === 'overview') {
+        setNavHistory([])
+      } else {
+        setNavHistory((hist) =>
+          hist[hist.length - 1] === activeSection ? hist : [...hist, activeSection],
+        )
+      }
+      setActiveSection(next)
+    },
+    [activeSection],
+  )
+
+  const handleStageBack = useCallback(() => {
+    if (navHistory.length === 0) {
+      setActiveSection('overview')
+      return
+    }
+    const prev = navHistory[navHistory.length - 1]
+    setNavHistory((hist) => hist.slice(0, -1))
+    setActiveSection(prev)
+  }, [navHistory])
+
+  const handleCloseStageToOverview = useCallback(() => {
+    setNavHistory([])
+    setActiveSection('overview')
+  }, [])
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
     try {
@@ -299,6 +341,10 @@ function App() {
     setConfigDirty,
     trackConfigWrite,
   } = project
+
+  useEffect(() => {
+    setNavHistory([])
+  }, [selectedProjectId])
 
   // ⌘, (Ctrl+, on non-Mac) opens the settings overlay
   useEffect(() => {
@@ -1105,6 +1151,11 @@ function App() {
       setAuxTab('inspector')
       setAuxOpen(true)
     },
+    onBackConceptDetail: () => setInspectorMode('files'),
+    onCloseConceptDetail: () => {
+      setInspectorMode('files')
+      setAuxOpen(false)
+    },
     onOpenAiModelsSettings: handleOpenAiGateway,
     search: {
       query,
@@ -1645,13 +1696,13 @@ function App() {
       initializing={projectStatus?.building ?? false}
       onQuickSearch={(q) => {
         setQuery(q)
-        setActiveSection('explore')
+        navigateToSection('explore')
         setExploreTab('search')
         void handleSearch(q)
       }}
-      onOpenPipeline={() => setActiveSection('pipeline')}
+      onOpenPipeline={() => navigateToSection('pipeline')}
       onRunPending={handleRunOrPause}
-      onOpenScope={() => setActiveSection('scope')}
+      onOpenScope={() => navigateToSection('scope')}
       onOpenConnectIde={() => {
         setAuxTab('connect')
         setAuxOpen(true)
@@ -1694,10 +1745,13 @@ function App() {
     <RagFileTreeView
       folderTreeProps={unifiedScopeProps.folderTreeProps}
       pinnedFilesSlot={auxViews.pinnedFilesView}
+      onClearPinnedFiles={() => {
+        pinnedPaths.forEach((p) => handleUnpinFile(p))
+      }}
       includedCount={includedPaths.size}
       excludedCount={freshness.excludedCount}
       pendingPipelineCount={freshness.pendingPipelineCount}
-      onOpenPipelineQueue={() => setActiveSection('pipeline')}
+      onOpenPipelineQueue={() => navigateToSection('pipeline')}
     />
   )
 
@@ -1775,11 +1829,15 @@ function App() {
       <WorkspaceShell
         banners={banners}
         activeSection={activeSection}
-        onSectionChange={setActiveSection}
+        onSectionChange={navigateToSection}
         navBadges={navBadges}
         subTabs={selectedProject ? activeSubTabs : undefined}
         activeSubTab={activeSubTab}
         onSubTabChange={handleSubTabChange}
+        onBack={handleStageBack}
+        backLabel={stageBackLabel}
+        backTitle={stageBackTitle}
+        onCloseStageView={handleCloseStageToOverview}
         sidebarCollapsed={sidebarCollapsed}
         onSidebarCollapsedChange={setSidebarCollapsed}
         auxOpen={auxOpen}
@@ -1858,6 +1916,8 @@ function App() {
                 isLocked: selectedProject.activity_status === 'locked',
               }}
               auxOpen={auxOpen}
+              pipelineActive={activeSection === 'pipeline'}
+              ragTreeActive={activeSection === 'scope'}
               alertCount={alertCount}
               onToggleServe={(served) => {
                 if (selectedProjectId) void handleToggleActive(selectedProjectId, served)
@@ -1867,8 +1927,16 @@ function App() {
               }}
               onRunOrPause={handleRunOrPause}
               onToggleAux={() => setAuxOpen((v) => !v)}
-              onOpenPipeline={() => setActiveSection('pipeline')}
-              onOpenRagTree={() => setActiveSection('scope')}
+              onOpenPipeline={() =>
+                activeSection === 'pipeline'
+                  ? handleCloseStageToOverview()
+                  : navigateToSection('pipeline')
+              }
+              onOpenRagTree={() =>
+                activeSection === 'scope'
+                  ? handleCloseStageToOverview()
+                  : navigateToSection('scope')
+              }
               onSyncNow={async () => {
                 if (!selectedProjectId) return
                 try {
@@ -1885,7 +1953,7 @@ function App() {
               onViewBlueprints={
                 archeologyStatus?.enabled
                   ? () => {
-                      setActiveSection('explore')
+                      navigateToSection('explore')
                       setExploreTab('blueprints')
                     }
                   : undefined

@@ -1,5 +1,5 @@
-import { useState, useCallback } from 'react';
-import { Search, GitBranch, FileCode, Box, ArrowRight, ArrowLeft, Loader2, AlertCircle, Info } from 'lucide-react';
+import { useState, useCallback, useEffect } from 'react';
+import { Search, GitBranch, FileCode, Box, ArrowRight, ArrowLeft, Loader2, AlertCircle, Info, X } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { Button } from '../primitives/Button';
 import { ProgressIndicator } from '../status/ProgressIndicator';
@@ -92,6 +92,31 @@ export function TraceExplorer({
   const [neighbors, setNeighbors] = useState<{ nodes: any[]; edges: any[] } | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const clearSelectedNode = useCallback(() => {
+    setSelectedNode(null);
+    setNodeDetail(null);
+    setNeighbors(null);
+  }, []);
+
+  useEffect(() => {
+    if (!nodeDetail && !selectedNode) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
+        return;
+      }
+      if (document.querySelector('[role="dialog"][aria-modal="true"],[role="alertdialog"],[role="menu"]')) {
+        return;
+      }
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      clearSelectedNode();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [nodeDetail, selectedNode, clearSelectedNode]);
 
   const handleSearch = useCallback(async () => {
     if (!searchQuery.trim()) return;
@@ -291,7 +316,10 @@ export function TraceExplorer({
         </div>
 
         {/* Detail pane */}
-        <div className="w-1/2 overflow-y-auto custom-scrollbar">
+        <div
+          className="w-1/2 overflow-y-auto custom-scrollbar"
+          data-escape-layer={nodeDetail ? 'inner' : undefined}
+        >
           {loadingDetail ? (
             <div className="flex items-center justify-center h-full">
               <Loader2 className="w-5 h-5 text-primary animate-spin" />
@@ -300,9 +328,21 @@ export function TraceExplorer({
             <div className="p-4 space-y-4">
               {/* Node header */}
               <div>
-                <div className="flex items-center gap-2 mb-1">
-                  <span className="text-base font-mono font-semibold text-text">{nodeDetail.node.name}</span>
-                  <SymbolTypeTag type={nodeDetail.node.metadata?.symbol_type} />
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="text-base font-mono font-semibold text-text truncate">{nodeDetail.node.name}</span>
+                    <SymbolTypeTag type={nodeDetail.node.metadata?.symbol_type} />
+                  </div>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    data-testid="trace-detail-close"
+                    onClick={clearSelectedNode}
+                    aria-label="Close symbol details"
+                    title="Close symbol details (Esc)"
+                  >
+                    <X className="w-4 h-4" aria-hidden="true" />
+                  </Button>
                 </div>
                 <div className="text-xs text-text-muted font-mono">
                   {nodeDetail.node.file_path}

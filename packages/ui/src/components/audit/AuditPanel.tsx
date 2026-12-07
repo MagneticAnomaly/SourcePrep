@@ -1,4 +1,4 @@
-import { useState, useMemo, useCallback } from 'react';
+import { useState, useMemo, useCallback, useEffect } from 'react';
 import {
   ClipboardCheck,
   Copy,
@@ -9,6 +9,7 @@ import {
   CheckSquare,
   Square,
   Bot,
+  X,
 } from 'lucide-react';
 import { Button } from '../primitives/Button';
 import { cn } from '../../lib/utils';
@@ -330,6 +331,23 @@ export function AuditPanel({
     });
   }, []);
 
+  const isViewingReport = Boolean(viewingReport && reportContent);
+
+  useEffect(() => {
+    if (!isViewingReport) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (document.querySelector('[role="dialog"][aria-modal="true"],[role="alertdialog"],[role="menu"]')) {
+        return;
+      }
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      onViewReport('');
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [isViewingReport, onViewReport]);
+
   const clearChecks = useCallback(() => setCheckedIds(new Set()), []);
 
   const checkedFindings = useMemo(
@@ -408,12 +426,42 @@ export function AuditPanel({
   }, [findings]);
 
   // Report viewer (full screen takeover)
-  if (viewingReport && reportContent) {
+  if (isViewingReport) {
     return (
-      <div className={cn('flex h-full flex-col bg-surface text-text', className)}>
-        <div className="flex items-center justify-between border-b border-border px-4 py-2">
-          <Button variant="link" className="px-0 h-auto" onClick={() => onViewReport('')}>← Back</Button>
-          <CopyBtn text={reportContent} label="Copy" icon={Copy} />
+      <div
+        data-testid="audit-report-viewer"
+        data-escape-layer="inner"
+        className={cn('flex h-full flex-col bg-surface text-text', className)}
+      >
+        <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-2">
+          <div className="flex items-center gap-3 min-w-0">
+            <Button
+              variant="link"
+              data-testid="audit-report-back"
+              className="px-0 h-auto shrink-0"
+              onClick={() => onViewReport('')}
+            >
+              ← Back
+            </Button>
+            {viewingReport && (
+              <span className="text-xs font-mono text-text-muted truncate" title={viewingReport}>
+                {viewingReport}
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <CopyBtn text={reportContent ?? ''} label="Copy" icon={Copy} />
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              data-testid="audit-report-close"
+              onClick={() => onViewReport('')}
+              aria-label="Close report"
+              title="Close report (Esc)"
+            >
+              <X className="w-4 h-4" aria-hidden="true" />
+            </Button>
+          </div>
         </div>
         <div className="flex-1 overflow-auto p-4">
           <pre className="whitespace-pre-wrap text-xs text-text-muted font-mono leading-relaxed">{reportContent}</pre>

@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { ArrowRight } from 'lucide-react';
+import { ArrowRight, X } from 'lucide-react';
 import { FolderTreePanel, type FolderTreePanelProps } from '../project/FolderTreePanel';
 import { cn } from '../../lib/utils';
 
@@ -8,6 +8,7 @@ export interface RagFileTreeViewProps {
   folderTreeProps: FolderTreePanelProps;
   /** Optional pinned files viewer rendered alongside the tree when files are pinned. */
   pinnedFilesSlot?: ReactNode;
+  onClearPinnedFiles?: () => void;
   includedCount?: number;
   excludedCount?: number;
   pendingPipelineCount?: number;
@@ -25,6 +26,7 @@ export interface RagFileTreeViewProps {
 export function RagFileTreeView({
   folderTreeProps,
   pinnedFilesSlot,
+  onClearPinnedFiles,
   includedCount = 0,
   excludedCount = 0,
   pendingPipelineCount = 0,
@@ -72,8 +74,25 @@ export function RagFileTreeView({
           <div className="lg:col-span-7 min-h-0 overflow-y-auto p-5">
             <FolderTreePanel {...folderTreeProps} />
           </div>
-          <div className="lg:col-span-5 min-h-0 overflow-y-auto p-5 bg-background/20">
-            {pinnedFilesSlot}
+          <div className="lg:col-span-5 min-h-0 flex flex-col bg-background/20">
+            <div className="flex items-center justify-between gap-2 px-5 py-2.5 border-b border-border-subtle bg-surface shrink-0">
+              <span className="text-xs font-semibold text-text">Pinned Files</span>
+              {onClearPinnedFiles && (
+                <button
+                  type="button"
+                  data-testid="rag-pinned-close"
+                  onClick={onClearPinnedFiles}
+                  aria-label="Close Pinned Files"
+                  title="Close Pinned Files"
+                  className="inline-flex items-center justify-center w-6 h-6 rounded-md text-text-muted hover:text-text hover:bg-surface-raised transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                >
+                  <X className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+            <div className="flex-1 min-h-0 overflow-y-auto p-5">
+              {pinnedFilesSlot}
+            </div>
           </div>
         </div>
       ) : (

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { SlidersHorizontal, Copy, Check, FileText, Sparkles } from 'lucide-react';
+import { SlidersHorizontal, Copy, Check, FileText, Sparkles, X } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { SearchPanel, type SearchPanelProps } from '../search/SearchPanel';
 import { ContextOptionsPanel, type ContextOptionsPanelProps } from '../search/ContextOptionsPanel';
@@ -16,6 +16,7 @@ export interface UnifiedSearchViewProps {
   selectedResult: SearchResult | null;
   selectedChunkContent?: string | null;
   onSelectResult: (result: SearchResult) => void;
+  onClearSelection?: () => void;
   assembledContext?: string;
   contextMeta?: ContextMeta | null;
   onCopyContext?: () => void;
@@ -36,6 +37,7 @@ export function UnifiedSearchView({
   selectedResult,
   selectedChunkContent,
   onSelectResult,
+  onClearSelection,
   assembledContext,
   contextMeta,
   onCopyContext,
@@ -190,6 +192,18 @@ export function UnifiedSearchView({
                 </span>
               )}
             </button>
+            {previewTab === 'chunk' && selectedResult && onClearSelection && (
+              <button
+                type="button"
+                data-testid="search-preview-close"
+                onClick={onClearSelection}
+                aria-label="Clear chunk selection"
+                title="Clear chunk selection"
+                className="ml-auto inline-flex items-center justify-center w-7 h-7 rounded-md text-text-muted hover:text-text hover:bg-surface-raised transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            )}
           </div>
 
           <div className="flex-1 min-h-0 overflow-y-auto p-5">

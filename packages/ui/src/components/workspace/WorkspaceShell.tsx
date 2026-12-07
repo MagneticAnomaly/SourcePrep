@@ -12,6 +12,8 @@ import {
   Moon,
   Monitor,
   Cpu,
+  ArrowLeft,
+  X,
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { BannerStack } from './BannerStack';
@@ -45,6 +47,14 @@ export interface WorkspaceShellProps {
   subTabs?: WorkspaceSubTabItem[];
   activeSubTab?: string;
   onSubTabChange?: (subTabId: string) => void;
+  /** Optional stage-bar Back handler (steps back through view history). */
+  onBack?: () => void;
+  /** Label shown on the stage Back button (defaults to "Back"). */
+  backLabel?: string;
+  /** Tooltip / aria-label override for the stage Back button. */
+  backTitle?: string;
+  /** Optional stage-bar Close handler (exits directly to Overview). */
+  onCloseStageView?: () => void;
   /** Sticky ProjectHeader rendered at the top of the primary stage. */
   header?: ReactNode | ((ctx: { isNarrow: boolean }) => ReactNode);
   /** In-flow priority system banners (BannerStack). */
@@ -123,6 +133,10 @@ export function WorkspaceShell({
   subTabs,
   activeSubTab,
   onSubTabChange,
+  onBack,
+  backLabel = 'Back',
+  backTitle,
+  onCloseStageView,
   header,
   banners = [],
   children,
@@ -202,6 +216,28 @@ export function WorkspaceShell({
 
       if (e.metaKey || e.ctrlKey || e.altKey) return;
 
+      if (e.key === 'Escape') {
+        if (e.defaultPrevented) return;
+        if (document.querySelector('[role="dialog"][aria-modal="true"],[role="alertdialog"],[role="menu"]')) {
+          return;
+        }
+        if (document.querySelector('[data-escape-layer="inner"]')) {
+          return;
+        }
+        if (auxOpen) return;
+        if (narrowRailExpanded) {
+          e.preventDefault();
+          setNarrowRailExpanded(false);
+          return;
+        }
+        if (activeSection !== 'overview') {
+          e.preventDefault();
+          if (onCloseStageView) onCloseStageView();
+          else onSectionChange('overview');
+        }
+        return;
+      }
+
       const now = Date.now();
       const key = e.key.toLowerCase();
       if (key === 'g') {
@@ -240,7 +276,7 @@ export function WorkspaceShell({
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [auxOpen, auxTab, onAuxOpenChange, onAuxTabChange, onOpenSettings, onSectionChange]);
+  }, [activeSection, auxOpen, auxTab, narrowRailExpanded, onAuxOpenChange, onAuxTabChange, onCloseStageView, onOpenSettings, onSectionChange]);
 
   const handleSubTabKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (!subTabs || !subTabs.length || !onSubTabChange) return;
@@ -563,46 +599,93 @@ export function WorkspaceShell({
         <div className="flex-1 min-w-0 min-h-0 flex flex-col bg-background">
           {resolvedHeader}
 
-          {/* Accessible Single-Row Sub-Tab Bar (when active section has sub-views) */}
-          {subTabs && subTabs.length > 0 && onSubTabChange && (
+          {/* Unified StageViewBar for all non-Overview views */}
+          {activeSection !== 'overview' && (
             <div
-              role="tablist"
-              aria-label={`${activeSection} views`}
-              onKeyDown={handleSubTabKeyDown}
-              className="flex items-center gap-1 px-4 border-b border-border bg-surface overflow-x-auto shrink-0"
+              data-testid="stage-view-bar"
+              className="flex items-center gap-2 px-4 min-h-[40px] border-b border-border bg-surface shrink-0"
             >
-              {subTabs.map((tab, i) => {
-                const selected = tab.id === activeSubTab;
-                return (
-                  <button
-                    key={tab.id}
-                    ref={(el) => {
-                      subTabRefs.current[i] = el;
-                    }}
-                    type="button"
-                    role="tab"
-                    id={`stage-tab-${tab.id}`}
-                    aria-selected={selected}
-                    tabIndex={selected ? 0 : -1}
-                    onClick={() => onSubTabChange(tab.id)}
-                    className={cn(
-                      'relative inline-flex items-center gap-1.5 px-3 py-2.5 text-xs font-medium whitespace-nowrap transition-colors shrink-0',
-                      'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary',
-                      selected
-                        ? 'text-primary after:content-[""] after:absolute after:inset-x-1 after:bottom-0 after:border-b-2 after:border-primary'
-                        : 'text-text-muted hover:text-text',
-                    )}
+              <button
+                type="button"
+                data-testid="stage-view-back"
+                onClick={() => (onBack ? onBack() : onSectionChange('overview'))}
+                aria-label={backTitle ?? `Back (${backLabel})`}
+                title={backTitle ?? backLabel}
+                className={cn(
+                  'inline-flex items-center gap-1.5 h-7 px-2 rounded-md text-xs font-medium text-text-muted hover:text-text hover:bg-surface-raised transition-colors shrink-0',
+                  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
+                )}
+              >
+                <ArrowLeft className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>{backLabel}</span>
+              </button>
+
+              <span className="h-4 w-px bg-border shrink-0" aria-hidden="true" />
+
+              <div className="flex-1 min-w-0 flex items-center overflow-x-auto">
+                {subTabs && subTabs.length > 0 && onSubTabChange ? (
+                  <div
+                    role="tablist"
+                    aria-label={`${activeSection} views`}
+                    onKeyDown={handleSubTabKeyDown}
+                    className="flex items-center gap-1 min-w-0"
                   >
-                    {tab.icon}
-                    <span>{tab.label}</span>
-                    {tab.badge != null && (
-                      <span className="px-1.5 py-0.5 rounded-full bg-surface-raised text-text-muted text-xs font-mono tabular-nums">
-                        {tab.badge}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
+                    {subTabs.map((tab, i) => {
+                      const selected = tab.id === activeSubTab;
+                      return (
+                        <button
+                          key={tab.id}
+                          ref={(el) => {
+                            subTabRefs.current[i] = el;
+                          }}
+                          type="button"
+                          role="tab"
+                          id={`stage-tab-${tab.id}`}
+                          aria-selected={selected}
+                          tabIndex={selected ? 0 : -1}
+                          onClick={() => onSubTabChange(tab.id)}
+                          className={cn(
+                            'relative inline-flex items-center gap-1.5 px-3 py-2.5 text-xs font-medium whitespace-nowrap transition-colors shrink-0',
+                            'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary',
+                            selected
+                              ? 'text-primary after:content-[""] after:absolute after:inset-x-1 after:bottom-0 after:border-b-2 after:border-primary'
+                              : 'text-text-muted hover:text-text',
+                          )}
+                        >
+                          {tab.icon}
+                          <span>{tab.label}</span>
+                          {tab.badge != null && (
+                            <span className="px-1.5 py-0.5 rounded-full bg-surface-raised text-text-muted text-xs font-mono tabular-nums">
+                              {tab.badge}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <span
+                    data-testid="stage-view-title"
+                    className="px-2 py-2 text-xs font-semibold text-text truncate"
+                  >
+                    {NAV_ITEMS.find((item) => item.id === activeSection)?.label ?? activeSection}
+                  </span>
+                )}
+              </div>
+
+              <button
+                type="button"
+                data-testid="stage-view-close"
+                onClick={() => (onCloseStageView ? onCloseStageView() : onSectionChange('overview'))}
+                aria-label="Close view and return to Overview"
+                title="Close view (Esc)"
+                className={cn(
+                  'inline-flex items-center justify-center w-7 h-7 rounded-md text-text-muted hover:text-text hover:bg-surface-raised transition-colors shrink-0',
+                  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
+                )}
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
             </div>
           )}
 

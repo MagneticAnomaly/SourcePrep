@@ -31,6 +31,10 @@ export interface ProjectHeaderProps {
   meta: ProjectHeaderMetadata;
   /** True when the Right Auxiliary Pane is currently open. */
   auxOpen?: boolean;
+  /** True when Graph Enrichment (`pipeline`) stage view is currently open. */
+  pipelineActive?: boolean;
+  /** True when Knowledge Scope (`scope`) stage view is currently open. */
+  ragTreeActive?: boolean;
   /** Number of live alert triggers (displayed on the Logs / Inspector toggle). */
   alertCount?: number;
   /** Narrow/200%-zoom mode (< 960px): folds secondary chips into `⋯` menu. */
@@ -81,6 +85,8 @@ const MODE_OPTIONS: Array<{ value: PipelineMode; label: string }> = [
 export function ProjectHeader({
   meta,
   auxOpen = false,
+  pipelineActive = false,
+  ragTreeActive = false,
   alertCount = 0,
   compact = false,
   onToggleServe,
@@ -259,11 +265,13 @@ export function ProjectHeader({
             <button
               type="button"
               onClick={onOpenPipeline}
+              aria-pressed={pipelineActive}
               data-testid="header-pipeline-pill"
-              title="Open Graph Enrichment"
+              title={pipelineActive ? 'Close Graph Enrichment (return to Overview)' : 'Open Graph Enrichment'}
               className={cn(
                 'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium border tabular-nums transition-colors',
                 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
+                pipelineActive && 'ring-1 ring-primary/50',
                 meta.headline.isAlert
                   ? 'bg-error-muted text-error-foreground border-error/35 hover:bg-error/20'
                   : isPaused
@@ -303,11 +311,13 @@ export function ProjectHeader({
             <button
               type="button"
               onClick={onOpenPipeline}
+              aria-pressed={pipelineActive}
               data-testid="header-freshness-pill"
-              title="Open Graph Enrichment"
+              title={pipelineActive ? 'Close Graph Enrichment (return to Overview)' : 'Open Graph Enrichment'}
               className={cn(
                 'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium border tabular-nums transition-colors',
                 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
+                pipelineActive && 'ring-1 ring-primary/50',
                 freshnessPill.tone === 'warning'
                   ? 'bg-warning-muted text-warning-foreground border-warning/40 hover:bg-warning/20'
                   : freshnessPill.tone === 'fresh'
@@ -408,11 +418,15 @@ export function ProjectHeader({
           <button
             type="button"
             onClick={onOpenRagTree}
-            title="Open Knowledge Scope (g f)"
+            aria-pressed={ragTreeActive}
+            title={ragTreeActive ? 'Close Knowledge Scope (return to Overview)' : 'Open Knowledge Scope (g f)'}
             data-testid="header-rag-tree-button"
             className={cn(
-              'inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md border border-border bg-surface text-xs font-medium text-text-muted hover:text-text hover:bg-surface-raised transition-colors',
+              'inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md border text-xs font-medium transition-colors',
               'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
+              ragTreeActive
+                ? 'bg-primary/12 text-primary border-primary/35'
+                : 'border-border bg-surface text-text-muted hover:text-text hover:bg-surface-raised',
             )}
           >
             <FolderTree className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />

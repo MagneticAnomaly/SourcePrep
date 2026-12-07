@@ -9,7 +9,7 @@ export interface SettingsNavProps {
   projectName: string | null;
 }
 
-const LABELS: Record<SettingsPageId, string> = {
+export const SETTINGS_LABELS: Record<SettingsPageId, string> = {
   'sources': 'Sources & Scope',
   'trace-indexing': 'Trace & Indexing',
   'deep-analysis': 'Deep Analysis',
@@ -24,6 +24,8 @@ const LABELS: Record<SettingsPageId, string> = {
   'developer-diagnostics': 'Diagnostics',
   'developer-reset': 'Selective Reset',
 };
+
+const LABELS = SETTINGS_LABELS;
 
 export function SettingsNav({ activePage, onNavigate, projectName }: SettingsNavProps) {
   const pages = filterPagesForBuild(isDevBuild());

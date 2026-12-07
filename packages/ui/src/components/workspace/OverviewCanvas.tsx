@@ -15,6 +15,7 @@ import {
   Activity,
   FolderTree,
   ShieldAlert,
+  X,
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { Button } from '../primitives/Button';
@@ -562,24 +563,38 @@ export function OverviewCanvas({
                 <span>{stagesExpanded ? 'Hide 15 stages' : 'Show 15 stages'}</span>
               </button>
 
-              <span
-                data-testid="overview-pipeline-headline"
-                className={cn(
-                  'inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs font-medium border tabular-nums',
-                  headline.isAlert
-                    ? 'bg-error-muted text-error-foreground border-error/35'
-                    : headline.state === 'paused'
-                      ? 'bg-warning-muted text-warning-foreground border-warning/35'
-                      : headline.state === 'running' ||
-                          headline.state === 'rebuilding' ||
-                          headline.state === 'queued'
-                        ? 'bg-primary/10 text-primary border-primary/30'
-                        : 'bg-surface-raised text-text-muted border-border-subtle',
+              <div className="flex items-center gap-2">
+                <span
+                  data-testid="overview-pipeline-headline"
+                  className={cn(
+                    'inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs font-medium border tabular-nums',
+                    headline.isAlert
+                      ? 'bg-error-muted text-error-foreground border-error/35'
+                      : headline.state === 'paused'
+                        ? 'bg-warning-muted text-warning-foreground border-warning/35'
+                        : headline.state === 'running' ||
+                            headline.state === 'rebuilding' ||
+                            headline.state === 'queued'
+                          ? 'bg-primary/10 text-primary border-primary/30'
+                          : 'bg-surface-raised text-text-muted border-border-subtle',
+                  )}
+                >
+                  <span>{headline.label}</span>
+                  {headline.detail && <span className="text-text-muted">· {headline.detail}</span>}
+                </span>
+                {stagesExpanded && (
+                  <button
+                    type="button"
+                    data-testid="overview-close-stages-btn"
+                    onClick={() => setStagesExpanded(false)}
+                    aria-label="Close 15 stages"
+                    title="Close 15 stages"
+                    className="inline-flex items-center justify-center w-6 h-6 rounded-md text-text-muted hover:text-text hover:bg-surface-raised transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                  >
+                    <X className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
                 )}
-              >
-                <span>{headline.label}</span>
-                {headline.detail && <span className="text-text-muted">· {headline.detail}</span>}
-              </span>
+              </div>
             </div>
           </div>
 
