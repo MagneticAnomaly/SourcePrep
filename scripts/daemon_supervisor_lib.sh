@@ -3,10 +3,11 @@
 # they start a daemon, and the bounds on their logs.
 #
 # Sourced, not run, by scripts/daemon_watchdog.sh (dev.sh's supervisor) and
-# by scripts/launchagent_bootstrap.sh (the launchd agent's). The agent sources
-# the copy that install_launchagent.sh puts next to it on the internal disk,
-# because launchd children cannot read scripts on /Volumes. Keep this file
-# bash 3.2 compatible: the agent runs under macOS /bin/bash.
+# by scripts/launchagent_bootstrap.sh (the launchd agent's); troubleshoot.sh
+# sources it for its daemon matcher. The agent sources the copy that
+# install_launchagent.sh puts next to it on the internal disk, because
+# launchd children cannot read scripts on /Volumes. Keep this file bash 3.2
+# compatible: the agent runs under macOS /bin/bash.
 #
 # Why it exists: each supervisor used to start a daemon whenever its own
 # child was gone. With both running, the one that lost the race for :8400
@@ -27,6 +28,9 @@
 #
 # Tunables, read from the environment. Values must be plain decimal numbers;
 # anything else gets the default, and 0 counts as 1 except for the cooldown.
+# The crash guard's two are bounded: MIN_UPTIME is at least 5 (at 1, whole-
+# second rounding ended a crash streak half the time), and COOLDOWN at most
+# 3600, the longest crash pause.
 #   PREP_SUPERVISOR_POLL_SEC            (10)   re-check interval while waiting
 #   PREP_SUPERVISOR_STARTING_GRACE_SEC  (120)  how long to wait for a daemon
 #                                              that is running but has not
@@ -48,6 +52,17 @@
 # one never delete each other's live run log, because pruning skips any log
 # a process still has open, but both trim the same history.log and can lose
 # a few of each other's lines when they do.
+
+# This file's own state. Cleared when it is sourced, so a value inherited from
+# the environment (an exported SUP_SLEEP_PID, say) is never trusted: the exit
+# path signals SUP_SLEEP_PID and SUP_PRUNE_PID.
+SUP_SLEEP_PID=""
+SUP_PRUNE_PID=""
+SUP_SEEN_PIDS=""
+SUP_GRACE_SPENT=""
+SUP_LOCK_HELD=0
+SUP_LOCK_WARNED=0
+SUP_TAKEOVER_HELD=0
 
 # Print $1 if it is a plain decimal number, else the default $2. A leading
 # zero is refused (bash reads 08 as a bad octal number and 010 as 8), and so
@@ -72,15 +87,18 @@ _sup_now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
 # The crash-loop guard's settings, the same for both supervisors.
 sup_read_crash_settings() {
-  MIN_UPTIME=$(_sup_min1 "${PREP_SUPERVISOR_MIN_UPTIME_SEC:-}" 30)
+  MIN_UPTIME=$(_sup_int "${PREP_SUPERVISOR_MIN_UPTIME_SEC:-}" 30)
+  [ "$MIN_UPTIME" -ge 5 ] || MIN_UPTIME=5
   COOLDOWN=$(_sup_int "${PREP_SUPERVISOR_CRASH_COOLDOWN_SEC:-}" 5)
+  [ "$COOLDOWN" -le 3600 ] || COOLDOWN=3600
   MAX_FAST_CRASHES=5
 }
 
 # Sleep $1 seconds so that a TERM trap can cut it short. bash runs a trap only
 # between commands, and a foreground sleep is one command (launchd SIGKILLs
-# 20 s after its TERM). The pid lets the trap kill the sleep too, through
-# sup_stop_helpers, instead of leaving it behind.
+# the agent ExitTimeOut after its TERM: 20 s, set in the plist). The pid lets
+# the trap kill the sleep too, through sup_stop_helpers, instead of leaving it
+# behind.
 sup_sleep() {
   sleep "$1" &
   SUP_SLEEP_PID=$!
@@ -172,8 +190,9 @@ _sup_prune_running() {
 }
 
 # Prune in the background, so that a big backlog does not hold up a spawn:
-# the agent's 44,632 run logs took 72 s to delete at launchd's Background
-# priority. Does nothing while an earlier background prune still runs.
+# the agent's 44,632 run logs took 72 s to delete when it ran at launchd's
+# Background priority (it runs as Standard now). Does nothing while an
+# earlier background prune still runs.
 sup_prune_run_logs_bg() {
   _sup_prune_running && return 0
   sup_prune_run_logs &
@@ -245,7 +264,17 @@ sup_listener_pid() {
 # process cannot start). A command line that only mentions these, such as
 # `grep "prep serve"` or `pytest -k "prep serve"`, does not match: the program
 # must be the first word, or the first few when its path has spaces in it.
+#
+# ps joins the arguments with spaces, so a path with spaces in it (the
+# program's or the script's) comes out as several words. Words after an
+# absolute path are tried as the rest of it, but a joined path counts only
+# when that file exists: by their shape alone, `<venv>/bin/mypy
+# src/prep/server.py` reads as the script "<venv>/bin/mypy src/prep/server.py",
+# and a lint or test run of the server file was taken for a daemon.
 _sup_daemon_pids_from_ps() {
+  local pid prog_path script_path
+  # Fields: the pid, then the joined program and script paths to look for
+  # (empty when not joined), split by \037, which IFS does not collapse.
   awk -v port="$DAEMON_PORT" '
     function base(s) { sub(/.*\//, "", s); return s }
     function isprog(b) {
@@ -254,12 +283,16 @@ _sup_daemon_pids_from_ps() {
     {
       # Words after the first can continue its path only when they are not
       # paths or options of their own, and the program word then holds a /.
-      prog = 0
+      prog = 0; progpath = ""; scriptpath = ""
       for (i = 2; i <= NF && i <= 8; i++) {
         if (i > 2 && ($2 !~ /^\// || $i ~ /^[\/-]/)) break
         if (isprog(base($i)) && (i == 2 || $i ~ /\//)) { prog = i; break }
       }
       if (!prog) next
+      if (prog > 2) {
+        progpath = $2
+        for (i = 3; i <= prog; i++) progpath = progpath " " $i
+      }
       b = base($prog); j = prog + 1; kind = ""
       if (b ~ /^[Pp]ython/) {
         # Skip the interpreter options; -X and -W take a value.
@@ -270,10 +303,24 @@ _sup_daemon_pids_from_ps() {
           else if (mod == "prep.server" || mod == "prep") kind = "server"
           else if (mod == "uvicorn") kind = "uvicorn"
         } else if (j <= NF && $j != "-c") {
-          s = base($j)
-          if (s == "prep" && $(j + 1) == "serve") { kind = "cli"; j += 2 }
-          else if ($j ~ /(^|\/)prep\/server[.]py$/) { kind = "server"; j++ }
-          else if (s == "uvicorn") { kind = "uvicorn"; j++ }
+          # The script: its path may have spaces in it as well, so try it
+          # joined with the words after it, by the rule for the program.
+          cand = $j
+          for (k = j; k <= NF && k < j + 6; k++) {
+            if (k > j) {
+              if ($j !~ /^\// || $k ~ /^[\/-]/) break
+              cand = cand " " $k
+            }
+            s = base(cand)
+            if (s == "prep" && $(k + 1) == "serve") kind = "cli"
+            else if (cand ~ /(^|\/)prep\/server[.]py$/) kind = "server"
+            else if (s == "uvicorn") kind = "uvicorn"
+            if (kind != "") {
+              if (k > j) scriptpath = cand
+              j = k + (kind == "cli" ? 2 : 1)
+              break
+            }
+          }
         }
       } else if (b == "prep") {
         if ($j == "serve") { kind = "cli"; j++ }
@@ -298,23 +345,46 @@ _sup_daemon_pids_from_ps() {
         else continue
         if (v ~ /^[0-9]+$/) p = v; else bad = 1
       }
-      if (!bad && p + 0 == port + 0) print $1
-    }'
+      if (!bad && p + 0 == port + 0) print $1 "\037" progpath "\037" scriptpath
+    }' | while IFS=$'\037' read -r pid prog_path script_path; do
+    [ -z "$prog_path" ] || [ -f "$prog_path" ] || continue
+    [ -z "$script_path" ] || [ -f "$script_path" ] || continue
+    printf '%s\n' "$pid"
+  done
 }
 
-# Succeed when pid $1 has connections on DAEMON_PORT but no listening socket:
-# a daemon in uvicorn's graceful shutdown, which closes its listener first and
-# then waits for clients such as an SSE stream to hang up (for up to
-# PREP_SHUTDOWN_GRACE_SEC, 5 s, since run_daemon in src/prep/api/shutdown.py;
-# with no limit before it), then runs the app's shutdown. A starting daemon
-# has no connections on its port yet.
-_sup_shutting_down() {
-  lsof -nP -a -p "$1" -iTCP:"$DAEMON_PORT" -FnT 2>/dev/null | awk -v port="$DAEMON_PORT" '
-    /^f/ { served = 0 }
-    /^n/ { split(substr($0, 2), a, "->"); served = (a[2] != "" && a[1] ~ (":" port "$")) }
-    /^TST=LISTEN$/ { listening = 1 }
+# Print what daemon pid $1 has on DAEMON_PORT, asked once 127.0.0.1:PORT
+# refused a connect:
+#   bound    a listening socket where sup_listener_pid looks (127.0.0.1, or
+#            every IPv4 address): a daemon that bound the port after that
+#            connect and that lookup, which run seconds apart on a busy Mac.
+#            Not a listener elsewhere: it was starting when the connect ran.
+#   listen   a listening socket only on some other address: [::] alone, for
+#            a daemon started with `--host ::`. A new daemon could bind
+#            127.0.0.1 beside it and serve the same data, so the port is held.
+#   closing  connections but no listening socket: a daemon in uvicorn's
+#            graceful shutdown. It closes its listener first, waits for the
+#            requests still open (a stalled one, or an MCP tool call in
+#            flight) for up to PREP_SHUTDOWN_GRACE_SEC, 5 s, since run_daemon
+#            in src/prep/api/shutdown.py, with no limit before it, and then
+#            runs the app's shutdown. /events and /mcp/sse end themselves on
+#            stop.
+#   none     neither: a daemon still starting up.
+_sup_daemon_sockets() {
+  lsof -nP -a -p "$1" -iTCP:"$DAEMON_PORT" -FntT 2>/dev/null | awk -v port="$DAEMON_PORT" '
+    /^f/ { served = 0; t = ""; name = "" }
+    /^t/ { t = substr($0, 2) }
+    /^n/ {
+      name = substr($0, 2)
+      split(name, a, "->")
+      served = (a[2] != "" && a[1] ~ (":" port "$"))
+    }
+    /^TST=LISTEN$/ {
+      if (name == "127.0.0.1:" port || (name == "*:" port && t == "IPv4")) bound = 1
+      else listening = 1
+    }
     /^TST=/ && served { connected = 1 }
-    END { exit !(connected && !listening) }'
+    END { print (bound ? "bound" : (listening ? "listen" : (connected ? "closing" : "none"))) }'
 }
 
 # Print "pid@start-time" for pid $1, which a later process given the same pid
@@ -324,10 +394,15 @@ _sup_proc_key() {
 }
 
 # Print the pid of a daemon process for DAEMON_PORT that may still bind it,
-# and fail when there is none. Skips a daemon that is shutting down and one
+# and fail when there is none; return 2, with its pid, for a daemon that
+# already listens on the port, but only elsewhere than 127.0.0.1 (see
+# _sup_daemon_sockets). One that has just bound 127.0.0.1 counts as still
+# starting, as it was when the connect ran: the next check finds the port
+# held and logs who holds it. Skips a daemon that is shutting down and one
 # this supervisor already waited the whole grace for (SUP_GRACE_SPENT, keyed
-# by start time, so a new process that reuses the pid is not skipped). Called
-# only between spawns, so it never finds this supervisor's own daemon.
+# by start time, so a new process that reuses the pid is not skipped).
+# Called only between spawns, so it never finds this supervisor's own
+# daemon.
 sup_daemon_pid() {
   local pid
   for pid in $(ps -Aww -o pid=,args= 2>/dev/null | _sup_daemon_pids_from_ps); do
@@ -336,19 +411,28 @@ sup_daemon_pid() {
         case " $SUP_GRACE_SPENT " in *" $(_sup_proc_key "$pid") "*) continue ;; esac
         ;;
     esac
-    _sup_shutting_down "$pid" && continue
+    case "$(_sup_daemon_sockets "$pid")" in
+      closing) continue ;;
+      listen)
+        printf '%s\n' "$pid"
+        return 2
+        ;;
+    esac
     printf '%s\n' "$pid"
     return 0
   done
   return 1
 }
 
-# Set SUP_STATE to held, starting or free, and SUP_PID to the pid behind it.
-# With "quick", skip the listening-socket lookup: for the re-check under the
-# spawn lock, which looks for what the other supervisor may have just
-# started, a daemon process or an answering port.
+# Set SUP_STATE to held, starting or free, and SUP_PID to the pid behind it;
+# SUP_HELD_ELSEWHERE=1 for a daemon that listens on the port, but not on
+# 127.0.0.1. With "quick", skip the listening-socket lookup: for the re-check
+# under the spawn lock, which looks for what the other supervisor may have
+# just started, a daemon process or an answering port.
 _sup_port_state() {
+  local rc
   SUP_PID=""
+  SUP_HELD_ELSEWHERE=0
   if sup_port_listening; then
     SUP_STATE=held
     return 0
@@ -363,12 +447,19 @@ _sup_port_state() {
       return 0
     fi
   fi
-  if SUP_PID=$(sup_daemon_pid); then
-    SUP_STATE=starting
-  else
-    SUP_PID=""
-    SUP_STATE=free
-  fi
+  SUP_PID=$(sup_daemon_pid)
+  rc=$?
+  case "$rc" in
+    0) SUP_STATE=starting ;;
+    2)
+      SUP_STATE=held
+      SUP_HELD_ELSEWHERE=1
+      ;;
+    *)
+      SUP_PID=""
+      SUP_STATE=free
+      ;;
+  esac
 }
 
 _sup_lock_path() {
@@ -392,9 +483,59 @@ _sup_lock_stale() {
 }
 
 # Succeed when path $1 is something other than a directory: a symlink, which
-# the takeover's rm would follow into another directory, or a file.
+# the takeover's rm would follow into another directory, or a file. Asked
+# positively, so a lock directory that its holder removes during the test is
+# not taken for one.
 _sup_not_a_dir() {
-  [ -L "$1" ] || { [ -e "$1" ] && [ ! -d "$1" ]; }
+  [ -L "$1" ] || [ -f "$1" ] || [ -p "$1" ] || [ -S "$1" ] || [ -b "$1" ] || [ -c "$1" ]
+}
+
+# mkdir $1, and once more when that failed with nothing there: its holder may
+# have removed it in between. Returns 0 when made, 1 when a directory is
+# there, 2 when it cannot be created (a read-only or missing parent).
+_sup_mkdir_lock() {
+  mkdir "$1" 2>/dev/null && return 0
+  [ -d "$1" ] && return 1
+  mkdir "$1" 2>/dev/null && return 0
+  [ -d "$1" ] && return 1
+  return 2
+}
+
+# Take LOCK.takeover ($1.takeover). Returns 0 when taken, 1 while another
+# supervisor holds it, 2 when it cannot be used.
+#
+# One left by a supervisor killed inside a takeover (SIGKILL: any other
+# signal releases it in sup_stop_helpers) is removed once it is a minute
+# old, and this call returns 1: the lock is taken on a later check, a poll
+# away. Not in the same call: the age check and the rmdir are two steps, so
+# a second supervisor whose age check came before this one's rmdir could
+# remove the fresh lock this one had just made, and both took the spawn lock
+# over (11 of 120 two-supervisor trials). Now that rmdir has to lag its
+# check by a whole poll to do that.
+#
+# An old one that is still there, still old, after a failed rmdir cannot be
+# used (not empty, another account's, a read-only folder). A failed rmdir
+# that leaves no lock, or a fresh one, means another supervisor removed it
+# first, and possibly took it since: busy, not unusable.
+_sup_take_takeover() {
+  local t="$1.takeover" r
+  _sup_mkdir_lock "$t"
+  r=$?
+  if [ "$r" = 1 ] && [ -n "$(find "$t" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then
+    rmdir "$t" 2>/dev/null && return 1
+    [ -n "$(find "$t" -maxdepth 0 -mmin +1 2>/dev/null)" ] && return 2
+    return 1
+  fi
+  if [ "$r" = 0 ]; then
+    SUP_TAKEOVER_HELD=1
+  fi
+  return "$r"
+}
+
+_sup_release_takeover() {
+  [ "${SUP_TAKEOVER_HELD:-0}" = 1 ] || return 0
+  SUP_TAKEOVER_HELD=0
+  rmdir "$(_sup_lock_path).takeover" 2>/dev/null
 }
 
 # The spawn lock cannot be used. Log that once and go on without it, as the
@@ -420,29 +561,38 @@ _sup_lock_unusable() {
 # LOCK.takeover, so that of two supervisors finding it stale at once only one
 # replaces it; without that, the second one's rm removed the first one's
 # fresh lock and both started a daemon.
+#
+# Going on without the lock gives up what it is for: two supervisors that
+# both cannot use it can again both start a daemon, and one of them exits on
+# "[Errno 48]". The default path in /tmp is usable; an unusable one is a
+# setting or a mess to clean up, and the log says which.
 sup_take_spawn_lock() {
-  local lock holder took=0
+  local lock holder took=0 r
   lock=$(_sup_lock_path)
   SUP_LOCK_HELD=0
   if _sup_not_a_dir "$lock" || _sup_not_a_dir "$lock.takeover"; then
     _sup_lock_unusable "it is not a directory"
     return 0
   fi
-  if ! mkdir "$lock" 2>/dev/null; then
-    if [ ! -d "$lock" ]; then
-      _sup_lock_unusable "it cannot be created"
-      return 0
-    fi
+  _sup_mkdir_lock "$lock"
+  r=$?
+  if [ "$r" = 2 ]; then
+    _sup_lock_unusable "it cannot be created"
+    return 0
+  fi
+  if [ "$r" = 1 ]; then
     holder=$(cat "$lock/pid" 2>/dev/null)
     SUP_LOCK_HOLDER=${holder:-?}
     _sup_lock_stale "$lock" "$holder" || return 1
-    if ! mkdir "$lock.takeover" 2>/dev/null; then
-      # Another supervisor is taking it over, or one was killed doing so.
-      if [ -n "$(find "$lock.takeover" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then
-        rmdir "$lock.takeover" 2>/dev/null
-      fi
+    _sup_take_takeover "$lock"
+    r=$?
+    if [ "$r" = 1 ]; then
+      # Another supervisor is taking it over.
       SUP_LOCK_HOLDER="?"
       return 1
+    elif [ "$r" = 2 ]; then
+      _sup_lock_unusable "its takeover lock $lock.takeover cannot be used"
+      return 0
     fi
     # Read it again under the takeover lock: it may have been replaced.
     holder=$(cat "$lock/pid" 2>/dev/null)
@@ -451,7 +601,7 @@ sup_take_spawn_lock() {
       rmdir "$lock" 2>/dev/null
       mkdir "$lock" 2>/dev/null && took=1
     fi
-    rmdir "$lock.takeover" 2>/dev/null
+    _sup_release_takeover
     if [ "$took" != 1 ]; then
       holder=$(cat "$lock/pid" 2>/dev/null)
       if _sup_lock_stale "$lock" "$holder"; then
@@ -504,7 +654,8 @@ sup_spawn_started() {
 }
 
 # For every exit of the caller: stop the poll sleep and a background prune
-# with everything it started, and give the spawn lock back.
+# with everything it started, and give the spawn lock (and a takeover lock
+# held at that moment) back.
 sup_stop_helpers() {
   if [ -n "${SUP_SLEEP_PID:-}" ]; then
     kill "$SUP_SLEEP_PID" 2>/dev/null
@@ -516,6 +667,7 @@ sup_stop_helpers() {
     kill $(_sup_tree "$SUP_PRUNE_PID") 2>/dev/null
     SUP_PRUNE_PID=""
   fi
+  _sup_release_takeover
   sup_release_spawn_lock
 }
 
@@ -538,6 +690,7 @@ sup_stop_helpers() {
 # Logs once per change of state, not once per check.
 sup_wait_for_free_port() {
   local poll grace state prev="" pid now since=0 since_pid="" began=0 spawn why
+  local elsewhere prev_elsewhere=0
   poll=$(_sup_min1 "${PREP_SUPERVISOR_POLL_SEC:-}" 10)
   grace=$(_sup_min1 "${PREP_SUPERVISOR_STARTING_GRACE_SEC:-}" 120)
   while :; do
@@ -548,6 +701,7 @@ sup_wait_for_free_port() {
     _sup_port_state
     state=$SUP_STATE
     pid=$SUP_PID
+    elsewhere=$SUP_HELD_ELSEWHERE
     spawn=0
     why=""
 
@@ -561,9 +715,14 @@ sup_wait_for_free_port() {
         fi
         ;;
       held)
-        if [ "$prev" != held ]; then
+        # Logged again when the holder turns from one kind to the other
+        # with no free check between: a daemon on [::] alone gives way to
+        # one on 127.0.0.1.
+        if [ "$prev" != held ] || [ "$elsewhere" != "$prev_elsewhere" ]; then
           [ -n "$pid" ] || pid=$(sup_listener_pid)
-          if sup_daemon_healthy; then
+          if [ "$elsewhere" = 1 ]; then
+            sup_log "$(_sup_now) a daemon for :$DAEMON_PORT (pid $pid) listens on that port, though not on 127.0.0.1 (IPv6 only?); not starting another beside it, re-checking every ${poll}s"
+          elif sup_daemon_healthy; then
             sup_log "$(_sup_now) :$DAEMON_PORT is served by a healthy daemon (pid $pid) that this supervisor did not start; not starting another, re-checking every ${poll}s"
           else
             sup_log "$(_sup_now) :$DAEMON_PORT is held by pid $pid, which does not answer /health; a new daemon could not bind, re-checking every ${poll}s"
@@ -613,6 +772,7 @@ sup_wait_for_free_port() {
       began=$now
     fi
     prev=$state
+    prev_elsewhere=$elsewhere
     sup_sleep "$poll"
   done
 }
