@@ -158,12 +158,17 @@ function App() {
   // Opens the V2 settings overlay at a specific page by pushing
   // `?settings=<page>` into the URL and firing a popstate so the
   // overlay's useSettingsRoute hook picks it up.
-  const openSettingsAt = useCallback((page: SettingsPageId) => {
+  const openSettingsAt = useCallback((page: SettingsPageId, focus?: string) => {
     const next = new URL(window.location.href)
     next.searchParams.set('settings', page)
+    if (focus) next.searchParams.set('focus', focus)
+    else next.searchParams.delete('focus')
     window.history.pushState(window.history.state, '', next.toString())
     window.dispatchEvent(new PopStateEvent('popstate'))
   }, [])
+  /** Settings → AI Models, optionally scrolled to one row (a role key,
+   *  `embedding`, `providers` or `archeology`). Every entry point uses this. */
+  const openAIModels = useCallback((focus?: string) => openSettingsAt('ai-models', focus), [openSettingsAt])
   const [bgImage, setBgImage] = useState<string | null>(() =>
     localStorage.getItem('prep_bg_image') ?? null
   )
@@ -217,14 +222,12 @@ function App() {
 
   const layoutApiRef = useRef<DashboardLayoutApi | null>(null)
 
-  // Open AI Gateway panel when triggered from Global Settings
+  // "Open AI Gateway" events (from older surfaces) land on Settings → AI Models.
   useEffect(() => {
-    const handler = () => {
-      layoutApiRef.current?.openDetails('llm-status')
-    }
+    const handler = () => openAIModels()
     window.addEventListener('prep:open-ai-gateway', handler)
     return () => window.removeEventListener('prep:open-ai-gateway', handler)
-  }, [])
+  }, [openAIModels])
 
   // ── Watch (hook) ─────────────────────────────────────────────
   // Declared before useProjectManager so refs can be passed as deps
@@ -679,12 +682,7 @@ function App() {
     api.updateGlobalConfig(patch as any).catch(() => { })
   }, [api])
 
-  const handleOpenAiGateway = useCallback(() => {
-    const next = new URL(window.location.href)
-    next.searchParams.delete('settings')
-    window.history.replaceState(window.history.state, '', next.toString())
-    window.dispatchEvent(new CustomEvent('prep:open-ai-gateway'))
-  }, [])
+  const handleOpenAiGateway = useCallback(() => openAIModels(), [openAIModels])
 
   const handleGlobalAdvancedChange = useCallback((patch: Partial<AdvancedConfig>) => {
     setGlobalAdvanced(prev => ({ ...prev, ...patch }))
@@ -989,6 +987,7 @@ function App() {
     gateState, vendorScan,
     handleGate1FixFirst, handleGate1ForceExclude, handleGate1Continue,
     onOpenSettings: () => { openSettingsAt(selectedProjectId ? 'sources' : 'appearance') },
+    onOpenAIModels: openAIModels,
     onOpenDetails: (panelId: string) => layoutApiRef.current?.openDetails(panelId),
     showDevPanels: globalConfig.developer_show_dev_panels ?? false,
     tracePipelinePanelVisible,
@@ -1194,6 +1193,34 @@ function App() {
           onDeepAnalysisScheduleChange: setDeepAnalysisSchedule,
           largeModelConfigured: !!(llmConfig.large_model?.endpoint_id && llmConfig.large_model?.model),
           fastModelConfigured: !!(llmConfig.small_model?.endpoint_id && llmConfig.small_model?.model),
+          onOpenAIModels: openAIModels,
+          aiModels: {
+            config: llmConfig,
+            onConfigChange: handleLLMConfigChange,
+            onAddEndpoint: handleAddEndpoint,
+            onEditEndpoint: handleEditEndpoint,
+            onDeleteEndpoint: handleDeleteEndpoint,
+            onTestEndpoint: handleTestEndpoint,
+            onFetchModels: handleFetchModels,
+            onFetchCloudModels: handleFetchCloudModels,
+            onTestModel: handleTestModel,
+            onClearTestResult: handleClearTestResult,
+            onHFDownload: handleDownloadModel,
+            availableModels,
+            modelDetails,
+            loadingModels,
+            cloudModels,
+            loadingCloudModels,
+            testingSlot,
+            testResults,
+            computeNodes,
+            adminPolicy,
+            schedulerStatus,
+            baseUrl: api.baseUrl,
+            readOnlyReason: isDaemonUnhealthy
+              ? 'The SourcePrep daemon is offline \u2014 showing your saved settings. Changes are paused until it reconnects.'
+              : null,
+          },
           pipelineRunning: settingsPipelineRunning,
           // Phase 117b: scoped danger-zone actions. Rebuild routes through
           // useEnrichment.triggerRebuild for sync/enrichment scopes (Phase 117);
@@ -1272,7 +1299,7 @@ function App() {
               <SidebarAIGateway
                 slotsStatus={llmSlotsStatus}
                 collapsed
-                onOpenDetails={() => layoutApiRef.current?.openDetails('llm-status')}
+                onOpenDetails={() => openAIModels()}
               />
             ) : undefined}
           >
@@ -1286,7 +1313,8 @@ function App() {
                     />
                     <SidebarAIGateway
                       slotsStatus={llmSlotsStatus}
-                      onOpenDetails={() => layoutApiRef.current?.openDetails('llm-status')}
+                      onOpenDetails={() => openAIModels()}
+                      onOpenSlot={(slotKey) => openAIModels(slotKey)}
                     />
                   </>
                 )}
@@ -1462,6 +1490,7 @@ function App() {
         loading={preflightLoading}
         onClose={closePreflight}
         onAuthorize={authorizePreflight}
+        onAssignModels={() => { closePreflight(); openAIModels('archeology') }}
       />
     </>
   )

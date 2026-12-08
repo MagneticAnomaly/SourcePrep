@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   PROJECT_PAGES, GLOBAL_PAGES, DEVELOPER_PAGES,
-  parseSettingsParam, buildSettingsParam, isKnownPage,
+  parseSettingsParam, buildSettingsParam, isKnownPage, parseSettingsFocus,
 } from '../routeParser';
 
 describe('parseSettingsParam', () => {
@@ -29,6 +29,19 @@ describe('buildSettingsParam', () => {
     const s = buildSettingsParam('?foo=bar&settings=sources', null);
     expect(s).toContain('foo=bar');
     expect(s).not.toContain('settings=');
+  });
+  it('writes a focus row with the page', () => {
+    const s = buildSettingsParam('', 'ai-models', 'large_model');
+    expect(parseSettingsParam(s)).toBe('ai-models');
+    expect(parseSettingsFocus(s)).toBe('large_model');
+  });
+  it('drops a stale focus when the page changes', () => {
+    const s = buildSettingsParam('?settings=ai-models&focus=large_model', 'appearance');
+    expect(parseSettingsFocus(s)).toBeNull();
+  });
+  it('drops focus when closing', () => {
+    const s = buildSettingsParam('?settings=ai-models&focus=large_model', null);
+    expect(s).toBe('');
   });
 });
 

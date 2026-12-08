@@ -14,6 +14,7 @@ const LABELS: Record<SettingsPageId, string> = {
   'trace-indexing': 'Trace & Indexing',
   'deep-analysis': 'Deep Analysis',
   'danger-zone': 'Danger Zone',
+  'ai-models': 'AI Models',
   'appearance': 'Appearance',
   'chunking-embeddings': 'Chunking & Embeddings',
   'pipeline-defaults': 'Pipeline Defaults',

@@ -18,7 +18,7 @@ import {
   ChunkPreview,
   ContextOutput,
 
-  AIModelsSettings,
+  AIModelsSummary,
   DeepAnalysisSettings,
   TraceExplorer,
   GraphEnrichmentPipeline,
@@ -327,6 +327,8 @@ export interface DashboardPanelsProps {
   /** Open settings drawer to the Deep Enrichment section */
   /** Open settings drawer (generic — used for upgrade CTAs) */
   onOpenSettings?: () => void
+  /** Open Settings → AI Models, optionally at one row */
+  onOpenAIModels?: (focus?: string) => void
   /** Open detail overlay for a specific panel */
   onOpenDetails?: (panelId: string) => void
   showDevPanels?: boolean
@@ -695,40 +697,15 @@ export function useDashboardPanels(props: DashboardPanelsProps) {
   // Use local optimistic state as the source of truth for the UI
   const excludedPaths = localExcludedPaths
 
-  // Phase 119 Phase A: Live AI Gateway view shared between the in-grid
-  // `llm-status` panel and the expand-arrow detail overlay. Mounting the
-  // full AIModelsSettings (endpoint cards + Plan dropdown + integer Cloud
-  // Models for Ollama) means clicking the sidebar expand-arrow lands the
-  // user on their endpoint config without a Settings detour.
+  // The `llm-status` panel and its detail overlay show a read-only routing
+  // summary; changing models happens in Settings → AI Models (one home).
   const aiModelsSettingsView = (
-    <AIModelsSettings
+    <AIModelsSummary
       config={p.llmConfig}
-      onConfigChange={p.handleLLMConfigChange}
-      onAddEndpoint={p.handleAddEndpoint}
-      onEditEndpoint={p.handleEditEndpoint}
-      onDeleteEndpoint={p.handleDeleteEndpoint}
-      onTestEndpoint={p.handleTestEndpoint}
-      onFetchModels={p.handleFetchModels}
-      onFetchCloudModels={p.handleFetchCloudModels}
-      onTestModel={p.handleTestModel}
-      onClearTestResult={p.handleClearTestResult}
-      onHFDownload={p.handleDownloadModel}
       availableModels={p.availableModels}
-      modelDetails={p.modelDetails}
       loadingModels={p.loadingModels}
-      cloudModels={p.cloudModels}
-      loadingCloudModels={p.loadingCloudModels}
-      testingSlot={p.testingSlot}
       testResults={p.testResults}
-      maxActiveProjects={p.maxActiveProjects}
-      onMaxActiveProjectsChange={p.onMaxActiveProjectsChange}
-      schedulerStatus={p.schedulerStatus}
-      computeNodes={p.computeNodes}
-      onComputeNodeAdd={p.onComputeNodeAdd}
-      onComputeNodeUpdate={p.onComputeNodeUpdate}
-      onComputeNodeDelete={p.onComputeNodeDelete}
-      onEndpointNodeChange={p.onEndpointNodeChange}
-      baseUrl={apiClient.baseUrl}
+      onOpenSettings={(focus) => props.onOpenAIModels?.(focus)}
     />
   )
 
@@ -873,11 +850,8 @@ export function useDashboardPanels(props: DashboardPanelsProps) {
         className="h-full"
       />
     ),
-    // Phase 119 Phase A: per-endpoint Plan dropdown + integer Cloud Models
-    // belong on the endpoint itself (not buried in Settings → AI Models). The
-    // sidebar AI Gateway expand-arrow targets this panel id, so mount the live
-    // AIModelsSettings here too — both the in-grid panel and the detail
-    // overlay (panelDetails['llm-status']) share the same view.
+    // Read-only routing summary; the sidebar AI Gateway now opens
+    // Settings → AI Models directly.
     'llm-status': (
       <div className="h-full overflow-auto p-4">
         {aiModelsSettingsView}

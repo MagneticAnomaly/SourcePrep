@@ -161,6 +161,8 @@ export type { IndexStatusCardProps, IndexStats, IndexStatsProps, StatItem, LLMSt
 // Components - LLM
 export { ModelCard, EndpointManager, AIModelsSettings, DeepAnalysisSettings, AdvancedLLMSettings } from './components/llm';
 export type { DeepAnalysisSchedule, DeepAnalysisStatus } from './components/llm';
+export { AIModelsPanel, AIModelsSummary, AI_MODELS_ANCHOR } from './components/llm/models';
+export type { AIModelsPanelProps, AIModelsSummaryProps, AIModelsFocus } from './components/llm/models';
 export { PlanDropdown } from './components/llm/PlanDropdown';
 export type { PlanDropdownProps, PlanLimitsTable, PlanLimitProvider, PlanLimitTier } from './components/llm/PlanDropdown';
 
