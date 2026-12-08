@@ -469,6 +469,7 @@ export {
   PipelineQueueView,
   RagFileTreeView,
   ProjectRowOverflowMenu,
+  PipelineDock,
 } from './components/workspace';
 export type {
   BannerStackProps,
@@ -483,6 +484,8 @@ export type {
   PipelineQueueViewProps,
   RagFileTreeViewProps,
   ProjectRowOverflowMenuProps,
+  PipelineDockProps,
+  PipelineDockGroupSummary,
   WorkspaceSection,
   WorkspaceColorModePreference,
   WorkspaceNavBadge,

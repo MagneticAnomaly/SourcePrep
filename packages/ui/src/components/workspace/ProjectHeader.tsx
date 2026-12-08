@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useCallback } from 'react';
+import { useState, useRef, useEffect, useCallback, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import {
   GitBranch,
@@ -40,9 +40,11 @@ export interface ProjectHeaderProps {
   /** Narrow/200%-zoom mode (< 960px): folds secondary chips into `⋯` menu. */
   compact?: boolean;
   onToggleServe: (served: boolean) => void;
-  onToggleAutoRun: (enabled: boolean) => void;
-  onRunOrPause: () => void;
+  onToggleAutoRun?: (enabled: boolean) => void;
+  onRunOrPause?: () => void;
   runActionDisabled?: boolean;
+  /** Optional primary view tabs rendered directly inside ProjectHeader. */
+  tabsSlot?: ReactNode;
   onToggleAux: () => void;
   onOpenPipeline?: () => void;
   onOpenRagTree?: () => void;
@@ -93,6 +95,7 @@ export function ProjectHeader({
   onToggleAutoRun,
   onRunOrPause,
   runActionDisabled = false,
+  tabsSlot,
   onToggleAux,
   onOpenPipeline,
   onOpenRagTree,
@@ -110,6 +113,7 @@ export function ProjectHeader({
 }: ProjectHeaderProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [headerNarrow, setHeaderNarrow] = useState(false);
+  const [wrapTabs, setWrapTabs] = useState(false);
   const [coords, setCoords] = useState({ top: 0, right: 12 });
   const headerRef = useRef<HTMLElement>(null);
   const menuBtnRef = useRef<HTMLButtonElement>(null);
@@ -120,7 +124,10 @@ export function ProjectHeader({
     if (!el || typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver((entries) => {
       const width = entries[0]?.contentRect.width ?? 0;
-      if (width > 0) setHeaderNarrow(width < 860);
+      if (width > 0) {
+        setHeaderNarrow(width < 760);
+        setWrapTabs(width < 980);
+      }
     });
     ro.observe(el);
     return () => ro.disconnect();
@@ -213,16 +220,8 @@ export function ProjectHeader({
     };
   })();
 
-  return (
-    <header
-      ref={headerRef}
-      data-testid="project-header"
-      className={cn(
-        'sticky top-0 z-20 min-h-[52px] px-4 py-2 border-b border-border bg-surface/95 backdrop-blur-sm',
-        'flex flex-wrap items-center justify-between gap-x-4 gap-y-2',
-        className,
-      )}
-    >
+  const headerRowContent = (
+    <>
       {/* Left: Project identity + quiet status chips */}
       <div className="flex items-center gap-2.5 min-w-0">
         <h1
@@ -260,7 +259,7 @@ export function ProjectHeader({
           />
         )}
 
-        {meta.headline && (isRunning || meta.headline.isAlert || isPaused) ? (
+        {!tabsSlot && (meta.headline && (isRunning || meta.headline.isAlert || isPaused) ? (
           onOpenPipeline ? (
             <button
               type="button"
@@ -352,10 +351,15 @@ export function ProjectHeader({
               <span>{freshnessPill.text}</span>
             </span>
           )
-        ) : null}
+        ) : null)}
       </div>
 
-      {/* Right: Single-authority controls + Inspector entry + Lifecycle menu */}
+      {/* Inline Project Views Tabs (wide stage when tabsSlot is provided) */}
+      {tabsSlot && !wrapTabs && !compact && (
+        <div className="min-w-0 flex items-center">{tabsSlot}</div>
+      )}
+
+      {/* Right: Serve over MCP + Optional Run/Auto-run + Process Logs + Lifecycle menu */}
       <div className="flex flex-wrap items-center gap-2.5">
         {/* Serve over MCP */}
         <div className="flex items-center gap-2">
@@ -375,26 +379,28 @@ export function ProjectHeader({
           </label>
         </div>
 
-        {/* Auto-run */}
-        <div className="flex items-center gap-2">
-          <Toggle
-            id="project-header-autorun-toggle"
-            checked={meta.autoRun}
-            onChange={onToggleAutoRun}
-            disabled={meta.isLocked}
-            size="sm"
-          />
-          <label
-            htmlFor="project-header-autorun-toggle"
-            title="Auto-run incremental builds"
-            className="text-xs font-medium text-text-muted whitespace-nowrap cursor-pointer"
-          >
-            Auto-run
-          </label>
-        </div>
+        {/* Auto-run (shown only when header owns pipeline controls instead of PipelineDock) */}
+        {!tabsSlot && onToggleAutoRun && (
+          <div className="flex items-center gap-2">
+            <Toggle
+              id="project-header-autorun-toggle"
+              checked={meta.autoRun}
+              onChange={onToggleAutoRun}
+              disabled={meta.isLocked}
+              size="sm"
+            />
+            <label
+              htmlFor="project-header-autorun-toggle"
+              title="Auto-run incremental builds"
+              className="text-xs font-medium text-text-muted whitespace-nowrap cursor-pointer"
+            >
+              Auto-run
+            </label>
+          </div>
+        )}
 
-        {/* Single Run / Pause CTA (shown when idle only if auto-run off or pending files exist) */}
-        {(!meta.autoRun || isRunning || isPaused || pendingCount > 0) && (
+        {/* Single Run / Pause CTA (shown only when header owns pipeline controls instead of PipelineDock) */}
+        {!tabsSlot && onRunOrPause && (!meta.autoRun || isRunning || isPaused || pendingCount > 0) && (
           <Button
             type="button"
             size="sm"
@@ -413,8 +419,8 @@ export function ProjectHeader({
           </Button>
         )}
 
-        {/* Quick jump to Knowledge Scope */}
-        {!isCompact && onOpenRagTree && (
+        {/* Quick jump to Knowledge Scope (standalone header fallback when tabsSlot is omitted) */}
+        {!tabsSlot && !isCompact && onOpenRagTree && (
           <button
             type="button"
             onClick={onOpenRagTree}
@@ -492,6 +498,27 @@ export function ProjectHeader({
           <MoreHorizontal className="w-4 h-4" aria-hidden="true" />
         </button>
       </div>
+    </>
+  );
+
+  return (
+    <header
+      ref={headerRef}
+      data-testid="project-header"
+      className={cn(
+        'sticky top-0 z-20 border-b border-border bg-surface/95 backdrop-blur-sm',
+        className,
+      )}
+    >
+      <div className="min-h-[52px] px-4 py-1.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        {headerRowContent}
+      </div>
+
+      {tabsSlot && (wrapTabs || compact) && (
+        <div className="px-4 border-t border-border-subtle bg-surface/60 overflow-x-auto">
+          {tabsSlot}
+        </div>
+      )}
 
       {/* Portaled Project Lifecycle Popover */}
       {menuOpen &&

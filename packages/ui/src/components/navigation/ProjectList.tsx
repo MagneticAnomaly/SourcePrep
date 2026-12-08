@@ -60,6 +60,8 @@ export interface ProjectListProps {
   operationsProjectId?: string | null;
   extraActions?: ReactNode;
   beforeActions?: ReactNode;
+  /** Hide the bottom Add Project footer when the host rail places + Add in the Projects header. */
+  hideAddButton?: boolean;
   className?: string;
 }
 
@@ -328,6 +330,7 @@ export function ProjectList({
   collapsed = false,
   extraActions,
   beforeActions,
+  hideAddButton = false,
   className,
 }: ProjectListProps) {
   return (
@@ -373,6 +376,7 @@ export function ProjectList({
           {beforeActions}
         </div>
       )}
+      {!hideAddButton && (
       <div className={cn('px-2 py-2 border-t border-border flex gap-1.5', collapsed && 'justify-center')}>
         {collapsed ? (
           <Button
@@ -403,6 +407,7 @@ export function ProjectList({
           </>
         )}
       </div>
+      )}
     </div>
   );
 }

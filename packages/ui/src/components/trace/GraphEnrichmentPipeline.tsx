@@ -190,6 +190,8 @@ export interface GraphEnrichmentPipelineProps {
   collapsible?: boolean;
   /** When paired with `collapsible`, starts with the 3×5 stage list collapsed while idle. */
   defaultCollapsedWhenIdle?: boolean;
+  /** Lay out Fast Sync, Deep Enrichment, and Finalize in 3 side-by-side columns on large viewports. */
+  horizontalGroups?: boolean;
   className?: string;
 }
 
@@ -1104,6 +1106,7 @@ export function GraphEnrichmentPipeline({
   rebuildProvenance,
   collapsible = false,
   defaultCollapsedWhenIdle = false,
+  horizontalGroups = false,
   className,
 }: GraphEnrichmentPipelineProps) {
   const fastPaused = fastPausedProp ?? false;
@@ -2182,7 +2185,9 @@ export function GraphEnrichmentPipeline({
 
       {!isStagesCollapsed && (
       <>
+      <div className={cn(horizontalGroups ? 'grid grid-cols-1 lg:grid-cols-3 gap-5 lg:divide-x lg:divide-border' : 'contents')}>
       {/* ── Fast Sync Group ─────────────────────────── */}
+      <div className={cn(horizontalGroups && 'min-w-0 flex flex-col')}>
       <div data-testid="pipeline-group-fast_sync" data-group-running={fastRunning || undefined} className="flex items-center justify-between py-1.5 px-1">
         <div className="flex items-center gap-2">
           <ChevronButton collapsed={fastCollapsed} onClick={onToggleFastCollapsed} />
@@ -2277,11 +2282,13 @@ export function GraphEnrichmentPipeline({
           })}
         </div>
       )}
+      </div>
 
       {/* Divider between groups */}
-      <div className="border-t border-border" />
+      {!horizontalGroups && <div className="border-t border-border" />}
 
       {/* ── Deep Enrichment Group ───────────────────── */}
+      <div className={cn(horizontalGroups && 'min-w-0 lg:pl-5 flex flex-col')}>
       <div data-testid="pipeline-group-deep_enrichment" data-group-running={deepRunning || undefined} className="flex items-center justify-between py-1.5 px-1">
         <div className="flex items-center gap-2">
           <ChevronButton collapsed={deepCollapsed} onClick={onToggleDeepCollapsed} />
@@ -2350,11 +2357,13 @@ export function GraphEnrichmentPipeline({
           })}
         </div>
       )}
+      </div>
 
       {/* Divider between groups */}
-      <div className="border-t border-border" />
+      {!horizontalGroups && <div className="border-t border-border" />}
 
       {/* ── Finalize Group ──────────────────────────── */}
+      <div className={cn(horizontalGroups && 'min-w-0 lg:pl-5 flex flex-col')}>
       <div data-testid="pipeline-group-finalize" data-group-running={finalizeRunning || undefined} className="flex items-center justify-between py-1.5 px-1">
         <div className="flex items-center gap-2">
           <ChevronButton collapsed={finalizeCollapsed} onClick={onToggleFinalizeCollapsed} />
@@ -2422,6 +2431,8 @@ export function GraphEnrichmentPipeline({
           })}
         </div>
       )}
+      </div>
+      </div>
 
       {/* Footer / Summary */}
       <div className="pt-3 border-t border-border">

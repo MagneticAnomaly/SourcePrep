@@ -79,8 +79,8 @@ function AuxHarness({
   );
 }
 
-export const PipelineTab: Story = {
-  render: () => <AuxHarness initialTab="pipeline" />,
+export const InspectorTab: Story = {
+  render: () => <AuxHarness initialTab="inspector" />,
 };
 
 export const LogsTab: Story = {

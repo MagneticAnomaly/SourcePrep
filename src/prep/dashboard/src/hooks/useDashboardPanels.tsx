@@ -4,6 +4,7 @@ import type {
   ScopeRecord,
   UnifiedSearchViewProps,
   UnifiedScopeViewProps,
+  PipelineDockGroupSummary,
 } from '@prep/ui'
 import { usePipelineHealth } from './usePipelineHealth'
 import { useArcheologySnapshot } from './useArcheologySnapshot'
@@ -576,6 +577,7 @@ export function useDashboardPanels(props: DashboardPanelsProps) {
   // ── Inline Pipeline View (Overview + PipelineQueueView + Phase 145 DOM contract) ──
   const pipelineView = (
     <GraphEnrichmentPipeline
+      horizontalGroups
       projectLoading={p.projectLoading}
       trace={{
         enabled: p.traceStatus.enabled,
@@ -1132,9 +1134,165 @@ export function useDashboardPanels(props: DashboardPanelsProps) {
       : (scopes.scopes.find((s) => s.id === scopes.activeScopeId)?.display_name ?? 'Custom')
   const excludedCount = p.traceCoverage.summary?.excluded ?? excludedPaths.size
 
+  const pipelineDockGroups = useMemo<PipelineDockGroupSummary[]>(() => {
+    const fastRun = p.pipelineGroups?.fast_sync
+    const deepRun = p.pipelineGroups?.deep_enrichment
+    const finRun = p.pipelineGroups?.finalize
+
+    const fastRunning = Boolean(
+      p.traceStatus.building ||
+        p.inferredEdgesRunning ||
+        p.augmenting ||
+        p.validating ||
+        p.fastKnowledgeBuilding ||
+        fastRun?.phase === 'running' ||
+        fastRun?.phase === 'queued',
+    )
+    const deepRunning = Boolean(
+      p.epistemicRunning ||
+        p.groupReasoningRunning ||
+        p.clusterRunning ||
+        p.deepeningRunning ||
+        p.deepKnowledgeBuilding ||
+        deepRun?.phase === 'running' ||
+        deepRun?.phase === 'queued',
+    )
+    const finRunning = Boolean(
+      p.finalizeRunning || finRun?.phase === 'running' || finRun?.phase === 'queued',
+    )
+
+    const countCompleted = (flags: boolean[], results?: Record<string, string>) => {
+      const byFlags = flags.filter(Boolean).length
+      if (!results || Object.keys(results).length === 0) return byFlags
+      const byVerdict = Object.values(results).filter((v) => v === 'completed').length
+      return Math.max(byFlags, Math.min(flags.length, byVerdict))
+    }
+
+    const resolveGroup = (
+      id: PipelineDockGroupSummary['id'],
+      label: PipelineDockGroupSummary['label'],
+      running: boolean,
+      paused: boolean,
+      flags: boolean[],
+      runObj: typeof fastRun,
+      lastObj: typeof fastRun,
+    ): PipelineDockGroupSummary => {
+      const results = runObj?.stage_results ?? lastObj?.stage_results
+      const done = countCompleted(flags, results)
+      const hasFailed =
+        runObj?.phase === 'failed' ||
+        Object.values(results ?? {}).some((v) => typeof v === 'string' && v.startsWith('failed'))
+      if (running) {
+        return {
+          id,
+          label,
+          state: 'running',
+          detail: runObj?.current_stage ? `${done}/${flags.length}` : 'running',
+        }
+      }
+      if (paused) return { id, label, state: 'paused', detail: 'paused' }
+      if (hasFailed) return { id, label, state: 'error', detail: 'failed' }
+      if (done >= flags.length || runObj?.phase === 'completed' || lastObj?.phase === 'completed') {
+        return { id, label, state: 'complete', detail: `${flags.length}/${flags.length}` }
+      }
+      return { id, label, state: 'idle', detail: `${done}/${flags.length}` }
+    }
+
+    return [
+      resolveGroup(
+        'fast_sync',
+        'Fast Sync',
+        fastRunning,
+        p.fastPaused,
+        [
+          p.traceStatus.exists,
+          Boolean(p.inferredEdgesStatus?.exists),
+          Boolean(p.augmentationStatus?.total_nodes),
+          Boolean(p.augmentationStatus?.total_nodes && !p.validating),
+          Boolean(p.knowledgeStatus?.chunks_embedded),
+        ],
+        fastRun,
+        p.pipelineLastRuns?.fast_sync as typeof fastRun,
+      ),
+      resolveGroup(
+        'deep_enrichment',
+        'Deep Enrichment',
+        deepRunning,
+        p.deepPaused,
+        [
+          Boolean(p.epistemicStatus?.enriched_nodes),
+          Boolean(p.groupReasoningStatus?.analyzed),
+          Boolean(p.moduleStatus?.module_count),
+          Boolean(p.deepeningStatus?.settled_count),
+          Boolean(p.deepKnowledgeStatus?.chunks_embedded),
+        ],
+        deepRun,
+        p.pipelineLastRuns?.deep_enrichment as typeof fastRun,
+      ),
+      resolveGroup(
+        'finalize',
+        'Finalize',
+        finRunning,
+        p.finalizePaused,
+        [
+          Boolean(atlas.atlasStatus?.exists),
+          Boolean(p.rulesStatus?.generated),
+          Boolean(p.conceptsStatus?.seeded),
+          Boolean(p.auditPipelineStatus?.exists),
+          Boolean(p.antibodiesStatus?.count),
+        ],
+        finRun,
+        p.pipelineLastRuns?.finalize as typeof fastRun,
+      ),
+    ]
+  }, [
+    p.pipelineGroups,
+    p.pipelineLastRuns,
+    p.traceStatus.building,
+    p.traceStatus.exists,
+    p.inferredEdgesRunning,
+    p.inferredEdgesStatus?.exists,
+    p.augmenting,
+    p.augmentationStatus?.total_nodes,
+    p.validating,
+    p.fastKnowledgeBuilding,
+    p.knowledgeStatus?.chunks_embedded,
+    p.fastPaused,
+    p.epistemicRunning,
+    p.epistemicStatus?.enriched_nodes,
+    p.groupReasoningRunning,
+    p.groupReasoningStatus?.analyzed,
+    p.clusterRunning,
+    p.moduleStatus?.module_count,
+    p.deepeningRunning,
+    p.deepeningStatus?.settled_count,
+    p.deepKnowledgeBuilding,
+    p.deepKnowledgeStatus?.chunks_embedded,
+    p.deepPaused,
+    p.finalizeRunning,
+    p.finalizePaused,
+    p.rulesStatus?.generated,
+    p.conceptsStatus?.seeded,
+    p.auditPipelineStatus?.exists,
+    p.antibodiesStatus?.count,
+    atlas.atlasStatus,
+  ])
+
+  const scopeControls = useMemo(
+    () => ({
+      scopes: scopes.scopes,
+      activeScopeId: scopes.activeScopeId,
+      onSelectScope: scopes.setActiveScopeId,
+      onCreateScope: scopes.createScope,
+    }),
+    [scopes.scopes, scopes.activeScopeId, scopes.setActiveScopeId, scopes.createScope],
+  )
+
   return {
     health,
     pipelineView,
+    pipelineDockGroups,
+    scopeControls,
     unifiedSearchProps,
     unifiedScopeProps,
     activeScopeName,

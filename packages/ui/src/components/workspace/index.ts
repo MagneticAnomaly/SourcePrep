@@ -28,6 +28,9 @@ export type { RagFileTreeViewProps } from './RagFileTreeView';
 export { ProjectRowOverflowMenu } from './ProjectRowOverflowMenu';
 export type { ProjectRowOverflowMenuProps } from './ProjectRowOverflowMenu';
 
+export { PipelineDock } from './PipelineDock';
+export type { PipelineDockProps, PipelineDockGroupSummary } from './PipelineDock';
+
 export type {
   WorkspaceSection,
   WorkspaceColorModePreference,

@@ -25,7 +25,6 @@ export interface RightAuxPaneProps {
 }
 
 const DEFAULT_TABS: RightAuxTabDef[] = [
-  { id: 'pipeline', label: 'Pipeline' },
   { id: 'logs', label: 'Process Logs' },
   { id: 'ai', label: 'AI Gateway' },
   { id: 'inspector', label: 'Inspector' },

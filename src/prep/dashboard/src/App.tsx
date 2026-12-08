@@ -25,11 +25,10 @@ import {
   ProjectHeader,
   OverviewCanvas,
   UnifiedSearchView,
-  PipelineQueueView,
   RagFileTreeView,
   ProjectRowOverflowMenu,
   ProjectList,
-  SidebarPipelineQueue,
+  PipelineDock,
   ArcheologyPreflightModal,
   AddProjectModal,
   GitignoreHygieneModal,
@@ -133,6 +132,7 @@ function App() {
 
   const [activeSection, setActiveSection] = useState<WorkspaceSection>('overview')
   const [navHistory, setNavHistory] = useState<WorkspaceSection[]>([])
+  const [pipelineDockExpanded, setPipelineDockExpanded] = useState(false)
   const [exploreTab, setExploreTab] = useState<ExploreSubTab>('search')
   const [healthTab, setHealthTab] = useState<HealthSubTab>('audit')
   const [auxOpen, setAuxOpen] = useState(false)
@@ -150,8 +150,21 @@ function App() {
   const stageBackLabel = prevSection ? `Back to ${sectionLabels[prevSection]}` : 'Overview'
   const stageBackTitle = prevSection ? `Back to ${sectionLabels[prevSection]}` : 'Back to Overview'
 
+  const handlePipelineDockExpand = useCallback((expanded: boolean) => {
+    setPipelineDockExpanded(expanded)
+    if (expanded) {
+      setFastCollapsed(false)
+      setDeepCollapsed(false)
+      setFinalizeCollapsed(false)
+    }
+  }, [])
+
   const navigateToSection = useCallback(
     (next: WorkspaceSection) => {
+      if (next === 'pipeline') {
+        handlePipelineDockExpand(true)
+        return
+      }
       if (next === activeSection) return
       if (next === 'overview') {
         setNavHistory([])
@@ -162,7 +175,7 @@ function App() {
       }
       setActiveSection(next)
     },
-    [activeSection],
+    [activeSection, handlePipelineDockExpand],
   )
 
   const handleStageBack = useCallback(() => {
@@ -524,7 +537,7 @@ function App() {
   const eventsUrl = import.meta.env.DEV
     ? `http://${window.location.hostname}:8400/events`
     : `${api.baseUrl}/events`
-  const { logs, tasks, clearLogs, pipelineEvents, scopeEvents, queueVersion } = useEventStream(
+  const { logs, tasks, clearLogs, pipelineEvents, scopeEvents } = useEventStream(
     eventsUrl,
     1000,
   )
@@ -1126,6 +1139,8 @@ function App() {
   const {
     health,
     pipelineView,
+    pipelineDockGroups,
+    scopeControls,
     unifiedSearchProps,
     unifiedScopeProps,
     activeScopeName,
@@ -1638,25 +1653,8 @@ function App() {
   // ── Render ──────────────────────────────────────────────────
   const rightAuxContent = (() => {
     switch (auxTab) {
-      case 'pipeline':
-        return (
-          <div className="space-y-4">
-            <SidebarPipelineQueue
-              baseUrl={import.meta.env.DEV ? `http://${window.location.hostname}:8400` : api.baseUrl}
-              queueVersion={queueVersion}
-            />
-            {selectedProject && (
-              <div className="rounded-lg border border-border-subtle bg-background/40 p-3 text-xs space-y-1">
-                <div className="font-semibold text-text">Current project status</div>
-                <div className="text-text-muted">
-                  {headline.label}
-                  {headline.detail ? ` · ${headline.detail}` : ''}
-                </div>
-              </div>
-            )}
-          </div>
-        )
       case 'logs':
+      case 'pipeline':
         return auxViews.logConsoleView
       case 'ai':
         return auxViews.aiGatewayView
@@ -1690,8 +1688,11 @@ function App() {
       headline={headline}
       freshness={freshness}
       agent={agentActivity}
-      pipelineSlot={pipelineView}
       mcpSnippetSlot={auxViews.mcpSnippetView}
+      scopes={scopeControls.scopes}
+      activeScopeId={scopeControls.activeScopeId}
+      onSelectScope={scopeControls.onSelectScope}
+      onCreateScope={scopeControls.onCreateScope}
       onInitializeIndex={() => void handleBuild()}
       initializing={projectStatus?.building ?? false}
       onQuickSearch={(q) => {
@@ -1700,8 +1701,7 @@ function App() {
         setExploreTab('search')
         void handleSearch(q)
       }}
-      onOpenPipeline={() => navigateToSection('pipeline')}
-      onRunPending={handleRunOrPause}
+      onOpenPipeline={() => navigateToSection('scope')}
       onOpenScope={() => navigateToSection('scope')}
       onOpenConnectIde={() => {
         setAuxTab('connect')
@@ -1715,11 +1715,6 @@ function App() {
         if (selectedProjectId) void handleToggleActive(selectedProjectId, true)
       }}
       onPauseOrResume={handleRunOrPause}
-    />
-  ) : activeSection === 'pipeline' ? (
-    <PipelineQueueView
-      pipelineSlot={pipelineView}
-      graphStructureProps={unifiedScopeProps.graphStructureProps}
     />
   ) : activeSection === 'explore' ? (
     exploreTab === 'search' ? (
@@ -1744,6 +1739,7 @@ function App() {
   ) : (
     <RagFileTreeView
       folderTreeProps={unifiedScopeProps.folderTreeProps}
+      graphStructureProps={unifiedScopeProps.graphStructureProps}
       pinnedFilesSlot={auxViews.pinnedFilesView}
       onClearPinnedFiles={() => {
         pinnedPaths.forEach((p) => handleUnpinFile(p))
@@ -1751,7 +1747,6 @@ function App() {
       includedCount={includedPaths.size}
       excludedCount={freshness.excludedCount}
       pendingPipelineCount={freshness.pendingPipelineCount}
-      onOpenPipelineQueue={() => navigateToSection('pipeline')}
     />
   )
 
@@ -1838,6 +1833,36 @@ function App() {
         backLabel={stageBackLabel}
         backTitle={stageBackTitle}
         onCloseStageView={handleCloseStageToOverview}
+        onAddProject={() => setAddModalOpen(true)}
+        renderStageTabsInHeader
+        onTogglePipelineDock={() => handlePipelineDockExpand(!pipelineDockExpanded)}
+        pipelineDock={
+          selectedProject ? (
+            <PipelineDock
+              headline={headline}
+              pendingCount={freshness.pendingPipelineCount ?? 0}
+              stale={freshness.stale}
+              indexExists={freshness.indexExists}
+              traceExists={freshness.traceExists}
+              autoRun={projectConfig?.auto_rebuild?.enabled ?? false}
+              onToggleAutoRun={(enabled) => {
+                if (selectedProjectId) void handleSetAutoBuild(selectedProjectId, enabled)
+              }}
+              onRunOrPause={handleRunOrPause}
+              expanded={pipelineDockExpanded}
+              onExpandedChange={handlePipelineDockExpand}
+              groups={pipelineDockGroups}
+              onOpenQueue={() => navigateToSection('scope')}
+              onOpenIncidentLogs={() => {
+                setAuxTab('logs')
+                setAuxOpen(true)
+              }}
+              disabled={selectedProject.activity_status === 'locked'}
+            >
+              {pipelineView}
+            </PipelineDock>
+          ) : undefined
+        }
         sidebarCollapsed={sidebarCollapsed}
         onSidebarCollapsedChange={setSidebarCollapsed}
         auxOpen={auxOpen}
@@ -1858,6 +1883,7 @@ function App() {
         onOpenSettings={() => openSettingsAt(selectedProjectId ? 'sources' : 'appearance')}
         projectsSlot={({ collapsed: railCollapsed }) => (
           <ProjectList
+            hideAddButton
             collapsed={railCollapsed}
             compactStatusMode
             projectHeadlines={projectHeadlines}
@@ -1882,10 +1908,11 @@ function App() {
             )}
           />
         )}
-        header={({ isNarrow }) =>
+        header={({ isNarrow, tabsSlot }) =>
           selectedProject ? (
             <ProjectHeader
               compact={isNarrow}
+              tabsSlot={tabsSlot}
               meta={{
                 projectName: selectedProject.name,
                 projectPath: selectedProject.path,
@@ -1916,7 +1943,6 @@ function App() {
                 isLocked: selectedProject.activity_status === 'locked',
               }}
               auxOpen={auxOpen}
-              pipelineActive={activeSection === 'pipeline'}
               ragTreeActive={activeSection === 'scope'}
               alertCount={alertCount}
               onToggleServe={(served) => {
@@ -1927,11 +1953,6 @@ function App() {
               }}
               onRunOrPause={handleRunOrPause}
               onToggleAux={() => setAuxOpen((v) => !v)}
-              onOpenPipeline={() =>
-                activeSection === 'pipeline'
-                  ? handleCloseStageToOverview()
-                  : navigateToSection('pipeline')
-              }
               onOpenRagTree={() =>
                 activeSection === 'scope'
                   ? handleCloseStageToOverview()

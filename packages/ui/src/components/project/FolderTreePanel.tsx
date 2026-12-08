@@ -1,103 +1,11 @@
 import { useState, useRef, useEffect } from 'react';
 import { Card } from '@tremor/react';
-import { ChevronDown, Pencil, Trash2, Check } from 'lucide-react';
+import { ChevronDown, Pencil, Trash2, Check, Plus } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { FolderTree } from './FolderTree';
 import type { TreeNode } from './FolderTree';
 import type { ScopeStatus } from '../../types';
 import type { ScopeRecord, ScopeSummary } from '../../types';
-
-// ── ScopeDropdown ────────────────────────────────────────────────────────────
-
-interface ScopeDropdownProps {
-  scopes: ScopeSummary[];
-  activeScopeId: string;
-  onSelect?: (id: string) => void;
-}
-
-function ScopeDropdown({ scopes, activeScopeId, onSelect }: ScopeDropdownProps) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-
-  // Close on outside click or Escape
-  useEffect(() => {
-    if (!open) return;
-    const handleMouseDown = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
-    };
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopPropagation();
-        setOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handleMouseDown);
-    document.addEventListener('keydown', handleKeyDown, true);
-    return () => {
-      document.removeEventListener('mousedown', handleMouseDown);
-      document.removeEventListener('keydown', handleKeyDown, true);
-    };
-  }, [open]);
-
-  const active = scopes.find(s => s.id === activeScopeId) ?? scopes[0];
-
-  return (
-    <div className="relative" ref={ref}>
-      <button
-        type="button"
-        aria-label={active?.display_name ?? 'Select scope'}
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        onClick={() => setOpen(v => !v)}
-        className={cn(
-          'flex items-center gap-1.5 px-2 py-1 rounded text-sm font-medium',
-          'bg-surface-raised border border-border hover:border-primary/50 transition-colors',
-          'text-text'
-        )}
-      >
-        <span>{active?.display_name ?? activeScopeId}</span>
-        {active && active.path_count > 0 && (
-          <span className="text-xs text-text-subtle">({active.path_count})</span>
-        )}
-        <ChevronDown className={cn('w-3.5 h-3.5 text-text-subtle transition-transform', open && 'rotate-180')} />
-      </button>
-
-      {open && (
-        <ul
-          role="listbox"
-          className={cn(
-            'absolute top-full left-0 mt-1 z-50 min-w-[180px]',
-            'bg-surface border border-border rounded-md shadow-lg py-1',
-            'max-h-64 overflow-y-auto'
-          )}
-        >
-          {scopes.map(scope => (
-            <li
-              key={scope.id}
-              role="option"
-              aria-selected={scope.id === activeScopeId}
-              onClick={() => {
-                onSelect?.(scope.id);
-                setOpen(false);
-              }}
-              className={cn(
-                'flex items-center justify-between px-3 py-1.5 text-sm cursor-pointer',
-                'hover:bg-surface-raised transition-colors',
-                scope.id === activeScopeId && 'text-primary font-medium'
-              )}
-            >
-              <span>{scope.display_name}</span>
-              <span className="text-xs text-text-subtle ml-3">{scope.path_count}</span>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  );
-}
 
 // ── ScopeCreateInline ────────────────────────────────────────────────────────
 
@@ -476,40 +384,76 @@ export function FolderTreePanel({
             : 'Re-embedding selected files…'}
         </div>
       )}
-      {/* ── Phase 120: scope-aware header — renders in both bare and non-bare modes ── */}
+      {/* ── Visible Multi-Scope Pill Bar (Phase 120 / 150) ── */}
       {scopesEnabled && (
-        <div className="mb-3 shrink-0">
-          <div className="flex items-center gap-2">
-            <ScopeDropdown
-              scopes={scopes!}
-              activeScopeId={activeScopeId ?? 'global'}
-              onSelect={onSetActiveScope}
-            />
-            <button
-              type="button"
-              aria-label="Add scope"
-              onClick={() => setShowCreate(v => !v)}
-              className={cn(
-                'flex items-center justify-center w-7 h-7 rounded text-sm font-bold',
-                'bg-surface-raised border border-border hover:border-primary/50 transition-colors',
-                'text-text-subtle hover:text-primary'
-              )}
-            >
-              +
-            </button>
-            {activeScope && (
+        <div className="mb-3 shrink-0 space-y-2">
+          <div data-testid="scope-pill-bar" className="flex flex-wrap items-center gap-1.5">
+            {scopes!.map((scope) => {
+              const active = scope.id === (activeScopeId ?? 'global');
+              const countBadge =
+                scope.id === 'global'
+                  ? includedCount > 0
+                    ? String(includedCount)
+                    : 'all'
+                  : String(scope.path_count);
+              return (
+                <button
+                  key={scope.id}
+                  type="button"
+                  data-testid={`scope-pill-${scope.id}`}
+                  aria-pressed={active}
+                  onClick={() => onSetActiveScope?.(scope.id)}
+                  className={cn(
+                    'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs border transition-colors',
+                    'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
+                    active
+                      ? 'bg-primary/15 text-primary border-primary/40 font-medium'
+                      : 'bg-surface-raised text-text-muted border-border hover:text-text hover:border-primary/35',
+                  )}
+                >
+                  <span>{scope.display_name}</span>
+                  <span
+                    className={cn(
+                      'font-mono tabular-nums text-[11px]',
+                      active ? 'text-primary/80' : 'text-text-subtle',
+                    )}
+                  >
+                    {countBadge}
+                  </span>
+                </button>
+              );
+            })}
+
+            {onCreateScope && (
+              <button
+                type="button"
+                data-testid="scope-add-btn"
+                aria-label="Add scope"
+                onClick={() => setShowCreate((v) => !v)}
+                className={cn(
+                  'inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium border border-dashed transition-colors',
+                  'border-border text-text-muted hover:text-primary hover:border-primary/50',
+                  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
+                )}
+              >
+                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>New Scope</span>
+              </button>
+            )}
+
+            {activeScope && !isGlobalScope && (
               <div className="ml-auto">
                 <ScopeEditPopover
                   scope={activeScope}
-                  onRename={isGlobalScope ? undefined : onRenameScope}
-                  onDelete={isGlobalScope ? undefined : onDeleteScope}
+                  onRename={onRenameScope}
+                  onDelete={onDeleteScope}
                 />
               </div>
             )}
           </div>
 
           {showCreate && (
-            <div className="mt-2">
+            <div>
               <ScopeCreateInline
                 onCancel={() => setShowCreate(false)}
                 onSubmit={async (name) => {

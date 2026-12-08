@@ -15,11 +15,13 @@ import {
   Activity,
   FolderTree,
   ShieldAlert,
+  Plus,
   X,
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { Button } from '../primitives/Button';
 import { TOOL_TITLES } from '../console/mcp-display';
+import type { ScopeRecord, ScopeSummary } from '../../types';
 import type { PipelineHeadline } from '../trace/stageResolver';
 import type { AgentActivityData, OverviewFreshnessSummary } from './types';
 
@@ -56,6 +58,11 @@ export interface OverviewCanvasProps {
   onEnableServe?: () => void;
   /** Optional Pause / Resume controls on the active pipeline banner. */
   onPauseOrResume?: () => void;
+  /** Named Knowledge Scopes surfaced directly in the Overview Knowledge Scope card. */
+  scopes?: ScopeSummary[];
+  activeScopeId?: string;
+  onSelectScope?: (scopeId: string) => void;
+  onCreateScope?: (displayName: string) => Promise<ScopeRecord | null | void> | void;
   className?: string;
 }
 
@@ -189,6 +196,10 @@ export function OverviewCanvas({
   onOpenIncidentLogs,
   onEnableServe,
   onPauseOrResume,
+  scopes,
+  activeScopeId,
+  onSelectScope,
+  onCreateScope,
   className,
 }: OverviewCanvasProps) {
   const isPipelineBusyOrAlert =
@@ -202,6 +213,8 @@ export function OverviewCanvas({
   const [stagesExpanded, setStagesExpanded] = useState(isPipelineBusyOrAlert);
   const [searchDraft, setSearchDraft] = useState('');
   const [expandedCallIndex, setExpandedCallIndex] = useState<number | null>(null);
+  const [creatingScope, setCreatingScope] = useState(false);
+  const [newScopeName, setNewScopeName] = useState('');
 
   const isFirstRun = !freshness.indexExists && !freshness.traceExists && !isPipelineBusyOrAlert;
   const freshSummary = deriveFreshnessLine(freshness, headline);
@@ -546,56 +559,58 @@ export function OverviewCanvas({
               </div>
             )}
 
-            {/* Single-Click 15-Stage Pipeline Disclosure Bar */}
-            <div className="pt-3 border-t border-border-subtle flex flex-wrap items-center justify-between gap-3">
-              <button
-                type="button"
-                onClick={() => setStagesExpanded((v) => !v)}
-                aria-expanded={stagesExpanded}
-                data-testid="overview-toggle-stages-btn"
-                className="inline-flex items-center gap-2 text-xs font-medium text-text hover:text-primary transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded"
-              >
-                {stagesExpanded ? (
-                  <ChevronDown className="w-4 h-4 text-text-muted shrink-0" aria-hidden="true" />
-                ) : (
-                  <ChevronRight className="w-4 h-4 text-text-muted shrink-0" aria-hidden="true" />
-                )}
-                <span>{stagesExpanded ? 'Hide 15 stages' : 'Show 15 stages'}</span>
-              </button>
-
-              <div className="flex items-center gap-2">
-                <span
-                  data-testid="overview-pipeline-headline"
-                  className={cn(
-                    'inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs font-medium border tabular-nums',
-                    headline.isAlert
-                      ? 'bg-error-muted text-error-foreground border-error/35'
-                      : headline.state === 'paused'
-                        ? 'bg-warning-muted text-warning-foreground border-warning/35'
-                        : headline.state === 'running' ||
-                            headline.state === 'rebuilding' ||
-                            headline.state === 'queued'
-                          ? 'bg-primary/10 text-primary border-primary/30'
-                          : 'bg-surface-raised text-text-muted border-border-subtle',
-                  )}
+            {/* Single-Click 15-Stage Pipeline Disclosure Bar (shown only when inline pipelineSlot is provided) */}
+            {pipelineSlot && (
+              <div className="pt-3 border-t border-border-subtle flex flex-wrap items-center justify-between gap-3">
+                <button
+                  type="button"
+                  onClick={() => setStagesExpanded((v) => !v)}
+                  aria-expanded={stagesExpanded}
+                  data-testid="overview-toggle-stages-btn"
+                  className="inline-flex items-center gap-2 text-xs font-medium text-text hover:text-primary transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded"
                 >
-                  <span>{headline.label}</span>
-                  {headline.detail && <span className="text-text-muted">· {headline.detail}</span>}
-                </span>
-                {stagesExpanded && (
-                  <button
-                    type="button"
-                    data-testid="overview-close-stages-btn"
-                    onClick={() => setStagesExpanded(false)}
-                    aria-label="Close 15 stages"
-                    title="Close 15 stages"
-                    className="inline-flex items-center justify-center w-6 h-6 rounded-md text-text-muted hover:text-text hover:bg-surface-raised transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                  {stagesExpanded ? (
+                    <ChevronDown className="w-4 h-4 text-text-muted shrink-0" aria-hidden="true" />
+                  ) : (
+                    <ChevronRight className="w-4 h-4 text-text-muted shrink-0" aria-hidden="true" />
+                  )}
+                  <span>{stagesExpanded ? 'Hide 15 stages' : 'Show 15 stages'}</span>
+                </button>
+
+                <div className="flex items-center gap-2">
+                  <span
+                    data-testid="overview-pipeline-headline"
+                    className={cn(
+                      'inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs font-medium border tabular-nums',
+                      headline.isAlert
+                        ? 'bg-error-muted text-error-foreground border-error/35'
+                        : headline.state === 'paused'
+                          ? 'bg-warning-muted text-warning-foreground border-warning/35'
+                          : headline.state === 'running' ||
+                              headline.state === 'rebuilding' ||
+                              headline.state === 'queued'
+                            ? 'bg-primary/10 text-primary border-primary/30'
+                            : 'bg-surface-raised text-text-muted border-border-subtle',
+                    )}
                   >
-                    <X className="w-3.5 h-3.5" aria-hidden="true" />
-                  </button>
-                )}
+                    <span>{headline.label}</span>
+                    {headline.detail && <span className="text-text-muted">· {headline.detail}</span>}
+                  </span>
+                  {stagesExpanded && (
+                    <button
+                      type="button"
+                      data-testid="overview-close-stages-btn"
+                      onClick={() => setStagesExpanded(false)}
+                      aria-label="Close 15 stages"
+                      title="Close 15 stages"
+                      className="inline-flex items-center justify-center w-6 h-6 rounded-md text-text-muted hover:text-text hover:bg-surface-raised transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                    >
+                      <X className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
               </div>
-            </div>
+            )}
           </div>
 
           {/* Kept mounted (hidden via CSS when collapsed) so Playwright smoke selectors
@@ -637,6 +652,86 @@ export function OverviewCanvas({
                 {freshness.activeScopeName ?? 'Global'}
               </span>
             </div>
+
+            {scopes && scopes.length > 0 && (
+              <div className="space-y-2">
+                <div data-testid="overview-scope-pills" className="flex flex-wrap items-center gap-1.5">
+                  {scopes.map((scope) => {
+                    const active = scope.id === (activeScopeId ?? 'global');
+                    return (
+                      <button
+                        key={scope.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => onSelectScope?.(scope.id)}
+                        className={cn(
+                          'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs border transition-colors',
+                          'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
+                          active
+                            ? 'bg-primary/15 text-primary border-primary/40 font-medium'
+                            : 'bg-surface-raised text-text-muted border-border hover:text-text hover:border-primary/35',
+                        )}
+                      >
+                        <span>{scope.display_name}</span>
+                        {scope.path_count > 0 && (
+                          <span className="font-mono tabular-nums text-[11px] opacity-80">
+                            {scope.path_count}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                  {onCreateScope && (
+                    <button
+                      type="button"
+                      data-testid="overview-add-scope-btn"
+                      onClick={() => setCreatingScope((v) => !v)}
+                      className={cn(
+                        'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium border border-dashed transition-colors',
+                        'border-border text-text-muted hover:text-primary hover:border-primary/50',
+                        'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
+                      )}
+                    >
+                      <Plus className="w-3 h-3" aria-hidden="true" />
+                      <span>New Scope</span>
+                    </button>
+                  )}
+                </div>
+                {creatingScope && onCreateScope && (
+                  <form
+                    className="flex items-center gap-1.5"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const trimmed = newScopeName.trim();
+                      if (!trimmed) return;
+                      void onCreateScope(trimmed);
+                      setNewScopeName('');
+                      setCreatingScope(false);
+                    }}
+                  >
+                    <input
+                      type="text"
+                      value={newScopeName}
+                      onChange={(e) => setNewScopeName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') {
+                          e.stopPropagation();
+                          setCreatingScope(false);
+                          setNewScopeName('');
+                        }
+                      }}
+                      autoFocus
+                      placeholder="Scope name"
+                      aria-label="New scope name"
+                      className="flex-1 h-7 px-2 rounded-md border border-border bg-background text-xs text-text placeholder:text-text-subtle focus:outline-none focus:ring-2 focus:ring-primary"
+                    />
+                    <Button type="submit" size="sm" variant="outline" className="h-7 px-2.5 text-xs">
+                      Create
+                    </Button>
+                  </form>
+                )}
+              </div>
+            )}
 
             <dl className="grid grid-cols-3 gap-3 pt-2 border-t border-border-subtle text-xs">
               <div>

@@ -6,19 +6,22 @@ import { ProjectHeader } from '../ProjectHeader';
 afterEach(cleanup);
 
 describe('WorkspaceShell & RightAuxPane', () => {
-  it('renders 5 top-level nav sections with badges, switches via browser-safe g-chords and Ctrl+`', () => {
+  it('renders project-first rail (+ Add at top), 4 primary project view tabs with badges, and routes g-chords + g p + Ctrl+`', () => {
     const onSectionChange = vi.fn();
     const onAuxTabChange = vi.fn();
     const onAuxOpenChange = vi.fn();
     const onOpenSettings = vi.fn();
+    const onAddProject = vi.fn();
+    const onTogglePipelineDock = vi.fn();
 
     render(
       <WorkspaceShell
         projectsSlot={<div>Projects</div>}
+        onAddProject={onAddProject}
+        onTogglePipelineDock={onTogglePipelineDock}
         activeSection="overview"
         onSectionChange={onSectionChange}
         navBadges={{
-          pipeline: { count: 55, tone: 'warning' },
           scope: { count: 3, tone: 'neutral' },
         }}
         auxOpen={false}
@@ -31,18 +34,24 @@ describe('WorkspaceShell & RightAuxPane', () => {
       </WorkspaceShell>,
     );
 
+    const rail = screen.getByTestId('workspace-left-rail');
+    const addBtn = screen.getByTestId('rail-add-project');
+    expect(rail).toContainElement(addBtn);
+    fireEvent.click(addBtn);
+    expect(onAddProject).toHaveBeenCalledTimes(1);
+
+    const viewsNav = screen.getByTestId('project-views-nav');
+    expect(rail).not.toContainElement(viewsNav);
     expect(screen.getByTestId('workspace-nav-overview')).toHaveAttribute('aria-current', 'page');
-    expect(screen.getByTestId('workspace-nav-pipeline')).toHaveTextContent('Graph Enrichment');
-    expect(screen.getByTestId('workspace-nav-badge-pipeline')).toHaveTextContent('55');
     expect(screen.getByTestId('workspace-nav-scope')).toHaveTextContent('Knowledge Scope');
     expect(screen.getByTestId('workspace-nav-badge-scope')).toHaveTextContent('3');
     expect(screen.getByTestId('workspace-nav-explore')).toBeInTheDocument();
     expect(screen.getByTestId('workspace-nav-health')).toHaveTextContent('Knowledge Health');
 
-    // g p -> Graph Enrichment
+    // g p -> toggle PipelineDock when handler is provided
     fireEvent.keyDown(document, { key: 'g' });
     fireEvent.keyDown(document, { key: 'p' });
-    expect(onSectionChange).toHaveBeenCalledWith('pipeline');
+    expect(onTogglePipelineDock).toHaveBeenCalledTimes(1);
 
     // g f -> Knowledge Scope (scope)
     fireEvent.keyDown(document, { key: 'g' });
@@ -64,7 +73,7 @@ describe('WorkspaceShell & RightAuxPane', () => {
     fireEvent.keyDown(document, { key: 'e' });
     expect(onSectionChange).toHaveBeenCalledWith('explore');
 
-    // g h -> Code Health
+    // g h -> Knowledge Health
     fireEvent.keyDown(document, { key: 'g' });
     fireEvent.keyDown(document, { key: 'h' });
     expect(onSectionChange).toHaveBeenCalledWith('health');
@@ -78,6 +87,31 @@ describe('WorkspaceShell & RightAuxPane', () => {
     fireEvent.keyDown(document, { key: '`', ctrlKey: true });
     expect(onAuxTabChange).toHaveBeenCalledWith('logs');
     expect(onAuxOpenChange).toHaveBeenCalledWith(true);
+  });
+
+  it('keeps RightAuxPane focused on Logs/AI/Inspector/Connect without Pipeline tab', () => {
+    render(
+      <WorkspaceShell
+        projectsSlot={<div>Projects</div>}
+        activeSection="overview"
+        onSectionChange={vi.fn()}
+        auxOpen
+        auxTab="logs"
+        onAuxTabChange={vi.fn()}
+        onAuxOpenChange={vi.fn()}
+        onOpenSettings={vi.fn()}
+        auxContent={<div>Log output</div>}
+      >
+        <div>Stage</div>
+      </WorkspaceShell>,
+    );
+
+    const pane = screen.getByTestId('right-aux-pane');
+    expect(pane).toHaveTextContent('Process Logs');
+    expect(pane).toHaveTextContent('AI Gateway');
+    expect(pane).toHaveTextContent('Inspector');
+    expect(pane).toHaveTextContent('MCP Setup');
+    expect(pane).not.toHaveTextContent('Pipeline');
   });
 
   it('switches RightAuxPane to fixed overlay with backdrop in narrow / 200%-zoom mode and yields Esc to modal dialogs', () => {

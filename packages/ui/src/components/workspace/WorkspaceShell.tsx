@@ -1,10 +1,10 @@
 import { useState, useEffect, useRef, type ReactNode, type KeyboardEvent } from 'react';
 import {
   LayoutDashboard,
-  Activity,
   Compass,
   ShieldCheck,
   FolderTree,
+  FolderPlus,
   PanelLeftClose,
   PanelLeftOpen,
   Settings,
@@ -38,10 +38,12 @@ export interface WorkspaceShellProps {
   brand?: ReactNode;
   /** Project list / switcher rendered inside the Left Rail. */
   projectsSlot: ReactNode | ((ctx: { collapsed: boolean; isNarrow: boolean }) => ReactNode);
+  /** Trigger to add a new project (surfaced at the top of Projects in the Left Rail). */
+  onAddProject?: () => void;
   /** Active top-level workspace section (`overview` | `pipeline` | `scope` | `explore` | `health`). */
   activeSection: WorkspaceSection;
   onSectionChange: (section: WorkspaceSection) => void;
-  /** Optional live status badges rendered on Left Rail navigation items. */
+  /** Optional live status badges rendered on primary view tabs. */
   navBadges?: Partial<Record<WorkspaceSection, WorkspaceNavBadge>>;
   /** Optional sub-tabs rendered directly below the ProjectHeader (e.g. Explore or Health). */
   subTabs?: WorkspaceSubTabItem[];
@@ -56,7 +58,13 @@ export interface WorkspaceShellProps {
   /** Optional stage-bar Close handler (exits directly to Overview). */
   onCloseStageView?: () => void;
   /** Sticky ProjectHeader rendered at the top of the primary stage. */
-  header?: ReactNode | ((ctx: { isNarrow: boolean }) => ReactNode);
+  header?: ReactNode | ((ctx: { isNarrow: boolean; tabsSlot: ReactNode }) => ReactNode);
+  /** Render the primary project view tabs inside `ProjectHeader` via `tabsSlot` instead of a standalone bar. */
+  renderStageTabsInHeader?: boolean;
+  /** Persistent always-visible, default-minified Graph Enrichment pipeline dock rendered directly below header. */
+  pipelineDock?: ReactNode;
+  /** Keyboard `g p` toggle callback for `pipelineDock` when present. */
+  onTogglePipelineDock?: () => void;
   /** In-flow priority system banners (BannerStack). */
   banners?: WorkspaceBanner[];
   /** Primary stage content for the selected view. */
@@ -88,18 +96,25 @@ export interface WorkspaceShellProps {
   className?: string;
 }
 
-const NAV_ITEMS: Array<{
+const STAGE_NAV_ITEMS: Array<{
   id: WorkspaceSection;
   label: string;
   shortcut: string;
   icon: typeof LayoutDashboard;
 }> = [
   { id: 'overview', label: 'Overview', shortcut: 'g o', icon: LayoutDashboard },
-  { id: 'pipeline', label: 'Graph Enrichment', shortcut: 'g p', icon: Activity },
   { id: 'scope', label: 'Knowledge Scope', shortcut: 'g f', icon: FolderTree },
   { id: 'explore', label: 'Explore', shortcut: 'g e', icon: Compass },
   { id: 'health', label: 'Knowledge Health', shortcut: 'g h', icon: ShieldCheck },
 ];
+
+const SECTION_LABELS: Record<WorkspaceSection, string> = {
+  overview: 'Overview',
+  pipeline: 'Graph Enrichment',
+  scope: 'Knowledge Scope',
+  explore: 'Explore',
+  health: 'Knowledge Health',
+};
 
 function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -127,6 +142,7 @@ function isEditableTarget(target: EventTarget | null): boolean {
 export function WorkspaceShell({
   brand,
   projectsSlot,
+  onAddProject,
   activeSection,
   onSectionChange,
   navBadges,
@@ -138,6 +154,9 @@ export function WorkspaceShell({
   backTitle,
   onCloseStageView,
   header,
+  renderStageTabsInHeader = false,
+  pipelineDock,
+  onTogglePipelineDock,
   banners = [],
   children,
   auxOpen,
@@ -251,7 +270,8 @@ export function WorkspaceShell({
           onSectionChange('overview');
         } else if (key === 'p') {
           e.preventDefault();
-          onSectionChange('pipeline');
+          if (onTogglePipelineDock) onTogglePipelineDock();
+          else onSectionChange('pipeline');
         } else if (key === 'f' || key === 'k' || key === 'c') {
           e.preventDefault();
           onSectionChange('scope');
@@ -276,7 +296,7 @@ export function WorkspaceShell({
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [activeSection, auxOpen, auxTab, narrowRailExpanded, onAuxOpenChange, onAuxTabChange, onCloseStageView, onOpenSettings, onSectionChange]);
+  }, [activeSection, auxOpen, auxTab, narrowRailExpanded, onAuxOpenChange, onAuxTabChange, onCloseStageView, onOpenSettings, onSectionChange, onTogglePipelineDock]);
 
   const handleSubTabKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (!subTabs || !subTabs.length || !onSubTabChange) return;
@@ -302,11 +322,68 @@ export function WorkspaceShell({
           ? 'bg-primary motion-safe:animate-pulse'
           : 'bg-success';
 
+  const tabsSlot = (
+    <nav
+      aria-label="Project views"
+      data-testid="project-views-nav"
+      className="flex items-center gap-1 overflow-x-auto"
+    >
+      {STAGE_NAV_ITEMS.map((item) => {
+        const Icon = item.icon;
+        const active = activeSection === item.id;
+        const badge = navBadges?.[item.id];
+        const badgePillClass =
+          badge?.tone === 'warning'
+            ? 'bg-warning-muted text-warning-foreground border border-warning/35'
+            : badge?.tone === 'error'
+              ? 'bg-error-muted text-error-foreground border border-error/35'
+              : badge?.tone === 'active'
+                ? 'bg-primary/15 text-primary border border-primary/35'
+                : 'bg-surface-raised text-text-muted';
+        return (
+          <button
+            key={item.id}
+            type="button"
+            onClick={() => {
+              onSectionChange(item.id);
+              if (isNarrow) setNarrowRailExpanded(false);
+            }}
+            aria-current={active ? 'page' : undefined}
+            title={`${item.label} (${item.shortcut})`}
+            data-testid={`workspace-nav-${item.id}`}
+            className={cn(
+              'relative inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium whitespace-nowrap transition-colors shrink-0 rounded-t-md',
+              'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
+              active
+                ? 'text-primary after:content-[""] after:absolute after:inset-x-1 after:bottom-0 after:border-b-2 after:border-primary'
+                : 'text-text-muted hover:text-text hover:bg-surface-raised/60',
+            )}
+          >
+            <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>{item.label}</span>
+            {badge && (
+              <span
+                data-testid={`workspace-nav-badge-${item.id}`}
+                className={cn(
+                  'px-1.5 py-0.5 rounded-full text-xs font-mono font-semibold tabular-nums shrink-0',
+                  badgePillClass,
+                )}
+              >
+                {badge.count}
+              </span>
+            )}
+          </button>
+        );
+      })}
+    </nav>
+  );
+
   const resolvedProjectsSlot =
     typeof projectsSlot === 'function'
       ? projectsSlot({ collapsed: effectiveRailCollapsed, isNarrow })
       : projectsSlot;
-  const resolvedHeader = typeof header === 'function' ? header({ isNarrow }) : header;
+  const resolvedHeader = typeof header === 'function' ? header({ isNarrow, tabsSlot }) : header;
+  const showStageViewBar = Boolean(subTabs && subTabs.length > 0 && onSubTabChange) || activeSection === 'pipeline';
 
   const railContent = (
     <aside
@@ -349,88 +426,39 @@ export function WorkspaceShell({
         </button>
       </div>
 
-      {/* Top-level Workspace Navigation (<=5 primary operational items) */}
-      <nav aria-label="Primary views" className="px-2 py-2.5 space-y-0.5 border-b border-border-subtle shrink-0">
-        {NAV_ITEMS.map((item) => {
-          const Icon = item.icon;
-          const active = activeSection === item.id;
-          const badge = navBadges?.[item.id];
-          const badgeDotClass =
-            badge?.tone === 'error'
-              ? 'bg-error'
-              : badge?.tone === 'warning'
-                ? 'bg-warning'
-                : badge?.tone === 'active'
-                  ? 'bg-primary motion-safe:animate-pulse'
-                  : null;
-          const badgePillClass =
-            badge?.tone === 'warning'
-              ? 'bg-warning-muted text-warning-foreground border border-warning/35'
-              : badge?.tone === 'error'
-                ? 'bg-error-muted text-error-foreground border border-error/35'
-                : badge?.tone === 'active'
-                  ? 'bg-primary/15 text-primary border border-primary/35'
-                  : 'bg-surface-raised text-text-muted';
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => {
-                onSectionChange(item.id);
-                if (isNarrow) setNarrowRailExpanded(false);
-              }}
-              aria-current={active ? 'page' : undefined}
-              title={
-                effectiveRailCollapsed
-                  ? `${item.label}${badge ? ` (${badge.count})` : ''} (${item.shortcut})`
-                  : undefined
-              }
-              data-testid={`workspace-nav-${item.id}`}
-              className={cn(
-                'relative w-full flex items-center rounded-md text-xs font-medium transition-colors',
-                'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
-                effectiveRailCollapsed ? 'justify-center p-2' : 'justify-between px-2.5 py-2 gap-2',
-                active
-                  ? 'bg-primary/12 text-primary'
-                  : 'text-text-muted hover:text-text hover:bg-surface-raised',
-              )}
-            >
-              <span className="flex items-center gap-2.5 min-w-0">
-                <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
-                {!effectiveRailCollapsed && <span className="truncate">{item.label}</span>}
-              </span>
-              {effectiveRailCollapsed ? (
-                badgeDotClass && (
-                  <span
-                    className={cn('absolute top-1.5 right-1.5 w-2 h-2 rounded-full', badgeDotClass)}
-                    aria-hidden="true"
-                  />
-                )
-              ) : badge ? (
-                <span
-                  data-testid={`workspace-nav-badge-${item.id}`}
-                  className={cn(
-                    'px-1.5 py-0.5 rounded-full text-xs font-mono font-semibold tabular-nums shrink-0',
-                    badgePillClass,
-                  )}
-                >
-                  {badge.count}
-                </span>
-              ) : (
-                <kbd className="text-xs font-mono text-text-subtle opacity-70 shrink-0">
-                  {item.shortcut}
-                </kbd>
-              )}
-            </button>
-          );
-        })}
-      </nav>
-
-      {/* Projects List Slot */}
+      {/* Projects-First List Slot */}
       <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-        {!effectiveRailCollapsed && (
-          <div className="px-3.5 pt-3 pb-1.5 text-xs font-semibold text-text-muted">
-            Projects
+        {effectiveRailCollapsed ? (
+          onAddProject && (
+            <div className="px-2 pt-2.5 pb-1.5 shrink-0 flex justify-center border-b border-border-subtle">
+              <button
+                type="button"
+                onClick={onAddProject}
+                data-testid="rail-add-project"
+                aria-label="Add project"
+                title="Add project"
+                className="p-2 rounded-md border border-border-subtle bg-surface text-text-muted hover:text-text hover:bg-surface-raised transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              >
+                <FolderPlus className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+          )
+        ) : (
+          <div className="flex items-center justify-between px-3.5 pt-3 pb-2 border-b border-border-subtle shrink-0">
+            <span className="text-xs font-semibold text-text-muted">Projects</span>
+            {onAddProject && (
+              <button
+                type="button"
+                onClick={onAddProject}
+                data-testid="rail-add-project"
+                aria-label="Add project"
+                title="Add project"
+                className="inline-flex items-center gap-1 h-6 px-2 rounded-md border border-border-subtle bg-surface text-xs font-medium text-text-muted hover:text-text hover:bg-surface-raised transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              >
+                <FolderPlus className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Add</span>
+              </button>
+            )}
           </div>
         )}
         <div className="flex-1 min-h-0 overflow-y-auto">{resolvedProjectsSlot}</div>
@@ -599,8 +627,16 @@ export function WorkspaceShell({
         <div className="flex-1 min-w-0 min-h-0 flex flex-col bg-background">
           {resolvedHeader}
 
-          {/* Unified StageViewBar for all non-Overview views */}
-          {activeSection !== 'overview' && (
+          {!renderStageTabsInHeader && (
+            <div className="px-4 border-b border-border bg-surface shrink-0">
+              {tabsSlot}
+            </div>
+          )}
+
+          {pipelineDock}
+
+          {/* Unified StageViewBar for tabbed sections (Explore / Knowledge Health) */}
+          {showStageViewBar && (
             <div
               data-testid="stage-view-bar"
               className="flex items-center gap-2 px-4 min-h-[40px] border-b border-border bg-surface shrink-0"
@@ -668,7 +704,7 @@ export function WorkspaceShell({
                     data-testid="stage-view-title"
                     className="px-2 py-2 text-xs font-semibold text-text truncate"
                   >
-                    {NAV_ITEMS.find((item) => item.id === activeSection)?.label ?? activeSection}
+                    {SECTION_LABELS[activeSection] ?? activeSection}
                   </span>
                 )}
               </div>

@@ -4,9 +4,9 @@ import {
   WorkspaceShell,
   ProjectHeader,
   OverviewCanvas,
-  PipelineQueueView,
   RagFileTreeView,
   ProjectRowOverflowMenu,
+  PipelineDock,
   type WorkspaceSection,
   type WorkspaceColorModePreference,
   type WorkspaceNavBadge,
@@ -157,6 +157,7 @@ function InteractiveWorkspace({
   const [selectedId, setSelectedId] = useState(SAMPLE_PROJECTS[0].id);
   const [section, setSection] = useState<WorkspaceSection>('overview');
   const [navHistory, setNavHistory] = useState<WorkspaceSection[]>([]);
+  const [pipelineExpanded, setPipelineExpanded] = useState(false);
   const [exploreTab, setExploreTab] = useState('search');
   const [healthTab, setHealthTab] = useState('audit');
   const [auxOpen, setAuxOpen] = useState(initialAuxOpen);
@@ -164,6 +165,11 @@ function InteractiveWorkspace({
   const [served, setServed] = useState(agent.served);
   const [autoRun, setAutoRun] = useState(false);
   const [colorModePref, setColorModePref] = useState<WorkspaceColorModePreference>('dark');
+  const [scopes, setScopes] = useState([
+    { id: 'global', display_name: 'Global', path_count: freshness.includedPathsList?.length ?? 3, assigned_to_role: null },
+    { id: 'backend', display_name: 'Backend API', path_count: 2, assigned_to_role: null },
+  ]);
+  const [activeScopeId, setActiveScopeId] = useState('global');
 
   const sectionLabels: Record<WorkspaceSection, string> = {
     overview: 'Overview',
@@ -237,6 +243,53 @@ function InteractiveWorkspace({
       banners={banners}
       activeSection={section}
       onSectionChange={navigateTo}
+      onAddProject={() => {}}
+      renderStageTabsInHeader
+      onTogglePipelineDock={() => setPipelineExpanded((v) => !v)}
+      pipelineDock={
+        <PipelineDock
+          headline={headline}
+          pendingCount={pendingCount}
+          stale={freshness.stale}
+          indexExists={freshness.indexExists}
+          traceExists={freshness.traceExists}
+          autoRun={autoRun}
+          onToggleAutoRun={setAutoRun}
+          onRunOrPause={() => {}}
+          expanded={pipelineExpanded}
+          onExpandedChange={setPipelineExpanded}
+          groups={[
+            {
+              id: 'fast_sync',
+              label: 'Fast Sync',
+              state: headline.state === 'running' ? 'running' : pendingCount > 0 ? 'warning' : 'complete',
+              detail: headline.state === 'running' ? '3/5' : '5/5',
+            },
+            { id: 'deep_enrichment', label: 'Deep Enrichment', state: 'complete', detail: '5/5' },
+            { id: 'finalize', label: 'Finalize', state: 'complete', detail: '5/5' },
+          ]}
+          onOpenQueue={() => navigateTo('scope')}
+          onOpenIncidentLogs={() => {
+            setAuxTab('logs');
+            setAuxOpen(true);
+          }}
+        >
+          <div data-testid="pipeline-panel" className="grid grid-cols-1 lg:grid-cols-3 gap-5 lg:divide-x lg:divide-border text-xs text-text-muted">
+            <div data-testid="pipeline-group-fast_sync" className="space-y-1">
+              <div className="font-semibold text-text">Fast Sync</div>
+              <div>Structural Graph · Edge Discovery · Fast Catalogue · Validation · Embedding</div>
+            </div>
+            <div data-testid="pipeline-group-deep_enrichment" className="lg:pl-5 space-y-1">
+              <div className="font-semibold text-text">Deep Enrichment</div>
+              <div>Deep Reasoning · Group Reasoning · Module Synthesis · Deepening · Deep Embed</div>
+            </div>
+            <div data-testid="pipeline-group-finalize" className="lg:pl-5 space-y-1">
+              <div className="font-semibold text-text">Finalize</div>
+              <div>Atlas Building · Rules · Concepts · Audit · Immune System</div>
+            </div>
+          </div>
+        </PipelineDock>
+      }
       navBadges={navBadges}
       subTabs={subTabs}
       activeSubTab={section === 'explore' ? exploreTab : healthTab}
@@ -260,6 +313,7 @@ function InteractiveWorkspace({
       onOpenSettings={() => {}}
       projectsSlot={
         <ProjectList
+          hideAddButton
           compactStatusMode
           projects={SAMPLE_PROJECTS}
           selectedProjectId={selectedId}
@@ -278,9 +332,10 @@ function InteractiveWorkspace({
           projectHeadlines={{ [selectedId]: headline }}
         />
       }
-      header={({ isNarrow }) => (
+      header={({ isNarrow, tabsSlot }) => (
         <ProjectHeader
           compact={forceNarrow || isNarrow}
+          tabsSlot={tabsSlot}
           meta={{
             projectName: selectedProject.name,
             projectPath: selectedProject.path,
@@ -305,14 +360,12 @@ function InteractiveWorkspace({
             pipelineMode: 'production',
           }}
           auxOpen={auxOpen}
-          pipelineActive={section === 'pipeline'}
           ragTreeActive={section === 'scope'}
           alertCount={alertCount}
           onToggleServe={setServed}
           onToggleAutoRun={setAutoRun}
           onRunOrPause={() => {}}
           onToggleAux={() => setAuxOpen((v) => !v)}
-          onOpenPipeline={() => (section === 'pipeline' ? handleCloseToOverview() : navigateTo('pipeline'))}
           onOpenRagTree={() => (section === 'scope' ? handleCloseToOverview() : navigateTo('scope'))}
           onSetPriority={() => {}}
           onSetPipelineMode={() => {}}
@@ -345,17 +398,18 @@ function InteractiveWorkspace({
           headline={headline}
           freshness={freshness}
           agent={{ ...agent, served }}
-          pipelineSlot={
-            <div data-testid="pipeline-panel" className="text-xs text-text-muted space-y-1.5">
-              <div className="font-medium text-text">3 × 5 Pipeline Stages (inline live mount)</div>
-              <div>Fast Sync: 5/5 complete · Deep Enrichment: 5/5 complete · Finalize: 5/5 complete</div>
-            </div>
-          }
+          scopes={scopes}
+          activeScopeId={activeScopeId}
+          onSelectScope={setActiveScopeId}
+          onCreateScope={(name) => {
+            const id = name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+            setScopes((prev) => [...prev, { id, display_name: name, path_count: 0, assigned_to_role: null }]);
+            setActiveScopeId(id);
+          }}
           mcpSnippetSlot={<McpSnippetCard />}
           onInitializeIndex={() => {}}
           onQuickSearch={() => navigateTo('explore')}
-          onOpenPipeline={() => navigateTo('pipeline')}
-          onRunPending={() => navigateTo('pipeline')}
+          onOpenPipeline={() => navigateTo('scope')}
           onOpenScope={() => navigateTo('scope')}
           onOpenConnectIde={() => {
             setAuxTab('connect');
@@ -367,14 +421,24 @@ function InteractiveWorkspace({
           }}
           onEnableServe={() => setServed(true)}
         />
-      ) : section === 'pipeline' ? (
-        <PipelineQueueView
-          pipelineSlot={
-            <div data-testid="pipeline-panel" className="text-xs text-text-muted space-y-2">
-              <div className="font-medium text-text">3 × 5 Pipeline Stages</div>
-              <div>Fast Sync · Deep Enrichment · Finalize</div>
-            </div>
-          }
+      ) : section === 'scope' ? (
+        <RagFileTreeView
+          folderTreeProps={{
+            data: sampleFileTree,
+            includedPaths: new Set(freshness.includedPathsList ?? []),
+            excludedPaths: new Set(['node_modules', 'dist']),
+            bare: true,
+            scopes,
+            activeScopeId,
+            onSetActiveScope: setActiveScopeId,
+            onCreateScope: async (name) => {
+              const id = name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+              const rec = { id, display_name: name, paths: [], assigned_to_role: null };
+              setScopes((prev) => [...prev, { id, display_name: name, path_count: 0, assigned_to_role: null }]);
+              setActiveScopeId(id);
+              return rec;
+            },
+          }}
           graphStructureProps={{
             summary: {
               total: freshness.totalFiles ?? 2397,
@@ -397,19 +461,9 @@ function InteractiveWorkspace({
             onRemoveExcludePattern: () => {},
             onRefresh: () => {},
           }}
-        />
-      ) : section === 'scope' ? (
-        <RagFileTreeView
-          folderTreeProps={{
-            data: sampleFileTree,
-            includedPaths: new Set(freshness.includedPathsList ?? []),
-            excludedPaths: new Set(['node_modules', 'dist']),
-            bare: true,
-          }}
           includedCount={freshness.includedPathsList?.length ?? 0}
           excludedCount={freshness.excludedCount ?? 0}
           pendingPipelineCount={pendingCount}
-          onOpenPipelineQueue={() => setSection('pipeline')}
         />
       ) : (
         <div className="p-6 text-sm text-text-muted">
