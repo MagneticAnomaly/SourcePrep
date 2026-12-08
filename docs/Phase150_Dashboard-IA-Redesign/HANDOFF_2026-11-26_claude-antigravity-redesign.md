@@ -1,8 +1,8 @@
 # Phase 150 Master Handoff & Planning Document: Claude Desktop / Google Antigravity Redesign (Plan B)
 
-**Date:** 2026-11-26 *(updated 2026-11-27 — `main` `b4eea67b6` synced & Phase 2B Dashboard Cutover Complete)*  
+**Date:** 2026-11-26 *(updated 2026-12-08 — Phase 2B Dashboard Cutover + Phase 2C UX & Workspace Restructuring `8524d275..4227c6de`)*  
 **Owner:** Eric Bintner  
-**Status:** **Phase 2A + Phase 2B Complete & Committed** (`@prep/ui` Canonical Light/Dark Design System + 3-Zone Workspace Components + Polished Panels + Storybook Source of Truth + `GET /projects/{project_id}/agent-activity` API + `main` `b4eea67b6` merge + full `src/prep/dashboard` `<WorkspaceShell />` cutover, A–N style picker removal, hoisted modals, unified toasts, and lazy tabs).  
+**Status:** **Phase 2A + 2B + 2C Complete & Committed** (`@prep/ui` Canonical Light/Dark Design System + Project-First `WorkspaceShell` + Persistent Minified `PipelineDock` + Unified `Knowledge Scope` & `Graph Scope` + Standardized Back/Close/`Escape` + Marketing-Aligned Dark Mode Default + `GET /projects/{project_id}/agent-activity` API + `main` `b4eea67b6` merge).  
 **Isolated Worktree:** `/Volumes/4TB-BAD/HumanAI/CoDRAG/.claude/worktrees/adjustable-panel-layout-ab3a77` (branch `claude/adjustable-panel-layout-ab3a77`, synced through `main` `b4eea67b6`).  
 **Root Checkout Guarantee:** `/Volumes/4TB-BAD/HumanAI/CoDRAG` remains **100% untouched** (71 pre-existing WIP entries, 8 stashes).  
 **Live Worktree Servers:**
@@ -308,3 +308,24 @@ PYTHONPATH=src /Volumes/4TB-BAD/HumanAI/CoDRAG/.venv/bin/pytest \
 # - Playwright smoke: tools/playwright_smoke.py --dashboard-url http://localhost:5274
 # - Verify git log has ZERO Co-Authored-By trailers and root checkout is untouched
 ```
+
+---
+
+## §6. Post-cutover UX and layout refinements (`8524d275..4227c6de`)
+
+Following the initial Phase 2B cutover (`08b1230ba`), live walkthroughs surfaced five iterative UX, visual, and structural refinements, all committed cleanly on `claude/adjustable-panel-layout-ab3a77`:
+
+1. **`8524d275` — Freshness visibility, queue counts, and Knowledge Scope access:** Surfaced `traceStaleCount`, `ragStaleCount`, `pendingPipelineCount` (`traceStale + untraced`), dual Structural Graph / Deep LLM Enrichment progress bars, and direct navigation to `Knowledge Scope` (`RagFileTreeView`) and `Graph Enrichment`.
+2. **`7ccfba6a` — Marketing-aligned dark palette and 3-way theme setting defaulting to Dark:** Aligned `.dark, [data-theme="dark"]` in `packages/ui/src/tokens/index.css` with the `direction-m` marketing palette (`#090d20` ground, `#0ae7ff` / `185 100% 55%` Aurora cyan primary, subtle cyan card hairlines), elevated `bg-surface` cards over `bg-background`, added a `Dark / Light / Computer` selector (`rail-theme-group` / `Appearance.tsx`), and switched the default in `index.html` and `App.tsx` to `Dark`.
+3. **`bd56be39` — Canonical SourcePrep label restoration:** Restored all established SourcePrep terminology (`Knowledge Scope`, `Graph Enrichment`, `Graph Scope`, `Search`, `Context Assembler`, `Retrieved Context`, `Prompt Buffer`, `Code Graph Explorer`, `Codebase Atlas`, `Subsystem Blueprints`, `Codebase Audit`, `Knowledge Health`, `Agent Operations`, `Process Logs`, `AI Gateway`, `MCP Setup Snippet`, `System`) without inventing renames, and added `ResizeObserver` compaction in `ProjectHeader.tsx`.
+4. **`ea556c21` — Standardized Back, Close, and Escape dismissal:** Added a 40px `StageViewBar` to `WorkspaceShell.tsx` with `stage-view-back`, inline sub-tabs / view title, and `stage-view-close` (`×`) plus layered `Escape` handling across `WorkspaceShell`, `RightAuxPane`, `SettingsOverlay`, `AuditPanel`, `TraceExplorer`, `UnifiedSearchView`, `ConceptsDetail`, `RagFileTreeView`, and `OverviewCanvas`.
+5. **`4227c6de` — Project-first left rail, persistent minified `PipelineDock`, and unified scope view:**
+   - **Project-first navigation hierarchy:** `WorkspaceShell` left rail centers on `Projects` with `+ Add` (`rail-add-project` via `hideAddButton` on `ProjectList`); the 4 primary views (`Overview`, `Knowledge Scope`, `Explore`, `Knowledge Health`) live inline in `ProjectHeader` (`tabsSlot`), leaving `Serve over MCP`, `Process Logs`, and `⋯` as quiet header utilities.
+   - **Persistent minified `PipelineDock` (`packages/ui/src/components/workspace/PipelineDock.tsx`):** Sits directly below `ProjectHeader` as a 44px bar showing stale/running status, `Fast Sync / Deep Enrichment / Finalize` group rollup pills, `Auto-run`, and `Run (N)` / `Pause`. Pressing `Run` auto-expands the horizontal 3-column `GraphEnrichmentPipeline` (`horizontalGroups`) drawer; minifying keeps live stage progress visible while keeping `[data-testid="pipeline-panel"]` mounted via `sr-only` for `tools/playwright_smoke.py`. Removed `pipeline` from `RightAuxPane`.
+   - **Visible scope pills and co-located `Graph Scope`:** Replaced the hidden scope dropdown in `FolderTreePanel` with `scope-pill-bar` + `New Scope`, added interactive `overview-scope-pills` in `OverviewCanvas`, and co-located `Graph Scope` (`GraphStructurePanel` `Queue` & `Patterns`) alongside `FolderTreePanel` and `Pinned Files` inside `RagFileTreeView`.
+
+**Verified at `4227c6de`:**
+- `packages/ui`: `npx tsc --noEmit -p tsconfig.json` (0 errors); Vitest 7/7 targeted files (89/89 tests) passed (`PipelineDock.test.tsx`, `WorkspaceShell.test.tsx`, `OverviewCanvas.test.tsx`, `ProjectList.collapsed.test.tsx`, `ProjectList.tokens.test.ts`, `FolderTreePanel.test.tsx`, `GraphEnrichmentPipeline.behavioral.test.tsx`).
+- `src/prep/dashboard`: `npx tsc --noEmit -p tsconfig.json` (0 errors); `Appearance.test.tsx` (2/2 tests) passed; `vite build` (`4779` modules) passed.
+- Impeccable detector (`impeccable detect --json packages/ui/src/components/workspace src/prep/dashboard/src`): `[]`.
+- Headless Playwright (`verify_v6.py`): `VERIFY_V6_SUCCESS` across `:5274` dashboard and `:6006` Storybook (`PipelineDock` stories).
