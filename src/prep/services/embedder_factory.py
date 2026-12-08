@@ -297,3 +297,25 @@ def _make_native_logged(reason: str):
         # warning in NativeEmbedder.__init__ does not fire (Phase 139 Q11).
         return NativeEmbedder(_from_factory=True)  # type: ignore[call-arg]
     return factory
+
+
+def create_coalescing_embedder(
+    embedding_source: str | None = None,
+    *,
+    max_batch_size: int | None = None,
+    max_concurrent_requests: int | None = None,
+) -> Any:
+    """Wraps the resolved process-wide singleton embedder in a ``CoalescingEmbedder``.
+
+    Each concurrent async ingestion or file-watcher sweep can construct its own
+    ``CoalescingEmbedder`` around the shared singleton without duplicating the
+    underlying ONNX session or breaking ``close_shared_embedders()``.
+    """
+    from prep.core.embedding_coalescer import CoalescingEmbedder
+
+    base = create_embedder(embedding_source)
+    return CoalescingEmbedder(
+        base,
+        max_batch_size=max_batch_size,
+        max_concurrent_requests=max_concurrent_requests,
+    )

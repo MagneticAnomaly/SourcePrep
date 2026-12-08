@@ -534,8 +534,9 @@ class BuildManager:
             trace_idx = TraceIndex(idx_dir)
             trace_idx.load()
             self.project_trace_indexes[project.id] = trace_idx
+            self.invalidate_layered_cache(project.id)
 
-            # Invalidate mtime-based stale cache so status shows fresh
+            # Invalidate mtime-based stale cache BEFORE publishing finish_task SSE
             from prep.services.project_helpers import invalidate_stale_cache
             invalidate_stale_cache(project.id)
 
@@ -608,7 +609,11 @@ class BuildManager:
 
             idx.build(progress_callback=progress_callback)
 
-            # Invalidate mtime-based stale cache so status shows fresh
+            # Retire read caches BEFORE publishing finish_task SSE so waking
+            # clients never observe pre-build knowledge or layered index state.
+            self.project_knowledge_indexes.pop(project.id, None)
+            self.invalidate_layered_cache(project.id)
+
             from prep.services.project_helpers import invalidate_stale_cache
             invalidate_stale_cache(project.id)
 
@@ -648,6 +653,7 @@ class BuildManager:
         self.project_indexes.pop(project_id, None)
         self.project_trace_indexes.pop(project_id, None)
         self.project_knowledge_indexes.pop(project_id, None)
+        self.invalidate_layered_cache(project_id)
         with self.build_lock:
             self.build_threads.pop(project_id, None)
             self.last_build_result.pop(project_id, None)
@@ -660,7 +666,11 @@ class BuildManager:
     def clear_all_indexes(self) -> None:
         """Invalidate all cached indexes (e.g. after embedding config change)."""
         self.legacy_index = None
+        self.legacy_trace_index = None
         self.project_indexes.clear()
+        self.project_trace_indexes.clear()
+        self.project_knowledge_indexes.clear()
+        self._layered_indexes.clear()
 
 
 # ── Module-level singleton ───────────────────────────────────────

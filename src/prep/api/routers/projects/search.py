@@ -12,8 +12,9 @@ import re as _re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException, Request
 
+from prep.api.disconnect import RequestCancelledError, get_request_cancellation_token
 from prep.api.envelope import ApiException, ok
 from prep.core.feature_gate import require_feature, FeatureGateError
 from prep.core.project_registry import project_index_dir
@@ -29,7 +30,14 @@ router = APIRouter(tags=["projects"])
 
 
 @router.post("/projects/{project_id}/search")
-def search_project(project_id: str, req: SearchRequest) -> Dict[str, Any]:
+def search_project(project_id: str, req: SearchRequest, request: Request = None) -> Dict[str, Any]:
+    cancel_tok = get_request_cancellation_token(request) if request is not None else None
+    try:
+        if cancel_tok is not None:
+            cancel_tok.raise_if_cancelled()
+    except RequestCancelledError:
+        raise HTTPException(status_code=499, detail="client disconnected") from None
+
     proj = _srv()._require_project(project_id)
     if not req.query.strip():
         raise ApiException(status_code=400, code="VALIDATION_ERROR", message="query is required")
@@ -48,6 +56,12 @@ def search_project(project_id: str, req: SearchRequest) -> Dict[str, Any]:
         score_drop_ratio=req.score_drop_ratio, mmr_lambda=req.mmr_lambda,
         exclude_paths=req.exclude_paths or None,
     )
+
+    try:
+        if cancel_tok is not None:
+            cancel_tok.raise_if_cancelled()
+    except RequestCancelledError:
+        raise HTTPException(status_code=499, detail="client disconnected") from None
 
     # ── Phase 120: Named scope filtering (replaces Phase 67 role auto-mask) ──
     from prep.core.scope_resolver import resolve_mask, path_matches_any_scope
@@ -1013,7 +1027,14 @@ def _assemble_ambient_context(
 
 
 @router.post("/projects/{project_id}/context")
-def context_project(project_id: str, req: ContextRequest) -> Dict[str, Any]:
+def context_project(project_id: str, req: ContextRequest, request: Request = None) -> Dict[str, Any]:
+    cancel_tok = get_request_cancellation_token(request) if request is not None else None
+    try:
+        if cancel_tok is not None:
+            cancel_tok.raise_if_cancelled()
+    except RequestCancelledError:
+        raise HTTPException(status_code=499, detail="client disconnected") from None
+
     proj = _srv()._require_project(project_id)
 
     idx = _srv()._get_project_layered_index(proj)
@@ -1391,6 +1412,12 @@ def context_project(project_id: str, req: ContextRequest) -> Dict[str, Any]:
     # Update boosted_files to total pool size after both routing tiers
     if _routing_meta is not None and _segment_file_paths:
         _routing_meta["boosted_files"] = len(_segment_file_paths)
+
+    try:
+        if cancel_tok is not None:
+            cancel_tok.raise_if_cancelled()
+    except RequestCancelledError:
+        raise HTTPException(status_code=499, detail="client disconnected") from None
 
     if not req.structured:
         ctx = idx.get_context(

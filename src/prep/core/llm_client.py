@@ -561,6 +561,11 @@ class LLMClient:
             if local_id in slots:
                 return local_id
 
+        # Subprocess CLI providers without an explicit endpoint_id do not map to
+        # HTTP host slots and must not trigger DNS resolution on synthetic URIs.
+        if self.provider in ("claude-cli", "claude_cli", "claude-code"):
+            return None
+
         # 2) URL-host-based classification.  localhost/private/loopback
         # → local:.  Anything else with a public host → cloud:.
         is_cloud = self.provider in CLOUD_PROVIDERS
@@ -773,6 +778,19 @@ class LLMClient:
                 max_chars=max_chars, num_ctx=num_ctx,
             )
             # CORE: validate output for suspicious patterns
+            try:
+                text, _warnings = validate_llm_output(text)
+            except Exception:
+                pass
+            return text, tokens
+
+        if self.provider in ("claude-cli", "claude_cli", "claude-code"):
+            text, tokens = self._generate_claude_cli(
+                prompt,
+                system=system,
+                json_mode=json_mode,
+                max_chars=max_chars,
+            )
             try:
                 text, _warnings = validate_llm_output(text)
             except Exception:
@@ -1467,9 +1485,89 @@ class LLMClient:
                 url = f"{self.endpoint_url}/openai/deployments?api-version=2024-02-01"
                 resp = self._session.get(url, headers=headers, timeout=5)
                 return resp.status_code == 200
+            elif self.provider in ("claude-cli", "claude_cli", "claude-code"):
+                import shutil
+
+                return shutil.which("claude") is not None
             return False
         except Exception:
             return False
+
+    def _generate_claude_cli(
+        self,
+        prompt: str,
+        *,
+        system: Optional[str] = None,
+        json_mode: bool = True,
+        max_chars: int = 0,
+    ) -> Tuple[str, int]:
+        """Invokes the ``claude`` CLI in an isolated hook-free subprocess environment."""
+        import json as _json
+        import shutil
+        import subprocess
+
+        from prep.core.claude_cli_env import isolated_claude_subprocess_kwargs
+
+        binary = shutil.which("claude")
+        if binary is None:
+            raise RuntimeError("Claude CLI ('claude') is not installed or not on PATH")
+
+        iso = isolated_claude_subprocess_kwargs(oauth_token=self.api_key or None)
+        cmd: list[str] = [
+            binary,
+            "-p",
+            "--output-format",
+            "json",
+            "--no-session-persistence",
+            "--setting-sources",
+            "",
+        ]
+        if self.model and self.model not in ("default", "claude-cli"):
+            cmd.extend(["--model", self.model])
+        effective_system = system or ""
+        if json_mode:
+            json_directive = "Respond with valid JSON only, without markdown prose."
+            effective_system = f"{effective_system}\n\n{json_directive}".strip()
+        if effective_system:
+            cmd.extend(["--system-prompt", effective_system])
+
+        effective_prompt = prompt[:max_chars] if max_chars > 0 else prompt
+        proc = subprocess.run(
+            cmd,
+            input=effective_prompt,
+            text=True,
+            capture_output=True,
+            cwd=iso["cwd"],
+            env=iso["env"],
+            timeout=self.timeout,
+            check=False,
+        )
+        if proc.returncode != 0:
+            stderr_tail = (proc.stderr or proc.stdout or "").strip()[:400]
+            raise RuntimeError(f"claude CLI exited with status {proc.returncode}: {stderr_tail}")
+
+        raw_out = (proc.stdout or "").strip()
+        text = raw_out
+        tokens = (len(effective_prompt) + len(raw_out)) // 4
+        try:
+            parsed = _json.loads(raw_out)
+            if isinstance(parsed, dict):
+                if isinstance(parsed.get("result"), str):
+                    text = parsed["result"]
+                usage = parsed.get("usage")
+                if isinstance(usage, dict):
+                    inp = (
+                        int(usage.get("input_tokens") or 0)
+                        + int(usage.get("cache_read_input_tokens") or 0)
+                        + int(usage.get("cache_creation_input_tokens") or 0)
+                    )
+                    out_tok = int(usage.get("output_tokens") or 0)
+                    if inp + out_tok > 0:
+                        tokens = inp + out_tok
+        except (_json.JSONDecodeError, TypeError, ValueError):
+            pass
+
+        return text, tokens
 
     def unload(self) -> bool:
         """Unload the model from VRAM to free memory.

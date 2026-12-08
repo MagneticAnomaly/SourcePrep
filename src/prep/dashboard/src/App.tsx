@@ -1375,6 +1375,10 @@ function App() {
                 onUnarchive={() => { handleUnarchiveProject(projectId).catch(() => {}) }}
                 onDelete={() => handleDeleteProject(projectId, false)}
                 onLaunchArcheologyPreflight={openPreflight}
+                onRelink={async (newPath, confirm) => {
+                  await api.updateProject(projectId, { path: newPath, confirm })
+                  await refreshProjects()
+                }}
               />
             </ProjectOperationsPanel>
           )

@@ -500,3 +500,67 @@ describe('ProjectOperationsSections — archeology launch affordance', () => {
     expect(describedText(launch)).toMatch(/whole source tree/i);
   });
 });
+
+describe('ProjectOperationsSections — Location relink section (Phase 152)', () => {
+  it('is absent when onRelink is omitted', () => {
+    renderSections();
+    expect(screen.queryByRole('heading', { name: /^location$/i })).toBeNull();
+  });
+
+  it('renders warning when path_exists is false and saves new path via onRelink', async () => {
+    const onRelink = vi.fn().mockResolvedValue(undefined);
+    renderSections({
+      project: { ...project, path_exists: false },
+      onRelink,
+    });
+    expect(screen.getByText(/folder not found/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /edit path/i }));
+
+    const input = screen.getByLabelText('Project folder path') as HTMLInputElement;
+    expect(input.getAttribute('aria-invalid')).toBe('false');
+    fireEvent.change(input, { target: { value: '/tmp/demo-moved' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    await vi.waitFor(() => {
+      expect(onRelink).toHaveBeenCalledWith('/tmp/demo-moved', undefined);
+    });
+  });
+
+  it('offers Relink anyway confirmation on UNVERIFIED and displays inline error on POINTER_MISMATCH', async () => {
+    const onRelink = vi
+      .fn()
+      .mockRejectedValueOnce({ code: 'UNVERIFIED', message: 'No marker' })
+      .mockResolvedValueOnce(undefined);
+
+    renderSections({ onRelink });
+    fireEvent.click(screen.getByRole('button', { name: /edit path/i }));
+    const input = screen.getByLabelText('Project folder path');
+    fireEvent.change(input, { target: { value: '/tmp/unmarked' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    const confirmBtn = await screen.findByRole('button', { name: 'Relink anyway' });
+    expect(input.getAttribute('aria-invalid')).toBe('true');
+    expect(describedText(input)).toMatch(/no sourceprep marker found/i);
+
+    fireEvent.click(confirmBtn);
+    await vi.waitFor(() => {
+      expect(onRelink).toHaveBeenCalledWith('/tmp/unmarked', true);
+    });
+
+    // Foreign pointer mismatch shows error with no retry confirm button
+    const mismatchRelink = vi.fn().mockRejectedValue({
+      code: 'POINTER_MISMATCH',
+      message: "Owned by 'OtherRepo'",
+    });
+    cleanup();
+    renderSections({ onRelink: mismatchRelink });
+    fireEvent.click(screen.getByRole('button', { name: /edit path/i }));
+    fireEvent.change(screen.getByLabelText('Project folder path'), {
+      target: { value: '/tmp/other' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(await screen.findByText(/owned by 'OtherRepo'/i)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Relink anyway' })).toBeNull();
+  });
+});

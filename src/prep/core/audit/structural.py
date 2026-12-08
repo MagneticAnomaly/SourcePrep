@@ -273,25 +273,48 @@ def _detect_import_cycles(
 
 def _detect_concept_conflicts(
     concepts: List[Dict[str, Any]],
+    *,
+    llm_client: Optional[Any] = None,
+    generate_fn: Optional[Any] = None,
 ) -> List[StructuralFinding]:
     """Detect conflicting active concepts and surface as audit findings."""
-    from prep.core.concept_conflicts import detect_conflicts
+    from prep.core.concept_conflicts import adjudicate_conflicts, detect_conflicts
 
-    conflicts = detect_conflicts(concepts)
+    if llm_client is not None or generate_fn is not None:
+        conflicts = adjudicate_conflicts(
+            concepts,
+            llm_client=llm_client,
+            generate_fn=generate_fn,
+        )
+    else:
+        conflicts = detect_conflicts(concepts)
+
     findings: List[StructuralFinding] = []
     for conflict in conflicts:
         primary_file = conflict.shared_anchors[0] if conflict.shared_anchors else ""
+        if conflict.adjudicated:
+            verb = "supersedes" if conflict.relation == "supersedes" else "contradicts"
+            reason_tail = f" {conflict.explanation}" if conflict.explanation else ""
+            description = (
+                f"Semantically adjudicated ({verb}) across shared anchors "
+                f"({', '.join(conflict.shared_anchors)}).{reason_tail}"
+            )
+            risk_score = 0.80 if conflict.relation == "contradicts" else 0.70
+        else:
+            description = (
+                f"Two active concepts share anchors ({', '.join(conflict.shared_anchors)}) "
+                f"and may contradict each other. Oldest concept wins for code enforcement "
+                f"until resolved."
+            )
+            risk_score = 0.65
+
         findings.append(StructuralFinding(
             finding_type="concept_conflict",
             file_path=primary_file,
             severity="moderate",
             title=f"Conflicting concepts: '{conflict.concept_a_title}' vs '{conflict.concept_b_title}'",
-            description=(
-                f"Two active concepts share anchors ({', '.join(conflict.shared_anchors)}) "
-                f"and may contradict each other. Oldest concept wins for code enforcement "
-                f"until resolved."
-            ),
-            risk_score=0.65,
+            description=description,
+            risk_score=risk_score,
             recommendation=(
                 "Review and resolve: archive, supersede, or update one of the "
                 "conflicting concepts."
@@ -301,6 +324,8 @@ def _detect_concept_conflicts(
                 "concept_b": conflict.concept_b_id,
                 "shared_anchors": conflict.shared_anchors,
                 "winner": conflict.winner_id,
+                "relation": conflict.relation,
+                "adjudicated": conflict.adjudicated,
             },
         ))
     return findings
@@ -358,7 +383,13 @@ def run_structural_audit(
     if allowed_types is None or "import_cycle" in allowed_types:
         all_findings.extend(_detect_import_cycles(cycles, concepts, observations))
     if allowed_types is None or "concept_conflict" in allowed_types:
-        all_findings.extend(_detect_concept_conflicts(concepts))
+        all_findings.extend(
+            _detect_concept_conflicts(
+                concepts,
+                llm_client=ctx.get("llm_client"),
+                generate_fn=ctx.get("adjudicate_fn"),
+            )
+        )
 
     # Final dedup pass by (finding_type, file_path) — keeps highest risk_score
     deduped: Dict[Tuple[str, str], StructuralFinding] = {}

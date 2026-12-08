@@ -36,6 +36,7 @@ export function toProjectSummary(p: ProjectListItem, ps: ProjectStatus | null, b
     id: p.id,
     name: p.name,
     path: p.path,
+    path_exists: p.path_exists,
     mode: p.mode ?? 'standalone',
     status: deriveStatus(ps, building),
     chunk_count: ps?.index.total_chunks,

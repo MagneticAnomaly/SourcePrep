@@ -24,7 +24,7 @@ export interface ApiEnvelope<T> {
 
 export type ProjectListItem = Pick<
   Project,
-  'id' | 'name' | 'path' | 'mode' | 'created_at' | 'updated_at' | 'activity_status'
+  'id' | 'name' | 'path' | 'path_exists' | 'mode' | 'created_at' | 'updated_at' | 'activity_status'
 > & {
   config?: Project['config'];
 };
@@ -98,6 +98,8 @@ export interface CreateProjectResponse {
 
 export interface UpdateProjectRequest {
   name?: string;
+  path?: string;
+  confirm?: boolean;
   config?: Partial<{
     include_globs: string[];
     exclude_globs: string[];
@@ -119,6 +121,10 @@ export interface UpdateProjectRequest {
 
 export interface UpdateProjectResponse {
   project: ProjectListItem;
+  relinked?: {
+    old_path: string;
+    new_path: string;
+  };
   warning?: string;
 }
 

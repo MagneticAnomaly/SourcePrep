@@ -60,9 +60,11 @@ function Host({ children }: { children: ReactNode }) {
 function Sections({
   project,
   onLaunchArcheologyPreflight,
+  onRelink,
 }: {
   project: ProjectSummary;
   onLaunchArcheologyPreflight?: () => void;
+  onRelink?: (path: string, confirm?: boolean) => void | Promise<void>;
 }) {
   return (
     <ProjectOperationsSections
@@ -73,6 +75,7 @@ function Sections({
       onUnarchive={noop}
       onDelete={noop}
       onLaunchArcheologyPreflight={onLaunchArcheologyPreflight}
+      onRelink={onRelink}
     />
   );
 }
@@ -222,5 +225,65 @@ export const TwoInstances: Story = {
         </div>
       </div>
     );
+  },
+};
+
+export const UnlinkedLocation: Story = {
+  render: () => {
+    const missing: ProjectSummary = {
+      ...demo,
+      path: '/Volumes/External/MovedVault',
+      path_exists: false,
+    };
+    return (
+      <Host>
+        <ProjectOperationsPanel open project={missing} onClose={noop}>
+          <Sections project={missing} onRelink={noop} />
+        </ProjectOperationsPanel>
+      </Host>
+    );
+  },
+};
+
+export const UnverifiedRelinkConfirm: Story = {
+  render: () => (
+    <Host>
+      <ProjectOperationsPanel open project={demo} onClose={noop}>
+        <Sections
+          project={demo}
+          onRelink={async (_path, confirm) => {
+            if (!confirm) {
+              throw { code: 'UNVERIFIED', message: 'No SourcePrep marker found.' };
+            }
+          }}
+        />
+      </ProjectOperationsPanel>
+    </Host>
+  ),
+  play: async () => {
+    await userEvent.click(screen.getByRole('button', { name: /edit path/i }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+  },
+};
+
+export const PointerMismatchRelinkError: Story = {
+  render: () => (
+    <Host>
+      <ProjectOperationsPanel open project={demo} onClose={noop}>
+        <Sections
+          project={demo}
+          onRelink={async () => {
+            throw {
+              code: 'POINTER_MISMATCH',
+              message: "Target directory carries a marker owned by 'OtherProject'.",
+            };
+          }}
+        />
+      </ProjectOperationsPanel>
+    </Host>
+  ),
+  play: async () => {
+    await userEvent.click(screen.getByRole('button', { name: /edit path/i }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
   },
 };

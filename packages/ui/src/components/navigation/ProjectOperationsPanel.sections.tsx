@@ -16,6 +16,32 @@ export interface ProjectOperationsSectionsProps {
   /** Removes the project from SourcePrep. Its index files stay on disk. */
   onDelete(): void;
   onLaunchArcheologyPreflight?(): void;
+  /** Relinks the project to a moved directory on disk (Phase 152). */
+  onRelink?(path: string, confirm?: boolean): void | Promise<void>;
+}
+
+function middleTruncatePath(value: string, maxChars = 44): string {
+  if (value.length <= maxChars) return value;
+  const keep = Math.max(10, Math.floor((maxChars - 1) / 2));
+  return `${value.slice(0, keep)}…${value.slice(value.length - keep)}`;
+}
+
+function extractRelinkError(err: unknown): { code: string; message: string } {
+  if (err && typeof err === 'object') {
+    const rec = err as { code?: unknown; message?: unknown; apiError?: { code?: unknown; message?: unknown } };
+    const code = typeof rec.code === 'string'
+      ? rec.code
+      : typeof rec.apiError?.code === 'string'
+        ? rec.apiError.code
+        : 'ERROR';
+    const message = typeof rec.apiError?.message === 'string'
+      ? rec.apiError.message
+      : typeof rec.message === 'string'
+        ? rec.message
+        : 'Could not update project folder.';
+    return { code, message };
+  }
+  return { code: 'ERROR', message: String(err ?? 'Could not update project folder.') };
 }
 
 const PIPELINE_MODES: Array<{ mode: PipelineMode; label: string; hint: string }> = [
@@ -151,11 +177,47 @@ export function ProjectOperationsSections({
   onUnarchive,
   onDelete,
   onLaunchArcheologyPreflight,
+  onRelink,
 }: ProjectOperationsSectionsProps) {
   const uid = useId();
   const [confirming, setConfirming] = useState<'delete' | null>(null);
   const [typed, setTyped] = useState('');
   const nameInputRef = useRef<HTMLInputElement>(null);
+
+  const [editingPath, setEditingPath] = useState(false);
+  const [draftPath, setDraftPath] = useState(project.path);
+  const [relinkBusy, setRelinkBusy] = useState(false);
+  const [relinkError, setRelinkError] = useState<{ code: string; message: string } | null>(null);
+  const relinkInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    setEditingPath(false);
+    setDraftPath(project.path);
+    setRelinkBusy(false);
+    setRelinkError(null);
+  }, [project.id, project.path]);
+
+  const submitRelink = async (confirmOverride = false) => {
+    if (!onRelink) return;
+    const trimmed = draftPath.trim();
+    if (!trimmed) {
+      setRelinkError({ code: 'VALIDATION_ERROR', message: 'Enter an existing directory path.' });
+      relinkInputRef.current?.focus();
+      return;
+    }
+    setRelinkBusy(true);
+    setRelinkError(null);
+    try {
+      await onRelink(trimmed, confirmOverride || undefined);
+      setEditingPath(false);
+      setRelinkError(null);
+    } catch (err) {
+      setRelinkError(extractRelinkError(err));
+      relinkInputRef.current?.focus();
+    } finally {
+      setRelinkBusy(false);
+    }
+  };
 
   // ConfirmDialog gives the dialog its role and description; it does not move
   // focus into an arbitrary child, so the typed gate is focused here.
@@ -314,6 +376,104 @@ export function ProjectOperationsSections({
           >
             Reverse-engineering pre-flight…
           </Button>
+        </Section>
+      )}
+
+      {onRelink && (
+        <Section title="Location">
+          {project.path_exists === false && (
+            <p className="text-xs text-error mb-2">
+              Folder not found — relink to the moved directory.
+            </p>
+          )}
+          <p
+            id={`${uid}-location-current`}
+            className="text-xs font-mono text-text-muted break-all mb-3"
+            title={project.path}
+          >
+            {middleTruncatePath(project.path)}
+          </p>
+          {!editingPath ? (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setDraftPath(project.path);
+                setRelinkError(null);
+                setEditingPath(true);
+              }}
+              aria-describedby={`${uid}-location-current`}
+              className="justify-start"
+            >
+              Edit path…
+            </Button>
+          ) : (
+            <div className="flex flex-col gap-2">
+              <label htmlFor={`${uid}-relink-path`} className="text-xs text-text-muted">
+                Project folder path
+              </label>
+              <input
+                id={`${uid}-relink-path`}
+                ref={relinkInputRef}
+                type="text"
+                value={draftPath}
+                disabled={relinkBusy}
+                aria-invalid={relinkError !== null ? 'true' : 'false'}
+                aria-describedby={
+                  relinkError !== null
+                    ? `${uid}-relink-error`
+                    : `${uid}-location-current`
+                }
+                onChange={(e) => {
+                  setDraftPath(e.target.value);
+                  if (relinkError !== null) setRelinkError(null);
+                }}
+                className="w-full px-2 py-1 text-xs font-mono rounded border border-border bg-background text-text"
+              />
+              {relinkError !== null && (
+                <div id={`${uid}-relink-error`} className="text-xs text-error flex flex-col gap-2">
+                  <span>
+                    {relinkError.code === 'UNVERIFIED'
+                      ? 'No SourcePrep marker found — relink anyway?'
+                      : relinkError.message}
+                  </span>
+                  {relinkError.code === 'UNVERIFIED' && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={relinkBusy}
+                      onClick={() => { void submitRelink(true); }}
+                      className="justify-start text-error border-error/40 hover:bg-error/10"
+                    >
+                      Relink anyway
+                    </Button>
+                  )}
+                </div>
+              )}
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="default"
+                  size="sm"
+                  disabled={relinkBusy}
+                  onClick={() => { void submitRelink(false); }}
+                >
+                  Save
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={relinkBusy}
+                  onClick={() => {
+                    setEditingPath(false);
+                    setDraftPath(project.path);
+                    setRelinkError(null);
+                  }}
+                >
+                  Cancel
+                </Button>
+              </div>
+            </div>
+          )}
         </Section>
       )}
 

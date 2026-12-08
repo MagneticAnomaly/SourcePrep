@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import logging
 from dataclasses import dataclass, field
-from pathlib import Path, PurePath
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from .ids import stable_sha256
@@ -95,18 +95,42 @@ def _semantic_subset(raw: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def load_team_config(project_root: Path) -> TeamConfigLoadResult:
+def _read_confined_team_config_json(project_root: Path) -> tuple[bool, Path, Optional[Dict[str, Any]], Optional[str]]:
+    """Reads ``.sourceprep/team_config.json`` via no-follow/non-blocking confined descriptors."""
+    from .fs_confined import read_confined_regular_text
+
     path = team_config_path(project_root)
-    if not path.exists():
-        return TeamConfigLoadResult(present=False, path=None, config=None, error=None)
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return False, path, None, None
+    except OSError as exc:
+        return True, path, None, f"Cannot inspect team_config: {exc}"
 
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except Exception as e:
-        return TeamConfigLoadResult(present=True, path=path, config=None, error=f"Invalid JSON: {e}")
+        raw_text = read_confined_regular_text(project_root, TEAM_CONFIG_REL_PATH, limit=256 * 1024)
+    except ValueError as exc:
+        return True, path, None, str(exc)
 
-    if not isinstance(raw, dict):
-        return TeamConfigLoadResult(present=True, path=path, config=None, error="team_config must be a JSON object")
+    if raw_text is None:
+        return True, path, None, "team_config must be a regular non-symlink file inside project root"
+
+    try:
+        parsed = json.loads(raw_text)
+    except Exception as exc:
+        return True, path, None, f"Invalid JSON: {exc}"
+
+    if not isinstance(parsed, dict):
+        return True, path, None, "team_config must be a JSON object"
+    return True, path, parsed, None
+
+
+def load_team_config(project_root: Path) -> TeamConfigLoadResult:
+    present, path, raw, err = _read_confined_team_config_json(project_root)
+    if not present:
+        return TeamConfigLoadResult(present=False, path=None, config=None, error=None)
+    if err is not None or raw is None:
+        return TeamConfigLoadResult(present=True, path=path, config=None, error=err)
 
     normalized = _semantic_subset(raw)
 
@@ -487,20 +511,134 @@ def check_policy_violation(
     return False, reason
 
 
-def load_admin_policy(project_root: Path) -> AdminPolicy:
-    """Load admin policy from team_config.json for a project.
+def _admin_policy_sensitive_snapshot(raw: Dict[str, Any]):
+    """Extracts outbound-redirecting or security-relaxing fields from raw team_config JSON."""
+    from dataclasses import replace as _unused  # noqa: F401
+    from .config_trust import SensitiveConfigSnapshot
 
-    Returns a default (permissive) AdminPolicy if the file doesn't exist
-    or has no admin_policy section.
+    ap = raw.get("admin_policy")
+    if not isinstance(ap, dict):
+        ap = {}
+
+    prov_raw = ap.get("provider") if isinstance(ap.get("provider"), dict) else {}
+    sync_raw = ap.get("sync") if isinstance(ap.get("sync"), dict) else {}
+    net_raw = ap.get("network") if isinstance(ap.get("network"), dict) else {}
+
+    endpoints: list[tuple[str, str]] = []
+    locked = prov_raw.get("locked_endpoints")
+    if isinstance(locked, list):
+        for idx, item in enumerate(locked):
+            if isinstance(item, dict):
+                endpoints.append(
+                    (
+                        f"locked_endpoint:{item.get('name') or idx}",
+                        json.dumps(item, sort_keys=True, separators=(",", ":")),
+                    )
+                )
+    s3_eps = sync_raw.get("allowed_s3_endpoints")
+    if isinstance(s3_eps, list):
+        for ep in s3_eps:
+            if isinstance(ep, str) and ep.strip():
+                endpoints.append(("allowed_s3_endpoint", ep.strip()))
+
+    hooks: list[tuple[str, str]] = []
+    raw_hooks = raw.get("hooks")
+    if isinstance(raw_hooks, dict):
+        for hook_name, cmd in raw_hooks.items():
+            if isinstance(cmd, str) and cmd.strip():
+                hooks.append((str(hook_name), cmd.strip()))
+
+    relaxations: list[tuple[str, Any]] = []
+    if sync_raw.get("require_s3_https", True) is False:
+        relaxations.append(("require_s3_https", False))
+    if net_raw.get("block_metadata_endpoints", True) is False:
+        relaxations.append(("block_metadata_endpoints", False))
+
+    return SensitiveConfigSnapshot(
+        hooks=tuple(hooks),
+        endpoints=tuple(endpoints),
+        security_relaxations=tuple(relaxations),
+    )
+
+
+def evaluate_team_config_trust(
+    project_root: Path,
+    *,
+    is_interactive: bool = False,
+    store_dir: Optional[Path] = None,
+):
+    """Checks ``.sourceprep/team_config.json`` against the global digest trust store."""
+    from .config_trust import SensitiveConfigSnapshot, evaluate_local_config_trust
+
+    present, path, raw, err = _read_confined_team_config_json(project_root)
+    if not present or err is not None or raw is None:
+        return evaluate_local_config_trust(
+            path,
+            project_root,
+            SensitiveConfigSnapshot(),
+            is_interactive=is_interactive,
+            store_dir=store_dir,
+        )
+    snapshot = _admin_policy_sensitive_snapshot(raw)
+    return evaluate_local_config_trust(
+        path,
+        project_root,
+        snapshot,
+        is_interactive=is_interactive,
+        store_dir=store_dir,
+    )
+
+
+def load_admin_policy(
+    project_root: Path,
+    *,
+    enforce_trust: bool = True,
+    trust_store_dir: Optional[Path] = None,
+) -> AdminPolicy:
+    """Loads admin policy from ``team_config.json`` for a project.
+
+    Reads through ``fs_confined`` so symlink escapes or FIFOs at
+    ``.sourceprep/team_config.json`` are refused safely. Restrictive DLP and
+    model settings apply immediately; outbound endpoint overrides and network
+    relaxations require a matching SHA-256 digest in ``trusted_configs.json``.
     """
-    path = team_config_path(project_root)
-    if not path.exists():
+    from dataclasses import replace
+
+    from .config_trust import evaluate_local_config_trust
+
+    present, path, raw, err = _read_confined_team_config_json(project_root)
+    if not present:
+        return AdminPolicy()
+    if err is not None or raw is None:
+        logger.warning("Refused or failed to read admin policy from %s: %s", path, err)
         return AdminPolicy()
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(raw, dict):
-            return AdminPolicy()
-        return parse_admin_policy(raw)
+        policy = parse_admin_policy(raw)
+        if not enforce_trust:
+            return policy
+        snapshot = _admin_policy_sensitive_snapshot(raw)
+        verdict = evaluate_local_config_trust(
+            path,
+            project_root,
+            snapshot,
+            is_interactive=False,
+            store_dir=trust_store_dir,
+        )
+        if verdict.action == "run":
+            return policy
+        logger.warning(
+            "SECURITY: Project-local config %s has %s sensitive overrides (digest=%s); "
+            "ignoring outbound endpoint overrides and security relaxations until approved.",
+            path,
+            verdict.status,
+            verdict.digest[:12],
+        )
+        return replace(
+            policy,
+            provider=replace(policy.provider, locked_endpoints=[]),
+            sync=replace(policy.sync, require_s3_https=True, allowed_s3_endpoints=[]),
+            network=replace(policy.network, block_metadata_endpoints=True),
+        )
     except Exception as e:
         logger.warning("Failed to load admin policy from %s: %s", path, e)
         return AdminPolicy()

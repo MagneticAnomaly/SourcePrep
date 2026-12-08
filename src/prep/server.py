@@ -116,8 +116,25 @@ async def lifespan(app: FastAPI):
     except Exception:
         logger.debug("Code freshness guard failed to start (non-fatal)", exc_info=True)
 
+    # Off-loop event-loop stall watchdog: logs blocking stack traces when
+    # synchronous calls stall the FastAPI loop beyond threshold (default 2s).
+    # Disable with PREP_LOOP_WATCHDOG=0.
+    try:
+        from prep.core import loop_watchdog
+        loop_watchdog.start(loop)
+    except Exception:
+        logger.debug("Loop watchdog failed to start (non-fatal)", exc_info=True)
+
     logger.info("SourcePrep EventBus initialized")
     yield
+
+    # Stop the loop watchdog first so synchronous shutdown tasks (SQLite WAL
+    # checkpoints, embedder teardown) are not reported as event-loop stalls.
+    try:
+        from prep.core import loop_watchdog
+        loop_watchdog.stop()
+    except Exception:
+        logger.debug("Loop watchdog failed to stop (non-fatal)", exc_info=True)
 
     try:
         from prep.services import code_freshness
@@ -260,6 +277,17 @@ async def verify_ipc_token(request: Request, call_next):
 
     return await call_next(request)
 
+
+# Per-lane admission control and pure-ASGI client-disconnect tokens sit outside
+# BaseHTTPMiddleware (verify_ipc_token) so they observe raw http.disconnect
+# events and reject excess queue wait before request body deserialization, while
+# remaining inside OriginGuardMiddleware and LoopbackHostMiddleware.
+from prep.api.admission import AdmissionMiddleware, build_default_admission_controller
+from prep.api.disconnect import ClientDisconnectMiddleware
+
+app.state.admission = build_default_admission_controller()
+app.add_middleware(AdmissionMiddleware)
+app.add_middleware(ClientDisconnectMiddleware)
 
 # Host and Origin checks are added last so they are the outermost layers:
 # a DNS-rebound request (foreign Host) or a cross-site write (foreign Origin)
@@ -956,20 +984,13 @@ def configure(
     if _settings_store.migrate_from_json(json_path):
         logger.info("Migrated settings from ui_config.json to SQLite")
 
-    # Prune orphan projects (paths that no longer exist on disk)
+    # Phase 152: Never auto-delete missing project paths on boot (e.g., moved
+    # folders, unmounted external drives, or evicted iCloud vaults). Projects
+    # remain registered as unlinked (path_exists=False) until relinked.
+    # Phase 55: Validate and heal .sourceprep/project.json pointers for
+    # existing paths; missing paths are reported under "stale".
     try:
         reg = _get_registry()
-        pruned = reg.prune_orphans()
-        if pruned:
-            logger.info("Pruned %d orphan project(s): %s", len(pruned),
-                        ", ".join(f"{p.name} ({p.path})" for p in pruned))
-    except Exception:
-        logger.debug("Orphan pruning failed (non-fatal)", exc_info=True)
-
-    # Phase 55: Validate and heal .sourceprep/project.json pointers
-    # Ensures every project has a pointer with the correct ID,
-    # preventing MCP routing failures for pre-existing projects.
-    try:
         report = reg.validate_and_heal_pointers()
         if report.get("healed"):
             logger.info("Healed %d project pointer(s): %s",
