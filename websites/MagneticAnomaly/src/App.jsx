@@ -63,6 +63,18 @@ const NOGL = import.meta.env.DEV
     )
   : new Set();
 
+// DEV-ONLY Safari performance bisection harness. Visit with ?perf=<flag>[,<flag>...]
+// Flags: baseline, msaa, dpr1, nobloom, noblur, noshadow, nomask,
+//        noparticles, noasteroids, novoice, noplanets, nocanvas, nodom
+// Dead code in production builds.
+const PERF = import.meta.env.DEV
+  ? new Set(
+      (new URLSearchParams(window.location.search).get('perf') || '')
+        .split(',')
+        .filter(Boolean)
+    )
+  : new Set();
+
 /** ====== WEBGL BACKGROUND ====== */
 function AsteroidField({ count = 150 }) {
   const meshRef = useRef();
@@ -186,17 +198,21 @@ function SaturnScene() {
         <group rotation={[Math.PI / 12, 0, Math.PI / 12]}>
           <group ref={saturnRef}>
             <Sphere args={[16, 64, 64]}>
-              <PlanetMaterial
-                map={saturnMap}
-                bumpScale={NOGL.has('bump') ? 0 : 0.004}
-                roughness={0.8}
-                metalness={0.0}
-                atmosphereColor="#F6D186"
-                atmospherePower={4.0}
-                atmosphereIntensity={NOGL.has('atmosphere') ? 0 : 0.3}
-              />
+              {PERF.has('noplanets') ? (
+                <meshStandardMaterial map={saturnMap} roughness={0.8} metalness={0.0} />
+              ) : (
+                <PlanetMaterial
+                  map={saturnMap}
+                  bumpScale={NOGL.has('bump') ? 0 : 0.004}
+                  roughness={0.8}
+                  metalness={0.0}
+                  atmosphereColor="#F6D186"
+                  atmospherePower={4.0}
+                  atmosphereIntensity={NOGL.has('atmosphere') ? 0 : 0.3}
+                />
+              )}
             </Sphere>
-            <SaturnParticles />
+            {!PERF.has('noparticles') && <SaturnParticles />}
           </group>
 
           <SaturnRings ringMap={ringMap} />
@@ -206,21 +222,25 @@ function SaturnScene() {
       {/* Hero Moon (Enceladus) */}
       <group ref={enceladusRef} position={[-40, -5, 405]}>
         <Sphere args={[2.5, 64, 64]}>
-          <PlanetMaterial
-            map={ceresMap}
-            color="#ECECEC"
-            {...(NOGL.has('moon-normal')
-              ? {}
-              : { generateNormalMap: true, normalScale: 1.5, normalStrength: 3.5 })}
-            roughness={0.6}
-            metalness={0.0}
-            roughnessModulation={NOGL.has('roughmod') ? 0 : 0.45}
-            atmosphereColor="#9AD0F5"
-            atmospherePower={4.5}
-            atmosphereIntensity={NOGL.has('atmosphere') ? 0 : 0.15}
-          />
+          {PERF.has('noplanets') ? (
+            <meshStandardMaterial map={ceresMap} color="#ECECEC" roughness={0.6} metalness={0.0} />
+          ) : (
+            <PlanetMaterial
+              map={ceresMap}
+              color="#ECECEC"
+              {...(NOGL.has('moon-normal')
+                ? {}
+                : { generateNormalMap: true, normalScale: 1.5, normalStrength: 3.5 })}
+              roughness={0.6}
+              metalness={0.0}
+              roughnessModulation={NOGL.has('roughmod') ? 0 : 0.45}
+              atmosphereColor="#9AD0F5"
+              atmospherePower={4.5}
+              atmosphereIntensity={NOGL.has('atmosphere') ? 0 : 0.15}
+            />
+          )}
         </Sphere>
-        <EnceladusParticles />
+        {!PERF.has('noparticles') && <EnceladusParticles />}
       </group>
 
       {/* Ceres — only planet with a normal map (pre-baked; PlanetMaterial
@@ -230,39 +250,47 @@ function SaturnScene() {
           visible crater relief (measured; 1x reads as a smooth sphere). */}
       <group ref={ceresRef} position={[150, 20, -100]}>
         <Sphere args={[3.5, 32, 32]}>
-          <PlanetMaterial
-            map={ceresMap}
-            {...(NOGL.has('ceres-normal')
-              ? {}
-              : { normalMap: ceresNormalMap, normalScale: 8 })}
-            color="#D8D8D8"
-            roughness={0.88}
-            metalness={0.0}
-            roughnessModulation={NOGL.has('roughmod') ? 0 : 0.3}
-            atmosphereIntensity={0.0}
-          />
+          {PERF.has('noplanets') ? (
+            <meshStandardMaterial map={ceresMap} color="#D8D8D8" roughness={0.88} metalness={0.0} />
+          ) : (
+            <PlanetMaterial
+              map={ceresMap}
+              {...(NOGL.has('ceres-normal')
+                ? {}
+                : { normalMap: ceresNormalMap, normalScale: 8 })}
+              color="#D8D8D8"
+              roughness={0.88}
+              metalness={0.0}
+              roughnessModulation={NOGL.has('roughmod') ? 0 : 0.3}
+              atmosphereIntensity={0.0}
+            />
+          )}
         </Sphere>
-        <CeresParticles />
+        {!PERF.has('noparticles') && <CeresParticles />}
       </group>
 
       {/* Makemake */}
       <group ref={makemakeRef} position={[-150, -30, 50]}>
         <Sphere args={[5.5, 32, 32]}>
-          <PlanetMaterial
-            map={makemakeMap}
-            bumpScale={NOGL.has('bump') ? 0 : 0.25}
-            roughness={0.85}
-            metalness={0.0}
-            roughnessModulation={NOGL.has('roughmod') ? 0 : 0.3}
-            atmosphereColor="#FFD2A8"
-            atmospherePower={5.0}
-            atmosphereIntensity={NOGL.has('atmosphere') ? 0 : 0.1}
-          />
+          {PERF.has('noplanets') ? (
+            <meshStandardMaterial map={makemakeMap} roughness={0.85} metalness={0.0} />
+          ) : (
+            <PlanetMaterial
+              map={makemakeMap}
+              bumpScale={NOGL.has('bump') ? 0 : 0.25}
+              roughness={0.85}
+              metalness={0.0}
+              roughnessModulation={NOGL.has('roughmod') ? 0 : 0.3}
+              atmosphereColor="#FFD2A8"
+              atmospherePower={5.0}
+              atmosphereIntensity={NOGL.has('atmosphere') ? 0 : 0.1}
+            />
+          )}
         </Sphere>
-        <MakemakeParticles />
+        {!PERF.has('noparticles') && <MakemakeParticles />}
       </group>
 
-      <AsteroidField count={1500} />
+      {!PERF.has('noasteroids') && <AsteroidField count={1500} />}
 
       {/* Milky Way Skybox */}
       <Sphere args={[2500, 64, 64]}>
@@ -651,8 +679,8 @@ const SceneContents = memo(function SceneContents({ onReady }) {
       {/* ?nogl=bloom renders the scene without the post-processing chain —
           the flicker's persistence without bloom separates a scene-side
           cause from a bloom-threshold interaction. */}
-      {!NOGL.has('bloom') ? (
-        <EffectComposer disableNormalPass>
+      {!NOGL.has('bloom') && !PERF.has('nobloom') ? (
+        <EffectComposer disableNormalPass {...(PERF.has('msaa') ? { multisampling: 0 } : {})}>
           <Bloom
             luminanceThreshold={0.2}
             mipmapBlur={true}
@@ -722,9 +750,51 @@ function ScrollDebugHUD() {
   );
 }
 
+function PerfFPSHud() {
+  const ref = useRef();
+  const active = import.meta.env.DEV && PERF.size > 0;
+  useEffect(() => {
+    if (!active) return;
+    let raf = 0;
+    let frames = 0;
+    let lastSample = performance.now();
+    let prevFrame = lastSample;
+    let maxDt = 0;
+    const flags = Array.from(PERF).join(',');
+    const tick = (now) => {
+      raf = requestAnimationFrame(tick);
+      const dt = now - prevFrame;
+      prevFrame = now;
+      if (dt > maxDt) maxDt = dt;
+      frames++;
+      const elapsed = now - lastSample;
+      if (elapsed >= 250) {
+        const fps = Math.round((frames * 1000) / elapsed);
+        if (ref.current) {
+          ref.current.textContent = `${fps} fps (worst ${Math.round(maxDt)}ms) | perf=${flags}`;
+        }
+        frames = 0;
+        maxDt = 0;
+        lastSample = now;
+      }
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [active]);
+  if (!active) return null;
+  return (
+    <div
+      ref={ref}
+      className="fixed bottom-2 left-2 z-[9999] pointer-events-none font-mono text-[11px] text-signal bg-black/80 border border-white/15 px-2.5 py-1 rounded"
+    >
+      … fps | perf={Array.from(PERF).join(',')}
+    </div>
+  );
+}
+
 export default function App() {
   const appContainer = useRef();
-  const [sceneReady, setSceneReady] = useState(false);
+  const [sceneReady, setSceneReady] = useState(() => import.meta.env.DEV && PERF.has('nocanvas'));
   const handleReady = useCallback(() => setSceneReady(true), []);
 
   // --- ScrollHUD stop navigation state ---
@@ -1209,17 +1279,29 @@ export default function App() {
     return () => smoother.kill(); // gsap.context revert tears down triggers on its own
   }, { scope: appContainer });
 
+  const perfCss = import.meta.env.DEV
+    ? [
+        PERF.has('noblur') && '* { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }',
+        PERF.has('noshadow') && '* { box-shadow: none !important; text-shadow: none !important; filter: none !important; }',
+        PERF.has('nomask') && '* { mask-image: none !important; -webkit-mask-image: none !important; clip-path: none !important; -webkit-clip-path: none !important; }',
+        PERF.has('nodom') && '#content-layer { visibility: hidden !important; pointer-events: none !important; }',
+      ].filter(Boolean).join('\n')
+    : '';
+
   return (
     <div ref={appContainer} className="relative w-full overflow-x-hidden selection:bg-titan/30 selection:text-titan">
+      {perfCss && <style>{perfCss}</style>}
       {/* WebGL Canvas sits behind everything */}
       <div className="fixed inset-0 z-0 bg-void pointer-events-none">
-        <Canvas
-          camera={{ position: [0, 0, 15], fov: 45, far: 5000 }}
-          gl={{ antialias: false, powerPreference: "high-performance" }}
-          dpr={[1, 1.5]}
-        >
-          <SceneContents onReady={handleReady} />
-        </Canvas>
+        {!PERF.has('nocanvas') && (
+          <Canvas
+            camera={{ position: [0, 0, 15], fov: 45, far: 5000 }}
+            gl={{ antialias: false, powerPreference: "high-performance" }}
+            dpr={PERF.has('dpr1') ? 1 : [1, 1.5]}
+          >
+            <SceneContents onReady={handleReady} />
+          </Canvas>
+        )}
       </div>
 
       <LoadingVeil ready={sceneReady} />
@@ -1249,6 +1331,7 @@ export default function App() {
       </div>
 
       <ScrollDebugHUD />
+      <PerfFPSHud />
     </div>
   );
 }

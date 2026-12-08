@@ -33,6 +33,12 @@ import React, { useLayoutEffect, useRef } from 'react';
 import { Mic, Keyboard } from 'lucide-react';
 import { VoiceModeLoop } from './VoiceModeLoop';
 
+const PERF_NOVOICE =
+  import.meta.env.DEV &&
+  (new URLSearchParams(window.location.search).get('perf') || '')
+    .split(',')
+    .includes('novoice');
+
 export default function VoiceModePlate({ className = '' }) {
   const glassEdge = 'color-mix(in srgb, var(--color-canvas) 20%, transparent)';
   const frameRef = useRef(null);
@@ -90,7 +96,7 @@ export default function VoiceModePlate({ className = '' }) {
          * show, playing the shared demo voice */}
         <div className="flex min-h-0 flex-1 items-center justify-center">
           <div className="aspect-square w-[52%]">
-            <VoiceModeLoop size="100%" tone="accent" sensitivity={1.2} />
+            {PERF_NOVOICE ? <div /> : <VoiceModeLoop size="100%" tone="accent" sensitivity={1.2} />}
           </div>
         </div>
 
