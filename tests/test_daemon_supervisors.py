@@ -584,7 +584,11 @@ def test_installed_bootstrap_finds_its_lib_on_the_internal_disk(rig: Rig) -> Non
     stub_bin.mkdir()
     calls = rig.tmp / "launchctl-calls"
     launchctl = stub_bin / "launchctl"
-    launchctl.write_text(f'#!/bin/sh\necho "$*" >> "{calls}"\nexit 0\n')
+    # print's 113 is launchd having no such service: the installer's wait for
+    # a booted-out agent to go ends at once.
+    launchctl.write_text(
+        f'#!/bin/sh\necho "$*" >> "{calls}"\n[ "$1" = print ] && exit 113\nexit 0\n'
+    )
     launchctl.chmod(0o755)
     home = rig.tmp / "home"
 
@@ -1145,7 +1149,9 @@ def _stub_launchctl(tmp_path: Path, list_output: str) -> tuple[Path, Path]:
     listing.write_text(list_output)
     launchctl = stub_bin / "launchctl"
     launchctl.write_text(
-        f'#!/bin/sh\necho "$*" >> "{calls}"\n[ "$1" = list ] && cat "{listing}"\nexit 0\n'
+        f'#!/bin/sh\necho "$*" >> "{calls}"\n[ "$1" = list ] && cat "{listing}"\n'
+        # launchd has no such service: a wait for a booted-out agent ends.
+        '[ "$1" = print ] && exit 113\nexit 0\n'
     )
     launchctl.chmod(0o755)
     return stub_bin, calls
@@ -1173,6 +1179,224 @@ def test_unload_finds_the_agent_in_a_long_launchctl_listing(tmp_path: Path) -> N
     # It no longer tells the user to kill the :8400 listener, which after an
     # unload is dev.sh's daemon.
     assert "kill" not in res.stdout
+
+
+# ── The installer's bootout and bootstrap ───────────────────────
+
+# launchd as its log showed it on 2026-12-09: bootout returns once the TERM is
+# sent, the service stays registered until the job exits (1-2 s here), a
+# second bootout meanwhile gets 36, and a bootstrap meanwhile gets 5. In
+# $STUB_STATE: registered (the loaded job's pid), gone_at (when it exits),
+# stuck (it never does), bootstrap_rc / bootout_rc (every bootstrap /
+# bootout fails with it), exit_timeout (what print reports), calls (one line
+# per call). remove is launchctl's legacy unload.
+RACY_LAUNCHCTL = r"""#!/bin/bash
+st="$STUB_STATE"
+echo "$*" >>"$st/calls"
+if [ -f "$st/gone_at" ] && [ ! -f "$st/stuck" ] && [ "$(date +%s)" -ge "$(cat "$st/gone_at")" ]; then
+  rm -f "$st/registered" "$st/gone_at"
+fi
+case "$1" in
+  list)
+    [ -f "$st/registered" ] &&
+      printf '%s\t0\tcom.magneticanomaly.sourceprep.daemon\n' "$(cat "$st/registered")"
+    exit 0 ;;
+  print)
+    [ -f "$st/registered" ] || { echo "Could not find service" >&2; exit 113; }
+    printf '\tstate = running\n\texit timeout = %s\n' "$(cat "$st/exit_timeout")"
+    exit 0 ;;
+  bootout)
+    [ -f "$st/bootout_rc" ] && exit "$(cat "$st/bootout_rc")"
+    [ -f "$st/registered" ] || exit 3
+    [ -f "$st/gone_at" ] && exit 36
+    echo $(($(date +%s) + 2)) >"$st/gone_at"
+    exit 0 ;;
+  remove)
+    [ -f "$st/registered" ] || exit 3
+    [ -f "$st/gone_at" ] || echo $(($(date +%s) + 1)) >"$st/gone_at"
+    exit 0 ;;
+  bootstrap)
+    if [ -f "$st/bootstrap_rc" ]; then
+      echo "Bootstrap failed: $(cat "$st/bootstrap_rc"): Input/output error" >&2
+      exit "$(cat "$st/bootstrap_rc")"
+    fi
+    if [ -f "$st/registered" ]; then
+      echo "Bootstrap failed: 5: Input/output error" >&2
+      exit 5
+    fi
+    echo 9999 >"$st/registered"
+    exit 0 ;;
+  *) exit 0 ;;
+esac
+"""
+
+
+class RacyLaunchd:
+    """The installer against RACY_LAUNCHCTL, with a temp HOME."""
+
+    def __init__(self, tmp: Path) -> None:
+        self.state = tmp / "launchd"
+        self.state.mkdir()
+        (self.state / "exit_timeout").write_text("5\n")
+        self.bin = tmp / "bin"
+        self.bin.mkdir()
+        (self.bin / "launchctl").write_text(RACY_LAUNCHCTL)
+        (self.bin / "launchctl").chmod(0o755)
+        self.home = tmp / "home"
+        self.home.mkdir()
+        self.plist = self.home / "Library" / "LaunchAgents" / f"{AGENT_LABEL}.plist"
+
+    def load_old_agent(self, exit_timeout: int = 5) -> None:
+        (self.state / "registered").write_text("4537\n")
+        (self.state / "exit_timeout").write_text(f"{exit_timeout}\n")
+
+    def calls(self) -> list[str]:
+        path = self.state / "calls"
+        return path.read_text().splitlines() if path.exists() else []
+
+    def verbs(self) -> list[str]:
+        return [c.split()[0] for c in self.calls()]
+
+    def loaded(self) -> str:
+        path = self.state / "registered"
+        return path.read_text().strip() if path.exists() else ""
+
+    def run(self, *args: str, port: int) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["bash", str(INSTALLER), *args],
+            env={
+                "PATH": f"{self.bin}:{SYSTEM_PATH}",
+                "HOME": str(self.home),
+                "STUB_STATE": str(self.state),
+                "PREP_DAEMON_PORT": str(port),
+                "PREP_PYTHON_BIN": sys.executable,
+            },
+            capture_output=True,
+            text=True,
+            timeout=90 * _load_scale(),
+        )
+
+
+AGENT_LABEL = "com.magneticanomaly.sourceprep.daemon"
+
+
+def test_reinstall_waits_for_the_booted_out_agent_to_leave_launchd(tmp_path: Path) -> None:
+    """The install of 2026-12-09 00:52:01Z: bootout returned while launchd
+    still had the old agent, which exited 115 ms after its TERM, and the
+    bootstrap 79 ms after the bootout failed with "Bootstrap failed: 5:
+    Input/output error". set -e ended the install with no agent loaded and
+    only launchctl's line on screen."""
+    launchd = RacyLaunchd(tmp_path)
+    launchd.load_old_agent()
+    port = _free_port()
+    with _raw_listener(port):
+        res = launchd.run(port=port)
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert "installed:" in res.stdout
+    assert launchd.loaded() == "9999", "the new agent is loaded"
+    verbs = launchd.verbs()
+    # One bootstrap, after launchd let go of the old agent; and the service is
+    # enabled before it, since launchd does not load a disabled one.
+    assert verbs.count("bootstrap") == 1, launchd.calls()
+    assert verbs.index("bootout") < verbs.index("enable") < verbs.index("bootstrap")
+    assert "Bootstrap failed" not in res.stderr
+
+
+def test_an_install_right_after_unload_loads_the_agent(tmp_path: Path) -> None:
+    """--unload said "agent unloaded" while launchd still had the job, and an
+    install straight after got rc 5 from its bootstrap."""
+    launchd = RacyLaunchd(tmp_path)
+    launchd.load_old_agent()
+    port = _free_port()
+    with _raw_listener(port):
+        unload = launchd.run("--unload", port=port)
+        assert unload.returncode == 0, unload.stdout + unload.stderr
+        assert "agent unloaded" in unload.stdout
+        assert launchd.run("--status", port=port).stdout.startswith("agent: NOT loaded")
+        res = launchd.run(port=port)
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert launchd.verbs().count("bootstrap") == 1, launchd.calls()
+    assert launchd.loaded() == "9999"
+    # The plist stays, with RunAtLoad.
+    assert "loads again at your next login" in unload.stdout
+
+
+def test_unload_falls_back_to_launchctl_remove_and_waits(tmp_path: Path) -> None:
+    """--unload has always tried the legacy launchctl remove when bootout
+    fails; it still does, and waits for that too."""
+    launchd = RacyLaunchd(tmp_path)
+    launchd.load_old_agent()
+    (launchd.state / "bootout_rc").write_text("5\n")
+    res = launchd.run("--unload", port=_free_port())
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert "agent unloaded" in res.stdout
+    assert f"remove {AGENT_LABEL}" in launchd.calls()
+    assert launchd.verbs()[-1] == "print", "it waited until launchd let go"
+    assert launchd.loaded() == ""
+
+
+@pytest.mark.parametrize("served", [False, True], ids=["port_free", "port_served"])
+def test_a_bootstrap_launchd_refuses_is_retried_once_and_says_the_agent_is_not_loaded(
+    tmp_path: Path, served: bool
+) -> None:
+    """launchctl gives rc 5 for any plist launchd will not load, not only for
+    a bootstrap that comes too soon. With no service left to wait for, the
+    installer tries once more and then says what it left: no agent loaded, a
+    re-run loads it, and whether anything serves the port meanwhile."""
+    launchd = RacyLaunchd(tmp_path)
+    (launchd.state / "bootstrap_rc").write_text("5\n")
+    port = _free_port()
+    with _raw_listener(port) if served else contextlib.nullcontext():
+        start = time.monotonic()
+        res = launchd.run(port=port)
+        took = time.monotonic() - start
+    assert res.returncode == 5, res.stdout + res.stderr
+    verbs = launchd.verbs()
+    assert verbs.count("bootstrap") == 2, launchd.calls()
+    assert verbs.index("enable") < verbs.index("bootstrap")
+    assert took < 10 * _load_scale(), took
+    assert f"the agent ({AGENT_LABEL}) is NOT loaded" in res.stderr
+    assert "plist and scripts are in place" in res.stderr
+    assert "re-run scripts/install_launchagent.sh" in res.stderr
+    if served:
+        assert f":{port} is served meanwhile" in res.stderr
+    else:
+        assert f"Nothing listens on :{port}" in res.stderr
+    assert launchd.plist.exists()
+    assert "installed:" not in res.stdout
+
+
+def test_an_agent_launchd_keeps_stops_the_install_and_a_rerun_loads_it(tmp_path: Path) -> None:
+    """An old agent launchd does not let go of: the install waits its exit
+    timeout plus 15 s, leaves the new plist and scripts in place and says so,
+    and loads nothing. --unload says it did not unload. Once launchd lets go,
+    a re-run loads the new agent."""
+    launchd = RacyLaunchd(tmp_path)
+    launchd.load_old_agent(exit_timeout=1)
+    (launchd.state / "stuck").touch()
+    port = _free_port()
+    with _raw_listener(port):
+        res = launchd.run(port=port)
+        assert res.returncode == 1, res.stdout + res.stderr
+        # The loaded job's exit timeout (1 s), read before the bootout, plus 15.
+        assert "16s after it was booted out" in res.stderr
+        assert "The new agent was NOT loaded" in res.stderr
+        assert "new plist and scripts are in place" in res.stderr
+        assert "bootstrap" not in launchd.verbs() and "enable" not in launchd.verbs()
+        agent_dir = launchd.home / ".local" / "share" / "sourceprep" / "launchagent"
+        assert launchd.plist.exists()
+        assert (agent_dir / "launchagent_bootstrap.sh").read_bytes() == BOOTSTRAP.read_bytes()
+
+        res = launchd.run("--unload", port=port)
+        assert res.returncode == 1, res.stdout + res.stderr
+        assert "agent NOT unloaded yet" in res.stderr
+        assert "agent unloaded" not in res.stdout
+
+        (launchd.state / "stuck").unlink()
+        res = launchd.run(port=port)
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert "installed:" in res.stdout
+    assert launchd.loaded() == "9999"
 
 
 def test_plist_carries_the_supervisor_settings_set_at_install(tmp_path: Path) -> None:
