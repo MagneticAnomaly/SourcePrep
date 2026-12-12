@@ -86,15 +86,9 @@ class AnthropicDiscoveryAdapter:
         worst_remaining = min(ratios)
         score = _clamp_score(1.0 - worst_remaining)
 
-        # ``suggested_max``: half of the remaining-requests budget when
-        # available. Tokens-only readings do not translate cleanly to a
-        # request-count ceiling, so we leave ``suggested_max`` unset in
-        # that case and rely on the score to slow growth.
+        # Remaining requests/tokens describe a replenishing time-window
+        # budget. They do not establish a simultaneous-request ceiling.
         suggested_max: Optional[int] = None
-        if rem_req is not None and rem_req > 0:
-            suggested_max = max(1, rem_req // 2)
-        elif rem_req == 0:
-            suggested_max = 1
 
         reason = (
             f"anthropic worst_remaining={worst_remaining:.2f} "

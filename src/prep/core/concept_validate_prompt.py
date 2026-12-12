@@ -29,6 +29,7 @@ from .concept_synthesizer import (
 
 
 VALID_VERDICTS = frozenset({"T1", "T2", "T3", "REJECT"})
+VALID_ALTITUDES = frozenset({"core_pillar", "subsystem_rule", "leaf_detail"})
 
 
 @dataclass(frozen=True)
@@ -38,6 +39,7 @@ class ValidationVerdict:
     counter_evidence: str
     falsification: str
     rationale: str
+    altitude: str = "subsystem_rule"  # core_pillar | subsystem_rule | leaf_detail
 
     def is_valid(self) -> bool:
         return self.verdict in VALID_VERDICTS
@@ -57,20 +59,22 @@ or REJECT). Field order is FIXED — counter_evidence FIRST, tier LAST.
 TIER RUBRIC
 ═══════════════════════════════════════════════════════════════════════
 
-T3 — Codified in CI / types / constraint; violations FAIL THE BUILD.
-     The grounding contains a specific anchor that enforces the claim
-     in CODE (decorator, lint rule, type, runtime check). You can quote
-     it. Falsifiable in <5 min via grep or test. T3 requires code-level
-     enforcement; doc-only commitments are T2.
+T3 — Codified in CI / types / protocols / constraint; violations FAIL THE BUILD or break a strict code contract.
+     The grounding (especially RELATED SOURCE CODE and DETERMINISTIC SOURCE
+     VERIFICATION) contains a specific code anchor that enforces the claim
+     in CODE (protocol boundary, decorator, runtime guard, signal cleanup
+     handler, dynamic symbol isolation, lint rule, or type contract). You
+     can quote it verbatim. T3 requires code-level enforcement; doc-only
+     commitments are at most T2.
 
 T2 — Documented decision OR observable enforcement — EITHER is enough.
-     EITHER (a) the claim is stated in an authoritative planning doc
-     (ADR / RFC / Phase doc / ARCHITECTURE.md / DESIGN.md / a README
-     with heavy in-link count from code), OR (b) the grounding shows
-     at least one observable enforcement pattern in code. Doc-only
-     anchoring is fine for strategic / positioning concepts ("we don't
-     embed UI in client X") — those legitimately live in docs, not in
-     enforcement code.
+     EITHER (a) the claim is stated as a project design commitment in an
+     authoritative planning doc AND is NOT omitted or contradicted by
+     RELATED SOURCE CODE (general OS/platform notes in a background research
+     doc do NOT validate a claim that this codebase implements a mechanism
+     when RELATED SOURCE CODE lacks it), OR (b) RELATED SOURCE CODE shows at
+     least one observable implementation pattern enforcing the design choice
+     (tiered fallback probing, rate-limiter / circuit breaker, profile guard).
 
 T1 — Pattern observed; no enforcement and no authoritative doc
      anchoring. Speculative reading. The grounding shows the pattern
@@ -78,8 +82,21 @@ T1 — Pattern observed; no enforcement and no authoritative doc
      counter-example in the same codebase.
 
 REJECT — One of:
-  • Claim is NOT supported by grounding (the anchors don't say what
-    the concept claims).
+  • Claim is NOT supported by grounding, OR is CONTRADICTED by RELATED
+    SOURCE CODE / DETERMINISTIC SOURCE VERIFICATION (e.g., an older doc
+    claims a gate or feature that current source code explicitly retired).
+  • Partial or unimplemented code claim: the candidate's title or content
+    claims a concrete code mechanism ("with explicit cleanup", "releases X
+    in deinit", "positions under mouse cursor") that RELATED SOURCE CODE
+    omits — even if a research doc discusses the platform rule in theory.
+    If your own falsification notes that the claimed mechanism is absent
+    ("has no deinit or explicit release", "contains no ...", "never ..."),
+    verdict MUST be REJECT, never T2 or T1.
+  • Claim is generic operational / release-hygiene boilerplate from a
+    setup guide ("private keys must not be committed to git", "manual
+    notarization steps", "exact dependency version pin in manifest",
+    "static feed hosted on GitHub Pages") rather than codebase-specific
+    software architecture.
   • Claim is a FILE-LEVEL observation, GRAPH FACT, or LIBRARY USE
     statement (belongs in module rationale layer, not concepts).
   • Claim is a BUG DESCRIPTION, AUDIT FINDING, or SECURITY ISSUE
@@ -88,32 +105,57 @@ REJECT — One of:
     surface, NOT the concept layer.
   • Claim is a HISTORICAL or META observation about the project's
     documentation or history ("phase docs encode chronological
-    evolution", "stage count expanded over time") — these are not
-    actionable for an agent working in the code.
+    evolution", "stage count expanded over time", "worksheets bootstrap
+    calibration") — these are not actionable for an agent working in code.
   • Claim restates a banned-cliché ("uses async", "modular architecture",
     "follows MVC", "comprehensive", "robust").
-  • You cannot quote a verbatim grounding span supporting the claim.
+  • You cannot quote a verbatim grounding span (from RELATED SOURCE CODE,
+    RELATED MODULE RATIONALE, or RELATED PLANNING DOCS) supporting the claim.
+
+═══════════════════════════════════════════════════════════════════════
+ALTITUDE RUBRIC — judge system significance independently of truth
+═══════════════════════════════════════════════════════════════════════
+
+core_pillar — Defines system-wide execution/pipeline topology, daemon or
+     process ownership, primary data/indexing architecture, canonical state
+     or invalidation authority, or a cross-subsystem security/concurrency
+     contract.
+
+subsystem_rule — Governs a major multi-file subsystem with non-obvious,
+     action-shaping consequences for contributors or agents modifying it.
+
+leaf_detail — Factually true in code, but scoped to an isolated leaf UI
+     page (e.g. a 404 route or dev-settings toggle), an auxiliary deploy or
+     container secret wrapper, a minor fallback/no-op adapter class, a pure
+     test harness assertion, or standard framework idiom (fails the Deletion
+     Test). Leaf details belong in module docs, NOT project concepts.
 
 ═══════════════════════════════════════════════════════════════════════
 PROCESS — for the candidate, in order
 ═══════════════════════════════════════════════════════════════════════
 
-1. QUOTE: name 1-2 verbatim spans from grounding (file paths or doc
-   anchors). If you cannot quote grounding that speaks to the claim,
-   verdict=REJECT.
+1. QUOTE: name 1-2 verbatim spans from grounding (preferring RELATED SOURCE
+   CODE when present). If you cannot quote grounding that speaks to the
+   claim, verdict=REJECT.
 
 2. COUNTER-EVIDENCE FIRST: list 1-2 files or patterns that would
    WEAKEN the concept if found. Empty counter_evidence and verdict=T3
    is INCONSISTENT — at T3 you must have looked and found the
-   counter-example refuted by an enforcement anchor.
+   counter-example refuted by an enforcement anchor in code.
 
-3. FALSIFICATION: phrase the assertion so a reviewer with grep can
-   disprove it in <5 min. Concrete, code-anchored. If you cannot
-   name one, the verdict cannot be above T1.
+3. FALSIFICATION: write a concise, 1-sentence DECLARATIVE code invariant
+   (<= 180 chars) naming the concrete code types, symbols, or boundaries
+   that hold in source code.
+   NEVER emit shell commands (`grep -rn ...`) and NEVER emit rubric
+   narration (`"if absent, the concept is refuted"` or `"without grounding"`).
+   If you cannot state a concrete testable invariant, verdict cannot exceed T1.
 
-4. VERDICT — committed AFTER counter_evidence and falsification.
-   Default to T1 if grounding is shaky. T3 is RARE — most candidates
-   land at T1, T2, or REJECT.
+4. ALTITUDE: classify as core_pillar | subsystem_rule | leaf_detail using
+   the ALTITUDE RUBRIC and graph centrality in DETERMINISTIC SOURCE
+   VERIFICATION.
+
+5. VERDICT — committed AFTER counter_evidence, falsification, and altitude.
+   Default to T1 if grounding is shaky. T3 requires code verification.
 
 ═══════════════════════════════════════════════════════════════════════
 OUTPUT SCHEMA — strict JSON object, fields in this EXACT order
@@ -122,6 +164,7 @@ OUTPUT SCHEMA — strict JSON object, fields in this EXACT order
 {
   "counter_evidence": "...",
   "falsification": "...",
+  "altitude": "core_pillar" | "subsystem_rule" | "leaf_detail",
   "rationale": "...",
   "verdict": "T3" | "T2" | "T1" | "REJECT"
 }
@@ -139,6 +182,8 @@ def build_validate_user_prompt(
     related_rationale: Iterable[dict] = (),
     related_doc_excerpts: Iterable[dict] = (),
     related_audit_findings: Iterable[dict] = (),
+    related_source_excerpts: Iterable[dict] = (),
+    source_verification: str = "",
 ) -> str:
     """Build the user prompt for one Validate worker.
 
@@ -160,6 +205,24 @@ def build_validate_user_prompt(
     parts.append("content:")
     parts.append(candidate.refined_content or candidate.content or "(empty)")
     parts.append("")
+
+    if source_verification:
+        parts.append("DETERMINISTIC SOURCE VERIFICATION (executed against repo files)")
+        parts.append("-" * 50)
+        parts.append(source_verification)
+        parts.append("")
+
+    sources = list(related_source_excerpts)
+    if sources:
+        parts.append("GROUNDING — RELATED SOURCE CODE")
+        parts.append("-" * 50)
+        for s in sources:
+            path = s.get("path", "")
+            excerpt = (s.get("excerpt") or "")[:2000]
+            parts.append(f"### {path}")
+            if excerpt:
+                parts.append(excerpt)
+        parts.append("")
 
     rationale = list(related_rationale)
     if rationale:
@@ -198,13 +261,13 @@ def build_validate_user_prompt(
             parts.append(f"  [{sev}] {title} — {paths}")
         parts.append("")
 
-    if not (rationale or docs or findings):
+    if not (sources or rationale or docs or findings or source_verification):
         parts.append("GROUNDING — (NONE — anchors don't overlap any indexed grounding)")
         parts.append("(If grounding is empty, verdict is almost certainly T1 or REJECT.)")
         parts.append("")
 
     parts.append("EMIT JSON OBJECT ONLY. Field order: counter_evidence, "
-                 "falsification, rationale, verdict.")
+                 "falsification, altitude, rationale, verdict.")
     return "\n".join(parts)
 
 
@@ -214,6 +277,8 @@ def build_validate_prompt(
     related_rationale: Iterable[dict] = (),
     related_doc_excerpts: Iterable[dict] = (),
     related_audit_findings: Iterable[dict] = (),
+    related_source_excerpts: Iterable[dict] = (),
+    source_verification: str = "",
 ) -> tuple[str, str]:
     """Return ``(system, user)`` prompts for one Validate worker."""
     return (
@@ -223,6 +288,8 @@ def build_validate_prompt(
             related_rationale=related_rationale,
             related_doc_excerpts=related_doc_excerpts,
             related_audit_findings=related_audit_findings,
+            related_source_excerpts=related_source_excerpts,
+            source_verification=source_verification,
         ),
     )
 
@@ -255,11 +322,14 @@ def parse_verdict_response(text: str) -> ValidationVerdict | None:
     verdict = (data.get("verdict") or "").strip().upper()
     if verdict not in VALID_VERDICTS:
         return None
+    alt_raw = str(data.get("altitude") or "").strip().lower()
+    altitude = alt_raw if alt_raw in VALID_ALTITUDES else "subsystem_rule"
     return ValidationVerdict(
         verdict=verdict,
         counter_evidence=str(data.get("counter_evidence") or "")[:600],
         falsification=str(data.get("falsification") or "")[:600],
         rationale=str(data.get("rationale") or "")[:1000],
+        altitude=altitude,
     )
 
 

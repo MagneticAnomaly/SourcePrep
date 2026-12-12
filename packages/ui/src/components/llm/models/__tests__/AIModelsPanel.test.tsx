@@ -58,20 +58,57 @@ describe('AIModelsPanel', () => {
     expect(deep).toHaveTextContent('gemma3:12b');
   });
 
-  it('lists models from every provider, grouped, and writes the choice', async () => {
+  it('toggles provider accordions open and closed, and writes the chosen model', async () => {
     const onTestModel = vi.fn().mockResolvedValue({ success: true, message: 'ok' });
     render(<Harness initial={baseConfig()} overrides={{ onTestModel }} />);
     fireEvent.click(screen.getByRole('button', { name: 'Deep reasoning' }));
     const list = screen.getByRole('listbox', { name: 'Deep reasoning' });
     expect(within(list).getByText('Same as Fast & parsing')).toBeInTheDocument();
-    expect(within(list).getByText('Default Ollama')).toBeInTheDocument();
-    expect(within(list).getByText('Ollama Cloud')).toBeInTheDocument();
+
+    const localHeader = within(list).getByRole('button', { name: /Default Ollama/ });
+    const cloudHeader = within(list).getByRole('button', { name: /Ollama Cloud/ });
+    // With multiple providers, accordions start closed so every provider is visible.
+    expect(localHeader).toHaveAttribute('aria-expanded', 'false');
+    expect(cloudHeader).toHaveAttribute('aria-expanded', 'false');
+    expect(within(list).queryByRole('option', { name: /kimi-k2\.5:cloud/ })).not.toBeInTheDocument();
+
+    // Open and close Default Ollama like an accordion.
+    fireEvent.click(localHeader);
+    expect(localHeader).toHaveAttribute('aria-expanded', 'true');
+    expect(within(list).getByRole('option', { name: /gemma3:27b/ })).toBeInTheDocument();
+    fireEvent.click(localHeader);
+    expect(localHeader).toHaveAttribute('aria-expanded', 'false');
+    expect(within(list).queryByRole('option', { name: /gemma3:27b/ })).not.toBeInTheDocument();
+
+    // Open Ollama Cloud and pick a model.
+    fireEvent.click(cloudHeader);
     await act(async () => {
       fireEvent.click(within(list).getByRole('option', { name: /kimi-k2\.5:cloud/ }));
     });
     expect(screen.getByRole('button', { name: 'Deep reasoning' })).toHaveTextContent('kimi-k2.5:cloud');
     // Verify-on-select runs once the new choice has landed.
     expect(onTestModel).toHaveBeenCalledWith('large');
+  });
+
+  it('reveals models inside closed accordions while searching and hides them again when cleared', () => {
+    render(<Harness initial={baseConfig()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Deep reasoning' }));
+    const list = screen.getByRole('listbox', { name: 'Deep reasoning' });
+    const search = screen.getByRole('combobox', { name: /Search models for Deep reasoning/ });
+
+    // Closed before searching.
+    expect(within(list).queryByRole('option', { name: /kimi-k2\.5:cloud/ })).not.toBeInTheDocument();
+
+    // Searching surfaces matches from inside closed accordions.
+    fireEvent.change(search, { target: { value: 'kimi' } });
+    expect(within(list).getByRole('option', { name: /kimi-k2\.5:cloud/ })).toBeInTheDocument();
+    expect(within(list).queryByText('Default Ollama')).not.toBeInTheDocument();
+
+    // Clearing the search returns the models back inside their closed accordions.
+    fireEvent.click(screen.getByRole('button', { name: 'Clear search' }));
+    expect(within(list).queryByRole('option', { name: /kimi-k2\.5:cloud/ })).not.toBeInTheDocument();
+    expect(within(list).getByRole('button', { name: /Default Ollama/ })).toHaveAttribute('aria-expanded', 'false');
+    expect(within(list).getByRole('button', { name: /Ollama Cloud/ })).toHaveAttribute('aria-expanded', 'false');
   });
 
   it('keeps a saved model that the provider no longer lists', () => {

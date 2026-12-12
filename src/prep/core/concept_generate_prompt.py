@@ -41,6 +41,7 @@ class WorkerPayload:
     project_name: str
     atlas_summary: str = ""
     atlas_segments: list[dict] = field(default_factory=list)
+    segment_atlases: list[dict] = field(default_factory=list)
     # Phase 125c post-scrutiny: audit_findings deliberately NOT passed
     # to Generate (it was producing bug-description-shaped "concepts"
     # like "X causes Y desync"). Validate still consults audit per-anchor
@@ -50,8 +51,9 @@ class WorkerPayload:
     full_doc_excerpts: list[DiscoveredDoc] = field(default_factory=list)
     doc_headings_only: list[DiscoveredDoc] = field(default_factory=list)
     rationale_in_scope: list[dict] = field(default_factory=list)
-    # Investigation 2026-08-22 (A): source code slices for anchor files
-    # so workers can verify their assertions against real code.
+    top_hub_files: list[dict] = field(default_factory=list)
+    module_summaries: list[dict] = field(default_factory=list)
+    # Investigation 2026-08-22 (A) + Overhaul: meaningful source slices
     source_slices: dict[str, str] = field(default_factory=dict)
 
 
@@ -84,12 +86,15 @@ def build_worker_payload(
         project_name=grounding.project_name,
         atlas_summary=grounding.atlas_summary,
         atlas_segments=list(grounding.segments),
+        segment_atlases=list(getattr(grounding, "segment_atlases", [])),
         # audit_findings DELIBERATELY OMITTED — see WorkerPayload docstring.
         spaghetti_hotspots=list(grounding.spaghetti_hotspots),
         antibody_patterns=list(grounding.antibody_patterns),
         full_doc_excerpts=full_docs,
         doc_headings_only=headings_docs,
         rationale_in_scope=rationale,
+        top_hub_files=list(getattr(grounding, "top_hub_files", [])),
+        module_summaries=list(getattr(grounding, "module_summaries", [])),
         # Investigation 2026-08-22 (A)
         source_slices=dict(getattr(grounding, "source_slices", {})),
     )
@@ -159,16 +164,34 @@ def build_generate_user_prompt(payload: WorkerPayload) -> str:
     parts.append("")
 
     if payload.atlas_summary:
-        parts.append("ATLAS SUMMARY (first 3K chars):")
+        parts.append("SYSTEM ATLAS & ARCHITECTURE OVERVIEW:")
         parts.append(payload.atlas_summary)
         parts.append("")
 
-    if payload.atlas_segments:
+    if payload.segment_atlases:
+        parts.append(f"SUBSYSTEM ARCHITECTURE ATLASES ({min(len(payload.segment_atlases), 8)}):")
+        for seg in payload.segment_atlases[:8]:
+            parts.append(f"### {seg.get('name')} ({seg.get('file_count', 0)} files)")
+            parts.append((seg.get("content") or "")[:2000])
+        parts.append("")
+    elif payload.atlas_segments:
         parts.append(f"ATLAS SEGMENTS ({len(payload.atlas_segments)}):")
         for s in payload.atlas_segments:
             tags = ", ".join(s.get("domain_tags") or [])
             parts.append(
                 f"  - {s.get('name')} ({s.get('file_count')} files) [{tags}]"
+            )
+        parts.append("")
+
+    if payload.top_hub_files:
+        parts.append(
+            "STRUCTURAL GRAVITATIONAL HUBS (from trace dependency graph — anchor "
+            "system concepts around these core modules, not peripheral leaf files):"
+        )
+        for hub in payload.top_hub_files[:20]:
+            parts.append(
+                f"  - {hub.get('path')}  [imported across {hub.get('importing_subsystems', 0)} "
+                f"subsystems, in_degree={hub.get('in_degree', 0)}, out_degree={hub.get('out_degree', 0)}]"
             )
         parts.append("")
 
@@ -190,10 +213,30 @@ def build_generate_user_prompt(payload: WorkerPayload) -> str:
             parts.append(_format_doc_headings_only(d))
         parts.append("")
 
+    if payload.module_summaries:
+        parts.append(
+            f"CODE MODULES & ARCHITECTURE ({min(len(payload.module_summaries), 40)} of "
+            f"{len(payload.module_summaries)} subsystems, ranked by dependency centrality):"
+        )
+        for ms in payload.module_summaries[:40]:
+            mfiles = ", ".join(ms.get("files") or [])
+            subsys = ms.get("importing_subsystems", 0)
+            indeg = ms.get("in_degree", 0)
+            hub_tag = f" [fan-in: {subsys} subsystems, in={indeg}]" if (subsys or indeg) else ""
+            flow = f" | flow: {ms['data_flow']}" if ms.get("data_flow") else ""
+            parts.append(
+                f"  - {ms.get('name')}{hub_tag} [{mfiles}]: {ms.get('summary')}{flow}"
+            )
+        parts.append("")
+
     if payload.rationale_in_scope:
         parts.append(
             f"MODULE RATIONALE IN YOUR DIMENSION "
             f"({len(payload.rationale_in_scope)} cluster reps):"
+        )
+        parts.append(
+            "Synthesize and lift abstraction across subsystems — do NOT echo "
+            "single-file rationale items or isolated helper details."
         )
         for r in payload.rationale_in_scope:
             parts.append(_format_rationale_row(r))
@@ -226,16 +269,34 @@ def build_generate_user_prompt(payload: WorkerPayload) -> str:
             )
         parts.append("")
 
-    # Investigation 2026-08-22 (A): include source code slices for anchor
-    # files so workers can verify their assertions against real code.
+    # Investigation 2026-08-22 (A) + Overhaul: prioritize source slices
+    # anchored by this worker's in-scope rationales first, then fill with
+    # other project source slices so every worker inspects real implementation code.
     if payload.source_slices:
+        hub_slice_keys: list[str] = []
+        for hub in payload.top_hub_files:
+            hp = hub.get("path", "")
+            if hp in payload.source_slices and hp not in hub_slice_keys:
+                hub_slice_keys.append(hp)
+                if len(hub_slice_keys) >= 15:
+                    break
+        in_scope_anchors: list[str] = []
+        for r in payload.rationale_in_scope:
+            for a in (r.get("anchors") or []):
+                if a in payload.source_slices and a not in hub_slice_keys and a not in in_scope_anchors:
+                    in_scope_anchors.append(a)
+        ordered_keys = hub_slice_keys + in_scope_anchors[:18] + [
+            k for k in payload.source_slices
+            if k not in hub_slice_keys and k not in in_scope_anchors[:18]
+        ]
+        shown_keys = ordered_keys[:32]
         parts.append(
-            f"SOURCE CODE SLICES ({len(payload.source_slices)} files, "
-            "first ~20 lines each):"
+            f"SOURCE CODE SLICES ({len(shown_keys)} of {len(payload.source_slices)} files, "
+            "hub declarations + key implementation lines):"
         )
-        for path, slice_text in list(payload.source_slices.items())[:15]:
+        for path in shown_keys:
             parts.append(f"--- {path} ---")
-            parts.append(slice_text[:800])
+            parts.append(payload.source_slices[path][:1500])
         parts.append("")
 
     parts.append(

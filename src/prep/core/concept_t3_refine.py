@@ -572,6 +572,7 @@ def run_pass3_refine(
                     r.concept_id,
                     title=r.refined_title or None,
                     content=r.refined_content or None,
+                    mark_user_edited=False,
                 )
                 # Confidence is in concept_store via the same update?
                 # ConceptStore.update doesn't have a confidence arg —

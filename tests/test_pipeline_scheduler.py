@@ -951,8 +951,8 @@ class TestConcurrentWorkersSwarmAware:
                 "proj-a", stage="group_reasoning",
             )
         assert node_id == "cloud:ep-1"
-        # full budget = dynamic_capacity - 1 = 12 - 1 = 11
-        assert workers == 11
+        # The full adaptive budget is available; no N-1 reservation.
+        assert workers == 12
 
     def test_non_swarm_stage_returns_weighted_share(self):
         """Non-swarm stages still use weighted share."""
@@ -1433,9 +1433,9 @@ class TestAIMDFloorAndRecovery:
         # Cloud slots are unbounded per the Latency-Aware Discovery spec.
         # max_concurrent on cloud is only the jumpstart seed, not a ceiling.
         sched = PipelineScheduler()
-        sched.configure_node("cloud:ep-1", 5)
+        sched.configure_node("cloud:ep-1", 0)
         slot = sched._slots["cloud:ep-1"]
-        slot.current_limit = 5  # at "max" seed
+        slot.current_limit = 5  # Auto seed
         slot._last_backoff_time = 0
         slot._last_recovery_time = 0
         # Phase 119: stamp demand so the gate doesn't block recovery.
@@ -1470,7 +1470,7 @@ class TestAIMDFloorAndRecovery:
         # concurrency. The clamp should use in_flight_requests (the gate
         # counter) so a fan-out burst of 40 halves to 29, not to the floor.
         sched = PipelineScheduler()
-        sched.configure_node("cloud:ep-1", 10)
+        sched.configure_node("cloud:ep-1", 0)
         slot = sched._slots["cloud:ep-1"]
         slot.current_limit = 59
         slot.active_stages["proj-a"] = "concepts"  # one stage, fan-out pattern
@@ -1478,9 +1478,9 @@ class TestAIMDFloorAndRecovery:
 
         sched._record_throughput_for_slot(slot, is_429_or_timeout=True)
 
-        # Halve: min(59 // 2, 40) = 29, above floor=3.
-        assert slot.current_limit == 29, (
-            f"MD should halve to 29, got {slot.current_limit}. "
+        # Phase 119 uses a 20% cut: min(int(59 * .8), 40) = 40.
+        assert slot.current_limit == 40, (
+            f"MD should apply a 20% cut bounded by in-flight, got {slot.current_limit}. "
             f"If this is 3, the clamp is still using current_load (stage count) "
             f"instead of in_flight_requests."
         )
@@ -1490,7 +1490,7 @@ class TestAIMDFloorAndRecovery:
         # mostly drained, new_limit should clamp to actual in-flight (still
         # above floor) rather than collapsing to floor.
         sched = PipelineScheduler()
-        sched.configure_node("cloud:ep-1", 10)
+        sched.configure_node("cloud:ep-1", 0)
         slot = sched._slots["cloud:ep-1"]
         slot.current_limit = 59
         slot.active_stages["proj-a"] = "concepts"

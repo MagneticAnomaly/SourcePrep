@@ -3,8 +3,24 @@ name: Security Audit
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+      - '.claude/**'
+      - '.agents/**'
+      - '.impeccable/**'
+      - '.sourceprep/**'
+      - 'websites/MagneticAnomaly/**'
   pull_request:
     branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+      - '.claude/**'
+      - '.agents/**'
+      - '.impeccable/**'
+      - '.sourceprep/**'
+      - 'websites/MagneticAnomaly/**'
   schedule:
     # Run weekly on Monday at 06:00 UTC
     - cron: '0 6 * * 1'
@@ -17,6 +33,7 @@ concurrency:
 jobs:
   npm-audit:
     name: npm audit
+    if: github.repository == 'MagneticAnomaly/SourcePrep'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -43,6 +60,7 @@ jobs:
 
   cargo-audit:
     name: cargo audit
+    if: github.repository == 'MagneticAnomaly/SourcePrep'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -61,6 +79,7 @@ jobs:
 
   python-safety:
     name: Python dependency check
+    if: github.repository == 'MagneticAnomaly/SourcePrep'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -78,6 +97,7 @@ jobs:
 
   python-tests:
     name: Python test suite
+    if: github.repository == 'MagneticAnomaly/SourcePrep'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -97,6 +117,7 @@ jobs:
 
   rust-tests:
     name: Rust engine tests
+    if: github.repository == 'MagneticAnomaly/SourcePrep'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

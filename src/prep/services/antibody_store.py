@@ -233,6 +233,17 @@ class AntibodyStore:
             conn.commit()
             return cur.rowcount > 0
 
+    def clear_derived(self, project_id: str) -> int:
+        """Delete concept-derived antibodies for a project while preserving manual ones."""
+        conn = self._require_conn()
+        with self._lock:
+            cur = conn.execute(
+                "DELETE FROM antibodies WHERE project_id = ? AND COALESCE(source_concept_id, '') != ''",
+                (project_id,),
+            )
+            conn.commit()
+            return cur.rowcount
+
     def clear_project(self, project_id: str) -> int:
         """Delete every antibody for a project. Returns rows deleted.
 

@@ -35,7 +35,6 @@ import {
   roleDef,
   roleStatus,
   runsInCloud,
-  sameModel,
   valueToChoice,
   type RoleDef,
   type RoleKey,
@@ -143,12 +142,28 @@ export function AIModelsPanel(props: AIModelsPanelProps) {
     fetchMissingLists();
   }, [fetchMissingLists, disabled, endpoints.length]);
 
+  const contextIndex = useMemo(() => {
+    const out = new Map<string, Map<string, number>>();
+    for (const [epId, list] of Object.entries(modelDetails)) {
+      const m = new Map<string, number>();
+      for (const d of list ?? []) {
+        if (d.context_tokens && d.context_tokens > 0) {
+          m.set(d.name, d.context_tokens);
+          m.set(d.name.replace(/:latest$/, ''), d.context_tokens);
+        }
+      }
+      out.set(epId, m);
+    }
+    return out;
+  }, [modelDetails]);
+
   const contextFor = useCallback((endpointId: string, model: string): number | undefined => {
-    const d = (modelDetails[endpointId] ?? []).find((x) => sameModel(x.name, model));
-    if (d?.context_tokens && d.context_tokens > 0) return d.context_tokens;
+    const epMap = contextIndex.get(endpointId);
+    const fromDetails = epMap?.get(model) ?? epMap?.get(model.replace(/:latest$/, ''));
+    if (fromDetails && fromDetails > 0) return fromDetails;
     const cached = config.model_context_cache?.[model];
     return cached && cached > 0 ? cached : undefined;
-  }, [modelDetails, config.model_context_cache]);
+  }, [contextIndex, config.model_context_cache]);
 
   const buildGroups = useCallback((embeddingFirst = false): ProviderGroup[] => endpoints.map((ep) => {
     let names = availableModels[ep.id] ?? [];

@@ -137,7 +137,7 @@ export default function Page() {
 
           <AnchorHeading id="next-steps" level="h3">Next Steps</AnchorHeading>
           <ul className="list-disc pl-6 space-y-2">
-            <li><a href="/guides/codebase-audit" className="text-primary hover:underline">Codebase Audit Guide</a> &mdash; deep-dive into the 11 analyzers and the refactor workflow.</li>
+            <li><a href="/guides/codebase-audit" className="text-primary hover:underline">Codebase Audit Guide</a> &mdash; the 11 analyzers and the refactor workflow, in detail.</li>
             <li><a href="/guides/path-weights" className="text-primary hover:underline">Tune Path Weights</a> to focus the AI on what matters.</li>
             <li><a href="/how-it-works/compression" className="text-primary hover:underline">Smart Compression</a> &mdash; structural code compression (3&ndash;20&times;) built in. Language-aware compression for docs is on the roadmap.</li>
             <li><a href="/troubleshooting" className="text-primary hover:underline">Troubleshooting</a> if something didn&apos;t work.</li>

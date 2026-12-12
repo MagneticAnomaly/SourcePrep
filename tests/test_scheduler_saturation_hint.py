@@ -169,6 +169,7 @@ def test_phase_a_max_concurrent_still_wins() -> None:
         max_concurrent=10,   # user picked Max plan
         current_limit=8,
         min_limit=3,
+        supports_auto_detect=True,
         mode="congestion_avoidance",
     )
     # Phase B says "you have lots of budget — suggested_max=200".

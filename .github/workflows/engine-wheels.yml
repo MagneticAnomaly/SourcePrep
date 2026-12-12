@@ -2,7 +2,11 @@ name: Engine Wheels
 
 on:
   push:
-    branches: [main]
+    # Only build full cross-platform release wheels on engine-v* tags.
+    # Routine main pushes touching engine/** are already built & smoke-tested
+    # on ubuntu-latest by python-wheel.yml and cargo-tested by security-audit.yml.
+    # NOTE: Never combine `tags:` and `paths:` under `on.push` (GitHub Actions
+    # skips tag pushes whose tip commit did not modify `paths:`).
     tags:
       - 'engine-v*'
   pull_request:

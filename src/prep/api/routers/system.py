@@ -375,6 +375,7 @@ def get_global_config_v2() -> Dict[str, Any]:
 _PROVIDER_TO_LIMITS_KEY: Dict[str, str] = {
     "openai": "openai",
     "anthropic": "anthropic",
+    "openai-compatible": "openai_compatible",
     "google": "google_gemini",
     # Note: 'ollama' resolves to ollama_local for localhost URLs and
     # ollama_cloud for ollama.com hosts — see _resolve_ollama_provider_key.
@@ -512,6 +513,7 @@ async def update_global_config_v2(req: Request) -> Dict[str, Any]:
 
     def _do_save() -> Dict[str, Any]:
         current = _load_ui_config()
+        previous_llm_config = dict(current.get("llm_config") or {})
 
         old_emb = (current.get("llm_config") or {}).get("embedding") or {}
         new_emb = (data.get("llm_config") or {}).get("embedding") or {}
@@ -527,7 +529,9 @@ async def update_global_config_v2(req: Request) -> Dict[str, Any]:
         # Phase 72: Live-sync endpoint concurrency into the scheduler
         try:
             from prep.services.pipeline.scheduler import pipeline_scheduler
-            pipeline_scheduler.sync_endpoint_concurrency()
+            pipeline_scheduler.sync_endpoint_concurrency(
+                previous_llm_config=previous_llm_config,
+            )
         except Exception:
             pass
 

@@ -155,8 +155,8 @@ export default function Page() {
             every item in the batch produces a usable result.
           </p>
           <p>
-            For providers without structured output support (such as Anthropic), SourcePrep falls back to robust JSON
-            extraction with automatic retry for any items that fail to parse.
+            For providers without structured output support (such as Anthropic), SourcePrep falls back to JSON
+            extraction with truncation repair and automatic retry for any items that fail to parse.
           </p>
 
           <AnchorHeading id="error-handling" level="h2">Error Handling</AnchorHeading>

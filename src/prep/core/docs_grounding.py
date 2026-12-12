@@ -47,12 +47,14 @@ PLANNING_FOLDERS: frozenset[str] = frozenset({
 # Python walker which doesn't read .gitignore.
 EXCLUDED_DIRS: frozenset[str] = frozenset({
     "node_modules", "dist", "build", "target", "out",
-    ".sourceprep", ".git", ".venv", "venv", "__pycache__",
+    ".sourceprep", ".runprep", ".git", ".venv", "venv", "__pycache__",
     ".turbo", ".next", ".nuxt", ".cache", "coverage",
     "tmp", ".pytest_cache", ".mypy_cache", ".ruff_cache",
     # Phase 125c noise reduction (post-T1 dogfood):
     "worktrees", ".worktrees",
     "tests", "__tests__", "specs", "fixtures",
+    # Concepts overhaul: archived/legacy/vendor trees pollute project-level concepts
+    "archive", "archived", "deprecated", "legacy", "old", "vendor", "third_party",
 })
 
 # Hidden agent dirs we explicitly DO walk (despite leading dot).
@@ -130,8 +132,18 @@ def _looks_like_prep_self_output(body: str) -> bool:
 
 
 _PHASE_OR_SPRINT_RE = re.compile(r"(?:^|/)(?:Phase|Sprint)\d+[A-Za-z]*_", re.IGNORECASE)
+_PHASE_NUM_RE = re.compile(r"(?:^|/)(?:Phase|Sprint)(\d+)[A-Za-z]*_", re.IGNORECASE)
 _HEADING_RE = re.compile(r"^\s*#+\s*(.+?)\s*$", re.MULTILINE)
 _FRONTMATTER_RE = re.compile(r"^---\n.*?\n---\n", re.DOTALL)
+
+# Operational ceremony / boilerplate setup stems that restate standard
+# ecosystem practices (signing, key hygiene, changelogs) rather than
+# codebase-specific architecture. Down-weighted unless code links to them.
+_BOILERPLATE_DOC_STEMS: frozenset[str] = frozenset({
+    "CODE_SIGNING", "SPARKLE_SETUP", "CHANGELOG", "CHANGES",
+    "CONTRIBUTING", "CODE_OF_CONDUCT", "LICENSE", "INSTALL",
+    "INSTALLATION", "RELEASE", "RELEASING", "SECURITY",
+})
 
 # Score weights — sum capped at 1.0.
 _WEIGHT_IN_LINK = 0.5
@@ -333,6 +345,19 @@ def discover_planning_docs(
     link_counts = {k: len(v or []) for k, v in in_link_map.items()}
     in_link_max = max(link_counts.values(), default=0)
 
+    # Detect highest Phase/Sprint number in the repo so ancient unlinked phase
+    # folders (e.g. Phase06 when repo is at Phase150) do not tie with current
+    # architecture docs.
+    max_phase_num = 0
+    for md_abs in md_files:
+        try:
+            rel_tmp = md_abs.relative_to(project_root).as_posix()
+        except ValueError:
+            continue
+        m_phase = _PHASE_NUM_RE.search("/" + rel_tmp)
+        if m_phase:
+            max_phase_num = max(max_phase_num, int(m_phase.group(1)))
+
     # Cache folder ratios (one stat per parent directory).
     folder_ratio_cache: dict[Path, float] = {}
 
@@ -354,6 +379,13 @@ def discover_planning_docs(
             in_link_max=in_link_max,
             folder_md_ratio=ratio,
         )
+        stem_upper = md_abs.stem.upper()
+        if stem_upper in _BOILERPLATE_DOC_STEMS and in_link_count == 0:
+            score = round(score * 0.45, 4)
+        if max_phase_num >= 25 and in_link_count == 0:
+            m_phase = _PHASE_NUM_RE.search("/" + rel)
+            if m_phase and int(m_phase.group(1)) < (max_phase_num - 20):
+                score = round(score * 0.35, 4)
         if score <= 0.0:
             continue
 

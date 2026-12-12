@@ -2,13 +2,36 @@
   "version": "0.0.1",
   "configurations": [
     {
-      "name": "dashboard",
+      "name": "sourceprep-dashboard",
+      "url": "http://localhost:5274",
+      "port": 5274
+    },
+    {
+      "name": "dashboard-uat",
       "runtimeExecutable": "bash",
       "runtimeArgs": [
         "-lc",
-        "source ~/.nvm/nvm.sh && nvm use 20 >/dev/null && cd src/prep/dashboard && npm run dev -- --port 5274 --host"
+        "source ~/.nvm/nvm.sh && nvm use 20 >/dev/null && cd src/prep/dashboard && npm run dev -- --port 5276 --strictPort --host"
       ],
-      "port": 5274
+      "port": 5276
+    },
+    {
+      "name": "marketing-site",
+      "runtimeExecutable": "bash",
+      "runtimeArgs": [
+        "-lc",
+        "source ~/.nvm/nvm.sh && nvm use 20 >/dev/null && cd websites/apps/marketing && npm run dev"
+      ],
+      "port": 3000
+    },
+    {
+      "name": "docs-site",
+      "runtimeExecutable": "bash",
+      "runtimeArgs": [
+        "-lc",
+        "source ~/.nvm/nvm.sh && nvm use 20 >/dev/null && cd websites/apps/docs && npm run dev -- -p 3010"
+      ],
+      "port": 3010
     }
   ]
 }

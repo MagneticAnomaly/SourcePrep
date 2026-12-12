@@ -5,7 +5,7 @@ swarm size) and each worker receives a scoped grounding payload.
 This module provides the **CPU-only** pieces:
 
 - ``build_worker_scopes(swarm_size)`` — partitions VALID_CATEGORIES
-  across 1, 3, or 11 workers (sizes 1/3/10).
+  across 1, 3, or one-per-category workers (legacy sizes 1/3/10).
 - ``tier_docs_grounding(...)`` — splits a DiscoveredDoc list into
   "full excerpt" tier and "headings only" tier by score thresholds.
 - ``filter_rationale_by_scope(...)`` — narrows a rationale list to
@@ -36,7 +36,7 @@ from .docs_grounding import DiscoveredDoc
 #   rules          — what is REQUIRED / FORBIDDEN
 #   implementation — HOW the code expresses both
 #
-# These are mutually exclusive and together cover all 11 VALID_CATEGORIES.
+# These are mutually exclusive and together cover all 12 VALID_CATEGORIES.
 
 AXIS_3_INTENT = ("architecture", "domain", "product")
 AXIS_3_RULES = ("security", "constraint", "decision", "tradeoff")
@@ -64,9 +64,8 @@ def build_worker_scopes(swarm_size: int) -> list[WorkerScope]:
 
     - 1  → 1 scope spanning every category (single-call fallback).
     - 3  → 3 scopes along the intent / rules / implementation axes.
-    - 10 → 11 scopes (one per category — the "10" label denotes the
-      bucket size, not a literal count, since VALID_CATEGORIES has
-      11 members. README §3 documents this.)
+    - 10 → one scope per category (currently 12; this is a legacy
+      profile label, not a worker-count limit).
     """
     if swarm_size == 1:
         return [WorkerScope(

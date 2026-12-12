@@ -230,7 +230,7 @@ export default function Page() {
             </h4>
             <p className="mt-2 text-sm">
               If you only have resources to run one model (e.g., <code>qwen3:4b</code>), SourcePrep will use it for both &quot;Fast&quot; and &quot;Thinking&quot; tasks.
-              You can simply select the same endpoint and model for both slots in the settings.
+              Select the same endpoint and model for both slots in the settings.
             </p>
           </div>
 

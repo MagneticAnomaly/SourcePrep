@@ -90,7 +90,7 @@ export default function CompareCursorPage() {
               Cursor is scoped to the workspace you currently have open. If you have a frontend repo, a backend microservices repo, and a shared library repo, Cursor's AI struggles to see the big picture.
             </p>
             <p className="text-text-muted leading-relaxed">
-              The SourcePrep local daemon indexes all of your projects in the background. When Cursor's Agent uses the SourcePrep MCP tool, it can seamlessly pull context from your backend repo while you are actively typing code in your frontend repo.
+              The SourcePrep local daemon indexes all of your projects in the background. When Cursor's Agent uses the SourcePrep MCP tool, it pulls context from your backend repo while you type in your frontend repo.
             </p>
           </section>
 

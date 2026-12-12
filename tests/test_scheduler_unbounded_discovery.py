@@ -173,7 +173,7 @@ def test_new_cloud_slot_hydrates_from_store(monkeypatch, tmp_path) -> None:
     store.save("cloud:ep-persisted", "__default__", ceiling=40)
 
     sched = PipelineScheduler()
-    sched.configure_node("cloud:ep-persisted", max_concurrent=1)
+    sched.configure_node("cloud:ep-persisted", max_concurrent=0)
     slot = sched._slots["cloud:ep-persisted"]
 
     assert slot.current_limit == 40, (
@@ -215,7 +215,7 @@ def test_aimd_doubling_writes_new_ceiling(monkeypatch, tmp_path) -> None:
     monkeypatch.setattr(mod, "_store", None)
 
     sched = PipelineScheduler()
-    sched.configure_node("cloud:ep-grow", max_concurrent=1)
+    sched.configure_node("cloud:ep-grow", max_concurrent=0)
     slot = sched._slots["cloud:ep-grow"]
     # Phase 119 amendment: demand-gate the upward AI path. Stamp the gate
     # so the doubling fires (this test exercises the persist-on-grow path,
@@ -232,9 +232,8 @@ def test_aimd_doubling_writes_new_ceiling(monkeypatch, tmp_path) -> None:
     )
 
 
-def test_rate_limit_header_clamp_persists(monkeypatch, tmp_path) -> None:
-    """Rate-limit header clamp is an authoritative ceiling signal from the
-    provider — must persist across restart (most important persist site)."""
+def test_remaining_rpm_does_not_clamp_or_persist(monkeypatch, tmp_path) -> None:
+    """Remaining RPM is a replenishing budget, not a connection ceiling."""
     from prep.core import paths as paths_mod
     monkeypatch.setattr(paths_mod, "data_dir", lambda: tmp_path)
     from prep.services.pipeline import concurrency_store as mod
@@ -252,9 +251,10 @@ def test_rate_limit_header_clamp_persists(monkeypatch, tmp_path) -> None:
         slot, queue_time_ms=50.0, rate_limit_remaining=10,
     )
 
-    assert slot.current_limit == 8
+    assert slot.current_limit == 50
+    assert slot.max_concurrent == 50
     persisted = mod.concurrency_store().load("cloud:ep-rl", "__default__")
-    assert persisted == 8
+    assert persisted is None
 
 
 def test_local_slot_does_not_persist(monkeypatch, tmp_path) -> None:

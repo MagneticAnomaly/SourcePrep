@@ -111,8 +111,23 @@ _OBS_MAX_COUNT = 3
 # Prepend relevant active concepts as a [active concepts] section so
 # the agent's search context includes the curated "why" layer that
 # concept_store holds but the RAG path never queried.
-_CONCEPT_MAX_CHARS = 1200
-_CONCEPT_MAX_COUNT = 5
+_CONCEPT_MAX_CHARS = 1800
+_CONCEPT_MAX_COUNT = 3
+
+
+def _trim_on_boundary(text: str, max_len: int) -> str:
+    """Truncate text cleanly on a sentence or word boundary instead of mid-word."""
+    s = (text or "").strip()
+    if len(s) <= max_len:
+        return s
+    cut = s[:max_len]
+    dot = max(cut.rfind(". "), cut.rfind(".\n"))
+    if dot >= max_len // 2:
+        return cut[: dot + 1]
+    sp = cut.rfind(" ")
+    if sp >= max_len // 2:
+        return cut[:sp].rstrip(",;:") + "..."
+    return cut + "..."
 
 
 def _inject_concepts(
@@ -123,19 +138,14 @@ def _inject_concepts(
     """Prepend relevant active concepts to the context string.
 
     Returns (new_context_str, concepts_meta_dict_or_None).
-    Investigation 2026-08-22 (B-main): the primary AI search path never
-    queried concept_store, so agents never received the active concept
-    layer. This mirrors _inject_observations but for concepts.
     """
     try:
         from prep.services.concept_store import concept_store as _cs
         results = _cs.search(
-            project_id, query, limit=_CONCEPT_MAX_COUNT,
+            project_id, query, limit=_CONCEPT_MAX_COUNT + 2,
             kind="concept",
         )
-        # Filter to active concepts only — seed/triage are not yet curated
-        # enough to inject into agent context.
-        active = [c for c in results if c.status == "active"]
+        active = [c for c in results if c.status == "active"][:_CONCEPT_MAX_COUNT]
         if not active:
             return context_str, None
 
@@ -143,10 +153,11 @@ def _inject_concepts(
         chars = 0
         included = 0
         for c in active:
-            content = (c.content or "")[:200]
+            content = _trim_on_boundary(c.content or "", 420)
             cat = f"({c.category}) " if c.category != "technical" else ""
-            line = f"- {cat}{c.title}: {content}"
-            if chars + len(line) > _CONCEPT_MAX_CHARS:
+            anc = f" [anchors: {', '.join(c.anchors[:3])}]" if c.anchors else ""
+            line = f"- {cat}{c.title}{anc}: {content}"
+            if chars + len(line) > _CONCEPT_MAX_CHARS and included > 0:
                 break
             lines.append(line)
             chars += len(line)

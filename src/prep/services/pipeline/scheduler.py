@@ -92,6 +92,26 @@ def is_swarm_active_for_stage(stage: str, provider: str, model: str) -> bool:
 CLOUD_PROVIDERS = {"openai", "anthropic", "google", "azure-openai"}
 
 
+def _is_cloud_endpoint(endpoint: Dict[str, Any]) -> bool:
+    """Classify compatible endpoints by host, not merely API shape."""
+    provider = str(endpoint.get("provider", "ollama")).lower()
+    if provider in CLOUD_PROVIDERS:
+        return True
+    if provider != "openai-compatible":
+        return False
+    import ipaddress
+    from urllib.parse import urlparse
+    url = str(endpoint.get("base_url") or endpoint.get("url", ""))
+    host = (urlparse(url).hostname or "").lower()
+    if host == "localhost":
+        return False
+    try:
+        ip = ipaddress.ip_address(host)
+        return not (ip.is_loopback or ip.is_private or ip.is_link_local)
+    except ValueError:
+        return bool(host)
+
+
 @dataclass
 class ComputeSlot:
     """Tracks current load on a compute node."""
@@ -141,6 +161,11 @@ class ComputeSlot:
     # (the Phase 119-a8 commit landed the persist gate but missed the
     # in-memory MD gate — this field plumbs it.)
     supports_auto_detect: Optional[bool] = None
+    # Generic OpenAI-compatible BYOK endpoints can adapt using demand and
+    # actual 429 responses even when they expose no predictive headers.
+    # This is deliberately separate from supports_auto_detect: Ollama Cloud,
+    # Google, and Kimi keep their fixed-plan scheduling behavior.
+    reactive_auto_detect: bool = False
 
     # Phase 82 follow-up: per-request gate. `in_flight_requests` counts
     # LLM calls currently in flight against this slot. `_cond` is the
@@ -239,6 +264,8 @@ class ComputeSlot:
             return max(1, self.max_concurrent)
         if is_cloud and self.max_concurrent > 0:
             return min(max(1, self.max_concurrent), max(1, self.current_limit))
+        if is_cloud and self.max_concurrent == 0:
+            return max(1, self.current_limit)
         if is_cloud:
             return max(1, self.current_limit)
         return min(self.max_concurrent, self.current_limit)
@@ -375,8 +402,9 @@ class PipelineScheduler:
         always enforced.
         """
         with self._lock:
-            new_max = max(1, max_concurrent)
             is_cloud = node_id.startswith("cloud:")
+            adaptive = is_cloud and self._provider_supports_adaptive_detect(node_id)
+            new_max = max(0, max_concurrent) if adaptive else max(1, max_concurrent)
             if node_id in self._slots:
                 slot = self._slots[node_id]
                 slot.max_concurrent = new_max
@@ -385,8 +413,10 @@ class PipelineScheduler:
                 if is_cloud:
                     try:
                         slot.supports_auto_detect = self._provider_supports_auto_detect(node_id)
+                        slot.reactive_auto_detect = self._provider_supports_reactive_detect(node_id)
                     except Exception:
                         pass  # leave prior cached value
+                slot.min_limit = self._compute_min_limit(node_id, new_max)
                 if not is_cloud:
                     if slot.current_limit > new_max:
                         # Local slots: VRAM ceiling is a real constraint — clamp.
@@ -407,7 +437,7 @@ class PipelineScheduler:
                 # When they pick a new tier via the Plan dropdown, snap
                 # current_limit to it and clear any stale lock so AIMD
                 # cannot stay pinned below their stated cap.
-                if is_cloud and not self._provider_supports_auto_detect(node_id):
+                if is_cloud and not self._provider_supports_adaptive_detect(node_id):
                     if (
                         slot.current_limit != new_max
                         or slot.discovered_ceiling is not None
@@ -446,7 +476,7 @@ class PipelineScheduler:
                 # there are no signals to discover from, so jumpstart
                 # ramping is pointless.  Seed straight at max_concurrent.
                 no_auto_detect_cloud = (
-                    is_cloud and not self._provider_supports_auto_detect(node_id)
+                    is_cloud and not self._provider_supports_adaptive_detect(node_id)
                 )
                 if no_auto_detect_cloud:
                     seed = max(1, new_max)
@@ -476,7 +506,7 @@ class PipelineScheduler:
                         # written by pre-Phase-A AIMD (now disabled for
                         # these providers) and would override the user's
                         # plan choice on every restart.
-                        if not self._provider_supports_auto_detect(node_id):
+                        if not self._provider_supports_adaptive_detect(node_id):
                             logger.info(
                                 "Scheduler: %s is a no-auto-detect provider; "
                                 "discarding persisted ceiling=%d (user's "
@@ -491,6 +521,8 @@ class PipelineScheduler:
                                 pass
                         else:
                             seed = record["ceiling"]
+                            if new_max > 0:
+                                seed = min(seed, new_max)
                             mode = "congestion_avoidance"
                             # Phase 119: hydrate lock state when persisted.
                             if record["locked_until"] > 0:
@@ -546,6 +578,7 @@ class PipelineScheduler:
                     discovered_ceiling=discovered_ceiling,
                     ceiling_locked_until=ceiling_locked_until,
                     supports_auto_detect=slot_auto_detect,
+                    reactive_auto_detect=self._provider_supports_reactive_detect(node_id),
                 )
                 self._queues[node_id] = deque()
                 # Phase 119 Task 15: log hydration as a history event so the
@@ -989,6 +1022,7 @@ class PipelineScheduler:
         is_429_or_timeout: bool = False,
         headers: Optional[Mapping[str, str]] = None,
         status: Optional[int] = None,
+        node_id: Optional[str] = None,
     ) -> None:
         """Helper for LLMClient: resolves node automatically based on provider/model.
 
@@ -1009,6 +1043,17 @@ class PipelineScheduler:
                 logger.debug("predict_saturation(%s) failed: %s", provider, exc)
                 hint = None
 
+        if node_id:
+            # Endpoint identity is authoritative: provider-prefix reporting
+            # would mutate unrelated compatible endpoints' capacities.
+            self.record_throughput(
+                node_id, queue_time_ms=queue_time_ms,
+                rate_limit_remaining=rate_limit_remaining,
+                is_429_or_timeout=is_429_or_timeout,
+                saturation_hint=hint,
+            )
+            return
+
         is_cloud = provider in CLOUD_PROVIDERS
         if not is_cloud and model:
             try:
@@ -1019,17 +1064,11 @@ class PipelineScheduler:
                 pass
         prefix = "cloud:" if is_cloud else "local:"
 
-        # F-74: Use non-blocking lock acquisition. This method is called from
-        # the build thread after every LLM response. If the dashboard's polling
-        # threads hold self._lock (via status() or available_batch_workers()),
-        # a blocking acquire here deadlocks the entire pipeline — the build
-        # thread waits for the lock, the polling thread waits for the build
-        # thread to release the BuildOrchestrator, creating a circular wait.
+        # Use the reentrant scheduler lock for the short in-memory update.
+        # Dropping a rejection merely because a dashboard poll held the lock
+        # loses the signal needed for adaptive recovery. Do not perform
+        # network or filesystem operations while holding this lock.
         changed_nodes: List[str] = []
-        acquired = self._lock.acquire(blocking=False)
-        if not acquired:
-            logger.debug("record_throughput: skipped (lock busy)")
-            return
         try:
             for nid, slot in self._slots.items():
                 if nid.startswith(prefix):
@@ -1088,14 +1127,11 @@ class PipelineScheduler:
         becomes an additional UPPER bound on growth — but Phase A's
         ``max_concurrent`` clamp still wins via ``dynamic_capacity``.
         """
-        # Step 1: Clamp hard limit from cloud rate-limit headers (when available)
-        if rate_limit_remaining is not None and rate_limit_remaining >= 0:
-            safe_limit = max(1, rate_limit_remaining - 2)
-            if slot.max_concurrent > safe_limit:
-                slot.max_concurrent = safe_limit
-                if slot.current_limit > safe_limit:
-                    slot.current_limit = safe_limit
-                    self._persist_cloud_ceiling(slot)
+        # ``rate_limit_remaining`` remains in the signature for legacy callers.
+        # It is a request/time-window budget, not simultaneous capacity: only
+        # the normalized saturation hint may pause growth; it never rewrites
+        # the configured maximum or shrinks current_limit.
+        _ = rate_limit_remaining
 
         # Step 2: Congestion detection — rejection-primary (429/5xx/timeout).
         # 2026-05-17 — no-auto-detect cloud providers (Ollama Cloud /
@@ -1111,7 +1147,11 @@ class PipelineScheduler:
         # actual queue overflow, which would be a separate signal).
         # We still bump `_last_backoff_time` for cooldown bookkeeping
         # so telemetry and the demand-recovery cadence remain coherent.
-        if is_429_or_timeout and slot.supports_auto_detect is False:
+        if (
+            is_429_or_timeout
+            and slot.supports_auto_detect is False
+            and not slot.reactive_auto_detect
+        ):
             slot._last_backoff_time = time.time()
             slot._last_recovery_time = slot._last_backoff_time
             logger.info(
@@ -1241,6 +1281,13 @@ class PipelineScheduler:
                             slot.node_id, saturation_hint.score,
                             saturation_hint.reason,
                         )
+                    allow_increase = False
+
+                if (
+                    is_cloud
+                    and slot.max_concurrent > 0
+                    and slot.current_limit >= slot.max_concurrent
+                ):
                     allow_increase = False
 
                 if allow_increase:
@@ -1417,6 +1464,38 @@ class PipelineScheduler:
             )
             return {}
 
+    def _provider_supports_reactive_detect(self, node_id: str) -> bool:
+        """Whether a compatible BYOK endpoint supports demand/429 discovery.
+
+        This is intentionally distinct from predictive-header support. Kimi
+        has an explicit published concurrency tier and remains fixed-cap.
+        """
+        if not node_id.startswith("cloud:"):
+            return False
+        try:
+            from prep.services.settings_store import settings
+            config = settings.get("llm_config") or {}
+            endpoint_id = node_id[len("cloud:"):]
+            endpoint = next(
+                (e for e in config.get("saved_endpoints", [])
+                 if e.get("id") == endpoint_id),
+                None,
+            )
+            if not endpoint:
+                return False
+            if str(endpoint.get("provider", "")).lower().strip() != "openai-compatible":
+                return False
+            url = str(endpoint.get("base_url") or endpoint.get("url", "")).lower()
+            return "moonshot.cn" not in url and "moonshot.ai" not in url
+        except Exception:
+            return False
+
+    def _provider_supports_adaptive_detect(self, node_id: str) -> bool:
+        return (
+            self._provider_supports_auto_detect(node_id)
+            or self._provider_supports_reactive_detect(node_id)
+        )
+
     def _provider_supports_auto_detect(self, node_id: str) -> bool:
         """Phase A 8: does this slot's provider expose rate-limit signals?
 
@@ -1477,7 +1556,9 @@ class PipelineScheduler:
                 if "moonshot.cn" in url or "moonshot.ai" in url:
                     table_key = "moonshot_kimi"
                 else:
-                    table_key = "openai"  # OAI-shaped; has rate-limit headers
+                    # A generic OpenAI-shaped transport does not guarantee
+                    # OpenAI's predictive headers. Use reactive Auto instead.
+                    table_key = "openai_compatible"
             else:
                 table_key = {
                     "openai": "openai",
@@ -1496,7 +1577,10 @@ class PipelineScheduler:
             if not table:
                 return True  # warning already logged in the cache loader
             entry = table.get("providers", {}).get(table_key) or {}
-            return bool(entry.get("auto_detect", True))
+            return bool(
+                entry.get("auto_detect", True)
+                and entry.get("discovery_mode", "predictive") != "reactive"
+            )
         except Exception as exc:  # pragma: no cover — best-effort
             logger.warning(
                 "scheduler._provider_supports_auto_detect(%s) failed: %s; "
@@ -1558,6 +1642,8 @@ class PipelineScheduler:
         often single-GPU and can legitimately need to serialize.
         """
         if node_id.startswith("cloud:"):
+            if max_concurrent <= 0 and self._provider_supports_adaptive_detect(node_id):
+                return 1
             return min(3, max(1, max_concurrent))
         return 1
 
@@ -1609,6 +1695,8 @@ class PipelineScheduler:
 
         if is_cloud:
             new_limit = slot.current_limit + 1
+            if slot.max_concurrent > 0:
+                new_limit = min(new_limit, slot.max_concurrent)
             if slot.discovered_ceiling is not None:
                 new_limit = min(new_limit, slot.discovered_ceiling)
         else:
@@ -2375,6 +2463,25 @@ class PipelineScheduler:
             )
             return node
 
+        if provider.lower() == "openai-compatible":
+            try:
+                from prep.services.settings_store import settings
+                config = settings.get("llm_config") or {}
+                endpoint = next(
+                    (ep for ep in config.get("saved_endpoints", [])
+                     if ep.get("id") == endpoint_id),
+                    None,
+                )
+                if endpoint is not None:
+                    node = (
+                        f"cloud:{endpoint_id}" if _is_cloud_endpoint(endpoint)
+                        else f"local:{endpoint_id}"
+                    )
+                    return node
+            except Exception:
+                logger.debug("Compatible endpoint locality lookup failed", exc_info=True)
+            # Legacy callers without saved endpoint identity retain local fallback.
+
         # Ollama / LM Studio: check if this model is cloud-proxied
         try:
             from prep.core.batch_profiles import is_cloud_model_via_ollama
@@ -2575,6 +2682,21 @@ class PipelineScheduler:
                             budget = cap
 
             return budget
+
+    def capacity_for_endpoint(
+        self, endpoint_id: Optional[str], *, cloud: bool,
+    ) -> Optional[int]:
+        """Return exact endpoint capacity without the graph-stage min-3 gate.
+
+        Concept Generate/Validate run one LLM call per task, not a coordinator
+        swarm, so capacities 1 and 2 are valid. No provider-prefix guessing.
+        """
+        if not endpoint_id:
+            return None
+        node_id = f"{'cloud' if cloud else 'local'}:{endpoint_id}"
+        with self._lock:
+            slot = self._slots.get(node_id)
+            return max(1, slot.dynamic_capacity) if slot is not None else None
 
     def full_budget_for_swarm(
         self, provider: str, model: str | None = None,
@@ -2778,7 +2900,32 @@ class PipelineScheduler:
                 "drain_timeout_seconds": self._drain_timeout_seconds,
             }
 
-    def sync_endpoint_concurrency(self) -> None:
+    def reset_adaptive_endpoint(self, node_id: str) -> None:
+        """Reset learned state only for an explicit Auto/provider transition."""
+        with self._lock:
+            slot = self._slots.get(node_id)
+            if slot is None:
+                return
+            before = slot.current_limit
+            slot.current_limit = 5
+            slot.min_limit = 1
+            slot.mode = "jumpstart"
+            slot.success_streak = 0
+            slot.discovered_ceiling = None
+            slot.ceiling_locked_until = 0.0
+            slot._last_backoff_time = 0.0
+            slot._last_recovery_time = 0.0
+            slot._gate_binding_until = 0.0
+            try:
+                concurrency_store().clear(node_id, "__default__")
+            except Exception:
+                logger.debug("Could not clear learned ceiling for %s", node_id)
+            self._record_history(slot, before, 5, "auto_transition")
+            self._wake_slot_waiters(slot)
+
+    def sync_endpoint_concurrency(
+        self, previous_llm_config: Optional[Dict[str, Any]] = None,
+    ) -> None:
         """Live-sync endpoint concurrency from settings into the scheduler.
 
         Phase 72: Called whenever LLM config is saved (e.g. user edits
@@ -2798,17 +2945,34 @@ class PipelineScheduler:
         if not endpoints:
             return
 
+        previous = {
+            ep.get("id"): ep
+            for ep in (previous_llm_config or {}).get("saved_endpoints", [])
+            if isinstance(ep, dict) and ep.get("id")
+        }
         updated = 0
         for ep in endpoints:
             ep_id = ep.get("id")
             if not ep_id:
                 continue
             provider = ep.get("provider", "ollama").lower()
+            cloud_c = max(0, int(ep.get("cloud_concurrency", 1)))
+            previous_ep = previous.get(ep_id)
+            identity_changed = previous_ep is not None and any(
+                previous_ep.get(k) != ep.get(k)
+                for k in ("provider", "url", "base_url")
+            )
+            auto_transition = previous_ep is not None and (
+                int(previous_ep.get("cloud_concurrency", 1) or 0) > 0
+                and cloud_c == 0
+            )
+            if ep_id and (identity_changed or auto_transition):
+                self.reset_adaptive_endpoint(f"cloud:{ep_id}")
             local_c = max(1, int(ep.get("local_concurrency", 1)))
             cloud_c = max(0, int(ep.get("cloud_concurrency", 1)))
 
-            if provider in CLOUD_PROVIDERS:
-                self.configure_node(f"cloud:{ep_id}", max(1, cloud_c))
+            if _is_cloud_endpoint(ep):
+                self.configure_node(f"cloud:{ep_id}", cloud_c)
                 updated += 1
             else:
                 self.configure_node(f"local:{ep_id}", local_c)
@@ -2845,9 +3009,9 @@ class PipelineScheduler:
                 local_c = max(1, int(ep.get("local_concurrency", 1)))
                 cloud_c = max(0, int(ep.get("cloud_concurrency", 1)))
 
-                if provider in CLOUD_PROVIDERS:
+                if _is_cloud_endpoint(ep):
                     # Native cloud: only has a cloud node
-                    self.configure_node(f"cloud:{ep_id}", max(1, cloud_c))
+                    self.configure_node(f"cloud:{ep_id}", cloud_c)
                     created += 1
                 else:
                     # Ollama / LM Studio: local node + cloud node for proxied models

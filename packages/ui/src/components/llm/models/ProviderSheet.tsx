@@ -11,10 +11,10 @@ import {
   PROVIDER_TYPES,
   defaultUrlFor,
   isLocalProviderType,
+  isOllamaCloudUrl,
   needsApiKey,
   ollamaCloudTier,
   planTableKey,
-  usesCloudPlan,
 } from './provider-capacity';
 
 export interface ProviderSheetProps {
@@ -159,8 +159,9 @@ export function ProviderSheet({
     });
   };
 
-  const cloudPlan = usesCloudPlan(form.provider, form.url);
-  const local = isLocalProviderType(form.provider) && !cloudPlan;
+  const ollamaCloud = form.provider === 'ollama' && isOllamaCloudUrl(form.url);
+  const local = isLocalProviderType(form.provider) && !ollamaCloud;
+  const showCapacity = ollamaCloud || local;
   const keyNeeded = needsApiKey(form.provider, form.url);
   const name = form.name.trim() || suggestName(form);
   const canSubmit = !!form.url.trim();
@@ -170,9 +171,9 @@ export function ProviderSheet({
     provider: form.provider,
     url: form.url.trim(),
     api_key: form.apiKey.trim() || undefined,
-    local_concurrency: form.localConcurrency,
-    cloud_concurrency: form.cloudConcurrency,
-    plan_tier: form.planTier,
+    local_concurrency: showCapacity ? form.localConcurrency : 1,
+    cloud_concurrency: form.provider === 'ollama' ? form.cloudConcurrency : 0,
+    plan_tier: showCapacity ? (ollamaCloud ? form.planTier : undefined) : 'auto',
     compute_node_id: form.computeNodeId || null,
   });
 
@@ -299,67 +300,78 @@ export function ProviderSheet({
             )}
           </div>
 
-          <section className="space-y-3 border-t border-border-subtle pt-5">
-            <h3 className="text-sm font-medium text-text">Capacity</h3>
-            {cloudPlan ? (
-              planLimits ? (
-                <PlanDropdown
-                  providerKey={planTableKey(form.provider, form.url)}
-                  value={form.planTier}
-                  customConcurrent={form.cloudConcurrency}
-                  limits={planLimits}
-                  onChange={({ plan_tier, cloud_concurrency }) => set({ planTier: plan_tier || undefined, cloudConcurrency: cloud_concurrency })}
-                />
-              ) : (
-                <Field id={`${uid}-par`} label="Parallel requests" hint="Max calls in flight across all pipeline stages.">
-                  <Select
-                    id={`${uid}-par`}
-                    size="sm"
-                    value={String(form.cloudConcurrency || 1)}
-                    onChange={(e) => set({ cloudConcurrency: Number(e.target.value) })}
-                    options={[1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20].map((n) => ({ value: String(n), label: String(n) }))}
+          {showCapacity && (
+            <section className="space-y-3 border-t border-border-subtle pt-5">
+              <h3 className="text-sm font-medium text-text">Capacity</h3>
+              {ollamaCloud ? (
+                planLimits ? (
+                  <PlanDropdown
+                    providerKey={planTableKey(form.provider, form.url)}
+                    value={form.planTier}
+                    customConcurrent={form.cloudConcurrency}
+                    limits={planLimits}
+                    onChange={({ plan_tier, cloud_concurrency }) => set({ planTier: plan_tier || undefined, cloudConcurrency: cloud_concurrency })}
                   />
-                </Field>
-              )
-            ) : local ? (
-              <div className="grid grid-cols-2 gap-3">
-                <Field id={`${uid}-gpu`} label="Models loaded at once" hint="Bound by GPU memory.">
-                  <Select id={`${uid}-gpu`} size="sm" value={String(form.localConcurrency)} onChange={(e) => set({ localConcurrency: Number(e.target.value) })} options={[1, 2, 3, 4].map((n) => ({ value: String(n), label: String(n) }))} />
-                </Field>
-                {form.provider === 'ollama' && (
-                  <Field id={`${uid}-cr`} label="Cloud-routed calls" hint={`Ollama Cloud plan: ${ollamaCloudTier(form.cloudConcurrency)}`}>
+                ) : (
+                  <Field id={`${uid}-par`} label="Ollama Cloud concurrency" hint={`Ollama Cloud plan: ${ollamaCloudTier(form.cloudConcurrency || 1)}`}>
                     <Select
-                      id={`${uid}-cr`}
+                      id={`${uid}-par`}
                       size="sm"
-                      value={String(form.cloudConcurrency)}
+                      value={String(Math.max(1, Math.min(10, form.cloudConcurrency || 1)))}
                       onChange={(e) => set({ cloudConcurrency: Number(e.target.value) })}
-                      options={[{ value: '0', label: 'None' }, ...Array.from({ length: 10 }, (_, i) => ({ value: String(i + 1), label: String(i + 1) }))]}
+                      options={[
+                        { value: '1', label: '1 (free)' },
+                        { value: '2', label: '2' },
+                        { value: '3', label: '3 (pro)' },
+                        { value: '4', label: '4' },
+                        { value: '5', label: '5' },
+                        { value: '6', label: '6' },
+                        { value: '7', label: '7' },
+                        { value: '8', label: '8' },
+                        { value: '9', label: '9' },
+                        { value: '10', label: '10 (max)' },
+                      ]}
                     />
                   </Field>
-                )}
-              </div>
-            ) : (
-              <p className="text-sm text-text-muted">No capacity settings for this provider type.</p>
-            )}
+                )
+              ) : (
+                <div className="grid grid-cols-2 gap-3">
+                  <Field id={`${uid}-gpu`} label="Models loaded at once" hint="Bound by GPU memory.">
+                    <Select id={`${uid}-gpu`} size="sm" value={String(form.localConcurrency)} onChange={(e) => set({ localConcurrency: Number(e.target.value) })} options={[1, 2, 3, 4].map((n) => ({ value: String(n), label: String(n) }))} />
+                  </Field>
+                  {form.provider === 'ollama' && (
+                    <Field id={`${uid}-cr`} label="Cloud-routed calls" hint={`Ollama Cloud plan: ${ollamaCloudTier(form.cloudConcurrency)}`}>
+                      <Select
+                        id={`${uid}-cr`}
+                        size="sm"
+                        value={String(form.cloudConcurrency)}
+                        onChange={(e) => set({ cloudConcurrency: Number(e.target.value) })}
+                        options={[{ value: '0', label: 'None' }, ...Array.from({ length: 10 }, (_, i) => ({ value: String(i + 1), label: String(i + 1) }))]}
+                      />
+                    </Field>
+                  )}
+                </div>
+              )}
 
-            {form.provider === 'ollama' && local && form.localConcurrency + form.cloudConcurrency > 1 && (
-              <p className="flex items-start gap-2 text-xs text-text-muted">
-                <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0 text-warning" aria-hidden />
-                <span>
-                  Start Ollama with <code className="font-mono text-text">OLLAMA_NUM_PARALLEL={form.localConcurrency + form.cloudConcurrency}</code>, or requests will queue one at a time.
-                </span>
-              </p>
-            )}
+              {form.provider === 'ollama' && local && form.localConcurrency + form.cloudConcurrency > 1 && (
+                <p className="flex items-start gap-2 text-xs text-text-muted">
+                  <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0 text-warning" aria-hidden />
+                  <span>
+                    Start Ollama with <code className="font-mono text-text">OLLAMA_NUM_PARALLEL={form.localConcurrency + form.cloudConcurrency}</code>, or requests will queue one at a time.
+                  </span>
+                </p>
+              )}
 
-            {cloudPlan && isEdit && (
-              <ProbeButton
-                endpointId={endpoint!.id}
-                baseUrl={baseUrl}
-                burstSize={20}
-                onApply={(n) => set({ cloudConcurrency: n, planTier: 'custom' })}
-              />
-            )}
-          </section>
+              {ollamaCloud && isEdit && (
+                <ProbeButton
+                  endpointId={endpoint!.id}
+                  baseUrl={baseUrl}
+                  burstSize={20}
+                  onApply={(n) => set({ cloudConcurrency: n, planTier: 'custom' })}
+                />
+              )}
+            </section>
+          )}
 
           {computeNodes && computeNodes.length > 0 && (
             <section className="space-y-3 border-t border-border-subtle pt-5">

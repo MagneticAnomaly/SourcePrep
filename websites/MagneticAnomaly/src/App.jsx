@@ -462,24 +462,31 @@ function CommLink() {
   return (
     <>
       <div id="gap-to-commlink" className="h-[150vh] pointer-events-none" />
-      <section id="commlink" className="w-full py-32 px-6 relative z-10">
-        <div className="max-w-2xl mx-auto glass-panel rounded-[3rem] p-10 md:p-16 text-center">
-          <h3 className="font-mono text-sm tracking-[0.2em] text-titan mb-6">// CONTACT US</h3>
-          <p className="font-mono text-telemetry text-sm md:text-base mb-10">For inquiries, contact:</p>
+      <section id="commlink" className="w-full py-12 sm:py-16 px-4 sm:pl-6 sm:pr-36 lg:px-36 xl:px-6 relative z-10">
+        <div className="max-w-3xl mx-auto rounded-2xl border border-white/10 bg-[#030305]/80 backdrop-blur-[8px] px-6 py-5 sm:px-8 sm:py-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-5 transition-colors duration-300 hover:border-white/15">
+          <div className="min-w-0 text-left">
+            <h2 className="font-sans font-bold text-xl sm:text-2xl text-ice tracking-wide leading-tight">
+              Contact
+            </h2>
+            <p className="font-mono text-xs sm:text-sm text-telemetry/90 mt-1.5 leading-relaxed">
+              Questions, inquiries, or collaborations.
+            </p>
+          </div>
           {/* Email intentionally HIDDEN behind the button — it lives only in
               the href. TODO(Eric): questions@magneticanomaly.llc must be
               CREATED in the hosting panel before it can receive mail —
               tracked in docs/email-strategy/MASTER_EMAIL_AUDIT.md */}
           <a
             href="mailto:questions@magneticanomaly.llc"
-            className="group inline-flex items-center font-mono font-bold text-sm uppercase tracking-widest bg-titan hover:bg-titan/80 text-void px-12 py-4 rounded-xl transition-colors"
+            className="group inline-flex items-center justify-center w-full sm:w-auto px-6 py-3 rounded-xl bg-white/5 hover:bg-titan border border-white/10 hover:border-titan text-titan hover:text-void font-mono text-xs font-bold uppercase tracking-widest transition-colors duration-200 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-titan focus-visible:ring-offset-2 focus-visible:ring-offset-void"
           >
-            Email Us <ArrowRight className="w-4 h-4 ml-2 group-hover:translate-x-1 transition-transform" />
+            Email <ArrowRight className="w-4 h-4 ml-2 group-hover:translate-x-0.5 transition-transform" />
           </a>
+        </div>
 
-          {/* PARKED (2026-09-21): FAQ + secure contact form. Uncomment the
-              state/handler above to re-enable.
-          <div className="max-w-7xl mx-auto glass-panel rounded-[3rem] p-8 md:p-16">
+        {/* PARKED (2026-09-21): FAQ + secure contact form. Uncomment the
+            state/handler above to re-enable.
+        <div className="max-w-7xl mx-auto glass-panel rounded-[3rem] p-8 md:p-16">
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-16">
 
               [FAQ]
@@ -541,67 +548,80 @@ function CommLink() {
             </div>
           </div>
           */}
-        </div>
       </section>
     </>
   );
 }
 
-function SystemIndex() {
+function DirectoryFooter() {
   // Derived from the single source of truth (`panels`). Only status==='live'
-  // panels appear in the footer. All 5 apps are live (Halbert, Applivation,
+  // panels appear in the directory. All 5 apps are live (Halbert, Applivation,
   // SourcePrep, HomeColab, DebateHaus — DinnerVision is parked in a comment in
-  // panels-data.js), so the footer lists 5. If a panel is ever marked
+  // panels-data.js), so the directory lists 5. If a panel is ever marked
   // 'placeholder', it is excluded here (no dead "Visit Website" link).
   const apps = panels
     .filter((p) => p.status === 'live')
     .map((p) => ({ name: p.name, icon: p.icon, url: p.url, tagline: p.tagline }));
 
   return (
-    <div id="gap-to-footer" className="min-h-[100vh] flex flex-col items-center px-6 relative z-10 w-full pb-24 md:pb-32">
-      {/* Anchored to the TOP of the block, not centered: the Directory nav
-          stop snaps to this list's top (see stops.js snapToTop), so the dead
-          space a mt-64 + justify-center layout created breaks that landing. */}
-      <div id="system-index" className="max-w-3xl w-full pt-20 md:pt-24 relative z-20">
-        <div className="flex flex-col space-y-3">
-          {apps.map((app) => (
-            <div key={app.name} className="flex flex-col sm:flex-row items-start sm:items-center justify-between p-6 rounded-2xl border border-white/5 bg-[#030305]/80 backdrop-blur-[7px] transition-colors duration-300 hover:border-white/10 gap-6 sm:gap-4">
-              <div className="flex items-center space-x-6">
-                <div className="w-16 h-16 sm:w-14 sm:h-14 rounded-xl overflow-hidden bg-void border border-white/10 flex-shrink-0">
-                  <img src={app.icon} alt={app.name} className="w-full h-full object-cover" />
+    // Single full-viewport final screen ("fake full-screen" container) holding
+    // both the app directory and the bottom footer stripe so all 5 apps and the
+    // footer fit together cleanly on the final screen across desktop, tablet,
+    // and mobile without pushing the top apps off-screen.
+    <section
+      id="gap-to-footer"
+      className="relative z-10 w-full min-h-screen min-h-[100dvh] flex flex-col justify-between overflow-clip"
+    >
+      <div className="flex-1 flex flex-col items-center justify-center w-full px-4 sm:pl-6 sm:pr-36 lg:px-36 xl:px-6 pt-14 sm:pt-16 pb-4 sm:pb-5">
+        <div id="system-index" className="max-w-3xl w-full relative z-20">
+          <div className="flex flex-col gap-2 sm:gap-2.5">
+            {apps.map((app) => (
+              <a
+                key={app.name}
+                href={app.url}
+                target="_blank"
+                rel="noreferrer"
+                className="group flex items-center justify-between gap-3 sm:gap-4 px-3 py-2.5 sm:px-5 sm:py-3 md:px-6 md:py-3.5 rounded-2xl border border-white/5 bg-[#030305]/80 backdrop-blur-[7px] transition-colors duration-300 hover:border-white/15 hover:bg-[#030305]/90"
+              >
+                <div className="flex items-center gap-3 sm:gap-4 md:gap-5 min-w-0">
+                  <div className="w-10 h-10 sm:w-11 sm:h-11 md:w-12 md:h-12 aspect-square rounded-xl overflow-hidden bg-void border border-white/10 shrink-0">
+                    <img src={app.icon} alt={app.name} className="block w-full h-full object-cover" />
+                  </div>
+                  <div className="min-w-0">
+                    <h4 className="text-ice font-bold text-sm sm:text-base md:text-lg font-sans tracking-wide leading-tight mb-0.5">
+                      {app.name}
+                    </h4>
+                    <p className="text-telemetry/85 font-mono text-[11px] sm:text-xs md:text-sm leading-snug">
+                      {app.tagline}
+                    </p>
+                  </div>
                 </div>
-                <div>
-                  <h4 className="text-ice font-bold text-lg font-sans tracking-wide mb-1">{app.name}</h4>
-                  <p className="text-telemetry/80 font-mono text-sm">{app.tagline}</p>
-                </div>
-              </div>
-              <a href={app.url} target="_blank" rel="noreferrer" className="w-full sm:w-auto mt-2 sm:mt-0 px-6 py-3 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-titan font-mono text-xs tracking-widest uppercase inline-flex items-center justify-center transition-all group shrink-0">
-                Visit Website
-                <ArrowRight className="w-4 h-4 ml-2 group-hover:translate-x-1 transition-transform" />
+                <span className="inline-flex items-center justify-center shrink-0 w-9 h-9 sm:w-auto sm:h-auto sm:px-4 sm:py-2 md:px-5 md:py-2.5 rounded-xl bg-white/5 group-hover:bg-white/10 border border-white/10 text-titan font-mono text-[11px] md:text-xs tracking-widest uppercase transition-colors">
+                  <span className="hidden sm:inline">Visit Website</span>
+                  <ArrowRight className="w-4 h-4 sm:ml-2 group-hover:translate-x-0.5 transition-transform" />
+                </span>
               </a>
-            </div>
-          ))}
+            ))}
+          </div>
         </div>
       </div>
-    </div>
-  );
-}
 
-function Footer() {
-  return (
-    <footer className="relative z-10 border-t border-white/5 bg-[#030305]/80 backdrop-blur-[7px] pt-10 pb-6 px-6 font-mono text-xs text-telemetry">
-      <div className="max-w-7xl mx-auto mb-10 pt-8">
-        <div>
-          <h2 className="font-sans font-bold text-lg text-ice tracking-widest mb-4">MAGNETIC ANOMALY</h2>
-          <p className="mb-2">ENTITY: MAGNETIC ANOMALY LLC.</p>
-          <p>ORIGIN: CLINTON HILL, BROOKLYN</p>
-          <p>COORDS: 40.6895° N, 73.9646° W</p>
+      {/* Bottom footer stripe — flush left at px-6 so all footer typography
+          aligns directly with the fixed top-left MAGNETIC ANOMALY wordmark */}
+      <footer className="relative z-20 w-full shrink-0 border-t border-white/5 bg-[#030305]/80 backdrop-blur-[7px] px-6 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:py-5 text-left">
+        <div className="flex flex-col items-start">
+          <h2 className="font-sans font-bold text-sm sm:text-lg text-ice tracking-widest leading-tight">
+            MAGNETIC ANOMALY
+          </h2>
+          <p className="font-sans text-xs sm:text-sm text-telemetry mt-1 leading-snug">
+            Made in Brooklyn NY, Earth
+          </p>
+          <p className="font-mono text-[11px] text-telemetry/55 mt-2 sm:mt-2.5 leading-snug">
+            &copy; {new Date().getFullYear()} Magnetic Anomaly LLC. All rights reserved.
+          </p>
         </div>
-      </div>
-      <div className="max-w-7xl mx-auto text-center border-t border-white/5 pt-8 opacity-50">
-        &copy; {new Date().getFullYear()} Magnetic Anomaly LLC. All rights reserved.
-      </div>
-    </footer>
+      </footer>
+    </section>
   );
 }
 
@@ -801,14 +821,15 @@ export default function App() {
     if (!stop || isNavigatingRef.current || stopIndex === activeStop) return;
 
     // Snap target: normally the pinned trigger's measured start. Stops with
-    // snapToTop instead anchor the named element's top 80px below the
-    // viewport top (clamped to the scrollable range) — used by Directory,
-    // whose unpinned content must land on the app list, not a pin start.
+    // snapToTop instead anchor the named element's top (offset by snapOffset,
+    // default 80px) clamped to the scrollable range — used by Directory, whose
+    // unpinned full-screen section lands cleanly at the bottom of the page.
     let targetScrollY = null;
     if (stop.snapToTop) {
       const el = document.getElementById(stop.snapToTop);
       if (el) {
-        const desired = el.getBoundingClientRect().top + currentScrollY() - 80;
+        const offset = stop.snapOffset ?? 80;
+        const desired = el.getBoundingClientRect().top + currentScrollY() - offset;
         const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
         targetScrollY = Math.min(Math.max(desired, 0), maxScroll);
       }
@@ -840,8 +861,14 @@ export default function App() {
       pos: stop.pos,
       lookAt: stop.lookAt,
       // Landing in the payloads pin: hard-sync the carousel timeline to its
-      // first-panel resting state so no swipe motion tail survives the fade-in
-      sync: stopIndex === 1 ? { id: 'st-payloads', progress: 0 } : null,
+      // first-panel resting state so no swipe motion tail survives the fade-in.
+      // Landing on Directory: hard-sync the footer reveal to its settled state.
+      sync:
+        stopIndex === 1
+          ? { id: 'st-payloads', progress: 0 }
+          : stopIndex === 4
+            ? { id: 'st-footer-reveal', progress: 1 }
+            : null,
       onArrive: () => { if (stopIndex === 1) setActivePanel(0); },
     });
   }, [activeStop, flyCameraAndSnap]);
@@ -1153,6 +1180,7 @@ export default function App() {
       yPercent: 100,
       ease: "none",
       scrollTrigger: {
+        id: "st-footer-reveal",
         trigger: "#gap-to-footer",
         start: "top bottom",
         end: "bottom bottom",
@@ -1196,8 +1224,7 @@ export default function App() {
             <Payloads />
             <Manifesto />
             <CommLink />
-            <SystemIndex />
-            <Footer />
+            <DirectoryFooter />
           </div>
         </div>
       </div>

@@ -73,20 +73,14 @@ class OpenAIDiscoveryAdapter:
                 reason="openai headers absent — no predictive signal",
             )
 
-        # Take the LARGER remaining-fraction (= less saturated of the two
-        # budgets). Saturation = 1 - that.
-        best_remaining = max(ratios)
-        score = _clamp_score(1.0 - best_remaining)
+        # Either RPM or TPM can independently reject a request: use the most
+        # constrained available bucket, not the healthier of the two.
+        worst_remaining = min(ratios)
+        score = _clamp_score(1.0 - worst_remaining)
 
-        # ``suggested_max`` heuristic: half of remaining requests. This keeps
-        # 50% headroom for sustained growth without 429s. We only set it
-        # when we have a concrete remaining-requests reading; the tokens
-        # path alone does not directly translate to a request count.
+        # Remaining RPM is a time-window budget, not a connection limit.
+        # Saturation only pauses growth; actual 429s trigger backoff.
         suggested_max: Optional[int] = None
-        if rem_req is not None and rem_req > 0:
-            suggested_max = max(1, rem_req // 2)
-        elif rem_req == 0:
-            suggested_max = 1
 
         reason = (
             f"openai remaining_req={rem_req} limit_req={lim_req} "

@@ -1613,6 +1613,29 @@ class WorkerFactory:
         return worker
 
     @staticmethod
+    def _concepts_capacity(llm_client: Any, project_id: str) -> Optional[int]:
+        """Resolve Concepts executor capacity without guessing by provider."""
+        if llm_client is None:
+            return None
+        try:
+            from prep.services.pipeline.scheduler import pipeline_scheduler
+            full = pipeline_scheduler.full_budget_for_swarm(
+                llm_client.provider, llm_client.model, project_id=project_id,
+            )
+            if full is not None:
+                return max(1, full)
+            cloud = (
+                llm_client.provider in {"openai", "anthropic", "openai-compatible", "google"}
+                or str(llm_client.model).lower().endswith(":cloud")
+            )
+            return pipeline_scheduler.capacity_for_endpoint(
+                getattr(llm_client, "endpoint_id", None), cloud=cloud,
+            )
+        except Exception:
+            logger.debug("Concepts scheduler capacity unavailable", exc_info=True)
+            return None
+
+    @staticmethod
     def _concepts_worker(project_id: str):
         """Seed concepts from atlas + modules + audit data."""
         def worker(slot: BuildSlot, progress_cb: Callable) -> Dict[str, Any]:
@@ -1660,16 +1683,22 @@ class WorkerFactory:
             # layer already has rows. Pass 3 (concept_synthesizer) runs
             # regardless so the cross-cutting concept layer stays current
             # without forcing a full re-seed.
+            from prep.core.concept_synthesizer import _rationale_fingerprint
             stats = concept_store.get_stats(project_id)
             rationale_count = stats.get("module_rationale_count", stats.get("total", 0))
+            _rat_n, rationale_max_ts = _rationale_fingerprint(project_id)
+            manifest_existed = manifest_path.is_file()
             should_skip_seeder = False
-            if manifest_path.is_file() and rationale_count > 0 and input_paths:
-                manifest_mtime = manifest_path.stat().st_mtime
+            if rationale_count > 0 and input_paths:
                 input_mtimes = [
                     p.stat().st_mtime for p in input_paths if p.is_file()
                 ]
                 if input_mtimes:
-                    should_skip_seeder = manifest_mtime > max(input_mtimes)
+                    latest_input_mtime = max(input_mtimes)
+                    if manifest_existed and manifest_path.stat().st_mtime > latest_input_mtime:
+                        should_skip_seeder = True
+                    elif rationale_max_ts > latest_input_mtime:
+                        should_skip_seeder = True
 
             if should_skip_seeder:
                 log_cb(
@@ -1750,14 +1779,30 @@ class WorkerFactory:
                 project_name = project_obj.name or ""
 
                 log_cb("Generating concepts via swarm (Pass 2)", 1, 4)
+                concept_capacity = WorkerFactory._concepts_capacity(llm_client, project_id)
+                frontier_byok = llm_client.provider in {
+                    "openai", "anthropic", "openai-compatible",
+                }
+                effective_rationale_n = max(rationale_count, concepts_created)
+                # Scale worker fan-out to repo complexity: 12 per-category workers
+                # on a small (<120 rationale) repo forces niche categories to
+                # scrape single-file trivia and setup docs; 3-axis fan-out
+                # (intent / rules / implementation) produces tighter synthesis.
+                target_swarm_size = 10 if (frontier_byok and effective_rationale_n >= 120) else 3
                 gen_report = synthesize_concepts_swarm(
                     project_id,
                     llm=llm_client,
-                    swarm_size=3,            # default 3-axis fan-out
+                    swarm_size=target_swarm_size,
+                    max_workers=concept_capacity,
                     idx_dir=idx_dir,
                     project_root=project_root,
                     project_name=project_name,
                     save=False,               # hand off to Validate
+                    force=(
+                        (not should_skip_seeder)
+                        or (not manifest_existed)
+                        or not (idx_dir / "concept_generate_manifest.json").is_file()
+                    ),
                 )
                 synth_emitted = gen_report.candidates_after_dedup
                 if gen_report.skipped_fresh:
@@ -1772,10 +1817,16 @@ class WorkerFactory:
                     )
 
                 if gen_report.concepts and not gen_report.skipped_fresh:
-                    # Reload grounding for Validate. Cheap relative to
-                    # LLM cost — JSON reads + concept_store row pull.
+                    from prep.core.concept_editorial_curator import (
+                        curate_validated_concepts,
+                    )
+
+                    # Reload grounding for Validate + Editorial Curator with
+                    # project_root so Validate inspects code slices and runs
+                    # deterministic disk/centrality verification.
                     grounding = load_grounding(
                         project_id, idx_dir=idx_dir, project_name=project_name,
+                        project_root=project_root,
                     )
                     docs = load_or_build_docs_grounding(
                         project_id, idx_dir=idx_dir, project_root=project_root,
@@ -1788,14 +1839,33 @@ class WorkerFactory:
                         grounding=grounding,
                         docs=docs,
                         idx_dir=idx_dir,
+                        project_root=project_root,
+                        replace_existing=False,
+                        save=False,
+                        max_workers=min(
+                            len(gen_report.concepts), concept_capacity or 5,
+                        ),
                     )
-                    val_activated = val_report.activated
                     val_triaged = val_report.triaged
                     val_archived = val_report.archived
                     val_parse_failures = val_report.parse_failures
-                    synth_saved = val_report.saved
+
+                    log_cb("Curating architectural concepts (Pass 3.5)", 3, 4)
+                    cur_report = curate_validated_concepts(
+                        project_id,
+                        val_report.validated_items,
+                        llm=llm_client,
+                        grounding=grounding,
+                        idx_dir=idx_dir,
+                        replace_existing=True,
+                    )
+                    val_activated = cur_report.curated_active
+                    val_triaged += cur_report.demoted_to_triage
+                    val_archived += cur_report.dropped_leaf
+                    synth_saved = cur_report.saved
                     log_cb(
-                        f"Validated: {val_activated} active, "
+                        f"Curated: {cur_report.curated_active} active "
+                        f"(from {val_report.activated} validated), "
                         f"{val_triaged} triage, {val_archived} archived",
                         3, 4,
                     )
@@ -1831,7 +1901,10 @@ class WorkerFactory:
                 from prep.core.concept_promotion_pipeline import run_pass4_gate
                 log_cb("Gating remaining seeds (Pass 4)", 3, 4)
                 gate_report = run_pass4_gate(
-                    project_id, idx_dir=idx_dir, kind="concept",
+                    project_id,
+                    idx_dir=idx_dir,
+                    kind="concept",
+                    status_filter="seed",
                 )
                 gate_activated = gate_report.activated
                 gate_triaged = gate_report.triaged
@@ -2107,6 +2180,8 @@ class WorkerFactory:
 
             saved = 0
             try:
+                if hasattr(antibody_store, "clear_derived"):
+                    antibody_store.clear_derived(project_id)
                 saved = antibody_store.save_many(project_id, antibodies)
             except Exception as e:
                 logger.warning(

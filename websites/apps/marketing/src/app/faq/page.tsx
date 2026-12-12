@@ -285,7 +285,7 @@ const faqs: FAQItem[] = [
       <div className="space-y-4">
         {/* MAINTENANCE: To prevent drift, refer to model families (e.g. 'Claude Sonnet', 'Gemini Pro') rather than specific versions (e.g. '3.5', '1.5') */}
         <p>For the absolute best results, we recommend bringing your own API key (BYOK) for frontier cloud models like Anthropic Claude Sonnet, OpenAI reasoning models, or Google Gemini Pro. These models have massive context windows and superior reasoning capabilities for complex codebase analysis.</p>
-        <p>However, if strict data privacy is required (e.g., enterprise compliance, air-gapped environments), you can easily connect local models via Ollama. SourcePrep is designed to support both seamlessly. The code <em>index</em> itself always remains 100% local on your machine.</p>
+        <p>For strict data privacy (enterprise compliance, air-gapped environments), connect local models via Ollama. Both modes work from the same index: the code <em>index</em> always stays local on your machine, regardless of which LLM answers.</p>
       </div>
     ),
   },

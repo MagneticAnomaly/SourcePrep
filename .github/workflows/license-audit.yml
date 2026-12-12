@@ -14,8 +14,24 @@ name: License Audit
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+      - '.claude/**'
+      - '.agents/**'
+      - '.impeccable/**'
+      - '.sourceprep/**'
+      - 'websites/MagneticAnomaly/**'
   pull_request:
     branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+      - '.claude/**'
+      - '.agents/**'
+      - '.impeccable/**'
+      - '.sourceprep/**'
+      - 'websites/MagneticAnomaly/**'
   schedule:
     # Weekly on Monday at 07:00 UTC (offset from security-audit's 06:00).
     - cron: '0 7 * * 1'
@@ -28,6 +44,7 @@ concurrency:
 jobs:
   cargo-deny:
     name: cargo deny (engine licenses)
+    if: github.repository == 'MagneticAnomaly/SourcePrep'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -54,6 +71,7 @@ jobs:
 
   cargo-deny-tauri:
     name: cargo deny (desktop app licenses)
+    if: github.repository == 'MagneticAnomaly/SourcePrep'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -78,6 +96,7 @@ jobs:
 
   python-license-check:
     name: pip-licenses (Python deps)
+    if: github.repository == 'MagneticAnomaly/SourcePrep'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -103,6 +122,7 @@ jobs:
 
   npm-license-check:
     name: npm ls (workspace deps)
+    if: github.repository == 'MagneticAnomaly/SourcePrep'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

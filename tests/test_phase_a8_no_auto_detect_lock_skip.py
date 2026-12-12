@@ -271,10 +271,11 @@ def test_resolver_kimi_via_openai_compatible(monkeypatch) -> None:
     ) is False
 
 
-def test_resolver_openai_compatible_unknown_host_defaults_to_oai(monkeypatch) -> None:
-    """A generic openai-compatible endpoint (not Moonshot) is treated as
-    OpenAI for auto-detect purposes — the OAI shape implies rate-limit
-    headers.  Conservative: don't disable AIMD when we can't classify.
+def test_resolver_openai_compatible_unknown_host_uses_reactive_auto(monkeypatch) -> None:
+    """Generic OpenAI-shaped APIs do not guarantee predictive headers.
+
+    They use demand/429 discovery instead of inheriting direct OpenAI's
+    header-rich classification. Recognized headers may still inform a hint.
     """
     from prep.services.pipeline.scheduler import pipeline_scheduler
     _seed_settings_endpoints(monkeypatch, [
@@ -285,6 +286,9 @@ def test_resolver_openai_compatible_unknown_host_defaults_to_oai(monkeypatch) ->
         },
     ])
     assert pipeline_scheduler._provider_supports_auto_detect(
+        "cloud:generic"
+    ) is False
+    assert pipeline_scheduler._provider_supports_reactive_detect(
         "cloud:generic"
     ) is True
 

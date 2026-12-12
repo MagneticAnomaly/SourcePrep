@@ -9,6 +9,7 @@ export interface PlanLimitProvider {
   label: string;
   auto_detect: boolean;
   auto_detect_reason?: string;
+  discovery_mode?: 'predictive' | 'reactive';
   tiers: PlanLimitTier[];
 }
 
@@ -92,11 +93,15 @@ export function PlanDropdown(props: PlanDropdownProps) {
           <option value="" disabled>— pick a plan —</option>
         )}
         {provider.auto_detect && (
-          <option value={SENTINEL_AUTO}>Auto-detect from headers (recommended)</option>
+          <option value={SENTINEL_AUTO}>
+            {provider.discovery_mode === 'reactive'
+              ? 'Auto — adaptive from demand and rate limits (recommended)'
+              : 'Auto — adaptive using rate-limit headers (recommended)'}
+          </option>
         )}
         {provider.tiers.map((t) => (
           <option key={t.tier_key} value={t.tier_key}>
-            {t.tier_label} ({t.concurrent} concurrent)
+            {t.tier_label} — custom worker cap ({t.concurrent})
           </option>
         ))}
         <option value={SENTINEL_CUSTOM}>Custom…</option>

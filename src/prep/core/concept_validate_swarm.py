@@ -19,6 +19,7 @@ synthesizer-self-tier-mapping behavior with an actual quality check.
 from __future__ import annotations
 
 import logging
+import re
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
@@ -26,9 +27,15 @@ from pathlib import Path
 from typing import Any, Iterable, Optional
 
 from .concept_synthesizer import (
+    FileCentrality,
     Grounding,
     SynthesizedConcept,
     TIER_TO_CONFIDENCE,
+    clean_anchor_path,
+    extract_meaningful_code_slice,
+    is_archived_or_fixture_anchor,
+    is_doc_anchor_path,
+    order_code_anchors_first,
 )
 from .concept_validate_prompt import (
     ValidationVerdict,
@@ -58,7 +65,276 @@ class ValidateSwarmReport:
     parse_failures: int = 0
     failed_workers: int = 0
     saved: int = 0
+    effective_max_workers: int = 0
     elapsed_seconds: float = 0.0
+    validated_items: list[dict] = field(default_factory=list)
+
+
+_IDENTIFIER_RE = re.compile(
+    r"`([A-Za-z_][A-Za-z0-9_./:-]{2,50})`"
+    r"|\b([A-Z][a-z0-9]+(?:[A-Z][A-Za-z0-9]+)+)\b"
+    r"|\b([a-z][A-Za-z0-9]+(?:[A-Z][A-Za-z0-9]+)+)\b"
+    r"|\b([a-z_][a-z0-9_]{3,40})\b"
+    r"|\b(SIGINT|SIGTERM|dlopen|dlsym|CoreAudio|CoreBluetooth|CoreMIDI|IOKit|DDC)\b"
+)
+_GENERIC_IDENT_STOP = frozenset({
+    "this", "that", "with", "from", "into", "when", "where", "which",
+    "their", "there", "these", "those", "because", "rather", "than",
+    "only", "must", "never", "always", "should", "would", "could",
+    "code", "file", "files", "module", "modules", "system", "project",
+    "concept", "claim", "refuted", "grep", "search", "verify", "check",
+    "confirm", "exists", "absent", "present", "pattern", "architecture",
+    "constraint", "decision", "tradeoff", "technical", "security",
+    "true", "false", "none", "null", "string", "array", "object",
+    "function", "method", "class", "struct", "protocol", "implementation",
+})
+_RAW_GREP_PREFIX_RE = re.compile(
+    r"^\s*(?:run\s+)?`?(?:rg|grep)\b[^—\n]*(?:—|--|\.\s+(?:if|any|confirm|verify))",
+    re.IGNORECASE,
+)
+
+
+def _extract_candidate_identifiers(cand: SynthesizedConcept) -> list[str]:
+    """Extract code identifiers and domain symbols mentioned in a candidate."""
+    blob = " ".join([
+        cand.title or "",
+        cand.refined_content or cand.content or "",
+        cand.falsification or "",
+        cand.counter_evidence or "",
+    ])
+    found: list[str] = []
+    for m in _IDENTIFIER_RE.finditer(blob):
+        tok = next((g for g in m.groups() if g), "")
+        tok = tok.strip("`()[]{}:.,")
+        if "/" in tok or tok.endswith((".py", ".swift", ".ts", ".tsx", ".js", ".md")):
+            continue
+        if len(tok) < 3 or tok.lower() in _GENERIC_IDENT_STOP:
+            continue
+        if tok not in found:
+            found.append(tok)
+        if len(found) >= 14:
+            break
+    return found
+
+
+def _verify_candidate_against_source(
+    cand: SynthesizedConcept,
+    project_root: Path,
+    identifiers: list[str],
+    centrality_map: Optional[dict[str, FileCentrality]] = None,
+) -> str:
+    """Deterministically verify anchor existence and identifier presence on disk."""
+    lines: list[str] = []
+    existing_files: list[tuple[str, Path]] = []
+    missing_anchors: list[str] = []
+    for raw_anc in cand.anchors:
+        anc = clean_anchor_path(raw_anc)
+        if not anc:
+            continue
+        fp = project_root / anc
+        if fp.exists():
+            if fp.is_file():
+                existing_files.append((anc, fp))
+            elif fp.is_dir():
+                lines.append(f"- anchor `{anc}`: directory exists")
+        else:
+            missing_anchors.append(anc)
+
+    if missing_anchors:
+        lines.append(f"- MISSING anchors on disk: {', '.join(missing_anchors)}")
+    if existing_files:
+        lines.append(
+            "- verified anchors on disk: "
+            + ", ".join(rel for rel, _ in existing_files[:6])
+        )
+
+    for rel, fp in existing_files[:6]:
+        if is_doc_anchor_path(rel):
+            continue
+        try:
+            txt = fp.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        hit_summaries: list[str] = []
+        zero_terms: list[str] = []
+        for ident in identifiers[:10]:
+            cnt = txt.count(ident)
+            if cnt == 0:
+                cnt_ci = txt.lower().count(ident.lower())
+                if cnt_ci > 0:
+                    hit_summaries.append(f"{ident}~{cnt_ci}")
+                else:
+                    zero_terms.append(ident)
+            else:
+                hit_summaries.append(f"{ident}={cnt}")
+        detail = f"matches({', '.join(hit_summaries[:6])})" if hit_summaries else "matches(none)"
+        if zero_terms:
+            detail += f"; absent({', '.join(zero_terms[:4])})"
+        cent_note = ""
+        if centrality_map:
+            fc = centrality_map.get(rel, FileCentrality())
+            if fc.is_isolated_leaf:
+                cent_note = " [ISOLATED LEAF: in_degree=0, out_degree=0]"
+            elif fc.importing_subsystems >= 3 or fc.in_degree >= 5:
+                cent_note = (
+                    f" [CORE HUB: imported across {fc.importing_subsystems} subsystems, "
+                    f"in_degree={fc.in_degree}, out_degree={fc.out_degree}]"
+                )
+            else:
+                cent_note = (
+                    f" [graph: importing_subsystems={fc.importing_subsystems}, "
+                    f"in_degree={fc.in_degree}, out_degree={fc.out_degree}]"
+                )
+        lines.append(f"- `{rel}` ({len(txt.splitlines())} lines){cent_note}: {detail}")
+
+    return "\n".join(lines)
+
+
+_BOILERPLATE_ANCHOR_NAMES = frozenset({
+    "code_signing.md", "sparkle_setup.md", "appcast.xml", "appcast-template.xml",
+    "changelog.md", "contributing.md", "license", "license.md", "security.md",
+})
+_PHASE_PATH_RE = re.compile(r"(?:^|/)phase[_-]?\d+", re.IGNORECASE)
+_META_DOC_TITLE_RE = re.compile(
+    r"(?:^phase\s+\d+\b|verification\s+ledger|numbered\s+document\s+series|"
+    r"evidence\s+corpus|document-don't-fix|calibration\s+worksheet)",
+    re.IGNORECASE,
+)
+_APP_CODE_EXTS = (
+    ".swift", ".py", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs",
+    ".rs", ".go", ".kt", ".kts", ".java", ".c", ".cc", ".cpp", ".h", ".hpp",
+    ".cs", ".rb", ".php", ".dart", ".scala", ".zig", ".ex", ".exs", ".lua",
+)
+
+
+def _is_release_ceremony_boilerplate(cand: SynthesizedConcept) -> bool:
+    """True when a candidate only anchors to archived/legacy snapshots or has zero
+    application code anchors and only restates release/signing setup checklists.
+    """
+    cleaned = [clean_anchor_path(a) for a in cand.anchors if clean_anchor_path(a)]
+    if not cleaned:
+        return False
+    if all(is_archived_or_fixture_anchor(a) for a in cleaned):
+        return True
+    if any(a.lower().endswith(_APP_CODE_EXTS) for a in cleaned):
+        return False
+    basenames = {Path(a).name.lower() for a in cleaned}
+    if basenames and basenames.issubset(_BOILERPLATE_ANCHOR_NAMES | {"build-dmg.sh"}):
+        return True
+    if all(is_doc_anchor_path(a) for a in cleaned):
+        if _META_DOC_TITLE_RE.search(cand.title or ""):
+            return True
+        if (
+            cand.category in ("process", "epistemic", "brand")
+            and all(_PHASE_PATH_RE.search(a) for a in cleaned)
+        ):
+            return True
+    blob = f"{cand.title} {cand.refined_content or cand.content}".lower()
+    if basenames == {"package.swift"} and any(
+        kw in blob for kw in ("pinned to exact", "pinned to an exact", "exact version")
+    ):
+        return True
+    return False
+
+
+_NEGATIVE_BOUNDARY_TITLE_WORDS = (
+    "no ", "not ", "never", "without", "rather than", "instead of",
+    "isolated", "separate", "projection", "stateless", "avoid", "forbid",
+    "exclude", "omit", "drop", "reject",
+)
+_PURE_ABSENCE_VERB_RE = re.compile(
+    r"(?:\b(?:contains?|declares?|defines?|implements?|exposes?|has|have)\s+no\b"
+    r"|\bwithout\s+any\s+[A-Za-z0-9_-]+\s+(?:field|mechanism|guard|check|classification|tier|allowlist|entry)\b"
+    r"|\bno\s+source-code\s+artifact\b)",
+    re.IGNORECASE,
+)
+_BYPASS_SECOND_CLAUSE_RE = re.compile(
+    r"(?:\bwithout\s+(?:invoking|calling|routing|going\s+through)\b"
+    r"|\bbypass(?:es|ing)?\b"
+    r"|\bcalls?\s+\S+\s+.*\bdirectly\b"
+    r"|\bexists?\s+only\s+as\s+prose\b"
+    r"|\bonly\s+documented\b)",
+    re.IGNORECASE,
+)
+
+
+def _falsification_refutes_positive_claim(
+    cand: SynthesizedConcept,
+    verdict: Optional[ValidationVerdict],
+) -> bool:
+    """True when a candidate makes a positive code-mechanism claim in its title,
+    yet Validate's own falsification sentence asserts that the anchor files
+    lack that mechanism (or bypass it directly).
+    """
+    if verdict is None or verdict.verdict not in ("T2", "T3"):
+        return False
+    fals = (verdict.falsification or "").strip()
+    if not fals:
+        return False
+    if re.search(r"\bno\s+source-code\s+artifact\b|\bexists?\s+only\s+as\s+prose\b", fals, re.IGNORECASE):
+        cleaned_ancs = [clean_anchor_path(a) for a in cand.anchors if clean_anchor_path(a)]
+        if any(not is_doc_anchor_path(a) for a in cleaned_ancs) or cand.tier == "T3":
+            return True
+    title_l = (cand.title or "").lower()
+    if any(w in title_l for w in _NEGATIVE_BOUNDARY_TITLE_WORDS):
+        return False
+    clauses = [c.strip() for c in fals.split(";") if c.strip()]
+    first_clause = clauses[0]
+    if not _PURE_ABSENCE_VERB_RE.search(first_clause):
+        return False
+    if len(clauses) > 1:
+        rest = "; ".join(clauses[1:])
+        return bool(_BYPASS_SECOND_CLAUSE_RE.search(rest))
+    # Single clause: if it also affirms a positive mechanism verb, keep it.
+    if re.search(
+        r"\band\s+(?:references?|uses?|calls?|dispatches?|routes?|returns?|blocks?|stores?)\b",
+        first_clause,
+        re.IGNORECASE,
+    ):
+        return False
+    return True
+
+
+def _is_isolated_leaf_trivia(
+    cand: SynthesizedConcept,
+    grounding: Grounding,
+) -> bool:
+    """True on large indexed repos when every code anchor of a candidate is a
+    zero-fan-in, zero-fan-out isolated leaf file (e.g. 404 routes or deploy shims).
+    """
+    cmap = getattr(grounding, "file_centrality", None) or {}
+    if len(cmap) < 60:
+        return False
+    cleaned = [clean_anchor_path(a) for a in cand.anchors if clean_anchor_path(a)]
+    code_anchors = [a for a in cleaned if not is_doc_anchor_path(a)]
+    if not code_anchors:
+        return False
+    return all(cmap.get(a, FileCentrality()).is_isolated_leaf for a in code_anchors)
+
+
+def _clean_assertion_text(raw: str) -> str:
+    """Strip raw hypothetical shell-command wrappers if the LLM still emits them,
+    while preserving concise declarative assertions untouched.
+    """
+    s = (raw or "").strip().strip("_")
+    if not s:
+        return ""
+    if _RAW_GREP_PREFIX_RE.match(s) or s.lower().startswith(("grep ", "run `grep", "run grep", "rg ")):
+        # If there is a clause after 'confirm'/'verify' describing the invariant, rescue it;
+        # otherwise drop the raw shell script so MCP doesn't print unexecuted grep commands.
+        m = re.search(r"\b(?:confirm|verify)\s+(?:that\s+)?(.+?)(?:\.|$)", s, re.IGNORECASE)
+        if m:
+            rescued = m.group(1).strip()
+            if rescued and not rescued.lower().startswith("whether "):
+                return rescued[0].upper() + rescued[1:] + "."
+        return ""
+    if any(phrase in s.lower() for phrase in (
+        "without grounding",
+        "since grounding is empty",
+        "not in grounding, so this falsification",
+    )):
+        return ""
+    return s[:300]
 
 
 def validate_concepts_swarm(
@@ -69,6 +345,9 @@ def validate_concepts_swarm(
     grounding: Grounding,
     docs: DocsGrounding,
     idx_dir: Optional[Path] = None,
+    project_root: Optional[Path] = None,
+    replace_existing: bool = False,
+    save: bool = True,
     per_worker_timeout_s: float = DEFAULT_PER_WORKER_TIMEOUT_S,
     total_timeout_s: float = DEFAULT_TOTAL_TIMEOUT_S,
     max_workers: int = DEFAULT_MAX_PARALLEL_WORKERS,
@@ -82,32 +361,91 @@ def validate_concepts_swarm(
         report.elapsed_seconds = time.time() - t0
         return report
 
-    # Build per-candidate (related_rationale, related_docs, related_audit) tuples
-    # by anchor overlap. Anchors stay strings here — comparison is by-set.
-    pre_built: list[tuple[SynthesizedConcept, list[dict], list[dict], list[dict]]] = []
+    # Merge grounding.rationale_clusters with full store rationale rows (if
+    # concept_store is initialized and returns real rows) so Validate never
+    # starves on anchors outside the top-N Generate sample.
+    all_rationale: list[dict] = list(grounding.rationale_clusters)
+    if project_root is not None:
+        try:
+            from prep.services.concept_store import concept_store as _cs
+            full_rows = _cs.list_concepts(
+                project_id, kind="module_rationale", include_archived=False,
+            )
+            if isinstance(full_rows, list) and full_rows:
+                seen_titles = {r.get("title") for r in all_rationale}
+                for row in full_rows:
+                    if getattr(row, "title", None) not in seen_titles:
+                        all_rationale.append({
+                            "title": row.title[:90],
+                            "category": row.category,
+                            "anchors": [clean_anchor_path(str(a)) for a in (row.anchors or [])],
+                            "content": (row.content or "")[:400],
+                        })
+        except Exception:
+            pass
+
+    # Build per-candidate grounding + deterministic code verification tuples.
+    pre_built: list[tuple[SynthesizedConcept, list[dict], list[dict], list[dict], list[dict], str]] = []
     for cand in candidates:
-        cand_anchors = set(cand.anchors)
+        cand_anchors = {clean_anchor_path(a) for a in cand.anchors if clean_anchor_path(a)}
         related_rationale = [
-            r for r in grounding.rationale_clusters
-            if cand_anchors.intersection(set(r.get("anchors") or []))
-        ]
+            r for r in all_rationale
+            if cand_anchors.intersection({
+                clean_anchor_path(str(a)) for a in (r.get("anchors") or [])
+            })
+        ][:12]
         related_docs = [
             {"path": d.path, "excerpt": d.excerpt}
             for d in docs.docs
-            if d.path in cand_anchors
+            if clean_anchor_path(d.path) in cand_anchors
         ]
         related_audit = [
             f for f in grounding.audit_findings
-            if cand_anchors.intersection(set(f.get("file_paths") or []))
+            if cand_anchors.intersection({
+                clean_anchor_path(str(a)) for a in (f.get("file_paths") or [])
+            })
         ]
-        pre_built.append((cand, related_rationale, related_docs, related_audit))
+
+        related_sources: list[dict] = []
+        verification_summary = ""
+        if project_root is not None and project_root.is_dir():
+            idents = _extract_candidate_identifiers(cand)
+            verification_summary = _verify_candidate_against_source(
+                cand, project_root, idents,
+                centrality_map=getattr(grounding, "file_centrality", None),
+            )
+            indexed_doc_paths = {clean_anchor_path(d.path) for d in docs.docs}
+            for raw_anc in order_code_anchors_first(cand.anchors):
+                fp = project_root / raw_anc
+                if not fp.is_file():
+                    continue
+                if is_doc_anchor_path(raw_anc):
+                    if raw_anc not in indexed_doc_paths:
+                        try:
+                            doc_txt = fp.read_text(encoding="utf-8", errors="replace")[:1200]
+                            related_docs.append({"path": raw_anc, "excerpt": doc_txt})
+                        except OSError:
+                            pass
+                else:
+                    code_slice = extract_meaningful_code_slice(
+                        fp, max_lines=50, max_chars=2000, focus_terms=idents,
+                    )
+                    if code_slice:
+                        related_sources.append({"path": raw_anc, "excerpt": code_slice})
+                if len(related_sources) >= 5:
+                    break
+
+        pre_built.append((
+            cand, related_rationale, related_docs, related_audit,
+            related_sources, verification_summary,
+        ))
 
     if dry_run:
-        for cand, rr, rd, ra in pre_built:
+        for cand, rr, rd, ra, rs, _sv in pre_built:
             logger.info(
-                "[ValSwarm/dry-run] candidate=%r related_rationale=%d "
-                "related_docs=%d related_audit=%d",
-                cand.title[:60], len(rr), len(rd), len(ra),
+                "[ValSwarm/dry-run] candidate=%r related_sources=%d "
+                "related_rationale=%d related_docs=%d related_audit=%d",
+                cand.title[:60], len(rs), len(rr), len(rd), len(ra),
             )
         report.elapsed_seconds = time.time() - t0
         return report
@@ -116,6 +454,7 @@ def validate_concepts_swarm(
     # and we may be processing many candidates.
     verdicts: dict[int, Optional[ValidationVerdict]] = {}
     pool_size = min(max_workers, len(pre_built))
+    report.effective_max_workers = pool_size
     with ThreadPoolExecutor(max_workers=pool_size) as pool:
         future_to_idx = {
             pool.submit(
@@ -124,9 +463,11 @@ def validate_concepts_swarm(
                 related_rationale=rr,
                 related_doc_excerpts=rd,
                 related_audit_findings=ra,
+                related_source_excerpts=rs,
+                source_verification=sv,
                 timeout_s=per_worker_timeout_s,
             ): i
-            for i, (cand, rr, rd, ra) in enumerate(pre_built)
+            for i, (cand, rr, rd, ra, rs, sv) in enumerate(pre_built)
         }
         for fut in as_completed(future_to_idx, timeout=total_timeout_s):
             i = future_to_idx[fut]
@@ -142,17 +483,26 @@ def validate_concepts_swarm(
 
     # Reconcile + assemble save_dicts.
     save_dicts: list[dict] = []
-    for i, (cand, _rr, _rd, _ra) in enumerate(pre_built):
+    for i, (cand, _rr, _rd, _ra, _rs, _sv) in enumerate(pre_built):
         v = verdicts.get(i)
-        if v is None:
+        if _is_release_ceremony_boilerplate(cand) or _is_isolated_leaf_trivia(cand, grounding):
+            final_tier, final_status = "REJECT", "archived"
+            verdict_label = "REJECT"
+        elif v is None:
             # Validation failed for this candidate. Default conservative:
             # archive — better to drop than auto-promote unverified output.
             report.parse_failures += 1
             final_tier, final_status = "REJECT", "archived"
             verdict_label = "PARSE_FAILED"
+        elif v.altitude == "leaf_detail":
+            final_tier, final_status = "REJECT", "archived"
+            verdict_label = "REJECT"
         else:
-            final_tier, final_status = reconcile_tier(cand.tier, v.verdict)
-            verdict_label = v.verdict
+            effective_verdict = v.verdict
+            if _falsification_refutes_positive_claim(cand, v):
+                effective_verdict = "T1"
+            final_tier, final_status = reconcile_tier(cand.tier, effective_verdict)
+            verdict_label = effective_verdict
         report.verdict_distribution[verdict_label] = (
             report.verdict_distribution.get(verdict_label, 0) + 1
         )
@@ -164,10 +514,14 @@ def validate_concepts_swarm(
             report.archived += 1
         save_dicts.append(_to_save_dict(cand, final_tier, final_status, v))
 
-    # Persist via the existing concept_store.save_many path.
-    if save_dicts:
+    report.validated_items = list(save_dicts)
+
+    # Persist via the existing concept_store.save_many path unless chaining into curator.
+    if save and save_dicts:
         try:
             from prep.services.concept_store import concept_store
+            if replace_existing and hasattr(concept_store, "clear_generated"):
+                concept_store.clear_generated(project_id, kind="concept")
             saved, _skipped = concept_store.save_many(project_id, save_dicts)
             report.saved = saved
         except Exception as e:
@@ -181,6 +535,7 @@ def validate_concepts_swarm(
             "validate_swarm_complete",
             {
                 "input_count": report.input_count,
+                "effective_max_workers": report.effective_max_workers,
                 "verdict_distribution": dict(report.verdict_distribution),
                 "activated": report.activated,
                 "triaged": report.triaged,
@@ -205,6 +560,8 @@ def _validate_one(
     related_rationale: Iterable[dict],
     related_doc_excerpts: Iterable[dict],
     related_audit_findings: Iterable[dict],
+    related_source_excerpts: Iterable[dict] = (),
+    source_verification: str = "",
     timeout_s: float,  # noqa: ARG001 — caller-side timeout via as_completed
 ) -> Optional[ValidationVerdict]:
     """One LLM call → one ValidationVerdict (or None on parse failure)."""
@@ -213,6 +570,8 @@ def _validate_one(
         related_rationale=related_rationale,
         related_doc_excerpts=related_doc_excerpts,
         related_audit_findings=related_audit_findings,
+        related_source_excerpts=related_source_excerpts,
+        source_verification=source_verification,
     )
     text, _tokens = llm.generate(
         prompt=user,
@@ -231,28 +590,22 @@ def _to_save_dict(
     final_status: str,
     verdict: Optional[ValidationVerdict],
 ) -> dict:
-    """Build the dict shape concept_store.save_many expects.
-
-    `final_tier` may be "T1" / "T2" / "T3" / "REJECT". For REJECT we
-    map confidence to 0.0 (archive); otherwise reuse TIER_TO_CONFIDENCE.
-    `verdict` is the parsed Validate output (None when parsing failed).
-    Validate's counter_evidence/falsification override Generate's when
-    present — Validate is the strict reviewer, so we keep its evidence.
-    """
+    """Build the dict shape concept_store.save_many expects."""
     if final_tier == "REJECT":
         confidence = 0.0
     else:
         confidence = TIER_TO_CONFIDENCE.get(final_tier, 0.0)
-    counter = (verdict.counter_evidence if verdict else "") or candidate.counter_evidence
     falsification = (verdict.falsification if verdict else "") or candidate.falsification
     content = candidate.refined_content or candidate.content
+    altitude = verdict.altitude if verdict else "leaf_detail"
     return {
         "title": candidate.title[:200],
         "content": content[:4000],
         "category": candidate.category,
         "status": final_status,
         "confidence": confidence,
-        "anchors": list(candidate.anchors),
+        "anchors": list(order_code_anchors_first(candidate.anchors)),
         "kind": "concept",
-        "assertion": falsification or "",
+        "assertion": _clean_assertion_text(falsification),
+        "altitude": altitude,
     }

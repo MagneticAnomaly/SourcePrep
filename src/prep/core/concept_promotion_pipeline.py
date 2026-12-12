@@ -242,11 +242,13 @@ def _apply_pass2_action(action: Pass2Action) -> bool:
         return concept_store.update(
             action.concept_id,
             status=action.new_status,
+            mark_user_edited=False,
         )
     if action.kind == "auto_archive":
         return concept_store.update(
             action.concept_id,
             status=action.new_status,
+            mark_user_edited=False,
         )
     return False
 
@@ -354,11 +356,14 @@ def run_pass2_triage(
                     tags = [*tags, rep_tag]
                 ok = concept_store.update(
                     a.concept_id, status="shadow", tags=tags,
+                    mark_user_edited=False,
                 )
                 if ok:
                     applied_shadow += 1
             elif a.kind == "auto_archive":
-                ok = concept_store.update(a.concept_id, status="archived")
+                ok = concept_store.update(
+                    a.concept_id, status="archived", mark_user_edited=False,
+                )
                 if ok:
                     applied_archive += 1
             # 'no_change' → noop
@@ -494,7 +499,9 @@ def run_pass4_gate(
             if a.kind == "no_change":
                 continue
             try:
-                concept_store.update(a.concept_id, status=a.new_status)
+                concept_store.update(
+                    a.concept_id, status=a.new_status, mark_user_edited=False,
+                )
             except Exception as e:
                 logger.warning(
                     "Pass4 update failed for concept %s: %s", a.concept_id, e,
