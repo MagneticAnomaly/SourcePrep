@@ -153,6 +153,16 @@ plausible-tags.txt
 /.agents/skills/technical-article-writer
 /.claude/skills/impeccable
 
+# Skills installed on one machine that carry no licence file. The skills
+# tracked under .claude/skills are written for this repo.
+/.claude/skills/code-documentation/
+/.claude/skills/copy-editing/
+/.claude/skills/copywriting/
+/.claude/skills/copywriting-cta/
+/.claude/skills/copywriting-hooks/
+/.claude/skills/natural-writing/
+/.claude/skills/technical-article-writer/
+
 # Impeccable live-session state (pid, port, heartbeat)
 /.impeccable/questions/
 
