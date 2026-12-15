@@ -169,48 +169,22 @@ F2_SITES: list[tuple[object, int]] = [
     # Re-anchored 2026-12-04: Phase 153 passes the client's endpoint_id to
     # full_budget_for_swarm in _run_swarm (one added line), shifting the
     # last site by +1.
-    (cluster_mod, 1306),
-    (cluster_mod, 1449),
-    (cluster_mod, 1484),
-    (cluster_mod, 1522),
-    (cluster_mod, 1879),
+    # Re-anchored Phase 155B after prompt budget / context scaling edits.
+    (cluster_mod, 1369),
+    (cluster_mod, 1512),
+    (cluster_mod, 1547),
+    (cluster_mod, 1585),
+    (cluster_mod, 2004),
     # atlas/generator.py — CodebaseAtlas.  Four direct dispatch sites.
-    # Re-anchored 2026-08-24 after T-S2.3 added the profile-keyed prompt
-    # selection helpers (_profile_gate/_dominant_profile/_root_prompt_for/
-    # _segment_prompt_for) before _generate_root_atlas, plus 4 prompt
-    # imports — shifting all four sites down. Re-anchored again after T-S2.4
-    # added _atlas_deep_dirs + threaded extra_deep_dirs to 4 call sites.
-    # Re-anchored 2026-11-17: M3c Gate 1 (8d67ff94) added the hold-result
-    # conversions above the last three sites, shifting them by +8.
-    (atlas_generator_mod, 260),
-    (atlas_generator_mod, 744),
-    (atlas_generator_mod, 892),
-    (atlas_generator_mod, 1053),
+    (atlas_generator_mod, 273),
+    (atlas_generator_mod, 783),
+    (atlas_generator_mod, 937),
+    (atlas_generator_mod, 1098),
     # group_reasoning.py — GroupReasoningEngine.  Three direct dispatch sites.
-    # Re-anchored 2026-09-08 (plan O8 / H4.3): _synthesize_incremental and
-    # _coordinator_client were inserted before analyze_group_with_angle, and
-    # SYNTHESIS_ENTRIES_MAX_CHARS above the class, shifting the two prior
-    # anchors by +5 and +114.  The middle entry is H4.3's own dispatch — the
-    # coordinator arrives as a parameter, so _is_llm_generate_call had to
-    # learn about bare locals for this contract to cover it at all.
-    # Earlier anchor 2026-08-24: T-S2.5's load_all_build_edges delegation in
-    # group_reasoning.load_edges shifted these by -1.
-    # Re-anchored 2026-12-04: Phase 153 passes the client's endpoint_id to
-    # full_budget_for_swarm in _run_swarm (one added line), shifting the
-    # last two sites by +1.
-    (group_reasoning_mod, 505),
-    (group_reasoning_mod, 855),
-    (group_reasoning_mod, 946),
+    (group_reasoning_mod, 521),
+    (group_reasoning_mod, 872),
+    (group_reasoning_mod, 963),
     # concept_seeder.py — module-level workers + a free helper.
-    # Re-anchored on phase-136-part09 branch: Step 1's diagnostic helper
-    # (_synthesis_diagnostic_fields) added ~70 LoC, and Step 2 Tasks 9-10
-    # added a chunked-aware classifier + _emit_chunked_meta_failed_event
-    # helper for another ~54 LoC at the top of the module, shifting the
-    # llm.generate sites by +124 / +124 / +142 from the Lane C anchors.
-    # Step 2 Follow-up B (C1 routing fix) swapped the if/elif at line
-    # 1013 and pulled in a 9-line comment block, shifting the third
-    # llm.generate site +9 (1420 → 1429).
-    # Re-anchored 2026-11-17: M3c Gate 1 (8d67ff94) shifted all three by +3.
     (concept_seeder_mod, 344),
     (concept_seeder_mod, 936),
     (concept_seeder_mod, 1441),

@@ -403,7 +403,15 @@ class TraceAugmenter(HoldAwareMixin, Worker):
         where failed items are None.
         """
         from prep.core.batch_strategy import BatchedResponseParser
+        from prep.core.model_capabilities import resolve_caps
+        from prep.core.prompt_budget import clamp_batch_num_predict
         import time
+
+        ep_id = getattr(self.llm, "endpoint_id", None)
+        ep_url = str(getattr(self.llm, "endpoint_url", "") or "")
+        caps = resolve_caps(
+            ep_id, self.llm.model, provider=self.llm.provider, endpoint_url=ep_url,
+        )
 
         queue = [initial_items]
         final_results_by_id = {}
@@ -418,18 +426,28 @@ class TraceAugmenter(HoldAwareMixin, Worker):
                 prompt_tokens=prompt_tokens,
                 model=self.llm.model,
                 think=False,
+                endpoint_id=ep_id,
+                provider=self.llm.provider,
+                endpoint_url=ep_url,
             )
             # Telemetry tracking for this attempt
             result.max_prompt_tokens = max(result.max_prompt_tokens, prompt_tokens)
             result.total_prompt_tokens += prompt_tokens
-            
-            # Phase 53: Scale num_predict by batch size to prevent token starvation 
-            # for logic models that ignore think=False and output <think> logs anyway.
-            # A batch of 5 needs ~5x the output tokens to emit 5 separate parsed blocks.
-            if len(current_batch) > 1:
-                num_predict = num_predict * len(current_batch) + 500
-                from prep.core.context_config import compute_num_ctx
-                num_ctx = compute_num_ctx(prompt_tokens, num_predict, self.llm.model)
+
+            # Scale num_predict with batch size while clamping to model max_output
+            num_predict = clamp_batch_num_predict(
+                num_predict, caps, per_item_tokens=450, item_count=len(current_batch),
+            )
+            from prep.core.context_config import compute_num_ctx
+            num_ctx = compute_num_ctx(
+                prompt_tokens,
+                num_predict,
+                self.llm.model,
+                endpoint_id=ep_id,
+                provider=self.llm.provider,
+                endpoint_url=ep_url,
+                context_window=caps.effective_window,
+            )
             
             result.model_ctx_size = max(result.model_ctx_size, num_ctx)
             result.batches_attempted += 1
@@ -1710,14 +1728,29 @@ class TraceAugmenter(HoldAwareMixin, Worker):
         from .batch_strategy import BatchedResponseParser
         from .content_class import ContentClass, classify_nodes
 
+        from .model_capabilities import resolve_caps
+        from .prompt_budget import budget_for_client, output_bounded_max_items, pack_batches_by_budget
+
+        caps = resolve_caps(
+            getattr(self.llm, "endpoint_id", None),
+            self.llm.model,
+            provider=self.llm.provider,
+            endpoint_url=str(getattr(self.llm, "endpoint_url", "") or ""),
+        )
+        budget = budget_for_client(self.llm, 4096)
+
         batch_size = self._batch_profile.batch_size(BatchStage.CATALOGUE_FILE)
+        out_bound_items = output_bounded_max_items(
+            caps, 400, fallback_items=batch_size, hard_cap=100,
+        )
+        code_max_items = min(batch_size, out_bound_items) if (caps.max_output and caps.max_output > 0) else batch_size
         logger.info(
-            "Batched file augmentation: %d files, batch_size=%d (%s profile)",
-            len(file_nodes), batch_size, self._batch_profile.name.value,
+            "Batched file augmentation: %d files, max_items=%d (%s profile)",
+            len(file_nodes), code_max_items, self._batch_profile.name.value,
         )
 
         file_schema = get_structured_schema("catalogue_file")
-        doc_schema = get_structured_schema("epistemic_doc") # doc aug matches epistemic doc shape closely enough
+        doc_schema = get_structured_schema("catalogue_doc")
         narrative_schema = get_structured_schema("catalogue_narrative")
 
         # Phase 53: 3-way content classification replaces binary is_md split
@@ -1751,37 +1784,45 @@ class TraceAugmenter(HoldAwareMixin, Worker):
         from .batch_profiles import get_batch_concurrency
         _concurrency = get_batch_concurrency(self.llm.provider, model=self.llm.model)
 
-        # Pre-build all code batch payloads
-        code_batches = []
-        for batch_start in range(0, len(code_files), batch_size):
-            batch = code_files[batch_start:batch_start + batch_size]
-            items = []
-            for node in batch:
-                fp = node.get("file_path", "")
-                nid = node["id"]
-                symbol_names = ", ".join(
-                    n.get("name", "")
-                    for n in nodes_by_id.values()
-                    if n.get("kind") == "symbol"
-                    and n.get("file_path") == fp
-                )[:500]
-                imports = self._get_file_imports(fp, edges, nodes_by_id)
-                head = self._get_file_head(fp, max_lines=30)
-                tail = self._get_file_tail(fp, max_lines=20)
-                tail_section = ""
-                if tail:
-                    tail_section = f"\nLast 20 lines:\n```\n{tail}\n```\n"
-                items.append({
-                    "file_path": fp,
-                    "symbol_names": symbol_names,
-                    "imports": imports,
-                    "content_label": "First 30 lines",
-                    "head": head,
-                    "tail_section": tail_section,
-                    "_node": node,
-                    "_node_id": nid,
-                })
-            code_batches.append(items)
+        # Pre-build all code payloads, scaling source excerpt for large windows
+        large_win = bool(budget.window_tokens and budget.window_tokens >= 200_000)
+        head_lines = 4000 if (budget.window_tokens and budget.window_tokens >= 1_000_000) else (600 if large_win else 30)
+        per_code_char_cap = max(8_000, int(budget.input_budget * 0.15 * budget.chars_per_token))
+        code_items = []
+        for node in code_files:
+            fp = node.get("file_path", "")
+            nid = node["id"]
+            symbol_names = ", ".join(
+                n.get("name", "")
+                for n in nodes_by_id.values()
+                if n.get("kind") == "symbol"
+                and n.get("file_path") == fp
+            )[:2000 if large_win else 500]
+            imports = self._get_file_imports(fp, edges, nodes_by_id)
+            head = self._get_file_head(fp, max_lines=head_lines)[:per_code_char_cap]
+            tail = "" if large_win else self._get_file_tail(fp, max_lines=20)
+            tail_section = f"\nLast 20 lines:\n```\n{tail}\n```\n" if tail else ""
+            code_items.append({
+                "file_path": fp,
+                "symbol_names": symbol_names,
+                "imports": imports,
+                "content_label": "Source code" if large_win else "First 30 lines",
+                "head": head,
+                "tail_section": tail_section,
+                "_node": node,
+                "_node_id": nid,
+            })
+
+        code_batches = pack_batches_by_budget(
+            code_items,
+            lambda it: max(
+                40,
+                int((len(it["head"]) + len(it["tail_section"]) + len(it["symbol_names"]) + len(it["imports"]) + 200) / max(1.0, budget.chars_per_token)),
+            ),
+            input_budget=budget.input_budget,
+            fixed_overhead_tokens=1500,
+            max_items=code_max_items,
+        )
 
         def _call_code_batch(items):
             return self._process_with_exploratory_fallback(
@@ -1862,47 +1903,55 @@ class TraceAugmenter(HoldAwareMixin, Worker):
                 self._write_augmentations(augmented)
                 cancel_token.raise_if_cancelled()
 
-        # Process doc files in batches (smaller batch size, concurrent dispatch)
+        # Process doc files in token-packed batches
         doc_batch_size = max(1, batch_size // 5)  # Docs are bigger
+        per_doc_char_cap = max(8_000, int(budget.input_budget * 0.25 * budget.chars_per_token))
 
-        doc_batches = []
-        for batch_start in range(0, len(doc_files), doc_batch_size):
-            batch = doc_files[batch_start:batch_start + doc_batch_size]
-            items = []
-            for node in batch:
-                fp = node.get("file_path", "")
-                nid = node["id"]
-                section_nodes = [
-                    nodes_by_id[e["target"]]
-                    for e in edges
-                    if e.get("source") == nid
-                    and e.get("kind") == "contains"
-                    and e.get("target", "") in nodes_by_id
-                    and nodes_by_id[e["target"]].get("kind") == "section"
-                ]
-                section_names = [s.get("name", "") for s in section_nodes]
-                content = self._get_strategic_excerpt(fp, section_nodes)
-                file_refs = ", ".join(
-                    e.get("target", "").replace("file:", "")
-                    for e in edges
-                    if e.get("source") == nid and e.get("kind") == "references"
-                )[:300]
-                link_targets = ", ".join(
-                    e.get("target", "").replace("file:", "")
-                    for e in edges
-                    if e.get("source") == nid and e.get("kind") == "links_to"
-                )[:300]
-                items.append({
-                    "file_path": fp,
-                    "section_names": ", ".join(section_names[:20]) or "(none)",
-                    "file_refs": file_refs or "(none)",
-                    "link_targets": link_targets or "(none)",
-                    "content_label": "Content excerpt",
-                    "content": content,
-                    "_node": node,
-                    "_node_id": nid,
-                })
-            doc_batches.append(items)
+        doc_items_all = []
+        for node in doc_files:
+            fp = node.get("file_path", "")
+            nid = node["id"]
+            section_nodes = [
+                nodes_by_id[e["target"]]
+                for e in edges
+                if e.get("source") == nid
+                and e.get("kind") == "contains"
+                and e.get("target", "") in nodes_by_id
+                and nodes_by_id[e["target"]].get("kind") == "section"
+            ]
+            section_names = [s.get("name", "") for s in section_nodes]
+            content = self._get_strategic_excerpt(fp, section_nodes)[:per_doc_char_cap]
+            file_refs = ", ".join(
+                e.get("target", "").replace("file:", "")
+                for e in edges
+                if e.get("source") == nid and e.get("kind") == "references"
+            )[:1200 if large_win else 300]
+            link_targets = ", ".join(
+                e.get("target", "").replace("file:", "")
+                for e in edges
+                if e.get("source") == nid and e.get("kind") == "links_to"
+            )[:1200 if large_win else 300]
+            doc_items_all.append({
+                "file_path": fp,
+                "section_names": ", ".join(section_names[:60 if large_win else 20]) or "(none)",
+                "file_refs": file_refs or "(none)",
+                "link_targets": link_targets or "(none)",
+                "content_label": "Content excerpt",
+                "content": content,
+                "_node": node,
+                "_node_id": nid,
+            })
+
+        doc_batches = pack_batches_by_budget(
+            doc_items_all,
+            lambda it: max(
+                60,
+                int((len(it["content"]) + len(it["section_names"]) + len(it["file_refs"]) + 200) / max(1.0, budget.chars_per_token)),
+            ),
+            input_budget=budget.input_budget,
+            fixed_overhead_tokens=1500,
+            max_items=doc_batch_size,
+        )
 
         def _call_doc_batch(items):
             return self._process_with_exploratory_fallback(
@@ -2100,24 +2149,38 @@ class TraceAugmenter(HoldAwareMixin, Worker):
                 build_item=_build_config_item, make_entry=_make_config_entry,
             )
 
-        # Phase 53: Process unstructured narrative files (simpler prompt, no batching)
+        # Phase 53 / 155B: Unstructured narrative files — pack batches on >=128K windows
         if narrative_files:
+            narr_max_lines = 300 if (budget.window_tokens and budget.window_tokens >= 250_000) else 50
+            narr_max_items = (
+                max(1, min(batch_size, 25))
+                if (budget.window_tokens and budget.window_tokens >= 128_000)
+                else 1
+            )
             logger.info(
-                "Narrative file augmentation: %d files (batch_size=1, simplified prompt)",
-                len(narrative_files),
+                "Narrative file augmentation: %d files (max_items=%d, lines=%d)",
+                len(narrative_files), narr_max_items, narr_max_lines,
             )
             narrative_items = []
             for node in narrative_files:
                 fp = node.get("file_path", "")
                 nid = node["id"]
-                head = self._get_file_head(fp, max_lines=50)
+                head = self._get_file_head(fp, max_lines=narr_max_lines)
                 narrative_items.append({
                     "file_path": fp,
-                    "content_label": "First 50 lines",
+                    "content_label": f"First {narr_max_lines} lines",
                     "head": head,
                     "_node": node,
                     "_node_id": nid,
                 })
+
+            narrative_batches = pack_batches_by_budget(
+                narrative_items,
+                lambda it: max(30, int((len(it["head"]) + len(it["file_path"]) + 150) / max(1.0, budget.chars_per_token))),
+                input_budget=budget.input_budget,
+                fixed_overhead_tokens=1500,
+                max_items=narr_max_items,
+            )
 
             def _call_narrative_batch(items):
                 return self._process_with_exploratory_fallback(
@@ -2129,60 +2192,52 @@ class TraceAugmenter(HoldAwareMixin, Worker):
                     stage_name="narrative_file",
                 )
 
-            # Process narrative files at batch_size=1 but dispatch them
-            # concurrently (2026-05-17 regression fix). This used to be a
-            # plain sequential loop while the code/doc paths fanned out at
-            # _concurrency — on narrative-heavy repos (SourcePrep: 7000+
-            # files) the 1x loop dominated Fast Catalogue wall time.
-            # Mirrors _iter_code_batch_results above.
             def _iter_narrative_results():
-                if _concurrency <= 1 or len(narrative_items) <= 1:
-                    # Sequential fast-path: no ThreadPoolExecutor needed.
-                    for item in narrative_items:
+                if _concurrency <= 1 or len(narrative_batches) <= 1:
+                    for batch_items in narrative_batches:
                         try:
-                            yield item, _call_narrative_batch([item])
+                            yield batch_items, _call_narrative_batch(batch_items)
                         except HoldPausedError:
-                            # Phase 127: bubble up so run() can checkpoint.
                             raise
                         except Exception as e:
-                            logger.warning("Narrative file failed: %s", e)
-                            yield item, [None]
+                            logger.warning("Narrative batch failed: %s", e)
+                            yield batch_items, [None] * len(batch_items)
                 else:
-                    with ThreadPoolExecutor(max_workers=min(_concurrency, len(narrative_items))) as pool:
-                        future_to_item = {
-                            pool.submit(_call_narrative_batch, [item]): item
-                            for item in narrative_items
+                    with ThreadPoolExecutor(max_workers=min(_concurrency, len(narrative_batches))) as pool:
+                        future_to_items = {
+                            pool.submit(_call_narrative_batch, b): b
+                            for b in narrative_batches
                         }
-                        for future in as_completed(future_to_item):
-                            item = future_to_item[future]
+                        for future in as_completed(future_to_items):
+                            batch_items = future_to_items[future]
                             try:
-                                yield item, future.result()
+                                yield batch_items, future.result()
                             except HoldPausedError:
-                                # Phase 127: bubble up so run() can checkpoint.
                                 raise
                             except Exception as e:
-                                logger.warning("Narrative file future failed: %s", e)
-                                yield item, [None]
+                                logger.warning("Narrative batch future failed: %s", e)
+                                yield batch_items, [None] * len(batch_items)
 
-            for item, results_list in _iter_narrative_results():
-                node = item["_node"]
-                nid = item["_node_id"]
-                fp = item["file_path"]
-                parsed = results_list[0] if results_list else None
+            for batch_items, results_list in _iter_narrative_results():
+                for idx, item in enumerate(batch_items):
+                    node = item["_node"]
+                    nid = item["_node_id"]
+                    fp = item["file_path"]
+                    parsed = results_list[idx] if idx < len(results_list) else None
 
-                if parsed:
-                    entry = AugmentationEntry(
-                        node_id=nid,
-                        summary=str(parsed.get("summary", ""))[:500],
-                        role="documentation",
-                        confidence=_parse_confidence(parsed.get("confidence"), 0.7),
-                        augmented_at=datetime.now(timezone.utc).isoformat(),
-                        model=self.llm.model,
-                        doc_type=parsed.get("doc_type"),
-                        doc_status=parsed.get("doc_status"),
-                    )
-                    augmented[nid] = entry
-                    result.augmented += 1
+                    if parsed:
+                        entry = AugmentationEntry(
+                            node_id=nid,
+                            summary=str(parsed.get("summary", ""))[:500],
+                            role="documentation",
+                            confidence=_parse_confidence(parsed.get("confidence"), 0.7),
+                            augmented_at=datetime.now(timezone.utc).isoformat(),
+                            model=self.llm.model,
+                            doc_type=parsed.get("doc_type"),
+                            doc_status=parsed.get("doc_status"),
+                        )
+                        augmented[nid] = entry
+                        result.augmented += 1
                 else:
                     entry = self._synthetic_entry(node, reason="narrative_parse_failure")
                     augmented[nid] = entry

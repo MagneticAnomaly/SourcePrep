@@ -1028,6 +1028,27 @@ def build_clusters_structural(
 
     merged = _merge_small_clusters(all_clusters, adjacency_all, min_cluster_size)
 
+    if max_cluster_abs and max_cluster_abs > 0:
+        bounded: List[Cluster] = []
+        for c in merged:
+            if len(c.member_node_ids) <= max_cluster_abs:
+                bounded.append(c)
+                continue
+            sorted_members = sorted(
+                c.member_node_ids,
+                key=lambda nid: (osp.dirname(nid[5:] if nid.startswith("file:") else nid), nid),
+            )
+            for part_idx in range(0, len(sorted_members), max_cluster_abs):
+                chunk = sorted_members[part_idx:part_idx + max_cluster_abs]
+                p_num = part_idx // max_cluster_abs
+                bounded.append(Cluster(
+                    cluster_id=f"{c.cluster_id}:p{p_num}",
+                    primary_tag=c.primary_tag,
+                    member_node_ids=chunk,
+                    all_tags=set(c.all_tags),
+                ))
+        merged = bounded
+
     logger.info("CL-10: Structural clustering produced %d clusters from %d files", len(merged), len(file_paths))
     return merged
 
@@ -1202,17 +1223,38 @@ class ClusterSynthesizer(Worker):
                             continue
         return entries
 
+    def _cluster_budget_limits(self) -> Tuple[int, int, int]:
+        """Return (max_files, max_external_deps, single_max_chars) from window."""
+        from prep.core.llm_client import TASK_MAX_CHARS
+        floor_chars = TASK_MAX_CHARS["augmentation"]
+        try:
+            from .prompt_budget import budget_for_client
+            b = budget_for_client(self.llm, 4096)
+            win = b.window_tokens or 0
+            max_files = 200 if win >= 900_000 else (80 if win >= 200_000 else 30)
+            max_ext = 150 if win >= 900_000 else (50 if win >= 200_000 else 15)
+            max_chars = 8_000 if win >= 200_000 else floor_chars
+            return max_files, max_ext, max_chars
+        except Exception:
+            return 30, 15, floor_chars
+
     def _build_member_summaries(
         self,
         cluster: Cluster,
         epistemic: Dict[str, EpistemicEntry],
         max_files: int = 30,
+        edges: Optional[List[Dict[str, Any]]] = None,
     ) -> str:
-        """Build a formatted string of member file summaries for the prompt."""
+        """Build a formatted string of member file summaries, centrality-ranked."""
         parts: List[str] = []
-        # Sort by importance (e.g. file path length or connectivity) if possible
-        # For now, just take the first N
-        for nid in cluster.member_node_ids[:max_files]:
+        ordered_members = list(cluster.member_node_ids)
+        if edges:
+            deg: Dict[str, int] = defaultdict(int)
+            for e in edges:
+                deg[e.get("source", "")] += 1
+                deg[e.get("target", "")] += 1
+            ordered_members.sort(key=lambda nid: (-deg.get(nid, 0), nid))
+        for nid in ordered_members[:max_files]:
             entry = epistemic.get(nid)
             file_path = nid.replace("file:", "", 1) if nid.startswith("file:") else nid
             if entry:
@@ -1244,6 +1286,7 @@ class ClusterSynthesizer(Worker):
         cluster: Cluster,
         edges: List[Dict[str, Any]],
         epistemic: Dict[str, EpistemicEntry],
+        max_external: Optional[int] = None,
     ) -> str:
         """Find files outside this cluster that members depend on."""
         member_set = set(cluster.member_node_ids)
@@ -1258,8 +1301,10 @@ class ClusterSynthesizer(Worker):
         if not external:
             return "(none)"
 
+        if max_external is None:
+            _mf, max_external, _mc = self._cluster_budget_limits()
         parts: List[str] = []
-        for nid in sorted(external)[:15]:
+        for nid in sorted(external)[:max_external]:
             fp = nid.replace("file:", "", 1)
             entry = epistemic.get(nid)
             if entry and entry.subsystem:
@@ -1275,12 +1320,27 @@ class ClusterSynthesizer(Worker):
         edges: List[Dict[str, Any]],
     ) -> Optional[ModuleEntry]:
         """Synthesize a module entry for a cluster using the deep reasoning model."""
+        scaled_max_files, scaled_ext, single_max_chars = self._cluster_budget_limits()
+
+        def _ranked_cluster(c: Cluster) -> Cluster:
+            if not edges or len(c.member_node_ids) <= scaled_max_files:
+                return c
+            deg: Dict[str, int] = defaultdict(int)
+            for e in edges:
+                deg[e.get("source", "")] += 1
+                deg[e.get("target", "")] += 1
+            return Cluster(
+                cluster_id=c.cluster_id,
+                primary_tag=c.primary_tag,
+                member_node_ids=sorted(c.member_node_ids, key=lambda nid: (-deg.get(nid, 0), nid)),
+                all_tags=c.all_tags,
+            )
 
         # Helper to generate prompt with specific file limit
         def _generate_with_limit(
             limit: int, extra_instruction: str = "",
         ) -> Optional[Dict[str, Any]]:
-            member_summaries = self._build_member_summaries(cluster, epistemic, max_files=limit)
+            member_summaries = self._build_member_summaries(_ranked_cluster(cluster), epistemic, max_files=limit)
             external_deps = self._build_external_deps(cluster, edges, epistemic)
 
             prompt = MODULE_SYNTHESIS_PROMPT.format(
@@ -1299,6 +1359,9 @@ class ClusterSynthesizer(Worker):
                 prompt_tokens=prompt_tokens,
                 model=self.llm.model,
                 think=False,
+                endpoint_id=getattr(self.llm, "endpoint_id", None),
+                provider=self.llm.provider,
+                endpoint_url=str(getattr(self.llm, "endpoint_url", "") or ""),
             )
 
             if hold_paused_for_llm(self.llm, self.project_id, logger):
@@ -1306,16 +1369,16 @@ class ClusterSynthesizer(Worker):
             text, tokens = self.llm.generate(
                 prompt, system=MODULE_SYNTHESIS_SYSTEM, num_predict=num_predict, num_ctx=num_ctx,
                 json_mode=False, think=False,
-                max_chars=TASK_MAX_CHARS["augmentation"],
+                max_chars=single_max_chars,
             )
             return _parse_json_response(text)
 
         cluster_name = cluster.primary_tag.replace("_", " ").replace("-", " ").title()
         parsed = None
 
-        # Attempt 1: Standard context (30 files)
+        # Attempt 1: Window-scaled context
         try:
-            parsed = _generate_with_limit(30)
+            parsed = _generate_with_limit(scaled_max_files)
         except HoldPausedError:
             raise
         except Exception as e:
@@ -1840,39 +1903,101 @@ class ClusterSynthesizer(Worker):
         from .batch_strategy import BatchedResponseParser
 
         batch_size = self._batch_profile.batch_size(BatchStage.CLUSTERING)
+        from .model_capabilities import resolve_caps
+        from .prompt_budget import (
+            budget_for_client,
+            clamp_batch_num_predict,
+            output_bounded_max_items,
+            pack_batches_by_budget,
+        )
+
+        ep_id = getattr(self.llm, "endpoint_id", None)
+        ep_url = str(getattr(self.llm, "endpoint_url", "") or "")
+        caps = resolve_caps(
+            ep_id, self.llm.model, provider=self.llm.provider, endpoint_url=ep_url,
+        )
+        budget = budget_for_client(self.llm, 4096)
+        scaled_max_files, scaled_ext, _mc = self._cluster_budget_limits()
+        eff_max_items = (
+            min(batch_size, output_bounded_max_items(caps, 450, fallback_items=batch_size, hard_cap=max(batch_size, 40)))
+            if (caps.max_output and caps.max_output > 0)
+            else batch_size
+        )
+
         logger.info(
-            "BATCHED cluster synthesis: %d clusters, batch_size=%d (%s profile) — parallel",
-            len(clusters), batch_size, self._batch_profile.name.value,
+            "BATCHED cluster synthesis: %d clusters, max_items=%d (%s profile) — parallel",
+            len(clusters), eff_max_items, self._batch_profile.name.value,
         )
         schema = get_structured_schema("clustering")
 
-        # Build per-batch work items up front so the LLM calls can fan out.
-        batches: list[list[dict]] = []
-        for batch_start in range(0, len(clusters), batch_size):
-            batch = clusters[batch_start:batch_start + batch_size]
-            items: list[dict] = []
-            for cluster in batch:
-                member_summaries = self._build_member_summaries(cluster, epistemic, max_files=30)
-                external_deps = self._build_external_deps(cluster, edges, epistemic)
-                items.append({
-                    "cluster_name": cluster.primary_tag.replace("_", " ").replace("-", " ").title(),
-                    "domain_tags": ", ".join(sorted(cluster.all_tags)),
-                    "file_count": len(cluster.member_node_ids),
-                    "member_summaries": member_summaries,
-                    "external_deps": external_deps,
-                    "_cluster": cluster,
-                })
-            batches.append(items)
+        # Build per-cluster items and pack strictly within budget.input_budget
+        deg: Dict[str, int] = defaultdict(int)
+        for e in edges:
+            deg[e.get("source", "")] += 1
+            deg[e.get("target", "")] += 1
+        all_cluster_items: list[dict] = []
+        for cluster in clusters:
+            ordered_cluster = (
+                cluster
+                if len(cluster.member_node_ids) <= scaled_max_files
+                else Cluster(
+                    cluster_id=cluster.cluster_id,
+                    primary_tag=cluster.primary_tag,
+                    member_node_ids=sorted(cluster.member_node_ids, key=lambda nid: (-deg.get(nid, 0), nid)),
+                    all_tags=cluster.all_tags,
+                )
+            )
+            member_summaries = self._build_member_summaries(
+                ordered_cluster, epistemic, max_files=scaled_max_files,
+            )
+            external_deps = self._build_external_deps(
+                cluster, edges, epistemic,
+            )
+            all_cluster_items.append({
+                "cluster_name": cluster.primary_tag.replace("_", " ").replace("-", " ").title(),
+                "domain_tags": ", ".join(sorted(cluster.all_tags)),
+                "file_count": len(cluster.member_node_ids),
+                "member_summaries": member_summaries,
+                "external_deps": external_deps,
+                "_cluster": cluster,
+            })
+
+        batches = pack_batches_by_budget(
+            all_cluster_items,
+            lambda it: max(
+                60,
+                int((len(it["member_summaries"]) + len(it["external_deps"]) + len(it["cluster_name"]) + 200) / max(1.0, budget.chars_per_token)),
+            ),
+            input_budget=budget.input_budget,
+            fixed_overhead_tokens=1500,
+            max_items=eff_max_items,
+        )
 
         def _call_batch(items: list[dict]) -> Tuple[list[dict], list[dict]]:
             prompt = build_batched_cluster_prompt(items)
             try:
-                prompt_tokens = len(prompt) // 4
-                num_predict, num_ctx, _warnings = compute_optimal_settings(
+                prompt_tokens = max(1, int(len(prompt) / max(1.0, budget.chars_per_token)))
+                num_predict, _num_ctx, _warnings = compute_optimal_settings(
                     task=PipelineTask.CLUSTER,
                     prompt_tokens=prompt_tokens,
                     model=self.llm.model,
                     think=False,
+                    endpoint_id=ep_id,
+                    provider=self.llm.provider,
+                    endpoint_url=ep_url,
+                )
+                num_predict = clamp_batch_num_predict(
+                    num_predict, caps, per_item_tokens=450, item_count=len(items),
+                )
+                from prep.core.context_config import compute_num_ctx
+                num_ctx = compute_num_ctx(
+                    prompt_tokens,
+                    num_predict,
+                    self.llm.model,
+                    endpoint_id=ep_id,
+                    provider=self.llm.provider,
+                    endpoint_url=ep_url,
+                    context_window=budget.window_tokens,
                 )
                 if hold_paused_for_llm(self.llm, self.project_id, logger):
                     raise_hold_paused_for_llm(self.llm, self.project_id)

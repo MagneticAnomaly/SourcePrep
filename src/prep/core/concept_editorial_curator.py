@@ -109,8 +109,15 @@ def build_curator_prompt(
     existing_system_concepts: list[str],
     target_min: int,
     target_max: int,
+    window_tokens: Optional[int] = None,
 ) -> tuple[str, str]:
     """Build ``(system, user)`` prompt pair for Pass 3.5 editorial curation."""
+    win = window_tokens or 0
+    atlas_cap = None if win >= 250_000 else 6000
+    seg_count_cap = len(segment_atlases) if win >= 250_000 else 6
+    seg_char_cap = 4000 if win >= 250_000 else 600
+    body_cap = 4000 if win >= 250_000 else 700
+
     parts: list[str] = []
     parts.append(f"PROJECT: {project_name or '(unnamed)'}")
     parts.append(f"TARGET CURATED ACTIVE COUNT: {target_min} to {target_max} concepts (fewer sharper pillars win over padding)")
@@ -118,13 +125,14 @@ def build_curator_prompt(
 
     if atlas_summary:
         parts.append("SYSTEM ATLAS OVERVIEW:")
-        parts.append(atlas_summary[:6000])
+        parts.append(atlas_summary if atlas_cap is None else atlas_summary[:atlas_cap])
         parts.append("")
 
     if segment_atlases:
-        parts.append(f"SUBSYSTEM SUMMARIES ({min(len(segment_atlases), 6)}):")
-        for seg in segment_atlases[:6]:
-            parts.append(f"- {seg.get('name')} ({seg.get('file_count', 0)} files): {(seg.get('content') or '')[:600]}")
+        shown_segs = segment_atlases[:seg_count_cap]
+        parts.append(f"SUBSYSTEM SUMMARIES ({len(shown_segs)}):")
+        for seg in shown_segs:
+            parts.append(f"- {seg.get('name')} ({seg.get('file_count', 0)} files): {(seg.get('content') or '')[:seg_char_cap]}")
         parts.append("")
 
     if existing_system_concepts:
@@ -144,7 +152,7 @@ def build_curator_prompt(
             parts.append(f"    anchors: {anchors}")
         if c.get("assertion"):
             parts.append(f"    invariant: {c['assertion']}")
-        parts.append(f"    body: {(c.get('content') or '')[:700]}")
+        parts.append(f"    body: {(c.get('content') or '')[:body_cap]}")
     parts.append("")
     parts.append("EMIT STRICT JSON OBJECT ONLY.")
     return CURATOR_SYSTEM_PROMPT, "\n".join(parts)
@@ -226,6 +234,8 @@ def curate_validated_concepts(
     )
     target_min, target_max = (6, 10) if is_small else (11, 18)
 
+    from .prompt_budget import budget_for_client
+    cur_budget = budget_for_client(llm, 8192)
     sys_prompt, user_prompt = build_curator_prompt(
         project_name=grounding.project_name,
         atlas_summary=grounding.atlas_summary,
@@ -234,6 +244,7 @@ def curate_validated_concepts(
         existing_system_concepts=existing_system_titles,
         target_min=target_min,
         target_max=target_max,
+        window_tokens=cur_budget.window_tokens,
     )
 
     if dry_run:
@@ -253,7 +264,7 @@ def curate_validated_concepts(
             system=sys_prompt,
             json_mode=True,
             temperature=0.15,
-            num_predict=6000,
+            num_predict=max(6000, cur_budget.output_reserve),
             think=False,
         )
         parsed = _parse_curator_payload(text or "")

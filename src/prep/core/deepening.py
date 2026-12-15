@@ -394,6 +394,7 @@ class DeepeningLoop:
     def run(
         self,
         progress_callback: Optional[Callable[[str, int, int], None]] = None,
+        cancel_token: Optional[Any] = None,
     ) -> DeepeningResult:
         """Run the deepening loop until convergence or budget exhaustion.
 
@@ -417,8 +418,12 @@ class DeepeningLoop:
         paused: bool = False
         pause_endpoint: Optional[str] = None
         pause_project: Optional[str] = None
+        attempted_in_run: Set[str] = set()
 
         for iteration in range(self.max_iterations):
+            if cancel_token and cancel_token.is_cancelled:
+                logger.info("Deepening cancelled before iteration %d", iteration + 1)
+                break
             logger.info("Deepening iteration %d/%d", iteration + 1, self.max_iterations)
 
             if progress_callback:
@@ -451,13 +456,14 @@ class DeepeningLoop:
             # 3. Build enrichment queue
             queue = EnrichmentQueue()
 
-            # Add stale nodes (highest priority)
+            # Add stale nodes (highest priority), skipping already attempted nodes this run
             for nid in drift.stale_nodes:
-                queue.add(nid, 0.0, reason="stale")
+                if nid not in attempted_in_run:
+                    queue.add(nid, 0.0, reason="stale")
 
             # Add nodes below threshold
             for nid, score in scores.items():
-                if score.composite < self.convergence_tracker.settled_threshold:
+                if score.composite < self.convergence_tracker.settled_threshold and nid not in attempted_in_run:
                     queue.add(nid, score.composite, reason="below_threshold")
 
             if queue.is_empty:
@@ -488,10 +494,15 @@ class DeepeningLoop:
             # enriched up to this point is preserved by the
             # _write_epistemic call below; the caller resumes on the
             # next pass.
+            for node_id, _prio, _rsn in batch:
+                attempted_in_run.add(node_id)
+
             hold_paused_iter: Optional[HoldPausedError] = None
             if concurrency <= 1:
                 # Sequential: one node at a time
                 for node_id, priority, reason in batch:
+                    if cancel_token and cancel_token.is_cancelled:
+                        break
                     node = nodes_by_id.get(node_id)
                     if not node:
                         continue
@@ -544,10 +555,11 @@ class DeepeningLoop:
                 # LLMClient.generate (PipelineScheduler.acquire_request)
                 # is the real throttle; submitting the full batch is fine
                 # because surplus submits simply block at the gate.
+                epistemic_snapshot = dict(existing_epistemic)
                 pool = llm_pool
                 futures = {
                     pool.submit(
-                        self.enricher.enrich_node, node, edges, nodes_by_id, augmentations, existing_epistemic
+                        self.enricher.enrich_node, node, edges, nodes_by_id, augmentations, epistemic_snapshot
                     ): (node_id, is_re)
                     for node_id, node, is_re in items
                 }

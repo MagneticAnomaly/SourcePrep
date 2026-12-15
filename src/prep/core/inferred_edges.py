@@ -158,21 +158,26 @@ def _resolve_window_tokens(
     llm_client: Any,
     ui_config: Optional[Callable[[], Dict[str, Any]]] = None,
 ) -> Optional[int]:
-    """The model's context window, from the persisted cache. No network.
-
-    ``model_context_cache`` is populated whenever models are listed, so this
-    costs a config read. Probing the endpoint here would put a network call in
-    a constructor, and a stage that cannot read its config should still run at
-    the floor rather than fail.
-    """
+    """The model's context window, from config or capabilities catalog."""
     try:
-        if ui_config is None:
-            from prep.server import _load_ui_config
-            ui_config = _load_ui_config
-        cache = ((ui_config() or {}).get("llm_config") or {}).get("model_context_cache") or {}
-        model = str(getattr(llm_client, "model", "") or "")
-        value = cache.get(model)
-        return int(value) if value else None
+        from prep.core.model_capabilities import resolve_caps
+        cfg: Optional[Dict[str, Any]] = None
+        if ui_config is not None:
+            cfg = ui_config() or {}
+        caps = resolve_caps(
+            getattr(llm_client, "endpoint_id", None)
+            if isinstance(getattr(llm_client, "endpoint_id", None), str)
+            else None,
+            str(getattr(llm_client, "model", "") or ""),
+            provider=str(getattr(llm_client, "provider", "") or "")
+            if isinstance(getattr(llm_client, "provider", None), str)
+            else "",
+            endpoint_url=str(getattr(llm_client, "endpoint_url", "") or "")
+            if isinstance(getattr(llm_client, "endpoint_url", None), str)
+            else "",
+            ui_config=cfg,
+        )
+        return int(caps.effective_window) if caps.effective_window else None
     except Exception:
         logger.debug("Could not resolve the context window for the source budget", exc_info=True)
         return None
@@ -221,6 +226,7 @@ class InferredEdgesAnalyzer(Worker):
         # H4.2: size the per-file source budget to the assigned model's window.
         if window_tokens is None:
             window_tokens = _resolve_window_tokens(llm_client, _ui_config)
+        self._window_tokens: Optional[int] = int(window_tokens) if window_tokens and int(window_tokens) > 0 else None
         self.max_source_chars = _source_budget(window_tokens)
 
     # ── Public API ────────────────────────────────────────────────
@@ -296,60 +302,140 @@ class InferredEdgesAnalyzer(Worker):
         )
 
         if use_batching:
-            from .batch_profiles import BatchStage
+            from .batch_profiles import BatchStage, get_batch_concurrency
             from .batch_prompts import (
                 BATCHED_INFERRED_EDGES_SYSTEM,
                 build_batched_inferred_edges_prompt,
                 get_structured_schema,
             )
             from .batch_strategy import BatchedResponseParser
+            from .model_capabilities import resolve_caps
+            from .prompt_budget import (
+                budget_for_client,
+                clamp_batch_num_predict,
+                match_batch_results_by_id,
+                output_bounded_max_items,
+                pack_batches_by_budget,
+            )
 
+            caps = resolve_caps(
+                getattr(self.llm, "endpoint_id", None),
+                str(getattr(self.llm, "model", "") or ""),
+                provider=str(getattr(self.llm, "provider", "") or ""),
+                endpoint_url=str(getattr(self.llm, "endpoint_url", "") or ""),
+            )
+            budget = budget_for_client(
+                self.llm, 4096, window_tokens=self._window_tokens,
+            )
             batch_size = self._batch_profile.batch_size(BatchStage.INFERRED_EDGES)
-            known_text = "\n".join(f"- {f}" for f in all_file_paths[:self.MAX_KNOWN_FILES])
+            max_items_per_call = output_bounded_max_items(
+                caps,
+                250,
+                fallback_items=batch_size,
+                hard_cap=max(batch_size, 100),
+            )
+            effective_batch_items = (
+                min(batch_size, max_items_per_call)
+                if (caps.max_output and caps.max_output > 0)
+                else batch_size
+            )
+
+            # Scale known_files list beyond MAX_KNOWN_FILES=100, prioritizing
+            # high-degree hub files first so cross-boundary targets remain grounded.
+            known_budget_chars = max(
+                self.MAX_KNOWN_FILES * 60,
+                int(budget.input_budget * 0.20 * budget.chars_per_token),
+            )
+            ranked_known = sorted(
+                all_file_paths,
+                key=lambda fp: (-len(edge_targets.get(fp, ())), fp),
+            )
+            known_lines: List[str] = []
+            used_known_chars = 0
+            for fp_known in ranked_known:
+                line = f"- {fp_known}"
+                if len(known_lines) >= self.MAX_KNOWN_FILES and used_known_chars + len(line) + 1 > known_budget_chars:
+                    break
+                known_lines.append(line)
+                used_known_chars += len(line) + 1
+            known_text = "\n".join(known_lines)
+            known_tokens = max(1, len(known_text) // int(max(1.0, budget.chars_per_token)))
+
+            existing_cap = max(20, budget.input_budget // 2000)
+            per_item_batched_chars = max(
+                self.MAX_SOURCE_CHARS,
+                int(max(1024, budget.input_budget - known_tokens - 2500) * budget.chars_per_token),
+            )
+
             logger.info(
-                "BATCHED inferred edges: %d files, batch_size=%d (%s profile)",
-                total_work, batch_size, self._batch_profile.name.value,
+                "BATCHED inferred edges: %d files, max_items=%d, input_budget=%d tok (%s profile)",
+                total_work, effective_batch_items, budget.input_budget, self._batch_profile.name.value,
             )
 
             schema = get_structured_schema("inferred_edges")
-            from .batch_profiles import get_batch_concurrency
             _concurrency = get_batch_concurrency(self.llm.provider, model=self.llm.model)
             logger.info(
                 "BATCHED concurrency: %d parallel requests (provider=%s, model=%s)",
                 _concurrency, self.llm.provider, self.llm.model,
             )
 
-            # Pre-build all batch payloads
-            all_batches = []
-            for batch_start in range(0, total_work, batch_size):
-                batch = to_analyze[batch_start:batch_start + batch_size]
-                items = []
-                for node in batch:
-                    fp = node.get("file_path", "")
-                    source = self._read_source(fp)
-                    if not source:
-                        failed += 1
-                        continue
-                    existing_set = edge_targets.get(fp, set()) | inferred_targets.get(fp, set())
-                    existing_text = "\n".join(f"- {fp} → {t}" for t in sorted(existing_set)[:20]) if existing_set else "(none)"
-                    items.append({
-                        "file_path": fp,
-                        "language": node.get("language", "unknown"),
-                        "source_code": source[:self.max_source_chars],
-                        "existing_edges": existing_text,
-                        "_node": node,
-                    })
-                if items:
-                    all_batches.append(items)
+            # Build all candidate payloads, then bin-pack strictly inside input_budget
+            all_items = []
+            for node in to_analyze:
+                fp = node.get("file_path", "")
+                source = self._read_source(fp)
+                if not source:
+                    failed += 1
+                    continue
+                existing_set = edge_targets.get(fp, set()) | inferred_targets.get(fp, set())
+                existing_sorted = sorted(existing_set)[:existing_cap]
+                existing_text = "\n".join(f"- {fp} → {t}" for t in existing_sorted) if existing_sorted else "(none)"
+                sliced = source[:self.max_source_chars][:per_item_batched_chars]
+                all_items.append({
+                    "file_path": fp,
+                    "language": node.get("language", "unknown"),
+                    "source_code": sliced,
+                    "existing_edges": existing_text,
+                    "_node": node,
+                })
+
+            all_batches = pack_batches_by_budget(
+                all_items,
+                lambda it: max(
+                    50,
+                    int((len(it["source_code"]) + len(it["existing_edges"]) + len(it["file_path"]) + 200) / max(1.0, budget.chars_per_token)),
+                ),
+                input_budget=budget.input_budget,
+                fixed_overhead_tokens=known_tokens + 2000,
+                max_items=effective_batch_items,
+            )
 
             def _call_edge_batch(items):
                 prompt = build_batched_inferred_edges_prompt(items, known_text)
-                prompt_tokens = len(prompt) // 4
-                num_predict, num_ctx, warnings = compute_optimal_settings(
-                    task=PipelineTask.AUGMENT,  # Treat similar to augment
+                prompt_tokens = max(1, int(len(prompt) / max(1.0, budget.chars_per_token)))
+                ep_id = getattr(self.llm, "endpoint_id", None)
+                ep_url = str(getattr(self.llm, "endpoint_url", "") or "")
+                num_predict, _num_ctx, warnings = compute_optimal_settings(
+                    task=PipelineTask.AUGMENT,
                     prompt_tokens=prompt_tokens,
                     model=self.llm.model,
                     think=False,
+                    endpoint_id=ep_id,
+                    provider=self.llm.provider,
+                    endpoint_url=ep_url,
+                )
+                num_predict = clamp_batch_num_predict(
+                    num_predict, caps, per_item_tokens=300, item_count=len(items),
+                )
+                from prep.core.context_config import compute_num_ctx
+                num_ctx = compute_num_ctx(
+                    prompt_tokens,
+                    num_predict,
+                    self.llm.model,
+                    endpoint_id=ep_id,
+                    provider=self.llm.provider,
+                    endpoint_url=ep_url,
+                    context_window=budget.window_tokens,
                 )
 
                 try:
@@ -367,6 +453,7 @@ class InferredEdgesAnalyzer(Worker):
 
             # Dispatch batches (sequentially for concurrency=1 to avoid thread accumulation)
             done_batches = 0
+            done_items_count = 0
             _CHECKPOINT_INTERVAL = 10  # Save manifest + edges every N batches
 
             def _iter_edge_batch_results():
@@ -393,11 +480,13 @@ class InferredEdgesAnalyzer(Worker):
                 if results_list is None:
                     failed += len(items)
                     done_batches += 1
+                    done_items_count += len(items)
                     continue
 
+                matched = match_batch_results_by_id(items, results_list)
                 for idx, item in enumerate(items):
                     fp = item["file_path"]
-                    parsed = results_list[idx] if idx < len(results_list) else None
+                    parsed = matched[idx]
                     if parsed:
                         raw_edges = parsed.get("edges", [])
                         for re_item in raw_edges:
@@ -426,8 +515,9 @@ class InferredEdgesAnalyzer(Worker):
                         failed += 1
 
                 done_batches += 1
+                done_items_count += len(items)
                 if progress_callback:
-                    progress_callback("Inferring edges", min(done_batches * batch_size, total_work) + already_done, len(code_files), already_done)
+                    progress_callback("Inferring edges", min(done_items_count, total_work) + already_done, len(code_files), already_done)
 
                 # Periodic checkpoint so edges survive server restarts mid-run.
                 if done_batches % _CHECKPOINT_INTERVAL == 0:
@@ -584,7 +674,7 @@ class InferredEdgesAnalyzer(Worker):
             task=PipelineTask.AUGMENT,  # Treat similar to augment
             prompt_tokens=prompt_tokens,
             model=self.llm.model,
-            think=False,
+            think=False, endpoint_id=getattr(self.llm, "endpoint_id", None), provider=self.llm.provider, endpoint_url=str(getattr(self.llm, "endpoint_url", "") or ""),
         )
 
         text, tokens = self.llm.generate(

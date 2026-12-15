@@ -418,6 +418,21 @@ def validate_concepts_swarm(
 
         related_sources: list[dict] = []
         verification_summary = ""
+        from .prompt_budget import budget_for_client
+        val_budget = budget_for_client(llm, 2048)
+        win = val_budget.window_tokens or 0
+        if win >= 1_000_000:
+            max_anc_files, slice_lines, slice_chars, doc_chars = 25, 2000, 40_000, 25_000
+        elif win >= 250_000:
+            max_anc_files, slice_lines, slice_chars, doc_chars = 12, 300, 12_000, 8_000
+        else:
+            max_anc_files, slice_lines, slice_chars, doc_chars = 5, 50, 2_000, 1_200
+        evidence_char_budget = max(
+            16_000,
+            int(val_budget.input_budget_chars * 0.70),
+        )
+        evidence_used = 0
+
         if project_root is not None and project_root.is_dir():
             idents = _extract_candidate_identifiers(cand)
             verification_summary = _verify_candidate_against_source(
@@ -432,17 +447,20 @@ def validate_concepts_swarm(
                 if is_doc_anchor_path(raw_anc):
                     if raw_anc not in indexed_doc_paths:
                         try:
-                            doc_txt = fp.read_text(encoding="utf-8", errors="replace")[:1200]
-                            related_docs.append({"path": raw_anc, "excerpt": doc_txt})
+                            doc_txt = fp.read_text(encoding="utf-8", errors="replace")[:doc_chars]
+                            if evidence_used + len(doc_txt) <= evidence_char_budget or not related_docs:
+                                related_docs.append({"path": raw_anc, "excerpt": doc_txt})
+                                evidence_used += len(doc_txt)
                         except OSError:
                             pass
                 else:
                     code_slice = extract_meaningful_code_slice(
-                        fp, max_lines=50, max_chars=2000, focus_terms=idents,
+                        fp, max_lines=slice_lines, max_chars=slice_chars, focus_terms=idents,
                     )
-                    if code_slice:
+                    if code_slice and (evidence_used + len(code_slice) <= evidence_char_budget or not related_sources):
                         related_sources.append({"path": raw_anc, "excerpt": code_slice})
-                if len(related_sources) >= 5:
+                        evidence_used += len(code_slice)
+                if len(related_sources) >= max_anc_files:
                     break
 
         pre_built.append((
@@ -637,13 +655,15 @@ def _validate_one(
         related_source_excerpts=related_source_excerpts,
         source_verification=source_verification,
     )
+    from .prompt_budget import budget_for_client
+    val_out_reserve = max(1500, budget_for_client(llm, 2048).output_reserve)
     with thread_abort_scope(llm, gave_up.is_set if gave_up is not None else bool):
         text, _tokens = llm.generate(
             prompt=user,
             system=system,
             json_mode=True,
             temperature=0.1,
-            num_predict=1500,   # verdict output is small
+            num_predict=val_out_reserve,
             think=False,
         )
     return parse_verdict_response(text or "")

@@ -192,12 +192,25 @@ class CodebaseAtlas(Worker):
 
         if self.llm:
             from prep.core.context_config import detect_available_vram_gb
-            vram = detect_available_vram_gb()
-            cap = compute_module_cap(len(modules), available_vram_gb=vram, model=self.llm.model)
+            from prep.core.model_capabilities import resolve_caps
+            caps = resolve_caps(
+                getattr(self.llm, "endpoint_id", None),
+                self.llm.model,
+                provider=self.llm.provider,
+                endpoint_url=str(getattr(self.llm, "endpoint_url", "") or ""),
+            )
+            vram = detect_available_vram_gb() if caps.is_local else 0.0
+            cap = compute_module_cap(
+                len(modules),
+                available_vram_gb=vram,
+                model=self.llm.model,
+                is_local=caps.is_local,
+                context_window=caps.effective_window,
+            )
             if cap < len(modules):
                 # Sort by file count descending and take top N
                 modules = sorted(modules, key=lambda x: -x.get("file_count", 0))[:cap]
-                logger.info("Capped atlas modules at %d (from %d) due to VRAM", cap, len(modules))
+                logger.info("Capped atlas modules at %d (from %d)", cap, len(modules))
 
         epistemic = self._load_epistemic_summary()
         graph_stats = self._load_graph_stats()
@@ -251,7 +264,7 @@ class CodebaseAtlas(Worker):
             task=PipelineTask.ATLAS,
             prompt_tokens=prompt_tokens,
             model=self.llm.model,
-            think=False,
+            think=False, endpoint_id=getattr(self.llm, "endpoint_id", None), provider=self.llm.provider, endpoint_url=str(getattr(self.llm, "endpoint_url", "") or ""),
         )
 
         try:
@@ -321,12 +334,25 @@ class CodebaseAtlas(Worker):
 
         if self.llm:
             from prep.core.context_config import detect_available_vram_gb
-            vram = detect_available_vram_gb()
-            cap = compute_module_cap(len(modules), available_vram_gb=vram, model=self.llm.model)
+            from prep.core.model_capabilities import resolve_caps
+            caps = resolve_caps(
+                getattr(self.llm, "endpoint_id", None),
+                self.llm.model,
+                provider=self.llm.provider,
+                endpoint_url=str(getattr(self.llm, "endpoint_url", "") or ""),
+            )
+            vram = detect_available_vram_gb() if caps.is_local else 0.0
+            cap = compute_module_cap(
+                len(modules),
+                available_vram_gb=vram,
+                model=self.llm.model,
+                is_local=caps.is_local,
+                context_window=caps.effective_window,
+            )
             if cap < len(modules):
                 # Sort by file count descending and take top N
                 modules = sorted(modules, key=lambda x: -x.get("file_count", 0))[:cap]
-                logger.info("Capped atlas modules at %d (from %d) due to VRAM", cap, len(modules))
+                logger.info("Capped atlas modules at %d (from %d)", cap, len(modules))
 
         epistemic = self._load_epistemic_summary()
         hub_files = self._identify_hubs(graph_stats)
@@ -389,12 +415,25 @@ class CodebaseAtlas(Worker):
 
         if self.llm:
             from prep.core.context_config import detect_available_vram_gb
-            vram = detect_available_vram_gb()
-            cap = compute_module_cap(len(modules), available_vram_gb=vram, model=self.llm.model)
+            from prep.core.model_capabilities import resolve_caps
+            caps = resolve_caps(
+                getattr(self.llm, "endpoint_id", None),
+                self.llm.model,
+                provider=self.llm.provider,
+                endpoint_url=str(getattr(self.llm, "endpoint_url", "") or ""),
+            )
+            vram = detect_available_vram_gb() if caps.is_local else 0.0
+            cap = compute_module_cap(
+                len(modules),
+                available_vram_gb=vram,
+                model=self.llm.model,
+                is_local=caps.is_local,
+                context_window=caps.effective_window,
+            )
             if cap < len(modules):
                 # Sort by file count descending and take top N
                 modules = sorted(modules, key=lambda x: -x.get("file_count", 0))[:cap]
-                logger.info("Capped atlas modules at %d (from %d) due to VRAM", cap, len(modules))
+                logger.info("Capped atlas modules at %d (from %d)", cap, len(modules))
 
         epistemic = self._load_epistemic_summary()
         graph_stats = self._load_graph_stats()
@@ -735,7 +774,7 @@ class CodebaseAtlas(Worker):
             task=PipelineTask.ATLAS,
             prompt_tokens=prompt_tokens,
             model=self.llm.model,
-            think=False,
+            think=False, endpoint_id=getattr(self.llm, "endpoint_id", None), provider=self.llm.provider, endpoint_url=str(getattr(self.llm, "endpoint_url", "") or ""),
         )
 
         try:
@@ -858,10 +897,16 @@ class CodebaseAtlas(Worker):
 
         ext_deps_text = seg_to_other if seg_to_other else "(no cross-segment dependencies detected)"
 
-        # Build file listing — show all files (capped at 50 to avoid prompt bloat)
-        file_lines = segment.file_paths[:50]
-        if len(segment.file_paths) > 50:
-            file_lines.append(f"... +{len(segment.file_paths) - 50} more files")
+        # Build file listing — scale with context window (floor 50, unlimited at >=250K)
+        file_list_cap = 50
+        if self.llm:
+            from prep.core.prompt_budget import budget_for_client
+            atlas_budget = budget_for_client(self.llm, 16_384)
+            if atlas_budget.window_tokens and atlas_budget.window_tokens >= 250_000:
+                file_list_cap = len(segment.file_paths)
+        file_lines = list(segment.file_paths[:file_list_cap])
+        if len(segment.file_paths) > file_list_cap:
+            file_lines.append(f"... +{len(segment.file_paths) - file_list_cap} more files")
         file_listing = "\n".join(file_lines) if file_lines else "(no files)"
 
         system = SEGMENT_ATLAS_SYSTEM.format(target_chars=target_chars, max_chars=max_chars)
@@ -883,7 +928,7 @@ class CodebaseAtlas(Worker):
             task=PipelineTask.ATLAS,
             prompt_tokens=prompt_tokens,
             model=self.llm.model,
-            think=False,
+            think=False, endpoint_id=getattr(self.llm, "endpoint_id", None), provider=self.llm.provider, endpoint_url=str(getattr(self.llm, "endpoint_url", "") or ""),
         )
 
         try:
@@ -1044,7 +1089,7 @@ class CodebaseAtlas(Worker):
             task=PipelineTask.ATLAS,
             prompt_tokens=prompt_tokens,
             model=self.llm.model,
-            think=False,
+            think=False, endpoint_id=getattr(self.llm, "endpoint_id", None), provider=self.llm.provider, endpoint_url=str(getattr(self.llm, "endpoint_url", "") or ""),
         )
 
         try:

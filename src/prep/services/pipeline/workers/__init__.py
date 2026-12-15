@@ -1473,7 +1473,10 @@ class WorkerFactory:
             loop.drift_detector.changeset = getattr(worker, "changeset", None)
             # T-S1.3: profile gate (deepening DriftDetector is per-file).
             loop.drift_detector.profile_gate = getattr(worker, "profile_gate", None)
-            result = loop.run(progress_callback=log_cb)
+            result = loop.run(
+                progress_callback=log_cb,
+                cancel_token=getattr(slot, "cancel_token", None),
+            )
             logger.info(
                 "[Deepening] Complete — %d iterations, converged=%s",
                 result.iterations, bool(result.convergence),

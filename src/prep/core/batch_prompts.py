@@ -612,6 +612,27 @@ def get_structured_schema(stage: str) -> Dict[str, Any]:
             },
             "required": ["results"],
         },
+        "catalogue_doc": {
+            "type": "object",
+            "properties": {
+                "results": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "id": {"type": "integer"},
+                            "summary": {"type": "string"},
+                            "doc_type": {"type": "string"},
+                            "doc_status": {"type": "string"},
+                            "topics": {"type": "array", "items": {"type": "string"}},
+                            "confidence": {"type": "number"},
+                        },
+                        "required": ["id", "summary", "doc_type", "doc_status", "confidence"],
+                    },
+                },
+            },
+            "required": ["results"],
+        },
         "epistemic_doc": {
             "type": "object",
             "properties": {

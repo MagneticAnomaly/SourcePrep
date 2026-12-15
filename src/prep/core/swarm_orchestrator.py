@@ -419,11 +419,15 @@ class SwarmOrchestrator(HoldAwareMixin):
             with set_swarm_role(role_tag):
                 return client.generate(**kwargs)
 
+        from .prompt_budget import budget_for_client
+        call_num_predict = max(4096, budget_for_client(client, 8192).output_reserve)
+
         pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix=f"swarm-{phase}")
         future = pool.submit(
             _generate_and_capture,
             prompt=prompt,
             system=system,
+            num_predict=call_num_predict,
             json_mode=True,
             temperature=temperature,
             think=False,
@@ -1014,25 +1018,19 @@ class SwarmOrchestrator(HoldAwareMixin):
     def _dedup_chunk_union(
         chunk_parsed_dicts: List[Dict[str, Any]],
     ) -> Dict[str, Any]:
-        """Union the chunk parsed dicts with the same defensiveness as
-        concept_seeder.py:889-909's fallback dedup:
-
-          - Concepts deduped by ``title.lower().strip()``.
-          - Questions deduped by ``(text.lower().strip(),
-            target_module.lower().strip())``.
-          - Empty/missing titles → entry dropped.
-          - Empty/missing question text → entry dropped.
-
-        This keeps the chunked_meta_failed shape comparable to the
-        single-call empty-synthesis fallback so downstream consumers
-        don't need to learn a new path.
-        """
+        """Union chunk parsed dicts across all stages (concepts, questions, groups, modules, atlas)."""
         seen_titles: set = set()
         seen_questions: set = set()
         out_concepts: List[Dict[str, Any]] = []
         out_questions: List[Dict[str, Any]] = []
+        extra_lists: Dict[str, List[Any]] = {}
+        extra_list_seen: Dict[str, set[str]] = {}
+        extra_dicts: Dict[str, Dict[str, Any]] = {}
+        extra_scalars: Dict[str, Any] = {}
 
         for chunk_dict in chunk_parsed_dicts:
+            if not isinstance(chunk_dict, dict):
+                continue
             for c in chunk_dict.get("concepts", []) or []:
                 title = (c.get("title") or "").strip().lower()
                 if title and title not in seen_titles:
@@ -1045,8 +1043,35 @@ class SwarmOrchestrator(HoldAwareMixin):
                 if qtext and key not in seen_questions:
                     seen_questions.add(key)
                     out_questions.append(q)
+            for k, v in chunk_dict.items():
+                if k in ("concepts", "questions"):
+                    continue
+                if isinstance(v, list):
+                    bucket = extra_lists.setdefault(k, [])
+                    seen = extra_list_seen.setdefault(k, set())
+                    for item in v:
+                        sig = json.dumps(item, sort_keys=True, default=str) if isinstance(item, (dict, list)) else repr(item)
+                        if sig not in seen:
+                            seen.add(sig)
+                            bucket.append(item)
+                elif isinstance(v, dict):
+                    merged_d = extra_dicts.setdefault(k, {})
+                    merged_d.update(v)
+                elif v not in (None, ""):
+                    if k not in extra_scalars:
+                        extra_scalars[k] = v
 
-        return {"concepts": out_concepts, "questions": out_questions}
+        result: Dict[str, Any] = {}
+        if out_concepts or any("concepts" in d for d in chunk_parsed_dicts if isinstance(d, dict)):
+            result["concepts"] = out_concepts
+        if out_questions or any("questions" in d for d in chunk_parsed_dicts if isinstance(d, dict)):
+            result["questions"] = out_questions
+        result.update(extra_lists)
+        result.update(extra_dicts)
+        result.update(extra_scalars)
+        if not result:
+            return {"concepts": out_concepts, "questions": out_questions}
+        return result
 
     def _synthesize_single(
         self,

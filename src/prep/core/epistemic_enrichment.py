@@ -27,7 +27,7 @@ from prep.core.context_config import PipelineTask, compute_optimal_settings
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from .augmenter import AugmentationEntry
-from .llm_client import LLMClient, _get_llm_concurrency, _parse_confidence, _parse_json_response
+from .llm_client import LLMClient, LLMRequestAborted, _get_llm_concurrency, _parse_confidence, _parse_json_response
 from .epistemic_score import EpistemicEntry, EpistemicScore, compute_epistemic_score
 from prep.core.llm_client import TASK_MAX_CHARS, batched_max_chars
 from prep.services.pipeline.holds import HoldAwareMixin, HoldPausedError
@@ -440,11 +440,19 @@ class EpistemicEnricher(HoldAwareMixin, Worker):
             elif e.get("target") == node_id:
                 neighbor_ids.add(e["source"])
 
-        # Only include file-level neighbors (not section or symbol nodes for context)
-        file_neighbors = [
-            nid for nid in neighbor_ids
-            if nid.startswith("file:") and nid in nodes_by_id
-        ]
+        # Deterministic neighbor ordering: highest edge count first, then path
+        edge_counts: Dict[str, int] = {}
+        for e in edges:
+            s, t = e.get("source", ""), e.get("target", "")
+            if s in neighbor_ids:
+                edge_counts[s] = edge_counts.get(s, 0) + 1
+            if t in neighbor_ids:
+                edge_counts[t] = edge_counts.get(t, 0) + 1
+
+        file_neighbors = sorted(
+            (nid for nid in neighbor_ids if nid.startswith("file:") and nid in nodes_by_id),
+            key=lambda nid: (-edge_counts.get(nid, 0), nodes_by_id.get(nid, {}).get("file_path", nid)),
+        )
 
         if not file_neighbors:
             return "(no enriched neighbors)"
@@ -755,10 +763,14 @@ class EpistemicEnricher(HoldAwareMixin, Worker):
     ) -> Optional[EpistemicEntry]:
         """Call the deep reasoning LLM and parse the response into an EpistemicEntry."""
         import time as _time
+        from .prompt_budget import budget_for_client
 
-        # Guard: skip files with absurdly large prompts (minified bundles, etc.)
-        # These crash Ollama (500 error) and waste time retrying every iteration.
-        _MAX_PROMPT_CHARS = 200_000
+        ep_id = getattr(self.llm, "endpoint_id", None)
+        ep_url = str(getattr(self.llm, "endpoint_url", "") or "")
+        budget = budget_for_client(self.llm, 2048)
+
+        # Scale max prompt guard with the model's input budget instead of 200K ceiling
+        _MAX_PROMPT_CHARS = max(200_000, budget.input_budget_chars)
         if len(prompt) > _MAX_PROMPT_CHARS:
             logger.warning(
                 "[Epistemic] Skipping %s — prompt too large (%d chars > %d limit). "
@@ -774,12 +786,15 @@ class EpistemicEnricher(HoldAwareMixin, Worker):
             # return empty responses when Ollama's format:json is forced.
             # Our _parse_json_response already handles JSON extraction from
             # free-text output, including <think> tags and markdown fences.
-            prompt_tokens = len(prompt) // 4
+            prompt_tokens = max(1, int(len(prompt) / max(1.0, budget.chars_per_token)))
             num_predict, num_ctx, warnings = compute_optimal_settings(
                 task=PipelineTask.EPISTEMIC,
                 prompt_tokens=prompt_tokens,
                 model=self.llm.model,
                 think=False,
+                endpoint_id=ep_id,
+                provider=self.llm.provider,
+                endpoint_url=ep_url,
             )
 
             # Phase 127: respect soft-holds.  If this (project, endpoint)
@@ -897,68 +912,127 @@ class EpistemicEnricher(HoldAwareMixin, Worker):
         }
 
         from .batch_profiles import get_batch_concurrency
-        _concurrency = get_batch_concurrency(self.llm.provider, model=self.llm.model)
+        from .model_capabilities import resolve_caps
+        from .prompt_budget import (
+            budget_for_client,
+            clamp_batch_num_predict,
+            match_batch_results_by_id,
+            output_bounded_max_items,
+            pack_batches_by_budget,
+        )
 
-        # Pre-build all code batch payloads
-        code_batches = []
-        for batch_start in range(0, len(code_nodes), code_batch_size):
-            batch = code_nodes[batch_start:batch_start + code_batch_size]
-            items = []
-            for node in batch:
-                fp = node.get("file_path", "")
-                nid = node["id"]
-                aug = augmentations.get(nid, {})
-                neighbor_ctx = self._get_neighbor_context(
-                    nid, edges, nodes_by_id, augmentations, enriched
-                )
-                excerpt = self._get_file_excerpt(fp, max_lines=150)
-                items.append({
-                    "file_path": fp,
-                    "language": node.get("language", "unknown"),
-                    "pass1_summary": aug.get("summary", "(none)"),
-                    "pass1_role": aug.get("role", "unknown"),
-                    "neighbor_context": neighbor_ctx,
-                    "source_excerpt": excerpt,
-                    "_node": node,
-                    "_node_id": nid,
-                })
-            code_batches.append(items)
+        _concurrency = get_batch_concurrency(self.llm.provider, model=self.llm.model)
+        ep_id = getattr(self.llm, "endpoint_id", None)
+        ep_url = str(getattr(self.llm, "endpoint_url", "") or "")
+        caps = resolve_caps(
+            ep_id, self.llm.model, provider=self.llm.provider, endpoint_url=ep_url,
+        )
+        budget = budget_for_client(self.llm, 4096)
+
+        win = budget.window_tokens or 0
+        code_max_lines = 4000 if win >= 1_000_000 else (600 if win >= 200_000 else 150)
+        max_neighbors_cap = 100 if win >= 1_000_000 else (40 if win >= 200_000 else 8)
+        per_item_char_cap = max(8_000, int(budget.input_budget_chars * 0.25))
+        eff_code_max_items = (
+            min(code_batch_size, output_bounded_max_items(caps, 550, fallback_items=code_batch_size, hard_cap=max(code_batch_size, 50)))
+            if (caps.max_output and caps.max_output > 0)
+            else code_batch_size
+        )
+
+        # Build code items, then pack strictly inside budget.input_budget
+        code_items_all = []
+        for node in code_nodes:
+            fp = node.get("file_path", "")
+            nid = node["id"]
+            aug = augmentations.get(nid, {})
+            neighbor_ctx = self._get_neighbor_context(
+                nid, edges, nodes_by_id, augmentations, enriched,
+                max_neighbors=max_neighbors_cap,
+            )
+            excerpt = self._get_file_excerpt(fp, max_lines=code_max_lines)[:per_item_char_cap]
+            code_items_all.append({
+                "file_path": fp,
+                "language": node.get("language", "unknown"),
+                "pass1_summary": aug.get("summary", "(none)"),
+                "pass1_role": aug.get("role", "unknown"),
+                "neighbor_context": neighbor_ctx,
+                "source_excerpt": excerpt,
+                "_node": node,
+                "_node_id": nid,
+            })
+
+        code_batches = pack_batches_by_budget(
+            code_items_all,
+            lambda it: max(
+                60,
+                int((len(it["source_excerpt"]) + len(it["neighbor_context"]) + len(it["pass1_summary"]) + 300) / max(1.0, budget.chars_per_token)),
+            ),
+            input_budget=budget.input_budget,
+            fixed_overhead_tokens=2000,
+            max_items=eff_code_max_items,
+        )
+
+        def _dispatch_code_call(items):
+            prompt = build_batched_epistemic_code_prompt(items)
+            prompt_tokens = max(1, int(len(prompt) / max(1.0, budget.chars_per_token)))
+            num_predict, _num_ctx, warnings = compute_optimal_settings(
+                task=PipelineTask.EPISTEMIC,
+                prompt_tokens=prompt_tokens,
+                model=self.llm.model,
+                think=False,
+                endpoint_id=ep_id,
+                provider=self.llm.provider,
+                endpoint_url=ep_url,
+            )
+            num_predict = clamp_batch_num_predict(
+                num_predict, caps, per_item_tokens=600, item_count=len(items),
+            )
+            from prep.core.context_config import compute_num_ctx
+            num_ctx = compute_num_ctx(
+                prompt_tokens,
+                num_predict,
+                self.llm.model,
+                endpoint_id=ep_id,
+                provider=self.llm.provider,
+                endpoint_url=ep_url,
+                context_window=budget.window_tokens,
+            )
+
+            if self._hold_paused():
+                self._raise_hold_paused()
+
+            text, tokens = self.llm.generate(
+                prompt, system=BATCHED_EPISTEMIC_CODE_SYSTEM,
+                num_predict=num_predict, num_ctx=num_ctx,
+                response_schema=code_schema,
+                think=False,
+                max_chars=batched_max_chars("epistemic", len(items)),
+            )
+            raw_parsed = BatchedResponseParser.parse(text, expected_count=len(items))
+            return match_batch_results_by_id(items, raw_parsed)
 
         def _call_code_batch(items):
-            prompt = build_batched_epistemic_code_prompt(items)
             try:
-                prompt_tokens = len(prompt) // 4
-                num_predict, num_ctx, warnings = compute_optimal_settings(
-                    task=PipelineTask.EPISTEMIC,
-                    prompt_tokens=prompt_tokens,
-                    model=self.llm.model,
-                    think=False,
-                )
-
-                if len(items) > 1:
-                    num_predict = num_predict * len(items) + 500
-                    from prep.core.context_config import compute_num_ctx
-                    num_ctx = compute_num_ctx(prompt_tokens, num_predict, self.llm.model)
-
-                # Phase 127: respect soft-holds before dispatching the batch.
-                # Raise HoldPausedError (not return []) so a held batch is
-                # NOT counted as a permanent failure — it bubbles up to
-                # ``run()`` which catches it once per run.
-                if self._hold_paused():
-                    self._raise_hold_paused()
-
-                text, tokens = self.llm.generate(
-                    prompt, system=BATCHED_EPISTEMIC_CODE_SYSTEM,
-                    num_predict=num_predict, num_ctx=num_ctx,
-                    response_schema=code_schema,
-                    think=False,
-                    max_chars=batched_max_chars("epistemic", len(items)),
-                )
-                return BatchedResponseParser.parse(text, expected_count=len(items))
-            except HoldPausedError:
-                # Phase 127: pause is not a failure — bubble up.
+                return _dispatch_code_call(items)
+            except (HoldPausedError, LLMRequestAborted):
                 raise
             except Exception as e:
+                if len(items) > 1:
+                    mid = len(items) // 2
+                    logger.warning(
+                        "Batched epistemic code failed for %d items (%s) — halving into %d + %d",
+                        len(items), e, mid, len(items) - mid,
+                    )
+                    combined: List[Any] = []
+                    for half in (items[:mid], items[mid:]):
+                        try:
+                            combined.extend(_dispatch_code_call(half))
+                        except (HoldPausedError, LLMRequestAborted):
+                            raise
+                        except Exception as sub_e:
+                            logger.warning("Halved epistemic code batch (%d) failed: %s", len(half), sub_e)
+                            combined.extend([None] * len(half))
+                    return combined
                 logger.warning("Batched epistemic code failed for %d items: %s", len(items), e)
                 return []
 
@@ -1070,73 +1144,113 @@ class EpistemicEnricher(HoldAwareMixin, Worker):
             logger.info("Epistemic code batches stopped after %d done, %d failed — returning early", done, failed)
             return done, failed
 
-        # Pre-build all doc batch payloads
-        doc_batches = []
-        for batch_start in range(0, len(doc_nodes), doc_batch_size):
-            batch = doc_nodes[batch_start:batch_start + doc_batch_size]
-            items = []
-            for node in batch:
-                fp = node.get("file_path", "")
-                nid = node["id"]
-                aug = augmentations.get(nid, {})
-                section_names = self._get_section_names(nid, edges, nodes_by_id)
-                file_refs, link_targets = self._get_reference_paths(nid, edges, nodes_by_id)
-                neighbor_ctx = self._get_neighbor_context(
-                    nid, edges, nodes_by_id, augmentations, enriched
-                )
-                # Phase 53: narrative files get reduced excerpt to avoid LLM overload
-                _max_lines = 500 if nid in _narrative_ids else 3000
-                excerpt = self._get_file_excerpt(fp, max_lines=_max_lines)
-                items.append({
-                    "file_path": fp,
-                    "section_names": ", ".join(section_names[:20]) or "(none)",
-                    "pass1_summary": aug.get("summary", "(none)"),
-                    "pass1_doc_type": aug.get("doc_type", "unknown"),
-                    "pass1_doc_status": aug.get("doc_status", "unknown"),
-                    "file_refs": ", ".join(file_refs[:10]) or "(none)",
-                    "link_targets": ", ".join(link_targets[:10]) or "(none)",
-                    "neighbor_context": neighbor_ctx,
-                    "content_excerpt": excerpt,
-                    "_node": node,
-                    "_node_id": nid,
-                })
-            doc_batches.append(items)
+        # Build doc items and pack strictly inside budget.input_budget
+        sec_cap = 100 if win >= 200_000 else 20
+        ref_cap = 50 if win >= 200_000 else 10
+        eff_doc_max_items = (
+            min(doc_batch_size, output_bounded_max_items(caps, 600, fallback_items=doc_batch_size, hard_cap=max(doc_batch_size, 30)))
+            if (caps.max_output and caps.max_output > 0)
+            else doc_batch_size
+        )
+        doc_items_all = []
+        for node in doc_nodes:
+            fp = node.get("file_path", "")
+            nid = node["id"]
+            aug = augmentations.get(nid, {})
+            section_names = self._get_section_names(nid, edges, nodes_by_id)
+            file_refs, link_targets = self._get_reference_paths(nid, edges, nodes_by_id)
+            neighbor_ctx = self._get_neighbor_context(
+                nid, edges, nodes_by_id, augmentations, enriched,
+                max_neighbors=max_neighbors_cap,
+            )
+            _max_lines = (2000 if win >= 200_000 else 500) if nid in _narrative_ids else 3000
+            excerpt = self._get_file_excerpt(fp, max_lines=_max_lines)[:per_item_char_cap]
+            doc_items_all.append({
+                "file_path": fp,
+                "section_names": ", ".join(section_names[:sec_cap]) or "(none)",
+                "pass1_summary": aug.get("summary", "(none)"),
+                "pass1_doc_type": aug.get("doc_type", "unknown"),
+                "pass1_doc_status": aug.get("doc_status", "unknown"),
+                "file_refs": ", ".join(file_refs[:ref_cap]) or "(none)",
+                "link_targets": ", ".join(link_targets[:ref_cap]) or "(none)",
+                "neighbor_context": neighbor_ctx,
+                "content_excerpt": excerpt,
+                "_node": node,
+                "_node_id": nid,
+            })
+
+        doc_batches = pack_batches_by_budget(
+            doc_items_all,
+            lambda it: max(
+                80,
+                int((len(it["content_excerpt"]) + len(it["neighbor_context"]) + len(it["section_names"]) + 350) / max(1.0, budget.chars_per_token)),
+            ),
+            input_budget=budget.input_budget,
+            fixed_overhead_tokens=2000,
+            max_items=eff_doc_max_items,
+        )
+
+        def _dispatch_doc_call(items):
+            prompt = build_batched_epistemic_doc_prompt(items)
+            prompt_tokens = max(1, int(len(prompt) / max(1.0, budget.chars_per_token)))
+            num_predict, _num_ctx, warnings = compute_optimal_settings(
+                task=PipelineTask.EPISTEMIC,
+                prompt_tokens=prompt_tokens,
+                model=self.llm.model,
+                think=False,
+                endpoint_id=ep_id,
+                provider=self.llm.provider,
+                endpoint_url=ep_url,
+            )
+            num_predict = clamp_batch_num_predict(
+                num_predict, caps, per_item_tokens=600, item_count=len(items),
+            )
+            from prep.core.context_config import compute_num_ctx
+            num_ctx = compute_num_ctx(
+                prompt_tokens,
+                num_predict,
+                self.llm.model,
+                endpoint_id=ep_id,
+                provider=self.llm.provider,
+                endpoint_url=ep_url,
+                context_window=budget.window_tokens,
+            )
+
+            if self._hold_paused():
+                self._raise_hold_paused()
+
+            text, tokens = self.llm.generate(
+                prompt, system=BATCHED_EPISTEMIC_DOC_SYSTEM,
+                num_predict=num_predict, num_ctx=num_ctx,
+                response_schema=doc_schema,
+                think=False,
+                max_chars=batched_max_chars("epistemic", len(items)),
+            )
+            raw_parsed = BatchedResponseParser.parse(text, expected_count=len(items))
+            return match_batch_results_by_id(items, raw_parsed)
 
         def _call_doc_batch(items):
-            prompt = build_batched_epistemic_doc_prompt(items)
             try:
-                prompt_tokens = len(prompt) // 4
-                num_predict, num_ctx, warnings = compute_optimal_settings(
-                    task=PipelineTask.EPISTEMIC,
-                    prompt_tokens=prompt_tokens,
-                    model=self.llm.model,
-                    think=False,
-                )
-
-                if len(items) > 1:
-                    num_predict = num_predict * len(items) + 500
-                    from prep.core.context_config import compute_num_ctx
-                    num_ctx = compute_num_ctx(prompt_tokens, num_predict, self.llm.model)
-
-                # Phase 127: respect soft-holds before dispatching the batch.
-                # Raise HoldPausedError (not return []) so a held batch is
-                # NOT counted as a permanent failure — it bubbles up to
-                # ``run()`` which catches it once per run.
-                if self._hold_paused():
-                    self._raise_hold_paused()
-
-                text, tokens = self.llm.generate(
-                    prompt, system=BATCHED_EPISTEMIC_DOC_SYSTEM,
-                    num_predict=num_predict, num_ctx=num_ctx,
-                    response_schema=doc_schema,
-                    think=False,
-                    max_chars=batched_max_chars("epistemic", len(items)),
-                )
-                return BatchedResponseParser.parse(text, expected_count=len(items))
-            except HoldPausedError:
-                # Phase 127: pause is not a failure — bubble up.
+                return _dispatch_doc_call(items)
+            except (HoldPausedError, LLMRequestAborted):
                 raise
             except Exception as e:
+                if len(items) > 1:
+                    mid = len(items) // 2
+                    logger.warning(
+                        "Batched epistemic doc failed for %d items (%s) — halving into %d + %d",
+                        len(items), e, mid, len(items) - mid,
+                    )
+                    combined: List[Any] = []
+                    for half in (items[:mid], items[mid:]):
+                        try:
+                            combined.extend(_dispatch_doc_call(half))
+                        except (HoldPausedError, LLMRequestAborted):
+                            raise
+                        except Exception as sub_e:
+                            logger.warning("Halved epistemic doc batch (%d) failed: %s", len(half), sub_e)
+                            combined.extend([None] * len(half))
+                    return combined
                 logger.warning("Batched epistemic doc failed for %d items: %s", len(items), e)
                 return []
 

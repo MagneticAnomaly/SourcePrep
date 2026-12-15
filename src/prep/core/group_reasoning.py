@@ -400,12 +400,27 @@ class GroupReasoningEngine(Worker):
 
         return load_all_build_edges(self.index_dir)
 
+    def _budget_params(self) -> tuple[int, int, int, int]:
+        """Return (max_group_size, summary_chars, edge_cap, synth_chars)."""
+        try:
+            from .prompt_budget import budget_for_client
+            b = budget_for_client(self.llm, 8192)
+            win = b.window_tokens or 0
+            max_group = 120 if win >= 2_000_000 else (60 if win >= 900_000 else (30 if win >= 200_000 else 15))
+            summary_chars = 1500 if win >= 900_000 else (600 if win >= 200_000 else 200)
+            edge_cap = 250 if win >= 900_000 else (80 if win >= 200_000 else 20)
+            synth_chars = max(SYNTHESIS_ENTRIES_MAX_CHARS, int(b.input_budget_chars * 0.70))
+            return max_group, summary_chars, edge_cap, synth_chars
+        except Exception:
+            return 15, 200, 20, SYNTHESIS_ENTRIES_MAX_CHARS
+
     def _build_member_details(
         self,
         member_ids: list[str],
         epistemic: dict[str, EpistemicEntry],
     ) -> str:
         """Build a context string with each member's epistemic summary."""
+        _mg, summary_chars, _ec, _sc = self._budget_params()
         parts: list[str] = []
         for nid in member_ids:
             entry = epistemic.get(nid)
@@ -423,7 +438,7 @@ class GroupReasoningEngine(Worker):
                 debt = "; ".join(_td_str(t) for t in entry.tech_debt[:2]) if entry.tech_debt else "none identified"
                 parts.append(
                     f"- **{fp}** ({entry.architecture_layer})\n"
-                    f"  Summary: {entry.extended_summary[:200]}\n"
+                    f"  Summary: {entry.extended_summary[:summary_chars]}\n"
                     f"  Domain: [{tags}] | Tech debt: {debt}"
                 )
         return "\n".join(parts) if parts else "(no epistemic data)"
@@ -434,6 +449,7 @@ class GroupReasoningEngine(Worker):
         edges: list[dict[str, Any]],
     ) -> str:
         """Build a string showing edges between group members."""
+        _mg, _sum_c, edge_cap, _sc = self._budget_params()
         member_set = set(member_ids)
         internal: list[str] = []
         for e in edges:
@@ -444,7 +460,7 @@ class GroupReasoningEngine(Worker):
                 src_short = src.replace("file:", "", 1) if src.startswith("file:") else src
                 tgt_short = tgt.replace("file:", "", 1) if tgt.startswith("file:") else tgt
                 internal.append(f"  {src_short} --[{kind}]--> {tgt_short}")
-        return "\n".join(internal[:20]) if internal else "(no direct edges between members)"
+        return "\n".join(internal[:edge_cap]) if internal else "(no direct edges between members)"
 
     # ── Swarm helpers ───────────────────────────────────────────────
 
@@ -496,7 +512,7 @@ class GroupReasoningEngine(Worker):
                 task=PipelineTask.GROUP_REASONING,
                 prompt_tokens=prompt_tokens,
                 model=self.llm.model,
-                think=True,
+                think=True, endpoint_id=getattr(self.llm, "endpoint_id", None), provider=self.llm.provider, endpoint_url=str(getattr(self.llm, "endpoint_url", "") or ""),
             )
 
             from prep.core.llm_client import TASK_MAX_CHARS
@@ -821,12 +837,13 @@ class GroupReasoningEngine(Worker):
         if not entries:
             return False
 
+        _mg, _sum_c, _ec, synth_max_chars = self._budget_params()
         summaries: list[str] = []
         used = 0
         ordered = sorted(entries.values(), key=lambda x: x.group_id)
         for entry in ordered:
             blob = json.dumps(self._synthesis_view(entry), sort_keys=True)
-            if used + len(blob) > SYNTHESIS_ENTRIES_MAX_CHARS and summaries:
+            if used + len(blob) > synth_max_chars and summaries:
                 break
             summaries.append(blob)
             used += len(blob)
@@ -937,7 +954,7 @@ class GroupReasoningEngine(Worker):
                 task=PipelineTask.GROUP_REASONING,
                 prompt_tokens=prompt_tokens,
                 model=self.llm.model,
-                think=True,
+                think=True, endpoint_id=getattr(self.llm, "endpoint_id", None), provider=self.llm.provider, endpoint_url=str(getattr(self.llm, "endpoint_url", "") or ""),
             )
 
             from prep.core.llm_client import TASK_MAX_CHARS
@@ -1038,8 +1055,9 @@ class GroupReasoningEngine(Worker):
                 )
             epistemic = filtered
 
-        # Build groups from dependency graph
-        groups = build_dependency_groups(epistemic, edges)
+        # Build groups from dependency graph with window-scaled group size
+        max_group_size, _sc, _ec, _sc2 = self._budget_params()
+        groups = build_dependency_groups(epistemic, edges, max_group_size=max_group_size)
         logger.info(
             "Group reasoning: %d dependency groups from %d epistemic entries",
             len(groups), len(epistemic),
