@@ -991,6 +991,26 @@ export default function App() {
     const HERO_START_ANGLE = Math.PI * 0.45;
     const HERO_END_ANGLE = Math.PI * 0.6;
 
+    // True while the scroll position is inside a pinned stop's own range.
+    // `self.isActive` alone is not that: anticipatePin switches a pin on
+    // before the page reaches it, by as far as the scroll would travel in
+    // 45ms at its measured speed. In ordinary scrolling that is a short
+    // distance. When the page moves a long way between two frames (seen
+    // with window.scrollTo; a scrollbar jump reaches the same code) the
+    // measured speed is enormous, and pins thousands of pixels ahead switch
+    // on for a moment. Each one used to mark itself as the current stop and
+    // aim the camera at its own planet, and the last one won: a jump from
+    // the top into the Saturn stop left the nav on "Contact" and the camera
+    // at the Contact planet, because the Saturn pin was already on and
+    // never toggled again to correct it. Every pinned stop below marks the
+    // nav and moves the camera only through this check, from onUpdate:
+    // a pin that was switched on early gets no second toggle on arrival.
+    const inPin = (self) => {
+      if (!self.isActive || isNavigatingRef.current) return false;
+      const y = self.scroll();
+      return y >= self.start && y <= self.end;
+    };
+
     // --- 1. HERO (ORBIT ENCELADUS) ---
     const enceladusOrbit = { angle: HERO_START_ANGLE };
 
@@ -1012,11 +1032,9 @@ export default function App() {
       anticipatePin: 1,
       animation: heroTl,
       scrub: true,
-      onToggle: (self) => {
-        if (self.isActive && !isNavigatingRef.current) setActiveStop(0);
-      },
       onUpdate: (self) => {
-        if (!self.isActive || isNavigatingRef.current) return;
+        if (!inPin(self)) return;
+        setActiveStop(0); // no re-render while the value is unchanged
         globalCamera.pos.x = enceladusLookAt.x + Math.cos(enceladusOrbit.angle) * enceladusRadius;
         globalCamera.pos.z = enceladusLookAt.z + Math.sin(enceladusOrbit.angle) * enceladusRadius;
         globalCamera.pos.y = enceladusLookAt.y;
@@ -1150,11 +1168,9 @@ export default function App() {
       anticipatePin: 1,
       animation: payloadTl,
       scrub: 1,
-      onToggle: (self) => {
-        if (self.isActive && !isNavigatingRef.current) setActiveStop(1);
-      },
       onUpdate: (self) => {
-        if (!self.isActive || isNavigatingRef.current) return;
+        if (!inPin(self)) return;
+        setActiveStop(1);
         // Camera follows RAW progress (scrub:1 smoothing would otherwise lag
         // the pose ~1s behind a discrete scroll). Identical math to the
         // ceresPoseAtProgress used by panel-level nav jumps.
@@ -1208,11 +1224,9 @@ export default function App() {
       anticipatePin: 1,
       animation: manifestoTl,
       scrub: true,
-      onToggle: (self) => {
-        if (self.isActive && !isNavigatingRef.current) setActiveStop(2);
-      },
       onUpdate: (self) => {
-        if (!self.isActive || isNavigatingRef.current) return;
+        if (!inPin(self)) return;
+        setActiveStop(2);
         globalCamera.pos.x = saturnLookAt.x + Math.cos(saturnHighOrbit.angle) * saturnHighRadius;
         globalCamera.pos.z = saturnLookAt.z + Math.sin(saturnHighOrbit.angle) * saturnHighRadius;
         globalCamera.pos.y = saturnHighY;
@@ -1248,11 +1262,9 @@ export default function App() {
       anticipatePin: 1,
       animation: gsap.to(makemakeOrbit, { angle: -Math.PI / 2, ease: "none" }),
       scrub: true,
-      onToggle: (self) => {
-        if (self.isActive && !isNavigatingRef.current) setActiveStop(3);
-      },
       onUpdate: (self) => {
-        if (!self.isActive || isNavigatingRef.current) return;
+        if (!inPin(self)) return;
+        setActiveStop(3);
         globalCamera.pos.x = makemakeLookAt.x + Math.cos(makemakeOrbit.angle) * makemakeRadius;
         globalCamera.pos.z = makemakeLookAt.z + Math.sin(makemakeOrbit.angle) * makemakeRadius;
         globalCamera.pos.y = makemakeLookAt.y;
