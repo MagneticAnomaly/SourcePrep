@@ -603,6 +603,8 @@ def validate_concepts_swarm(
                 cache_key=val_cache_key,
                 shared_prefix=shared_prefix,
                 prefix_gate=prefix_gate,
+                max_source_chars=slice_chars,
+                max_doc_chars=doc_chars,
             ): i
             for i, (cand, rr, rd, ra, rs, sv) in enumerate(pre_built)
         }
@@ -737,6 +739,8 @@ def _validate_one(
     cache_key: Optional[str] = None,
     shared_prefix: str = "",
     prefix_gate: Optional[Any] = None,
+    max_source_chars: Optional[int] = None,
+    max_doc_chars: Optional[int] = None,
 ) -> Optional[ValidationVerdict]:
     """One LLM call → one ValidationVerdict (or None on parse failure).
 
@@ -759,6 +763,8 @@ def _validate_one(
         related_source_excerpts=related_source_excerpts,
         source_verification=source_verification,
         shared_prefix=shared_prefix,
+        max_source_chars=max_source_chars,
+        max_doc_chars=max_doc_chars,
     )
     from .prompt_budget import budget_for_client
     val_out_reserve = max(1500, budget_for_client(llm, 2048).output_reserve)

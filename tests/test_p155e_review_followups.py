@@ -268,3 +268,376 @@ def test_mixed_exact_and_unpriced_audit_rows_do_not_drop_unpriced_cost(tmp_path)
     # Exact $0.05 + heuristic cost on 1M unpriced gpt-4.1 tokens ($3.20 at 80/20 of $2/$8)
     assert est["by_model"]["gpt-4.1"] > 0.05
     assert est["total_estimated_cost_usd"] == pytest.approx(0.05 + 3.20, abs=0.01)
+
+
+
+# ── Step 4: Wave 3 Second-Review Bug & 32K Invariance Tests ─────────────
+
+
+def test_build_orchestrator_translates_abort_via_cancel_token():
+    import threading
+    from prep.core.llm_client import LLMRequestAborted
+    from prep.services.build_orchestrator import BuildOrchestrator, BuildPhase, BuildSlot, BuildType
+
+    bo = BuildOrchestrator()
+    slot = BuildSlot(project_id="p-bo", build_type=BuildType.AUGMENT, phase=BuildPhase.RUNNING)
+    slot.thread = threading.current_thread()
+    slot.cancel_token.pause()
+    bo._slots[("p-bo", BuildType.AUGMENT)] = slot
+
+    def _abort_worker(_slot, _cb):
+        raise LLMRequestAborted("paused in gate")
+
+    bo._run_worker(slot, _abort_worker)
+    assert slot.phase == BuildPhase.FAILED
+    assert slot.error == "Paused by user"
+
+
+def test_augmenter_concurrent_pools_propagate_abort_and_flush(tmp_path, monkeypatch):
+    from prep.core.augmenter import TraceAugmenter
+    from prep.core.llm_client import LLMRequestAborted
+    from prep.services.cancellation import CancellationToken, PipelinePausedError
+    import json
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "a.py").write_text("def foo():\n    return 1\n", encoding="utf-8")
+    (repo / "b.py").write_text("def bar():\n    return 2\n", encoding="utf-8")
+    idx_dir = tmp_path / "idx"
+    idx_dir.mkdir()
+    with (idx_dir / "trace_nodes.jsonl").open("w", encoding="utf-8") as f:
+        for name in ("a.py", "b.py"):
+            f.write(json.dumps({
+                "id": f"file:{name}",
+                "kind": "file",
+                "name": name,
+                "file_path": name,
+                "line_start": 1,
+                "line_end": 2,
+                "signature": "",
+                "language": "python",
+            }) + "\n")
+
+    mock_llm = MagicMock()
+    mock_llm.model = "qwen3:32b"
+    mock_llm.provider = "ollama"
+    mock_llm.endpoint_id = "local"
+    mock_llm.endpoint_url = "http://localhost:11434"
+    mock_llm.generate.return_value = ('{"ok":true}', 5)
+
+    aug = TraceAugmenter(index_dir=idx_dir, repo_root=repo, llm_client=mock_llm, project_id="p-aug")
+    token = CancellationToken()
+
+    monkeypatch.setattr("prep.core.augmenter._get_llm_concurrency", lambda _k: 2)
+    calls = 0
+
+    def _fail_second(_node, _edges, _nodes_by_id):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            token.pause()
+            raise LLMRequestAborted("user paused")
+        return None
+
+    monkeypatch.setattr(aug, "augment_file", _fail_second)
+    with pytest.raises(PipelinePausedError):
+        aug.run(cancel_token=token)
+    assert (idx_dir / "trace_augmented.jsonl").exists()
+
+
+def test_inferred_edges_batched_flushes_on_abort(tmp_path, monkeypatch):
+    from prep.core.inferred_edges import InferredEdgesAnalyzer
+    from prep.core.llm_client import LLMRequestAborted
+    from prep.services.cancellation import CancellationToken, PipelinePausedError
+    import json
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "a.py").write_text("import b\ndef f(): return 1\n", encoding="utf-8")
+    (repo / "b.py").write_text("def g(): return 2\n", encoding="utf-8")
+    idx_dir = tmp_path / "idx"
+    idx_dir.mkdir()
+    with (idx_dir / "trace_nodes.jsonl").open("w", encoding="utf-8") as f:
+        for name in ("a.py", "b.py"):
+            f.write(json.dumps({
+                "id": f"file:{name}", "kind": "file", "name": name, "file_path": name,
+                "language": "python", "line_start": 1, "line_end": 2,
+            }) + "\n")
+
+    mock_llm = MagicMock()
+    mock_llm.model = "subq-savant-1.4"
+    mock_llm.provider = "openai-compatible"
+    mock_llm.endpoint_id = "subq"
+    mock_llm.endpoint_url = "https://api.subq.ai/v1"
+
+    from prep.core.batch_profiles import PROFILE_STANDARD
+    analyzer = InferredEdgesAnalyzer(
+        index_dir=idx_dir, repo_root=repo, llm_client=mock_llm,
+        batch_profile=PROFILE_STANDARD,
+    )
+    token = CancellationToken()
+    monkeypatch.setattr("prep.core.batch_profiles.get_batch_concurrency", lambda *_a, **_kw: 1)
+    monkeypatch.setattr(
+        "prep.core.prompt_budget.pack_batches_by_budget",
+        lambda items, *a, **kw: [[items[0]], [items[1]]] if len(items) >= 2 else [items],
+    )
+    gen_calls = 0
+
+    def _fake_generate(*_a, **_kw):
+        nonlocal gen_calls
+        gen_calls += 1
+        if gen_calls == 1:
+            return (
+                json.dumps({
+                    "results": [{
+                        "id": 1,
+                        "file": "a.py",
+                        "edges": [{
+                            "target_file": "b.py",
+                            "kind": "imports",
+                            "evidence": "import b",
+                            "confidence": 0.9,
+                        }],
+                    }]
+                }),
+                20,
+            )
+        token.pause()
+        raise LLMRequestAborted("abort")
+
+    mock_llm.generate.side_effect = _fake_generate
+    with pytest.raises(PipelinePausedError):
+        analyzer.run(cancel_token=token)
+    edges_file = idx_dir / "trace_inferred_edges.jsonl"
+    assert edges_file.exists()
+    assert "b.py" in edges_file.read_text(encoding="utf-8")
+
+
+def test_sequential_epistemic_cluster_group_reasoning_and_swarm_abort_translation(tmp_path, monkeypatch):
+    from prep.core.cluster import Cluster, ClusterSynthesizer
+    from prep.core.epistemic_enrichment import EpistemicEnricher
+    from prep.core.group_reasoning import GroupReasoningEngine
+    from prep.core.llm_client import LLMRequestAborted
+    from prep.core.swarm_orchestrator import SwarmOrchestrator
+    from prep.services.cancellation import CancellationToken, PipelinePausedError
+    import json
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "a.py").write_text("def foo(): return 1\n", encoding="utf-8")
+    (repo / "b.py").write_text("def bar(): return 2\n", encoding="utf-8")
+    idx_dir = tmp_path / "idx"
+    idx_dir.mkdir()
+    (idx_dir / "trace_nodes.jsonl").write_text(
+        json.dumps({"id": "file:a.py", "kind": "file", "name": "a.py", "file_path": "a.py"}) + "\n"
+        + json.dumps({"id": "file:b.py", "kind": "file", "name": "b.py", "file_path": "b.py"}) + "\n",
+        encoding="utf-8",
+    )
+    (idx_dir / "trace_augmented.jsonl").write_text(
+        json.dumps({
+            "node_id": "file:a.py", "summary": "foo", "role": "logic",
+            "confidence": 0.9, "augmented_at": "2026-01-01T00:00:00Z", "model": "qwen3:32b",
+        }) + "\n",
+        encoding="utf-8",
+    )
+
+    mock_llm = MagicMock()
+    mock_llm.model = "qwen3:32b"
+    mock_llm.provider = "ollama"
+    mock_llm.endpoint_id = "local"
+    mock_llm.endpoint_url = "http://localhost:11434"
+    mock_llm.generate.side_effect = LLMRequestAborted("paused")
+    monkeypatch.setattr("prep.core.epistemic_enrichment._get_llm_concurrency", lambda _k: 1)
+    monkeypatch.setattr("prep.core.cluster._get_llm_concurrency", lambda _k: 1)
+    monkeypatch.setattr("prep.core.augmenter._get_llm_concurrency", lambda _k: 1)
+
+    # Epistemic sequential path translates LLMRequestAborted -> PipelinePausedError
+    ep_token = CancellationToken()
+    ep = EpistemicEnricher(llm=mock_llm, repo_root=repo, index_dir=idx_dir, project_id="p-ep")
+
+    def _ep_abort(*_a, **_kw):
+        ep_token.pause()
+        raise LLMRequestAborted("paused")
+
+    monkeypatch.setattr(ep, "enrich_node", _ep_abort)
+    with pytest.raises(PipelinePausedError):
+        ep.run(cancel_token=ep_token)
+
+    # Cluster sequential path translates LLMRequestAborted -> PipelinePausedError
+    cs_token = CancellationToken()
+    cs = ClusterSynthesizer(llm=mock_llm, index_dir=idx_dir, repo_root=repo, project_id="p-cs")
+    monkeypatch.setattr(cs, "load_epistemic", lambda: {"file:a.py": MagicMock()})
+    monkeypatch.setattr(
+        "prep.core.cluster.build_clusters",
+        lambda *_a, **_kw: [Cluster(cluster_id="cluster:c1", primary_tag="core", member_node_ids=["file:a.py"])],
+    )
+
+    def _cs_abort(*_a, **_kw):
+        cs_token.pause()
+        raise LLMRequestAborted("paused")
+
+    monkeypatch.setattr(cs, "synthesize_cluster", _cs_abort)
+    with pytest.raises(PipelinePausedError):
+        cs.run(cancel_token=cs_token)
+
+    # GroupReasoning sequential path translates LLMRequestAborted -> PipelinePausedError
+    gr_token = CancellationToken()
+    gr = GroupReasoningEngine(llm=mock_llm, index_dir=idx_dir, repo_root=repo, project_id="p-gr")
+    monkeypatch.setattr(gr, "load_epistemic", lambda: {"file:a.py": MagicMock(), "file:b.py": MagicMock()})
+    monkeypatch.setattr("prep.core.group_reasoning.build_dependency_groups", lambda *_a, **_kw: [["file:a.py", "file:b.py"]])
+
+    def _gr_abort(*_a, **_kw):
+        gr_token.pause()
+        raise LLMRequestAborted("paused")
+
+    monkeypatch.setattr(gr, "analyze_group", _gr_abort)
+    with pytest.raises(PipelinePausedError):
+        gr.run(cancel_token=gr_token)
+
+    # SwarmOrchestrator.execute translates LLMRequestAborted -> PipelinePausedError via cancel_token
+    from prep.core.swarm_orchestrator import CoordinatorPlan, WorkItem
+    sw_token = CancellationToken()
+    orch = SwarmOrchestrator(coordinator_llm=mock_llm, worker_llm=mock_llm, concurrency=1, project_id="p-sw")
+    monkeypatch.setattr(orch, "_coordinate", lambda *_a, **_kw: (CoordinatorPlan(assignments=[]), 0))
+
+    def _fan_abort(*_a, **_kw):
+        sw_token.pause()
+        raise LLMRequestAborted("paused")
+
+    with patch.object(orch, "_fan_out", side_effect=_fan_abort):
+        with pytest.raises(PipelinePausedError):
+            orch.execute(
+                items=[WorkItem(id="a.py", summary="foo", full_context="bar")],
+                coordinator_prompt="plan",
+                worker_fn=lambda _it, _asgn: None,
+                synthesis_prompt="synth",
+                enable_event_log=False,
+                cancel_token=sw_token,
+            )
+
+
+def test_wave3_second_review_32k_invariance_and_typing_fixes(tmp_path, monkeypatch):
+    import typing
+    from prep.api.routers.agents import _get_llm_fn
+    from prep.agents.custodian.engine import CustodianEngine
+    from prep.core.batch_prompts import build_batched_narrative_prompt
+    from prep.core.concept_generate_dedup import load_or_build_docs_grounding
+    from prep.core.concept_synthesizer import Grounding, synthesize_concepts
+    from prep.core.docs_grounding import DiscoveredDoc, DocsGrounding, write_docs_grounding
+
+    # 1) Optional imported & default 2000-char narrative clamp restored
+    hints = typing.get_type_hints(build_batched_narrative_prompt)
+    assert "max_head_chars" in hints
+    out = build_batched_narrative_prompt([{"file_path": "README.md", "head": "A" * 3500}])
+    assert "A" * 2000 in out
+    assert "A" * 2001 not in out
+
+    # 2) docs_grounding cache trimmed down when switching from 1M to 32K
+    idx_dir = tmp_path / "idx"
+    idx_dir.mkdir()
+    big_docs = [
+        DiscoveredDoc(
+            path=f"docs/doc_{i}.md",
+            score=1.0,
+            signals=("convention",),
+            in_link_count=1,
+            size_bytes=12_000,
+            excerpt="X" * 12_000,
+            headings=("H1",),
+        )
+        for i in range(60)
+    ]
+    write_docs_grounding(
+        DocsGrounding(
+            version=1,
+            generated_at=100.0,
+            docs=big_docs,
+            total_candidates_considered=60,
+            selected_count=60,
+            top_n=120,
+            excerpt_chars=12_000,
+        ),
+        idx_dir,
+    )
+    trimmed = load_or_build_docs_grounding("p1", idx_dir=idx_dir, project_root=tmp_path, window_tokens=32_768)
+    assert trimmed.top_n == 30
+    assert trimmed.excerpt_chars == 3_000
+    assert len(trimmed.docs) == 30
+    assert len(trimmed.docs[0].excerpt) == 3_000
+
+    # 3) synthesize_concepts(llm=None) resolves client BEFORE load_grounding
+    mock_1m = MagicMock()
+    mock_1m.model = "subq-savant-1.4"
+    mock_1m.provider = "openai-compatible"
+    mock_1m.endpoint_id = "subq"
+    mock_1m.endpoint_url = "https://api.subq.ai/v1"
+    mock_1m.generate.return_value = ("[]", 5)
+    seen_windows: list[int | None] = []
+    monkeypatch.setattr(
+        "prep.services.pipeline.workers.WorkerFactory._get_llm_client_for_task",
+        staticmethod(lambda _task, **_kw: mock_1m),
+    )
+
+    def _fake_load_grounding(_pid, **_kw):
+        seen_windows.append(_kw.get("window_tokens"))
+        return Grounding(project_name="test")
+
+    monkeypatch.setattr("prep.core.concept_synthesizer.load_grounding", _fake_load_grounding)
+    synthesize_concepts("p1", llm=None, idx_dir=idx_dir, project_root=tmp_path)
+    assert seen_windows and (seen_windows[0] or 0) >= 1_000_000
+
+    # 4) Custodian 32K keeps import_list=[] and max_lines=200; closure llm_fn with _llm_client scales up
+    repo = tmp_path / "repo_cust"
+    repo.mkdir()
+    target_py = repo / "mod.py"
+    target_py.write_text(
+        "import os\nimport sys\n" + "\n".join(f"x_{i} = {i}" for i in range(400)),
+        encoding="utf-8",
+    )
+    core = SimpleNamespace(
+        project_id="p-cust",
+        _data=SimpleNamespace(_index_dir=idx_dir, _project_root=repo),
+        llm=None,
+        collab=None,
+    )
+    engine = CustodianEngine(core=core)
+    cand = SimpleNamespace(file_path="mod.py", finding_id="f1", dependent_count=0)
+
+    captured_prompts: list[str] = []
+
+    def _llm_32k(prompt, system=None, **kw):
+        captured_prompts.append(prompt)
+        return ('{"classification": "NEEDS_REVIEW", "reason": "ok"}', 5)
+
+    client_32k = MagicMock()
+    client_32k.model = "qwen3:32b"
+    client_32k.provider = "ollama"
+    client_32k.endpoint_id = "local"
+    client_32k.endpoint_url = "http://localhost:11434"
+    _llm_32k._llm_client = client_32k  # type: ignore[attr-defined]
+    engine.verify_candidate(cand, _llm_32k)
+    assert "This file imports: (none)" in captured_prompts[-1]
+    assert "first 200 lines" in captured_prompts[-1]
+
+    # Route closure attaches _llm_client attribute for Savant
+    client_4m = MagicMock()
+    client_4m.model = "subq-savant-1.4"
+    client_4m.provider = "openai-compatible"
+    client_4m.endpoint_id = "subq"
+    client_4m.endpoint_url = "https://api.subq.ai/v1"
+    client_4m.generate.return_value = ('{"classification": "NEEDS_REVIEW", "reason": "ok"}', 5)
+    monkeypatch.setattr(
+        "prep.server._get_llm_client_for_task",
+        lambda _task: client_4m,
+    )
+    route_llm_fn = _get_llm_fn("p-cust")
+    assert getattr(route_llm_fn, "_llm_client", None) is client_4m
+
+    def _wrapped_4m(prompt, system=None, **kw):
+        captured_prompts.append(prompt)
+        return route_llm_fn(prompt, system=system, **kw)
+
+    _wrapped_4m._llm_client = route_llm_fn._llm_client  # type: ignore[attr-defined]
+    engine.verify_candidate(cand, _wrapped_4m)
+    assert "os" in captured_prompts[-1]
+    assert "first 2000 lines" in captured_prompts[-1]

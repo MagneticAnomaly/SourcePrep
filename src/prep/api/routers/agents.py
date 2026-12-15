@@ -703,4 +703,5 @@ def _get_llm_fn(project_id: str):
             **kwargs
         )
 
+    llm_fn._llm_client = client  # type: ignore[attr-defined]
     return llm_fn

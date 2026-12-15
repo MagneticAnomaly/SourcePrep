@@ -14,7 +14,7 @@ These are the batched counterparts of the individual prompts in:
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 
 # ── Catalogue: Symbols ────────────────────────────────────────────
@@ -262,7 +262,7 @@ def build_batched_narrative_prompt(
     items: List[Dict[str, Any]],
     *,
     shared_prefix: str = "",
-    max_head_chars: Optional[int] = None,
+    max_head_chars: Optional[int] = 2000,
 ) -> str:
     """Build a batched prompt for unstructured narrative documents.
 

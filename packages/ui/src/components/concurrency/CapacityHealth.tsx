@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { cn } from '../../lib/utils';
 import type { ConcurrencyNode } from './ConcurrencyHealth';
 import type { ProbeResult } from '../llm/ProbeButton';
+import { endpointHost, isLocalHost } from '../llm/providerProfile';
 
 // ── Types ─────────────────────────────────────────────────────────
 
@@ -338,31 +339,27 @@ export function CapacityHealth({
   );
 }
 
-function safeHost(url: string): string {
-  try {
-    return new URL(url).hostname.toLowerCase();
-  } catch {
-    return '';
-  }
-}
+const LOCAL_HOST_RULES = {
+  local_hosts: {
+    exact: ['localhost', 'host.docker.internal'],
+    suffixes: [
+      '.localhost', '.local', '.lan', '.internal', '.home.arpa',
+      '.ts.net', '.fritz.box', '.home', '.corp', '.intranet', '.localdomain',
+    ],
+  },
+};
 
 export function isCloudCapacityEndpoint(ep: Pick<CapacityEndpoint, 'provider' | 'url'>): boolean {
   if (['openai', 'anthropic', 'google', 'azure-openai'].includes(ep.provider)) {
     return true;
   }
-  const host = safeHost(ep.url);
+  const host = endpointHost(ep.url);
   if (!host) return false;
   if (ep.provider === 'ollama') {
     return /(^|\.)ollama\.com$/i.test(host);
   }
   if (ep.provider === 'openai-compatible') {
-    if (/^(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|::1)$/i.test(host)) {
-      return false;
-    }
-    if (/\.(localhost|local|lan|internal)$/i.test(host)) {
-      return false;
-    }
-    return true;
+    return !isLocalHost(host, LOCAL_HOST_RULES);
   }
   return false;
 }

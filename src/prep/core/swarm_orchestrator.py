@@ -1412,6 +1412,8 @@ class SwarmOrchestrator(HoldAwareMixin):
                 "[Swarm] Interrupted (%d/%d workers done); propagating pause/cancel/abort",
                 n_done, len(items),
             )
+            if cancel_token:
+                cancel_token.raise_if_cancelled()
             raise
         finally:
             # Restore project_id in case execute() is called again with

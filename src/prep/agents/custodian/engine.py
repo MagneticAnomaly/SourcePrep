@@ -159,24 +159,30 @@ class CustodianEngine:
         llm_fn: LLMFn,
     ) -> CleanupCandidate:
         file_contents = self._read_file_contents(candidate.file_path)
-        client = getattr(llm_fn, "__self__", None) or getattr(self._core, "llm", None)
+        client = (
+            getattr(llm_fn, "_llm_client", None)
+            or getattr(llm_fn, "__self__", None)
+            or getattr(self._core, "llm", None)
+        )
+        win = 0
         max_lines = 200
         if client is not None and hasattr(client, "model"):
             try:
                 from prep.core.prompt_budget import budget_for_client
-                win = budget_for_client(client, 4096).window_tokens or 0
+                win = int(budget_for_client(client, 4096).window_tokens or 0)
                 if win >= 1_000_000:
                     max_lines = 2000
                 elif win >= 250_000:
                     max_lines = 800
             except Exception:
+                win = 0
                 max_lines = 200
 
         prompt = render_safety_verification_prompt(
             file_path=candidate.file_path,
             file_contents=file_contents,
             dependent_count=candidate.dependent_count,
-            import_list=self._extract_imports(candidate.file_path, file_contents),
+            import_list=self._extract_imports(candidate.file_path, file_contents) if win >= 250_000 else [],
             module_name="",
             domain_tags=[],
             max_lines=max_lines,

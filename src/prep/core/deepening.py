@@ -523,22 +523,15 @@ class DeepeningLoop:
                     except HoldPausedError as hpe:
                         hold_paused_iter = hpe
                         break
-                    except Exception as exc:
-                        from prep.core.llm_client import LLMRequestAborted
-                        from prep.services.cancellation import (
-                            PipelineCancelledError,
-                            PipelinePausedError,
-                        )
-                        if isinstance(exc, (PipelinePausedError, PipelineCancelledError)):
-                            if enriched_this_iter > 0:
-                                self.enricher._write_epistemic(existing_epistemic)
-                            raise
-                        if isinstance(exc, LLMRequestAborted):
-                            if enriched_this_iter > 0:
-                                self.enricher._write_epistemic(existing_epistemic)
-                            if cancel_token:
-                                cancel_token.raise_if_cancelled()
-                            raise
+                    except (PipelinePausedError, PipelineCancelledError):
+                        if enriched_this_iter > 0:
+                            self.enricher._write_epistemic(existing_epistemic)
+                        raise
+                    except LLMRequestAborted:
+                        if enriched_this_iter > 0:
+                            self.enricher._write_epistemic(existing_epistemic)
+                        if cancel_token:
+                            cancel_token.raise_if_cancelled()
                         raise
                     if entry:
                         # §9.3 #32 (PR-S-fixup-r2 F-2): DEEPENING-touched

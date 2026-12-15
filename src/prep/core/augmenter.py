@@ -2338,7 +2338,7 @@ class TraceAugmenter(HoldAwareMixin, Worker):
 
             def _call_narrative_batch(items):
                 narr_builder = (
-                    build_batched_narrative_prompt
+                    (lambda batch, **kw: build_batched_narrative_prompt(batch, max_head_chars=None, **kw))
                     if win >= 250_000
                     else (lambda batch, **kw: build_batched_narrative_prompt(batch, max_head_chars=2000, **kw))
                 )
@@ -2514,7 +2514,15 @@ class TraceAugmenter(HoldAwareMixin, Worker):
             test_text, _ = self.llm.generate('Respond with: {"ok":true}', num_predict=20, think=False)
             preflight_elapsed = time.monotonic() - preflight_start
             logger.info("Pre-flight OK (%.1fs): %.100s", preflight_elapsed, test_text.strip())
+        except HoldPausedError:
+            raise
         except Exception as e:
+            from prep.core.llm_client import LLMRequestAborted
+            from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
+            if isinstance(e, (PipelinePausedError, PipelineCancelledError, LLMRequestAborted)):
+                if cancel_token:
+                    cancel_token.raise_if_cancelled()
+                raise
             logger.error("Pre-flight LLM test FAILED: %s", e)
             raise RuntimeError(
                 f"LLM pre-flight failed — model '{self.llm.model}' at {self.llm.endpoint_url} "
@@ -2625,22 +2633,28 @@ class TraceAugmenter(HoldAwareMixin, Worker):
                     # outer try so the run can checkpoint and exit cleanly
                     # without counting paused calls as failures.
                     _sym_pause: Optional[HoldPausedError] = None
+                    _sym_control: Optional[BaseException] = None
                     lock = threading.Lock()
                     with ThreadPoolExecutor(max_workers=concurrency) as pool:
                         futures = {
                             pool.submit(self.augment_symbol, node, edges, nodes_by_id): node
                             for node in to_augment_symbols
                         }
+                        from prep.core.llm_client import LLMRequestAborted
+                        from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
                         for future in as_completed(futures):
                             try:
                                 entry = future.result()
                             except HoldPausedError as hpe:
                                 _sym_pause = hpe
                                 entry = None
+                            except (PipelinePausedError, PipelineCancelledError, LLMRequestAborted) as ce:
+                                _sym_control = ce
+                                entry = None
                             except Exception as e:
                                 logger.warning("Symbol augmentation thread failed: %s", e)
                                 entry = None
-                            if _sym_pause is not None:
+                            if _sym_pause is not None or _sym_control is not None:
                                 # Stop submitting / collecting further results;
                                 # break out so the outer try can re-raise.
                                 pool.shutdown(wait=False, cancel_futures=True)
@@ -2662,6 +2676,8 @@ class TraceAugmenter(HoldAwareMixin, Worker):
                                     logger.info("Checkpoint saved at %d/%d items", done, total_work)
                     if _sym_pause is not None:
                         raise _sym_pause
+                    if _sym_control is not None:
+                        raise _sym_control
 
             # Pass 2: File augmentation
 
@@ -2713,22 +2729,28 @@ class TraceAugmenter(HoldAwareMixin, Worker):
                     # (project, endpoint) is on soft-hold.  Re-raise to the
                     # outer try so the run can checkpoint and exit cleanly.
                     _file_pause: Optional[HoldPausedError] = None
+                    _file_control: Optional[BaseException] = None
                     lock = threading.Lock()
                     with ThreadPoolExecutor(max_workers=concurrency) as pool:
                         futures = {
                             pool.submit(self.augment_file, node, edges, nodes_by_id): node
                             for node in to_augment_files
                         }
+                        from prep.core.llm_client import LLMRequestAborted
+                        from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
                         for future in as_completed(futures):
                             try:
                                 entry = future.result()
                             except HoldPausedError as hpe:
                                 _file_pause = hpe
                                 entry = None
+                            except (PipelinePausedError, PipelineCancelledError, LLMRequestAborted) as ce:
+                                _file_control = ce
+                                entry = None
                             except Exception as e:
                                 logger.warning("File augmentation thread failed: %s", e)
                                 entry = None
-                            if _file_pause is not None:
+                            if _file_pause is not None or _file_control is not None:
                                 pool.shutdown(wait=False, cancel_futures=True)
                                 break
                             with lock:
@@ -2749,6 +2771,8 @@ class TraceAugmenter(HoldAwareMixin, Worker):
                                     logger.info("Checkpoint saved at %d/%d items", done, total_work)
                     if _file_pause is not None:
                         raise _file_pause
+                    if _file_control is not None:
+                        raise _file_control
         except HoldPausedError as hpe:
             # Phase 127: a soft-hold paused this run.  Log ONCE at INFO
             # level for operator visibility (per-dispatch checks log at
@@ -2767,6 +2791,14 @@ class TraceAugmenter(HoldAwareMixin, Worker):
                 hpe.project_id, hpe.endpoint_id, done, remaining,
             )
             self._write_augmentations(augmented)
+        except Exception as exc:
+            from prep.core.llm_client import LLMRequestAborted
+            from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
+            if isinstance(exc, (PipelinePausedError, PipelineCancelledError, LLMRequestAborted)):
+                self._write_augmentations(augmented)
+                if cancel_token:
+                    cancel_token.raise_if_cancelled()
+            raise
 
         # Collect unreadable file paths (synthetic entries)
         for entry in augmented.values():

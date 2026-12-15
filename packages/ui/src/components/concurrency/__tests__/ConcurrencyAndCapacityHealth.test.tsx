@@ -18,6 +18,15 @@ describe('CapacityHealth & ConcurrencyHealth (Phase 155E)', () => {
     expect(
       isCloudCapacityEndpoint({ provider: 'openai-compatible', url: 'http://127.0.0.1:8080/v1' }),
     ).toBe(false);
+    expect(
+      isCloudCapacityEndpoint({ provider: 'openai-compatible', url: 'http://192.168.1.50:8000/v1' }),
+    ).toBe(false);
+    expect(
+      isCloudCapacityEndpoint({ provider: 'openai-compatible', url: 'http://10.0.0.5:1234/v1' }),
+    ).toBe(false);
+    expect(
+      isCloudCapacityEndpoint({ provider: 'openai-compatible', url: 'http://gpu-box:8000/v1' }),
+    ).toBe(false);
   });
 
   it('fetches and displays remote openai-compatible endpoint cards', async () => {

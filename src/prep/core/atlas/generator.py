@@ -289,8 +289,8 @@ class CodebaseAtlas(Worker):
         *,
         analysis_focus: Optional[str] = None,
         cross_segment_hints: Optional[List[str]] = None,
-    ) -> Tuple[str, str, int]:
-        """Build (system, prompt, max_chars) shared by segment atlas generators."""
+    ) -> Tuple[str, str, int, List[Dict[str, Any]], List[Tuple[str, int]]]:
+        """Build (system, prompt, max_chars, seg_modules, seg_hubs) shared by segment atlas generators."""
         target_chars, max_chars = self._atlas_output_limits(segment.file_count, kind="segment")
 
         seg_file_set = set(segment.file_paths)
@@ -384,6 +384,7 @@ class CodebaseAtlas(Worker):
     def generate(
         self,
         progress_callback: Optional[Callable[[str, int, int], None]] = None,
+        cancel_token: Any = None,
     ) -> AtlasDocument:
         """Generate the Atlas via reasoning LLM.
 
@@ -498,6 +499,8 @@ class CodebaseAtlas(Worker):
         except HoldPausedError:
             raise
         except (PipelinePausedError, PipelineCancelledError, LLMRequestAborted):
+            if cancel_token:
+                cancel_token.raise_if_cancelled()
             raise
         except Exception as e:
             logger.warning("Atlas LLM generation failed: %s — falling back to structural", e)
@@ -667,7 +670,7 @@ class CodebaseAtlas(Worker):
             return doc, []
 
         # Generate root atlas
-        root_doc = self._generate_root_atlas(segments, graph_stats, modules)
+        root_doc = self._generate_root_atlas(segments, graph_stats, modules, cancel_token=cancel_token)
         if progress_callback:
             progress_callback("atlas_segmented", 1, total_steps)
 
@@ -793,6 +796,8 @@ class CodebaseAtlas(Worker):
                 done_count = 0
 
                 def _gen_segment(seg):
+                    if cancel_token:
+                        cancel_token.raise_if_cancelled()
                     return self._generate_segment_atlas(
                         seg, modules, epistemic, graph_stats, hub_files, segments,
                     )
@@ -972,6 +977,7 @@ class CodebaseAtlas(Worker):
         segments: List[Segment],
         graph_stats: Dict[str, Any],
         modules: List[Dict[str, Any]],
+        cancel_token: Any = None,
     ) -> AtlasDocument:
         """Generate the root atlas — global orientation header.
 
@@ -1068,6 +1074,8 @@ class CodebaseAtlas(Worker):
         except HoldPausedError:
             raise
         except (PipelinePausedError, PipelineCancelledError, LLMRequestAborted):
+            if cancel_token:
+                cancel_token.raise_if_cancelled()
             raise
         except Exception as e:
             logger.warning("Root atlas LLM failed: %s — using structural", e)

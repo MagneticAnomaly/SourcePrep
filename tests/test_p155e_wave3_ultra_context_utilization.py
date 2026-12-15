@@ -262,7 +262,7 @@ def test_w3_stages_2_3_6_7_14_and_w35(tmp_path: Path) -> None:
     )
     assert p_edges.index("Known files in the codebase:") < p_edges.index("For each of the following 1 source files")
 
-    p_narr = build_batched_narrative_prompt([{"file_path": "doc.md", "head": "N" * 4000}])
+    p_narr = build_batched_narrative_prompt([{"file_path": "doc.md", "head": "N" * 4000}], max_head_chars=None)
     assert "N" * 4000 in p_narr
 
     matched = match_batch_results_by_id(

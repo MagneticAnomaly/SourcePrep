@@ -877,7 +877,11 @@ class GroupReasoningEngine(Worker):
         }
 
     def _synthesize_incremental(
-        self, entries: dict[str, GroupReasoningEntry], coordinator_llm: Any,
+        self,
+        entries: dict[str, GroupReasoningEntry],
+        coordinator_llm: Any,
+        *,
+        cancel_token: Any = None,
     ) -> bool:
         """One coordinator call over every group, swarm or not (H4.3).
 
@@ -891,8 +895,15 @@ class GroupReasoningEngine(Worker):
             return False
 
         _mg, _sum_c, _ec, synth_max_chars = self._budget_params()
-        view_df = 1500 if self._text_clip_limit() >= 2500 else 300
-        view_in = 2000 if self._text_clip_limit() >= 2500 else 400
+        coord_win = 0
+        if coordinator_llm is not None:
+            try:
+                from .prompt_budget import budget_for_client
+                coord_win = int(budget_for_client(coordinator_llm, 4096).window_tokens or 0)
+            except Exception:
+                coord_win = 0
+        view_df = 1500 if coord_win >= 250_000 else 300
+        view_in = 2000 if coord_win >= 250_000 else 400
         summaries: list[str] = []
         used = 0
         ordered = sorted(entries.values(), key=lambda x: x.group_id)
@@ -937,6 +948,8 @@ class GroupReasoningEngine(Worker):
         except HoldPausedError:
             raise
         except (PipelinePausedError, PipelineCancelledError, LLMRequestAborted):
+            if cancel_token:
+                cancel_token.raise_if_cancelled()
             raise
         except Exception as exc:
             logger.warning("[GroupReasoning] incremental synthesis failed: %s", exc)
@@ -1365,7 +1378,6 @@ class GroupReasoningEngine(Worker):
                             PipelineCancelledError,
                             PipelinePausedError,
                         )
-                        from prep.services.pipeline.holds import HoldPausedError
                         if isinstance(
                             exc,
                             (HoldPausedError, PipelinePausedError, PipelineCancelledError, LLMRequestAborted),
@@ -1421,7 +1433,17 @@ class GroupReasoningEngine(Worker):
                     self._write_results(results)
                     cancel_token.raise_if_cancelled()
 
-                entry = self.analyze_group(gid, members, epistemic, edges)
+                from prep.core.llm_client import LLMRequestAborted
+                from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
+                try:
+                    entry = self.analyze_group(gid, members, epistemic, edges)
+                except HoldPausedError:
+                    raise
+                except (PipelinePausedError, PipelineCancelledError, LLMRequestAborted):
+                    self._write_results(results)
+                    if cancel_token:
+                        cancel_token.raise_if_cancelled()
+                    raise
                 if entry:
                     results[gid] = entry
                     analyzed += 1
@@ -1456,7 +1478,9 @@ class GroupReasoningEngine(Worker):
                 endpoint_id=getattr(coordinator_llm, "endpoint_id", None),
                 endpoint_url=str(getattr(coordinator_llm, "endpoint_url", "") or ""),
             ).can_coordinate:
-                synthesised = self._synthesize_incremental(results, coordinator_llm)
+                synthesised = self._synthesize_incremental(
+                    results, coordinator_llm, cancel_token=cancel_token,
+                )
 
         duration_ms = (time.monotonic() - start) * 1000
 

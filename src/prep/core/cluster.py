@@ -2583,7 +2583,17 @@ class ClusterSynthesizer(Worker):
                     if progress_callback:
                         progress_callback("cluster_synthesis", reused + i, total_work, reused)
 
-                    module = self.synthesize_cluster(cluster, epistemic, edges)
+                    from prep.core.llm_client import LLMRequestAborted
+                    from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
+                    try:
+                        module = self.synthesize_cluster(cluster, epistemic, edges)
+                    except HoldPausedError:
+                        raise
+                    except (PipelinePausedError, PipelineCancelledError, LLMRequestAborted):
+                        self._write_modules(modules)
+                        if cancel_token:
+                            cancel_token.raise_if_cancelled()
+                        raise
                     if module:
                         modules[module.module_id] = module
                         synthesized += 1

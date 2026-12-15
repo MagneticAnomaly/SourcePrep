@@ -1483,6 +1483,13 @@ def synthesize_concepts(
                     pass
                 return report
 
+    if llm is None and not dry_run:
+        try:
+            from prep.services.pipeline.workers import WorkerFactory
+            llm = WorkerFactory._get_llm_client_for_task("concepts")
+        except Exception as e:
+            raise RuntimeError(f"could not resolve LLM client: {e}")
+
     synth_budget = None
     if llm is not None:
         try:
@@ -1515,18 +1522,6 @@ def synthesize_concepts(
         )
         report.elapsed_seconds = time.time() - t0
         return report
-
-    if llm is None:
-        try:
-            from prep.services.pipeline.workers import WorkerFactory
-            llm = WorkerFactory._get_llm_client_for_task("concepts")
-        except Exception as e:
-            raise RuntimeError(f"could not resolve LLM client: {e}")
-        try:
-            from .prompt_budget import budget_for_client
-            synth_budget = budget_for_client(llm, 5000)
-        except Exception:
-            synth_budget = None
 
     num_predict = 5000
     num_ctx = None

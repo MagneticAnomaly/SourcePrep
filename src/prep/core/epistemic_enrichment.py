@@ -677,7 +677,11 @@ class EpistemicEnricher(HoldAwareMixin, Worker):
         if profile == "system_config":
             return self._enrich_config(node, edges, nodes_by_id, aug, neighbor_context)
 
-        neighbor_paths = self._neighbor_file_paths(node_id, edges, nodes_by_id)
+        neighbor_paths = (
+            self._neighbor_file_paths(node_id, edges, nodes_by_id)
+            if (not is_markdown and self._window_code_limits()[3] >= 250_000)
+            else None
+        )
         if is_markdown:
             return self._enrich_doc(node, edges, nodes_by_id, aug, neighbor_context)
         else:
@@ -1630,7 +1634,17 @@ class EpistemicEnricher(HoldAwareMixin, Worker):
                             self._write_epistemic(enriched)
                             cancel_token.raise_if_cancelled()
 
-                        entry = self.enrich_node(node, edges, nodes_by_id, augmentations, enriched)
+                        from prep.core.llm_client import LLMRequestAborted
+                        from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
+                        try:
+                            entry = self.enrich_node(node, edges, nodes_by_id, augmentations, enriched)
+                        except HoldPausedError:
+                            raise
+                        except (PipelinePausedError, PipelineCancelledError, LLMRequestAborted):
+                            self._write_epistemic(enriched)
+                            if cancel_token:
+                                cancel_token.raise_if_cancelled()
+                            raise
                         if entry:
                             enriched[entry.node_id] = entry
                             done += 1

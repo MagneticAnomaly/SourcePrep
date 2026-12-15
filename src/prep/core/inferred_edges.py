@@ -544,58 +544,75 @@ class InferredEdgesAnalyzer(Worker):
                                 logger.warning("Edge batch future failed: %s", e)
                                 yield batch_items, None
 
-            for items, results_list in _iter_edge_batch_results():
+            from prep.core.llm_client import LLMRequestAborted
+            from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
+            from prep.services.pipeline.holds import HoldPausedError
 
-                if results_list is None:
-                    failed += len(items)
+            try:
+                for items, results_list in _iter_edge_batch_results():
+
+                    if results_list is None:
+                        failed += len(items)
+                        done_batches += 1
+                        done_items_count += len(items)
+                        continue
+
+                    matched = match_batch_results_by_id(items, results_list, path_key="file")
+                    for idx, item in enumerate(items):
+                        fp = item["file_path"]
+                        parsed = matched[idx]
+                        if parsed:
+                            raw_edges = parsed.get("edges", [])
+                            for re_item in raw_edges:
+                                edges_found += 1
+                                conf = _parse_confidence(re_item.get("confidence"), 0.0)
+                                if conf < min_confidence:
+                                    skipped_low += 1
+                                    continue
+                                target = re_item.get("target_file", "")
+                                existing_set = edge_targets.get(fp, set()) | inferred_targets.get(fp, set())
+                                if target in existing_set:
+                                    skipped_dup += 1
+                                    continue
+                                edge = InferredEdge(
+                                    source_file=fp,
+                                    target_file=target,
+                                    kind=re_item.get("kind", "calls"),
+                                    evidence=re_item.get("evidence", ""),
+                                    confidence=conf,
+                                    model=self.llm.model,
+                                )
+                                new_edges.append(edge)
+                                edges_written += 1
+                                inferred_targets.setdefault(fp, set()).add(target)
+                        else:
+                            failed += 1
+
                     done_batches += 1
                     done_items_count += len(items)
-                    continue
+                    if progress_callback:
+                        progress_callback("Inferring edges", min(done_items_count, total_work) + already_done, len(code_files), already_done)
 
-                matched = match_batch_results_by_id(items, results_list, path_key="file")
-                for idx, item in enumerate(items):
-                    fp = item["file_path"]
-                    parsed = matched[idx]
-                    if parsed:
-                        raw_edges = parsed.get("edges", [])
-                        for re_item in raw_edges:
-                            edges_found += 1
-                            conf = _parse_confidence(re_item.get("confidence"), 0.0)
-                            if conf < min_confidence:
-                                skipped_low += 1
-                                continue
-                            target = re_item.get("target_file", "")
-                            existing_set = edge_targets.get(fp, set()) | inferred_targets.get(fp, set())
-                            if target in existing_set:
-                                skipped_dup += 1
-                                continue
-                            edge = InferredEdge(
-                                source_file=fp,
-                                target_file=target,
-                                kind=re_item.get("kind", "calls"),
-                                evidence=re_item.get("evidence", ""),
-                                confidence=conf,
-                                model=self.llm.model,
-                            )
-                            new_edges.append(edge)
-                            edges_written += 1
-                            inferred_targets.setdefault(fp, set()).add(target)
-                    else:
-                        failed += 1
-
-                done_batches += 1
-                done_items_count += len(items)
-                if progress_callback:
-                    progress_callback("Inferring edges", min(done_items_count, total_work) + already_done, len(code_files), already_done)
-
-                # Periodic checkpoint so edges survive server restarts mid-run.
-                if done_batches % _CHECKPOINT_INTERVAL == 0:
+                    # Periodic checkpoint so edges survive server restarts mid-run.
+                    if done_batches % _CHECKPOINT_INTERVAL == 0:
+                        self._write_edges(new_edges)
+                        new_edges = []  # Already flushed
+                        logger.info(
+                            "Checkpoint: %d batches done, %d edges flushed",
+                            done_batches, edges_written,
+                        )
+            except HoldPausedError:
+                if new_edges:
                     self._write_edges(new_edges)
-                    new_edges = []  # Already flushed
-                    logger.info(
-                        "Checkpoint: %d batches done, %d edges flushed",
-                        done_batches, edges_written,
-                    )
+                    new_edges = []
+                raise
+            except (PipelinePausedError, PipelineCancelledError, LLMRequestAborted):
+                if new_edges:
+                    self._write_edges(new_edges)
+                    new_edges = []
+                if cancel_token:
+                    cancel_token.raise_if_cancelled()
+                raise
 
         else:
             # Local model: sequential or concurrent

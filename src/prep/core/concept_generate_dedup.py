@@ -77,7 +77,30 @@ def load_or_build_docs_grounding(
             data = json.loads(out_path.read_text(encoding="utf-8"))
             cached = _from_dict(data)
             if cached.top_n >= eff_top_n and cached.excerpt_chars >= eff_excerpt_chars:
-                return cached
+                if cached.top_n == eff_top_n and cached.excerpt_chars == eff_excerpt_chars:
+                    return cached
+                from prep.core.docs_grounding import DiscoveredDoc
+                trimmed_docs = [
+                    DiscoveredDoc(
+                        path=d.path,
+                        score=d.score,
+                        signals=d.signals,
+                        in_link_count=d.in_link_count,
+                        size_bytes=d.size_bytes,
+                        excerpt=(d.excerpt or "")[:eff_excerpt_chars],
+                        headings=d.headings,
+                    )
+                    for d in cached.docs[:eff_top_n]
+                ]
+                return DocsGrounding(
+                    version=cached.version,
+                    generated_at=cached.generated_at,
+                    docs=trimmed_docs,
+                    total_candidates_considered=cached.total_candidates_considered,
+                    selected_count=len(trimmed_docs),
+                    top_n=eff_top_n,
+                    excerpt_chars=eff_excerpt_chars,
+                )
         except (OSError, ValueError) as e:
             logger.warning(
                 "docs_grounding.json present but unreadable (%s); rebuilding",

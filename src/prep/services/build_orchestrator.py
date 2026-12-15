@@ -481,6 +481,21 @@ class BuildOrchestrator:
             # Phase already set to FAILED by cancel()
 
         except Exception as e:
+            from prep.core.llm_client import LLMRequestAborted
+            if isinstance(e, LLMRequestAborted) and slot.cancel_token and slot.cancel_token.is_cancelled:
+                if slot.cancel_token.is_pause:
+                    logger.info("Build paused via abort: %s/%s (partial results flushed)", project_id, build_type.value)
+                    with self._lock:
+                        if superseded() or slot.phase == BuildPhase.FAILED:
+                            return
+                        old_phase = slot.phase
+                        slot.phase = BuildPhase.FAILED
+                        slot.finished_at = time.time()
+                        slot.error = "Paused by user"
+                    self._notify(project_id, build_type, old_phase, BuildPhase.FAILED)
+                    return
+                logger.info("Build cancelled via abort: %s/%s (partial results flushed)", project_id, build_type.value)
+                return
             logger.exception("Build failed: %s/%s", project_id, build_type.value)
             with self._lock:
                 if superseded() or slot.phase == BuildPhase.FAILED:
