@@ -1,10 +1,10 @@
 # Phase 155: context scaling to 1M-4M windows and model-handling consolidation
 
 Date: 2026-12-11
-Status: Draft, revision 2. Replaces revision 1 of this file, written earlier the same day.
+Status: Draft, revision 2. Replaces revision 1 of this file, written earlier the same day. Updated 2026-12-14 with the branch state (sections 4.5 and 11) and the survey findings left out of the first pass (section 8).
 Scope: connecting Subquadratic (`subq.ai`), making the regular 15-stage pipeline scale its prompts with the assigned model's context window, and reducing the number of places that hold model knowledge.
 
-Revision 2 follows a review of revision 1 against the code and against seven open-source agent harnesses in `/Volumes/Thunderbolt/AI/OSS/_harnesses`. Line numbers refer to the main checkout's working tree on 2026-12-11. That tree holds the Phase 153 draft and the concepts overhaul, neither of them on `main` (section 4.5), so the numbers will drift when they land.
+Revision 2 follows a review of revision 1 against the code and against seven open-source agent harnesses in `/Volumes/Thunderbolt/AI/OSS/_harnesses`. Line numbers refer to the main checkout's working tree on 2026-12-11, committed as `daefcd7e`. That commit holds the unrepaired Phase 153 draft and the concepts overhaul, and has been on local `main` since 2026-12-14 (section 4.5). The numbers will drift when `feat/p153-frontier-byok` merges.
 
 ---
 
@@ -153,6 +153,12 @@ The tree reviewed here holds the Phase 153 draft, the same content as commit `cb
 * `finish_reason` and `reasoning_effort` appear nowhere in its `llm_client.py`, so the gaps in 4.2 stand.
 * Commit `ec99f88e` reworks the endpoint form's plan control in `EndpointManager.tsx` through a new `providerProfile.ts`. It overlaps the form change in section 11.
 
+State on 2026-12-14. The reviewed tree is commit `daefcd7e`, and local `main` was moved to `32d1a04c`, which includes it. `main` is ahead of `origin/main` and not pushed. The unrepaired draft is therefore on local `main`. `03_HANDOFF_2026-12-09_finish-and-merge.md` was written with the draft off `main`, so its merge procedure needs this adjustment:
+
+* `feat/p153-frontier-byok` was 11 commits ahead of `main` and 12 behind at `32d1a04c`. Merging it conflicts wherever its repair commits changed lines the draft added.
+* For the 25 files that `daefcd7e` holds byte-identical to `cb6a353e`, the branch's version is the resolution. Check a file with `git show cb6a353e:<path> | cmp - <path>` at `daefcd7e`.
+* Five files carry the concepts overhaul or the section 11 form change on top of the draft and need a hand merge with `cb6a353e` as the common ancestor: `src/prep/core/llm_client.py`, `src/prep/services/pipeline/workers/__init__.py`, `src/prep/core/concept_generate_swarm.py`, `src/prep/core/concept_validate_swarm.py` and `packages/ui/src/components/llm/EndpointManager.tsx`. The commit message of `daefcd7e` lists both sets.
+
 ---
 
 ## 5. Design
@@ -296,7 +302,7 @@ Any step that adds or changes a pipeline state, event, `stage_results` value or 
 
 ### Step 0: before any benchmark
 
-* Land Phase 153 and the concepts overhaul on `main`. Both touch `llm_client.py`, `scheduler.py`, `workers/__init__.py` and the `concept_*.py` files this phase edits. Phase 153's repaired code is on `feat/p153-frontier-byok` with repair round 2 open. The main checkout's draft and the concepts overhaul are saved on `wip/main-checkout-2026-12-11`. `03_HANDOFF_2026-12-09_finish-and-merge.md` gives the merge order.
+* Finish and merge Phase 153. The concepts overhaul and the unrepaired Phase 153 draft are on local `main` in `daefcd7e`. The repaired code is on `feat/p153-frontier-byok` with repair round 2 open, and it touches `llm_client.py`, `scheduler.py`, `workers/__init__.py` and the `concept_*.py` files this phase edits. `03_HANDOFF_2026-12-09_finish-and-merge.md` gives the merge order, and section 4.5 says how the conflicts resolve. Local `main` is not pushed.
 * Rebuild `src/prep/dashboard` so the endpoint-form fix in section 11 is live.
 * Apply the two settings in section 3.
 * Record Savant's window. Until step 1 lands, add `"subq-savant-latest": 4194304` to `llm_config.model_context_cache`, under the exact model string the slot uses.
@@ -362,7 +368,7 @@ Revision 1's Phase 3, unchanged. Archeology reads `resolve_caps` and the budget 
 
 ## 8. Patterns from other harnesses
 
-Seven repos in `/Volumes/Thunderbolt/AI/OSS/_harnesses` were surveyed on 2026-12-11 by four subagents. Each file below was confirmed to exist with the named function or constant. Paths are relative to each repo's root.
+Seven repos in `/Volumes/Thunderbolt/AI/OSS/_harnesses` were surveyed on 2026-12-11 by four subagents: hermes-agent, qwen-code, openclaw, ZCode, cdesktop, warp and open-claude-code. Each file below was confirmed to exist with the named function or constant. Paths are relative to each repo's root.
 
 | Pattern | Where |
 | :--- | :--- |
@@ -378,6 +384,31 @@ Seven repos in `/Volumes/Thunderbolt/AI/OSS/_harnesses` were surveyed on 2026-12
 | Trait for running agent CLIs as workers: spawn, follow-up, normalized result, exit signal | cdesktop `crates/executors/src/executors/mod.rs:228`, `crates/executors/src/executors/claude.rs` |
 
 ZCode's comment above its reserve formula records the failure a fixed reserve caused: with 21K reserved and summaries capped at 20K, 1M-window models compacted at about 960K input, and reasoning plus summary were cut off by `length`.
+
+### Further findings
+
+Added 2026-12-14 from the same four survey reports. Each file was confirmed to exist on that date. A line number is given only where it was re-checked; the other rows rest on the subagent's reading.
+
+| Finding | Where | Bears on |
+| :--- | :--- | :--- |
+| Every role is a `"provider/model"` string or `{primary, fallbacks[]}`, and an unset role inherits the primary | openclaw `src/config/zod-schema.agent-model.ts:20`, `src/agents/model-selection-config.ts`; qwen-code `packages/core/src/utils/sideQuery.ts` (`override ?? fast ?? main`) | 5.6 |
+| A task declares its difficulty and a router picks the model, in place of named slots | warp `app/src/ai/custom_model_routers.rs`; cdesktop `crates/executors/src/profile.rs` | 5.6 |
+| Auxiliary calls run on the main model at its lowest reasoning level, with no separate fast model | ZCode `apps/zcode-cli/packages/core/src/model/auxiliary-model-options.ts` | 5.6 |
+| A secondary model is used only when its window fits the payload; otherwise the call returns to the main model | qwen-code `packages/core/src/config/config.ts` (`compactionModel`) | 5.6, `fallbacks[]` |
+| Token counts start from the last usage the provider reported, and only content added since is estimated | openclaw `src/agents/embedded-agent-runner/run/preemptive-compaction.ts`; qwen-code `packages/core/src/services/tokenEstimation.ts` | 5.2 |
+| Only a limit the provider states in an error is adopted and stored. Guessed step-down tiers were dropped | hermes-agent `agent/model_metadata.py:1223` | 5.1, order item 2 |
+| Capability flags have three states: yes, no, unknown | hermes-agent `agent/models_dev.py` | 5.1 |
+| A model row carries an effective window below the native one, and prices tiered by prompt size | openclaw `src/config/zod-schema.core.ts:286` (`contextTokens`), `:266` (`tieredPricing`) | 5.1 |
+| A catalogue record per model with `context_window` minimum, maximum and default, and unknown left at zero | warp `app/src/ai/llms.rs:406` | 5.1 |
+| The system prompt is split at a literal marker into a stable prefix and a volatile suffix | openclaw `packages/ai/src/utils/system-prompt-cache-boundary.ts:5` | 5.4 |
+| Rate limits come from the provider's 429 and `Retry-After` responses, keyed by endpoint, model and credential, with no plan table | openclaw `src/llm/provider-rate-limit.ts`; ZCode `apps/zcode-cli/packages/adapters/src/model/request-admission.ts` | `concurrency_limits.json`, outside this phase |
+
+Two of these change the design text:
+
+* The capabilities record in 5.1 has one price per direction. A provider that charges more above a prompt-size threshold needs openclaw's tiered form. Subquadratic's prices in section 2 are flat, so the flat fields are enough for both benchmark runs.
+* A role's `fallbacks[]` in 5.6 need the window check: a fallback whose `input_budget` is smaller than the prompt is skipped.
+
+open-claude-code had nothing to copy. Its window is a fixed 180,000 (`v2/src/core/context-manager.mjs:11`), and its rate limiter and prompt-cache code are not called from the agent loop.
 
 Not copied:
 
@@ -414,10 +445,17 @@ SourcePrep's scheduler already implements additive-increase, multiplicative-decr
 
 ## 11. Work already completed
 
-From revision 1. These edits are on `wip/main-checkout-2026-12-11`, not on `main`. The "Add New Endpoint" form showed a legacy `Concurrent API Requests: 1` selector for `OpenAI Compatible`. With the changes below, manual concurrency controls appear only for providers whose cap cannot be discovered over the API: local Ollama, Ollama Cloud and LM Studio.
+From revision 1. These edits are in commit `daefcd7e`, on local `main` since 2026-12-14 and not pushed. The "Add New Endpoint" form showed a legacy `Concurrent API Requests: 1` selector for `OpenAI Compatible`. With the changes below, manual concurrency controls appear only for providers whose cap cannot be discovered over the API: local Ollama, Ollama Cloud and LM Studio.
 
 * `packages/ui/src/components/llm/EndpointManager.tsx`: hides the concurrency section for `openai`, `openai-compatible`, `anthropic`, `google` and `azure-openai`, and saves those providers with `cloud_concurrency: 0` and `plan_tier: "auto"`.
 * `packages/ui/src/components/llm/models/ProviderSheet.tsx`: the same rule in the provider sheet.
 * `packages/ui/src/components/llm/__tests__/EndpointManager.test.tsx`: three tests covering `openai-compatible`, local Ollama and LM Studio.
 
 Revision 1 reported `npm test -- --run src/components/llm/` passing (7 files, 64 tests) and `npm run build` exiting 0 in `packages/ui`. `src/prep/dashboard` has not been rebuilt.
+
+Commits made during the review, all on local `main` and none pushed:
+
+* `daefcd7e`: the main checkout as found on 2026-12-11 (77 files) and this handoff. No test suite was run on it. Its 40 Python files byte-compile.
+* `2aa5e1bd` and `32d1a04c`: `.gitignore` rules for agent tooling and skills that exist on one machine.
+
+Nothing in sections 5 to 7 is implemented. Three SourcePrep dogfood findings from the review are saved in the project's observation store under the `dogfood:` prefix.
