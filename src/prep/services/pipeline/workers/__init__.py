@@ -579,6 +579,8 @@ class WorkerFactory:
         task_id: str,
         *,
         project_root: Optional[Path] = None,
+        slot: Optional[Any] = None,
+        project_id: Optional[str] = None,
     ):
         """Get an LLM client for the given task, with availability check.
 
@@ -592,13 +594,20 @@ class WorkerFactory:
             raise RuntimeError(f"No model configured for task '{task_id}'. Configure a model in AI Models settings.")
         if not client.is_available():
             raise RuntimeError(f"Model endpoint not reachable: {client.endpoint_url}")
+        if slot is not None and project_id is not None:
+            WorkerFactory._bind_pipeline_abort(client, slot, project_id)
         if project_root is not None:
             from prep.core.model_locality import arm_client_locality_gate
             arm_client_locality_gate(client, project_root, context=task_id)
         return client
 
     @staticmethod
-    def _get_coordinator_llm_client():
+    def _get_coordinator_llm_client(
+        *,
+        project_root: Optional[Path] = None,
+        slot: Optional[Any] = None,
+        project_id: Optional[str] = None,
+    ):
         """Resolve the Swarm Coordinator LLMClient.
 
         Phase 112: Coordinator drives Phases 1 (planning) and 3 (synthesis)
@@ -607,13 +616,21 @@ class WorkerFactory:
         (the default).  See SWARM_UI_PLAN.md §2.
         """
         from prep.server import _get_llm_client_for_slot
-        return _get_llm_client_for_slot("coordinator")
+        client = _get_llm_client_for_slot("coordinator")
+        if client is not None and slot is not None and project_id is not None:
+            WorkerFactory._bind_pipeline_abort(client, slot, project_id)
+        if client is not None and project_root is not None:
+            from prep.core.model_locality import arm_client_locality_gate
+            arm_client_locality_gate(client, project_root, context="coordinator")
+        return client
 
     @staticmethod
     def _get_llm_client(
         slot_name: str,
         *,
         project_root: Optional[Path] = None,
+        slot: Optional[Any] = None,
+        project_id: Optional[str] = None,
     ):
         """Legacy helper — resolves via slot name.  Prefer _get_llm_client_for_task()."""
         from prep.server import _get_llm_client_for_slot
@@ -625,6 +642,8 @@ class WorkerFactory:
             raise RuntimeError(f"No {slot_name} model configured. Configure a model in AI Models settings.")
         if not client.is_available():
             raise RuntimeError(f"Model endpoint not reachable: {client.endpoint_url}")
+        if slot is not None and project_id is not None:
+            WorkerFactory._bind_pipeline_abort(client, slot, project_id)
         if project_root is not None:
             from prep.core.model_locality import arm_client_locality_gate
             arm_client_locality_gate(client, project_root, context=slot_name)
@@ -769,7 +788,13 @@ class WorkerFactory:
 
             # Phase 44: resolve via task ID (respects structured/mapped mode)
             try:
-                llm_client = WorkerFactory._get_llm_client_for_task("inferred_edges")
+                from pathlib import Path
+                llm_client = WorkerFactory._get_llm_client_for_task(
+                    "inferred_edges",
+                    project_root=Path(project.path),
+                    slot=slot,
+                    project_id=project_id,
+                )
             except RuntimeError:
                 logger.info("[Edge Discovery] No model available for inferred_edges task — skipping")
                 progress_cb("Skipped (no LLM configured)", 1, 1)
@@ -837,7 +862,13 @@ class WorkerFactory:
             idx_dir = project_index_dir(project)
 
             try:
-                llm_client = WorkerFactory._get_llm_client_for_task("catalogue")
+                from pathlib import Path
+                llm_client = WorkerFactory._get_llm_client_for_task(
+                    "catalogue",
+                    project_root=Path(project.path),
+                    slot=slot,
+                    project_id=project_id,
+                )
             except RuntimeError:
                 logger.info("[Fast Catalogue] No model available for catalogue task — skipping")
                 progress_cb("Skipped (no LLM configured)", 1, 1)
@@ -1047,7 +1078,12 @@ class WorkerFactory:
             idx_dir = project_index_dir(project)
 
             try:
-                llm_client = WorkerFactory._get_llm_client_for_task("enrichment")
+                llm_client = WorkerFactory._get_llm_client_for_task(
+                    "enrichment",
+                    project_root=Path(project.path),
+                    slot=slot,
+                    project_id=project_id,
+                )
             except RuntimeError:
                 logger.info("[Deep Reasoning] No model available for enrichment task — skipping")
                 progress_cb("Skipped (no LLM configured)", 1, 1)
@@ -1155,8 +1191,12 @@ class WorkerFactory:
             idx_dir = project_index_dir(project)
 
             try:
+                from pathlib import Path
                 llm_client = WorkerFactory._get_llm_client_for_task(
-                    "group_reasoning", project_root=Path(project.path),
+                    "group_reasoning",
+                    project_root=Path(project.path),
+                    slot=slot,
+                    project_id=project_id,
                 )
             except RuntimeError:
                 logger.info("[Group Reasoning] No model available for group_reasoning task — skipping")
@@ -1207,8 +1247,12 @@ class WorkerFactory:
             idx_dir = project_index_dir(project)
 
             try:
+                from pathlib import Path
                 llm_client = WorkerFactory._get_llm_client_for_task(
-                    "clustering", project_root=Path(project.path),
+                    "clustering",
+                    project_root=Path(project.path),
+                    slot=slot,
+                    project_id=project_id,
                 )
             except RuntimeError:
                 logger.info("[Module Synthesis] No model available for clustering task — skipping")
@@ -1275,7 +1319,10 @@ class WorkerFactory:
             # Use task-assigned LLM if available; fall back to structural atlas
             try:
                 llm_client = WorkerFactory._get_llm_client_for_task(
-                    "atlas", project_root=Path(project.path),
+                    "atlas",
+                    project_root=Path(project.path),
+                    slot=slot,
+                    project_id=project_id,
                 )
                 # Atlas generates 4096 tokens of free-form prose — thinking
                 # models need much longer than the default 60s timeout.
@@ -1438,7 +1485,12 @@ class WorkerFactory:
             idx_dir = project_index_dir(project)
 
             try:
-                llm_client = WorkerFactory._get_llm_client_for_task("deepening")
+                llm_client = WorkerFactory._get_llm_client_for_task(
+                    "deepening",
+                    project_root=Path(project.path),
+                    slot=slot,
+                    project_id=project_id,
+                )
             except RuntimeError:
                 logger.info("[Deepening] No model available for deepening task — skipping")
                 progress_cb("Skipped (no LLM configured)", 1, 1)
@@ -1715,33 +1767,23 @@ class WorkerFactory:
             # path or the template path. Without this, the dashboard
             # rendered "built-in" for the Concepts stage even though the
             # task is configured to use the Thinking model.
-            llm_client = None
-            try:
-                llm_client = WorkerFactory._get_llm_client_for_task("concepts")
-            except RuntimeError:
-                pass
-            WorkerFactory._bind_pipeline_abort(llm_client, slot, project_id)
-            model_info = _capture_model_info(llm_client) if llm_client else {}
-
-            # Phase 125 fix (2026-05-02): freshness-based skip instead of
-            # existence-based skip. The previous "if any concept exists,
-            # skip" guard was load-bearing on the bug where a hallucinated
-            # SourcePrep-themed concept would block all subsequent concept
-            # seeding for the project — even after a DB nuke, because the
-            # next run would emit ONE more concept and re-trigger the guard.
-            #
-            # New rule: skip only when the concepts manifest is newer than
-            # ALL declared inputs (trace_modules.jsonl + atlas_markdown_links.json
-            # per stages.STAGE_INPUT_FILES) — same pattern other stages use.
-            # When inputs change OR no manifest exists, re-seed.
             from pathlib import Path  # local import: workers.py has no top-level pathlib
             from prep.core.project_registry import project_index_dir
             from prep.services.project_helpers import require_project
             from prep.services.pipeline.stages import StageId, STAGE_INPUT_FILES
             project_obj = require_project(project_id)
-            if llm_client is not None:
-                from prep.core.model_locality import arm_client_locality_gate
-                arm_client_locality_gate(llm_client, Path(project_obj.path), context="concepts")
+
+            llm_client = None
+            try:
+                llm_client = WorkerFactory._get_llm_client_for_task(
+                    "concepts",
+                    project_root=Path(project_obj.path),
+                    slot=slot,
+                    project_id=project_id,
+                )
+            except RuntimeError:
+                pass
+            model_info = _capture_model_info(llm_client) if llm_client else {}
             idx_dir = Path(project_index_dir(project_obj))
             manifest_path = idx_dir / "concepts_manifest.json"
             input_paths = [
@@ -1839,6 +1881,7 @@ class WorkerFactory:
                     project_id,
                     progress_callback=_seed_progress,
                     cancel_token=slot.cancel_token,
+                    llm=llm_client,
                 )
             concepts_created = result.get("concepts_created", 0)
             questions_created = result.get("questions_created", 0)
@@ -2201,7 +2244,10 @@ class WorkerFactory:
                 )
                 from prep.core.audit.runner import load_audit_context
                 llm_client = WorkerFactory._get_llm_client_for_task(
-                    "audit", project_root=Path(project.path),
+                    "audit",
+                    project_root=Path(project.path),
+                    slot=slot,
+                    project_id=project_id,
                 )
                 synth = AuditSynthesizer(llm_client, project_name=project.name, project_id=project_id)
 
@@ -2246,14 +2292,22 @@ class WorkerFactory:
                     ),
                     concurrency=tier2_concurrency,
                     spaghetti=sp_result,
+                    cancel_token=slot.cancel_token,
                 )
                 save_documents(documents, Path(idx_dir))
                 tier2_doc_count = len(documents)
                 tier2_ok = True
                 tier2_mode = "parallel" if tier2_concurrency > 1 else "sequential"
             except Exception as e:
+                from prep.core.llm_client import LLMRequestAborted
+                from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
                 from prep.services.pipeline.holds import HoldPausedError
-                if isinstance(e, HoldPausedError):
+                if isinstance(
+                    e,
+                    (HoldPausedError, PipelinePausedError, PipelineCancelledError, LLMRequestAborted),
+                ):
+                    if getattr(slot, "cancel_token", None):
+                        slot.cancel_token.raise_if_cancelled()
                     raise
                 logger.info("[Audit] Tier 2 synthesis skipped: %s", e, exc_info=True)
 

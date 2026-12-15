@@ -896,42 +896,63 @@ def _raise_rollback_in_progress(message: str | None = None) -> None:
     refuse(message)
 
 
+def _selective_reset_with_barrier(
+    project_id: str,
+    *,
+    file_list: list,
+    label: str,
+    dirs: list | None = None,
+    barrier_reason: str,
+    barrier_scope: str,
+    clear_antibodies: bool = False,
+) -> Dict[str, Any]:
+    """Run _selective_delete, write a reset barrier, and optionally clear antibodies."""
+    from prep.services.pipeline.recovery import write_reset_barrier
+
+    if not write_reset_barrier(project_id, reason=barrier_reason, scope=barrier_scope):
+        raise ApiException(
+            status_code=500,
+            code="BARRIER_WRITE_FAILED",
+            message="Could not write reset barrier — refusing to proceed",
+        )
+    if clear_antibodies:
+        try:
+            from prep.services.antibody_store import antibody_store
+            antibody_store.clear_project(project_id)
+        except Exception:
+            logger.debug("antibody_store.clear_project failed (non-fatal)", exc_info=True)
+    return _selective_delete(project_id, file_list, label, dirs=dirs)
+
+
 @router.delete("/projects/{project_id}/atlas/destroy")
 def atlas_destroy(project_id: str) -> Dict[str, Any]:
     """Delete only the atlas data for a project.
 
-    Routed through _scoped_full_reset so it writes a reset barrier —
-    previously this left orphan atlas output files that selfheal would
-    resurrect with a stub manifest on the next pipeline run. Atlas isn't
-    a finalize-store-backed stage (concepts/antibodies are), so no
-    SQLite clearing is needed, but the barrier still matters.
+    Writes a finalize-scope reset barrier so selfheal will not resurrect
+    deleted atlas outputs with stub manifests on the next pipeline run.
     """
-    return _scoped_full_reset(
+    return _selective_reset_with_barrier(
         project_id,
         label="atlas",
         file_list=ATLAS_FILES,
-        dir_list=ATLAS_DIRS,
-        clear_antibodies=False,
-        clear_concepts=False,
+        dirs=ATLAS_DIRS,
         barrier_reason="atlas_reset",
+        barrier_scope="finalize",
+        clear_antibodies=False,
     )
 
 
 @router.delete("/projects/{project_id}/group-reasoning/destroy")
 def group_reasoning_destroy(project_id: str) -> Dict[str, Any]:
-    """Delete only group reasoning data for a project.
-
-    See atlas_destroy — barrier added to prevent selfheal resurrection
-    of the orphaned trace_group_reasoning.jsonl output.
-    """
-    return _scoped_full_reset(
+    """Delete only group reasoning data for a project."""
+    return _selective_reset_with_barrier(
         project_id,
         label="group reasoning",
         file_list=GROUP_REASONING_FILES,
-        dir_list=[],
-        clear_antibodies=False,
-        clear_concepts=False,
+        dirs=[],
         barrier_reason="group_reasoning_reset",
+        barrier_scope="enrichment",
+        clear_antibodies=False,
     )
 
 
@@ -951,14 +972,14 @@ def deep_enrichment_destroy(project_id: str) -> Dict[str, Any]:
     stages 11-15 and clears concept_store), use
     DELETE /projects/{id}/enrichment/full-reset.
     """
-    return _scoped_full_reset(
+    return _selective_reset_with_barrier(
         project_id,
         label="deep enrichment",
         file_list=DEEP_ENRICHMENT_FILES,
-        dir_list=DEEP_ENRICHMENT_DIRS,
-        clear_antibodies=True,
-        clear_concepts=False,
+        dirs=DEEP_ENRICHMENT_DIRS,
         barrier_reason="deep_enrichment_reset",
+        barrier_scope="enrichment",
+        clear_antibodies=True,
     )
 
 
@@ -1634,8 +1655,8 @@ def index_destroy_project(project_id: str, force: bool = False) -> Dict[str, Any
     except Exception:
         logger.debug("scope_orchestrator.clear_project failed (non-fatal)", exc_info=True)
     try:
-        from prep.services.build_orchestrator import build_orchestrator
-        build_orchestrator.clear_project(project_id)
+        from prep.services.build_orchestrator import NON_ARCHEOLOGY_BUILD_TYPES, build_orchestrator
+        build_orchestrator.clear_project(project_id, build_types=NON_ARCHEOLOGY_BUILD_TYPES)
     except Exception:
         logger.debug("build_orchestrator.clear_project failed (non-fatal)", exc_info=True)
     try:

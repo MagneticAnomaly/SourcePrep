@@ -1059,6 +1059,12 @@ class EpistemicEnricher(HoldAwareMixin, Worker):
                         # Phase 127: bubble up so run() can checkpoint.
                         raise
                     except Exception as e:
+                        from prep.core.llm_client import LLMRequestAborted
+                        from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
+                        if isinstance(e, (PipelinePausedError, PipelineCancelledError, LLMRequestAborted)):
+                            if cancel_token:
+                                cancel_token.raise_if_cancelled()
+                            raise
                         logger.warning("%s batch failed: %s", kind, e)
                         yield batch_items, []
                 return
@@ -1095,6 +1101,12 @@ class EpistemicEnricher(HoldAwareMixin, Worker):
                             # Phase 127: bubble up so run() can checkpoint.
                             raise
                         except Exception as e:
+                            from prep.core.llm_client import LLMRequestAborted
+                            from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
+                            if isinstance(e, (PipelinePausedError, PipelineCancelledError, LLMRequestAborted)):
+                                if cancel_token:
+                                    cancel_token.raise_if_cancelled()
+                                raise
                             logger.warning("%s batch future failed: %s", kind, e)
                             yield batch_items, []
 

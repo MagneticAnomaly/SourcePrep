@@ -423,6 +423,9 @@ class DeepeningLoop:
         for iteration in range(self.max_iterations):
             if cancel_token and cancel_token.is_cancelled:
                 logger.info("Deepening cancelled before iteration %d", iteration + 1)
+                raise_fn = getattr(cancel_token, "raise_if_cancelled", None)
+                if callable(raise_fn):
+                    raise_fn()
                 break
             logger.info("Deepening iteration %d/%d", iteration + 1, self.max_iterations)
 
@@ -502,6 +505,11 @@ class DeepeningLoop:
                 # Sequential: one node at a time
                 for node_id, priority, reason in batch:
                     if cancel_token and cancel_token.is_cancelled:
+                        if enriched_this_iter > 0:
+                            self.enricher._write_epistemic(existing_epistemic)
+                        raise_fn = getattr(cancel_token, "raise_if_cancelled", None)
+                        if callable(raise_fn):
+                            raise_fn()
                         break
                     node = nodes_by_id.get(node_id)
                     if not node:
@@ -515,6 +523,23 @@ class DeepeningLoop:
                     except HoldPausedError as hpe:
                         hold_paused_iter = hpe
                         break
+                    except Exception as exc:
+                        from prep.core.llm_client import LLMRequestAborted
+                        from prep.services.cancellation import (
+                            PipelineCancelledError,
+                            PipelinePausedError,
+                        )
+                        if isinstance(exc, (PipelinePausedError, PipelineCancelledError)):
+                            if enriched_this_iter > 0:
+                                self.enricher._write_epistemic(existing_epistemic)
+                            raise
+                        if isinstance(exc, LLMRequestAborted):
+                            if enriched_this_iter > 0:
+                                self.enricher._write_epistemic(existing_epistemic)
+                            if cancel_token:
+                                cancel_token.raise_if_cancelled()
+                            raise
+                        raise
                     if entry:
                         # §9.3 #32 (PR-S-fixup-r2 F-2): DEEPENING-touched
                         # entries MUST be distinguishable from ENRICHMENT-
@@ -557,14 +582,36 @@ class DeepeningLoop:
                 # because surplus submits simply block at the gate.
                 epistemic_snapshot = dict(existing_epistemic)
                 pool = llm_pool
+                from prep.core.llm_client import LLMRequestAborted
+                from prep.services.cancellation import (
+                    PipelineCancelledError,
+                    PipelinePausedError,
+                )
+
+                def _enrich_checked(n, _edges, _nodes, _augs, _snap):
+                    if cancel_token and cancel_token.is_cancelled:
+                        raise_fn = getattr(cancel_token, "raise_if_cancelled", None)
+                        if callable(raise_fn):
+                            raise_fn()
+                        return None
+                    return self.enricher.enrich_node(n, _edges, _nodes, _augs, _snap)
+
                 futures = {
                     pool.submit(
-                        self.enricher.enrich_node, node, edges, nodes_by_id, augmentations, epistemic_snapshot
+                        _enrich_checked, node, edges, nodes_by_id, augmentations, epistemic_snapshot
                     ): (node_id, is_re)
                     for node_id, node, is_re in items
                 }
                 try:
                     for future in as_completed(futures, timeout=batch_timeout_sec):
+                        if cancel_token and cancel_token.is_cancelled:
+                            with lock:
+                                if enriched_this_iter > 0:
+                                    self.enricher._write_epistemic(existing_epistemic)
+                            raise_fn = getattr(cancel_token, "raise_if_cancelled", None)
+                            if callable(raise_fn):
+                                raise_fn()
+                            break
                         node_id, is_re = futures[future]
                         try:
                             entry = future.result()
@@ -577,6 +624,18 @@ class DeepeningLoop:
                             # logged as a permanent failure here.  Mirrors
                             # the T2.5 / T2.6 pattern (re-raise at the
                             # dispatch site, catch at run-loop boundary).
+                            raise
+                        except (PipelinePausedError, PipelineCancelledError):
+                            with lock:
+                                if enriched_this_iter > 0:
+                                    self.enricher._write_epistemic(existing_epistemic)
+                            raise
+                        except LLMRequestAborted:
+                            with lock:
+                                if enriched_this_iter > 0:
+                                    self.enricher._write_epistemic(existing_epistemic)
+                            if cancel_token:
+                                cancel_token.raise_if_cancelled()
                             raise
                         except Exception as e:
                             logger.warning("Deepening enrichment failed for %s: %s", node_id, e)

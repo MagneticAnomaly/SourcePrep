@@ -179,18 +179,18 @@ F2_SITES: list[tuple[object, int]] = [
     (cluster_mod, 2056),
     # atlas/generator.py — CodebaseAtlas.  Four direct/cached dispatch sites.
     (atlas_generator_mod, 306),
-    (atlas_generator_mod, 851),
-    (atlas_generator_mod, 1024),
-    (atlas_generator_mod, 1196),
+    (atlas_generator_mod, 875),
+    (atlas_generator_mod, 1048),
+    (atlas_generator_mod, 1220),
     # group_reasoning.py — GroupReasoningEngine.  Three direct dispatch sites.
     (group_reasoning_mod, 521),
     (group_reasoning_mod, 872),
     (group_reasoning_mod, 963),
     # concept_seeder.py — module-level workers + packed batch + free helper.
-    (concept_seeder_mod, 379),
-    (concept_seeder_mod, 924),
-    (concept_seeder_mod, 1503),
-    (concept_seeder_mod, 1782),
+    (concept_seeder_mod, 402),
+    (concept_seeder_mod, 956),
+    (concept_seeder_mod, 1537),
+    (concept_seeder_mod, 1822),
 ]
 
 

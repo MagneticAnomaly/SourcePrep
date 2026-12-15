@@ -205,6 +205,7 @@ class AuditSynthesizer:
         *,
         concurrency: Optional[int] = None,
         spaghetti: Optional[SpaghettiResult] = None,
+        cancel_token: Optional[Any] = None,
     ) -> List[AuditDocument]:
         """Generate all report documents from findings.
 
@@ -261,11 +262,13 @@ class AuditSynthesizer:
                     concurrency=concurrency,
                     progress_callback=progress_callback,
                     spaghetti=spaghetti,
+                    cancel_token=cancel_token,
                 )
             return self._synthesize_sequential(
                 generators, result, ctx,
                 progress_callback=progress_callback,
                 spaghetti=spaghetti,
+                cancel_token=cancel_token,
             )
         finally:
             self._active_shared_prefix = ""
@@ -281,12 +284,15 @@ class AuditSynthesizer:
         progress_callback: Optional[Callable[[str, int, int], None]] = None,
         *,
         spaghetti: Optional[SpaghettiResult] = None,
+        cancel_token: Optional[Any] = None,
     ) -> List[AuditDocument]:
         """Sequential synthesis path — original Phase 43 behavior."""
         documents: List[AuditDocument] = []
         total = len(generators)
 
         for i, (name, title, gen_fn) in enumerate(generators):
+            if cancel_token:
+                cancel_token.raise_if_cancelled()
             if progress_callback:
                 progress_callback("audit_synthesizing", i, total)
 
@@ -309,6 +315,7 @@ class AuditSynthesizer:
         concurrency: int,
         progress_callback: Optional[Callable[[str, int, int], None]] = None,
         spaghetti: Optional[SpaghettiResult] = None,
+        cancel_token: Optional[Any] = None,
     ) -> List[AuditDocument]:
         """Phase 96F: Parallel synthesis using ThreadPoolExecutor.
 
@@ -334,6 +341,8 @@ class AuditSynthesizer:
             progress_callback("audit_synthesizing", 0, total)
 
         completed = 0
+        from prep.core.llm_client import LLMRequestAborted
+        from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
         from prep.services.pipeline.holds import HoldPausedError
         from prep.services.token_telemetry import inherit_telemetry_context
         wrapped_run = inherit_telemetry_context(self._run_generator)
@@ -346,10 +355,16 @@ class AuditSynthesizer:
                 for i, (name, title, gen_fn) in enumerate(generators)
             }
             for future in as_completed(future_to_idx):
+                if cancel_token:
+                    cancel_token.raise_if_cancelled()
                 idx = future_to_idx[future]
                 try:
                     documents[idx] = future.result()
                 except HoldPausedError:
+                    raise
+                except (PipelinePausedError, PipelineCancelledError, LLMRequestAborted):
+                    if cancel_token:
+                        cancel_token.raise_if_cancelled()
                     raise
                 except Exception as e:
                     # _run_generator already catches generator errors and
@@ -440,6 +455,10 @@ class AuditSynthesizer:
         except HoldPausedError:
             raise
         except Exception as e:
+            from prep.core.llm_client import LLMRequestAborted
+            from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
+            if isinstance(e, (PipelinePausedError, PipelineCancelledError, LLMRequestAborted)):
+                raise
             logger.warning("Failed to generate %s: %s", name, e)
             return self._structural_fallback(name, title, result, ctx)
 

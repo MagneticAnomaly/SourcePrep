@@ -1274,6 +1274,20 @@ class GroupReasoningEngine(Worker):
                     try:
                         _, entry = future.result()
                     except Exception as exc:
+                        from prep.core.llm_client import LLMRequestAborted
+                        from prep.services.cancellation import (
+                            PipelineCancelledError,
+                            PipelinePausedError,
+                        )
+                        from prep.services.pipeline.holds import HoldPausedError
+                        if isinstance(
+                            exc,
+                            (HoldPausedError, PipelinePausedError, PipelineCancelledError, LLMRequestAborted),
+                        ):
+                            self._write_results(results)
+                            if cancel_token:
+                                cancel_token.raise_if_cancelled()
+                            raise
                         logger.warning(
                             "[GroupReasoning] Group %s raised exception: %s", gid, exc,
                         )

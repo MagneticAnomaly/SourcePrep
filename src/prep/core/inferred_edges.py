@@ -457,21 +457,48 @@ class InferredEdgesAnalyzer(Worker):
             _CHECKPOINT_INTERVAL = 10  # Save manifest + edges every N batches
 
             def _iter_edge_batch_results():
+                from prep.core.llm_client import LLMRequestAborted
+                from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
+                from prep.services.pipeline.holds import HoldPausedError
+
+                def _is_control_exc(exc: BaseException) -> bool:
+                    return isinstance(
+                        exc,
+                        (HoldPausedError, PipelinePausedError, PipelineCancelledError, LLMRequestAborted),
+                    )
+
                 if _concurrency <= 1 or len(all_batches) <= 1:
                     for batch_items in all_batches:
+                        if cancel_token:
+                            cancel_token.raise_if_cancelled()
                         try:
                             yield batch_items, _call_edge_batch(batch_items)
                         except Exception as e:
+                            if _is_control_exc(e):
+                                if cancel_token:
+                                    cancel_token.raise_if_cancelled()
+                                raise
                             logger.warning("Edge batch failed: %s", e)
                             yield batch_items, None
                 else:
+                    def _call_checked(items):
+                        if cancel_token:
+                            cancel_token.raise_if_cancelled()
+                        return _call_edge_batch(items)
+
                     with ThreadPoolExecutor(max_workers=min(_concurrency, len(all_batches))) as pool:
-                        fmap = {pool.submit(_call_edge_batch, items): items for items in all_batches}
+                        fmap = {pool.submit(_call_checked, items): items for items in all_batches}
                         for future in as_completed(fmap):
+                            if cancel_token:
+                                cancel_token.raise_if_cancelled()
                             batch_items = fmap[future]
                             try:
                                 yield batch_items, future.result()
                             except Exception as e:
+                                if _is_control_exc(e):
+                                    if cancel_token:
+                                        cancel_token.raise_if_cancelled()
+                                    raise
                                 logger.warning("Edge batch future failed: %s", e)
                                 yield batch_items, None
 
@@ -566,20 +593,43 @@ class InferredEdgesAnalyzer(Worker):
                             # Track for dedup within this run
                             inferred_targets.setdefault(edge.source_file, set()).add(edge.target_file)
                     except Exception as e:
+                        from prep.core.llm_client import LLMRequestAborted
+                        from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
+                        from prep.services.pipeline.holds import HoldPausedError
+                        if isinstance(
+                            e,
+                            (HoldPausedError, PipelinePausedError, PipelineCancelledError, LLMRequestAborted),
+                        ):
+                            self._write_edges(new_edges)
+                            if cancel_token:
+                                cancel_token.raise_if_cancelled()
+                            raise
                         logger.warning("Inferred edges failed for %s: %s", fp, e)
                         failed += 1
             else:
                 # Concurrent LLM calls via thread pool
                 lock = threading.Lock()
                 done_count = 0
+                from prep.core.llm_client import LLMRequestAborted
+                from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
+                from prep.services.pipeline.holds import HoldPausedError
+
+                def _analyze_checked(node, paths, et, it):
+                    if cancel_token:
+                        cancel_token.raise_if_cancelled()
+                    return self._analyze_file(node, paths, et, it)
+
                 with ThreadPoolExecutor(max_workers=concurrency) as pool:
                     futures = {
                         pool.submit(
-                            self._analyze_file, node, all_file_paths, edge_targets, inferred_targets
+                            _analyze_checked, node, all_file_paths, edge_targets, inferred_targets
                         ): node
                         for node in to_analyze
                     }
                     for future in as_completed(futures):
+                        if cancel_token and cancel_token.is_cancelled:
+                            self._write_edges(new_edges)
+                            cancel_token.raise_if_cancelled()
                         node = futures[future]
                         fp = node.get("file_path", "")
                         try:
@@ -602,6 +652,14 @@ class InferredEdgesAnalyzer(Worker):
                                 if progress_callback:
                                     progress_callback("Inferring edges", already_done + done_count, len(code_files), already_done)
                         except Exception as e:
+                            if isinstance(
+                                e,
+                                (HoldPausedError, PipelinePausedError, PipelineCancelledError, LLMRequestAborted),
+                            ):
+                                self._write_edges(new_edges)
+                                if cancel_token:
+                                    cancel_token.raise_if_cancelled()
+                                raise
                             logger.warning("Inferred edges failed for %s: %s", fp, e)
                             with lock:
                                 failed += 1

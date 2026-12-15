@@ -47,7 +47,7 @@ import logging
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, Optional, Tuple
 
 from prep.services.cancellation import CancellationToken, PipelineCancelledError, PipelinePausedError
 
@@ -74,6 +74,14 @@ class BuildType(str, enum.Enum):
     AUDIT = "audit"
     ANTIBODIES = "antibodies"
     ARCHEOLOGY = "archeology"
+
+
+STAGE_BUILD_TYPES: frozenset[BuildType] = frozenset(
+    bt for bt in BuildType if bt not in (BuildType.INDEX, BuildType.ARCHEOLOGY)
+)
+NON_ARCHEOLOGY_BUILD_TYPES: frozenset[BuildType] = frozenset(
+    bt for bt in BuildType if bt != BuildType.ARCHEOLOGY
+)
 
 
 # ── Build Phases (State Machine) ─────────────────────────────────
@@ -351,10 +359,19 @@ class BuildOrchestrator:
                 self._check_zombie(s)
             return slots
 
-    def clear_project(self, project_id: str) -> None:
-        """Remove all slots for a project (after project deletion)."""
+    def clear_project(
+        self,
+        project_id: str,
+        *,
+        build_types: Optional[Iterable[BuildType]] = None,
+    ) -> None:
+        """Remove build slots for a project, optionally scoped to ``build_types``."""
+        allowed = frozenset(build_types) if build_types is not None else None
         with self._lock:
-            keys = [k for k in self._slots if k[0] == project_id]
+            keys = [
+                k for k in self._slots
+                if k[0] == project_id and (allowed is None or k[1] in allowed)
+            ]
             for k in keys:
                 del self._slots[k]
 

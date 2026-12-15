@@ -35,13 +35,13 @@ Even after Phases 155A–155C landed on `main`, an adversarial trace across ever
 
 | ID | Workstream / Defect | Severity | Primary Files | Status | Commit |
 |---|---|---|---|---|---|
-| **D0** | Write `03_` & `04_` handoff docs | Docs | `docs/Phase155_UltraLongContextScaling/03_*.md`, `04_*.md` | `[x]` | — |
-| **W1.1** | Stage 9 `deepening.py` Pause/Cancel regression (`raise_if_cancelled` + concurrent path) | P0 | `src/prep/core/deepening.py` | `[ ]` | — |
-| **W1.2** | Stage 13 `concept_seeder.py` Pause/Abort swallowing & pass armed `llm_client` | P0 | `src/prep/core/concept_seeder.py`, `workers/__init__.py` | `[ ]` | — |
-| **W1.3** | Universal `_bind_pipeline_abort` & `arm_client_locality_gate` across all 9 LLM workers + `_audit_worker` / `audit/synthesizer.py` cancel/pause | P1 | `src/prep/services/pipeline/workers/__init__.py`, `src/prep/core/audit/synthesizer.py` | `[ ]` | — |
-| **W1.4** | Pause/Cancel/Hold propagation in Stages 2, 6, 7, 11 | P1 | `inferred_edges.py`, `epistemic_enrichment.py`, `group_reasoning.py`, `atlas/generator.py` | `[ ]` | — |
-| **W1.5** | `run_finalize` `rebuild=force_from_start`, `pipeline_checkpoint.py`, scoped `clear_project(..., build_types=STAGE_BUILD_TYPES)`, dev destroy routes | P1 | `orchestrator.py`, `pipeline_checkpoint.py`, `build_orchestrator.py`, `trace_routes/enrichment.py` | `[ ]` | — |
-| **W1.6** | Wave 1 tests (`test_p155e_wave1_state_machine_safety.py`), `F2_SITES` re-anchor & verification | Test | `tests/test_p155e_wave1_*.py`, `tests/test_llm_direct_sites_hold_guarded.py` | `[ ]` | — |
+| **D0** | Write `03_` & `04_` handoff docs | Docs | `docs/Phase155_UltraLongContextScaling/03_*.md`, `04_*.md` | `[x]` | `8c53513cc` |
+| **W1.1** | Stage 9 `deepening.py` Pause/Cancel regression (`raise_if_cancelled` + concurrent path) | P0 | `src/prep/core/deepening.py` | `[x]` | `pending` |
+| **W1.2** | Stage 13 `concept_seeder.py` Pause/Abort swallowing & pass armed `llm_client` | P0 | `src/prep/core/concept_seeder.py`, `workers/__init__.py` | `[x]` | `pending` |
+| **W1.3** | Universal `_bind_pipeline_abort` & `arm_client_locality_gate` across all 9 LLM workers + `_audit_worker` / `audit/synthesizer.py` cancel/pause | P1 | `src/prep/services/pipeline/workers/__init__.py`, `src/prep/core/audit/synthesizer.py` | `[x]` | `pending` |
+| **W1.4** | Pause/Cancel/Hold propagation in Stages 2, 6, 7, 11 | P1 | `inferred_edges.py`, `epistemic_enrichment.py`, `group_reasoning.py`, `atlas/generator.py` | `[x]` | `pending` |
+| **W1.5** | `run_finalize` `rebuild=force_from_start`, `pipeline_checkpoint.py`, scoped `clear_project(..., build_types=STAGE_BUILD_TYPES)`, dev destroy routes | P1 | `orchestrator.py`, `pipeline_checkpoint.py`, `build_orchestrator.py`, `trace_routes/enrichment.py` | `[x]` | `pending` |
+| **W1.6** | Wave 1 tests (`test_p155e_wave1_state_machine_safety.py`), `F2_SITES` re-anchor & verification | Test | `tests/test_p155e_wave1_*.py`, `tests/test_llm_direct_sites_hold_guarded.py` | `[x]` | `pending` |
 | **W2.1** | Additive `always`-reasoning reserve in `clamp_batch_num_predict` & subtraction in `output_bounded_max_items` | P0 | `src/prep/core/prompt_budget.py` | `[ ]` | — |
 | **W2.2** | 2D scheduler `refund_tpm=True` on 429/5xx retries, `overwrite=True` limit updates, `concurrent_requests` hint, multi-400 strip loop, stream `response.close()`, small-prompt ratio guard, `endpoint_probe.py`, `concurrency_limits.json` | P0/P1 | `scheduler.py`, `llm_client.py`, `endpoint_probe.py`, `concurrency_limits.json` | `[ ]` | — |
 | **W2.3** | Reasoning 5x cost leaks (`audit/synthesizer.py` `think=False`, `_create_client_from_block`, `headless_runner.py`, `agents.py`, `augmenter.py`, `TASK_TO_SLOT["agent"]`) | P1 | `audit/synthesizer.py`, `server.py`, `headless_runner.py`, `agents.py`, `augmenter.py` | `[ ]` | — |

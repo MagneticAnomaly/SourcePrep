@@ -194,6 +194,7 @@ def seed_concepts(
     prefer_swarm: bool = True,
     progress_callback: Optional[Callable[[str, int, int], None]] = None,
     cancel_token: Optional[Any] = None,
+    llm: Optional[Any] = None,
 ) -> dict[str, Any]:
     """Run the concept seeding pipeline for a project.
 
@@ -219,10 +220,15 @@ def seed_concepts(
     """
     if prefer_swarm:
         try:
+            swarm_kwargs: dict[str, Any] = {
+                "progress_callback": progress_callback,
+                "cancel_token": cancel_token,
+            }
+            if llm is not None:
+                swarm_kwargs["llm"] = llm
             return seed_concepts_swarm(
                 project_id,
-                progress_callback=progress_callback,
-                cancel_token=cancel_token,
+                **swarm_kwargs,
             )
         except _SwarmFallback as fallback:
             logger.info(
@@ -230,19 +236,31 @@ def seed_concepts(
                 fallback,
             )
         except Exception as exc:
+            from prep.core.llm_client import LLMRequestAborted
             from prep.services.pipeline.holds import HoldPausedError
-            from prep.services.cancellation import PipelineCancelledError
-            if isinstance(exc, (HoldPausedError, PipelineCancelledError)):
+            from prep.services.cancellation import (
+                PipelineCancelledError,
+                PipelinePausedError,
+            )
+            if isinstance(
+                exc,
+                (HoldPausedError, PipelinePausedError, PipelineCancelledError, LLMRequestAborted),
+            ):
+                if cancel_token:
+                    cancel_token.raise_if_cancelled()
                 raise
             logger.warning(
                 "Concept seeding swarm path raised, falling back to sequential",
                 exc_info=True,
             )
+    if cancel_token:
+        cancel_token.raise_if_cancelled()
+    seq_kwargs: dict[str, Any] = {"progress_callback": progress_callback}
     if cancel_token is not None:
-        return _seed_concepts_sequential(
-            project_id, progress_callback=progress_callback, cancel_token=cancel_token,
-        )
-    return _seed_concepts_sequential(project_id, progress_callback=progress_callback)
+        seq_kwargs["cancel_token"] = cancel_token
+    if llm is not None:
+        seq_kwargs["llm"] = llm
+    return _seed_concepts_sequential(project_id, **seq_kwargs)
 
 
 class _SwarmFallback(RuntimeError):
@@ -254,6 +272,7 @@ def _seed_concepts_sequential(
     *,
     progress_callback: Optional[Callable[[str, int, int], None]] = None,
     cancel_token: Optional[Any] = None,
+    llm: Optional[Any] = None,
 ) -> dict[str, Any]:
     """Non-swarm concept seeding with per-module fan-out via llm_pool.
 
@@ -274,7 +293,9 @@ def _seed_concepts_sequential(
     project = require_project(project_id)
     index_dir = project_index_dir(project)
 
-    llm = _get_seeder_llm()
+    from prep.core.llm_client import LLMRequestAborted
+    from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
+    llm = llm if llm is not None else _get_seeder_llm()
     if llm is None:
         return {
             "status": "no_model",
@@ -374,6 +395,8 @@ def _seed_concepts_sequential(
             ctx=_format_module_context_for_prompt(module_data, max_chars=ctx_cap),
         )
         try:
+            if cancel_token:
+                cancel_token.raise_if_cancelled()
             if hold_paused_for_llm(llm, project_id, logger):
                 raise_hold_paused_for_llm(llm, project_id)
             text, _tokens = llm.generate(
@@ -385,6 +408,8 @@ def _seed_concepts_sequential(
             )
             return text
         except HoldPausedError:
+            raise
+        except (PipelinePausedError, PipelineCancelledError, LLMRequestAborted):
             raise
         except Exception:
             logger.warning(
@@ -413,9 +438,15 @@ def _seed_concepts_sequential(
         # so the following ``raw_responses.append`` does not need a lock —
         # it is the only writer.
         for future in as_completed(futures, timeout=batch_timeout_sec):
+            if cancel_token:
+                cancel_token.raise_if_cancelled()
             mod = futures[future]
             try:
                 text = future.result()
+            except (HoldPausedError, PipelinePausedError, PipelineCancelledError, LLMRequestAborted):
+                if cancel_token:
+                    cancel_token.raise_if_cancelled()
+                raise
             except Exception as e:
                 logger.warning(
                     "Concept seed future failed for %s: %s",
@@ -603,6 +634,7 @@ def seed_concepts_swarm(
     *,
     progress_callback: Optional[Callable[[str, int, int], None]] = None,
     cancel_token: Optional[Any] = None,
+    llm: Optional[Any] = None,
 ) -> dict[str, Any]:
     """Swarm-based concept seeding with per-module fan-out.
 
@@ -629,7 +661,7 @@ def seed_concepts_swarm(
     index_dir = project_index_dir(project)
 
     # 1. Get LLM client (need it for both swarm checks and execution)
-    llm = _get_seeder_llm()
+    llm = llm if llm is not None else _get_seeder_llm()
     if llm is None:
         raise _SwarmFallback("no LLM model configured")
 
@@ -1498,6 +1530,8 @@ def _seed_concepts_window_packed(
         if not is_leader:
             gate.wait_for_warm()
         try:
+            if cancel_token:
+                cancel_token.raise_if_cancelled()
             if hold_paused_for_llm(llm, project_id, logger):
                 raise_hold_paused_for_llm(llm, project_id)
             text, _tokens = call_llm_with_cache(
@@ -1513,7 +1547,13 @@ def _seed_concepts_window_packed(
             return _parse_llm_response(text or "")
         except HoldPausedError:
             raise
-        except Exception:
+        except Exception as exc:
+            from prep.core.llm_client import LLMRequestAborted
+            from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
+            if isinstance(exc, (PipelinePausedError, PipelineCancelledError, LLMRequestAborted)):
+                if cancel_token:
+                    cancel_token.raise_if_cancelled()
+                raise
             logger.warning("Packed concept seeding batch failed", exc_info=True)
             return {"concepts": [], "questions": []}
         finally:

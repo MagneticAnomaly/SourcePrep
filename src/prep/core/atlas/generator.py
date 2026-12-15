@@ -626,6 +626,8 @@ class CodebaseAtlas(Worker):
                         for seg in segments
                     }
                     for future in as_completed(futures):
+                        if cancel_token:
+                            cancel_token.raise_if_cancelled()
                         seg = futures[future]
                         try:
                             seg_doc = future.result()
@@ -634,6 +636,15 @@ class CodebaseAtlas(Worker):
                         except HoldPausedError:
                             raise
                         except Exception as e:
+                            from prep.core.llm_client import LLMRequestAborted
+                            from prep.services.cancellation import (
+                                PipelineCancelledError,
+                                PipelinePausedError,
+                            )
+                            if isinstance(e, (PipelinePausedError, PipelineCancelledError, LLMRequestAborted)):
+                                if cancel_token:
+                                    cancel_token.raise_if_cancelled()
+                                raise
                             logger.warning("Failed to generate segment atlas for %s: %s", seg.id, e)
 
                         with lock:
@@ -642,12 +653,25 @@ class CodebaseAtlas(Worker):
                                 progress_callback("atlas_segmented", 1 + done_count, total_steps)
             else:
                 for i, segment in enumerate(segments):
+                    if cancel_token:
+                        cancel_token.raise_if_cancelled()
                     try:
                         seg_doc = self._generate_segment_atlas(
                             segment, modules, epistemic, graph_stats, hub_files, segments,
                         )
                         segment_docs.append(seg_doc)
+                    except HoldPausedError:
+                        raise
                     except Exception as e:
+                        from prep.core.llm_client import LLMRequestAborted
+                        from prep.services.cancellation import (
+                            PipelineCancelledError,
+                            PipelinePausedError,
+                        )
+                        if isinstance(e, (PipelinePausedError, PipelineCancelledError, LLMRequestAborted)):
+                            if cancel_token:
+                                cancel_token.raise_if_cancelled()
+                            raise
                         logger.warning("Failed to generate segment atlas for %s: %s", segment.id, e)
 
                     if progress_callback:
@@ -1361,6 +1385,8 @@ class CodebaseAtlas(Worker):
         ).format(n=len(items))
 
         def worker_fn(item: WorkItem, assignment: WorkerAssignment) -> Optional[str]:
+            if cancel_token:
+                cancel_token.raise_if_cancelled()
             seg = seg_map.get(item.id)
             if seg is None:
                 return None
@@ -1377,6 +1403,14 @@ class CodebaseAtlas(Worker):
                     "file_count": seg_doc.file_count,
                 })
             except Exception as exc:
+                from prep.core.llm_client import LLMRequestAborted
+                from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
+                from prep.services.pipeline.holds import HoldPausedError
+                if isinstance(
+                    exc,
+                    (HoldPausedError, PipelinePausedError, PipelineCancelledError, LLMRequestAborted),
+                ):
+                    raise
                 logger.warning("[Swarm] Worker failed for segment %s: %s", item.id, exc)
                 return None
 

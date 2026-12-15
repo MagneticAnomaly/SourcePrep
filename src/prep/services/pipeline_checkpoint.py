@@ -75,8 +75,9 @@ TRACE_FILES = [
 # Which stages produce which files (used to determine what to checkpoint)
 STAGE_OUTPUTS: Dict[str, List[str]] = {
     "structural":     ["trace_nodes.jsonl", "trace_edges.jsonl", "trace_manifest.json"],
+    "inferred_edges": ["trace_inferred_edges.jsonl", "trace_inferred_manifest.json"],
     "catalogue":      ["trace_augmented.jsonl", "trace_augment_manifest.json"],
-    "validation":     ["trace_inferred_edges.jsonl", "trace_inferred_manifest.json"],
+    "validation":     [],
     "knowledge":      [],  # Knowledge index uses its own atomic swap
     "enrichment":     ["trace_epistemic.jsonl", "trace_epistemic_manifest.json"],
     "group_reasoning": ["trace_group_reasoning.jsonl", "group_reasoning_manifest.json"],

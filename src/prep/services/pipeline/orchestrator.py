@@ -1616,7 +1616,13 @@ class PipelineOrchestrator:
                 project_id, resume, len(FINALIZE_STAGES),
                 FINALIZE_STAGES[resume].value,
             )
-        return self._start_group(project_id, "finalize", FINALIZE_STAGES, resume_from=resume)
+        return self._start_group(
+            project_id,
+            "finalize",
+            FINALIZE_STAGES,
+            resume_from=resume,
+            rebuild=force_from_start,
+        )
 
     def run_single_stage(
         self,
@@ -2695,7 +2701,8 @@ class PipelineOrchestrator:
             self.retire_rebuild_attempt(project_id)
         except Exception:
             logger.exception("Retiring the rebuild attempt of %s failed", project_id)
-        self._orchestrator.clear_project(project_id)
+        from prep.services.build_orchestrator import STAGE_BUILD_TYPES
+        self._orchestrator.clear_project(project_id, build_types=STAGE_BUILD_TYPES)
         # Clear cached file logger so it doesn't reference stale paths
         self._file_loggers.pop(project_id, None)
 
@@ -5103,7 +5110,8 @@ class PipelineOrchestrator:
         # from a previous run. fast_sync itself gets a fresh state machine
         # inside _start_group.
         try:
-            self._orchestrator.clear_project(project_id)
+            from prep.services.build_orchestrator import STAGE_BUILD_TYPES
+            self._orchestrator.clear_project(project_id, build_types=STAGE_BUILD_TYPES)
         except Exception:
             logger.debug("clear_project on BuildOrchestrator failed (non-fatal)", exc_info=True)
         try:
