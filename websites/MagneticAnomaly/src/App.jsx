@@ -469,7 +469,7 @@ function CommLink() {
               Contact
             </h2>
             <p className="font-mono text-xs sm:text-sm text-telemetry/90 mt-1.5 leading-relaxed">
-              Questions, inquiries, or collaborations.
+              Questions or collaborations.
             </p>
           </div>
           {/* Email intentionally HIDDEN behind the button — it lives only in
@@ -614,7 +614,7 @@ function DirectoryFooter() {
             MAGNETIC ANOMALY
           </h2>
           <p className="font-sans text-xs sm:text-sm text-telemetry mt-1 leading-snug">
-            Made in Brooklyn NY, Earth
+            Made in Brooklyn, NY, Earth
           </p>
           <p className="font-mono text-[11px] text-telemetry/55 mt-2 sm:mt-2.5 leading-snug">
             &copy; {new Date().getFullYear()} Magnetic Anomaly LLC. All rights reserved.
