@@ -1,7 +1,7 @@
 # Phase 155 (Page 3): Main 15-Stage Pipeline & SubQ 4M Remediation Handoff
 
 Date: 2026-12-15
-Status: In Progress (Remediation Waves 1–3)
+Status: Complete (Verified & Merged to `main` — Ready for Fresh-Session Live Benchmark Runs)
 Baseline Commit (`main`): `65ec9fd78`
 Working Branch: `feat/p155e-main-pipeline-remediation`
 Continues: [`01_SUBQ_AND_CONTEXT_SCALING_HANDOFF.md`](01_SUBQ_AND_CONTEXT_SCALING_HANDOFF.md), [`02_DEEP_AUDIT_AND_EXECUTION_PLAN.md`](02_DEEP_AUDIT_AND_EXECUTION_PLAN.md)
@@ -49,13 +49,13 @@ Even after Phases 155A–155C landed on `main`, an adversarial trace across ever
 | **W2.5** | Exact SQL `audit_log.get_token_usage()`, exact cost in `estimate_usage_cost()`, `budget_enforcement.py` key/org/pre-flight wiring, `pipeline_budget.record_usage()` | P0/P1 | `audit_log.py`, `cost_estimation.py`, `budget_enforcement.py`, `llm_client.py`, `orchestrator.py` | `[x]` | `5bc456c57` |
 | **W2.6** | UI telemetry & concurrency visibility: remote `openai-compatible` in `CapacityHealth`, 2D token gate in `ConcurrencyHealth`, `cached_tokens`/`reasoning_tokens`/`cost_usd` UI types & Safeguards scope | P1 | `CapacityHealth.tsx`, `ConcurrencyHealth.tsx`, `LLMStatusWidget.tsx`, `Safeguards.tsx`, `client.ts` | `[x]` | `5bc456c57` |
 | **W2.7** | Wave 2 tests (`test_p155e_wave2_subq_scheduler_cost.py` + UI Vitest + builds) & verification | Test | `tests/test_p155e_wave2_*.py`, `packages/ui` | `[x]` | `5bc456c57` |
-| **W3.1** | Stage 8 (`cluster.py`) & Stage 11 (`atlas/generator.py`) swarm bypass, local VRAM clamp, hub source bundle in root+prefix (`>8K` gate), remove 300s timeout downgrade | P0 | `cluster.py`, `atlas/generator.py`, `workers/__init__.py` | `[x]` | `pending` |
-| **W3.2** | Stage 13 (`concept_*`) remove `[:2000]`/`[:1000]`/`[:200]` guillotines, scale `load_grounding(window_tokens=...)`, manifest-key `docs_grounding`, wire Validate cache prefix, source-ground `concept_seeder` | P0 | `concept_validate_prompt.py`, `concept_validate_swarm.py`, `concept_synthesizer.py`, `concept_generate_prompt.py`, `docs_grounding.py`, `concept_generate_dedup.py`, `concept_seeder.py` | `[x]` | `pending` |
-| **W3.3** | Stage 9 (`deepening.py`) `batch_profile` wiring + window-scaled `_enrich_code` with neighbor/caller context | P0 | `workers/__init__.py`, `headless_runner.py`, `epistemic_enrichment.py` | `[x]` | `pending` |
-| **W3.4** | Stages 2, 3, 6, 7, 14 prefix caching (`prompt_cache_key` + `PrefixCacheGate`), remove redundant caps, Stage 7 `repo_root` source bundle + JSON synthesis, strict JSON schemas | P1 | `inferred_edges.py`, `batch_prompts.py`, `augmenter.py`, `epistemic_enrichment.py`, `group_reasoning.py`, `audit/synthesizer.py`, `workers/__init__.py` | `[x]` | `pending` |
-| **W3.5** | `GoalpostsPlanner`, `Custodian`, `HeadlessRunner`, `SwarmOrchestrator` window scaling + endpoint forwarding (`endpoint_id`/`endpoint_url`) | P1 | `goalposts_planner.py`, `goalposts.py`, `roadmap.py`, `custodian/*`, `headless_runner.py`, `swarm_orchestrator.py` | `[x]` | `pending` |
-| **W3.6** | Wave 3 tests (`test_p155e_wave3_ultra_context_utilization.py`), `F2_SITES` re-anchor & verification | Test | `tests/test_p155e_wave3_*.py`, `tests/test_llm_direct_sites_hold_guarded.py` | `[x]` | `pending` |
-| **V1** | Full backend pytest, UI Vitest, `@prep/ui` & dashboard builds, independent `research` review, clean `--ff-only` merge to `main` | Verify | All touched files | `[ ]` | — |
+| **W3.1** | Stage 8 (`cluster.py`) & Stage 11 (`atlas/generator.py`) swarm bypass, local VRAM clamp, hub source bundle in root+prefix (`>8K` gate), remove 300s timeout downgrade | P0 | `cluster.py`, `atlas/generator.py`, `workers/__init__.py` | `[x]` | `21fac38d`, `75c932f8` |
+| **W3.2** | Stage 13 (`concept_*`) remove `[:2000]`/`[:1000]`/`[:200]` guillotines, scale `load_grounding(window_tokens=...)`, manifest-key `docs_grounding`, wire Validate cache prefix, source-ground `concept_seeder` | P0 | `concept_validate_prompt.py`, `concept_validate_swarm.py`, `concept_synthesizer.py`, `concept_generate_prompt.py`, `docs_grounding.py`, `concept_generate_dedup.py`, `concept_seeder.py` | `[x]` | `21fac38d`, `75c932f8` |
+| **W3.3** | Stage 9 (`deepening.py`) `batch_profile` wiring + window-scaled `_enrich_code` with neighbor/caller context | P0 | `workers/__init__.py`, `headless_runner.py`, `epistemic_enrichment.py` | `[x]` | `21fac38d`, `75c932f8` |
+| **W3.4** | Stages 2, 3, 6, 7, 14 prefix caching (`prompt_cache_key` + `PrefixCacheGate`), remove redundant caps, Stage 7 `repo_root` source bundle + JSON synthesis, strict JSON schemas | P1 | `inferred_edges.py`, `batch_prompts.py`, `augmenter.py`, `epistemic_enrichment.py`, `group_reasoning.py`, `audit/synthesizer.py`, `workers/__init__.py` | `[x]` | `21fac38d`, `75c932f8` |
+| **W3.5** | `GoalpostsPlanner`, `Custodian`, `HeadlessRunner`, `SwarmOrchestrator` window scaling + endpoint forwarding (`endpoint_id`/`endpoint_url`) | P1 | `goalposts_planner.py`, `goalposts.py`, `roadmap.py`, `custodian/*`, `headless_runner.py`, `swarm_orchestrator.py` | `[x]` | `21fac38d`, `75c932f8` |
+| **W3.6** | Wave 3 tests (`test_p155e_wave3_ultra_context_utilization.py`), `F2_SITES` re-anchor & verification | Test | `tests/test_p155e_wave3_*.py`, `tests/test_llm_direct_sites_hold_guarded.py` | `[x]` | `21fac38d`, `75c932f8`, `0361c726` |
+| **V1** | Full backend pytest, UI Vitest, `@prep/ui` & dashboard builds, independent `research` review, clean `--ff-only` merge to `main` | Verify | All touched files | `[x]` | `75c932f8`, `0361c726` |
 
 ---
 
@@ -147,3 +147,11 @@ Once this remediation branch is reviewed and merged to `main`, restart the `:840
 - **State Machine Integrity:** Zero Stage-9/Stage-13 silent Pause/Cancel completions; Pause → Resume → Cancel transitions cleanly reflected in `GET /api/projects/{id}/pipeline/status` and UI (`playwright_smoke.py` zero desync events).
 - **Output Grounding & Depth:** Concept anchor verification rate, Stage 9 deepening delta vs. Stage 6 (`extended_summary` & cross-file neighbor richness), Stage 11 Atlas cross-subsystem grounding, and Stage 7 Group Reasoning specificity.
 - **SubQ 4M Efficiency & Cost:** Prompt cache hit ratio (`cached_tokens / prompt_tokens`), `reasoning_tokens / completion_tokens` split (confirm `"low"` on mechanical stages), exact `cost_usd` matching `audit_log.get_token_usage()`, and smooth 2D concurrent input token & 60s TPM utilization under `max_concurrent_input_tokens = 5_000_000` with zero retry-TPM double-counting.
+
+---
+
+## 5. Verification Results (Pre-Merge)
+- **Independent Diff Review (`research` subagent `93399f3b`):** Audited Contracts 1–5 across Waves 1–3; all P0/P1 Pause/Cancel/Abort re-raise gaps and P2 edge cases fixed in `75c932f8`.
+- **Full Backend Pytest (at `75c932f8`, `--deselect tests/test_swarm_stress.py::TestLiveCloud tests/`):** `6804 passed, 40 failed, 29 skipped, 4 deselected, 3 xfailed in 846.95s` (25 pre-existing `main` baseline failures + 13 order-dependent tests passing in isolated runs: `test_mcp_server.py` 62 passed, `test_phase145_run_session.py` 278 passed, `test_augmenter.py` 44 passed + 2 test expectation/stub failures fixed in `0361c726`).
+- **Targeted Pytest (at `0361c726`):** `128 passed, 3 failed` (`test_phase153_concept_capacity.py` 32/32, `test_p155e_wave1_state_machine_safety.py`, `test_p155e_wave2_subq_scheduler_cost.py`, `test_p155e_wave3_ultra_context_utilization.py`, `test_llm_direct_sites_hold_guarded.py`, `test_p153_hygiene.py`, and `TestMappingConsistency::test_all_task_ids_in_task_to_slot` all passed; only the 3 pre-existing baseline failures in `test_llm_task_resolver.py::TestStructuredMode` failed).
+- **UI Vitest & Production Builds (at `5bc456c57` & `21fac38d`; no UI edits afterward):** `packages/ui` Vitest `55 passed (55)` files / `781 passed (781)` tests; `npm --prefix packages/ui run build` exit 0; `npm --prefix src/prep/dashboard run build` exit 0.
