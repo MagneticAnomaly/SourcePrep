@@ -39,7 +39,7 @@ Under `tests/eval/results/p155_subq_benchmark/` (git-ignored, on this machine on
 3. Copy its `.sourceprep/` next to the baseline before anything else runs.
 4. Set the large slot back to `deepseek-v4-pro:cloud`.
 
-The slot is global. Labor Ethics and Applifier have auto-run on, so a file change in either repo while the slot is switched starts a run on the Subquadratic key.
+The slot is global, so any project that runs while it is switched uses the Subquadratic key. Labor Ethics and Applifier had auto-run on; it was switched off on both at 18:40 EST on 2026-12-15, and no project has it on. Switch it back on for those two when the benchmark is over.
 
 The PowerMateReborn baseline predates Wave 3. A comparison that isolates the model needs one more run on the current slots first.
 
