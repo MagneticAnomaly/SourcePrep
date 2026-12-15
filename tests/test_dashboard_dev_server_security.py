@@ -54,7 +54,11 @@ const loaded = await vite.loadConfigFromFile(
   { command: 'serve', mode: 'development' }, configFile, root, 'silent')
 const config = loaded.config
 const server = config.server ?? {}
-const summary = { host: server.host ?? null, cors: server.cors ?? null }
+const summary = {
+  host: server.host ?? null,
+  cors: server.cors ?? null,
+  proxyPrefixes: Object.keys(server.proxy ?? {}),
+}
 if (mode === 'config') {
   console.log(JSON.stringify(summary))
   process.exit(0)
@@ -207,6 +211,14 @@ class _Upstream(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def do_POST(self) -> None:  # noqa: N802 - http.server's naming
+        body = json.dumps({"success": True, "data": {"path": "/work", "entries": []}}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_OPTIONS(self) -> None:  # noqa: N802 - http.server's naming
         self.send_response(204)
         self.end_headers()
@@ -304,3 +316,39 @@ def test_other_origins_cannot_read_proxied_daemon_responses(
             {"Origin": origin, "Access-Control-Request-Method": "PUT"},
         )
         assert "access-control-allow-origin" not in headers, origin
+
+
+# FastAPI/protocol routes that the dashboard UI never calls through Vite.
+_NON_DASHBOARD_PREFIXES = frozenset(
+    {"/.well-known", "/a2a", "/docs", "/openapi.json", "/redoc", "/ui"}
+)
+
+
+def test_dev_server_proxies_every_daemon_api_prefix(vite_probe: tuple[str, Path, Path]) -> None:
+    """Every daemon API router prefix must be in Vite's dev proxy; otherwise the
+    dev server answers API calls (such as POST /folders/list) with an empty 404
+    and PrepApiClient reports 'Invalid JSON response from SourcePrep daemon'."""
+    import prep.server as server
+
+    daemon_prefixes = {
+        "/" + path.lstrip("/").split("/")[0]
+        for route in server.app.routes
+        if (path := getattr(route, "path", "")) and path != "/"
+    } - _NON_DASHBOARD_PREFIXES
+
+    proxied = set(_load_config(vite_probe, _probe_env())["proxyPrefixes"])
+    missing = sorted(daemon_prefixes - proxied)
+    assert not missing, f"Daemon API prefixes missing from vite.config.ts proxy: {missing}"
+
+
+def test_dev_server_proxies_folder_browser_listing(dev_server: dict[str, Any]) -> None:
+    status, headers, body = _request(
+        dev_server["port"],
+        "POST",
+        "/folders/list",
+        {"Content-Type": "application/json"},
+    )
+    assert status == 200
+    assert "application/json" in headers.get("content-type", "")
+    assert json.loads(body)["success"] is True
+

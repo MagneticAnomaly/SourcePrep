@@ -178,6 +178,36 @@ export default defineConfig({
         changeOrigin: true,
         secure: false,
       },
+      '/folders': {
+        target: 'http://127.0.0.1:8400',
+        changeOrigin: true,
+        secure: false,
+      },
+      '/roles': {
+        target: 'http://127.0.0.1:8400',
+        changeOrigin: true,
+        secure: false,
+      },
+      '/paperclip': {
+        target: 'http://127.0.0.1:8400',
+        changeOrigin: true,
+        secure: false,
+      },
+      '/system': {
+        target: 'http://127.0.0.1:8400',
+        changeOrigin: true,
+        secure: false,
+      },
+      '/agents': {
+        target: 'http://127.0.0.1:8400',
+        changeOrigin: true,
+        secure: false,
+      },
+      '/config-trust': {
+        target: 'http://127.0.0.1:8400',
+        changeOrigin: true,
+        secure: false,
+      },
     },
   },
 })
