@@ -858,7 +858,7 @@ class LLMClient:
                 )
             return token
         return pipeline_scheduler.acquire_request(
-            node_id, timeout=_REQUEST_GATE_TIMEOUT_S, model=model,
+            node_id, timeout=_REQUEST_GATE_TIMEOUT_S,
         )
 
     def generate(
@@ -961,7 +961,7 @@ class LLMClient:
             )
         else:
             gate = pipeline_scheduler.acquire_request_ctx(
-                node_id, timeout=_REQUEST_GATE_TIMEOUT_S, model=self.model,
+                node_id, timeout=_REQUEST_GATE_TIMEOUT_S,
             )
         with gate as token:
             if token is None:
