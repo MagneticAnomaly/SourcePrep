@@ -144,20 +144,12 @@ def _arm_locality_gate(repo_root: Path, clients: Dict[str, Any]) -> None:
     makes the last line of defence the wire itself, where
     ``LLMClient.generate`` refuses before sanitization or transport.
     """
-    from prep.core.team_config import load_admin_policy
+    from prep.core.model_locality import arm_client_locality_gate
 
-    try:
-        if not load_admin_policy(Path(repo_root)).model.require_local_models:
-            return
-    except Exception:
-        return
-    for client in clients.values():
+    for task_id, client in clients.items():
         if client is None:
             continue
-        try:
-            client.require_local_models = True
-        except AttributeError:  # pragma: no cover — defensive
-            logger.debug("could not arm the locality gate on %r", type(client).__name__)
+        arm_client_locality_gate(client, Path(repo_root), context=task_id)
 
 
 class ArcheologyBuild:

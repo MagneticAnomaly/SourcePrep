@@ -158,6 +158,32 @@ class CodebaseAtlas(Worker):
         self.atlas_path = self.index_dir / "atlas.json"
         self.atlas_prev_path = self.index_dir / "atlas_prev.json"
         self.segments_dir = self.index_dir / "atlas_segments"
+        self._active_segment_shared_prefix: str = ""
+        self._active_segment_cache_key: Optional[str] = None
+        self._active_segment_prefix_gate: Optional[Any] = None
+
+    def _format_hub_source_grounding(
+        self,
+        hub_paths: List[str],
+        *,
+        budget: Any,
+        share: float = 0.35,
+    ) -> str:
+        """Build a budgeted source block of key hub files at >=1M context windows."""
+        win = getattr(budget, "window_tokens", None) or 0
+        if win < 1_000_000 or not hub_paths or self.project_root is None:
+            return ""
+        if not self.project_root.is_dir():
+            return ""
+        from prep.core.source_bundle import build_budgeted_source_bundle
+        hard_cap = 2_400_000 if win >= 4_000_000 else 800_000
+        max_chars = min(hard_cap, int(budget.input_budget_chars * share))
+        bundle_txt, _inc = build_budgeted_source_bundle(
+            self.project_root, hub_paths, max_total_chars=max_chars, max_chars_per_file=40_000,
+        )
+        if not bundle_txt:
+            return ""
+        return f"\n\n--- KEY SOURCE FILES (line-numbered) ---\n{bundle_txt}"
 
     def _get_swarm_enabled(self) -> bool:
         """Check if swarm is enabled in pipeline settings."""
@@ -251,6 +277,13 @@ class CodebaseAtlas(Worker):
             target_chars=target_chars,
             max_chars=max_chars,
         )
+        from prep.core.prompt_budget import budget_for_client
+        root_budget = budget_for_client(self.llm, 8192)
+        src_grounding = self._format_hub_source_grounding(
+            [p for p, _deg in hub_files], budget=root_budget,
+        )
+        if src_grounding:
+            prompt = f"{prompt}{src_grounding}"
 
         if progress_callback:
             progress_callback("atlas_generation", 2, 3)
@@ -545,49 +578,80 @@ class CodebaseAtlas(Worker):
         )
 
         segment_docs: List[SegmentDocument] = []
+        from prep.core.prefix_gate import PrefixCacheGate, make_cache_key
+        from prep.core.prompt_budget import budget_for_client
+        seg_budget = budget_for_client(self.llm, 16_384)
+        shared_prefix = ""
+        cache_key = None
+        prefix_gate = None
+        if concurrency > 1 and len(segments) > 1 and (seg_budget.window_tokens or 0) >= 250_000:
+            seg_overview = "\n".join(
+                f"- {s.name} ({s.dir_path}, {s.file_count} files)" for s in segments
+            )
+            shared_prefix = (
+                f"--- WORKSPACE ORIENTATION (shared across segments) ---\n"
+                f"{root_doc.content}\n\n"
+                f"--- SEGMENT OVERVIEW ---\n{seg_overview}"
+            )
+            cache_key = make_cache_key(
+                "atlas_segments", self.project_id or self.project_name or "proj", shared_prefix,
+            )
+            abort_fn = getattr(self.llm, "_abort_requested", None)
+            prefix_gate = PrefixCacheGate(
+                enabled=len(shared_prefix) >= 8_000,
+                abort_check=abort_fn if callable(abort_fn) else None,
+            )
 
-        if concurrency > 1 and len(segments) > 1:
-            import threading
-            from concurrent.futures import ThreadPoolExecutor, as_completed
+        self._active_segment_shared_prefix = shared_prefix
+        self._active_segment_cache_key = cache_key
+        self._active_segment_prefix_gate = prefix_gate
+        try:
+            if concurrency > 1 and len(segments) > 1:
+                import threading
+                from concurrent.futures import ThreadPoolExecutor, as_completed
 
-            lock = threading.Lock()
-            done_count = 0
+                lock = threading.Lock()
+                done_count = 0
 
-            def _gen_segment(seg):
-                return self._generate_segment_atlas(
-                    seg, modules, epistemic, graph_stats, hub_files, segments,
-                )
-
-            with ThreadPoolExecutor(max_workers=min(concurrency, len(segments))) as pool:
-                futures = {
-                    pool.submit(_gen_segment, seg): seg
-                    for seg in segments
-                }
-                for future in as_completed(futures):
-                    seg = futures[future]
-                    try:
-                        seg_doc = future.result()
-                        with lock:
-                            segment_docs.append(seg_doc)
-                    except Exception as e:
-                        logger.warning("Failed to generate segment atlas for %s: %s", seg.id, e)
-
-                    with lock:
-                        done_count += 1
-                        if progress_callback:
-                            progress_callback("atlas_segmented", 1 + done_count, total_steps)
-        else:
-            for i, segment in enumerate(segments):
-                try:
-                    seg_doc = self._generate_segment_atlas(
-                        segment, modules, epistemic, graph_stats, hub_files, segments,
+                def _gen_segment(seg):
+                    return self._generate_segment_atlas(
+                        seg, modules, epistemic, graph_stats, hub_files, segments,
                     )
-                    segment_docs.append(seg_doc)
-                except Exception as e:
-                    logger.warning("Failed to generate segment atlas for %s: %s", segment.id, e)
 
-                if progress_callback:
-                    progress_callback("atlas_segmented", 2 + i, total_steps)
+                with ThreadPoolExecutor(max_workers=min(concurrency, len(segments))) as pool:
+                    futures = {
+                        pool.submit(_gen_segment, seg): seg
+                        for seg in segments
+                    }
+                    for future in as_completed(futures):
+                        seg = futures[future]
+                        try:
+                            seg_doc = future.result()
+                            with lock:
+                                segment_docs.append(seg_doc)
+                        except Exception as e:
+                            logger.warning("Failed to generate segment atlas for %s: %s", seg.id, e)
+
+                        with lock:
+                            done_count += 1
+                            if progress_callback:
+                                progress_callback("atlas_segmented", 1 + done_count, total_steps)
+            else:
+                for i, segment in enumerate(segments):
+                    try:
+                        seg_doc = self._generate_segment_atlas(
+                            segment, modules, epistemic, graph_stats, hub_files, segments,
+                        )
+                        segment_docs.append(seg_doc)
+                    except Exception as e:
+                        logger.warning("Failed to generate segment atlas for %s: %s", segment.id, e)
+
+                    if progress_callback:
+                        progress_callback("atlas_segmented", 2 + i, total_steps)
+        finally:
+            self._active_segment_shared_prefix = ""
+            self._active_segment_cache_key = None
+            self._active_segment_prefix_gate = None
 
         duration_s = time.monotonic() - start
         logger.info(
@@ -910,7 +974,7 @@ class CodebaseAtlas(Worker):
         file_listing = "\n".join(file_lines) if file_lines else "(no files)"
 
         system = SEGMENT_ATLAS_SYSTEM.format(target_chars=target_chars, max_chars=max_chars)
-        prompt = self._segment_prompt_for(segment).format(
+        seg_body_prompt = self._segment_prompt_for(segment).format(
             segment_name=segment.name,
             segment_dir=segment.dir_path,
             segment_file_count=segment.file_count,
@@ -922,6 +986,18 @@ class CodebaseAtlas(Worker):
             target_chars=target_chars,
             max_chars=max_chars,
         )
+        from prep.core.prompt_budget import budget_for_client
+        seg_call_budget = budget_for_client(self.llm, 16_384)
+        seg_src_paths = [p for p, _ in seg_hubs] + [
+            fp for fp in segment.file_paths if fp not in {p for p, _ in seg_hubs}
+        ]
+        seg_src = self._format_hub_source_grounding(
+            seg_src_paths, budget=seg_call_budget, share=0.25,
+        )
+        if self._active_segment_shared_prefix:
+            prompt = f"{self._active_segment_shared_prefix}\n\n{seg_body_prompt}{seg_src}"
+        else:
+            prompt = f"{seg_body_prompt}{seg_src}"
 
         prompt_tokens = len(prompt) // 4
         num_predict, num_ctx, warnings = compute_optimal_settings(
@@ -931,12 +1007,27 @@ class CodebaseAtlas(Worker):
             think=False, endpoint_id=getattr(self.llm, "endpoint_id", None), provider=self.llm.provider, endpoint_url=str(getattr(self.llm, "endpoint_url", "") or ""),
         )
 
+        gate = self._active_segment_prefix_gate
+        cache_key = self._active_segment_cache_key
+        is_leader = gate.claim_leader() if gate is not None else False
+        if gate is not None and not is_leader:
+            gate.wait_for_warm()
+
         try:
             if hold_paused_for_llm(self.llm, self.project_id, logger):
                 raise_hold_paused_for_llm(self.llm, self.project_id)
-            text, tokens = self.llm.generate(
-                prompt, system=system, num_predict=num_predict, num_ctx=num_ctx,
-                json_mode=False, temperature=0.3, think=False,
+            from prep.core.prefix_gate import call_llm_with_cache
+            text, tokens = call_llm_with_cache(
+                self.llm,
+                prompt,
+                system=system,
+                num_predict=num_predict,
+                num_ctx=num_ctx,
+                json_mode=False,
+                temperature=0.3,
+                think=False,
+                prompt_cache_key=cache_key,
+                on_first_chunk=gate.mark_warm if (gate is not None and is_leader) else None,
             )
             content = self._postprocess(text, max_chars)
         except HoldPausedError:
@@ -944,6 +1035,9 @@ class CodebaseAtlas(Worker):
         except Exception as e:
             logger.warning("Segment atlas LLM failed for %s: %s — using structural", segment.name, e)
             content = ""
+        finally:
+            if gate is not None and is_leader:
+                gate.mark_warm()
 
         # Quality gate: fall back to structural summary for this segment
         reject_reason = (

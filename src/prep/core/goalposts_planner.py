@@ -184,11 +184,39 @@ class GoalpostsPlanner:
             logger.warning("No Atlas found — generating goalposts without codebase identity")
             atlas_content = "(Atlas not yet generated. Analyze available audit data only.)"
 
+        from prep.core.prompt_budget import budget_for_client
+        gp_budget = budget_for_client(self.llm, 4096)
+        win = gp_budget.window_tokens or 0
+        if win >= 1_000_000:
+            atlas_cap = int(gp_budget.input_budget_chars * 0.60)
+            debt_cap = int(gp_budget.input_budget_chars * 0.25)
+            intent_cap = 16_000
+        elif win >= 250_000:
+            atlas_cap, debt_cap, intent_cap = 40_000, 20_000, 4_000
+        else:
+            atlas_cap, debt_cap, intent_cap = 6_000, 3_000, 1_000
+
+        if win >= 250_000:
+            seg_dir = self.index_dir / "atlas_segments"
+            if seg_dir.is_dir():
+                seg_parts: List[str] = []
+                for seg_file in sorted(seg_dir.glob("*.json")):
+                    try:
+                        seg_data = json.loads(seg_file.read_text(encoding="utf-8", errors="replace"))
+                        seg_txt = (seg_data.get("content") or "").strip()
+                        seg_name = seg_data.get("segment_name") or seg_file.stem
+                        if seg_txt:
+                            seg_parts.append(f"## Segment: {seg_name}\n{seg_txt}")
+                    except Exception:
+                        continue
+                if seg_parts:
+                    atlas_content = atlas_content + "\n\n" + "\n\n".join(seg_parts)
+
         # Build prompt
         prompt = GOALPOSTS_PROMPT.format(
-            atlas_content=atlas_content[:6000],  # Cap at ~6K chars
-            tech_debt_summary=tech_debt[:3000],  # Cap at ~3K chars
-            product_intent=state.product_intent[:1000],
+            atlas_content=atlas_content[:atlas_cap],
+            tech_debt_summary=tech_debt[:debt_cap],
+            product_intent=state.product_intent[:intent_cap],
             north_star_context=north_star_ctx or "(No North Star set — propose the most impactful direction.)",
             velocity_context=velocity_ctx or "(No velocity data yet.)",
             approved_summary=approved or "(none)",
@@ -197,15 +225,26 @@ class GoalpostsPlanner:
 
         # Compute optimal LLM settings
         from prep.core.context_config import PipelineTask, compute_optimal_settings
-        prompt_tokens = len(prompt) // 4  # rough estimate
+        ep_id = getattr(self.llm, "endpoint_id", None)
+        ep_url = str(getattr(self.llm, "endpoint_url", "") or "")
+        provider = str(getattr(self.llm, "provider", "") or "")
+        prompt_tokens = max(1, int(len(prompt) / max(1.0, gp_budget.chars_per_token)))
         num_predict, num_ctx, warnings = compute_optimal_settings(
             task=PipelineTask.AUDIT,  # Similar output size to audit
             prompt_tokens=prompt_tokens,
             model=self.llm.model,
             think=False,
+            endpoint_id=ep_id,
+            provider=provider,
+            endpoint_url=ep_url,
         )
 
         from prep.core.llm_client import TASK_MAX_CHARS
+        gp_max_chars = (
+            max(TASK_MAX_CHARS.get("audit", 15_000), gp_budget.output_reserve * 4)
+            if win >= 250_000
+            else TASK_MAX_CHARS.get("audit", 15_000)
+        )
 
         # Call LLM
         logger.info(
@@ -220,7 +259,7 @@ class GoalpostsPlanner:
                 json_mode=True,
                 temperature=0.4,  # Slightly creative for diverse proposals
                 num_predict=num_predict,
-                max_chars=TASK_MAX_CHARS.get("audit", 15_000),
+                max_chars=gp_max_chars,
                 num_ctx=num_ctx,
             )
         except Exception as e:

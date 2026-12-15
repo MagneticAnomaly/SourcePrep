@@ -37,25 +37,7 @@ MAX_REDTEAM_QUESTIONS = 12
 MAX_EXECUTIVE_CHARS = 1_200
 
 
-def source_bundle(files: Dict[str, str]) -> str:
-    """Render ``{path: text}`` as line-numbered blocks, sorted by path."""
-    parts: List[str] = []
-    for path in sorted(files):
-        lines = files[path].splitlines()
-        body = "\n".join(f"{i + 1:5d}| {ln}" for i, ln in enumerate(lines))
-        parts.append(f"=== {path} ({len(lines)} lines) ===\n{body}")
-    return "\n\n".join(parts)
-
-
-def edge_summary(edges: Iterable[Dict[str, Any]], limit: int = 200) -> str:
-    """One line per edge: ``kind  source -> target``."""
-    out: List[str] = []
-    for e in edges:
-        out.append(f"{e.get('kind', '?'):<10} {e.get('source', '?')} -> {e.get('target', '?')}")
-        if len(out) >= limit:
-            out.append(f"... ({limit} shown)")
-            break
-    return "\n".join(out) if out else "(no edges)"
+from prep.core.source_bundle import edge_summary, source_bundle  # noqa: F401
 
 
 WORKER_SYSTEM = """You are an expert reverse engineer producing a verified mental model of one subsystem of an unfamiliar codebase.

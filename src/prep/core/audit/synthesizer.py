@@ -28,6 +28,169 @@ class AuditSynthesizer:
     def __init__(self, llm_client: Any, project_name: str = ""):
         self.llm = llm_client
         self.project_name = project_name
+        self._active_shared_prefix: str = ""
+        self._active_cache_key: Optional[str] = None
+        self._active_prefix_gate: Optional[Any] = None
+        self._active_audit_budget: Optional[Any] = None
+
+    def _window_scale_params(self, win: int) -> tuple[int, int, int, Optional[int]]:
+        """Return (max_findings, max_hotspots, max_atlas_chars, mod_summary_chars)."""
+        if win >= 1_000_000:
+            return 300, 100, 100_000, None
+        if win >= 250_000:
+            return 80, 40, 40_000, 500
+        return 20, 12, 2_000, 150
+
+    def _build_shared_audit_prefix(
+        self,
+        result: AuditResult,
+        ctx: AuditContext,
+        spaghetti: Optional[SpaghettiResult],
+        budget: Any,
+    ) -> str:
+        """Assemble the cache-friendly shared evidence prefix across LLM reports."""
+        win = getattr(budget, "window_tokens", None) or 0
+        max_findings, max_hotspots, max_atlas_chars, mod_summary_chars = self._window_scale_params(win)
+
+        atlas_content = ""
+        if ctx.atlas:
+            raw_atlas = ctx.atlas.get("content", "") or ""
+            atlas_content = raw_atlas[:max_atlas_chars]
+
+        findings_sections: List[str] = []
+        cat_specs = (
+            ("ALL FINDINGS (top by severity)", result.findings, max_findings),
+            ("ARCHITECTURE FINDINGS", result.findings_by_category("architecture"), max_findings),
+            ("HUB BOTTLENECKS", result.findings_by_analyzer("hub_bottlenecks"), max_findings // 2 or 10),
+            ("CIRCULAR DEPENDENCIES", result.findings_by_analyzer("circular_deps"), max_findings // 2 or 10),
+            ("MISPLACED IMPORTS", result.findings_by_analyzer("misplaced_imports"), max_findings // 2 or 10),
+            ("DUPLICATE LOGIC", result.findings_by_analyzer("duplicate_logic"), max_findings // 2 or 10),
+            ("DEAD CODE", result.findings_by_analyzer("dead_code"), max_findings // 2 or 15),
+            ("TECH DEBT FINDINGS", result.findings_by_analyzer("tech_debt"), max_findings // 2 or 15),
+            ("LARGE FILES", result.findings_by_analyzer("large_files"), max_findings // 2 or 10),
+            ("STALENESS FINDINGS", result.findings_by_analyzer("staleness"), max_findings // 2 or 5),
+        )
+        for header, flist, cap in cat_specs:
+            formatted = self._format_findings(flist, max_items=cap) if flist else "(none)"
+            findings_sections.append(f"{header}:\n{formatted}")
+
+        modules_text = self._format_modules(ctx.modules, max_summary_chars=mod_summary_chars)
+        spaghetti_text = self._format_spaghetti_top(spaghetti, max_files=max_hotspots)
+
+        source_section = ""
+        if win >= 250_000 and ctx.project_root is not None:
+            root_path = Path(ctx.project_root)
+            if root_path.is_dir():
+                from prep.core.source_bundle import build_budgeted_source_bundle
+                priority_paths: List[str] = []
+                if spaghetti and spaghetti.files:
+                    ranked_sp = sorted(
+                        (f for f in spaghetti.files if f.severity in ("critical", "warning")),
+                        key=lambda f: -f.score,
+                    )
+                    priority_paths.extend(f.file_path for f in ranked_sp)
+                for f in result.findings:
+                    if f.severity in ("critical", "warning"):
+                        priority_paths.extend(f.file_paths)
+                top_hubs = sorted(
+                    ctx.file_nodes.items(),
+                    key=lambda kv: ctx.in_degree(kv[0]),
+                    reverse=True,
+                )
+                for _nid, node in top_hubs[:80]:
+                    fp = node.get("file_path", "")
+                    if fp:
+                        priority_paths.append(fp)
+
+                src_budget = (
+                    int(budget.input_budget_chars * 0.50)
+                    if win >= 1_000_000
+                    else min(120_000, int(budget.input_budget_chars * 0.30))
+                )
+                bundle_txt, _inc = build_budgeted_source_bundle(
+                    root_path, priority_paths, max_total_chars=src_budget, max_chars_per_file=30_000,
+                )
+                if bundle_txt:
+                    source_section = f"\n\nSOURCE CODE EVIDENCE (line-numbered hubs, hotspots & critical findings):\n{bundle_txt}"
+
+        return (
+            f"PROJECT: {self.project_name}\n"
+            f"FILES: {len(ctx.file_nodes)} | NODES: {len(ctx.nodes)} | "
+            f"EDGES: {len(ctx.edges)} | MODULES: {len(ctx.modules)}\n"
+            f"FINDINGS SUMMARY: {result.finding_count} total, "
+            f"{len(result.findings_by_severity('critical'))} critical, "
+            f"{len(result.findings_by_severity('warning'))} warning\n\n"
+            f"CODEBASE ATLAS:\n{atlas_content or '(no atlas generated yet)'}\n\n"
+            f"MODULES ({len(ctx.modules)}):\n{modules_text}\n\n"
+            f"SPAGHETTI HOTSPOTS:\n{spaghetti_text}\n\n"
+            + "\n\n".join(findings_sections)
+            + source_section
+        )
+
+    def _run_cached_report(
+        self,
+        *,
+        task_suffix: str,
+        legacy_prompt: str,
+        legacy_system: str,
+        temperature: float = 0.3,
+    ) -> str:
+        """Invoke LLM using shared cache-first prefix when active, else legacy prompt."""
+        from prep.core.prefix_gate import call_llm_with_cache
+        from prep.core.prompt_budget import budget_for_client
+
+        if self._active_shared_prefix:
+            prompt = f"{self._active_shared_prefix}\n\n{task_suffix}"
+            system = prompts.AUDIT_SHARED_SYSTEM
+        else:
+            prompt = legacy_prompt
+            system = legacy_system
+
+        budget = self._active_audit_budget or budget_for_client(self.llm, 8192)
+        ep_id = getattr(self.llm, "endpoint_id", None)
+        ep_url = str(getattr(self.llm, "endpoint_url", "") or "")
+        provider = str(getattr(self.llm, "provider", "") or "")
+
+        prompt_tokens = max(1, int(len(prompt) / max(1.0, getattr(budget, "chars_per_token", 4.0))))
+        num_predict, num_ctx, _warnings = compute_optimal_settings(
+            task=PipelineTask.AUDIT,
+            prompt_tokens=prompt_tokens,
+            model=self.llm.model,
+            think=False,
+            endpoint_id=ep_id,
+            provider=provider,
+            endpoint_url=ep_url,
+        )
+        win = getattr(budget, "window_tokens", None) or 0
+        max_chars = (
+            max(TASK_MAX_CHARS["audit"], getattr(budget, "output_reserve", 8192) * 4)
+            if win >= 250_000
+            else TASK_MAX_CHARS["audit"]
+        )
+
+        gate = self._active_prefix_gate
+        cache_key = self._active_cache_key
+        is_leader = gate.claim_leader() if gate is not None else False
+        if gate is not None and not is_leader:
+            gate.wait_for_warm()
+
+        try:
+            text, _tokens = call_llm_with_cache(
+                self.llm,
+                prompt=prompt,
+                system=system,
+                json_mode=False,
+                temperature=temperature,
+                num_predict=num_predict,
+                max_chars=max_chars,
+                num_ctx=num_ctx,
+                prompt_cache_key=cache_key,
+                on_first_chunk=gate.mark_warm if (gate is not None and is_leader) else None,
+            )
+        finally:
+            if gate is not None and is_leader:
+                gate.mark_warm()
+        return _clean_markdown(text)
 
     def synthesize_all(
         self,
@@ -63,18 +226,47 @@ class AuditSynthesizer:
             ("TECH_DEBT_REPORT", "Tech Debt Report", self._gen_tech_debt),
         ]
 
-        if concurrency and concurrency > 1 and len(generators) > 1:
-            return self._synthesize_parallel(
+        from prep.core.prefix_gate import PrefixCacheGate, make_cache_key
+        from prep.core.prompt_budget import budget_for_client
+
+        audit_budget = budget_for_client(self.llm, 8192) if self.llm is not None else None
+        shared_prefix = ""
+        cache_key = None
+        prefix_gate = None
+        llm_generators_count = sum(1 for name, _, _ in generators if name != "COMPONENT_INVENTORY")
+
+        if self.llm is not None and audit_budget is not None:
+            shared_prefix = self._build_shared_audit_prefix(result, ctx, spaghetti, audit_budget)
+            proj_tag = self.project_name or (str(ctx.index_dir) if ctx.index_dir else "default")
+            cache_key = make_cache_key("audit", proj_tag, shared_prefix)
+            abort_fn = getattr(self.llm, "_abort_requested", None)
+            prefix_gate = PrefixCacheGate(
+                enabled=(bool(concurrency and concurrency > 1) and llm_generators_count > 1 and len(shared_prefix) >= 8_000),
+                abort_check=abort_fn if callable(abort_fn) else None,
+            )
+
+        self._active_shared_prefix = shared_prefix
+        self._active_cache_key = cache_key
+        self._active_prefix_gate = prefix_gate
+        self._active_audit_budget = audit_budget
+        try:
+            if concurrency and concurrency > 1 and len(generators) > 1:
+                return self._synthesize_parallel(
+                    generators, result, ctx,
+                    concurrency=concurrency,
+                    progress_callback=progress_callback,
+                    spaghetti=spaghetti,
+                )
+            return self._synthesize_sequential(
                 generators, result, ctx,
-                concurrency=concurrency,
                 progress_callback=progress_callback,
                 spaghetti=spaghetti,
             )
-        return self._synthesize_sequential(
-            generators, result, ctx,
-            progress_callback=progress_callback,
-            spaghetti=spaghetti,
-        )
+        finally:
+            self._active_shared_prefix = ""
+            self._active_cache_key = None
+            self._active_prefix_gate = None
+            self._active_audit_budget = None
 
     def _synthesize_sequential(
         self,
@@ -248,6 +440,13 @@ class AuditSynthesizer:
         spaghetti: Optional[SpaghettiResult] = None,
     ) -> str:
         """Generate AUDIT_SUMMARY.md"""
+        if self._active_shared_prefix:
+            return self._run_cached_report(
+                task_suffix=prompts.AUDIT_SUMMARY_TASK.format(project_name=self.project_name),
+                legacy_prompt="",
+                legacy_system=prompts.AUDIT_SUMMARY_SYSTEM,
+                temperature=0.3,
+            )
         findings_text = self._format_findings(result.findings, max_items=20)
         atlas_content = ""
         if ctx.atlas:
@@ -267,28 +466,22 @@ class AuditSynthesizer:
             findings_formatted=findings_text,
             spaghetti_hotspots=spaghetti_text,
         )
-
-        prompt_tokens = len(prompt) // 4
-        num_predict, num_ctx, warnings = compute_optimal_settings(
-            task=PipelineTask.AUDIT,
-            prompt_tokens=prompt_tokens,
-            model=self.llm.model,
-            think=False,
-        )
-
-        text, _ = self.llm.generate(
-            prompt=prompt,
-            system=prompts.AUDIT_SUMMARY_SYSTEM,
-            json_mode=False,
+        return self._run_cached_report(
+            task_suffix="",
+            legacy_prompt=prompt,
+            legacy_system=prompts.AUDIT_SUMMARY_SYSTEM,
             temperature=0.3,
-            num_predict=num_predict,
-            max_chars=TASK_MAX_CHARS["audit"],
-            num_ctx=num_ctx,
         )
-        return _clean_markdown(text)
 
     def _gen_architecture(self, result: AuditResult, ctx: AuditContext) -> str:
         """Generate ARCHITECTURE_ANALYSIS.md"""
+        if self._active_shared_prefix:
+            return self._run_cached_report(
+                task_suffix=prompts.ARCHITECTURE_ANALYSIS_TASK.format(project_name=self.project_name),
+                legacy_prompt="",
+                legacy_system=prompts.ARCHITECTURE_ANALYSIS_SYSTEM,
+                temperature=0.3,
+            )
         modules_text = self._format_modules(ctx.modules)
         arch_findings = self._format_findings(
             result.findings_by_category("architecture"), max_items=15
@@ -308,28 +501,22 @@ class AuditSynthesizer:
             hub_files=hub_findings or "(none)",
             circular_deps=circular or "(none)",
         )
-
-        prompt_tokens = len(prompt) // 4
-        num_predict, num_ctx, warnings = compute_optimal_settings(
-            task=PipelineTask.AUDIT,
-            prompt_tokens=prompt_tokens,
-            model=self.llm.model,
-            think=False,
-        )
-
-        text, _ = self.llm.generate(
-            prompt=prompt,
-            system=prompts.ARCHITECTURE_ANALYSIS_SYSTEM,
-            json_mode=False,
+        return self._run_cached_report(
+            task_suffix="",
+            legacy_prompt=prompt,
+            legacy_system=prompts.ARCHITECTURE_ANALYSIS_SYSTEM,
             temperature=0.3,
-            num_predict=num_predict,
-            max_chars=TASK_MAX_CHARS["audit"],
-            num_ctx=num_ctx,
         )
-        return _clean_markdown(text)
 
     def _gen_gaps(self, result: AuditResult, ctx: AuditContext) -> str:
         """Generate GAP_ANALYSIS.md"""
+        if self._active_shared_prefix:
+            return self._run_cached_report(
+                task_suffix=prompts.GAP_ANALYSIS_TASK.format(project_name=self.project_name),
+                legacy_prompt="",
+                legacy_system=prompts.GAP_ANALYSIS_SYSTEM,
+                temperature=0.3,
+            )
         prompt = prompts.GAP_ANALYSIS_PROMPT.format(
             project_name=self.project_name,
             misplaced_findings=self._format_findings(
@@ -346,56 +533,53 @@ class AuditSynthesizer:
             ) or "(none)",
             modules_formatted=self._format_modules(ctx.modules),
         )
-
-        prompt_tokens = len(prompt) // 4
-        num_predict, num_ctx, warnings = compute_optimal_settings(
-            task=PipelineTask.AUDIT,
-            prompt_tokens=prompt_tokens,
-            model=self.llm.model,
-            think=False,
-        )
-
-        text, _ = self.llm.generate(
-            prompt=prompt,
-            system=prompts.GAP_ANALYSIS_SYSTEM,
-            json_mode=False,
+        return self._run_cached_report(
+            task_suffix="",
+            legacy_prompt=prompt,
+            legacy_system=prompts.GAP_ANALYSIS_SYSTEM,
             temperature=0.3,
-            num_predict=num_predict,
-            max_chars=TASK_MAX_CHARS["audit"],
-            num_ctx=num_ctx,
         )
-        return _clean_markdown(text)
 
     def _gen_inventory(self, result: AuditResult, ctx: AuditContext) -> str:
-        """Generate COMPONENT_INVENTORY.md"""
-        file_summaries = self._format_file_summaries(ctx, max_files=100)
+        """Deterministically generate complete COMPONENT_INVENTORY.md across all files."""
+        from prep.core.audit.models import effective_file_size
 
-        prompt = prompts.COMPONENT_INVENTORY_PROMPT.format(
-            project_name=self.project_name,
-            file_count=len(ctx.file_nodes),
-            file_summaries=file_summaries,
-            module_count=len(ctx.modules),
-            modules_formatted=self._format_modules(ctx.modules),
-        )
+        lines: List[str] = [
+            "## Component Table",
+            "",
+            "| File | Role | Module | Summary | Lines | In-Degree |",
+            "|---|---|---|---|---:|---:|",
+        ]
+        # Group files by module name, sorting within each module by in-degree desc.
+        grouped: Dict[str, List[tuple[int, str, str, str, int]]] = {}
+        for nid, node in ctx.file_nodes.items():
+            fp = str(node.get("file_path", "") or "")
+            if not fp:
+                continue
+            aug = ctx.augmentations.get(nid, {}) if ctx.augmentations else {}
+            role = str(aug.get("role", "?") or "?").replace("|", "/")
+            raw_sum = str(aug.get("summary", "") or "").replace("\n", " ").replace("|", "/")
+            summary = (raw_sum[:117] + "...") if len(raw_sum) > 120 else raw_sum
+            size = effective_file_size(node)
+            approx_lines = max(1, size // 40) if size > 0 else 0
+            in_deg = int(ctx.in_degree(nid))
+            mod = ctx.module_for_file(fp)
+            mod_name = str(mod.get("name", "?") if mod else "unassigned").replace("|", "/")
+            grouped.setdefault(mod_name, []).append((in_deg, fp, role, summary, approx_lines))
 
-        prompt_tokens = len(prompt) // 4
-        num_predict, num_ctx, warnings = compute_optimal_settings(
-            task=PipelineTask.AUDIT,
-            prompt_tokens=prompt_tokens,
-            model=self.llm.model,
-            think=False,
-        )
+        def _mod_sort_key(name: str) -> tuple[int, str]:
+            return (1 if name == "unassigned" else 0, name.lower())
 
-        text, _ = self.llm.generate(
-            prompt=prompt,
-            system=prompts.COMPONENT_INVENTORY_SYSTEM,
-            json_mode=False,
-            temperature=0.2,
-            num_predict=num_predict,
-            max_chars=TASK_MAX_CHARS["audit"],
-            num_ctx=num_ctx,
-        )
-        return _clean_markdown(text)
+        for mod_name in sorted(grouped, key=_mod_sort_key):
+            rows = sorted(grouped[mod_name], key=lambda item: (-item[0], item[1]))
+            for in_deg, fp, role, summary, approx_lines in rows:
+                lines.append(
+                    f"| `{fp}` | {role} | {mod_name} | {summary or '—'} | {approx_lines} | {in_deg} |"
+                )
+
+        if len(lines) == 4:
+            lines.append("| (none) | — | — | No indexed files | 0 | 0 |")
+        return "\n".join(lines)
 
     def _gen_tech_debt(
         self,
@@ -405,6 +589,13 @@ class AuditSynthesizer:
         spaghetti: Optional[SpaghettiResult] = None,
     ) -> str:
         """Generate TECH_DEBT_REPORT.md"""
+        if self._active_shared_prefix:
+            return self._run_cached_report(
+                task_suffix=prompts.TECH_DEBT_REPORT_TASK.format(project_name=self.project_name),
+                legacy_prompt="",
+                legacy_system=prompts.TECH_DEBT_REPORT_SYSTEM,
+                temperature=0.3,
+            )
         spaghetti_text = self._format_spaghetti_top(spaghetti, max_files=12)
 
         prompt = prompts.TECH_DEBT_REPORT_PROMPT.format(
@@ -421,25 +612,12 @@ class AuditSynthesizer:
             spaghetti_hotspots=spaghetti_text,
             modules_formatted=self._format_modules(ctx.modules),
         )
-
-        prompt_tokens = len(prompt) // 4
-        num_predict, num_ctx, warnings = compute_optimal_settings(
-            task=PipelineTask.AUDIT,
-            prompt_tokens=prompt_tokens,
-            model=self.llm.model,
-            think=False,
-        )
-
-        text, _ = self.llm.generate(
-            prompt=prompt,
-            system=prompts.TECH_DEBT_REPORT_SYSTEM,
-            json_mode=False,
+        return self._run_cached_report(
+            task_suffix="",
+            legacy_prompt=prompt,
+            legacy_system=prompts.TECH_DEBT_REPORT_SYSTEM,
             temperature=0.3,
-            num_predict=num_predict,
-            max_chars=TASK_MAX_CHARS["audit"],
-            num_ctx=num_ctx,
         )
-        return _clean_markdown(text)
 
     # ── Structural fallback (no LLM) ────────────────────────────
 
@@ -542,12 +720,17 @@ class AuditSynthesizer:
         return "\n\n".join(lines)
 
     @staticmethod
-    def _format_modules(modules: List[Dict[str, Any]]) -> str:
+    def _format_modules(
+        modules: List[Dict[str, Any]],
+        *,
+        max_summary_chars: Optional[int] = 150,
+    ) -> str:
         """Format module list for LLM prompts."""
         lines: List[str] = []
         for m in modules:
             name = m.get("name", m.get("module_id", "?"))
-            summary = m.get("summary", "")[:150]
+            raw_sum = m.get("summary", "") or ""
+            summary = raw_sum if max_summary_chars is None else raw_sum[:max_summary_chars]
             file_count = m.get("file_count", len(m.get("member_files", [])))
             status = m.get("component_status", "unknown")
             deps = ", ".join(m.get("dependencies", [])[:5]) or "none"

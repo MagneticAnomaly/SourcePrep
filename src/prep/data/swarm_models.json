@@ -49,6 +49,7 @@
     {
       "id": "gemini-pro",
       "providers": [
+        "google",
         "openai-compatible",
         "ollama"
       ],
@@ -65,6 +66,28 @@
       "contains": "grok",
       "tier": "both",
       "notes": "Strong contextual awareness.",
+      "frontier": false
+    },
+    {
+      "id": "subq-savant",
+      "providers": [
+        "openai-compatible",
+        "openai"
+      ],
+      "contains": "subq-savant",
+      "tier": "both",
+      "notes": "Subquadratic Savant 4M-context reasoning model.",
+      "frontier": true
+    },
+    {
+      "id": "subq-chat",
+      "providers": [
+        "openai-compatible",
+        "openai"
+      ],
+      "contains": "subq-",
+      "tier": "both",
+      "notes": "Subquadratic chat models (non-chat models like subq-snap are excluded by capability check).",
       "frontier": false
     }
   ],

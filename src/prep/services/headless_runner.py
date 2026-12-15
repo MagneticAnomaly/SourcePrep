@@ -51,9 +51,10 @@ class HeadlessConfig:
     branch: str = "main"
 
     # LLM
-    model_provider: str = "local"  # local | openai | anthropic | google
+    model_provider: str = "local"  # local | openai | anthropic | google | openai-compatible
     model_name: str = "qwen3:4b"
     api_key: str = ""
+    endpoint_url: str = ""
 
     # Embedder
     embedder: str = "native"  # native | ollama
@@ -123,6 +124,14 @@ def headless_create_llm_client(config: HeadlessConfig):
             api_key=config.api_key,
             timeout=120.0,
         )
+    elif provider == "openai-compatible":
+        return LLMClient(
+            endpoint_url=config.endpoint_url or PROVIDER_ENDPOINTS["openai"],
+            model=config.model_name,
+            provider="openai-compatible",
+            api_key=config.api_key,
+            timeout=600.0,
+        )
     else:
         raise ValueError(f"Unknown model provider: {provider}")
 
@@ -181,7 +190,11 @@ class HeadlessWorkerFactory:
         try:
             from prep.core.batch_profiles import resolve_profile
             client = self._get_llm()
-            return resolve_profile(client.provider, client.model)
+            return resolve_profile(
+                client.provider,
+                client.model,
+                endpoint_url=str(getattr(client, "endpoint_url", "") or ""),
+            )
         except Exception:
             return None
 

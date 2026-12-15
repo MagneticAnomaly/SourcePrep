@@ -40,6 +40,7 @@ from .concept_generate_grounding import (
     build_worker_scopes,
 )
 from .concept_generate_prompt import (
+    build_generate_shared_prefix,
     build_worker_payload,
     build_worker_prompt,
 )
@@ -167,6 +168,8 @@ class GenerateSwarmReport:
     # Lets the chain caller in workers.py also skip Validate (no
     # candidates to validate when Generate didn't run).
     skipped_fresh: bool = False
+    grounding: Optional[Grounding] = None
+    docs: Optional[Any] = None
 
 
 def synthesize_concepts_swarm(
@@ -183,6 +186,8 @@ def synthesize_concepts_swarm(
     save: bool = True,
     force: bool = False,
     max_workers: Optional[int] = None,
+    grounding: Optional[Grounding] = None,
+    docs: Optional[Any] = None,
 ) -> GenerateSwarmReport:
     """Run the Generate swarm and (optionally) persist deduped output.
 
@@ -267,17 +272,19 @@ def synthesize_concepts_swarm(
                         pass
                     return report
 
-    # Load shared grounding + planning-doc grounding.
-    # Investigation 2026-08-22 (A): pass project_root so load_grounding
-    # can populate source_slices for anchor files.
-    grounding = load_grounding(
-        project_id, idx_dir=idx_dir, project_name=project_name,
-        project_root=project_root,
-    )
-    docs = load_or_build_docs_grounding(
-        project_id, idx_dir=idx_dir, project_root=project_root,
-        force_rebuild=(force or revision_changed),
-    )
+    # Load shared grounding + planning-doc grounding (reusing caller-supplied objects if any).
+    if grounding is None:
+        grounding = load_grounding(
+            project_id, idx_dir=idx_dir, project_name=project_name,
+            project_root=project_root,
+        )
+    if docs is None:
+        docs = load_or_build_docs_grounding(
+            project_id, idx_dir=idx_dir, project_root=project_root,
+            force_rebuild=(force or revision_changed),
+        )
+    report.grounding = grounding
+    report.docs = docs
 
     scopes = build_worker_scopes(swarm_size)
     report.worker_count = len(scopes)
@@ -286,12 +293,23 @@ def synthesize_concepts_swarm(
         len(scopes), max_workers,
     ) if max_workers is not None else len(scopes)
 
-    # Build per-worker payloads and prompts.
+    # Build per-worker payloads and cache-first prompts scaled to the model window.
+    from .prompt_budget import budget_for_client
+    gen_budget = budget_for_client(llm, 5000)
+    gen_num_predict = max(5000, gen_budget.output_reserve)
     payloads = [
         build_worker_payload(scope, grounding=grounding, docs=docs)
         for scope in scopes
     ]
-    prompts = [build_worker_prompt(p) for p in payloads]
+    prompts = [
+        build_worker_prompt(p, window_tokens=gen_budget.window_tokens)
+        for p in payloads
+    ]
+    shared_prefix = (
+        build_generate_shared_prefix(payloads[0], window_tokens=gen_budget.window_tokens)
+        if payloads
+        else ""
+    )
 
     if dry_run:
         for scope, (sys_p, usr_p) in zip(scopes, prompts):
@@ -317,6 +335,13 @@ def synthesize_concepts_swarm(
         report.elapsed_seconds = time.time() - t0
         return report
 
+    from .prefix_gate import PrefixCacheGate, make_cache_key
+    cache_key = make_cache_key("concept_gen", project_id, shared_prefix)
+    prefix_gate = PrefixCacheGate(
+        enabled=(len(scopes) > 1 and len(shared_prefix) >= 8_000),
+        abort_check=lambda: bool(gave_up.is_set() or (callable(abort_fn) and abort_fn() is True)),
+    )
+
     pool = ThreadPoolExecutor(max_workers=report.effective_max_workers)
     try:
         future_to_scope = {
@@ -324,6 +349,9 @@ def synthesize_concepts_swarm(
                 _run_one_worker,
                 llm=llm, system=sys_p, user=usr_p, scope=scope,
                 timeout_s=per_worker_timeout_s, gave_up=gave_up,
+                num_predict=gen_num_predict,
+                cache_key=cache_key,
+                prefix_gate=prefix_gate,
             ): scope
             for (sys_p, usr_p), scope in zip(prompts, scopes)
         }
@@ -473,6 +501,9 @@ def _run_one_worker(
     scope: WorkerScope,
     timeout_s: float,  # noqa: ARG001 — caller-side timeout via as_completed
     gave_up: threading.Event | None = None,
+    num_predict: int = 5000,
+    cache_key: Optional[str] = None,
+    prefix_gate: Optional[Any] = None,
 ) -> list[SynthesizedConcept]:
     """One worker LLM call → parsed candidates filtered to scope categories.
 
@@ -485,21 +516,34 @@ def _run_one_worker(
     worker that has not sent its request by then does not send it.
     """
     from .llm_client import LLMRequestAborted, thread_abort_scope
+    from .prefix_gate import call_llm_with_cache
 
     if gave_up is not None and gave_up.is_set():
         raise LLMRequestAborted("generate swarm gave up before this worker started")
     abort_fn = getattr(llm, "_abort_requested", None)
     if callable(abort_fn) and abort_fn() is True:
         raise LLMRequestAborted("generate swarm aborted before this worker started")
-    with thread_abort_scope(llm, gave_up.is_set if gave_up is not None else bool):
-        text, _tokens = llm.generate(
-            prompt=user,
-            system=system,
-            json_mode=True,
-            temperature=0.1,
-            num_predict=5000,
-            think=False,
-        )
+
+    is_leader = prefix_gate.claim_leader() if prefix_gate is not None else False
+    if prefix_gate is not None and not is_leader:
+        prefix_gate.wait_for_warm()
+
+    try:
+        with thread_abort_scope(llm, gave_up.is_set if gave_up is not None else bool):
+            text, _tokens = call_llm_with_cache(
+                llm,
+                prompt=user,
+                system=system,
+                json_mode=True,
+                temperature=0.1,
+                num_predict=num_predict,
+                think=False,
+                prompt_cache_key=cache_key,
+                on_first_chunk=prefix_gate.mark_warm if (prefix_gate is not None and is_leader) else None,
+            )
+    finally:
+        if prefix_gate is not None and is_leader:
+            prefix_gate.mark_warm()
     parsed = parse_synthesis_response(text or "")
     allowed = set(scope.categories)
     return [c for c in parsed if c.category in allowed]

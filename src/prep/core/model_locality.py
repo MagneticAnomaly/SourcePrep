@@ -17,7 +17,8 @@ in ``team_config.json``. Projects without it are unaffected.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Optional
 from urllib.parse import urlparse
 
 from prep.core.team_config import _LOCAL_PROVIDERS
@@ -27,6 +28,7 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 
 __all__ = [
     "CloudModelBlockedError",
+    "arm_client_locality_gate",
     "assert_local_model_target",
     "enforce_model_locality",
     "find_nonlocal_slot_targets",
@@ -127,6 +129,40 @@ def enforce_model_locality(
     assert_local_model_target(
         provider, model, endpoint_url=endpoint_url, context=context
     )
+
+
+def arm_client_locality_gate(
+    client: Any,
+    repo_root: Optional[Path],
+    *,
+    context: str = "",
+) -> None:
+    """Verify and arm per-call locality refusal on *client* when opted in.
+
+    If ``repo_root`` configures ``admin_policy.model.require_local_models``,
+    validates *client* immediately and sets ``client.require_local_models = True``
+    so mid-run model swaps are refused on the wire before transport.
+    """
+    if client is None or repo_root is None:
+        return
+    try:
+        from prep.core.team_config import load_admin_policy
+        policy = load_admin_policy(Path(repo_root))
+    except Exception:
+        return
+    if not policy.model.require_local_models:
+        return
+    enforce_model_locality(
+        policy,
+        provider=str(getattr(client, "provider", "") or ""),
+        model=str(getattr(client, "model", "") or ""),
+        endpoint_url=str(getattr(client, "endpoint_url", "") or ""),
+        context=context,
+    )
+    try:
+        client.require_local_models = True
+    except AttributeError:
+        pass
 
 
 def find_nonlocal_slot_targets(

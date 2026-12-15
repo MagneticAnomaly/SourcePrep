@@ -189,17 +189,7 @@ MODULE_SYNTHESIS_SYSTEM = """You are an expert software architect synthesizing a
 You produce structured, accurate module-level summaries grounded in the enriched file descriptions.
 You MUST respond with valid JSON only."""
 
-MODULE_SYNTHESIS_PROMPT = """Synthesize a module-level understanding of this subsystem cluster.
-
-Cluster name: {cluster_name}
-Domain tags: {domain_tags}
-File count: {file_count}
-
-Member files and their enriched summaries:
-{member_summaries}
-
-Inter-cluster dependencies (files outside this cluster that members reference):
-{external_deps}
+MODULE_SYNTHESIS_PROMPT = """Synthesize a module-level understanding of a subsystem cluster.
 
 Respond with this exact JSON format:
 {{"name": "human-readable subsystem name",
@@ -257,6 +247,17 @@ EXAMPLE — given a cluster with 4 files (scheduler.py, worker_pool.py, job_queu
 "tech_debt_summary": "Worker pool size is hardcoded; should be configurable per deployment."}}
 
 Where component_status describes the overall implementation completeness of this subsystem.
+
+--- CLUSTER INPUT ---
+Cluster name: {cluster_name}
+Domain tags: {domain_tags}
+File count: {file_count}
+
+Member files and their enriched summaries:
+{member_summaries}
+
+Inter-cluster dependencies (files outside this cluster that members reference):
+{external_deps}
 
 JSON response:"""
 
@@ -1139,12 +1140,14 @@ class ClusterSynthesizer(Worker):
         index_dir: Path,
         batch_profile: Optional[Any] = None,
         project_id: str = "",
+        repo_root: Optional[Path] = None,
     ):
         self.llm = llm
         self.index_dir = index_dir
         self._batch_profile = batch_profile
         self.modules_path = index_dir / "trace_modules.jsonl"
         self.project_id = project_id
+        self.repo_root = Path(repo_root) if repo_root else None
         # Phase 127: stash slots for swarm pause signaling.  Initialized
         # here (instead of relying on getattr fallbacks at the read site)
         # so a "never set" foot-gun can't silently mask a regression.
@@ -1336,11 +1339,26 @@ class ClusterSynthesizer(Worker):
                 all_tags=c.all_tags,
             )
 
+        def _cluster_source_bundle_block(ordered_cluster: Cluster, *, max_chars: int) -> str:
+            if self.repo_root is None or not self.repo_root.is_dir() or max_chars <= 0:
+                return ""
+            from prep.core.source_bundle import build_budgeted_source_bundle
+            rel_paths = [
+                nid.replace("file:", "", 1)
+                for nid in ordered_cluster.member_node_ids
+                if nid.startswith("file:")
+            ]
+            bundle_txt, _inc = build_budgeted_source_bundle(
+                self.repo_root, rel_paths, max_total_chars=max_chars, max_chars_per_file=24_000,
+            )
+            return bundle_txt
+
         # Helper to generate prompt with specific file limit
         def _generate_with_limit(
             limit: int, extra_instruction: str = "",
         ) -> Optional[Dict[str, Any]]:
-            member_summaries = self._build_member_summaries(_ranked_cluster(cluster), epistemic, max_files=limit)
+            ordered = _ranked_cluster(cluster)
+            member_summaries = self._build_member_summaries(ordered, epistemic, max_files=limit)
             external_deps = self._build_external_deps(cluster, edges, epistemic)
 
             prompt = MODULE_SYNTHESIS_PROMPT.format(
@@ -1350,6 +1368,15 @@ class ClusterSynthesizer(Worker):
                 member_summaries=member_summaries,
                 external_deps=external_deps,
             )
+            from prep.core.prompt_budget import budget_for_client
+            single_budget = budget_for_client(self.llm, 4096)
+            if (single_budget.window_tokens or 0) >= 1_000_000 and limit >= scaled_max_files:
+                src_block = _cluster_source_bundle_block(
+                    ordered,
+                    max_chars=min(240_000, int(single_budget.input_budget_chars * 0.35)),
+                )
+                if src_block:
+                    prompt = f"{prompt}\n\nMember source implementations (line-numbered):\n{src_block}"
             if extra_instruction:
                 prompt = f"{prompt}\n\nADDITIONAL CONSTRAINT:\n{extra_instruction}"
 
@@ -1929,6 +1956,18 @@ class ClusterSynthesizer(Worker):
             len(clusters), eff_max_items, self._batch_profile.name.value,
         )
         schema = get_structured_schema("clustering")
+        from prep.core.prefix_gate import call_llm_with_cache, make_cache_key
+        cluster_cache_key = make_cache_key("cluster_batched", self.project_id, BATCHED_CLUSTER_SYSTEM)
+        include_batch_sources = bool(
+            (budget.window_tokens or 0) >= 1_000_000
+            and self.repo_root is not None
+            and self.repo_root.is_dir()
+        )
+        per_item_src_chars = (
+            min(24_000, max(4_000, int(budget.input_budget_chars * 0.35) // max(1, min(len(clusters), eff_max_items))))
+            if include_batch_sources
+            else 0
+        )
 
         # Build per-cluster items and pack strictly within budget.input_budget
         deg: Dict[str, int] = defaultdict(int)
@@ -1950,6 +1989,18 @@ class ClusterSynthesizer(Worker):
             member_summaries = self._build_member_summaries(
                 ordered_cluster, epistemic, max_files=scaled_max_files,
             )
+            if per_item_src_chars > 0 and self.repo_root is not None:
+                from prep.core.source_bundle import build_budgeted_source_bundle
+                rel_paths = [
+                    nid.replace("file:", "", 1)
+                    for nid in ordered_cluster.member_node_ids
+                    if nid.startswith("file:")
+                ]
+                src_block, _ = build_budgeted_source_bundle(
+                    self.repo_root, rel_paths, max_total_chars=per_item_src_chars, max_chars_per_file=12_000,
+                )
+                if src_block:
+                    member_summaries = f"{member_summaries}\n\nSource implementations:\n{src_block}"
             external_deps = self._build_external_deps(
                 cluster, edges, epistemic,
             )
@@ -2001,7 +2052,8 @@ class ClusterSynthesizer(Worker):
                 )
                 if hold_paused_for_llm(self.llm, self.project_id, logger):
                     raise_hold_paused_for_llm(self.llm, self.project_id)
-                text, _tokens = self.llm.generate(
+                text, _tokens = call_llm_with_cache(
+                    self.llm,
                     prompt,
                     system=BATCHED_CLUSTER_SYSTEM,
                     num_predict=num_predict,
@@ -2009,6 +2061,7 @@ class ClusterSynthesizer(Worker):
                     response_schema=schema,
                     think=False,
                     max_chars=batched_max_chars("augmentation", len(items)),
+                    prompt_cache_key=cluster_cache_key,
                 )
                 results_list = BatchedResponseParser.parse(text, expected_count=len(items))
             except HoldPausedError:

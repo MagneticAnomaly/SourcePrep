@@ -140,9 +140,18 @@ class SubsystemWorker:
                 raise RuntimeError(
                     f"no client for {self.task_id} (unconfigured or blocked by policy)"
                 )
-            text, total = client.generate(
-                prompt, system=WORKER_SYSTEM, num_predict=WORKER_NUM_PREDICT,
-                json_mode=True, think=True,
+            from prep.core.prefix_gate import call_llm_with_cache, make_cache_key
+            from prep.core.prompt_budget import budget_for_client
+            worker_budget = budget_for_client(client, WORKER_NUM_PREDICT)
+            cache_key = make_cache_key("archeology_worker", str(self.idx_dir), WORKER_SYSTEM)
+            text, total = call_llm_with_cache(
+                client,
+                prompt,
+                system=WORKER_SYSTEM,
+                num_predict=worker_budget.output_reserve,
+                json_mode=True,
+                think=True,
+                prompt_cache_key=cache_key,
             )
             out_tokens = max(0, int(total or 0) - est_in)
             self.tokens_in += est_in

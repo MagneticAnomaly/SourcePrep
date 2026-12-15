@@ -131,7 +131,7 @@ SEGMENT_ATLAS_SYSTEM = """You are a senior software architect writing a subsyste
 3. Use ONLY exact file paths and names from the FILE LISTING. Never fabricate file names.
 4. Be dense. Every sentence must convey architectural information.
 5. If data is insufficient for a section, write "(insufficient data)" rather than guessing.
-6. Target {target_chars} characters. Do not exceed {max_chars} characters.
+6. Follow the target and maximum character limits given in the user prompt.
 7. Output your final answer as plain text. Do NOT wrap your entire answer in thinking tags."""
 
 SEGMENT_ATLAS_PROMPT = """Write a subsystem orientation document for this segment of the codebase.

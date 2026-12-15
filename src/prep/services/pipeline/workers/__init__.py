@@ -575,7 +575,11 @@ class WorkerFactory:
         return project, ui_cfg, include_globs, exclude_globs, max_file_bytes, hard_limit_bytes, max_files, max_nodes, max_edges
 
     @staticmethod
-    def _get_llm_client_for_task(task_id: str):
+    def _get_llm_client_for_task(
+        task_id: str,
+        *,
+        project_root: Optional[Path] = None,
+    ):
         """Get an LLM client for the given task, with availability check.
 
         Phase 44: Uses the unified resolver which respects assignment_mode.
@@ -588,6 +592,9 @@ class WorkerFactory:
             raise RuntimeError(f"No model configured for task '{task_id}'. Configure a model in AI Models settings.")
         if not client.is_available():
             raise RuntimeError(f"Model endpoint not reachable: {client.endpoint_url}")
+        if project_root is not None:
+            from prep.core.model_locality import arm_client_locality_gate
+            arm_client_locality_gate(client, project_root, context=task_id)
         return client
 
     @staticmethod
@@ -603,7 +610,11 @@ class WorkerFactory:
         return _get_llm_client_for_slot("coordinator")
 
     @staticmethod
-    def _get_llm_client(slot_name: str):
+    def _get_llm_client(
+        slot_name: str,
+        *,
+        project_root: Optional[Path] = None,
+    ):
         """Legacy helper — resolves via slot name.  Prefer _get_llm_client_for_task()."""
         from prep.server import _get_llm_client_for_slot
 
@@ -614,6 +625,9 @@ class WorkerFactory:
             raise RuntimeError(f"No {slot_name} model configured. Configure a model in AI Models settings.")
         if not client.is_available():
             raise RuntimeError(f"Model endpoint not reachable: {client.endpoint_url}")
+        if project_root is not None:
+            from prep.core.model_locality import arm_client_locality_gate
+            arm_client_locality_gate(client, project_root, context=slot_name)
         return client
 
     @staticmethod
@@ -1141,7 +1155,9 @@ class WorkerFactory:
             idx_dir = project_index_dir(project)
 
             try:
-                llm_client = WorkerFactory._get_llm_client_for_task("group_reasoning")
+                llm_client = WorkerFactory._get_llm_client_for_task(
+                    "group_reasoning", project_root=Path(project.path),
+                )
             except RuntimeError:
                 logger.info("[Group Reasoning] No model available for group_reasoning task — skipping")
                 progress_cb("Skipped (no LLM configured)", 1, 1)
@@ -1191,7 +1207,9 @@ class WorkerFactory:
             idx_dir = project_index_dir(project)
 
             try:
-                llm_client = WorkerFactory._get_llm_client_for_task("clustering")
+                llm_client = WorkerFactory._get_llm_client_for_task(
+                    "clustering", project_root=Path(project.path),
+                )
             except RuntimeError:
                 logger.info("[Module Synthesis] No model available for clustering task — skipping")
                 progress_cb("Skipped (no LLM configured)", 1, 1)
@@ -1207,6 +1225,7 @@ class WorkerFactory:
                 index_dir=idx_dir,
                 batch_profile=batch_profile,
                 project_id=project_id,
+                repo_root=Path(project.path),
             )
             # Phase 135: inject the Changeset. `worker` is the inner-closure
             # self-reference (Task 0 set base_worker.changeset).
@@ -1255,7 +1274,9 @@ class WorkerFactory:
 
             # Use task-assigned LLM if available; fall back to structural atlas
             try:
-                llm_client = WorkerFactory._get_llm_client_for_task("atlas")
+                llm_client = WorkerFactory._get_llm_client_for_task(
+                    "atlas", project_root=Path(project.path),
+                )
                 # Atlas generates 4096 tokens of free-form prose — thinking
                 # models need much longer than the default 60s timeout.
                 llm_client.timeout = 300.0
@@ -1718,6 +1739,9 @@ class WorkerFactory:
             from prep.services.project_helpers import require_project
             from prep.services.pipeline.stages import StageId, STAGE_INPUT_FILES
             project_obj = require_project(project_id)
+            if llm_client is not None:
+                from prep.core.model_locality import arm_client_locality_gate
+                arm_client_locality_gate(llm_client, Path(project_obj.path), context="concepts")
             idx_dir = Path(project_index_dir(project_obj))
             manifest_path = idx_dir / "concepts_manifest.json"
             input_paths = [
@@ -1911,14 +1935,13 @@ class WorkerFactory:
                         curate_validated_concepts,
                     )
 
-                    # Reload grounding for Validate + Editorial Curator with
-                    # project_root so Validate inspects code slices and runs
-                    # deterministic disk/centrality verification.
-                    grounding = load_grounding(
+                    # Reuse grounding/docs loaded during Generate when available
+                    # so Validate + Editorial Curator don't double-load disks/slices.
+                    grounding = getattr(gen_report, "grounding", None) or load_grounding(
                         project_id, idx_dir=idx_dir, project_name=project_name,
                         project_root=project_root,
                     )
-                    docs = load_or_build_docs_grounding(
+                    docs = getattr(gen_report, "docs", None) or load_or_build_docs_grounding(
                         project_id, idx_dir=idx_dir, project_root=project_root,
                     )
                     log_cb("Validating concepts via swarm (Pass 3)", 2, 4)
@@ -2177,7 +2200,9 @@ class WorkerFactory:
                     AuditSynthesizer, save_documents,
                 )
                 from prep.core.audit.runner import load_audit_context
-                llm_client = WorkerFactory._get_llm_client_for_task("audit")
+                llm_client = WorkerFactory._get_llm_client_for_task(
+                    "audit", project_root=Path(project.path),
+                )
                 synth = AuditSynthesizer(llm_client, project_name=project.name)
 
                 # Phase 96F: Source concurrency from the scheduler.  When

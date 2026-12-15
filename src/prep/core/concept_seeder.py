@@ -285,15 +285,39 @@ def _seed_concepts_sequential(
             progress_callback=progress_callback,
         )
 
+    from prep.core.prompt_budget import budget_for_client
+    seeder_budget = budget_for_client(llm, 4000)
+    if (seeder_budget.window_tokens or 0) >= 1_000_000 and len(modules) > 4:
+        return _seed_concepts_window_packed(
+            project_id,
+            llm=llm,
+            project=project,
+            index_dir=index_dir,
+            modules=modules,
+            budget=seeder_budget,
+            mode_label="parallel",
+            progress_callback=progress_callback,
+        )
+
     logger.info(
         "[Concepts/Parallel] Fan-out: %d modules via shared llm_pool (model=%s)",
         len(modules), llm.model,
     )
 
     project_name = project.name
+    md_links = _load_t4_links(index_dir, project_id, emit_telemetry=False)
+    project_root = Path(project.path) if (md_links is not None and getattr(project, "path", None)) else None
+    win = seeder_budget.window_tokens or 0
+    ctx_cap = 40_000 if win >= 1_000_000 else (12_000 if win >= 250_000 else 3_500)
 
     def _call_worker(module: dict) -> str | None:
-        module_data = _build_module_context(module)
+        rel_docs = _relevant_docs_for_module(md_links, project_root, module)
+        module_data = _build_module_context(
+            module,
+            relevant_docs=rel_docs,
+            max_summary_chars=2000 if win >= 250_000 else 500,
+            max_files=80 if win >= 250_000 else 25,
+        )
         worker_prompt = (
             'You are analyzing the "{name}" subsystem of the codebase "{project}".\n\n'
             'Module data:\n{ctx}\n\n'
@@ -319,6 +343,8 @@ def _seed_concepts_sequential(
             'Each entry must be FALSIFIABLE: a reviewer with grep should '
             'be able to test it in <5 min. Anchor every entry to specific '
             'files in member_files.\n\n'
+            'If `relevant_docs` is present in the module data, quote the '
+            'rationale explicitly stated there and include doc paths in `anchors`.\n\n'
             'You MAY also emit 0-2 clarifying QUESTIONS — things a human '
             'maintainer could answer in one sentence that would unlock a '
             'sharper rationale (e.g. "why Lemon Squeezy not Stripe?", '
@@ -336,7 +362,7 @@ def _seed_concepts_sequential(
         ).format(
             name=module.get("name", module.get("module_id", "unknown")),
             project=project_name,
-            ctx=json.dumps(module_data)[:2500],
+            ctx=_format_module_context_for_prompt(module_data, max_chars=ctx_cap),
         )
         try:
             if hold_paused_for_llm(llm, project_id, logger):
@@ -633,6 +659,21 @@ def seed_concepts_swarm(
             f"files (need ≥{MIN_MODULES_FOR_SWARM} for swarm)"
         )
 
+    from prep.core.prompt_budget import budget_for_client
+    seeder_budget = budget_for_client(llm, 4000)
+    if (seeder_budget.window_tokens or 0) >= 1_000_000 and len(modules) > 4:
+        return _seed_concepts_window_packed(
+            project_id,
+            llm=llm,
+            project=project,
+            index_dir=index_dir,
+            modules=modules,
+            budget=seeder_budget,
+            mode_label="swarm",
+            progress_callback=progress_callback,
+            cancel_token=cancel_token,
+        )
+
     # Phase 82: concurrency is scheduler-driven. scheduler.full_budget_for_swarm()
     # returns slot.dynamic_capacity discovered by AIMD for cloud endpoints and
     # VRAM-bounded max_concurrent for local nodes. batch_profiles.get_batch_concurrency()
@@ -648,93 +689,29 @@ def seed_concepts_swarm(
             "modules in batches", len(modules), concurrency,
         )
 
-    # Phase 124 T4: enrich each module's context with linked-doc excerpts
-    # so workers see explicit "this exists because..." rationale from
-    # docs/Phase*/ rather than re-deriving it from code shape. Loaded
-    # once before fan-out. Depends on Phase 124 T2 — the atlas worker
-    # (`_atlas_worker` in workers.py) writes `atlas_markdown_links.json`
-    # at the end of Stage 11. If the file is missing T4 silently no-ops
-    # but logs a clear warning so the cause is debuggable.
-    md_links = None
-    try:
-        from prep.core.atlas.markdown_links import (
-            load as _load_md_links,
-            docs_for_module,
-            extract_excerpt,
-        )
-        md_links = _load_md_links(index_dir)
-    except ImportError as e:
-        logger.warning(
-            "[Swarm/Concepts] T4 import failed — concept enrichment disabled: %s", e,
-        )
-    except Exception as e:
-        logger.debug("markdown_links load raised: %s", e)
-
-    project_root = Path(project.path) if md_links is not None else None
-    if md_links is not None:
-        logger.info(
-            "[Swarm/Concepts] T4: loaded markdown_links — %d md → %d code files",
-            md_links.md_count, md_links.valid_link_count,
-        )
-        try:
-            from prep.services.pipeline_telemetry import record_event
-            record_event(
-                index_dir, "t4_loaded",
-                {
-                    "md_count": md_links.md_count,
-                    "valid_link_count": md_links.valid_link_count,
-                },
-                stage="concepts", project_id=project_id,
-            )
-        except Exception:
-            pass
-    else:
-        logger.warning(
-            "[Swarm/Concepts] Doc-link enrichment skipped — atlas_markdown_links.json "
-            "missing in %s. The atlas stage produces this file; rerun the atlas "
-            "stage to enable doc-grounded concept seeding. Concept workers will "
-            "fall back to module-data-only context.",
-            index_dir,
-        )
-        try:
-            from prep.services.pipeline_telemetry import record_event
-            record_event(
-                index_dir, "t4_skipped",
-                {"reason": "atlas_markdown_links_missing"},
-                stage="concepts", project_id=project_id,
-            )
-        except Exception:
-            pass
+    md_links = _load_t4_links(index_dir, project_id, emit_telemetry=True)
+    project_root = Path(project.path) if (md_links is not None and getattr(project, "path", None)) else None
 
     def _relevant_docs_for(mod: dict[str, Any]) -> list[dict[str, str]]:
-        if md_links is None or project_root is None:
-            return []
-        members = mod.get("member_files") or mod.get("files") or []
-        members = [m for m in members if not m.endswith(".md")]
-        if not members:
-            return []
-        paths = docs_for_module(md_links, members, cap=5)
-        out: list[dict[str, str]] = []
-        for p in paths:
-            excerpt = extract_excerpt(
-                project_root / p, members,
-                window_lines=4, max_chars=500,
-            )
-            if excerpt:
-                out.append({"path": p, "excerpt": excerpt})
-        return out
+        return _relevant_docs_for_module(md_links, project_root, mod)
 
+    win = seeder_budget.window_tokens or 0
+    ctx_char_cap = 40_000 if win >= 1_000_000 else (12_000 if win >= 250_000 else 3_500)
     items: list[WorkItem] = []
     for mod in modules:
         item_id = f"module:{mod.get('module_id', mod.get('name', 'unknown'))}"
         summary = _build_module_summary(mod)
         relevant = _relevant_docs_for(mod)
-        full_context = json.dumps(
-            _build_module_context(mod, relevant_docs=relevant)
+        mod_ctx = _build_module_context(
+            mod,
+            relevant_docs=relevant,
+            max_summary_chars=2000 if win >= 250_000 else 500,
+            max_files=80 if win >= 250_000 else 25,
         )
+        full_context = _format_module_context_for_prompt(mod_ctx, max_chars=ctx_char_cap)
         items.append(WorkItem(id=item_id, summary=summary, full_context=full_context))
 
-    enriched = sum(1 for it in items if '"relevant_docs"' in it.full_context)
+    enriched = sum(1 for it in items if "Relevant documentation" in it.full_context)
     if md_links is not None:
         logger.info(
             "[Swarm/Concepts] T4 enrichment: %d/%d workers received ≥1 linked doc",
@@ -864,17 +841,19 @@ def seed_concepts_swarm(
 
     def worker_fn(item: WorkItem, assignment: WorkerAssignment) -> str | None:
         # Each worker generates concepts for ONE module with a focused prompt.
-        try:
-            module_data = json.loads(item.full_context)
-        except Exception:
-            module_data = {}
+        mod_name = item.summary.split(" (", 1)[0] if item.summary else item.id
+        if item.full_context.lstrip().startswith("{"):
+            try:
+                module_data = json.loads(item.full_context)
+                mod_name = module_data.get("name", mod_name)
+                formatted_ctx = _format_module_context_for_prompt(module_data, max_chars=ctx_char_cap)
+            except Exception:
+                formatted_ctx = item.full_context[:ctx_char_cap]
+        else:
+            formatted_ctx = item.full_context[:ctx_char_cap]
 
-        # Phase 124 T4: when module_data contains a non-empty
-        # `relevant_docs` array, instruct the worker to prefer rationale
-        # explicitly stated there. The excerpts are pulled from
-        # docs/Phase*/ files that mention this module's source files.
-        # Anchors should include the doc paths when a concept is
-        # elevated based on doc evidence.
+        # Phase 124 T4: when module_data contains linked docs,
+        # instruct the worker to prefer rationale explicitly stated there.
         worker_prompt = (
             "You are analyzing the \"{name}\" subsystem of the codebase "
             "\"{project}\".\n\n"
@@ -900,7 +879,7 @@ def seed_concepts_swarm(
             "- Good: \"Foo uses bar to avoid X\"    (claim with reason)\n\n"
             "Each entry must be FALSIFIABLE: a reviewer with grep should "
             "be able to test it in <5 min.\n\n"
-            "If `relevant_docs` is non-empty in the module data, those "
+            "If `Relevant documentation` is present in the module data, those "
             "excerpts are planning documents that mention this module's "
             "files by path. QUOTE the rationale stated in those excerpts "
             "rather than inferring from code shape. Include the doc's "
@@ -918,9 +897,9 @@ def seed_concepts_swarm(
             '"questions": [{{"question": "...", "context": "1-2 sentences", '
             '"suggested_category": "...", "target_module": "{name}"}}]}}'
         ).format(
-            name=module_data.get("name", item.id),
+            name=mod_name,
             project=project_name,
-            ctx=item.full_context[:3500],
+            ctx=formatted_ctx,
             angle=assignment.analysis_angle or "comprehensive analysis",
             concerns=", ".join(assignment.priority_concerns) or "none specified",
         )
@@ -1225,35 +1204,384 @@ def _build_module_summary(mod: dict[str, Any]) -> str:
     return f"{name} ({file_count} files): {summary}"
 
 
+def _load_t4_links(
+    index_dir: Path,
+    project_id: str,
+    *,
+    emit_telemetry: bool = True,
+) -> Any:
+    """Load atlas_markdown_links.json for Phase 124 T4 doc enrichment."""
+    md_links = None
+    try:
+        from prep.core.atlas.markdown_links import load as _load_md_links
+        md_links = _load_md_links(index_dir)
+    except ImportError as e:
+        logger.warning(
+            "[Swarm/Concepts] T4 import failed — concept enrichment disabled: %s", e,
+        )
+        return None
+    except Exception as e:
+        logger.debug("markdown_links load raised: %s", e)
+
+    if md_links is not None:
+        logger.info(
+            "[Swarm/Concepts] T4: loaded markdown_links — %d md → %d code files",
+            md_links.md_count, md_links.valid_link_count,
+        )
+        if emit_telemetry:
+            try:
+                from prep.services.pipeline_telemetry import record_event
+                record_event(
+                    index_dir, "t4_loaded",
+                    {
+                        "md_count": md_links.md_count,
+                        "valid_link_count": md_links.valid_link_count,
+                    },
+                    stage="concepts", project_id=project_id,
+                )
+            except Exception:
+                pass
+    else:
+        logger.warning(
+            "[Swarm/Concepts] Doc-link enrichment skipped — atlas_markdown_links.json "
+            "missing in %s. The atlas stage produces this file; rerun the atlas "
+            "stage to enable doc-grounded concept seeding. Concept workers will "
+            "fall back to module-data-only context.",
+            index_dir,
+        )
+        if emit_telemetry:
+            try:
+                from prep.services.pipeline_telemetry import record_event
+                record_event(
+                    index_dir, "t4_skipped",
+                    {"reason": "atlas_markdown_links_missing"},
+                    stage="concepts", project_id=project_id,
+                )
+            except Exception:
+                pass
+    return md_links
+
+
+def _relevant_docs_for_module(
+    md_links: Any,
+    project_root: Optional[Path],
+    mod: dict[str, Any],
+) -> list[dict[str, str]]:
+    """Extract relevant linked doc excerpts for one module."""
+    if md_links is None or project_root is None:
+        return []
+    try:
+        from prep.core.atlas.markdown_links import docs_for_module, extract_excerpt
+    except Exception:
+        return []
+    members = mod.get("member_files") or mod.get("files") or []
+    members = [m for m in members if not m.endswith(".md")]
+    if not members:
+        return []
+    paths = docs_for_module(md_links, members, cap=5)
+    out: list[dict[str, str]] = []
+    for p in paths:
+        excerpt = extract_excerpt(
+            project_root / p, members,
+            window_lines=4, max_chars=500,
+        )
+        if excerpt:
+            out.append({"path": p, "excerpt": excerpt})
+    return out
+
+
 def _build_module_context(
     mod: dict[str, Any],
     *,
     relevant_docs: Optional[list[dict[str, str]]] = None,
+    max_summary_chars: int = 500,
+    max_files: int = 25,
 ) -> dict[str, Any]:
-    """Build a focused per-module context dict for a worker.
-
-    Args:
-        mod: Module record from trace_modules.jsonl.
-        relevant_docs: Optional list of {path, excerpt} dicts pulled from
-            atlas_markdown_links.json (Phase 124 T2). When provided, the
-            worker prompt instructs the LLM to prefer rationale stated
-            in these docs over rationale inferred from code shape.
-    """
+    """Build a focused per-module context dict for a worker."""
     files = mod.get("member_files", mod.get("files", []))
     ctx: dict[str, Any] = {
         "name": mod.get("name", mod.get("module_id", "unnamed")),
-        "summary": (mod.get("summary") or "")[:500],
+        "summary": (mod.get("summary") or "")[:max_summary_chars],
         "domain_tags": mod.get("domain_tags", []),
         "file_count": len(files),
-        "member_files": files[:25],  # cap to keep prompts small
+        "member_files": files[:max_files],
         "internal_dependencies": mod.get("internal_dependencies", []),
         "external_dependencies": mod.get("external_dependencies", []),
-        "data_flow": (mod.get("data_flow") or "")[:300],
+        "data_flow": (mod.get("data_flow") or "")[:max_summary_chars],
         "component_status": mod.get("component_status", "unknown"),
     }
     if relevant_docs:
         ctx["relevant_docs"] = relevant_docs
     return ctx
+
+
+def _format_module_context_for_prompt(
+    module_data: dict[str, Any],
+    *,
+    max_chars: int = 3_500,
+) -> str:
+    """Format module context into clean readable sections bounded at *max_chars* without mid-JSON clipping."""
+    lines: list[str] = []
+    name = module_data.get("name", "unnamed")
+    status = module_data.get("component_status", "unknown")
+    file_count = module_data.get("file_count", 0)
+    lines.append(f"Subsystem: {name} ({file_count} files, status={status})")
+    tags = module_data.get("domain_tags") or []
+    if tags:
+        lines.append(f"Domain tags: {', '.join(str(t) for t in tags)}")
+    summary = (module_data.get("summary") or "").strip()
+    if summary:
+        lines.append(f"Summary: {summary}")
+    data_flow = (module_data.get("data_flow") or "").strip()
+    if data_flow:
+        lines.append(f"Data flow: {data_flow}")
+    files = module_data.get("member_files") or []
+    if files:
+        lines.append(f"Member files: {', '.join(str(f) for f in files)}")
+    internal_deps = module_data.get("internal_dependencies") or []
+    external_deps = module_data.get("external_dependencies") or []
+    if internal_deps:
+        lines.append(f"Internal dependencies: {', '.join(str(d) for d in internal_deps[:15])}")
+    if external_deps:
+        lines.append(f"External dependencies: {', '.join(str(d) for d in external_deps[:15])}")
+
+    rel_docs = module_data.get("relevant_docs") or []
+    truncated = False
+    if rel_docs:
+        doc_lines: list[str] = ["Relevant documentation:"]
+        for doc in rel_docs:
+            p = doc.get("path", "")
+            ex = (doc.get("excerpt") or "").strip()
+            block = f"  - {p}: {ex}" if ex else f"  - {p}"
+            tentative = "\n".join(lines + doc_lines + [block])
+            if len(tentative) <= max_chars:
+                doc_lines.append(block)
+            else:
+                remaining = max_chars - len("\n".join(lines + doc_lines)) - 4
+                if remaining > 20:
+                    doc_lines.append(block[:remaining] + "...")
+                truncated = True
+                break
+        if len(doc_lines) > 1:
+            lines.extend(doc_lines)
+        elif truncated and lines:
+            lines[-1] = lines[-1] + " ..."
+
+    text = "\n".join(lines)
+    if len(text) <= max_chars:
+        return text
+    return text[: max(100, max_chars - 3)].rstrip() + "..."
+
+
+def _seed_concepts_window_packed(
+    project_id: str,
+    *,
+    llm: Any,
+    project: Any,
+    index_dir: Path,
+    modules: list[dict[str, Any]],
+    budget: Any,
+    mode_label: str = "swarm",
+    progress_callback: Optional[Callable[[str, int, int], None]] = None,
+    cancel_token: Optional[Any] = None,
+) -> dict[str, Any]:
+    """Collapse hundreds of tiny per-module seeder calls into window-packed subsystem batches at >=1M context."""
+    from prep.core.model_capabilities import resolve_caps
+    from prep.core.prefix_gate import PrefixCacheGate, call_llm_with_cache, make_cache_key
+    from prep.core.prompt_budget import (
+        clamp_batch_num_predict,
+        output_bounded_max_items,
+        pack_batches_by_budget,
+    )
+    from prep.services.concept_store import concept_store
+
+    ep_id = getattr(llm, "endpoint_id", None)
+    ep_url = str(getattr(llm, "endpoint_url", "") or "")
+    caps = resolve_caps(ep_id, llm.model, provider=llm.provider, endpoint_url=ep_url)
+
+    md_links = _load_t4_links(index_dir, project_id, emit_telemetry=(mode_label == "swarm"))
+    project_root = Path(project.path) if (md_links is not None and getattr(project, "path", None)) else None
+    project_name = getattr(project, "name", "") or project_id
+
+    shared_parts: list[str] = [f"PROJECT: {project_name}"]
+    atlas_path = index_dir / "atlas.json"
+    if atlas_path.is_file():
+        try:
+            atlas_data = json.loads(atlas_path.read_text(encoding="utf-8", errors="replace"))
+            atlas_txt = (atlas_data.get("content") or "").strip()
+            if atlas_txt:
+                shared_parts.append(f"SYSTEM ATLAS:\n{atlas_txt[:24_000]}")
+        except Exception:
+            pass
+    shared_parts.append("SUBSYSTEM OVERVIEW:")
+    for mod in modules:
+        shared_parts.append(f"- {_build_module_summary(mod)}")
+    shared_prefix = "\n".join(shared_parts)
+    cache_key = make_cache_key("concept_seed_batched", project_id, shared_prefix)
+
+    ctx_cap = 40_000
+    items: list[dict[str, str]] = []
+    for mod in modules:
+        rel_docs = _relevant_docs_for_module(md_links, project_root, mod)
+        mod_ctx = _build_module_context(
+            mod, relevant_docs=rel_docs, max_summary_chars=2500, max_files=100,
+        )
+        items.append({
+            "name": str(mod.get("name", mod.get("module_id", "unknown"))),
+            "text": _format_module_context_for_prompt(mod_ctx, max_chars=ctx_cap),
+        })
+
+    max_batch_items = output_bounded_max_items(
+        caps, 350, fallback_items=16, hard_cap=32,
+    )
+    prefix_tokens = max(200, int(len(shared_prefix) / max(1.0, budget.chars_per_token)))
+    batches = pack_batches_by_budget(
+        items,
+        lambda it: max(80, int((len(it["text"]) + 120) / max(1.0, budget.chars_per_token))),
+        input_budget=budget.input_budget,
+        fixed_overhead_tokens=prefix_tokens + 1500,
+        max_items=max_batch_items,
+    )
+
+    logger.info(
+        "[Concepts/Packed] Collapsing %d modules into %d batches (max_items=%d, window=%s)",
+        len(modules), len(batches), max_batch_items, budget.window_tokens,
+    )
+
+    if progress_callback:
+        try:
+            progress_callback("Seeding concepts", 0, len(batches))
+        except Exception:
+            pass
+
+    abort_fn = getattr(llm, "_abort_requested", None)
+    gate = PrefixCacheGate(
+        enabled=(len(batches) > 1 and len(shared_prefix) >= 8_000),
+        abort_check=abort_fn if callable(abort_fn) else None,
+    )
+
+    def _run_batch(batch: list[dict[str, str]]) -> dict[str, Any]:
+        if cancel_token and cancel_token.is_cancelled:
+            cancel_token.raise_if_cancelled()
+        mod_blocks = "\n\n".join(
+            f"### SUBSYSTEM: {it['name']}\n{it['text']}" for it in batch
+        )
+        prompt = (
+            f"{shared_prefix}\n\n"
+            f"--- ASSIGNED SUBSYSTEMS ({len(batch)}) ---\n"
+            f"{mod_blocks}\n\n"
+            "Produce 0-3 load-bearing rationale entries per subsystem explaining WHY it exists "
+            "in its current shape (non-obvious design decisions, constraints, tradeoffs — never "
+            "surface code descriptions). Prefer rationale quoted from relevant documentation when present. "
+            "Also emit 0-2 clarifying questions per ambiguous area.\n"
+            'Respond with JSON only:\n'
+            '{"concepts": [{"title": "...", "content": "2-4 sentences", '
+            '"category": "architecture|domain|product|epistemic|process|brand|'
+            'security|technical|pattern|constraint|decision", '
+            '"confidence": 0.5-1.0, "anchors": ["..."], "tags": ["..."]}], '
+            '"questions": [{"question": "...", "context": "...", '
+            '"suggested_category": "...", "target_module": "..."}]}'
+        )
+        num_predict = clamp_batch_num_predict(
+            budget.output_reserve, caps, per_item_tokens=350, item_count=len(batch),
+        )
+        is_leader = gate.claim_leader()
+        if not is_leader:
+            gate.wait_for_warm()
+        try:
+            if hold_paused_for_llm(llm, project_id, logger):
+                raise_hold_paused_for_llm(llm, project_id)
+            text, _tokens = call_llm_with_cache(
+                llm,
+                prompt=prompt,
+                json_mode=True,
+                temperature=0.2,
+                num_predict=num_predict,
+                think=False,
+                prompt_cache_key=cache_key,
+                on_first_chunk=gate.mark_warm if is_leader else None,
+            )
+            return _parse_llm_response(text or "")
+        except HoldPausedError:
+            raise
+        except Exception:
+            logger.warning("Packed concept seeding batch failed", exc_info=True)
+            return {"concepts": [], "questions": []}
+        finally:
+            if is_leader:
+                gate.mark_warm()
+
+    parsed_batches: list[dict[str, Any]] = []
+    batch_timeout_sec = float(os.environ.get("PREP_CONCEPTS_BATCH_TIMEOUT", "900"))
+    futures = {llm_pool.submit(_run_batch, b): b for b in batches}
+    try:
+        for done_idx, fut in enumerate(as_completed(futures, timeout=batch_timeout_sec), start=1):
+            parsed_batches.append(fut.result())
+            if progress_callback:
+                try:
+                    progress_callback(f"Seeded {done_idx}/{len(batches)}", done_idx, len(batches))
+                except Exception:
+                    pass
+    except FutureTimeoutError:
+        logger.error("Packed concept seeding timed out after %.0fs", batch_timeout_sec)
+    finally:
+        for fut in futures:
+            if not fut.done():
+                fut.cancel()
+
+    seen_titles: set[str] = set()
+    final_concepts: list[dict[str, Any]] = []
+    seen_questions: set[tuple[str, str]] = set()
+    final_questions: list[dict[str, Any]] = []
+    for parsed in parsed_batches:
+        for c in parsed.get("concepts", []):
+            title = (c.get("title") or "").strip().lower()
+            if title and title not in seen_titles:
+                seen_titles.add(title)
+                c.setdefault("kind", "module_rationale")
+                c.setdefault("provenance", "window_packed")
+                final_concepts.append(c)
+        for q in parsed.get("questions", []):
+            qtext = (q.get("question") or "").strip().lower()
+            qmod = (q.get("target_module") or "").strip().lower()
+            if qtext and (qtext, qmod) not in seen_questions:
+                seen_questions.add((qtext, qmod))
+                final_questions.append(q)
+
+    concepts_created = 0
+    questions_created = 0
+    if final_concepts:
+        try:
+            saved, _skipped = concept_store.save_many(project_id, final_concepts)
+            concepts_created = saved
+        except Exception as e:
+            logger.warning("save_many failed in packed concept seeder: %s", e)
+
+    for q in final_questions:
+        try:
+            concept_store.save_question(
+                project_id=project_id,
+                question=q.get("question", ""),
+                context=q.get("context", ""),
+                suggested_category=q.get("suggested_category", "technical"),
+                target_module=q.get("target_module"),
+            )
+            questions_created += 1
+        except Exception:
+            pass
+
+    return {
+        "status": "success" if concepts_created else "no_concepts",
+        "mode": mode_label,
+        "concepts_created": concepts_created,
+        "questions_created": questions_created,
+        "modules_analyzed": len(modules),
+        "batches_executed": len(parsed_batches),
+        "message": (
+            f"Generated {concepts_created} concept seeds and {questions_created} clarifying "
+            f"questions across {len(modules)} subsystems in {len(batches)} packed batches."
+        ),
+    }
 
 
 def _assemble_seeding_context(index_dir: Path, project_path: str) -> str:

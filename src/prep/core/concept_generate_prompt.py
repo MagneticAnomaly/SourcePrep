@@ -112,19 +112,19 @@ the synthesizer downstream will merge cross-dimension findings.
 
 
 def build_generate_system_prompt(scope: WorkerScope) -> str:
-    """Return the system prompt for one Generate worker.
+    """Return the cache-first system prompt for one Generate worker.
 
-    Reuses the Phase 125b ``SYNTH_SYSTEM_PROMPT`` (T3 rubric, banned
-    outputs, hostile-reviewer pass — all the calibration research
-    from Phase 125 T3) and prefixes a short scope orientation.
+    Places the large shared ``SYNTH_SYSTEM_PROMPT`` first so every worker shares
+    an identical KV-cache prefix, and appends the short scope orientation last.
     """
     cats = ", ".join(scope.categories)
     scope_block = (
-        _GENERATE_SYSTEM_HEADER
+        "\n\n"
+        + _GENERATE_SYSTEM_HEADER
         + f"YOUR ASSIGNED DIMENSION: {scope.label}\n"
-        + f"CATEGORIES IN SCOPE: {cats}\n\n"
+        + f"CATEGORIES IN SCOPE: {cats}\n"
     )
-    return scope_block + SYNTH_SYSTEM_PROMPT
+    return SYNTH_SYSTEM_PROMPT + scope_block
 
 
 def _format_doc_excerpt(d: DiscoveredDoc) -> str:
@@ -153,14 +153,36 @@ def _format_rationale_row(r: dict) -> str:
     return f"  - [{category}] {title}  ({a_str})"
 
 
-def build_generate_user_prompt(payload: WorkerPayload) -> str:
-    """Return the user prompt for one Generate worker."""
+def build_generate_shared_prefix(
+    payload: WorkerPayload,
+    *,
+    window_tokens: int | None = None,
+) -> str:
+    """Build the worker-invariant shared grounding prefix for KV-cache reuse.
+
+    Every worker in the same Generate swarm run sees byte-identical bytes here.
+    Per-worker dimension instructions and filtered rationale rows are appended
+    afterward by ``build_generate_user_prompt``.
+    """
+    win = window_tokens or 0
+    if win >= 1_000_000:
+        max_seg_atlases, seg_atlas_chars = len(payload.segment_atlases), 24_000
+        max_hubs = 150
+        max_modules = len(payload.module_summaries)
+        max_src_files, max_src_chars = 250, 16_000
+    elif win >= 250_000:
+        max_seg_atlases, seg_atlas_chars = 24, 6_000
+        max_hubs = 50
+        max_modules = 150
+        max_src_files, max_src_chars = 80, 4_000
+    else:
+        max_seg_atlases, seg_atlas_chars = 8, 2_000
+        max_hubs = 20
+        max_modules = 40
+        max_src_files, max_src_chars = 32, 1_500
+
     parts: list[str] = []
     parts.append(f"PROJECT: {payload.project_name or '(unnamed)'}")
-    parts.append(
-        f"YOUR DIMENSION: {payload.scope.label}  "
-        f"(emit ONLY categories: {', '.join(payload.scope.categories)})"
-    )
     parts.append("")
 
     if payload.atlas_summary:
@@ -169,10 +191,11 @@ def build_generate_user_prompt(payload: WorkerPayload) -> str:
         parts.append("")
 
     if payload.segment_atlases:
-        parts.append(f"SUBSYSTEM ARCHITECTURE ATLASES ({min(len(payload.segment_atlases), 8)}):")
-        for seg in payload.segment_atlases[:8]:
+        shown_segs = payload.segment_atlases[:max_seg_atlases]
+        parts.append(f"SUBSYSTEM ARCHITECTURE ATLASES ({len(shown_segs)}):")
+        for seg in shown_segs:
             parts.append(f"### {seg.get('name')} ({seg.get('file_count', 0)} files)")
-            parts.append((seg.get("content") or "")[:2000])
+            parts.append((seg.get("content") or "")[:seg_atlas_chars])
         parts.append("")
     elif payload.atlas_segments:
         parts.append(f"ATLAS SEGMENTS ({len(payload.atlas_segments)}):")
@@ -188,7 +211,7 @@ def build_generate_user_prompt(payload: WorkerPayload) -> str:
             "STRUCTURAL GRAVITATIONAL HUBS (from trace dependency graph — anchor "
             "system concepts around these core modules, not peripheral leaf files):"
         )
-        for hub in payload.top_hub_files[:20]:
+        for hub in payload.top_hub_files[:max_hubs]:
             parts.append(
                 f"  - {hub.get('path')}  [imported across {hub.get('importing_subsystems', 0)} "
                 f"subsystems, in_degree={hub.get('in_degree', 0)}, out_degree={hub.get('out_degree', 0)}]"
@@ -214,11 +237,12 @@ def build_generate_user_prompt(payload: WorkerPayload) -> str:
         parts.append("")
 
     if payload.module_summaries:
+        shown_mods = payload.module_summaries[:max_modules]
         parts.append(
-            f"CODE MODULES & ARCHITECTURE ({min(len(payload.module_summaries), 40)} of "
+            f"CODE MODULES & ARCHITECTURE ({len(shown_mods)} of "
             f"{len(payload.module_summaries)} subsystems, ranked by dependency centrality):"
         )
-        for ms in payload.module_summaries[:40]:
+        for ms in shown_mods:
             mfiles = ", ".join(ms.get("files") or [])
             subsys = ms.get("importing_subsystems", 0)
             indeg = ms.get("in_degree", 0)
@@ -227,19 +251,6 @@ def build_generate_user_prompt(payload: WorkerPayload) -> str:
             parts.append(
                 f"  - {ms.get('name')}{hub_tag} [{mfiles}]: {ms.get('summary')}{flow}"
             )
-        parts.append("")
-
-    if payload.rationale_in_scope:
-        parts.append(
-            f"MODULE RATIONALE IN YOUR DIMENSION "
-            f"({len(payload.rationale_in_scope)} cluster reps):"
-        )
-        parts.append(
-            "Synthesize and lift abstraction across subsystems — do NOT echo "
-            "single-file rationale items or isolated helper details."
-        )
-        for r in payload.rationale_in_scope:
-            parts.append(_format_rationale_row(r))
         parts.append("")
 
     # NOTE: audit_findings are deliberately omitted from Generate's
@@ -269,34 +280,63 @@ def build_generate_user_prompt(payload: WorkerPayload) -> str:
             )
         parts.append("")
 
-    # Investigation 2026-08-22 (A) + Overhaul: prioritize source slices
-    # anchored by this worker's in-scope rationales first, then fill with
-    # other project source slices so every worker inspects real implementation code.
+    # Deterministic worker-invariant source-slice ordering: hubs first, then sorted remaining keys.
     if payload.source_slices:
         hub_slice_keys: list[str] = []
         for hub in payload.top_hub_files:
             hp = hub.get("path", "")
             if hp in payload.source_slices and hp not in hub_slice_keys:
                 hub_slice_keys.append(hp)
-                if len(hub_slice_keys) >= 15:
-                    break
-        in_scope_anchors: list[str] = []
-        for r in payload.rationale_in_scope:
-            for a in (r.get("anchors") or []):
-                if a in payload.source_slices and a not in hub_slice_keys and a not in in_scope_anchors:
-                    in_scope_anchors.append(a)
-        ordered_keys = hub_slice_keys + in_scope_anchors[:18] + [
-            k for k in payload.source_slices
-            if k not in hub_slice_keys and k not in in_scope_anchors[:18]
-        ]
-        shown_keys = ordered_keys[:32]
+        remaining_keys = sorted(
+            k for k in payload.source_slices if k not in set(hub_slice_keys)
+        )
+        ordered_keys = hub_slice_keys + remaining_keys
+        total_src_cap = int((window_tokens or 131_072) * 4 * 0.45)
+        shown_keys: list[str] = []
+        used_src_chars = 0
+        for path in ordered_keys[:max_src_files]:
+            excerpt = payload.source_slices[path][:max_src_chars]
+            if shown_keys and used_src_chars + len(excerpt) > total_src_cap:
+                break
+            shown_keys.append(path)
+            used_src_chars += len(excerpt)
         parts.append(
             f"SOURCE CODE SLICES ({len(shown_keys)} of {len(payload.source_slices)} files, "
             "hub declarations + key implementation lines):"
         )
         for path in shown_keys:
             parts.append(f"--- {path} ---")
-            parts.append(payload.source_slices[path][:1500])
+            parts.append(payload.source_slices[path][:max_src_chars])
+        parts.append("")
+
+    return "\n".join(parts)
+
+
+def build_generate_user_prompt(
+    payload: WorkerPayload,
+    *,
+    window_tokens: int | None = None,
+) -> str:
+    """Return the cache-first user prompt for one Generate worker."""
+    parts: list[str] = [build_generate_shared_prefix(payload, window_tokens=window_tokens)]
+
+    parts.append(
+        f"YOUR DIMENSION: {payload.scope.label}  "
+        f"(emit ONLY categories: {', '.join(payload.scope.categories)})"
+    )
+    parts.append("")
+
+    if payload.rationale_in_scope:
+        parts.append(
+            f"MODULE RATIONALE IN YOUR DIMENSION "
+            f"({len(payload.rationale_in_scope)} cluster reps):"
+        )
+        parts.append(
+            "Synthesize and lift abstraction across subsystems — do NOT echo "
+            "single-file rationale items or isolated helper details."
+        )
+        for r in payload.rationale_in_scope:
+            parts.append(_format_rationale_row(r))
         parts.append("")
 
     parts.append(
@@ -307,9 +347,13 @@ def build_generate_user_prompt(payload: WorkerPayload) -> str:
     return "\n".join(parts)
 
 
-def build_worker_prompt(payload: WorkerPayload) -> tuple[str, str]:
+def build_worker_prompt(
+    payload: WorkerPayload,
+    *,
+    window_tokens: int | None = None,
+) -> tuple[str, str]:
     """Return ``(system, user)`` prompts for one Generate worker."""
     return (
         build_generate_system_prompt(payload.scope),
-        build_generate_user_prompt(payload),
+        build_generate_user_prompt(payload, window_tokens=window_tokens),
     )

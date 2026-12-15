@@ -169,3 +169,76 @@ Each module's debt items grouped and prioritized. When a hotspot file falls insi
 
 ## Remediation Roadmap
 Suggested order of attack — quick wins first, then structural changes. Prefer hotspots with the highest score-to-estimated-effort ratio."""
+
+
+# ── Unified cache-first system prompt & task suffixes (Phase 155C) ───
+
+AUDIT_SHARED_SYSTEM = """You are a senior software architect conducting a comprehensive codebase audit.
+Produce a detailed, actionable Markdown report grounded strictly in the provided structural data, findings, and source files.
+Rules:
+1. Reference exact file paths, module names, symbol names, scores, and counts from the evidence above.
+2. Do NOT invent findings, files, or metrics absent from the provided data.
+3. Output ONLY the Markdown report — no preamble, no internal planning notes, no restatements of instructions, and no thinking-out-loud paragraphs before the first heading. Start your output directly with the first "## " section."""
+
+AUDIT_SUMMARY_TASK = """REPORT TASK: Generate AUDIT_SUMMARY.md for project "{project_name}".
+
+Generate a Markdown document with these sections:
+## Health Score
+Assign an A–F grade with a 1-sentence rationale. Reference spaghetti hotspot count if non-trivial.
+
+## Critical Findings
+List each critical finding with file paths and recommended action. Max 10. When a finding's file appears in the spaghetti hotspots, cite the spaghetti score alongside the finding to ground severity in the structural data.
+
+## Top Recommendations
+The highest-impact improvements, ordered by effort-to-value ratio. Prefer recommendations targeting high-spaghetti-score files when the structural signal supports it.
+
+## Module Status
+One line per module: name, file count, status (healthy/warning/critical), key issue if any.
+
+## Next Steps
+3 concrete next actions the developer should take."""
+
+ARCHITECTURE_ANALYSIS_TASK = """REPORT TASK: Generate ARCHITECTURE_ANALYSIS.md for project "{project_name}".
+
+Generate a Markdown document with these sections:
+## Architecture Overview
+Concise description of the system's structure, entry points, and layer organization.
+
+## Module Dependency Flow
+How modules depend on each other, referencing actual import relationships and any source code evidence. Flag concerning patterns.
+
+## Structural Bottlenecks
+Files that are imported by too many others — blast radius concerns and coupling hotspots.
+
+## Boundary Violations
+Cross-module imports, circular dependencies, or misplaced code that suggest missing abstractions.
+
+## Recommendations
+Specific refactoring suggestions with concrete file paths."""
+
+GAP_ANALYSIS_TASK = """REPORT TASK: Generate GAP_ANALYSIS.md for project "{project_name}".
+
+Generate a Markdown document with these sections:
+## Gap Inventory
+Each structural gap, misplaced import, duplicate logic cluster, dead code surface, or architectural drift as a numbered item (GAP-N) with: severity, affected files, problem description, and concrete resolution.
+
+## Priority Ranking
+Table: Gap ID | Severity | Effort | Priority (P0–P4)
+
+## Dependency Diagram
+Text-based diagram showing the problematic dependency chains and boundary violations."""
+
+TECH_DEBT_REPORT_TASK = """REPORT TASK: Generate TECH_DEBT_REPORT.md for project "{project_name}".
+
+Generate a Markdown document with these sections:
+## Debt Summary
+Total items, severity distribution, estimated total effort. Quote the spaghetti severity counts (critical/warning) so the severity model is anchored in the structural data, not invented.
+
+## Spaghetti Hotspots
+For each top hotspot listed above, give a concise diagnosis citing its score, severity, and the dominant signal (coupling, debt density, circular, large). Group hotspots by module when possible.
+
+## By Module
+Each module's debt items grouped and prioritized. When a hotspot file falls inside a module, reference its spaghetti score alongside the per-analyzer findings.
+
+## Remediation Roadmap
+Suggested order of attack — quick wins first, then structural changes. Prefer hotspots with the highest score-to-estimated-effort ratio."""

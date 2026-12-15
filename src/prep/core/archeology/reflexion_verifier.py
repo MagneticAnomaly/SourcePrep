@@ -40,18 +40,7 @@ _KIND_MATCH: Dict[str, frozenset] = {
 _DIVERGENCE_KINDS = frozenset({"calls", "imports"})
 
 
-def node_file(node_id: str) -> str:
-    """Reduce a graph node id to its repo-relative file path.
-
-    ``file:src/a.py`` -> ``src/a.py``; ``sym:foo@src/a.py:12`` -> ``src/a.py``;
-    anything else is returned unchanged.
-    """
-    if node_id.startswith("file:"):
-        return node_id[5:]
-    if node_id.startswith("sym:") and "@" in node_id:
-        tail = node_id.split("@", 1)[1]
-        return tail.rsplit(":", 1)[0] if ":" in tail else tail
-    return node_id
+from prep.core.source_bundle import node_file
 
 
 EdgeIndex = Dict[Tuple[str, str], Set[str]]   # (src_file, tgt_file) -> kinds

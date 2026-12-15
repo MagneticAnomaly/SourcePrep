@@ -84,7 +84,7 @@ FINALIZE_STAGES: List[StageId] = [
 
 STAGE_INPUT_FILES: Dict[StageId, List[str]] = {
     StageId.STRUCTURAL:      [],  # depends on source files, not pipeline files
-    StageId.INFERRED_EDGES:  ["trace_augmented.jsonl"],
+    StageId.INFERRED_EDGES:  ["trace_nodes.jsonl", "trace_edges.jsonl"],
     StageId.CATALOGUE:       ["trace_nodes.jsonl"],
     StageId.VALIDATION:      ["trace_edges.jsonl", "trace_inferred_edges.jsonl"],
     StageId.KNOWLEDGE:       ["trace_augmented.jsonl"],

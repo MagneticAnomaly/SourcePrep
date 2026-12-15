@@ -1,10 +1,10 @@
-"""Swarm model registry — finite list of validated swarm-capable models.
+"""Swarm model registry — curated overrides + capability-driven fallback.
 
-Loads swarm_models.json and exposes get_swarm_tier() for the pipeline
-to check if the current model supports agent swarm orchestration.
-
-The list is intentionally small and curated. Models not in the list
-default to UNSUITABLE and use standard concurrent batching.
+Checks model capabilities via ``resolve_caps`` (excluding non-chat models such
+as ``subq-snap-*``), consults ``swarm_models.json`` for explicit overrides, and
+automatically enables swarm orchestration for non-local chat models whose
+resolved context window is ``>= 128_000`` (and marks ``>= 1_000_000`` as
+frontier-tier).
 """
 
 import enum
@@ -18,6 +18,8 @@ logger = logging.getLogger(__name__)
 
 _DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 _REGISTRY_PATH = _DATA_DIR / "swarm_models.json"
+_MIN_CAPABILITY_SWARM_WINDOW = 128_000
+_MIN_CAPABILITY_FRONTIER_WINDOW = 1_000_000
 
 
 class SwarmTier(str, enum.Enum):
@@ -55,8 +57,8 @@ def get_swarm_entry(provider: str, model: str) -> Optional[Dict[str, Any]]:
     model name must contain the entry's 'contains' string (case-insensitive).
     First match wins.
     """
-    provider_lower = provider.lower().strip()
-    model_lower = model.lower().strip()
+    provider_lower = (provider or "").lower().strip()
+    model_lower = (model or "").lower().strip()
 
     for entry in _cached_registry().get("models", []):
         providers: List[str] = entry.get("providers", [])
@@ -66,27 +68,87 @@ def get_swarm_entry(provider: str, model: str) -> Optional[Dict[str, Any]]:
     return None
 
 
-def get_swarm_tier(provider: str, model: str) -> SwarmTier:
-    """Look up swarm tier for a model. Returns UNSUITABLE if not in list."""
-    entry = get_swarm_entry(provider, model)
-    if entry is None:
-        return SwarmTier(_cached_registry().get("default_tier", "unsuitable"))
-    tier_str = entry.get("tier", "unsuitable")
+def _resolve_model_caps(
+    provider: str,
+    model: str,
+    *,
+    endpoint_id: Optional[str] = None,
+    endpoint_url: str = "",
+):
     try:
-        return SwarmTier(tier_str)
-    except ValueError:
-        logger.warning("Unknown swarm tier '%s' for model %s", tier_str, entry.get("id"))
+        from prep.core.model_capabilities import resolve_caps
+        return resolve_caps(
+            endpoint_id,
+            model,
+            provider=provider,
+            endpoint_url=endpoint_url,
+        )
+    except Exception:
+        return None
+
+
+def get_swarm_tier(
+    provider: str,
+    model: str,
+    *,
+    endpoint_id: Optional[str] = None,
+    endpoint_url: str = "",
+) -> SwarmTier:
+    """Look up swarm tier using capabilities + curated overrides."""
+    caps = _resolve_model_caps(
+        provider, model, endpoint_id=endpoint_id, endpoint_url=endpoint_url,
+    )
+    if caps is not None and not caps.is_chat_model:
         return SwarmTier.UNSUITABLE
 
-
-def is_frontier(provider: str, model: str) -> bool:
-    """True when the registry marks this model as frontier tier (H4.3).
-
-    A frontier coordinator is capable enough that synthesis is worth doing
-    over a single stale group, so it lowers the swarm's group threshold to 1.
-    """
     entry = get_swarm_entry(provider, model)
-    return bool(entry and entry.get("frontier"))
+    if entry is not None:
+        tier_str = entry.get("tier", "unsuitable")
+        try:
+            return SwarmTier(tier_str)
+        except ValueError:
+            logger.warning("Unknown swarm tier '%s' for model %s", tier_str, entry.get("id"))
+            return SwarmTier.UNSUITABLE
+
+    if (
+        caps is not None
+        and not caps.is_local
+        and caps.is_chat_model
+        and caps.structured_output is not False
+        and (caps.effective_window or 0) >= _MIN_CAPABILITY_SWARM_WINDOW
+    ):
+        return SwarmTier.BOTH
+
+    return SwarmTier(_cached_registry().get("default_tier", "unsuitable"))
+
+
+def is_frontier(
+    provider: str,
+    model: str,
+    *,
+    endpoint_id: Optional[str] = None,
+    endpoint_url: str = "",
+) -> bool:
+    """True when the model is frontier tier via registry or >=1M context window."""
+    caps = _resolve_model_caps(
+        provider, model, endpoint_id=endpoint_id, endpoint_url=endpoint_url,
+    )
+    if caps is not None and not caps.is_chat_model:
+        return False
+
+    entry = get_swarm_entry(provider, model)
+    if entry is not None:
+        return bool(entry.get("frontier"))
+
+    if (
+        caps is not None
+        and not caps.is_local
+        and caps.is_chat_model
+        and (caps.effective_window or 0) >= _MIN_CAPABILITY_FRONTIER_WINDOW
+    ):
+        return True
+
+    return False
 
 
 def get_min_groups_threshold() -> int:

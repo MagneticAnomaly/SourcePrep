@@ -40,6 +40,7 @@ from .concept_synthesizer import (
     order_code_anchors_first,
 )
 from .concept_validate_prompt import (
+    VALIDATE_SYSTEM_PROMPT,
     ValidationVerdict,
     build_validate_prompt,
     parse_verdict_response,
@@ -197,6 +198,46 @@ def _verify_candidate_against_source(
                 )
         lines.append(f"- `{rel}` ({len(txt.splitlines())} lines){cent_note}: {detail}")
 
+    return "\n".join(lines)
+
+
+def _verify_candidate_graph_edges(
+    cand: SynthesizedConcept,
+    parser_edges: dict,
+    inferred_edges: dict,
+) -> str:
+    """Verify physical graph edges among a candidate's code anchors via Reflexion."""
+    if not parser_edges and not inferred_edges:
+        return ""
+    code_anchors: list[str] = []
+    for raw_anc in order_code_anchors_first(cand.anchors):
+        anc = clean_anchor_path(raw_anc)
+        if anc and not is_doc_anchor_path(anc) and anc not in code_anchors:
+            code_anchors.append(anc)
+    if len(code_anchors) < 2:
+        return ""
+
+    verified_hits: list[str] = []
+    inferred_hits: list[str] = []
+    for i, src in enumerate(code_anchors):
+        for j, tgt in enumerate(code_anchors):
+            if i == j:
+                continue
+            pk = parser_edges.get((src, tgt))
+            if pk:
+                verified_hits.append(f"{src} -> {tgt} ({', '.join(sorted(pk))})")
+                continue
+            ik = inferred_edges.get((src, tgt))
+            if ik:
+                inferred_hits.append(f"{src} -> {tgt} ({', '.join(sorted(ik))})")
+
+    lines: list[str] = []
+    if verified_hits:
+        lines.append("- verified parser edges between anchors: " + "; ".join(verified_hits[:6]))
+    if inferred_hits:
+        lines.append("- inferred graph edges between anchors: " + "; ".join(inferred_hits[:6]))
+    if not verified_hits and not inferred_hits:
+        lines.append("- graph note: no direct parser/inferred edges between listed code anchors")
     return "\n".join(lines)
 
 
@@ -395,6 +436,19 @@ def validate_concepts_swarm(
             pass
 
     # Build per-candidate grounding + deterministic code verification tuples.
+    parser_edges: dict = {}
+    inferred_edges: dict = {}
+    if idx_dir is not None:
+        try:
+            from prep.core.archeology.reflexion_verifier import index_edges
+            from prep.core.trace.loaders import load_all_build_edges
+            raw_edges = load_all_build_edges(idx_dir)
+            parser_edges = index_edges(raw_edges, inferred=False)
+            inferred_edges = index_edges(raw_edges, inferred=True)
+        except Exception:
+            parser_edges = {}
+            inferred_edges = {}
+
     pre_built: list[tuple[SynthesizedConcept, list[dict], list[dict], list[dict], list[dict], str]] = []
     for cand in candidates:
         cand_anchors = {clean_anchor_path(a) for a in cand.anchors if clean_anchor_path(a)}
@@ -463,6 +517,14 @@ def validate_concepts_swarm(
                 if len(related_sources) >= max_anc_files:
                     break
 
+        graph_notes = _verify_candidate_graph_edges(cand, parser_edges, inferred_edges)
+        if graph_notes:
+            verification_summary = (
+                f"{verification_summary}\n{graph_notes}"
+                if verification_summary
+                else graph_notes
+            )
+
         pre_built.append((
             cand, related_rationale, related_docs, related_audit,
             related_sources, verification_summary,
@@ -495,6 +557,9 @@ def validate_concepts_swarm(
         report.elapsed_seconds = time.time() - t0
         return report
 
+    from .prefix_gate import make_cache_key
+    val_cache_key = make_cache_key("concept_val", project_id, VALIDATE_SYSTEM_PROMPT)
+
     pool = ThreadPoolExecutor(max_workers=pool_size)
     try:
         future_to_idx = {
@@ -508,6 +573,7 @@ def validate_concepts_swarm(
                 source_verification=sv,
                 timeout_s=per_worker_timeout_s,
                 gave_up=gave_up,
+                cache_key=val_cache_key,
             ): i
             for i, (cand, rr, rd, ra, rs, sv) in enumerate(pre_built)
         }
@@ -634,6 +700,7 @@ def _validate_one(
     source_verification: str = "",
     timeout_s: float,  # noqa: ARG001 — caller-side timeout via as_completed
     gave_up: threading.Event | None = None,
+    cache_key: Optional[str] = None,
 ) -> Optional[ValidationVerdict]:
     """One LLM call → one ValidationVerdict (or None on parse failure).
 
@@ -641,6 +708,7 @@ def _validate_one(
     worker that has not sent its request by then does not send it.
     """
     from .llm_client import LLMRequestAborted, thread_abort_scope
+    from .prefix_gate import call_llm_with_cache
 
     if gave_up is not None and gave_up.is_set():
         raise LLMRequestAborted("validate swarm gave up before this worker started")
@@ -658,13 +726,15 @@ def _validate_one(
     from .prompt_budget import budget_for_client
     val_out_reserve = max(1500, budget_for_client(llm, 2048).output_reserve)
     with thread_abort_scope(llm, gave_up.is_set if gave_up is not None else bool):
-        text, _tokens = llm.generate(
+        text, _tokens = call_llm_with_cache(
+            llm,
             prompt=user,
             system=system,
             json_mode=True,
             temperature=0.1,
             num_predict=val_out_reserve,
             think=False,
+            prompt_cache_key=cache_key,
         )
     return parse_verdict_response(text or "")
 

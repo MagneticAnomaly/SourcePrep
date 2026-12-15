@@ -44,10 +44,12 @@ _HOLD_CHECK_FN_NAMES = {
 
 
 def _is_llm_generate_call(call: ast.Call) -> bool:
-    """Return True if ``call`` is ``llm.generate(...)`` (or
-    ``self.llm.generate(...)`` / ``self.worker_llm.generate(...)``).
+    """Return True if ``call`` is ``llm.generate(...)``, ``call_llm_with_cache(...)``,
+    or ``self.llm.generate(...)`` / ``self.worker_llm.generate(...)``.
     """
     func = call.func
+    if isinstance(func, ast.Name) and func.id == "call_llm_with_cache":
+        return True
     if not isinstance(func, ast.Attribute):
         return False
     if func.attr != "generate":
@@ -169,25 +171,26 @@ F2_SITES: list[tuple[object, int]] = [
     # Re-anchored 2026-12-04: Phase 153 passes the client's endpoint_id to
     # full_budget_for_swarm in _run_swarm (one added line), shifting the
     # last site by +1.
-    # Re-anchored Phase 155B after prompt budget / context scaling edits.
-    (cluster_mod, 1369),
-    (cluster_mod, 1512),
-    (cluster_mod, 1547),
-    (cluster_mod, 1585),
-    (cluster_mod, 2004),
-    # atlas/generator.py — CodebaseAtlas.  Four direct dispatch sites.
-    (atlas_generator_mod, 273),
-    (atlas_generator_mod, 783),
-    (atlas_generator_mod, 937),
-    (atlas_generator_mod, 1098),
+    # Re-anchored Phase 155B & Phase 155C after prompt budget / caching / grounding edits.
+    (cluster_mod, 1396),
+    (cluster_mod, 1539),
+    (cluster_mod, 1574),
+    (cluster_mod, 1612),
+    (cluster_mod, 2055),
+    # atlas/generator.py — CodebaseAtlas.  Four direct/cached dispatch sites.
+    (atlas_generator_mod, 306),
+    (atlas_generator_mod, 847),
+    (atlas_generator_mod, 1020),
+    (atlas_generator_mod, 1192),
     # group_reasoning.py — GroupReasoningEngine.  Three direct dispatch sites.
     (group_reasoning_mod, 521),
     (group_reasoning_mod, 872),
     (group_reasoning_mod, 963),
-    # concept_seeder.py — module-level workers + a free helper.
-    (concept_seeder_mod, 344),
-    (concept_seeder_mod, 936),
-    (concept_seeder_mod, 1441),
+    # concept_seeder.py — module-level workers + packed batch + free helper.
+    (concept_seeder_mod, 370),
+    (concept_seeder_mod, 915),
+    (concept_seeder_mod, 1494),
+    (concept_seeder_mod, 1769),
 ]
 
 
