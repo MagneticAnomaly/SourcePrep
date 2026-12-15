@@ -75,9 +75,9 @@ export const panels = [
     icon: '/Applivation-logo.png',
     url: 'https://applivation.app',
     tagline: 'Private autofill for job applications.',
-    blurb: 'Save your career history once, and Applivation\'s Safari extension fills job application forms from it in seconds. You review and confirm every field, and it never submits for you. Your details sync through iCloud, like your Passwords app.',
+    blurb: 'Save your career history once and Applivation fills job application forms from it. You check every answer before it goes in, and nothing is submitted for you. Your details sync through iCloud, like your Passwords app.',
     bullets: [
-      'No third-party account, no data mining',
+      'No account to create, no data collected',
       'Form fields detected on-device',
       'One purchase for iPhone, iPad and Mac',
     ],
@@ -114,7 +114,7 @@ export const panels = [
     id: 'sourceprep',
     status: 'live',
     name: 'SourcePrep',
-    tag: '[ Mac • Win ]',
+    tag: '[ Mac • Win • Linux ]',
     icon: '/SourcePrep-Logo2.png',
     url: 'https://sourceprep.io',
     tagline: 'Gives AI coding tools a map of your codebase.',
@@ -122,7 +122,7 @@ export const panels = [
     bullets: [
       'Semantic search on local ONNX embeddings',
       'Open source under Apache 2.0',
-      '3–20× structural compression',
+      'Compresses code context 3–20×',
     ],
     cardOverlay: true,
     mockup: {
