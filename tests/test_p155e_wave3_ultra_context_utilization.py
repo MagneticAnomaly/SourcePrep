@@ -365,3 +365,96 @@ def test_w3_stages_2_3_6_7_14_and_w35(tmp_path: Path) -> None:
         got = get_batch_concurrency("openai-compatible", model="subq-savant-1.4", endpoint_id="ep-subq-4m")
         assert got == 7
         assert m_abw.call_args.kwargs.get("endpoint_id") == "ep-subq-4m"
+
+
+def test_review_fixups_pause_cancel_abort_propagation_and_rule1_caps(tmp_path: Path, monkeypatch) -> None:
+    """Verify P0/P1/P2 review fixups propagate PipelinePausedError/LLMRequestAborted cleanly."""
+    import pytest
+    from prep.core.atlas.generator import CodebaseAtlas
+    from prep.core.augmenter import TraceAugmenter
+    from prep.core.batch_profiles import PROFILE_COMPACT
+    from prep.core.cluster import Cluster, ClusterSynthesizer
+    from prep.core.concept_synthesizer import synthesize_concepts
+    from prep.core.epistemic_enrichment import EpistemicEnricher
+    from prep.core.group_reasoning import GroupReasoningEngine
+    from prep.core.swarm_orchestrator import SwarmOrchestrator
+    from prep.services.cancellation import PipelinePausedError
+    from prep.services.pipeline.scheduler import PipelineScheduler
+
+    class _RaisePauseLLM(_Subq4MClient):
+        def generate(self, *a, **kw):
+            raise PipelinePausedError("user paused")
+
+    llm_p = _RaisePauseLLM()
+
+    # P0 #1: Atlas generate() propagates PipelinePausedError instead of structural fallback
+    atlas_idx = tmp_path / "atlas_idx"
+    atlas_idx.mkdir()
+    (atlas_idx / "trace_nodes.jsonl").write_text(json.dumps({"id": "file:a.py", "kind": "file", "file_path": "a.py"}) + "\n")
+    (atlas_idx / "trace_edges.jsonl").write_text("")
+    (atlas_idx / "trace_modules.jsonl").write_text(
+        json.dumps({"module_id": "m1", "name": "Core", "summary": "Runs core.", "member_files": ["a.py"]}) + "\n"
+    )
+    atlas = CodebaseAtlas(atlas_idx, llm=llm_p, project_root=tmp_path, project_name="P", project_id="p1")
+    with pytest.raises(PipelinePausedError):
+        atlas.generate()
+
+    # P0 #2: GroupReasoningEngine analyze_group & _synthesize_incremental propagate PipelinePausedError
+    gre = GroupReasoningEngine(llm_p, atlas_idx, project_id="p1", repo_root=tmp_path)
+    with pytest.raises(PipelinePausedError):
+        gre.analyze_group("g1", ["file:a.py"], {}, [])
+    from prep.core.group_reasoning import GroupReasoningEntry
+    fake_entry = GroupReasoningEntry(
+        group_id="g1", member_node_ids=["file:a.py"], pattern="p", data_flow="d",
+        coupling_risks=[], blast_radius=[], architectural_insight="a", confidence=0.8,
+        analyzed_at="", model="m",
+    )
+    with pytest.raises(PipelinePausedError):
+        gre._synthesize_incremental({"g1": fake_entry}, llm_p)
+
+    # P0 #3: ClusterSynthesizer batched/concurrent/reprompt propagate PipelinePausedError
+    cs = ClusterSynthesizer(llm_p, atlas_idx, project_id="p1", batch_profile=PROFILE_COMPACT, repo_root=tmp_path)
+    c_obj = Cluster(cluster_id="c1", primary_tag="core", member_node_ids=["file:a.py"], all_tags={"core"})
+    with pytest.raises(PipelinePausedError):
+        cs.synthesize_cluster(c_obj, {}, [])
+
+    # P1 #4: EpistemicEnricher._call_and_parse propagates PipelinePausedError (shared by Stage 6 + Stage 9)
+    ee = EpistemicEnricher(llm_p, tmp_path, atlas_idx, project_id="p1")
+    (tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8")
+    with pytest.raises(PipelinePausedError):
+        ee._enrich_code({"id": "file:a.py", "file_path": "a.py", "language": "python"}, {}, "(none)")
+
+    # P1 #5: synthesize_concepts single-call fallback propagates PipelinePausedError
+    with pytest.raises(PipelinePausedError):
+        synthesize_concepts("p1", idx_dir=atlas_idx, project_root=tmp_path, llm=llm_p)
+
+    # P1 #6: SwarmOrchestrator._llm_call_with_timeout propagates PipelinePausedError
+    orch = SwarmOrchestrator(coordinator_llm=llm_p, worker_llm=llm_p, concurrency=1, project_id="p1")
+    with pytest.raises(PipelinePausedError):
+        orch._llm_call_with_timeout("hi", "sys", 0.1, 10.0, "synthesis", llm=llm_p)
+
+    # P1 #7: TraceAugmenter._llm_generate_with_retry propagates PipelinePausedError without retry sleeping
+    aug = TraceAugmenter(tmp_path, atlas_idx, llm_p, project_id="p1")
+    with pytest.raises(PipelinePausedError):
+        aug._llm_generate_with_retry("hi", system="sys", label="a.py", max_retries=2)
+
+    # P2 #9: Scheduler configure_node_token_limits(overwrite=True) clears stale 2D limits on model switch
+    endpoints = [
+        {"id": "subq", "provider": "openai-compatible", "url": "https://api.subq.ai/v1", "cloud_concurrency": 20},
+    ]
+    monkeypatch.setattr(
+        "prep.services.settings_store.settings.get",
+        lambda key, default=None: {"saved_endpoints": endpoints} if key == "llm_config" else default,
+    )
+    sched = PipelineScheduler()
+    sched.sync_endpoint_concurrency()
+    sched.configure_node_token_limits(
+        "cloud:subq", max_concurrent_input_tokens=5_000_000, input_tpm_limit=5_000_000, max_concurrent_requests=10, overwrite=True,
+    )
+    sched.configure_node_token_limits(
+        "cloud:subq", max_concurrent_input_tokens=None, input_tpm_limit=None, max_concurrent_requests=None, overwrite=True,
+    )
+    slot = sched._slots["cloud:subq"]
+    assert slot.max_concurrent_input_tokens is None
+    assert slot.input_tpm_limit is None
+    assert slot.model_concurrent_limit is None

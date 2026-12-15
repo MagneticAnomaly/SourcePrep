@@ -1534,7 +1534,7 @@ def synthesize_concepts(
         from prep.core.context_config import PipelineTask, compute_optimal_settings
         prompt_tokens = max(1, int((len(system) + len(user)) / max(1.0, synth_budget.chars_per_token)))
         opt_pred, num_ctx, _ = compute_optimal_settings(
-            task=PipelineTask.CONCEPTS,
+            task=PipelineTask.GROUP_REASONING,
             prompt_tokens=prompt_tokens,
             model=getattr(llm, "model", ""),
             think=False,
@@ -1557,6 +1557,11 @@ def synthesize_concepts(
             gen_kw["num_ctx"] = num_ctx
         text, _tokens = llm.generate(**gen_kw)
     except Exception as e:
+        from prep.core.llm_client import LLMRequestAborted
+        from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
+        from prep.services.pipeline.holds import HoldPausedError
+        if isinstance(e, (HoldPausedError, PipelinePausedError, PipelineCancelledError, LLMRequestAborted)):
+            raise
         logger.warning("synthesis LLM call failed: %s", e, exc_info=True)
         report.parse_failure = True
         report.elapsed_seconds = time.time() - t0

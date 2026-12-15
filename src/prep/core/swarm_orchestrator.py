@@ -21,9 +21,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from prep.core.llm_client import LLMClient, _parse_json_response
+from prep.core.llm_client import LLMClient, LLMRequestAborted, _parse_json_response
 from prep.core.swarm_event_logger import SwarmEventLogger, default_log_dir
-from prep.services.cancellation import PipelinePausedError
+from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
 from prep.services.pipeline.holds import (
     HoldAwareMixin,
     HoldPausedError,
@@ -413,9 +413,10 @@ class SwarmOrchestrator(HoldAwareMixin):
             """Wrapper that captures the thread-local Session for cleanup."""
             if hold_paused_for_llm(client, self.project_id, logger):
                 raise_hold_paused_for_llm(client, self.project_id)
-            # Force Session creation by touching the property, then capture it.
-            _ = client._session
-            s = getattr(client._thread_local, 'session', None)
+            # Force Session creation by touching the property (if present), then capture it.
+            _ = getattr(client, "_session", None)
+            tl = getattr(client, "_thread_local", None)
+            s = getattr(tl, "session", None) if tl is not None else None
             if s is not None:
                 zombie_session_ref.append(s)
             with set_swarm_role(role_tag):
@@ -463,7 +464,9 @@ class SwarmOrchestrator(HoldAwareMixin):
                     pass
             return None, 0
         except Exception as exc:
-            if isinstance(exc, HoldPausedError):
+            from prep.core.llm_client import LLMRequestAborted
+            from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
+            if isinstance(exc, (HoldPausedError, PipelinePausedError, PipelineCancelledError, LLMRequestAborted)):
                 raise
             logger.warning(
                 "[Swarm/%s] LLM call raised", phase, exc_info=True,
@@ -648,6 +651,10 @@ class SwarmOrchestrator(HoldAwareMixin):
                     success=True,
                 )
             except Exception as exc:
+                from prep.core.llm_client import LLMRequestAborted
+                from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
+                if isinstance(exc, (HoldPausedError, PipelinePausedError, PipelineCancelledError, LLMRequestAborted)):
+                    raise
                 logger.warning(
                     "Worker failed for %s", item.id, exc_info=True
                 )
@@ -1396,22 +1403,13 @@ class SwarmOrchestrator(HoldAwareMixin):
                 hpe.project_id, hpe.endpoint_id,
                 n_done, len(items), max(len(items) - len(worker_results), 0),
             )
-        except PipelinePausedError:
-            # Phase 127 (P127-F9): user paused via the pipeline cancel_token.
+        except (PipelinePausedError, PipelineCancelledError, LLMRequestAborted):
+            # Phase 127 (P127-F9): user paused/cancelled/aborted via cancel_token.
             # Re-raise so the worker dispatcher (workers.py) propagates
-            # PipelinePausedError up to build_orchestrator._run_worker,
-            # which transitions the slot to inactive (the existing pattern
-            # at build_orchestrator.py:402).  This is the difference from
-            # soft-hold (HoldPausedError): a soft-hold returns a
-            # ``paused=True`` SwarmResult so the caller retries next run,
-            # but a user-pause must propagate so the pipeline state machine
-            # flips PAUSING→PAUSED.  ``finally`` below restores project_id.
+            # cleanly to build_orchestrator._run_worker.
             n_done = sum(1 for r in worker_results if r.success)
             logger.info(
-                "[Swarm] Paused by user cancel_token — "
-                "%d/%d workers done at pause; pool shutdown with cancel_futures=True. "
-                "In-flight LLM calls drain naturally (Python cannot safely cancel "
-                "a thread mid-HTTP-request); no NEW workers will dispatch.",
+                "[Swarm] Interrupted (%d/%d workers done); propagating pause/cancel/abort",
                 n_done, len(items),
             )
             raise

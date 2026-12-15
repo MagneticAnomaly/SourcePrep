@@ -963,7 +963,11 @@ def seed_concepts_swarm(
             return text
         except HoldPausedError:
             raise
-        except Exception:
+        except Exception as exc:
+            from prep.core.llm_client import LLMRequestAborted
+            from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
+            if isinstance(exc, (PipelinePausedError, PipelineCancelledError, LLMRequestAborted)):
+                raise
             logger.warning("Concept worker failed for %s", item.id, exc_info=True)
             return None
 

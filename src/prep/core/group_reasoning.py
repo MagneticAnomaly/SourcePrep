@@ -544,6 +544,9 @@ class GroupReasoningEngine(Worker):
             group_id, len(member_ids), len(prompt),
         )
 
+        from prep.core.llm_client import LLMRequestAborted
+        from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
+
         try:
             prompt_tokens = len(prompt) // 4
             num_predict, num_ctx, warnings = compute_optimal_settings(
@@ -572,6 +575,8 @@ class GroupReasoningEngine(Worker):
                 group_id, elapsed, tokens,
             )
         except HoldPausedError:
+            raise
+        except (PipelinePausedError, PipelineCancelledError, LLMRequestAborted):
             raise
         except Exception as e:
             elapsed = _time.monotonic() - _start
@@ -919,6 +924,9 @@ class GroupReasoningEngine(Worker):
             '"architectural_recommendations": ["..."], '
             '"overall_health": "good|moderate|concerning"}'
         )
+        from prep.core.llm_client import LLMRequestAborted
+        from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
+
         try:
             if hold_paused_for_llm(coordinator_llm, self.project_id, logger):
                 raise_hold_paused_for_llm(coordinator_llm, self.project_id)
@@ -927,6 +935,8 @@ class GroupReasoningEngine(Worker):
             )
             parsed = _parse_json_response(text)
         except HoldPausedError:
+            raise
+        except (PipelinePausedError, PipelineCancelledError, LLMRequestAborted):
             raise
         except Exception as exc:
             logger.warning("[GroupReasoning] incremental synthesis failed: %s", exc)
@@ -1001,6 +1011,9 @@ class GroupReasoningEngine(Worker):
             group_id, len(member_ids), len(prompt),
         )
 
+        from prep.core.llm_client import LLMRequestAborted
+        from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
+
         try:
             # think=True: This is where deep reasoning adds genuine value.
             # The model reasons about relationships BETWEEN files, not just
@@ -1032,6 +1045,8 @@ class GroupReasoningEngine(Worker):
                 group_id, elapsed, tokens,
             )
         except HoldPausedError:
+            raise
+        except (PipelinePausedError, PipelineCancelledError, LLMRequestAborted):
             raise
         except Exception as e:
             elapsed = _time.monotonic() - _start

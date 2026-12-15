@@ -173,24 +173,24 @@ F2_SITES: list[tuple[object, int]] = [
     # last site by +1.
     # Re-anchored Phase 155B, 155C & 155E after prompt budget / caching / ultra-long-context edits.
     (cluster_mod, 1412),
-    (cluster_mod, 1589),
-    (cluster_mod, 1633),
-    (cluster_mod, 1676),
-    (cluster_mod, 2176),
+    (cluster_mod, 1591),
+    (cluster_mod, 1635),
+    (cluster_mod, 1678),
+    (cluster_mod, 2183),
     # atlas/generator.py — CodebaseAtlas.  Four direct/cached dispatch sites.
-    (atlas_generator_mod, 490),
-    (atlas_generator_mod, 1055),
-    (atlas_generator_mod, 1144),
-    (atlas_generator_mod, 1251),
+    (atlas_generator_mod, 493),
+    (atlas_generator_mod, 1063),
+    (atlas_generator_mod, 1157),
+    (atlas_generator_mod, 1269),
     # group_reasoning.py — GroupReasoningEngine.  Three direct dispatch sites.
-    (group_reasoning_mod, 559),
-    (group_reasoning_mod, 925),
-    (group_reasoning_mod, 1019),
+    (group_reasoning_mod, 562),
+    (group_reasoning_mod, 933),
+    (group_reasoning_mod, 1032),
     # concept_seeder.py — module-level workers + packed batch + free helper.
     (concept_seeder_mod, 402),
     (concept_seeder_mod, 956),
-    (concept_seeder_mod, 1564),
-    (concept_seeder_mod, 1849),
+    (concept_seeder_mod, 1568),
+    (concept_seeder_mod, 1853),
 ]
 
 

@@ -1622,12 +1622,16 @@ class PipelineScheduler:
             slot = self._slots.get(node_id)
             if slot is None or slot.capacity_model != "adaptive":
                 return
-            if max_concurrent_input_tokens is not None and (
-                overwrite or slot.max_concurrent_input_tokens is None
-            ):
-                slot.max_concurrent_input_tokens = max(1, int(max_concurrent_input_tokens))
-            if input_tpm_limit is not None and (overwrite or slot.input_tpm_limit is None):
-                slot.input_tpm_limit = max(1, int(input_tpm_limit))
+            if max_concurrent_input_tokens is not None:
+                if overwrite or slot.max_concurrent_input_tokens is None:
+                    slot.max_concurrent_input_tokens = max(1, int(max_concurrent_input_tokens))
+            elif overwrite:
+                slot.max_concurrent_input_tokens = None
+            if input_tpm_limit is not None:
+                if overwrite or slot.input_tpm_limit is None:
+                    slot.input_tpm_limit = max(1, int(input_tpm_limit))
+            elif overwrite:
+                slot.input_tpm_limit = None
             if max_concurrent_requests is not None:
                 if overwrite or slot.model_concurrent_limit is None:
                     slot.model_concurrent_limit = max(1, int(max_concurrent_requests))

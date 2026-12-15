@@ -617,6 +617,11 @@ def validate_concepts_swarm(
                     if callable(abort_fn) and abort_fn():
                         gave_up.set()
                 except Exception as e:
+                    from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
+                    from prep.services.pipeline.holds import HoldPausedError
+                    if isinstance(e, (HoldPausedError, PipelinePausedError, PipelineCancelledError)):
+                        gave_up.set()
+                        raise
                     logger.warning(
                         "[ValSwarm] worker %d failed: %s",
                         i, e,

@@ -931,18 +931,13 @@ class LLMClient:
                     self.endpoint_id, self.model,
                     provider=self.provider, endpoint_url=self.endpoint_url,
                 )
-                if (
-                    caps.rate_limits.concurrent_input_tokens is not None
-                    or caps.rate_limits.input_tpm is not None
-                    or caps.rate_limits.concurrent_requests is not None
-                ):
-                    pipeline_scheduler.configure_node_token_limits(
-                        node_id,
-                        max_concurrent_input_tokens=caps.rate_limits.concurrent_input_tokens,
-                        input_tpm_limit=caps.rate_limits.input_tpm,
-                        max_concurrent_requests=caps.rate_limits.concurrent_requests,
-                        overwrite=True,
-                    )
+                pipeline_scheduler.configure_node_token_limits(
+                    node_id,
+                    max_concurrent_input_tokens=caps.rate_limits.concurrent_input_tokens,
+                    input_tpm_limit=caps.rate_limits.input_tpm,
+                    max_concurrent_requests=caps.rate_limits.concurrent_requests,
+                    overwrite=True,
+                )
             except Exception:
                 pass
             if self._abort_requested():

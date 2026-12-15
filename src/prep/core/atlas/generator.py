@@ -484,6 +484,9 @@ class CodebaseAtlas(Worker):
             think=False, endpoint_id=getattr(self.llm, "endpoint_id", None), provider=self.llm.provider, endpoint_url=str(getattr(self.llm, "endpoint_url", "") or ""),
         )
 
+        from prep.core.llm_client import LLMRequestAborted
+        from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
+
         try:
             if hold_paused_for_llm(self.llm, self.project_id, logger):
                 raise_hold_paused_for_llm(self.llm, self.project_id)
@@ -493,6 +496,8 @@ class CodebaseAtlas(Worker):
             )
             content = self._postprocess(text, max_chars)
         except HoldPausedError:
+            raise
+        except (PipelinePausedError, PipelineCancelledError, LLMRequestAborted):
             raise
         except Exception as e:
             logger.warning("Atlas LLM generation failed: %s — falling back to structural", e)
@@ -1049,6 +1054,9 @@ class CodebaseAtlas(Worker):
             think=False, endpoint_id=getattr(self.llm, "endpoint_id", None), provider=self.llm.provider, endpoint_url=str(getattr(self.llm, "endpoint_url", "") or ""),
         )
 
+        from prep.core.llm_client import LLMRequestAborted
+        from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
+
         try:
             if hold_paused_for_llm(self.llm, self.project_id, logger):
                 raise_hold_paused_for_llm(self.llm, self.project_id)
@@ -1058,6 +1066,8 @@ class CodebaseAtlas(Worker):
             )
             content = self._postprocess(text, max_chars)
         except HoldPausedError:
+            raise
+        except (PipelinePausedError, PipelineCancelledError, LLMRequestAborted):
             raise
         except Exception as e:
             logger.warning("Root atlas LLM failed: %s — using structural", e)
@@ -1137,6 +1147,9 @@ class CodebaseAtlas(Worker):
         if gate is not None and not is_leader:
             gate.wait_for_warm()
 
+        from prep.core.llm_client import LLMRequestAborted
+        from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
+
         try:
             if hold_paused_for_llm(self.llm, self.project_id, logger):
                 raise_hold_paused_for_llm(self.llm, self.project_id)
@@ -1155,6 +1168,8 @@ class CodebaseAtlas(Worker):
             )
             content = self._postprocess(text, max_chars)
         except HoldPausedError:
+            raise
+        except (PipelinePausedError, PipelineCancelledError, LLMRequestAborted):
             raise
         except Exception as e:
             logger.warning("Segment atlas LLM failed for %s: %s — using structural", segment.name, e)
@@ -1244,6 +1259,9 @@ class CodebaseAtlas(Worker):
         if gate is not None and not is_leader:
             gate.wait_for_warm()
 
+        from prep.core.llm_client import LLMRequestAborted
+        from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
+
         try:
             if hold_paused_for_llm(self.llm, self.project_id, logger):
                 raise_hold_paused_for_llm(self.llm, self.project_id)
@@ -1262,6 +1280,8 @@ class CodebaseAtlas(Worker):
             )
             content = self._postprocess(text, max_chars)
         except HoldPausedError:
+            raise
+        except (PipelinePausedError, PipelineCancelledError, LLMRequestAborted):
             raise
         except Exception as e:
             logger.warning(

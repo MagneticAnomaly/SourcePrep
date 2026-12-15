@@ -878,6 +878,9 @@ class TraceAugmenter(HoldAwareMixin, Worker):
         or for immediate parsing failures that shouldn't be retried.  Logs
         the last exception.
         """
+        from prep.core.llm_client import LLMRequestAborted
+        from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
+
         prompt_tokens = len(prompt) // 4
         num_predict, num_ctx, warnings = compute_optimal_settings(
             task=PipelineTask.AUGMENT,
@@ -905,6 +908,8 @@ class TraceAugmenter(HoldAwareMixin, Worker):
                 # Phase 127: pause is not a failure — bubble up so the
                 # caller (augment_symbol / augment_file / run) can
                 # checkpoint and exit cleanly.
+                raise
+            except (PipelinePausedError, PipelineCancelledError, LLMRequestAborted):
                 raise
             except Exception as e:
                 last_err = e
@@ -959,6 +964,10 @@ class TraceAugmenter(HoldAwareMixin, Worker):
             # synthetic-llm_failure entry that masks the pause.
             raise
         except Exception as e:
+            from prep.core.llm_client import LLMRequestAborted
+            from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
+            if isinstance(e, (PipelinePausedError, PipelineCancelledError, LLMRequestAborted)):
+                raise
             logger.warning("LLM call failed for %s after retries: %s", node.get("name"), e)
             return self._synthetic_entry(node, reason="llm_failure")
 
@@ -1156,6 +1165,10 @@ class TraceAugmenter(HoldAwareMixin, Worker):
             # can checkpoint and exit cleanly.
             raise
         except Exception as e:
+            from prep.core.llm_client import LLMRequestAborted
+            from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
+            if isinstance(e, (PipelinePausedError, PipelineCancelledError, LLMRequestAborted)):
+                raise
             logger.warning("LLM call failed for file %s after retries: %s", file_path, e)
             return self._synthetic_entry(node, reason="llm_failure")
 
@@ -1240,6 +1253,10 @@ class TraceAugmenter(HoldAwareMixin, Worker):
             # can checkpoint and exit cleanly.
             raise
         except Exception as e:
+            from prep.core.llm_client import LLMRequestAborted
+            from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
+            if isinstance(e, (PipelinePausedError, PipelineCancelledError, LLMRequestAborted)):
+                raise
             logger.warning("LLM call failed for doc %s after retries: %s", file_path, e)
             return self._synthetic_entry(node, reason="llm_failure")
 
@@ -1332,6 +1349,10 @@ class TraceAugmenter(HoldAwareMixin, Worker):
         except HoldPausedError:
             raise
         except Exception as e:
+            from prep.core.llm_client import LLMRequestAborted
+            from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
+            if isinstance(e, (PipelinePausedError, PipelineCancelledError, LLMRequestAborted)):
+                raise
             logger.warning("LLM call failed for refdoc %s after retries: %s", file_path, e)
             return self._synthetic_entry(node, reason="llm_failure")
 
@@ -1404,6 +1425,10 @@ class TraceAugmenter(HoldAwareMixin, Worker):
         except HoldPausedError:
             raise
         except Exception as e:
+            from prep.core.llm_client import LLMRequestAborted
+            from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
+            if isinstance(e, (PipelinePausedError, PipelineCancelledError, LLMRequestAborted)):
+                raise
             logger.warning("LLM call failed for config %s after retries: %s", file_path, e)
             return self._synthetic_entry(node, reason="llm_failure")
 
@@ -1551,6 +1576,13 @@ class TraceAugmenter(HoldAwareMixin, Worker):
                         # Phase 127: bubble up so run() can checkpoint.
                         raise
                     except Exception as e:
+                        from prep.core.llm_client import LLMRequestAborted
+                        from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
+                        if isinstance(e, (PipelinePausedError, PipelineCancelledError, LLMRequestAborted)):
+                            self._write_augmentations(augmented)
+                            if cancel_token:
+                                cancel_token.raise_if_cancelled()
+                            raise
                         logger.warning("Symbol batch failed: %s", e)
                         yield batch_items, [None] * len(batch_items)
             else:
@@ -1572,6 +1604,13 @@ class TraceAugmenter(HoldAwareMixin, Worker):
                             # Phase 127: bubble up so run() can checkpoint.
                             raise
                         except Exception as e:
+                            from prep.core.llm_client import LLMRequestAborted
+                            from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
+                            if isinstance(e, (PipelinePausedError, PipelineCancelledError, LLMRequestAborted)):
+                                self._write_augmentations(augmented)
+                                if cancel_token:
+                                    cancel_token.raise_if_cancelled()
+                                raise
                             logger.warning("Symbol batch future failed: %s", e)
                             yield batch_items, [None] * len(batch_items)
 
@@ -1673,6 +1712,10 @@ class TraceAugmenter(HoldAwareMixin, Worker):
                     except HoldPausedError:
                         raise
                     except Exception as e:
+                        from prep.core.llm_client import LLMRequestAborted
+                        from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
+                        if isinstance(e, (PipelinePausedError, PipelineCancelledError, LLMRequestAborted)):
+                            raise
                         logger.warning("%s batch failed: %s", stage_name, e)
                         yield batch_items, [None] * len(batch_items)
             else:
@@ -1685,6 +1728,10 @@ class TraceAugmenter(HoldAwareMixin, Worker):
                         except HoldPausedError:
                             raise
                         except Exception as e:
+                            from prep.core.llm_client import LLMRequestAborted
+                            from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
+                            if isinstance(e, (PipelinePausedError, PipelineCancelledError, LLMRequestAborted)):
+                                raise
                             logger.warning("%s batch future failed: %s", stage_name, e)
                             yield batch_items, [None] * len(batch_items)
 
@@ -1912,6 +1959,10 @@ class TraceAugmenter(HoldAwareMixin, Worker):
                         # Phase 127: bubble up so run() can checkpoint.
                         raise
                     except Exception as e:
+                        from prep.core.llm_client import LLMRequestAborted
+                        from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
+                        if isinstance(e, (PipelinePausedError, PipelineCancelledError, LLMRequestAborted)):
+                            raise
                         logger.warning("Code batch failed: %s", e)
                         yield batch_items, [None] * len(batch_items)
             else:
@@ -1928,6 +1979,10 @@ class TraceAugmenter(HoldAwareMixin, Worker):
                             # Phase 127: bubble up so run() can checkpoint.
                             raise
                         except Exception as e:
+                            from prep.core.llm_client import LLMRequestAborted
+                            from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
+                            if isinstance(e, (PipelinePausedError, PipelineCancelledError, LLMRequestAborted)):
+                                raise
                             logger.warning("Code batch future failed: %s", e)
                             yield batch_items, [None] * len(batch_items)
 
@@ -2060,6 +2115,10 @@ class TraceAugmenter(HoldAwareMixin, Worker):
                         # Phase 127: bubble up so run() can checkpoint.
                         raise
                     except Exception as e:
+                        from prep.core.llm_client import LLMRequestAborted
+                        from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
+                        if isinstance(e, (PipelinePausedError, PipelineCancelledError, LLMRequestAborted)):
+                            raise
                         logger.warning("Doc batch failed: %s", e)
                         yield batch_items, [None] * len(batch_items)
             else:
@@ -2076,6 +2135,10 @@ class TraceAugmenter(HoldAwareMixin, Worker):
                             # Phase 127: bubble up so run() can checkpoint.
                             raise
                         except Exception as e:
+                            from prep.core.llm_client import LLMRequestAborted
+                            from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
+                            if isinstance(e, (PipelinePausedError, PipelineCancelledError, LLMRequestAborted)):
+                                raise
                             logger.warning("Doc batch future failed: %s", e)
                             yield batch_items, [None] * len(batch_items)
 
@@ -2274,9 +2337,14 @@ class TraceAugmenter(HoldAwareMixin, Worker):
             )
 
             def _call_narrative_batch(items):
+                narr_builder = (
+                    build_batched_narrative_prompt
+                    if win >= 250_000
+                    else (lambda batch, **kw: build_batched_narrative_prompt(batch, max_head_chars=2000, **kw))
+                )
                 return self._process_with_exploratory_fallback(
                     initial_items=items,
-                    prompt_builder_fn=build_batched_narrative_prompt,
+                    prompt_builder_fn=narr_builder,
                     system_msg=BATCHED_NARRATIVE_SYSTEM,
                     schema=narrative_schema,
                     result=result,
@@ -2294,6 +2362,10 @@ class TraceAugmenter(HoldAwareMixin, Worker):
                         except HoldPausedError:
                             raise
                         except Exception as e:
+                            from prep.core.llm_client import LLMRequestAborted
+                            from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
+                            if isinstance(e, (PipelinePausedError, PipelineCancelledError, LLMRequestAborted)):
+                                raise
                             logger.warning("Narrative batch failed: %s", e)
                             yield batch_items, [None] * len(batch_items)
                 else:
@@ -2309,6 +2381,10 @@ class TraceAugmenter(HoldAwareMixin, Worker):
                             except HoldPausedError:
                                 raise
                             except Exception as e:
+                                from prep.core.llm_client import LLMRequestAborted
+                                from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
+                                if isinstance(e, (PipelinePausedError, PipelineCancelledError, LLMRequestAborted)):
+                                    raise
                                 logger.warning("Narrative batch future failed: %s", e)
                                 yield batch_items, [None] * len(batch_items)
 

@@ -365,6 +365,11 @@ def synthesize_concepts_swarm(
                 try:
                     worker_concepts = fut.result()
                 except Exception as e:
+                    from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
+                    from prep.services.pipeline.holds import HoldPausedError
+                    if isinstance(e, (HoldPausedError, PipelinePausedError, PipelineCancelledError)):
+                        gave_up.set()
+                        raise
                     logger.warning(
                         "[GenSwarm/%s] worker failed: %s", scope.label, e,
                     )

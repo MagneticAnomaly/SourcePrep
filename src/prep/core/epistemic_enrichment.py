@@ -908,6 +908,10 @@ class EpistemicEnricher(HoldAwareMixin, Worker):
             # Phase 127: pause is not a failure — bubble up to ``run()``.
             raise
         except Exception as e:
+            from prep.core.llm_client import LLMRequestAborted
+            from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
+            if isinstance(e, (PipelinePausedError, PipelineCancelledError, LLMRequestAborted)):
+                raise
             _call_elapsed = _time.monotonic() - _call_start
             logger.warning("Deep reasoning LLM call failed for %s after %.1fs: %s", file_path, _call_elapsed, e)
             return None
@@ -1159,9 +1163,10 @@ class EpistemicEnricher(HoldAwareMixin, Worker):
             return match_batch_results_by_id(items, raw_parsed, path_key="file")
 
         def _call_code_batch(items):
+            from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
             try:
                 return _dispatch_code_call(items)
-            except (HoldPausedError, LLMRequestAborted):
+            except (HoldPausedError, PipelinePausedError, PipelineCancelledError, LLMRequestAborted):
                 raise
             except Exception as e:
                 if len(items) > 1:
@@ -1174,7 +1179,7 @@ class EpistemicEnricher(HoldAwareMixin, Worker):
                     for half in (items[:mid], items[mid:]):
                         try:
                             combined.extend(_dispatch_code_call(half))
-                        except (HoldPausedError, LLMRequestAborted):
+                        except (HoldPausedError, PipelinePausedError, PipelineCancelledError, LLMRequestAborted):
                             raise
                         except Exception as sub_e:
                             logger.warning("Halved epistemic code batch (%d) failed: %s", len(half), sub_e)
@@ -1408,9 +1413,10 @@ class EpistemicEnricher(HoldAwareMixin, Worker):
             return match_batch_results_by_id(items, raw_parsed, path_key="file")
 
         def _call_doc_batch(items):
+            from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
             try:
                 return _dispatch_doc_call(items)
-            except (HoldPausedError, LLMRequestAborted):
+            except (HoldPausedError, PipelinePausedError, PipelineCancelledError, LLMRequestAborted):
                 raise
             except Exception as e:
                 if len(items) > 1:
@@ -1423,7 +1429,7 @@ class EpistemicEnricher(HoldAwareMixin, Worker):
                     for half in (items[:mid], items[mid:]):
                         try:
                             combined.extend(_dispatch_doc_call(half))
-                        except (HoldPausedError, LLMRequestAborted):
+                        except (HoldPausedError, PipelinePausedError, PipelineCancelledError, LLMRequestAborted):
                             raise
                         except Exception as sub_e:
                             logger.warning("Halved epistemic doc batch (%d) failed: %s", len(half), sub_e)
@@ -1673,6 +1679,12 @@ class EpistemicEnricher(HoldAwareMixin, Worker):
                                 for node in tier
                             }
                             for future in as_completed(futures):
+                                if cancel_token and cancel_token.is_cancelled:
+                                    self._write_epistemic(enriched)
+                                    raise_fn = getattr(cancel_token, "raise_if_cancelled", None)
+                                    if callable(raise_fn):
+                                        raise_fn()
+                                    break
                                 snapshot = None
                                 cur_done = cur_failed = 0
                                 try:
@@ -1694,6 +1706,18 @@ class EpistemicEnricher(HoldAwareMixin, Worker):
                                     with lock:
                                         cur_done, cur_failed = tier_done, tier_failed
                                 except Exception as e:
+                                    from prep.core.llm_client import LLMRequestAborted
+                                    from prep.services.cancellation import (
+                                        PipelineCancelledError,
+                                        PipelinePausedError,
+                                    )
+                                    if isinstance(e, (PipelinePausedError, PipelineCancelledError, LLMRequestAborted)):
+                                        self._write_epistemic(enriched)
+                                        if cancel_token:
+                                            raise_fn = getattr(cancel_token, "raise_if_cancelled", None)
+                                            if callable(raise_fn):
+                                                raise_fn()
+                                        raise
                                     logger.warning("Epistemic enrichment failed: %s", e)
                                     with lock:
                                         tier_failed += 1

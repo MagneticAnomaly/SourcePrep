@@ -271,6 +271,9 @@ def curate_validated_concepts(
     except (HoldPausedError, LLMRequestAborted):
         raise
     except Exception as e:
+        from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
+        if isinstance(e, (PipelinePausedError, PipelineCancelledError)):
+            raise
         logger.warning("[EditorialCurator] LLM curation failed (falling back): %s", e)
 
     curated_dicts: list[dict] = []

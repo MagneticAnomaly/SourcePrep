@@ -1467,6 +1467,8 @@ class ClusterSynthesizer(Worker):
                         parsed = retry
                 except HoldPausedError:
                     raise
+                except (PipelinePausedError, PipelineCancelledError, LLMRequestAborted):
+                    raise
                 except Exception as e:
                     logger.warning(
                         "FIX-16-4 re-prompt failed for cluster %s: %s — keeping original",
@@ -1683,6 +1685,8 @@ class ClusterSynthesizer(Worker):
                     if retry_parsed and isinstance(retry_parsed.get("summary"), str):
                         parsed = retry_parsed
                 except HoldPausedError:
+                    raise
+                except (PipelinePausedError, PipelineCancelledError, LLMRequestAborted):
                     raise
                 except Exception as e:
                     logger.warning(
@@ -2145,6 +2149,9 @@ class ClusterSynthesizer(Worker):
             max_items=eff_max_items,
         )
 
+        from prep.core.llm_client import LLMRequestAborted
+        from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
+
         def _call_batch(items: list[dict]) -> Tuple[list[dict], list[dict]]:
             prompt = build_batched_cluster_prompt(items)
             try:
@@ -2187,6 +2194,8 @@ class ClusterSynthesizer(Worker):
                 results_list = BatchedResponseParser.parse(text, expected_count=len(items))
             except HoldPausedError:
                 raise
+            except (PipelinePausedError, PipelineCancelledError, LLMRequestAborted):
+                raise
             except Exception as e:
                 logger.warning("Batched cluster synthesis failed for %d items: %s", len(items), e)
                 results_list = []
@@ -2218,6 +2227,12 @@ class ClusterSynthesizer(Worker):
                 try:
                     items, results_list = future.result()
                 except HoldPausedError:
+                    raise
+                except (PipelinePausedError, PipelineCancelledError, LLMRequestAborted):
+                    with lock:
+                        self._write_modules(modules)
+                    if cancel_token:
+                        cancel_token.raise_if_cancelled()
                     raise
                 except Exception as e:
                     logger.warning("Batched cluster future failed: %s", e)
@@ -2588,7 +2603,12 @@ class ClusterSynthesizer(Worker):
                         pool.submit(self.synthesize_cluster, cluster, epistemic, edges): cluster
                         for cluster in to_synthesize
                     }
+                    from prep.core.llm_client import LLMRequestAborted
+                    from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
                     for future in as_completed(futures):
+                        if cancel_token and cancel_token.is_cancelled:
+                            self._write_modules(modules)
+                            cancel_token.raise_if_cancelled()
                         try:
                             module = future.result()
                             with lock:
@@ -2601,6 +2621,11 @@ class ClusterSynthesizer(Worker):
                                 if progress_callback:
                                     progress_callback("cluster_synthesis", reused + done_count, total_work, reused)
                         except HoldPausedError:
+                            raise
+                        except (PipelinePausedError, PipelineCancelledError, LLMRequestAborted):
+                            self._write_modules(modules)
+                            if cancel_token:
+                                cancel_token.raise_if_cancelled()
                             raise
                         except Exception as e:
                             logger.warning("Cluster synthesis failed: %s", e)
