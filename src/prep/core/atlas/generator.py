@@ -580,11 +580,11 @@ class CodebaseAtlas(Worker):
         segment_docs: List[SegmentDocument] = []
         from prep.core.prefix_gate import PrefixCacheGate, make_cache_key
         from prep.core.prompt_budget import budget_for_client
-        seg_budget = budget_for_client(self.llm, 16_384)
+        seg_budget = budget_for_client(self.llm, 16_384) if self.llm is not None else None
         shared_prefix = ""
         cache_key = None
         prefix_gate = None
-        if concurrency > 1 and len(segments) > 1 and (seg_budget.window_tokens or 0) >= 250_000:
+        if concurrency > 1 and len(segments) > 1 and seg_budget is not None and (seg_budget.window_tokens or 0) >= 250_000:
             seg_overview = "\n".join(
                 f"- {s.name} ({s.dir_path}, {s.file_count} files)" for s in segments
             )
@@ -609,6 +609,7 @@ class CodebaseAtlas(Worker):
             if concurrency > 1 and len(segments) > 1:
                 import threading
                 from concurrent.futures import ThreadPoolExecutor, as_completed
+                from prep.services.token_telemetry import inherit_telemetry_context
 
                 lock = threading.Lock()
                 done_count = 0
@@ -618,9 +619,10 @@ class CodebaseAtlas(Worker):
                         seg, modules, epistemic, graph_stats, hub_files, segments,
                     )
 
+                wrapped_gen_segment = inherit_telemetry_context(_gen_segment)
                 with ThreadPoolExecutor(max_workers=min(concurrency, len(segments))) as pool:
                     futures = {
-                        pool.submit(_gen_segment, seg): seg
+                        pool.submit(wrapped_gen_segment, seg): seg
                         for seg in segments
                     }
                     for future in as_completed(futures):
@@ -629,6 +631,8 @@ class CodebaseAtlas(Worker):
                             seg_doc = future.result()
                             with lock:
                                 segment_docs.append(seg_doc)
+                        except HoldPausedError:
+                            raise
                         except Exception as e:
                             logger.warning("Failed to generate segment atlas for %s: %s", seg.id, e)
 

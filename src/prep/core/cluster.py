@@ -1938,7 +1938,8 @@ class ClusterSynthesizer(Worker):
             pack_batches_by_budget,
         )
 
-        ep_id = getattr(self.llm, "endpoint_id", None)
+        raw_ep_id = getattr(self.llm, "endpoint_id", None)
+        ep_id = raw_ep_id if isinstance(raw_ep_id, str) and raw_ep_id else None
         ep_url = str(getattr(self.llm, "endpoint_url", "") or "")
         caps = resolve_caps(
             ep_id, self.llm.model, provider=self.llm.provider, endpoint_url=ep_url,

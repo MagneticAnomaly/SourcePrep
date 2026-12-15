@@ -2203,7 +2203,7 @@ class WorkerFactory:
                 llm_client = WorkerFactory._get_llm_client_for_task(
                     "audit", project_root=Path(project.path),
                 )
-                synth = AuditSynthesizer(llm_client, project_name=project.name)
+                synth = AuditSynthesizer(llm_client, project_name=project.name, project_id=project_id)
 
                 # Phase 96F: Source concurrency from the scheduler.  When
                 # the audit stage runs inside a swarm window (it is in

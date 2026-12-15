@@ -231,12 +231,17 @@ def seed_concepts(
             )
         except Exception as exc:
             from prep.services.pipeline.holds import HoldPausedError
-            if isinstance(exc, HoldPausedError):
+            from prep.services.cancellation import PipelineCancelledError
+            if isinstance(exc, (HoldPausedError, PipelineCancelledError)):
                 raise
             logger.warning(
                 "Concept seeding swarm path raised, falling back to sequential",
                 exc_info=True,
             )
+    if cancel_token is not None:
+        return _seed_concepts_sequential(
+            project_id, progress_callback=progress_callback, cancel_token=cancel_token,
+        )
     return _seed_concepts_sequential(project_id, progress_callback=progress_callback)
 
 
@@ -248,6 +253,7 @@ def _seed_concepts_sequential(
     project_id: str,
     *,
     progress_callback: Optional[Callable[[str, int, int], None]] = None,
+    cancel_token: Optional[Any] = None,
 ) -> dict[str, Any]:
     """Non-swarm concept seeding with per-module fan-out via llm_pool.
 
@@ -297,6 +303,7 @@ def _seed_concepts_sequential(
             budget=seeder_budget,
             mode_label="parallel",
             progress_callback=progress_callback,
+            cancel_token=cancel_token,
         )
 
     logger.info(
@@ -311,6 +318,8 @@ def _seed_concepts_sequential(
     ctx_cap = 40_000 if win >= 1_000_000 else (12_000 if win >= 250_000 else 3_500)
 
     def _call_worker(module: dict) -> str | None:
+        if cancel_token and cancel_token.is_cancelled:
+            cancel_token.raise_if_cancelled()
         rel_docs = _relevant_docs_for_module(md_links, project_root, module)
         module_data = _build_module_context(
             module,
@@ -1513,9 +1522,13 @@ def _seed_concepts_window_packed(
 
     parsed_batches: list[dict[str, Any]] = []
     batch_timeout_sec = float(os.environ.get("PREP_CONCEPTS_BATCH_TIMEOUT", "900"))
-    futures = {llm_pool.submit(_run_batch, b): b for b in batches}
+    from prep.services.token_telemetry import inherit_telemetry_context
+    wrapped_run_batch = inherit_telemetry_context(_run_batch)
+    futures = {llm_pool.submit(wrapped_run_batch, b): b for b in batches}
     try:
         for done_idx, fut in enumerate(as_completed(futures, timeout=batch_timeout_sec), start=1):
+            if cancel_token and cancel_token.is_cancelled:
+                cancel_token.raise_if_cancelled()
             parsed_batches.append(fut.result())
             if progress_callback:
                 try:

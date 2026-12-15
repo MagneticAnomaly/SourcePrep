@@ -27,6 +27,8 @@ _telemetry_ctx: contextvars.ContextVar[Optional[Dict[str, str]]] = contextvars.C
 # propagate ContextVars to child threads.  The pipeline processes one stage
 # per project at a time, so this fallback always reflects the active stage.
 _fallback_ctx: Optional[Dict[str, str]] = None
+_fallback_entries: List[tuple[int, Dict[str, str]]] = []
+_fallback_seq = 0
 _fallback_lock = threading.Lock()
 _thread_ctx_local = threading.local()
 
@@ -132,13 +134,15 @@ def set_telemetry_context(project_id: str, task_id: str) -> Iterator[None]:
     Any LLM generation performed within this block will automatically
     log token usage against this project and task.
     """
-    global _fallback_ctx
+    global _fallback_ctx, _fallback_seq
     ctx_data = {"project_id": project_id, "task_id": task_id}
     token = _telemetry_ctx.set(ctx_data)
     prev_local = getattr(_thread_ctx_local, "ctx", None)
     _thread_ctx_local.ctx = ctx_data
     with _fallback_lock:
-        prev_fallback = _fallback_ctx
+        _fallback_seq += 1
+        entry_id = _fallback_seq
+        _fallback_entries.append((entry_id, ctx_data))
         _fallback_ctx = ctx_data
     try:
         yield
@@ -146,7 +150,8 @@ def set_telemetry_context(project_id: str, task_id: str) -> Iterator[None]:
         _telemetry_ctx.reset(token)
         _thread_ctx_local.ctx = prev_local
         with _fallback_lock:
-            _fallback_ctx = prev_fallback
+            _fallback_entries[:] = [(eid, d) for eid, d in _fallback_entries if eid != entry_id]
+            _fallback_ctx = _fallback_entries[-1][1] if _fallback_entries else None
 
 
 @dataclass

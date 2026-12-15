@@ -50,7 +50,7 @@ def _llm_returning(per_scope_outputs: dict[str, str]) -> MagicMock:
     llm = MagicMock()
     def _gen(prompt: str, system: str, **_kwargs):
         for label, output in per_scope_outputs.items():
-            if f"ASSIGNED DIMENSION: {label}" in system:
+            if f"ASSIGNED DIMENSION: {label}" in system or f"YOUR DIMENSION: {label}" in prompt:
                 return (output, 100)
         return ("[]", 50)
     llm.generate = _gen
@@ -175,9 +175,9 @@ def test_swarm_dedups_cross_worker_anchor_overlap(tmp_path):
 def test_swarm_continues_when_one_worker_fails(tmp_path):
     """A worker exception is logged + counted but doesn't sink the swarm."""
     def _llm_one_fails(prompt: str, system: str, **_kwargs):
-        if "ASSIGNED DIMENSION: rules" in system:
+        if "ASSIGNED DIMENSION: rules" in system or "YOUR DIMENSION: rules" in prompt:
             raise RuntimeError("simulated worker failure")
-        if "ASSIGNED DIMENSION: intent" in system:
+        if "ASSIGNED DIMENSION: intent" in system or "YOUR DIMENSION: intent" in prompt:
             return (json.dumps([
                 _concept_json("Survived", "T2", "architecture", ["src/x.py"])
             ]), 100)

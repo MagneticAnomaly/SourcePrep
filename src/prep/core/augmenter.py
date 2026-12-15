@@ -407,7 +407,8 @@ class TraceAugmenter(HoldAwareMixin, Worker):
         from prep.core.prompt_budget import clamp_batch_num_predict
         import time
 
-        ep_id = getattr(self.llm, "endpoint_id", None)
+        raw_ep_id = getattr(self.llm, "endpoint_id", None)
+        ep_id = raw_ep_id if isinstance(raw_ep_id, str) and raw_ep_id else None
         ep_url = str(getattr(self.llm, "endpoint_url", "") or "")
         caps = resolve_caps(
             ep_id, self.llm.model, provider=self.llm.provider, endpoint_url=ep_url,
@@ -2238,14 +2239,14 @@ class TraceAugmenter(HoldAwareMixin, Worker):
                         )
                         augmented[nid] = entry
                         result.augmented += 1
-                else:
-                    entry = self._synthetic_entry(node, reason="narrative_parse_failure")
-                    augmented[nid] = entry
-                    result.synthetic += 1
-                done += 1
+                    else:
+                        entry = self._synthetic_entry(node, reason="narrative_parse_failure")
+                        augmented[nid] = entry
+                        result.synthetic += 1
+                    done += 1
 
-                if progress_callback:
-                    progress_callback("augment_files", done, total_work)
+                    if progress_callback:
+                        progress_callback("augment_files", done, total_work)
 
         return done
 

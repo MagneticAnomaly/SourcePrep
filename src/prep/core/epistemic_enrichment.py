@@ -765,7 +765,8 @@ class EpistemicEnricher(HoldAwareMixin, Worker):
         import time as _time
         from .prompt_budget import budget_for_client
 
-        ep_id = getattr(self.llm, "endpoint_id", None)
+        raw_ep_id = getattr(self.llm, "endpoint_id", None)
+        ep_id = raw_ep_id if isinstance(raw_ep_id, str) and raw_ep_id else None
         ep_url = str(getattr(self.llm, "endpoint_url", "") or "")
         budget = budget_for_client(self.llm, 2048)
 
@@ -922,7 +923,8 @@ class EpistemicEnricher(HoldAwareMixin, Worker):
         )
 
         _concurrency = get_batch_concurrency(self.llm.provider, model=self.llm.model)
-        ep_id = getattr(self.llm, "endpoint_id", None)
+        raw_ep_id = getattr(self.llm, "endpoint_id", None)
+        ep_id = raw_ep_id if isinstance(raw_ep_id, str) and raw_ep_id else None
         ep_url = str(getattr(self.llm, "endpoint_url", "") or "")
         caps = resolve_caps(
             ep_id, self.llm.model, provider=self.llm.provider, endpoint_url=ep_url,

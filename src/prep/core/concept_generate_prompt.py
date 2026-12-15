@@ -111,12 +111,20 @@ the synthesizer downstream will merge cross-dimension findings.
 """
 
 
-def build_generate_system_prompt(scope: WorkerScope) -> str:
+def build_generate_system_prompt(
+    scope: WorkerScope,
+    *,
+    include_scope: bool = True,
+) -> str:
     """Return the cache-first system prompt for one Generate worker.
 
-    Places the large shared ``SYNTH_SYSTEM_PROMPT`` first so every worker shares
-    an identical KV-cache prefix, and appends the short scope orientation last.
+    When ``include_scope=False`` (used by the Generate swarm runner), the system
+    prompt is strictly worker-invariant so the provider KV cache can match
+    through ``system`` AND into ``build_generate_shared_prefix`` in ``user``
+    (where ``YOUR DIMENSION`` and ``CATEGORIES`` appear at the suffix).
     """
+    if not include_scope:
+        return SYNTH_SYSTEM_PROMPT + "\n\n" + _GENERATE_SYSTEM_HEADER.rstrip() + "\n"
     cats = ", ".join(scope.categories)
     scope_block = (
         "\n\n"
@@ -351,9 +359,10 @@ def build_worker_prompt(
     payload: WorkerPayload,
     *,
     window_tokens: int | None = None,
+    include_scope_in_system: bool = True,
 ) -> tuple[str, str]:
     """Return ``(system, user)`` prompts for one Generate worker."""
     return (
-        build_generate_system_prompt(payload.scope),
+        build_generate_system_prompt(payload.scope, include_scope=include_scope_in_system),
         build_generate_user_prompt(payload, window_tokens=window_tokens),
     )

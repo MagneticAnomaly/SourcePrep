@@ -302,7 +302,7 @@ def synthesize_concepts_swarm(
         for scope in scopes
     ]
     prompts = [
-        build_worker_prompt(p, window_tokens=gen_budget.window_tokens)
+        build_worker_prompt(p, window_tokens=gen_budget.window_tokens, include_scope_in_system=False)
         for p in payloads
     ]
     shared_prefix = (

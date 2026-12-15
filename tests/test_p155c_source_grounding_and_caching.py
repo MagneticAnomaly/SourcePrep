@@ -422,3 +422,108 @@ def test_atlas_constant_system_cluster_cache_layout_goalposts_and_stages(tmp_pat
     (cfg_dir / "team_config.json").write_text(json.dumps({"admin_policy": {"model": {"require_local_models": True}}}), encoding="utf-8")
     with pytest.raises(CloudModelBlockedError):
         arm_client_locality_gate(_FakeLLM(), tmp_path, context="audit")
+
+
+# ── Reviewer Fixup Regression Tests ───────────────────────────────────────────
+
+
+def test_review_fixes_system_cache_invariance_telemetry_lifo_cancel_narrative_and_chunk(tmp_path: Path):
+    from prep.core.augmenter import AugmentResult, TraceAugmenter
+    from prep.core.batch_profiles import PROFILE_LARGE
+    from prep.core.concept_generate_grounding import build_worker_scopes
+    from prep.core.concept_generate_prompt import build_worker_payload, build_worker_prompt
+    from prep.core.concept_seeder import seed_concepts
+    from prep.core.concept_synthesizer import Grounding
+    from prep.core.docs_grounding import DocsGrounding
+    from prep.core.llm_client import LLMClient
+    from prep.services.cancellation import PipelineCancelledError
+    from prep.services.token_telemetry import get_active_telemetry_context, set_telemetry_context
+
+    # 1. include_scope_in_system=False makes system prompt byte-identical across workers.
+    g = Grounding(project_name="CacheProj", atlas_summary="Atlas")
+    d = DocsGrounding(version=1, generated_at=0, docs=[], total_candidates_considered=0, selected_count=0)
+    sys_prompts = {
+        build_worker_prompt(build_worker_payload(s, grounding=g, docs=d), include_scope_in_system=False)[0]
+        for s in build_worker_scopes(3)
+    }
+    assert len(sys_prompts) == 1
+
+    # 2. Cross-thread non-LIFO set_telemetry_context leaves thread B's _fallback_ctx intact when A exits first.
+    a_entered = threading.Event()
+    b_entered = threading.Event()
+    a_exited = threading.Event()
+    allow_b_exit = threading.Event()
+
+    def _thread_a():
+        with set_telemetry_context("projA", "taskA"):
+            a_entered.set()
+            assert b_entered.wait(timeout=2.0)
+        a_exited.set()
+
+    def _thread_b():
+        assert a_entered.wait(timeout=2.0)
+        with set_telemetry_context("projB", "taskB"):
+            b_entered.set()
+            assert allow_b_exit.wait(timeout=2.0)
+
+    ta = threading.Thread(target=_thread_a)
+    tb = threading.Thread(target=_thread_b)
+    ta.start()
+    tb.start()
+    assert a_exited.wait(timeout=2.0)
+    ta.join(timeout=2.0)
+    active = get_active_telemetry_context()
+    assert active == {"project_id": "projB", "task_id": "taskB"}
+    allow_b_exit.set()
+    tb.join(timeout=2.0)
+    assert get_active_telemetry_context() is None
+
+    # 3. seed_concepts re-raises PipelineCancelledError instead of falling back sequentially.
+    with (
+        patch("prep.core.concept_seeder.seed_concepts_swarm", side_effect=PipelineCancelledError("cancelled")),
+        patch("prep.core.concept_seeder._seed_concepts_sequential") as seq_mock,
+    ):
+        with pytest.raises(PipelineCancelledError):
+            seed_concepts("p1", prefer_swarm=True)
+        seq_mock.assert_not_called()
+
+    # 4. Narrative multi-item batch processes all parsed entries without overwriting last item.
+    idx_aug = tmp_path / "aug_idx"
+    idx_aug.mkdir()
+    doc_a = tmp_path / "a.md"
+    doc_b = tmp_path / "b.md"
+    doc_a.write_text("# Doc A\nAlpha content\n", encoding="utf-8")
+    doc_b.write_text("# Doc B\nBeta content\n", encoding="utf-8")
+
+    class _NarrLLM:
+        provider = "openai-compatible"
+        model = "subq-savant-1.4"
+        endpoint_id = None
+        endpoint_url = "https://api.subq.ai/v1"
+
+        def generate(self, *a, **kw):
+            return json.dumps([
+                {"id": 1, "summary": "Summary A", "doc_type": "guide", "doc_status": "active", "confidence": 0.9},
+                {"id": 2, "summary": "Summary B", "doc_type": "reference", "doc_status": "active", "confidence": 0.9},
+            ]), 100
+
+    aug = TraceAugmenter(index_dir=idx_aug, repo_root=str(tmp_path), llm_client=_NarrLLM(), batch_profile=PROFILE_LARGE)
+    node_a = {"id": "file:a.md", "kind": "file", "file_path": "a.md", "language": "markdown", "file_size": 30}
+    node_b = {"id": "file:b.md", "kind": "file", "file_path": "b.md", "language": "markdown", "file_size": 30}
+    nodes_by_id = {"file:a.md": node_a, "file:b.md": node_b}
+    augmented_out = {}
+    res = AugmentResult()
+    done = aug._augment_files_batched(
+        [node_a, node_b], [], nodes_by_id, augmented_out, res, done=0, total_work=2,
+    )
+    assert done == 2
+    assert res.augmented == 2
+    assert res.synthetic == 0
+    assert augmented_out["file:b.md"].summary == "Summary B"
+
+    # 5. LLMClient.generate guarantees on_first_chunk fires for non-OpenAI provider (e.g., anthropic).
+    fired = []
+    client = LLMClient(endpoint_url="https://api.anthropic.com", model="claude-sonnet-4-6", provider="anthropic", api_key="k")
+    with patch.object(client, "_generate_internal", return_value=("ok", 5)):
+        client.generate("hi", on_first_chunk=lambda: fired.append(True))
+    assert fired == [True]

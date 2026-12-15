@@ -25,9 +25,10 @@ logger = logging.getLogger(__name__)
 class AuditSynthesizer:
     """LLM-based synthesis of audit findings into markdown documents."""
 
-    def __init__(self, llm_client: Any, project_name: str = ""):
+    def __init__(self, llm_client: Any, project_name: str = "", *, project_id: str = ""):
         self.llm = llm_client
         self.project_name = project_name
+        self.project_id = project_id
         self._active_shared_prefix: str = ""
         self._active_cache_key: Optional[str] = None
         self._active_prefix_gate: Optional[Any] = None
@@ -147,7 +148,8 @@ class AuditSynthesizer:
             system = legacy_system
 
         budget = self._active_audit_budget or budget_for_client(self.llm, 8192)
-        ep_id = getattr(self.llm, "endpoint_id", None)
+        raw_ep_id = getattr(self.llm, "endpoint_id", None)
+        ep_id = raw_ep_id if isinstance(raw_ep_id, str) and raw_ep_id else None
         ep_url = str(getattr(self.llm, "endpoint_url", "") or "")
         provider = str(getattr(self.llm, "provider", "") or "")
 
@@ -175,6 +177,9 @@ class AuditSynthesizer:
             gate.wait_for_warm()
 
         try:
+            from prep.services.pipeline.holds import hold_paused_for_llm, raise_hold_paused_for_llm
+            if hold_paused_for_llm(self.llm, self.project_id, logger):
+                raise_hold_paused_for_llm(self.llm, self.project_id)
             text, _tokens = call_llm_with_cache(
                 self.llm,
                 prompt=prompt,
@@ -329,10 +334,13 @@ class AuditSynthesizer:
             progress_callback("audit_synthesizing", 0, total)
 
         completed = 0
+        from prep.services.pipeline.holds import HoldPausedError
+        from prep.services.token_telemetry import inherit_telemetry_context
+        wrapped_run = inherit_telemetry_context(self._run_generator)
         with ThreadPoolExecutor(max_workers=max_workers) as executor:
             future_to_idx = {
                 executor.submit(
-                    self._run_generator, name, title, gen_fn, result, ctx,
+                    wrapped_run, name, title, gen_fn, result, ctx,
                     spaghetti=spaghetti,
                 ): i
                 for i, (name, title, gen_fn) in enumerate(generators)
@@ -341,6 +349,8 @@ class AuditSynthesizer:
                 idx = future_to_idx[future]
                 try:
                     documents[idx] = future.result()
+                except HoldPausedError:
+                    raise
                 except Exception as e:
                     # _run_generator already catches generator errors and
                     # returns a fallback. Reaching here means a deeper
@@ -378,6 +388,7 @@ class AuditSynthesizer:
         ``_gen_summary`` and ``_gen_tech_debt``) get the data; others
         ignore the kwarg via ``inspect``-free duck-typing — see below.
         """
+        from prep.services.pipeline.holds import HoldPausedError
         try:
             # Generators that opt in to spaghetti accept it as a kwarg.
             # Use inspect.signature to detect support so we don't swallow
@@ -426,6 +437,8 @@ class AuditSynthesizer:
             )
             logger.info("Generated %s (%d chars)", name, len(content))
             return doc
+        except HoldPausedError:
+            raise
         except Exception as e:
             logger.warning("Failed to generate %s: %s", name, e)
             return self._structural_fallback(name, title, result, ctx)

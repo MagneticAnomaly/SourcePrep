@@ -875,6 +875,17 @@ class LLMClient:
         except Exception:
             est_input_tokens = max(1, (len(prompt) + len(system or "")) // 4) if prompt else 0
 
+        fired_first_chunk = False
+
+        def _once_first_chunk() -> None:
+            nonlocal fired_first_chunk
+            if not fired_first_chunk:
+                fired_first_chunk = True
+                if on_first_chunk is not None:
+                    on_first_chunk()
+
+        chunk_cb = _once_first_chunk if on_first_chunk is not None else None
+
         if node_id is None:
             self._track_active("start")
             try:
@@ -886,9 +897,14 @@ class LLMClient:
                     reasoning_effort=reasoning_effort,
                     prompt_cache_key=prompt_cache_key,
                     stream=stream,
-                    on_first_chunk=on_first_chunk,
+                    on_first_chunk=chunk_cb,
                 )
             finally:
+                if chunk_cb is not None and not fired_first_chunk:
+                    try:
+                        chunk_cb()
+                    except Exception:
+                        pass
                 self._track_active("stop")
 
         from prep.services.pipeline.scheduler import pipeline_scheduler
@@ -968,9 +984,14 @@ class LLMClient:
                     reasoning_effort=reasoning_effort,
                     prompt_cache_key=prompt_cache_key,
                     stream=stream,
-                    on_first_chunk=on_first_chunk,
+                    on_first_chunk=chunk_cb,
                 )
             finally:
+                if chunk_cb is not None and not fired_first_chunk:
+                    try:
+                        chunk_cb()
+                    except Exception:
+                        pass
                 self._track_active("stop")
                 self._thread_local.gate_lease = None
                 if lease.token is not token:
