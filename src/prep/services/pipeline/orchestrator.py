@@ -328,6 +328,7 @@ class PipelineStart:
     outcome: str
     group: str | None = None
     detail: str = ""
+    code: str = ""
 
     @property
     def started(self) -> bool:
@@ -389,10 +390,11 @@ class PipelineOrchestrator:
         self._crashed_runs: list[Any] = []
         # Phase 49: per-run metadata objects
         self._run_metadata: dict[tuple[str, str], Any] = {}  # (project_id, group) → PipelineRunMetadata
-        # Why the locality gate last refused a project, keyed by project id.
+        # Why the locality or budget gate last refused a project, keyed by project id.
         # The routes consume this so a refusal reaches the API caller as
         # itself instead of being mistaken for "nothing to do".
         self._gate_refusals: dict[str, str] = {}
+        self._gate_refusal_codes: dict[str, str] = {}
         # Phase 53: track which projects are in incremental mode
         self._incremental_runs: set[str] = set()
         # Phase 53+: changed file paths for incremental structural rebuilds
@@ -1397,6 +1399,7 @@ class PipelineOrchestrator:
             )
             logger.error("[%s] %s", project_id, reason)
             self._gate_refusals[project_id] = reason
+            self._gate_refusal_codes[project_id] = "MODEL_LOCALITY_BLOCKED"
             return True
 
         violations = find_nonlocal_slot_targets(llm_config, policy)
@@ -1411,15 +1414,25 @@ class PipelineOrchestrator:
         for line in violations:
             logger.error("[%s]   %s", project_id, line)
         self._gate_refusals[project_id] = header + "\n" + "\n".join(f"  {v}" for v in violations)
+        self._gate_refusal_codes[project_id] = "MODEL_LOCALITY_BLOCKED"
         return True
 
     def consume_gate_refusal(self, project_id: str) -> str | None:
-        """Return and clear why the locality gate last refused this project.
+        """Return and clear why a gate last refused this project.
 
         Consumed, not read: a stale reason must not be replayed against a
         later, unrelated refusal.
         """
+        self._gate_refusal_codes.pop(project_id, None)
         return self._gate_refusals.pop(project_id, None)
+
+    def consume_gate_refusal_detail(self, project_id: str) -> tuple[str, str] | None:
+        """Return and clear ``(code, reason)`` for the last gate refusal."""
+        reason = self._gate_refusals.pop(project_id, None)
+        code = self._gate_refusal_codes.pop(project_id, None)
+        if not reason:
+            return None
+        return (code or "MODEL_LOCALITY_BLOCKED", reason)
 
     def run_deep_enrichment(self, project_id: str, force_from_start: bool = False) -> bool:
         """Start the Deep Enrichment group (stages 6-11).
@@ -1438,6 +1451,8 @@ class PipelineOrchestrator:
         if self._rollback_refuses_start(project_id, "deep_enrichment"):
             return False
         if self._locality_gate_blocks(project_id, "deep_enrichment"):
+            return False
+        if self._budget_blocks_start(project_id, "deep_enrichment"):
             return False
         # Before the force flag, the wipe or any store clear: a refused
         # rebuild must leave a live run exactly as it was.
@@ -1574,6 +1589,8 @@ class PipelineOrchestrator:
         if self._rollback_refuses_start(project_id, "finalize"):
             return False
         if self._locality_gate_blocks(project_id, "finalize"):
+            return False
+        if self._budget_blocks_start(project_id, "finalize"):
             return False
         from .stages import FINALIZE_STAGES
         # Don't start finalize while enrich is active or paused (F-64)
@@ -1947,6 +1964,7 @@ class PipelineOrchestrator:
         # read as this one's. The thread-local attempt ID distinguishes a
         # continuation from a fresh forced start over a paused old attempt.
         self._gate_refusals.pop(project_id, None)
+        self._gate_refusal_codes.pop(project_id, None)
         previous_attempt = getattr(self._parking, "rebuild_attempt_id", None)
         self._parking.rebuild_attempt_id = rebuild_attempt_id
         last_group: str | None = None
@@ -1969,8 +1987,12 @@ class PipelineOrchestrator:
                     logger.info("[%s] Pipeline continues with %s (reason=%s)", project_id, group, reason)
                     return PipelineStart("started", group)
                 refusal = self._gate_refusals.pop(project_id, None)
+                refusal_code = self._gate_refusal_codes.pop(project_id, None)
                 if refusal:
-                    return PipelineStart("refused", group, refusal)
+                    return PipelineStart(
+                        "refused", group, refusal,
+                        code=refusal_code or "MODEL_LOCALITY_BLOCKED",
+                    )
                 logger.info("[%s] %s has nothing to do — continuing", project_id, group)
                 last_group = group
             blocker = self._start_blocker(project_id)
@@ -2987,8 +3009,7 @@ class PipelineOrchestrator:
 
         return is_auto_run_enabled(project_id)
 
-    @staticmethod
-    def _budget_blocks_start(project_id: str, group: str) -> bool:
+    def _budget_blocks_start(self, project_id: str, group: str) -> bool:
         """Return True if enterprise admin_policy monthly/project budget blocks start."""
         try:
             from pathlib import Path
@@ -3001,10 +3022,13 @@ class PipelineOrchestrator:
                 return False
             status = check_budget(project_id=project_id, project_root=Path(proj_path))
             if not status.allowed:
+                reason = f"Refusing {group}: {status.reason or 'budget policy limit exceeded'}"
                 logger.warning(
                     "[%s] Blocking %s start due to budget policy: %s",
                     project_id, group, status.reason,
                 )
+                self._gate_refusals[project_id] = reason
+                self._gate_refusal_codes[project_id] = "BUDGET_EXCEEDED"
                 return True
         except Exception:
             pass

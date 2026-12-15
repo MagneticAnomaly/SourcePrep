@@ -65,43 +65,102 @@ def test_additive_always_reasoning_budget_and_item_cap():
     assert clamp_batch_num_predict(4000, ollama_caps, item_count=1) == 4000
 
 
-def test_scheduler_refund_tpm_on_retry_and_concurrent_requests_hint(monkeypatch):
-    from prep.services.pipeline.scheduler import PipelineScheduler
+def test_scheduler_refund_tpm_on_retry_and_catalog_discovery_seed(monkeypatch):
+    from prep.services.pipeline.scheduler import PipelineScheduler, concurrency_store
 
-    endpoints = [
-        {"id": "subq", "provider": "openai-compatible", "url": "https://api.subq.ai/v1", "cloud_concurrency": 20},
+    # 1) Fresh Auto slot seeded with 10 starts at 10 and grows past 10 under demand; 429 lowers & holds it
+    endpoints_auto = [
+        {"id": "subq", "provider": "openai-compatible", "url": "https://api.subq.ai/v1", "cloud_concurrency": 0},
     ]
     monkeypatch.setattr(
         "prep.services.settings_store.settings.get",
-        lambda key, default=None: {"saved_endpoints": endpoints} if key == "llm_config" else default,
+        lambda key, default=None: {"saved_endpoints": endpoints_auto} if key == "llm_config" else default,
     )
     sched = PipelineScheduler()
     clock = {"now": 2000.0}
     sched._now = lambda: clock["now"]  # type: ignore[method-assign]
     sched.sync_endpoint_concurrency()
 
-    # Cap requests via concurrent_requests hint even when user saved 20
+    assert sched.seed_adaptive_initial_limit("cloud:subq", 10) is True
+    slot = sched._slots["cloud:subq"]
+    assert slot.current_limit == 10
+    assert slot.discovered_ceiling is None
+    assert slot.dynamic_capacity == 10
+
     sched.configure_node_token_limits(
         "cloud:subq",
         max_concurrent_input_tokens=5_000_000,
         input_tpm_limit=5_000_000,
-        max_concurrent_requests=10,
+        model="subq-savant-1.4",
         overwrite=True,
     )
-    assert sched._slots["cloud:subq"].dynamic_capacity <= 10
 
-    # Rejected attempt refunded from 60s TPM window on retry
-    tok1 = sched.acquire_request("cloud:subq", timeout=0.2, estimated_input_tokens=4_000_000)
+    # Simulate queued demand (10 in-flight + waiting waiter) and a full round of 10 successes -> grows past 10
+    tokens = [
+        sched.acquire_request("cloud:subq", timeout=0.2, estimated_input_tokens=100, model="subq-savant-1.4")
+        for _ in range(10)
+    ]
+    assert all(t is not None for t in tokens)
+    slot.peak_in_flight = 10
+    slot.waiting_requests = 1
+    for _ in range(10):
+        sched.record_throughput("cloud:subq", outcome="success")
+    slot.waiting_requests = 0
+    assert slot.current_limit > 10
+    assert slot.dynamic_capacity > 10
+
+    # A 429 lowers current_limit and sets/holds discovered_ceiling
+    sched.record_throughput("cloud:subq", is_429_or_timeout=True, outcome="rate_limited")
+    assert slot.current_limit < 11
+    assert slot.discovered_ceiling == slot.current_limit
+    for t in tokens:
+        sched.release_request(t, refund_tpm=False)
+
+    # 2) User ceiling 4 wins over catalog seed 10; user ceiling 20 is NOT pulled down to 10
+    for user_cap in (4, 20):
+        monkeypatch.setattr(
+            "prep.services.settings_store.settings.get",
+            lambda key, default=None, cap=user_cap: {
+                "saved_endpoints": [
+                    {"id": f"subq-{cap}", "provider": "openai-compatible", "url": "https://api.subq.ai/v1", "cloud_concurrency": cap},
+                ]
+            } if key == "llm_config" else default,
+        )
+        s_cap = PipelineScheduler()
+        s_cap.sync_endpoint_concurrency()
+        nid = f"cloud:subq-{user_cap}"
+        assert s_cap.seed_adaptive_initial_limit(nid, 10) is False
+        assert s_cap._slots[nid].dynamic_capacity == user_cap
+
+    # 3) Hydrated ConcurrencyStore record keeps precedence over catalog seed 10
+    monkeypatch.setattr(
+        "prep.services.settings_store.settings.get",
+        lambda key, default=None: {"saved_endpoints": endpoints_auto} if key == "llm_config" else default,
+    )
+    store = concurrency_store()
+    monkeypatch.setattr(
+        store,
+        "load_full",
+        lambda nid, tier: {"ceiling": 7, "locked_until": 0.0, "algo_version": 2},
+    )
+    s_hyd = PipelineScheduler()
+    s_hyd._now = lambda: clock["now"]  # type: ignore[method-assign]
+    s_hyd.sync_endpoint_concurrency()
+    assert s_hyd.seed_adaptive_initial_limit("cloud:subq", 10) is False
+    assert s_hyd._slots["cloud:subq"].dynamic_capacity == 7
+
+    # 4) Rejected 429 attempt refunded from 60s TPM window on retry
+    tok1 = sched.acquire_request("cloud:subq", timeout=0.2, estimated_input_tokens=4_000_000, model="subq-savant-1.4")
     assert tok1 is not None
     sched.release_request(tok1, refund_tpm=True)
 
     # Should still have full 5M TPM available (no double-charge!)
-    tok2 = sched.acquire_request("cloud:subq", timeout=0.2, estimated_input_tokens=4_000_000)
+    tok2 = sched.acquire_request("cloud:subq", timeout=0.2, estimated_input_tokens=4_000_000, model="subq-savant-1.4")
     assert tok2 is not None
     sched.release_request(tok2, refund_tpm=False)
 
     # Completed request stays in TPM window -> next 2M request blocked inside 60s
-    assert sched.acquire_request("cloud:subq", timeout=0.05, estimated_input_tokens=2_000_000) is None
+    assert sched.acquire_request("cloud:subq", timeout=0.05, estimated_input_tokens=2_000_000, model="subq-savant-1.4") is None
 
 
 def test_llm_client_strips_multiple_400_params_and_closes_retries(monkeypatch):
@@ -202,7 +261,7 @@ def test_subq_concurrency_limits_entry_and_reasoning_leaks():
     limits = json.loads(Path("src/prep/data/concurrency_limits.json").read_text())
     subq = limits["providers"]["subquadratic"]
     assert subq["match"][0]["hosts"] == ["subq.ai"]
-    assert subq["tiers"][0]["concurrent"] == 10
+    assert subq["tiers"] == []
 
     import prep.server as server_mod
     assert server_mod.TASK_TO_SLOT["agent"] == "large"

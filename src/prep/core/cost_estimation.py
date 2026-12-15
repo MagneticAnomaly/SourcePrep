@@ -260,6 +260,7 @@ def estimate_usage_cost(usage: Dict[str, Any]) -> Dict[str, Any]:
     """
     by_model = usage.get("by_model", {})
     exact_by_model = usage.get("exact_cost_by_model") or {}
+    unpriced_by_model = usage.get("unpriced_tokens_by_model") or {}
     total_cost = 0.0
     model_costs: Dict[str, float] = {}
     unknown_models: list = []
@@ -267,8 +268,16 @@ def estimate_usage_cost(usage: Dict[str, Any]) -> Dict[str, Any]:
     for model, tokens in by_model.items():
         if model in exact_by_model and exact_by_model[model] is not None:
             cost = float(exact_by_model[model])
-            total_cost += cost
-            model_costs[model] = cost
+            unpriced = int(unpriced_by_model.get(model, 0)) if isinstance(unpriced_by_model, dict) else 0
+            if unpriced > 0:
+                est = estimate_cost(unpriced, model)
+                if est["pricing_found"]:
+                    cost += float(est["estimated_cost_usd"])
+                elif cost == 0.0:
+                    unknown_models.append(model)
+            rounded = round(cost, 6)
+            total_cost += rounded
+            model_costs[model] = rounded
             continue
         est = estimate_cost(tokens, model)
         if est["pricing_found"]:

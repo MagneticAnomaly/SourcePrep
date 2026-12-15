@@ -336,9 +336,13 @@ def _raise_for_unstarted(result: Any) -> None:
     if result.outcome == "rollback":
         _raise_rollback_in_progress(result.detail or None)
     if result.outcome == "refused":
+        raw_code = getattr(result, "code", "")
+        code = raw_code if isinstance(raw_code, str) and raw_code else (
+            "MODEL_LOCALITY_BLOCKED" if result.group else "PROJECT_LOCKED"
+        )
         raise ApiException(
             status_code=403,
-            code="MODEL_LOCALITY_BLOCKED" if result.group else "PROJECT_LOCKED",
+            code=code,
             message=result.detail or "This project cannot run its pipeline.",
         )
     if result.outcome == "running":
@@ -423,7 +427,7 @@ def _raise_if_rebuild_blocked(project_id: str, group: str) -> None:
 
 
 def _raise_if_locality_blocked(project_id: str) -> None:
-    """Surface a locality-gate refusal as itself.
+    """Surface a locality or budget gate refusal as itself.
 
     The orchestrator's run_* methods return False for several unrelated
     reasons -- already running, another group busy, nothing to do -- and the
@@ -432,6 +436,22 @@ def _raise_if_locality_blocked(project_id: str) -> None:
     reset a pipeline that was deliberately stopped.
     """
     from prep.services.pipeline_orchestrator import pipeline_orchestrator
+
+    consume_detail = getattr(pipeline_orchestrator, "consume_gate_refusal_detail", None)
+    detail = consume_detail(project_id) if callable(consume_detail) else None
+    if (
+        isinstance(detail, tuple)
+        and len(detail) == 2
+        and isinstance(detail[0], str)
+        and isinstance(detail[1], str)
+        and detail[0]
+        and detail[1]
+    ):
+        raise ApiException(
+            status_code=403,
+            code=detail[0],
+            message=detail[1],
+        )
 
     consume = getattr(pipeline_orchestrator, "consume_gate_refusal", None)
     reason = consume(project_id) if consume else None

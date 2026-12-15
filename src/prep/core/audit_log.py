@@ -410,7 +410,12 @@ class AuditLog:
         by_model_sql = f"""
             SELECT COALESCE(NULLIF(json_extract(details, '$.model'), ''), 'unknown'),
                    COALESCE(SUM(CAST(json_extract(details, '$.tokens') AS INTEGER)), 0),
-                   COALESCE(SUM(CAST(json_extract(details, '$.cost_usd') AS REAL)), 0.0)
+                   COALESCE(SUM(CAST(json_extract(details, '$.cost_usd') AS REAL)), 0.0),
+                   COALESCE(SUM(CASE WHEN json_extract(details, '$.cost_usd') IS NULL
+                                     THEN CAST(json_extract(details, '$.tokens') AS INTEGER)
+                                     ELSE 0 END), 0),
+                   COALESCE(SUM(CASE WHEN json_extract(details, '$.cost_usd') IS NOT NULL
+                                     THEN 1 ELSE 0 END), 0)
             FROM audit_log {where} AND json_extract(details, '$.tokens') IS NOT NULL
             GROUP BY 1
         """
@@ -436,11 +441,16 @@ class AuditLog:
         cost_usd = round(float(row[6] or 0.0), 6) if row else 0.0
 
         by_provider = {str(p or "unknown"): int(t or 0) for p, t in prov_rows}
-        by_model = {str(m or "unknown"): int(t or 0) for m, t, _c in model_rows}
+        by_model = {str(m or "unknown"): int(t or 0) for m, t, _c, _u, _n in model_rows}
         exact_cost_by_model = {
             str(m or "unknown"): round(float(c or 0.0), 6)
-            for m, _t, c in model_rows
-            if c is not None and float(c) > 0.0
+            for m, _t, c, _u, priced_count in model_rows
+            if priced_count and int(priced_count) > 0
+        }
+        unpriced_tokens_by_model = {
+            str(m or "unknown"): int(unpriced or 0)
+            for m, _t, _c, unpriced, _p in model_rows
+            if unpriced and int(unpriced) > 0
         }
         by_stage = {str(s or "unknown"): int(t or 0) for s, t in stage_rows}
 
@@ -452,6 +462,7 @@ class AuditLog:
             "reasoning_tokens": reasoning_tokens,
             "cost_usd": cost_usd,
             "exact_cost_by_model": exact_cost_by_model,
+            "unpriced_tokens_by_model": unpriced_tokens_by_model,
             "call_count": call_count,
             "by_provider": by_provider,
             "by_model": by_model,

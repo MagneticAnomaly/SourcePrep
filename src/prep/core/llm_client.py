@@ -150,7 +150,7 @@ class _GateLease:
     takes a new one; it is None while no lease is held.
     """
 
-    __slots__ = ("node_id", "token", "strict", "estimated_input_tokens")
+    __slots__ = ("node_id", "token", "strict", "estimated_input_tokens", "model")
 
     def __init__(
         self,
@@ -158,11 +158,13 @@ class _GateLease:
         token: Any,
         strict: bool,
         estimated_input_tokens: int = 0,
+        model: Optional[str] = None,
     ) -> None:
         self.node_id = node_id
         self.token = token
         self.strict = strict
         self.estimated_input_tokens = estimated_input_tokens
+        self.model = model
 
 
 # ── Output safety guards ──────────────────────────────────────────────
@@ -827,6 +829,7 @@ class LLMClient:
         strict: bool,
         *,
         estimated_input_tokens: int = 0,
+        model: Optional[str] = None,
     ) -> Any:
         """Take a request-gate lease outside ``generate()``'s own (a retry
         taking its lease back). Raises LLMRequestAborted on abort and
@@ -843,6 +846,7 @@ class LLMClient:
                 timeout=None if has_hook else _STRICT_CALLER_TIMEOUT_S,
                 abort=self._abort_requested if has_hook else None,
                 estimated_input_tokens=estimated_input_tokens,
+                model=model,
             )
             if token is None:
                 if self._abort_requested():
@@ -854,7 +858,7 @@ class LLMClient:
                 )
             return token
         return pipeline_scheduler.acquire_request(
-            node_id, timeout=_REQUEST_GATE_TIMEOUT_S,
+            node_id, timeout=_REQUEST_GATE_TIMEOUT_S, model=model,
         )
 
     def generate(
@@ -931,11 +935,14 @@ class LLMClient:
                     self.endpoint_id, self.model,
                     provider=self.provider, endpoint_url=self.endpoint_url,
                 )
+                pipeline_scheduler.seed_adaptive_initial_limit(
+                    node_id, caps.rate_limits.concurrent_requests,
+                )
                 pipeline_scheduler.configure_node_token_limits(
                     node_id,
                     max_concurrent_input_tokens=caps.rate_limits.concurrent_input_tokens,
                     input_tpm_limit=caps.rate_limits.input_tpm,
-                    max_concurrent_requests=caps.rate_limits.concurrent_requests,
+                    model=self.model,
                     overwrite=True,
                 )
             except Exception:
@@ -950,10 +957,11 @@ class LLMClient:
                 timeout=None if has_hook else _STRICT_CALLER_TIMEOUT_S,
                 abort=self._abort_requested if has_hook else None,
                 estimated_input_tokens=est_input_tokens,
+                model=self.model,
             )
         else:
             gate = pipeline_scheduler.acquire_request_ctx(
-                node_id, timeout=_REQUEST_GATE_TIMEOUT_S,
+                node_id, timeout=_REQUEST_GATE_TIMEOUT_S, model=self.model,
             )
         with gate as token:
             if token is None:
@@ -980,7 +988,7 @@ class LLMClient:
                     )
             # A retry gives the lease up for its wait and takes a new one;
             # the lease on this thread is whichever it holds now.
-            lease = _GateLease(node_id, token, strict, est_input_tokens)
+            lease = _GateLease(node_id, token, strict, est_input_tokens, model=self.model)
             self._thread_local.gate_lease = lease
             self._track_active("start")
             try:
@@ -1072,7 +1080,10 @@ class LLMClient:
                     pass
             if lease is not None and lease.token is not None:
                 from prep.services.pipeline.scheduler import pipeline_scheduler
-                pipeline_scheduler.release_request(lease.token, refund_tpm=True)
+                pipeline_scheduler.release_request(
+                    lease.token,
+                    refund_tpm=(response.status_code == 429),
+                )
                 lease.token = None
             if not policy.sleep(decision.delay, abort=self._abort_requested):
                 raise LLMRequestAborted(
@@ -1089,6 +1100,7 @@ class LLMClient:
                     lease.node_id,
                     lease.strict,
                     estimated_input_tokens=lease.estimated_input_tokens,
+                    model=lease.model,
                 )
 
     def _generate_internal(

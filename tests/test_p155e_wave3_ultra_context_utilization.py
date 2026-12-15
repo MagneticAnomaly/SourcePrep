@@ -438,7 +438,7 @@ def test_review_fixups_pause_cancel_abort_propagation_and_rule1_caps(tmp_path: P
     with pytest.raises(PipelinePausedError):
         aug._llm_generate_with_retry("hi", system="sys", label="a.py", max_retries=2)
 
-    # P2 #9: Scheduler configure_node_token_limits(overwrite=True) clears stale 2D limits on model switch
+    # P2 #9: Scheduler configure_node_token_limits(overwrite=True, model=...) isolates & clears per-model 2D limits on switch
     endpoints = [
         {"id": "subq", "provider": "openai-compatible", "url": "https://api.subq.ai/v1", "cloud_concurrency": 20},
     ]
@@ -449,12 +449,11 @@ def test_review_fixups_pause_cancel_abort_propagation_and_rule1_caps(tmp_path: P
     sched = PipelineScheduler()
     sched.sync_endpoint_concurrency()
     sched.configure_node_token_limits(
-        "cloud:subq", max_concurrent_input_tokens=5_000_000, input_tpm_limit=5_000_000, max_concurrent_requests=10, overwrite=True,
+        "cloud:subq", max_concurrent_input_tokens=5_000_000, input_tpm_limit=5_000_000, model="subq-savant-1.4", overwrite=True,
     )
     sched.configure_node_token_limits(
-        "cloud:subq", max_concurrent_input_tokens=None, input_tpm_limit=None, max_concurrent_requests=None, overwrite=True,
+        "cloud:subq", max_concurrent_input_tokens=None, input_tpm_limit=None, model="subq-savant-1.4", overwrite=True,
     )
     slot = sched._slots["cloud:subq"]
-    assert slot.max_concurrent_input_tokens is None
-    assert slot.input_tpm_limit is None
-    assert slot.model_concurrent_limit is None
+    assert slot._model_buckets["subq-savant-1.4"].max_concurrent_input_tokens is None
+    assert slot._model_buckets["subq-savant-1.4"].input_tpm_limit is None

@@ -906,8 +906,33 @@ def _selective_reset_with_barrier(
     barrier_scope: str,
     clear_antibodies: bool = False,
 ) -> Dict[str, Any]:
-    """Run _selective_delete, write a reset barrier, and optionally clear antibodies."""
+    """Run pre-flight checks, write a reset barrier, clear antibodies if requested, then delete."""
+    from prep.server import _is_project_trace_building, _require_project
     from prep.services.pipeline.recovery import write_reset_barrier
+
+    _require_project(project_id)
+    _raise_if_rollback_in_progress(project_id)
+
+    if _is_project_trace_building(project_id):
+        raise ApiException(
+            status_code=409,
+            code="PIPELINE_RUNNING",
+            message=f"Cannot reset {label} while pipeline is running",
+        )
+
+    for state_map, state_label in [
+        (_deep_analysis_state, "deep analysis"),
+        (_epistemic_state, "epistemic enrichment"),
+        (_cluster_state, "cluster synthesis"),
+        (_deepening_state, "deepening loop"),
+    ]:
+        state = state_map.get(project_id)
+        if state and state.get("thread") and state["thread"].is_alive():
+            raise ApiException(
+                status_code=409,
+                code="PIPELINE_RUNNING",
+                message=f"Cannot reset {label} while {state_label} is running",
+            )
 
     if not write_reset_barrier(project_id, reason=barrier_reason, scope=barrier_scope):
         raise ApiException(

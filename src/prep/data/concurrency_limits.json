@@ -137,10 +137,8 @@
       "capacity_model": "adaptive",
       "match": [{"providers": ["openai-compatible"], "hosts": ["subq.ai"]}],
       "auto_detect": true,
-      "auto_detect_reason": "Adapts to demand, 429 rejections, 5M concurrent input tokens, and 10-concurrent org ceiling",
-      "tiers": [
-        {"tier_key": "default", "tier_label": "Org Default (10 concurrent)", "concurrent": 10, "source_url": "https://api.subq.ai"}
-      ]
+      "auto_detect_reason": "Adapts to demand and 429 rejections (seeds fresh slots at 10 concurrent for SubQ models; enforces 5M concurrent input-token and 60s input-TPM pacing)",
+      "tiers": []
     },
     "google_gemini": {
       "label": "Google Gemini",
