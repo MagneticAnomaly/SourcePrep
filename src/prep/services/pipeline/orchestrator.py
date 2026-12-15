@@ -2465,6 +2465,8 @@ class PipelineOrchestrator:
         # project onto a cloud model mid-run.
         if group != "fast_sync" and self._locality_gate_blocks(project_id, group):
             return False
+        if group != "fast_sync" and self._budget_blocks_start(project_id, group):
+            return False
 
         with self._lock:
             if project_id in self._rollback_fences:
@@ -2985,6 +2987,29 @@ class PipelineOrchestrator:
 
         return is_auto_run_enabled(project_id)
 
+    @staticmethod
+    def _budget_blocks_start(project_id: str, group: str) -> bool:
+        """Return True if enterprise admin_policy monthly/project budget blocks start."""
+        try:
+            from pathlib import Path
+            from prep.core.budget_enforcement import check_budget
+            from prep.services.project_helpers import require_project
+
+            proj = require_project(project_id)
+            proj_path = getattr(proj, "path", None)
+            if not proj_path:
+                return False
+            status = check_budget(project_id=project_id, project_root=Path(proj_path))
+            if not status.allowed:
+                logger.warning(
+                    "[%s] Blocking %s start due to budget policy: %s",
+                    project_id, group, status.reason,
+                )
+                return True
+        except Exception:
+            pass
+        return False
+
     def _start_group(
         self, project_id: str, group: str, stages: list[StageId],
         chain_deep: bool = False, resume_from: int = 0, *, rebuild: bool = False,
@@ -3011,6 +3036,8 @@ class PipelineOrchestrator:
         # system_config scopes and embedding runs locally, so a restricted
         # project can still index and embed its tree.
         if group != "fast_sync" and self._locality_gate_blocks(project_id, group):
+            return False
+        if group != "fast_sync" and self._budget_blocks_start(project_id, group):
             return False
 
         with self._lock:

@@ -254,14 +254,22 @@ def estimate_cost(
 def estimate_usage_cost(usage: Dict[str, Any]) -> Dict[str, Any]:
     """Estimate total cost from a get_token_usage() result.
 
-    Takes the output of AuditLog.get_token_usage() and adds cost estimates.
+    Prefers exact recorded ``cost_usd`` / ``exact_cost_by_model`` (which
+    accounts for split prompt/cached/completion pricing) whenever available,
+    falling back to the token-ratio heuristic per model only when missing.
     """
     by_model = usage.get("by_model", {})
+    exact_by_model = usage.get("exact_cost_by_model") or {}
     total_cost = 0.0
     model_costs: Dict[str, float] = {}
     unknown_models: list = []
 
     for model, tokens in by_model.items():
+        if model in exact_by_model and exact_by_model[model] is not None:
+            cost = float(exact_by_model[model])
+            total_cost += cost
+            model_costs[model] = cost
+            continue
         est = estimate_cost(tokens, model)
         if est["pricing_found"]:
             cost = est["estimated_cost_usd"]
@@ -269,6 +277,9 @@ def estimate_usage_cost(usage: Dict[str, Any]) -> Dict[str, Any]:
             model_costs[model] = cost
         else:
             unknown_models.append(model)
+
+    if not by_model and usage.get("cost_usd"):
+        total_cost = float(usage["cost_usd"])
 
     return {
         "total_estimated_cost_usd": round(total_cost, 4),

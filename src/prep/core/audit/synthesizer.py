@@ -187,6 +187,7 @@ class AuditSynthesizer:
                 json_mode=False,
                 temperature=temperature,
                 num_predict=num_predict,
+                think=False,
                 max_chars=max_chars,
                 num_ctx=num_ctx,
                 prompt_cache_key=cache_key,

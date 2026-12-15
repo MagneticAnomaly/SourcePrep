@@ -97,8 +97,9 @@ class TestPromptBudgetEngine:
             context_window=4_194_304, max_output=65_536,
             reasoning=ReasoningCapability(mode="always", supported_efforts=("low", "high", "max")),
         )
-        assert clamp_batch_num_predict(2048, caps_savant, per_item_tokens=450, item_count=1) == 16_000
-        assert clamp_batch_num_predict(2048, caps_savant, per_item_tokens=450, item_count=100) == 45_500
+        assert clamp_batch_num_predict(2048, caps_savant, per_item_tokens=450, item_count=1) == 18_048
+        assert clamp_batch_num_predict(2048, caps_savant, per_item_tokens=450, item_count=100) == 61_500
+        assert output_bounded_max_items(caps_savant, 400) == 99  # floor(0.8 * (65536 - 16000) / 400)
 
     def test_pack_batches_and_section_budgets_and_match_by_id(self):
         items = [{"id": i, "tok": 40_000} for i in range(10)]
@@ -198,8 +199,8 @@ class TestCatalogueSafety:
         aug._process_with_exploratory_fallback(
             items, lambda its: "p", "sys", get_structured_schema("catalogue_file"), res, "code_file",
         )
-        # Never 205,300 (2048 * 100 + 500)! Clamped inside 65,536
-        assert captured[0] == 45_500
+        # Never 205,300 (2048 * 100 + 500)! Additive +16K reasoning headroom clamped inside 65,536
+        assert captured[0] == 61_500
 
 
 # ── Step 4: Epistemic Enrichment Safety ──────────────────────────────

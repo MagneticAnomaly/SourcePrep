@@ -455,16 +455,53 @@ async def update_global_config_v2(req: Request) -> Dict[str, Any]:
 
     def _do_save() -> Dict[str, Any]:
         current = _load_ui_config()
+        patch_data = data
 
         old_emb = (current.get("llm_config") or {}).get("embedding") or {}
-        new_emb = (data.get("llm_config") or {}).get("embedding") or {}
+        new_emb = (patch_data.get("llm_config") or {}).get("embedding") or {}
         embedding_changed = new_emb and (
             new_emb.get("source") != old_emb.get("source")
             or new_emb.get("endpoint_id") != old_emb.get("endpoint_id")
             or new_emb.get("model") != old_emb.get("model")
         )
 
-        _deep_merge(current, data)
+        _PRESERVED_EP_META = (
+            "models",
+            "model_details",
+            "model_overrides",
+            "context_window",
+            "blocked",
+        )
+        cur_eps = (current.get("llm_config") or {}).get("saved_endpoints")
+        inc_eps = (patch_data.get("llm_config") or {}).get("saved_endpoints")
+        if isinstance(cur_eps, list) and isinstance(inc_eps, list):
+            import copy
+            cur_by_id = {
+                str(ep.get("id")): ep
+                for ep in cur_eps
+                if isinstance(ep, dict) and ep.get("id")
+            }
+            merged_eps = []
+            for ep in inc_eps:
+                if isinstance(ep, dict):
+                    prev_ep = cur_by_id.get(str(ep.get("id") or ""))
+                    if prev_ep is not None:
+                        ep_copy = copy.deepcopy(ep)
+                        for meta_k in _PRESERVED_EP_META:
+                            if meta_k not in ep_copy and meta_k in prev_ep:
+                                ep_copy[meta_k] = copy.deepcopy(prev_ep[meta_k])
+                        merged_eps.append(ep_copy)
+                        continue
+                merged_eps.append(ep)
+            patch_data = {
+                **patch_data,
+                "llm_config": {
+                    **(patch_data.get("llm_config") or {}),
+                    "saved_endpoints": merged_eps,
+                },
+            }
+
+        _deep_merge(current, patch_data)
         _save_ui_config(current)
 
         # Phase 72: Live-sync endpoint concurrency into the scheduler. The

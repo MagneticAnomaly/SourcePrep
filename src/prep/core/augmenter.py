@@ -883,6 +883,7 @@ class TraceAugmenter(HoldAwareMixin, Worker):
                 return self.llm.generate(
                     prompt, system=system,
                     num_predict=num_predict, num_ctx=num_ctx,
+                    think=False,
                     max_chars=TASK_MAX_CHARS["augmentation"],
                 )
             except HoldPausedError:
@@ -2342,7 +2343,7 @@ class TraceAugmenter(HoldAwareMixin, Worker):
         logger.info("Pre-flight LLM test...")
         try:
             preflight_start = time.monotonic()
-            test_text, _ = self.llm.generate('Respond with: {"ok":true}', num_predict=20)
+            test_text, _ = self.llm.generate('Respond with: {"ok":true}', num_predict=20, think=False)
             preflight_elapsed = time.monotonic() - preflight_start
             logger.info("Pre-flight OK (%.1fs): %.100s", preflight_elapsed, test_text.strip())
         except Exception as e:

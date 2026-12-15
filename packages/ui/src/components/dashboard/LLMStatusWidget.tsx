@@ -1,7 +1,7 @@
 import { cn } from '../../lib/utils';
 import { CheckCircle2, AlertCircle, CircleOff, HelpCircle, Loader2, Cloud } from 'lucide-react';
 import { InfoTooltip } from '../primitives/InfoTooltip';
-import type { PrepTaskId, LLMAssignmentBlock, SavedEndpoint } from '../../types';
+import type { PrepTaskId, LLMAssignmentBlock, SavedEndpoint, TaskTokenUsage } from '../../types';
 import { TASK_LABELS } from '../../types';
 import { getTaskTokenDescription, getTaskTokenVolume } from '../../lib/token-estimates';
 import { resolveProviderProfile } from '../llm/providerProfile';
@@ -22,7 +22,7 @@ export interface LLMStatusWidgetProps {
   assignmentMode?: 'structured' | 'mapped';
   runningTaskId?: PrepTaskId | null;
   fileCount?: number;
-  tokenUsageData?: Record<string, { prompt_tokens: number; completion_tokens: number; total_tokens: number }>;
+  tokenUsageData?: Record<string, TaskTokenUsage>;
   className?: string;
   bare?: boolean;
 }
@@ -112,7 +112,7 @@ function AssignedBlockCard({
   endpoints: SavedEndpoint[];
   runningTaskId?: PrepTaskId | null;
   fileCount: number;
-  tokenUsageData?: Record<string, { prompt_tokens: number; completion_tokens: number; total_tokens: number }>;
+  tokenUsageData?: Record<string, TaskTokenUsage>;
 }) {
   const ep = endpoints.find(e => e.id === block.endpoint_id);
   const isConfigured = !!block.endpoint_id && !!block.model;
@@ -198,12 +198,32 @@ function AssignedBlockCard({
                     )}
                     title={
                       actualUsage
-                        ? `Physical tokens used:\nPrompt: ${actualUsage.prompt_tokens.toLocaleString()}\nCompletion: ${actualUsage.completion_tokens.toLocaleString()}\nTotal: ${actualUsage.total_tokens.toLocaleString()}`
+                        ? [
+                            'Physical tokens used:',
+                            `Prompt: ${actualUsage.prompt_tokens.toLocaleString()}`,
+                            actualUsage.cached_tokens
+                              ? `Cached: ${actualUsage.cached_tokens.toLocaleString()}`
+                              : null,
+                            `Completion: ${actualUsage.completion_tokens.toLocaleString()}`,
+                            actualUsage.reasoning_tokens
+                              ? `Reasoning: ${actualUsage.reasoning_tokens.toLocaleString()}`
+                              : null,
+                            `Total: ${actualUsage.total_tokens.toLocaleString()}`,
+                            typeof actualUsage.cost_usd === 'number' && actualUsage.cost_usd > 0
+                              ? `Cost: $${actualUsage.cost_usd.toFixed(4)}`
+                              : null,
+                          ]
+                            .filter(Boolean)
+                            .join('\n')
                         : tokenDesc ?? `${volume} volume estimation`
                     }
                   >
                     {actualUsage
-                      ? `${actualUsage.total_tokens >= 1000 ? (actualUsage.total_tokens / 1000).toFixed(1) + 'k' : actualUsage.total_tokens} tokens`
+                      ? `${actualUsage.total_tokens >= 1000 ? (actualUsage.total_tokens / 1000).toFixed(1) + 'k' : actualUsage.total_tokens} tokens${
+                          typeof actualUsage.cost_usd === 'number' && actualUsage.cost_usd > 0
+                            ? ` · $${actualUsage.cost_usd < 0.01 ? actualUsage.cost_usd.toFixed(4) : actualUsage.cost_usd.toFixed(2)}`
+                            : ''
+                        }`
                       : volume}
                   </span>
                 )}

@@ -726,6 +726,7 @@ TASK_TO_SLOT: dict[str, str] = {
     "augmentation":    "small",
     "advisor":         "large",   # Phase 63: opportunity discovery pipeline
     "concepts":        "large",   # Phase 74: concept seeding pipeline
+    "agent":           "large",
     # Plan 2026-09-08 (O6): deep codebase archeology.
     "archeology.subsystem": "frontier_archeology",
     "archeology.protocol":  "frontier_archeology_coordinator",
@@ -823,7 +824,7 @@ def _create_client_from_block(block: dict, llm_cfg: dict, task_id: str):
 
     from prep.core import LLMClient
     timeout = 600.0 if task_id in _LONG_TIMEOUT_TASKS else 120.0
-    return LLMClient(
+    client = LLMClient(
         endpoint_url=url,
         model=model,
         api_key=endpoint.get("api_key"),
@@ -832,6 +833,8 @@ def _create_client_from_block(block: dict, llm_cfg: dict, task_id: str):
         always_on=bool(block.get("always_on", False)),
         endpoint_id=endpoint_id,
     )
+    client._model_slot = str(block.get("slot") or TASK_TO_SLOT.get(task_id) or "small")
+    return client
 
 
 def _get_model_identity_for_task(task_id: str) -> tuple | None:

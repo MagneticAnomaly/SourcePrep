@@ -65,7 +65,7 @@ export function Safeguards({ value, onChange, cloudModelInUse, reasoningInUse, c
           {reasoningInUse && (
             <Row
               label="Thinking budget"
-              description="Upper limit on reasoning tokens per call, for models that think before answering. Default 24,576."
+              description="Upper limit on reasoning tokens per call for Ollama models with thinking mode (default 24,576). Cloud models such as SubQ Savant manage reasoning effort per stage."
               control={
                 <input
                   type="number"

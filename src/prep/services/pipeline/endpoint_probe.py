@@ -160,7 +160,11 @@ async def _dispatch_request(
     url = base_url
 
     if provider in ("openai", "openai-compatible", "azure-openai"):
-        url = f"{base_url}/chat/completions"
+        from prep.core.llm_client import _normalize_openai_v1_base
+        from prep.core.model_capabilities import resolve_caps
+
+        v1_base = _normalize_openai_v1_base(base_url)
+        url = f"{v1_base}/chat/completions"
         if api_key:
             if provider == "azure-openai":
                 headers["api-key"] = api_key
@@ -169,8 +173,17 @@ async def _dispatch_request(
         payload = {
             "model": model,
             "messages": [{"role": "user", "content": "ok"}],
-            "max_tokens": 1,
         }
+        caps = resolve_caps(
+            endpoint.get("id"),
+            model,
+            provider=provider,
+            endpoint_url=base_url,
+            endpoint=endpoint,
+            ui_config={},
+        )
+        if caps.reasoning.mode != "always":
+            payload["max_tokens"] = 1
     elif provider == "anthropic":
         url = f"{base_url}/v1/messages"
         if api_key:

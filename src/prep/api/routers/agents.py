@@ -685,6 +685,7 @@ def _get_llm_fn(project_id: str):
             api_key=api_key,
             timeout=120.0,
         )
+        client._model_slot = "large"
 
     logger.info("[Agent LLM] Using model=%s, provider=%s", client.model, client.provider)
 

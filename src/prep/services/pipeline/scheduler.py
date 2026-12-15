@@ -203,6 +203,7 @@ class ComputeSlot:
     # Highest in_flight_requests since the limit last grew.
     peak_in_flight: int = 0
     # No growth before this time: set by any failure.
+    model_concurrent_limit: Optional[int] = None
     _growth_paused_until: float = 0.0
     # Rejections that confirmed discovered_ceiling since it was learned;
     # each one doubles the next hold.
@@ -289,8 +290,12 @@ class ComputeSlot:
             return min(self.max_concurrent, self.current_limit)
         if self.capacity_model == "adaptive":
             if self.max_concurrent > 0:
-                return max(1, min(self.max_concurrent, self.current_limit))
-            return max(1, self.current_limit)
+                base_cap = max(1, min(self.max_concurrent, self.current_limit))
+            else:
+                base_cap = max(1, self.current_limit)
+            if self.model_concurrent_limit is not None and self.model_concurrent_limit > 0:
+                return max(1, min(base_cap, self.model_concurrent_limit))
+            return base_cap
         if self.capacity_model == "local":
             if self.max_concurrent > 0:
                 return min(max(1, self.max_concurrent), max(1, self.current_limit))
@@ -1609,9 +1614,10 @@ class PipelineScheduler:
         *,
         max_concurrent_input_tokens: Optional[int] = None,
         input_tpm_limit: Optional[int] = None,
+        max_concurrent_requests: Optional[int] = None,
         overwrite: bool = False,
     ) -> None:
-        """Set or initialize 2D input-token concurrency and 60s input-TPM caps."""
+        """Set or initialize 2D input-token concurrency, 60s input-TPM, and request-ceiling caps."""
         with self._lock:
             slot = self._slots.get(node_id)
             if slot is None or slot.capacity_model != "adaptive":
@@ -1622,6 +1628,11 @@ class PipelineScheduler:
                 slot.max_concurrent_input_tokens = max(1, int(max_concurrent_input_tokens))
             if input_tpm_limit is not None and (overwrite or slot.input_tpm_limit is None):
                 slot.input_tpm_limit = max(1, int(input_tpm_limit))
+            if max_concurrent_requests is not None:
+                if overwrite or slot.model_concurrent_limit is None:
+                    slot.model_concurrent_limit = max(1, int(max_concurrent_requests))
+            elif overwrite:
+                slot.model_concurrent_limit = None
             self._wake_slot_waiters(slot)
 
     @staticmethod
@@ -2344,11 +2355,19 @@ class PipelineScheduler:
                 slot._input_tpm_window.append((now, stamp, est))
             return (node_id, stamp)
 
-    def release_request(self, token: Optional[Tuple[str, int]]) -> None:
+    def release_request(
+        self,
+        token: Optional[Tuple[str, int]],
+        *,
+        refund_tpm: bool = False,
+    ) -> None:
         """Release a previously-acquired request slot.
 
         Safe to call with ``None`` (no-op) or a stale token (no-op — won't
         drive ``in_flight_requests`` negative or wake extra waiters).
+        When ``refund_tpm`` is True (e.g., on an HTTP 429/5xx retry before
+        re-acquiring), the rejected attempt's entry is removed from
+        ``_input_tpm_window`` so retries do not double-charge TPM.
         """
         if token is None:
             return
@@ -2362,6 +2381,11 @@ class PipelineScheduler:
             slot._live_tokens.discard(stamp)
             reserved = slot._token_leases.pop(stamp, 0)
             slot.in_flight_input_tokens = max(0, slot.in_flight_input_tokens - reserved)
+            if refund_tpm and slot._input_tpm_window:
+                for idx, entry in enumerate(slot._input_tpm_window):
+                    if entry[1] == stamp:
+                        del slot._input_tpm_window[idx]
+                        break
             if slot.in_flight_requests > 0:
                 slot.in_flight_requests -= 1
             cond = self._slot_condition(slot)

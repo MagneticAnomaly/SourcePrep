@@ -148,9 +148,19 @@ def output_bounded_max_items(
     fallback_items: int = 1,
     hard_cap: Optional[int] = None,
 ) -> int:
-    """Bound items per batched call by ``0.8 * max_output / per_item_output``."""
+    """Bound items per batched call by ``0.8 * usable_output / per_item_output``.
+
+    When ``caps.reasoning.mode == "always"``, reasoning tokens consume the
+    same output allocation before visible JSON begins, so we reserve
+    ``ALWAYS_REASONING_MIN_OUTPUT`` (preserving at least 4,096 usable tokens)
+    before sizing the batch item count.
+    """
     if caps.max_output and caps.max_output > 0 and est_output_tokens_per_item > 0:
-        n = max(1, math.floor(0.8 * caps.max_output / est_output_tokens_per_item))
+        effective_max = float(caps.max_output)
+        if caps.reasoning.mode == "always":
+            reasoning_reserve = min(ALWAYS_REASONING_MIN_OUTPUT, max(0, caps.max_output - 4_096))
+            effective_max = max(1.0, float(caps.max_output - reasoning_reserve))
+        n = max(1, math.floor(0.8 * effective_max / est_output_tokens_per_item))
         if hard_cap is not None and hard_cap > 0:
             n = min(n, hard_cap)
         return n
@@ -167,14 +177,14 @@ def clamp_batch_num_predict(
     """Scale ``num_predict`` with batch size while clamping to model ``max_output``.
 
     Prevents HTTP 400 errors such as ``num_predict = 2048 * 100 + 500 = 205,300``
-    while guaranteeing ``>= 16_000`` output reserve for always-reasoning models.
+    while adding ``ALWAYS_REASONING_MIN_OUTPUT`` headroom for always-reasoning models.
     """
     if item_count <= 1:
         desired = int(base_num_predict)
     else:
         desired = max(int(base_num_predict), int(per_item_tokens) * int(item_count) + 500)
     if caps.reasoning.mode == "always":
-        desired = max(desired, ALWAYS_REASONING_MIN_OUTPUT)
+        desired = desired + ALWAYS_REASONING_MIN_OUTPUT
     if caps.max_output and caps.max_output > 0:
         ceiling = int(caps.max_output)
     elif not caps.is_local:

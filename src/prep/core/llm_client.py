@@ -644,6 +644,16 @@ class LLMClient:
         except Exception:
             pass
 
+        try:
+            from prep.services.pipeline_budget import budget as _pipeline_budget
+            from prep.services.token_telemetry import get_active_telemetry_context
+            _ctx = get_active_telemetry_context()
+            _pid = (_ctx or {}).get("project_id")
+            if total_tokens > 0 and _pid:
+                _pipeline_budget.record_usage(_pid, int(total_tokens))
+        except Exception:
+            pass
+
         return cost_usd
 
     def _track_active(self, action: str) -> None:
@@ -924,11 +934,14 @@ class LLMClient:
                 if (
                     caps.rate_limits.concurrent_input_tokens is not None
                     or caps.rate_limits.input_tpm is not None
+                    or caps.rate_limits.concurrent_requests is not None
                 ):
                     pipeline_scheduler.configure_node_token_limits(
                         node_id,
                         max_concurrent_input_tokens=caps.rate_limits.concurrent_input_tokens,
                         input_tpm_limit=caps.rate_limits.input_tpm,
+                        max_concurrent_requests=caps.rate_limits.concurrent_requests,
+                        overwrite=True,
                     )
             except Exception:
                 pass
@@ -1057,9 +1070,14 @@ class LLMClient:
             logger.info(
                 "Cloud request %s; waiting %.2fs", decision.reason, decision.delay,
             )
+            if hasattr(response, "close"):
+                try:
+                    response.close()
+                except Exception:
+                    pass
             if lease is not None and lease.token is not None:
                 from prep.services.pipeline.scheduler import pipeline_scheduler
-                pipeline_scheduler.release_request(lease.token)
+                pipeline_scheduler.release_request(lease.token, refund_tpm=True)
                 lease.token = None
             if not policy.sleep(decision.delay, abort=self._abort_requested):
                 raise LLMRequestAborted(
@@ -1537,7 +1555,9 @@ class LLMClient:
             t0 = time.monotonic()
             rate_limit_remaining = None
             resp, retried = self._cloud_request_with_retries(_send_openai, allow_400=True)
-            if resp.status_code == 400:
+            for _strip_attempt in range(3):
+                if resp.status_code != 400:
+                    break
                 body_text = ""
                 try:
                     raw_text = getattr(resp, "text", None)
@@ -1549,18 +1569,26 @@ class LLMClient:
                     record_provider_context_limit(ep_key, self.model, ctx_limit)
                     resp.raise_for_status()
                 bad_param = parse_unsupported_param_from_error(body_text, payload.keys())
-                if bad_param:
-                    record_unsupported_parameter(ep_key, self.model, bad_param)
-                    if bad_param == "max_tokens" and not is_parameter_unsupported(ep_key, self.model, "max_completion_tokens"):
-                        payload["max_completion_tokens"] = payload.pop("max_tokens")
-                    else:
-                        payload.pop(bad_param, None)
-                        if bad_param == "prompt_cache_key":
-                            headers.pop("x-session-id", None)
-                    resp, retry_again = self._cloud_request_with_retries(_send_openai, allow_400=False)
-                    retried = retried or retry_again
-                else:
+                if not bad_param:
                     resp.raise_for_status()
+                record_unsupported_parameter(ep_key, self.model, bad_param)
+                if bad_param == "max_tokens" and not is_parameter_unsupported(ep_key, self.model, "max_completion_tokens"):
+                    payload["max_completion_tokens"] = payload.pop("max_tokens")
+                else:
+                    payload.pop(bad_param, None)
+                    if bad_param == "prompt_cache_key":
+                        headers.pop("x-session-id", None)
+                if hasattr(resp, "close"):
+                    try:
+                        resp.close()
+                    except Exception:
+                        pass
+                resp, retry_again = self._cloud_request_with_retries(
+                    _send_openai, allow_400=(_strip_attempt < 2),
+                )
+                retried = retried or retry_again
+            if resp.status_code == 400:
+                resp.raise_for_status()
 
             srem = resp.headers.get("x-ratelimit-remaining-requests")
             if srem and srem.isdigit():

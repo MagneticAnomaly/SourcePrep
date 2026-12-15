@@ -281,7 +281,7 @@ export interface PanelDeepAnalysisProps {
   budgetUsage: TokenBudgetData | null
   tokenUsageData: Record<
     string,
-    { prompt_tokens: number; completion_tokens: number; total_tokens: number }
+    { prompt_tokens: number; completion_tokens: number; total_tokens: number; cached_tokens?: number; reasoning_tokens?: number; cost_usd?: number }
   > | null
 }
 

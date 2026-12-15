@@ -247,10 +247,7 @@ export function CapacityHealth({
             plan_tier: e.plan_tier,
             cloud_concurrency: e.cloud_concurrency,
           }));
-        const cloudOnly = saved.filter((e) =>
-          ['openai', 'anthropic', 'google', 'azure-openai'].includes(e.provider) ||
-          (e.provider === 'ollama' && /(^|\.)ollama\.com$/i.test(safeHost(e.url))),
-        );
+        const cloudOnly = saved.filter(isCloudCapacityEndpoint);
         setEndpoints(cloudOnly);
 
         const schedData = schedRes?.data ?? schedRes;
@@ -347,6 +344,27 @@ function safeHost(url: string): string {
   } catch {
     return '';
   }
+}
+
+export function isCloudCapacityEndpoint(ep: Pick<CapacityEndpoint, 'provider' | 'url'>): boolean {
+  if (['openai', 'anthropic', 'google', 'azure-openai'].includes(ep.provider)) {
+    return true;
+  }
+  const host = safeHost(ep.url);
+  if (!host) return false;
+  if (ep.provider === 'ollama') {
+    return /(^|\.)ollama\.com$/i.test(host);
+  }
+  if (ep.provider === 'openai-compatible') {
+    if (/^(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|::1)$/i.test(host)) {
+      return false;
+    }
+    if (/\.(localhost|local|lan|internal)$/i.test(host)) {
+      return false;
+    }
+    return true;
+  }
+  return false;
 }
 
 export default CapacityHealth;

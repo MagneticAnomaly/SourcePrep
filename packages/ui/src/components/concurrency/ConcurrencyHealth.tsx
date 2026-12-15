@@ -37,6 +37,10 @@ export interface ConcurrencyNode {
   locked_until?: number | null;
   aimd_mode?: string | null;
   state?: ConcurrencyState;
+  in_flight_input_tokens?: number;
+  max_concurrent_input_tokens?: number | null;
+  input_tpm_used_60s?: number;
+  input_tpm_limit?: number | null;
 }
 
 export interface ConcurrencyHealthProps {
@@ -90,6 +94,13 @@ const REASON_ARROW: Record<ConcurrencyEvent['reason'], string> = {
   auto_transition: '⇄',
   user_tier_set: '⚙',
 };
+
+function formatTokenCount(n: number | null | undefined): string {
+  if (n == null || Number.isNaN(n)) return '—';
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${Math.round(n / 1_000)}K`;
+  return String(n);
+}
 
 function relativeTime(ts: number, now: number): string {
   const sec = Math.max(0, Math.round(now / 1000 - ts));
@@ -272,6 +283,32 @@ function NodeCard({
           </dd>
         </div>
       </dl>
+
+      {(node.max_concurrent_input_tokens != null || node.input_tpm_limit != null) && (
+        <div
+          className="mt-3 rounded border border-border/60 bg-surface px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] tabular-nums"
+          data-testid={`token-gate-${nid}`}
+        >
+          {node.max_concurrent_input_tokens != null && (
+            <span className="text-text-muted">
+              In-flight input:{' '}
+              <strong className="text-text">
+                {formatTokenCount(node.in_flight_input_tokens ?? 0)}
+              </strong>{' '}
+              / {formatTokenCount(node.max_concurrent_input_tokens)}
+            </span>
+          )}
+          {node.input_tpm_limit != null && (
+            <span className="text-text-muted">
+              Input TPM (60s):{' '}
+              <strong className="text-text">
+                {formatTokenCount(node.input_tpm_used_60s ?? 0)}
+              </strong>{' '}
+              / {formatTokenCount(node.input_tpm_limit)}
+            </span>
+          )}
+        </div>
+      )}
 
       <div className="mt-3 rounded border border-border/60 bg-surface p-2">
         <p className="text-[10px] uppercase tracking-wide text-text-muted mb-1">

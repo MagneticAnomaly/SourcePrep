@@ -78,18 +78,17 @@ def check_budget(
 
     monthly_limit = budgets.get("monthly_token_limit")
     project_limit = budgets.get("per_project_token_limit")
-    cost_cap = budgets.get("monthly_cost_cap_usd")
+    cost_cap = budgets.get("monthly_cost_limit_usd") or budgets.get("monthly_cost_cap_usd")
 
     if not monthly_limit and not project_limit and not cost_cap:
         return BudgetStatus(allowed=True)
 
-    # Get current month's usage from audit log
+    # Get current month's org-wide usage from audit log (per-project checked separately below)
     month_start = _get_month_start()
 
     try:
         from prep.core.audit_log import audit_log
         usage = audit_log.get_token_usage(
-            project_id=project_id if project_limit else None,
             since=month_start,
         )
     except Exception as e:

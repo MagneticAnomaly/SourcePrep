@@ -393,7 +393,7 @@ export interface ApiClient {
   getSpaghettiScores(projectId: string, opts?: { tab?: string; limit?: number; refresh?: boolean }): Promise<import('../types').SpaghettiResult>;
 
   // Token Telemetry (Phase 56)
-  getTokenUsage(projectId: string, since?: number): Promise<{ usage: Record<string, { prompt_tokens: number; completion_tokens: number; total_tokens: number }> }>;
+  getTokenUsage(projectId: string, since?: number): Promise<{ usage: Record<string, import('../types').TaskTokenUsage> }>;
 
   // Goalposts (Phase 57)
   getGoalposts(projectId: string): Promise<import('../types').GoalpostsResponse>;
@@ -1531,8 +1531,8 @@ export class PrepApiClient implements ApiClient {
     return this.requestEnvelope<{ tokens_used: number; max_tokens: number; window_minutes: number; remaining: number; window_resets_in: number }>(`/projects/${projectId}/pipeline/budget`);
   }
 
-  async getTokenUsage(projectId: string, since?: number): Promise<{ usage: Record<string, { prompt_tokens: number; completion_tokens: number; total_tokens: number }> }> {
-    return this.requestEnvelope<{ usage: Record<string, { prompt_tokens: number; completion_tokens: number; total_tokens: number }> }>(
+  async getTokenUsage(projectId: string, since?: number): Promise<{ usage: Record<string, import('../types').TaskTokenUsage> }> {
+    return this.requestEnvelope<{ usage: Record<string, import('../types').TaskTokenUsage> }>(
       `/projects/${projectId}/token-usage`,
       { query: since !== undefined ? { since } : undefined }
     );

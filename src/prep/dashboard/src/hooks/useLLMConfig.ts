@@ -119,7 +119,9 @@ export function useLLMConfig({ onDirty, onSwapModel, onWarnings }: UseLLMConfigO
 
   const handleEditEndpoint = useCallback((endpoint: SavedEndpoint) => {
     setLLMConfig((prev) => {
-      const saved_endpoints = prev.saved_endpoints.map((e) => (e.id === endpoint.id ? endpoint : e))
+      const saved_endpoints = prev.saved_endpoints.map((e) =>
+        e.id === endpoint.id ? { ...e, ...endpoint } : e,
+      )
       void persistEndpointsWithWarnings(saved_endpoints)
       return { ...prev, saved_endpoints }
     })

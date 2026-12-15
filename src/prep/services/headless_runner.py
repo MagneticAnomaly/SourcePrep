@@ -94,14 +94,14 @@ def headless_create_llm_client(config: HeadlessConfig):
     if provider == "local":
         # Local Ollama — 600s timeout for thinking models (qwen3.5:27b
         # generates 2000-5000+ thinking tokens at ~11 tok/s before content)
-        return LLMClient(
+        client = LLMClient(
             endpoint_url=PROVIDER_ENDPOINTS["local"],
             model=config.model_name,
             provider="ollama",
             timeout=600.0,
         )
     elif provider == "openai":
-        return LLMClient(
+        client = LLMClient(
             endpoint_url=PROVIDER_ENDPOINTS["openai"],
             model=config.model_name,
             provider="openai",
@@ -109,7 +109,7 @@ def headless_create_llm_client(config: HeadlessConfig):
             timeout=120.0,
         )
     elif provider == "anthropic":
-        return LLMClient(
+        client = LLMClient(
             endpoint_url=PROVIDER_ENDPOINTS["anthropic"],
             model=config.model_name,
             provider="anthropic",
@@ -117,7 +117,7 @@ def headless_create_llm_client(config: HeadlessConfig):
             timeout=120.0,
         )
     elif provider == "google":
-        return LLMClient(
+        client = LLMClient(
             endpoint_url=PROVIDER_ENDPOINTS["google"],
             model=config.model_name,
             provider="google",
@@ -125,7 +125,7 @@ def headless_create_llm_client(config: HeadlessConfig):
             timeout=120.0,
         )
     elif provider == "openai-compatible":
-        return LLMClient(
+        client = LLMClient(
             endpoint_url=config.endpoint_url or PROVIDER_ENDPOINTS["openai"],
             model=config.model_name,
             provider="openai-compatible",
@@ -134,6 +134,8 @@ def headless_create_llm_client(config: HeadlessConfig):
         )
     else:
         raise ValueError(f"Unknown model provider: {provider}")
+    client._model_slot = "large"
+    return client
 
 
 def headless_create_embedder(config: HeadlessConfig):

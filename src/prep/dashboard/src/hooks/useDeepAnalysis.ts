@@ -67,7 +67,7 @@ export function useDeepAnalysis(selectedProjectId: string | null, { onError, pro
   const [deepAnalysisStatus, setDeepAnalysisStatus] = useProjectBoundState<DeepAnalysisRunStatus>(selectedProjectId, {})
   const [deepAnalysisRunning, setDeepAnalysisRunning] = useProjectBoundState(selectedProjectId, false)
   const [budgetUsage, setBudgetUsage] = useProjectBoundState<TokenBudgetData | null>(selectedProjectId, null)
-  const [tokenUsageData, setTokenUsageData] = useProjectBoundState<Record<string, { prompt_tokens: number; completion_tokens: number; total_tokens: number }> | null>(selectedProjectId, null)
+  const [tokenUsageData, setTokenUsageData] = useProjectBoundState<Record<string, { prompt_tokens: number; completion_tokens: number; total_tokens: number; cached_tokens?: number; reasoning_tokens?: number; cost_usd?: number }> | null>(selectedProjectId, null)
 
   // ── Reset per-project state on project switch ───────────────
   // Declared before the load below so it runs first: run after it, it reset

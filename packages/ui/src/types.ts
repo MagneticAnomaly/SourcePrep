@@ -855,6 +855,21 @@ export interface SavedEndpoint {
   cloud_concurrency?: number;
   /** Phase 119 Phase A: dropdown selection (e.g. "max", "tier_3", "auto"). */
   plan_tier?: string;
+  /** Server-populated endpoint model catalog & overrides preserved across auto-save. */
+  models?: Array<string | Record<string, unknown>>;
+  model_details?: Array<Record<string, unknown>>;
+  model_overrides?: Record<string, Record<string, unknown>>;
+  context_window?: number | string;
+  blocked?: boolean;
+}
+
+export interface TaskTokenUsage {
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  cached_tokens?: number;
+  reasoning_tokens?: number;
+  cost_usd?: number;
 }
 
 /**

@@ -1730,6 +1730,7 @@ def proxy_test(req: LLMProxyRequest) -> Dict[str, Any]:
     success = False
     message = ""
     models: List[str] = []
+    model_details: List[Dict[str, Any]] = []
 
     from prep.core.llm_client import _normalize_openai_v1_base
     from prep.core.model_capabilities import resolve_caps
@@ -1811,12 +1812,23 @@ def proxy_test(req: LLMProxyRequest) -> Dict[str, Any]:
             if r.status_code == 200:
                 success = True
                 data = r.json()
-                models = [
-                    str(m.get("id"))
-                    for m in data.get("data", [])
-                    if isinstance(m, dict) and m.get("id")
-                    and resolve_caps(req.endpoint_id, str(m.get("id")), provider=req.provider, endpoint_url=url, ui_config={}).is_chat_model
-                ]
+                for m in data.get("data", []):
+                    if not (isinstance(m, dict) and m.get("id")):
+                        continue
+                    name = str(m.get("id"))
+                    caps = resolve_caps(
+                        req.endpoint_id, name, provider=req.provider, endpoint_url=url, ui_config={},
+                    )
+                    if not caps.is_chat_model:
+                        continue
+                    models.append(name)
+                    detail: Dict[str, Any] = {"name": name}
+                    if caps.effective_window:
+                        detail["context_tokens"] = caps.effective_window
+                        detail["context_window"] = _format_context_label(caps.effective_window)
+                    if caps.max_output:
+                        detail["max_output_tokens"] = caps.max_output
+                    model_details.append(detail)
                 message = "Connected successfully"
             else:
                 message = f"HTTP {r.status_code}: {r.text[:100]}"
@@ -1824,7 +1836,12 @@ def proxy_test(req: LLMProxyRequest) -> Dict[str, Any]:
     except Exception as e:
         message = str(e)
 
-    return ok({"success": success, "message": message, "models": models})
+    return ok({
+        "success": success,
+        "message": message,
+        "models": models,
+        "model_details": model_details,
+    })
 
 
 @router.post("/api/llm/model-status")

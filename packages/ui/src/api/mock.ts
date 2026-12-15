@@ -1008,7 +1008,7 @@ export class MockApiClient implements ApiClient {
     return { file_count: 0, scored_count: 0, severity_counts: {}, duration_ms: 0, tab: _opts?.tab ?? 'worst', files: [] };
   }
 
-  async getTokenUsage(_projectId: string, _since?: number): Promise<{ usage: Record<string, { prompt_tokens: number; completion_tokens: number; total_tokens: number }> }> {
+  async getTokenUsage(_projectId: string, _since?: number): Promise<{ usage: Record<string, import('../types').TaskTokenUsage> }> {
     return { usage: {} };
   }
 

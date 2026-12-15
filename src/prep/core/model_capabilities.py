@@ -400,7 +400,7 @@ def parse_unsupported_param_from_error(
 
 def record_token_ratio(model: str, chars: int, prompt_tokens: int) -> None:
     """Update per-model chars-per-token EMA from an actual API ``prompt_tokens`` usage."""
-    if not model or chars <= 200 or prompt_tokens <= 0:
+    if not model or chars < 500 or prompt_tokens <= 0:
         return
     observed = chars / float(prompt_tokens)
     clamped = max(2.0, min(6.0, observed))

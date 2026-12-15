@@ -365,42 +365,93 @@ class AuditLog:
         since: Optional[float] = None,
         until: Optional[float] = None,
     ) -> Dict[str, Any]:
-        """Aggregate token usage from audit log entries.
+        """Aggregate token usage and exact cost from audit log via SQL.
 
-        Returns breakdown by provider, model, and stage.
+        Uses SQLite aggregation so large histories are never truncated at
+        an arbitrary query limit. Returns breakdown by provider, model, stage,
+        and exact ``prompt_tokens``/``completion_tokens``/``cached_tokens``/
+        ``reasoning_tokens``/``cost_usd``.
         """
-        entries = self.query(
-            event_type="llm_api_call",
-            project_id=project_id,
-            since=since,
-            until=until,
-            limit=10000,
-        )
+        self._ensure_init()
+        assert self._conn
 
-        total_tokens = 0
-        by_provider: Dict[str, int] = {}
-        by_model: Dict[str, int] = {}
-        by_stage: Dict[str, int] = {}
-        call_count = 0
+        conditions: List[str] = ["event_type = ?", "json_valid(details)"]
+        params: List[Any] = ["llm_api_call"]
+        if project_id:
+            conditions.append("project_id = ?")
+            params.append(project_id)
+        if since is not None:
+            conditions.append("timestamp >= ?")
+            params.append(since)
+        if until is not None:
+            conditions.append("timestamp <= ?")
+            params.append(until)
+        where = f"WHERE {' AND '.join(conditions)}"
 
-        for e in entries:
-            tokens = e.details.get("tokens", 0)
-            if not isinstance(tokens, (int, float)):
-                continue
-            tokens = int(tokens)
-            total_tokens += tokens
-            call_count += 1
+        totals_sql = f"""
+            SELECT
+                COUNT(*),
+                COALESCE(SUM(CAST(json_extract(details, '$.tokens') AS INTEGER)), 0),
+                COALESCE(SUM(CAST(json_extract(details, '$.prompt_tokens') AS INTEGER)), 0),
+                COALESCE(SUM(CAST(json_extract(details, '$.completion_tokens') AS INTEGER)), 0),
+                COALESCE(SUM(CAST(json_extract(details, '$.cached_tokens') AS INTEGER)), 0),
+                COALESCE(SUM(CAST(json_extract(details, '$.reasoning_tokens') AS INTEGER)), 0),
+                COALESCE(SUM(CAST(json_extract(details, '$.cost_usd') AS REAL)), 0.0)
+            FROM audit_log
+            {where}
+            AND json_extract(details, '$.tokens') IS NOT NULL
+        """
+        by_provider_sql = f"""
+            SELECT COALESCE(NULLIF(json_extract(details, '$.provider'), ''), 'unknown'),
+                   COALESCE(SUM(CAST(json_extract(details, '$.tokens') AS INTEGER)), 0)
+            FROM audit_log {where} AND json_extract(details, '$.tokens') IS NOT NULL
+            GROUP BY 1
+        """
+        by_model_sql = f"""
+            SELECT COALESCE(NULLIF(json_extract(details, '$.model'), ''), 'unknown'),
+                   COALESCE(SUM(CAST(json_extract(details, '$.tokens') AS INTEGER)), 0),
+                   COALESCE(SUM(CAST(json_extract(details, '$.cost_usd') AS REAL)), 0.0)
+            FROM audit_log {where} AND json_extract(details, '$.tokens') IS NOT NULL
+            GROUP BY 1
+        """
+        by_stage_sql = f"""
+            SELECT COALESCE(NULLIF(json_extract(details, '$.stage'), ''), 'unknown'),
+                   COALESCE(SUM(CAST(json_extract(details, '$.tokens') AS INTEGER)), 0)
+            FROM audit_log {where} AND json_extract(details, '$.tokens') IS NOT NULL
+            GROUP BY 1
+        """
 
-            provider = e.details.get("provider", "unknown")
-            model = e.details.get("model", "unknown")
-            stage = e.details.get("stage", "unknown")
+        with self._lock:
+            row = self._conn.execute(totals_sql, params).fetchone()
+            prov_rows = self._conn.execute(by_provider_sql, params).fetchall()
+            model_rows = self._conn.execute(by_model_sql, params).fetchall()
+            stage_rows = self._conn.execute(by_stage_sql, params).fetchall()
 
-            by_provider[provider] = by_provider.get(provider, 0) + tokens
-            by_model[model] = by_model.get(model, 0) + tokens
-            by_stage[stage] = by_stage.get(stage, 0) + tokens
+        call_count = int(row[0] or 0) if row else 0
+        total_tokens = int(row[1] or 0) if row else 0
+        prompt_tokens = int(row[2] or 0) if row else 0
+        completion_tokens = int(row[3] or 0) if row else 0
+        cached_tokens = int(row[4] or 0) if row else 0
+        reasoning_tokens = int(row[5] or 0) if row else 0
+        cost_usd = round(float(row[6] or 0.0), 6) if row else 0.0
+
+        by_provider = {str(p or "unknown"): int(t or 0) for p, t in prov_rows}
+        by_model = {str(m or "unknown"): int(t or 0) for m, t, _c in model_rows}
+        exact_cost_by_model = {
+            str(m or "unknown"): round(float(c or 0.0), 6)
+            for m, _t, c in model_rows
+            if c is not None and float(c) > 0.0
+        }
+        by_stage = {str(s or "unknown"): int(t or 0) for s, t in stage_rows}
 
         return {
             "total_tokens": total_tokens,
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": completion_tokens,
+            "cached_tokens": cached_tokens,
+            "reasoning_tokens": reasoning_tokens,
+            "cost_usd": cost_usd,
+            "exact_cost_by_model": exact_cost_by_model,
             "call_count": call_count,
             "by_provider": by_provider,
             "by_model": by_model,
