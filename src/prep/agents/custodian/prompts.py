@@ -5,15 +5,16 @@ from typing import List
 def render_safety_verification_prompt(
     file_path: str, file_contents: str, dependent_count: int,
     import_list: List[str], module_name: str, domain_tags: List[str],
+    *, max_lines: int = 200,
 ) -> str:
     imports_str = ", ".join(import_list) if import_list else "(none)"
     tags_str = ", ".join(domain_tags) if domain_tags else "(none)"
-    lines = file_contents.splitlines()[:200]
+    lines = file_contents.splitlines()[:max_lines]
     truncated = "\n".join(lines)
     return f"""You are reviewing a code file to determine if it is truly dead (safe to delete).
 
 File: {file_path}
-File contents (first 200 lines):
+File contents (first {max_lines} lines):
 ```
 {truncated}
 ```

@@ -171,26 +171,26 @@ F2_SITES: list[tuple[object, int]] = [
     # Re-anchored 2026-12-04: Phase 153 passes the client's endpoint_id to
     # full_budget_for_swarm in _run_swarm (one added line), shifting the
     # last site by +1.
-    # Re-anchored Phase 155B & Phase 155C after prompt budget / caching / grounding edits.
-    (cluster_mod, 1396),
-    (cluster_mod, 1539),
-    (cluster_mod, 1574),
-    (cluster_mod, 1612),
-    (cluster_mod, 2056),
+    # Re-anchored Phase 155B, 155C & 155E after prompt budget / caching / ultra-long-context edits.
+    (cluster_mod, 1412),
+    (cluster_mod, 1589),
+    (cluster_mod, 1633),
+    (cluster_mod, 1676),
+    (cluster_mod, 2176),
     # atlas/generator.py — CodebaseAtlas.  Four direct/cached dispatch sites.
-    (atlas_generator_mod, 306),
-    (atlas_generator_mod, 875),
-    (atlas_generator_mod, 1048),
-    (atlas_generator_mod, 1220),
+    (atlas_generator_mod, 490),
+    (atlas_generator_mod, 1055),
+    (atlas_generator_mod, 1144),
+    (atlas_generator_mod, 1251),
     # group_reasoning.py — GroupReasoningEngine.  Three direct dispatch sites.
-    (group_reasoning_mod, 521),
-    (group_reasoning_mod, 872),
-    (group_reasoning_mod, 963),
+    (group_reasoning_mod, 559),
+    (group_reasoning_mod, 925),
+    (group_reasoning_mod, 1019),
     # concept_seeder.py — module-level workers + packed batch + free helper.
     (concept_seeder_mod, 402),
     (concept_seeder_mod, 956),
-    (concept_seeder_mod, 1537),
-    (concept_seeder_mod, 1822),
+    (concept_seeder_mod, 1564),
+    (concept_seeder_mod, 1849),
 ]
 
 

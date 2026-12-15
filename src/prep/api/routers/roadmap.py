@@ -322,7 +322,7 @@ def trigger_generate(project_id: str) -> Dict[str, Any]:
             from prep.core.goalposts_planner import GoalpostsPlanner
             from prep.core.goalposts_models import load_roadmap, save_roadmap, RoadmapNode, RoadmapTask
 
-            llm_client = _get_llm_client_for_task("audit")
+            llm_client = _get_llm_client_for_task("goalposts")
             if not llm_client:
                 _generate_errors[proj.id] = "No LLM configured for planning. Configure a large model in Settings."
                 return

@@ -180,6 +180,8 @@ class DocsGrounding:
     docs: list[DiscoveredDoc] = field(default_factory=list)
     total_candidates_considered: int = 0
     selected_count: int = 0
+    top_n: int = 30
+    excerpt_chars: int = _DEFAULT_EXCERPT_CHARS
 
     def to_dict(self) -> dict:
         return {
@@ -191,6 +193,8 @@ class DocsGrounding:
             ],
             "total_candidates_considered": self.total_candidates_considered,
             "selected_count": self.selected_count,
+            "top_n": self.top_n,
+            "excerpt_chars": self.excerpt_chars,
         }
 
 
@@ -418,15 +422,39 @@ def discover_planning_docs(
     return candidates[:top_n]
 
 
+def scale_docs_grounding_params(
+    *,
+    top_n: Optional[int] = None,
+    excerpt_chars: Optional[int] = None,
+    window_tokens: Optional[int] = None,
+) -> tuple[int, int]:
+    """Return effective (top_n, excerpt_chars) scaled above 250K while keeping <250K unchanged."""
+    eff_top_n = top_n if top_n is not None else 30
+    eff_excerpt = excerpt_chars if excerpt_chars is not None else _DEFAULT_EXCERPT_CHARS
+    win = window_tokens or 0
+    if win >= 1_000_000:
+        eff_top_n = max(eff_top_n, 80)
+        eff_excerpt = max(eff_excerpt, 16_000)
+    elif win >= 250_000:
+        eff_top_n = max(eff_top_n, 50)
+        eff_excerpt = max(eff_excerpt, 8_000)
+    return eff_top_n, eff_excerpt
+
+
 def build_docs_grounding(
     project_id: str,  # noqa: ARG001 — accepted for API symmetry
     *,
     project_root: Path,
     idx_dir: Path,
     top_n: int = 30,
+    excerpt_chars: int = _DEFAULT_EXCERPT_CHARS,
+    window_tokens: Optional[int] = None,
 ) -> DocsGrounding:
     """Top-level orchestrator. Reads `atlas_markdown_links.json` (if
     present) and walks `project_root`, returns a DocsGrounding."""
+    eff_top_n, eff_excerpt = scale_docs_grounding_params(
+        top_n=top_n, excerpt_chars=excerpt_chars, window_tokens=window_tokens,
+    )
     in_link_map: Optional[dict[str, list[str]]] = None
     ml_path = idx_dir / "atlas_markdown_links.json"
     if ml_path.is_file():
@@ -439,7 +467,7 @@ def build_docs_grounding(
             pass
 
     docs = discover_planning_docs(
-        project_root, in_link_map=in_link_map, top_n=top_n,
+        project_root, in_link_map=in_link_map, top_n=eff_top_n, excerpt_chars=eff_excerpt,
     )
     # Total candidates is "every .md we walked" — useful in telemetry
     # to spot under-indexed repos.
@@ -450,6 +478,8 @@ def build_docs_grounding(
         docs=docs,
         total_candidates_considered=total,
         selected_count=len(docs),
+        top_n=eff_top_n,
+        excerpt_chars=eff_excerpt,
     )
 
 

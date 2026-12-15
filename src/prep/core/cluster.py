@@ -1160,6 +1160,9 @@ class ClusterSynthesizer(Worker):
         # raises rather than writing a truncated modules file.
         self._last_swarm_incomplete: bool = False
         self._last_swarm_incomplete_info: Dict[str, Any] = {}
+        self._active_cluster_shared_prefix: str = ""
+        self._active_cluster_cache_key: Optional[str] = None
+        self._active_cluster_prefix_gate: Optional[Any] = None
 
     def _get_swarm_enabled(self) -> bool:
         """Check if swarm is enabled in pipeline settings."""
@@ -1234,12 +1237,53 @@ class ClusterSynthesizer(Worker):
             from .prompt_budget import budget_for_client
             b = budget_for_client(self.llm, 4096)
             win = b.window_tokens or 0
-            max_files = 200 if win >= 900_000 else (80 if win >= 200_000 else 30)
-            max_ext = 150 if win >= 900_000 else (50 if win >= 200_000 else 15)
-            max_chars = 8_000 if win >= 200_000 else floor_chars
+            max_files = (
+                400 if win >= 3_500_000
+                else (200 if win >= 900_000 else (80 if win >= 200_000 else 30))
+            )
+            max_ext = (
+                300 if win >= 3_500_000
+                else (150 if win >= 900_000 else (50 if win >= 200_000 else 15))
+            )
+            max_chars = 12_000 if win >= 900_000 else (8_000 if win >= 200_000 else floor_chars)
             return max_files, max_ext, max_chars
         except Exception:
             return 30, 15, floor_chars
+
+    def _rank_cluster(
+        self,
+        cluster: Cluster,
+        edges: List[Dict[str, Any]],
+        max_files: int,
+    ) -> Cluster:
+        """Order cluster member nodes by graph degree when trimmed by max_files."""
+        if not edges or len(cluster.member_node_ids) <= max_files:
+            return cluster
+        deg: Dict[str, int] = defaultdict(int)
+        for e in edges:
+            deg[e.get("source", "")] += 1
+            deg[e.get("target", "")] += 1
+        return Cluster(
+            cluster_id=cluster.cluster_id,
+            primary_tag=cluster.primary_tag,
+            member_node_ids=sorted(cluster.member_node_ids, key=lambda nid: (-deg.get(nid, 0), nid)),
+            all_tags=cluster.all_tags,
+        )
+
+    def _cluster_source_bundle_block(self, ordered_cluster: Cluster, *, max_chars: int) -> str:
+        """Build line-numbered source excerpts for a cluster within max_chars."""
+        if self.repo_root is None or not self.repo_root.is_dir() or max_chars <= 0:
+            return ""
+        from prep.core.source_bundle import build_budgeted_source_bundle
+        rel_paths = [
+            nid.replace("file:", "", 1)
+            for nid in ordered_cluster.member_node_ids
+            if nid.startswith("file:")
+        ]
+        bundle_txt, _inc = build_budgeted_source_bundle(
+            self.repo_root, rel_paths, max_total_chars=max_chars, max_chars_per_file=24_000,
+        )
+        return bundle_txt
 
     def _build_member_summaries(
         self,
@@ -1325,39 +1369,11 @@ class ClusterSynthesizer(Worker):
         """Synthesize a module entry for a cluster using the deep reasoning model."""
         scaled_max_files, scaled_ext, single_max_chars = self._cluster_budget_limits()
 
-        def _ranked_cluster(c: Cluster) -> Cluster:
-            if not edges or len(c.member_node_ids) <= scaled_max_files:
-                return c
-            deg: Dict[str, int] = defaultdict(int)
-            for e in edges:
-                deg[e.get("source", "")] += 1
-                deg[e.get("target", "")] += 1
-            return Cluster(
-                cluster_id=c.cluster_id,
-                primary_tag=c.primary_tag,
-                member_node_ids=sorted(c.member_node_ids, key=lambda nid: (-deg.get(nid, 0), nid)),
-                all_tags=c.all_tags,
-            )
-
-        def _cluster_source_bundle_block(ordered_cluster: Cluster, *, max_chars: int) -> str:
-            if self.repo_root is None or not self.repo_root.is_dir() or max_chars <= 0:
-                return ""
-            from prep.core.source_bundle import build_budgeted_source_bundle
-            rel_paths = [
-                nid.replace("file:", "", 1)
-                for nid in ordered_cluster.member_node_ids
-                if nid.startswith("file:")
-            ]
-            bundle_txt, _inc = build_budgeted_source_bundle(
-                self.repo_root, rel_paths, max_total_chars=max_chars, max_chars_per_file=24_000,
-            )
-            return bundle_txt
-
         # Helper to generate prompt with specific file limit
         def _generate_with_limit(
             limit: int, extra_instruction: str = "",
         ) -> Optional[Dict[str, Any]]:
-            ordered = _ranked_cluster(cluster)
+            ordered = self._rank_cluster(cluster, edges, scaled_max_files)
             member_summaries = self._build_member_summaries(ordered, epistemic, max_files=limit)
             external_deps = self._build_external_deps(cluster, edges, epistemic)
 
@@ -1371,7 +1387,7 @@ class ClusterSynthesizer(Worker):
             from prep.core.prompt_budget import budget_for_client
             single_budget = budget_for_client(self.llm, 4096)
             if (single_budget.window_tokens or 0) >= 1_000_000 and limit >= scaled_max_files:
-                src_block = _cluster_source_bundle_block(
+                src_block = self._cluster_source_bundle_block(
                     ordered,
                     max_chars=min(240_000, int(single_budget.input_budget_chars * 0.35)),
                 )
@@ -1403,10 +1419,15 @@ class ClusterSynthesizer(Worker):
         cluster_name = cluster.primary_tag.replace("_", " ").replace("-", " ").title()
         parsed = None
 
+        from prep.core.llm_client import LLMRequestAborted
+        from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
+
         # Attempt 1: Window-scaled context
         try:
             parsed = _generate_with_limit(scaled_max_files)
         except HoldPausedError:
+            raise
+        except (PipelinePausedError, PipelineCancelledError, LLMRequestAborted):
             raise
         except Exception as e:
             logger.warning("Deep reasoning LLM call failed for cluster %s (full context): %s", cluster.cluster_id, e)
@@ -1416,6 +1437,8 @@ class ClusterSynthesizer(Worker):
                 logger.info("Retrying cluster %s with reduced context (10 files)...", cluster.cluster_id)
                 parsed = _generate_with_limit(10)
             except HoldPausedError:
+                raise
+            except (PipelinePausedError, PipelineCancelledError, LLMRequestAborted):
                 raise
             except Exception as e2:
                 logger.warning("Deep reasoning LLM call failed for cluster %s (reduced context): %s", cluster.cluster_id, e2)
@@ -1502,7 +1525,9 @@ class ClusterSynthesizer(Worker):
         naming_constraints: List[str],
     ) -> Optional[ModuleEntry]:
         """Synthesize a cluster with coordinator-assigned scoping."""
-        member_summaries = self._build_member_summaries(cluster, epistemic, max_files=30)
+        scaled_max_files, _scaled_ext, single_max_chars = self._cluster_budget_limits()
+        ordered = self._rank_cluster(cluster, edges, scaled_max_files)
+        member_summaries = self._build_member_summaries(ordered, epistemic, max_files=scaled_max_files)
         external_deps = self._build_external_deps(cluster, edges, epistemic)
 
         prompt = MODULE_SYNTHESIS_PROMPT.format(
@@ -1512,6 +1537,15 @@ class ClusterSynthesizer(Worker):
             member_summaries=member_summaries,
             external_deps=external_deps,
         )
+        from prep.core.prompt_budget import budget_for_client
+        single_budget = budget_for_client(self.llm, 4096)
+        if (single_budget.window_tokens or 0) >= 1_000_000:
+            src_block = self._cluster_source_bundle_block(
+                ordered,
+                max_chars=min(240_000, int(single_budget.input_budget_chars * 0.35)),
+            )
+            if src_block:
+                prompt = f"{prompt}\n\nMember source implementations (line-numbered):\n{src_block}"
 
         # Append coordinator guidance
         constraints_text = ", ".join(naming_constraints) if naming_constraints else "none"
@@ -1521,36 +1555,60 @@ class ClusterSynthesizer(Worker):
             f"Analysis focus: {analysis_angle}\n"
             f"Names to AVOID (already used by other modules): {constraints_text}"
         )
+        shared_prefix = getattr(self, "_active_cluster_shared_prefix", "") or ""
+        full_prompt = f"{shared_prefix}\n\n{prompt}" if shared_prefix else prompt
 
-        prompt_tokens = len(prompt) // 4
+        prompt_tokens = len(full_prompt) // 4
+        ep_id = getattr(self.llm, "endpoint_id", None)
+        ep_url = str(getattr(self.llm, "endpoint_url", "") or "")
         num_predict, num_ctx, warnings = compute_optimal_settings(
             task=PipelineTask.CLUSTER,
             prompt_tokens=prompt_tokens,
             model=self.llm.model,
             think=False,
+            endpoint_id=ep_id,
+            provider=self.llm.provider,
+            endpoint_url=ep_url,
         )
 
         parsed = None
+        gate = getattr(self, "_active_cluster_prefix_gate", None)
+        cache_key = getattr(self, "_active_cluster_cache_key", None)
+        is_leader = gate.claim_leader() if gate is not None else False
+        if gate is not None and not is_leader:
+            gate.wait_for_warm()
 
-        # Attempt 1: Full context (30 files)
+        from prep.core.llm_client import LLMRequestAborted
+        from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
+
+        # Attempt 1: Window-scaled context (with shared-prefix cache coordination when active)
         try:
             if hold_paused_for_llm(self.llm, self.project_id, logger):
                 raise_hold_paused_for_llm(self.llm, self.project_id)
-            text, tokens = self.llm.generate(
-                prompt, system=MODULE_SYNTHESIS_SYSTEM,
-                num_predict=num_predict, num_ctx=num_ctx,
-                json_mode=False, think=False,
-                max_chars=TASK_MAX_CHARS["augmentation"],
+            from prep.core.prefix_gate import call_llm_with_cache
+            text, tokens = call_llm_with_cache(
+                self.llm,
+                full_prompt,
+                system=MODULE_SYNTHESIS_SYSTEM,
+                num_predict=num_predict,
+                num_ctx=num_ctx,
+                json_mode=False,
+                think=False,
+                max_chars=single_max_chars,
+                prompt_cache_key=cache_key,
+                on_first_chunk=gate.mark_warm if (gate is not None and is_leader) else None,
             )
             parsed = _parse_json_response(text)
         except HoldPausedError:
+            raise
+        except (PipelinePausedError, PipelineCancelledError, LLMRequestAborted):
             raise
         except Exception as e:
             logger.warning("[Cluster/Swarm] Worker failed for %s (full context): %s", cluster.cluster_id, e)
 
             # Attempt 2: Reduced context (10 files)
             try:
-                reduced_summaries = self._build_member_summaries(cluster, epistemic, max_files=10)
+                reduced_summaries = self._build_member_summaries(ordered, epistemic, max_files=10)
                 reduced_prompt = MODULE_SYNTHESIS_PROMPT.format(
                     cluster_name=cluster.primary_tag.replace("_", " ").replace("-", " ").title(),
                     domain_tags=", ".join(sorted(cluster.all_tags)),
@@ -1568,6 +1626,7 @@ class ClusterSynthesizer(Worker):
                 r_predict, r_ctx, _ = compute_optimal_settings(
                     task=PipelineTask.CLUSTER, prompt_tokens=r_tokens,
                     model=self.llm.model, think=False,
+                    endpoint_id=ep_id, provider=self.llm.provider, endpoint_url=ep_url,
                 )
                 if hold_paused_for_llm(self.llm, self.project_id, logger):
                     raise_hold_paused_for_llm(self.llm, self.project_id)
@@ -1575,13 +1634,18 @@ class ClusterSynthesizer(Worker):
                     reduced_prompt, system=MODULE_SYNTHESIS_SYSTEM,
                     num_predict=r_predict, num_ctx=r_ctx,
                     json_mode=False, think=False,
-                    max_chars=TASK_MAX_CHARS["augmentation"],
+                    max_chars=single_max_chars,
                 )
                 parsed = _parse_json_response(text)
             except HoldPausedError:
                 raise
+            except (PipelinePausedError, PipelineCancelledError, LLMRequestAborted):
+                raise
             except Exception as e2:
                 logger.warning("[Cluster/Swarm] Worker failed for %s (reduced context): %s", cluster.cluster_id, e2)
+        finally:
+            if gate is not None and is_leader:
+                gate.mark_warm()
 
         if parsed is None:
             logger.warning("[Cluster/Swarm] Unparseable response for %s", cluster.cluster_id)
@@ -1606,14 +1670,14 @@ class ClusterSynthesizer(Worker):
                     cluster.cluster_id, len(findings),
                 )
                 try:
-                    retry_prompt = f"{prompt}\n\nADDITIONAL CONSTRAINT:\n{instruction}"
+                    retry_prompt = f"{full_prompt}\n\nADDITIONAL CONSTRAINT:\n{instruction}"
                     if hold_paused_for_llm(self.llm, self.project_id, logger):
                         raise_hold_paused_for_llm(self.llm, self.project_id)
                     rt_text, _ = self.llm.generate(
                         retry_prompt, system=MODULE_SYNTHESIS_SYSTEM,
                         num_predict=num_predict, num_ctx=num_ctx,
                         json_mode=False, think=False,
-                        max_chars=TASK_MAX_CHARS["augmentation"],
+                        max_chars=single_max_chars,
                     )
                     retry_parsed = _parse_json_response(rt_text)
                     if retry_parsed and isinstance(retry_parsed.get("summary"), str):
@@ -1678,7 +1742,11 @@ class ClusterSynthesizer(Worker):
         if concurrency <= 1:
             try:
                 from prep.core.batch_profiles import get_batch_concurrency
-                concurrency = get_batch_concurrency(self.llm.provider, model=self.llm.model)
+                concurrency = get_batch_concurrency(
+                    self.llm.provider,
+                    model=self.llm.model,
+                    endpoint_id=getattr(self.llm, "endpoint_id", None),
+                )
             except Exception:
                 concurrency = 1
         logger.info("[Cluster/Swarm] Using concurrency=%d for fan-out", concurrency)
@@ -1713,9 +1781,11 @@ class ClusterSynthesizer(Worker):
             project_id=self.project_id or None,
         )
 
-        # Build WorkItems
+        # Build WorkItems with window-scaled member budgets
+        scaled_max_files, scaled_ext, _mc = self._cluster_budget_limits()
         items: List[WorkItem] = []
         cluster_by_id: Dict[str, Cluster] = {}
+        overview_lines: List[str] = []
         for cluster in to_synthesize:
             cluster_by_id[cluster.cluster_id] = cluster
 
@@ -1726,9 +1796,13 @@ class ClusterSynthesizer(Worker):
             summary = f"{cluster.primary_tag}: {', '.join(paths)}"
             if len(cluster.member_node_ids) > 5:
                 summary += f" (+{len(cluster.member_node_ids) - 5} more)"
+            overview_lines.append(
+                f"- {cluster.cluster_id} ({cluster.primary_tag}, {len(cluster.member_node_ids)} files): {', '.join(paths)}"
+            )
 
-            member_summaries = self._build_member_summaries(cluster, epistemic, max_files=30)
-            external_deps = self._build_external_deps(cluster, edges, epistemic)
+            ordered = self._rank_cluster(cluster, edges, scaled_max_files)
+            member_summaries = self._build_member_summaries(ordered, epistemic, max_files=scaled_max_files)
+            external_deps = self._build_external_deps(cluster, edges, epistemic, max_external=scaled_ext)
             full_context = json.dumps({
                 "cluster_name": cluster.primary_tag,
                 "domain_tags": sorted(cluster.all_tags),
@@ -1738,6 +1812,44 @@ class ClusterSynthesizer(Worker):
             })
 
             items.append(WorkItem(id=cluster.cluster_id, summary=summary, full_context=full_context))
+
+        from prep.core.prefix_gate import PrefixCacheGate, make_cache_key
+        from prep.core.prompt_budget import budget_for_client
+        cluster_budget = budget_for_client(self.llm, 4096) if self.llm is not None else None
+        shared_prefix = ""
+        cache_key = None
+        prefix_gate = None
+        if (
+            concurrency > 1
+            and len(to_synthesize) > 1
+            and cluster_budget is not None
+            and (cluster_budget.window_tokens or 0) >= 250_000
+        ):
+            parts = ["--- WORKSPACE CLUSTERS OVERVIEW (shared across workers) ---", *overview_lines]
+            if (cluster_budget.window_tokens or 0) >= 1_000_000 and self.repo_root is not None and self.repo_root.is_dir():
+                from prep.core.source_bundle import build_budgeted_source_bundle
+                deg_all: Dict[str, int] = defaultdict(int)
+                for e in edges:
+                    deg_all[e.get("source", "")] += 1
+                    deg_all[e.get("target", "")] += 1
+                hub_rel = [
+                    nid.replace("file:", "", 1)
+                    for nid, _d in sorted(deg_all.items(), key=lambda x: (-x[1], x[0]))
+                    if nid.startswith("file:")
+                ][:20]
+                src_cap = min(160_000, int(cluster_budget.input_budget_chars * 0.2))
+                hub_src, _ = build_budgeted_source_bundle(
+                    self.repo_root, hub_rel, max_total_chars=src_cap, max_chars_per_file=16_000,
+                )
+                if hub_src:
+                    parts.append(f"\n--- CROSS-CLUSTER HUB SOURCES ---\n{hub_src}")
+            shared_prefix = "\n".join(parts)
+            cache_key = make_cache_key("cluster_swarm", self.project_id or "proj", shared_prefix)
+            abort_fn = getattr(self.llm, "_abort_requested", None)
+            prefix_gate = PrefixCacheGate(
+                enabled=len(shared_prefix) >= 8_000,
+                abort_check=abort_fn if callable(abort_fn) else None,
+            )
 
         coordinator_prompt = (
             "You are coordinating parallel module synthesis for {n} code clusters.\n"
@@ -1791,18 +1903,26 @@ class ClusterSynthesizer(Worker):
             if progress_callback:
                 progress_callback("cluster_synthesis", done, len(to_synthesize), 0)
 
-        result = orch.execute(
-            items=items,
-            coordinator_prompt=coordinator_prompt,
-            worker_fn=worker_fn,
-            synthesis_prompt=synthesis_prompt,
-            progress_fn=progress_fn,
-            project_id=self.project_id or None,
-            # Phase 127 (P127-F9): forward cancel_token so the swarm
-            # honors user-pause at phase boundaries and inside fanout's
-            # as_completed loop.
-            cancel_token=cancel_token,
-        )
+        self._active_cluster_shared_prefix = shared_prefix
+        self._active_cluster_cache_key = cache_key
+        self._active_cluster_prefix_gate = prefix_gate
+        try:
+            result = orch.execute(
+                items=items,
+                coordinator_prompt=coordinator_prompt,
+                worker_fn=worker_fn,
+                synthesis_prompt=synthesis_prompt,
+                progress_fn=progress_fn,
+                project_id=self.project_id or None,
+                # Phase 127 (P127-F9): forward cancel_token so the swarm
+                # honors user-pause at phase boundaries and inside fanout's
+                # as_completed loop.
+                cancel_token=cancel_token,
+            )
+        finally:
+            self._active_cluster_shared_prefix = ""
+            self._active_cluster_cache_key = None
+            self._active_cluster_prefix_gate = None
 
         if result is None:
             return {}
@@ -2292,7 +2412,12 @@ class ClusterSynthesizer(Worker):
         )
 
         # ── Swarm decision ──────────────────────────────────────────
-        swarm_tier = get_swarm_tier(self.llm.provider, self.llm.model)
+        swarm_tier = get_swarm_tier(
+            self.llm.provider,
+            self.llm.model,
+            endpoint_id=getattr(self.llm, "endpoint_id", None),
+            endpoint_url=str(getattr(self.llm, "endpoint_url", "") or ""),
+        )
         swarm_enabled = self._get_swarm_enabled()
         min_threshold = get_min_groups_threshold()
         use_swarm = (

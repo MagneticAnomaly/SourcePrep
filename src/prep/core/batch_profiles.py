@@ -331,7 +331,12 @@ def detect_profile_from_context(
         return PROFILE_OFF
 
 
-def get_batch_concurrency(provider: str, node_id: str | None = None, model: str | None = None) -> int:
+def get_batch_concurrency(
+    provider: str,
+    node_id: str | None = None,
+    model: str | None = None,
+    endpoint_id: str | None = None,
+) -> int:
     """Max concurrent batched API calls for a provider.
 
     Phase 56B: Queries the scheduler's ``available_batch_workers()`` to
@@ -387,7 +392,7 @@ def get_batch_concurrency(provider: str, node_id: str | None = None, model: str 
 
         # Auto-discover: find the best matching node in the scheduler
         workers = pipeline_scheduler.available_batch_workers_for_provider(
-            provider_lower, model, project_id=calling_project_id,
+            provider_lower, model, project_id=calling_project_id, endpoint_id=endpoint_id,
         )
         if workers is not None:
             logger.info(

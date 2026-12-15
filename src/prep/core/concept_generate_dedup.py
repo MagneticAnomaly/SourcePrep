@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Iterable
+from typing import Iterable, Optional
 
 from .concept_clustering import (
     ConceptInput,
@@ -30,6 +30,7 @@ from .concept_synthesizer import (
 from .docs_grounding import (
     DocsGrounding,
     build_docs_grounding,
+    scale_docs_grounding_params,
     write_docs_grounding,
 )
 
@@ -46,15 +47,21 @@ def load_or_build_docs_grounding(
     project_root: Path,
     rebuild_if_missing: bool = True,
     force_rebuild: bool = False,
-    top_n: int = 30,
+    top_n: Optional[int] = None,
+    excerpt_chars: Optional[int] = None,
+    window_tokens: Optional[int] = None,
 ) -> DocsGrounding:
     """Read ``<idx_dir>/docs_grounding.json`` or build it.
 
     The file is the T1 output. Generate workers depend on it for
     rich planning-doc grounding. Rebuilds automatically when
-    ``force_rebuild=True`` or when ``atlas_markdown_links.json`` is
-    newer than ``docs_grounding.json`` on disk.
+    ``force_rebuild=True``, when ``atlas_markdown_links.json`` is
+    newer than ``docs_grounding.json`` on disk, or when the requested
+    ``(top_n, excerpt_chars)`` budget exceeds the cached snapshot.
     """
+    eff_top_n, eff_excerpt_chars = scale_docs_grounding_params(
+        top_n=top_n, excerpt_chars=excerpt_chars, window_tokens=window_tokens,
+    )
     out_path = idx_dir / "docs_grounding.json"
     links_path = idx_dir / "atlas_markdown_links.json"
     stale_vs_links = False
@@ -68,7 +75,9 @@ def load_or_build_docs_grounding(
         try:
             import json
             data = json.loads(out_path.read_text(encoding="utf-8"))
-            return _from_dict(data)
+            cached = _from_dict(data)
+            if cached.top_n >= eff_top_n and cached.excerpt_chars >= eff_excerpt_chars:
+                return cached
         except (OSError, ValueError) as e:
             logger.warning(
                 "docs_grounding.json present but unreadable (%s); rebuilding",
@@ -82,7 +91,9 @@ def load_or_build_docs_grounding(
         project_id,
         project_root=project_root,
         idx_dir=idx_dir,
-        top_n=top_n,
+        top_n=eff_top_n,
+        excerpt_chars=eff_excerpt_chars,
+        window_tokens=window_tokens,
     )
     try:
         write_docs_grounding(grounding, idx_dir)
@@ -111,6 +122,8 @@ def _from_dict(data: dict) -> DocsGrounding:
         docs=docs,
         total_candidates_considered=int(data.get("total_candidates_considered") or 0),
         selected_count=int(data.get("selected_count") or len(docs)),
+        top_n=int(data.get("top_n") or 30),
+        excerpt_chars=int(data.get("excerpt_chars") or 3000),
     )
 
 

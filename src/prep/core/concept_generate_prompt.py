@@ -150,11 +150,11 @@ def _format_doc_headings_only(d: DiscoveredDoc) -> str:
     return f"  - {d.path}  ({headings})"
 
 
-def _format_rationale_row(r: dict) -> str:
+def _format_rationale_row(r: dict, *, content_max_chars: int = 200) -> str:
     title = (r.get("title") or "")[:90]
     category = r.get("category", "?")
     anchors = (r.get("anchors") or [])[:3]
-    content = (r.get("content") or "")[:200]
+    content = (r.get("content") or "")[:content_max_chars]
     a_str = ", ".join(anchors)
     if content:
         return f"  - [{category}] {title}\n    anchors: {a_str}\n    {content}"
@@ -343,8 +343,10 @@ def build_generate_user_prompt(
             "Synthesize and lift abstraction across subsystems — do NOT echo "
             "single-file rationale items or isolated helper details."
         )
+        win = window_tokens or 0
+        row_chars = 2000 if win >= 1_000_000 else (800 if win >= 250_000 else 200)
         for r in payload.rationale_in_scope:
-            parts.append(_format_rationale_row(r))
+            parts.append(_format_rationale_row(r, content_max_chars=row_chars))
         parts.append("")
 
     parts.append(

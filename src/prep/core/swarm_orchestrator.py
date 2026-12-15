@@ -340,6 +340,7 @@ class SwarmOrchestrator(HoldAwareMixin):
         # there it overrides this for the duration of that call (e.g.
         # event-log routing).
         self.project_id = project_id
+        self._last_synthesis_chunk_count: Optional[int] = None
 
     @property
     def _hold_llm_for_check(self) -> Any:
@@ -359,6 +360,7 @@ class SwarmOrchestrator(HoldAwareMixin):
         timeout_s: float,
         phase: str,
         llm: Optional[LLMClient] = None,
+        prompt_cache_key: Optional[str] = None,
     ) -> Tuple[Optional[str], int]:
         """Run an LLM call in a worker thread with a hard timeout.
 
@@ -417,10 +419,21 @@ class SwarmOrchestrator(HoldAwareMixin):
             if s is not None:
                 zombie_session_ref.append(s)
             with set_swarm_role(role_tag):
+                if prompt_cache_key:
+                    from .prefix_gate import call_llm_with_cache
+                    return call_llm_with_cache(
+                        client, prompt_cache_key=prompt_cache_key, **kwargs,
+                    )
                 return client.generate(**kwargs)
 
         from .prompt_budget import budget_for_client
         call_num_predict = max(4096, budget_for_client(client, 8192).output_reserve)
+        eff_timeout_s = float(timeout_s)
+        if len(prompt) >= 40_000:
+            eff_timeout_s = max(
+                eff_timeout_s,
+                min(900.0, eff_timeout_s + (len(prompt) // 4) / 2000.0),
+            )
 
         pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix=f"swarm-{phase}")
         future = pool.submit(
@@ -433,12 +446,12 @@ class SwarmOrchestrator(HoldAwareMixin):
             think=False,
         )
         try:
-            result = future.result(timeout=timeout_s)
+            result = future.result(timeout=eff_timeout_s)
             return result
         except FuturesTimeoutError:
             logger.warning(
                 "[Swarm/%s] LLM call timed out after %.0fs — falling back",
-                phase, timeout_s,
+                phase, eff_timeout_s,
             )
             # Close the zombie thread's Session to abort the in-flight HTTP
             # request and free the Ollama cloud queue slot.
@@ -844,13 +857,54 @@ class SwarmOrchestrator(HoldAwareMixin):
                                 reason="no_successful_workers")
             return None, 0, None, 0, False
 
-        if (
-            not self.synthesis_chunk_disable
-            and len(successful) > self.synthesis_chunk_max_workers
-        ):
-            return self._synthesize_chunked(
-                successful, synthesis_prompt, event_log=event_log,
-            )
+        self._last_synthesis_chunk_count = None
+        if not self.synthesis_chunk_disable:
+            synth_llm = getattr(self, "coordinator_llm", None) or getattr(self, "worker_llm", None)
+            is_real_client = synth_llm is not None and getattr(synth_llm, "model", "stub") != "stub"
+            if is_real_client:
+                try:
+                    from .prompt_budget import budget_for_client, pack_batches_by_budget
+                    synth_budget = budget_for_client(synth_llm, 8192)
+                    outputs_chars = sum(
+                        len(json.dumps(r.parsed, indent=2)) + len(r.item_id) + 20
+                        for r in successful
+                    )
+                    if len(successful) > 1 and outputs_chars > int(synth_budget.input_budget_chars * 0.70):
+                        sorted_workers = sorted(successful, key=lambda w: w.item_id)
+                        budget_chunks = pack_batches_by_budget(
+                            sorted_workers,
+                            lambda w: max(50, int((len(json.dumps(w.parsed, indent=2)) + len(w.item_id) + 20) / max(1.0, synth_budget.chars_per_token))),
+                            input_budget=max(1024, int(synth_budget.input_budget * 0.70)),
+                            fixed_overhead_tokens=max(500, int(len(synthesis_prompt) / max(1.0, synth_budget.chars_per_token))),
+                            max_items=self.synthesis_chunk_max_workers,
+                        )
+                        if len(budget_chunks) > 1:
+                            return self._synthesize_chunked(
+                                successful, synthesis_prompt, event_log=event_log,
+                                chunks_override=budget_chunks,
+                            )
+                except Exception:
+                    pass
+
+            if len(successful) > self.synthesis_chunk_max_workers:
+                env_explicit = os.environ.get("PREP_SYNTHESIS_CHUNK_MAX_WORKERS") is not None
+                single_fits_1m = False
+                if is_real_client and not env_explicit:
+                    try:
+                        from .prompt_budget import budget_for_client
+                        sb = budget_for_client(synth_llm, 8192)
+                        out_chars = sum(len(json.dumps(r.parsed, indent=2)) + len(r.item_id) + 20 for r in successful)
+                        single_fits_1m = (
+                            (sb.window_tokens or 0) >= 1_000_000
+                            and out_chars < int(sb.input_budget_chars * 0.50)
+                        )
+                    except Exception:
+                        single_fits_1m = False
+                if not single_fits_1m:
+                    return self._synthesize_chunked(
+                        successful, synthesis_prompt, event_log=event_log,
+                    )
+        self._last_synthesis_chunk_count = 1
         return self._synthesize_single(
             successful, synthesis_prompt, event_log=event_log,
         )
@@ -860,6 +914,7 @@ class SwarmOrchestrator(HoldAwareMixin):
         successful: List[WorkerResult],
         synthesis_prompt: str,
         event_log: Optional[SwarmEventLogger] = None,
+        chunks_override: Optional[List[List[WorkerResult]]] = None,
     ) -> Tuple[Optional[Dict[str, Any]], int, Optional[str], int, bool]:
         """Phase 136 Part 09 Step 2: split synthesis into chunks of
         ``self.synthesis_chunk_max_workers`` and run a meta-synthesis
@@ -897,10 +952,15 @@ class SwarmOrchestrator(HoldAwareMixin):
         # test fixtures both rely on chunk boundaries being deterministic.
         sorted_workers = sorted(successful, key=lambda w: w.item_id)
         chunk_size = self.synthesis_chunk_max_workers
-        chunks: List[List[WorkerResult]] = [
-            sorted_workers[i:i + chunk_size]
-            for i in range(0, len(sorted_workers), chunk_size)
-        ]
+        chunks: List[List[WorkerResult]] = (
+            list(chunks_override)
+            if chunks_override is not None
+            else [
+                sorted_workers[i:i + chunk_size]
+                for i in range(0, len(sorted_workers), chunk_size)
+            ]
+        )
+        self._last_synthesis_chunk_count = len(chunks)
 
         logger.info(
             "[Swarm/Chunked] Synthesis: %d workers split into %d chunks of "
@@ -1203,6 +1263,7 @@ class SwarmOrchestrator(HoldAwareMixin):
         _saved_project_id = self.project_id
         if project_id:
             self.project_id = project_id
+        self._last_synthesis_chunk_count: Optional[int] = None
 
         # ------------------------------------------------------------------
         # Phase 119: per-swarm-execution event log.  Best-effort — every
@@ -1365,7 +1426,10 @@ class SwarmOrchestrator(HoldAwareMixin):
         # of successful workers so the diagnostic classifier can
         # distinguish chunked from single-call paths without re-deriving.
         n_successful = sum(1 for r in worker_results if r.success and r.parsed)
-        if (
+        recorded_chunks = getattr(self, "_last_synthesis_chunk_count", None)
+        if recorded_chunks is not None:
+            chunk_count = recorded_chunks
+        elif (
             not self.synthesis_chunk_disable
             and n_successful > self.synthesis_chunk_max_workers
         ):

@@ -415,6 +415,11 @@ def validate_concepts_swarm(
     # Merge grounding.rationale_clusters with full store rationale rows (if
     # concept_store is initialized and returns real rows) so Validate never
     # starves on anchors outside the top-N Generate sample.
+    from .prompt_budget import budget_for_client
+    val_budget = budget_for_client(llm, 2048) if llm is not None else None
+    val_win = (getattr(val_budget, "window_tokens", None) or 0) if val_budget is not None else 0
+    rationale_clip = 1600 if val_win >= 1_000_000 else (800 if val_win >= 250_000 else 400)
+
     all_rationale: list[dict] = list(grounding.rationale_clusters)
     if project_root is not None:
         try:
@@ -430,7 +435,7 @@ def validate_concepts_swarm(
                             "title": row.title[:90],
                             "category": row.category,
                             "anchors": [clean_anchor_path(str(a)) for a in (row.anchors or [])],
-                            "content": (row.content or "")[:400],
+                            "content": (row.content or "")[:rationale_clip],
                         })
         except Exception:
             pass
@@ -448,6 +453,17 @@ def validate_concepts_swarm(
         except Exception:
             parser_edges = {}
             inferred_edges = {}
+
+    if val_win >= 1_000_000:
+        max_anc_files, slice_lines, slice_chars, doc_chars = 25, 2000, 40_000, 25_000
+    elif val_win >= 250_000:
+        max_anc_files, slice_lines, slice_chars, doc_chars = 12, 300, 12_000, 8_000
+    else:
+        max_anc_files, slice_lines, slice_chars, doc_chars = 5, 50, 2_000, 1_200
+    evidence_char_budget = max(
+        16_000,
+        int(((getattr(val_budget, "input_budget_chars", None) or 64_000)) * 0.70),
+    )
 
     pre_built: list[tuple[SynthesizedConcept, list[dict], list[dict], list[dict], list[dict], str]] = []
     for cand in candidates:
@@ -472,19 +488,6 @@ def validate_concepts_swarm(
 
         related_sources: list[dict] = []
         verification_summary = ""
-        from .prompt_budget import budget_for_client
-        val_budget = budget_for_client(llm, 2048)
-        win = val_budget.window_tokens or 0
-        if win >= 1_000_000:
-            max_anc_files, slice_lines, slice_chars, doc_chars = 25, 2000, 40_000, 25_000
-        elif win >= 250_000:
-            max_anc_files, slice_lines, slice_chars, doc_chars = 12, 300, 12_000, 8_000
-        else:
-            max_anc_files, slice_lines, slice_chars, doc_chars = 5, 50, 2_000, 1_200
-        evidence_char_budget = max(
-            16_000,
-            int(val_budget.input_budget_chars * 0.70),
-        )
         evidence_used = 0
 
         if project_root is not None and project_root.is_dir():
@@ -557,8 +560,32 @@ def validate_concepts_swarm(
         report.elapsed_seconds = time.time() - t0
         return report
 
-    from .prefix_gate import make_cache_key
-    val_cache_key = make_cache_key("concept_val", project_id, VALIDATE_SYSTEM_PROMPT)
+    from .prefix_gate import PrefixCacheGate, make_cache_key
+    shared_prefix = ""
+    if pool_size > 1 and val_win >= 250_000:
+        sp_parts: list[str] = ["SHARED PROJECT ARCHITECTURE (cache prefix across Validate workers)", "-" * 60]
+        if getattr(grounding, "atlas_summary", ""):
+            sp_parts.append(f"Atlas summary:\n{grounding.atlas_summary[:16_000]}")
+        if getattr(grounding, "module_summaries", None):
+            sp_parts.append("Modules:")
+            for ms in (grounding.module_summaries or [])[:80]:
+                sp_parts.append(f"- {ms.get('name', '?')}: {(ms.get('summary') or '')[:300]}")
+        if getattr(grounding, "top_hub_files", None):
+            hub_str = ", ".join(h.get("path", "") for h in (grounding.top_hub_files or [])[:50] if h.get("path"))
+            if hub_str:
+                sp_parts.append(f"Top hub files: {hub_str}")
+        if len(sp_parts) > 2:
+            shared_prefix = "\n".join(sp_parts)
+
+    val_cache_key = make_cache_key("concept_val", project_id, VALIDATE_SYSTEM_PROMPT + "\n" + shared_prefix)
+    prefix_gate = (
+        PrefixCacheGate(
+            enabled=(pool_size > 1 and len(shared_prefix) >= 8_000),
+            abort_check=abort_fn if callable(abort_fn) else None,
+        )
+        if shared_prefix
+        else None
+    )
 
     pool = ThreadPoolExecutor(max_workers=pool_size)
     try:
@@ -574,6 +601,8 @@ def validate_concepts_swarm(
                 timeout_s=per_worker_timeout_s,
                 gave_up=gave_up,
                 cache_key=val_cache_key,
+                shared_prefix=shared_prefix,
+                prefix_gate=prefix_gate,
             ): i
             for i, (cand, rr, rd, ra, rs, sv) in enumerate(pre_built)
         }
@@ -701,6 +730,8 @@ def _validate_one(
     timeout_s: float,  # noqa: ARG001 — caller-side timeout via as_completed
     gave_up: threading.Event | None = None,
     cache_key: Optional[str] = None,
+    shared_prefix: str = "",
+    prefix_gate: Optional[Any] = None,
 ) -> Optional[ValidationVerdict]:
     """One LLM call → one ValidationVerdict (or None on parse failure).
 
@@ -722,20 +753,29 @@ def _validate_one(
         related_audit_findings=related_audit_findings,
         related_source_excerpts=related_source_excerpts,
         source_verification=source_verification,
+        shared_prefix=shared_prefix,
     )
     from .prompt_budget import budget_for_client
     val_out_reserve = max(1500, budget_for_client(llm, 2048).output_reserve)
-    with thread_abort_scope(llm, gave_up.is_set if gave_up is not None else bool):
-        text, _tokens = call_llm_with_cache(
-            llm,
-            prompt=user,
-            system=system,
-            json_mode=True,
-            temperature=0.1,
-            num_predict=val_out_reserve,
-            think=False,
-            prompt_cache_key=cache_key,
-        )
+    is_leader = prefix_gate.claim_leader() if prefix_gate is not None else False
+    if prefix_gate is not None and not is_leader:
+        prefix_gate.wait_for_warm()
+    try:
+        with thread_abort_scope(llm, gave_up.is_set if gave_up is not None else bool):
+            text, _tokens = call_llm_with_cache(
+                llm,
+                prompt=user,
+                system=system,
+                json_mode=True,
+                temperature=0.1,
+                num_predict=val_out_reserve,
+                think=False,
+                prompt_cache_key=cache_key,
+                on_first_chunk=prefix_gate.mark_warm if (prefix_gate is not None and is_leader) else None,
+            )
+    finally:
+        if prefix_gate is not None and is_leader:
+            prefix_gate.mark_warm()
     return parse_verdict_response(text or "")
 
 

@@ -272,16 +272,23 @@ def synthesize_concepts_swarm(
                         pass
                     return report
 
+    # Compute model window budget BEFORE loading grounding & docs so caps scale up.
+    from .prompt_budget import budget_for_client
+    gen_budget = budget_for_client(llm, 5000)
+    gen_num_predict = max(5000, gen_budget.output_reserve)
+
     # Load shared grounding + planning-doc grounding (reusing caller-supplied objects if any).
     if grounding is None:
         grounding = load_grounding(
             project_id, idx_dir=idx_dir, project_name=project_name,
             project_root=project_root,
+            window_tokens=gen_budget.window_tokens,
         )
     if docs is None:
         docs = load_or_build_docs_grounding(
             project_id, idx_dir=idx_dir, project_root=project_root,
             force_rebuild=(force or revision_changed),
+            window_tokens=gen_budget.window_tokens,
         )
     report.grounding = grounding
     report.docs = docs
@@ -294,9 +301,6 @@ def synthesize_concepts_swarm(
     ) if max_workers is not None else len(scopes)
 
     # Build per-worker payloads and cache-first prompts scaled to the model window.
-    from .prompt_budget import budget_for_client
-    gen_budget = budget_for_client(llm, 5000)
-    gen_num_predict = max(5000, gen_budget.output_reserve)
     payloads = [
         build_worker_payload(scope, grounding=grounding, docs=docs)
         for scope in scopes

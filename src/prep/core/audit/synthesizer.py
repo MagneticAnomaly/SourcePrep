@@ -58,6 +58,26 @@ class AuditSynthesizer:
             raw_atlas = ctx.atlas.get("content", "") or ""
             atlas_content = raw_atlas[:max_atlas_chars]
 
+        seg_atlas_text = ""
+        if win >= 250_000 and ctx.index_dir is not None:
+            seg_dir = Path(ctx.index_dir) / "atlas_segments"
+            if seg_dir.is_dir():
+                try:
+                    import json as _json
+                    seg_limit = 60 if win >= 1_000_000 else 20
+                    seg_cap = 6_000 if win >= 1_000_000 else 2_000
+                    seg_blocks: List[str] = []
+                    for sp in sorted(seg_dir.glob("seg_*.json"))[:seg_limit]:
+                        sd = _json.loads(sp.read_text(encoding="utf-8", errors="replace"))
+                        sc = (sd.get("content") or "").strip()
+                        if sc:
+                            seg_blocks.append(f"### {sd.get('dir_path') or sp.stem}\n{sc[:seg_cap]}")
+                    if seg_blocks:
+                        seg_atlas_text = "\n\nSEGMENT ATLASES:\n" + "\n\n".join(seg_blocks)
+                except Exception:
+                    seg_atlas_text = ""
+
+        desc_limit = 1500 if win >= 250_000 else 200
         findings_sections: List[str] = []
         cat_specs = (
             ("ALL FINDINGS (top by severity)", result.findings, max_findings),
@@ -72,7 +92,7 @@ class AuditSynthesizer:
             ("STALENESS FINDINGS", result.findings_by_analyzer("staleness"), max_findings // 2 or 5),
         )
         for header, flist, cap in cat_specs:
-            formatted = self._format_findings(flist, max_items=cap) if flist else "(none)"
+            formatted = self._format_findings(flist, max_items=cap, max_desc_chars=desc_limit) if flist else "(none)"
             findings_sections.append(f"{header}:\n{formatted}")
 
         modules_text = self._format_modules(ctx.modules, max_summary_chars=mod_summary_chars)
@@ -98,7 +118,8 @@ class AuditSynthesizer:
                     key=lambda kv: ctx.in_degree(kv[0]),
                     reverse=True,
                 )
-                for _nid, node in top_hubs[:80]:
+                hub_limit = 200 if win >= 1_000_000 else 80
+                for _nid, node in top_hubs[:hub_limit]:
                     fp = node.get("file_path", "")
                     if fp:
                         priority_paths.append(fp)
@@ -121,7 +142,7 @@ class AuditSynthesizer:
             f"FINDINGS SUMMARY: {result.finding_count} total, "
             f"{len(result.findings_by_severity('critical'))} critical, "
             f"{len(result.findings_by_severity('warning'))} warning\n\n"
-            f"CODEBASE ATLAS:\n{atlas_content or '(no atlas generated yet)'}\n\n"
+            f"CODEBASE ATLAS:\n{atlas_content or '(no atlas generated yet)'}{seg_atlas_text}\n\n"
             f"MODULES ({len(ctx.modules)}):\n{modules_text}\n\n"
             f"SPAGHETTI HOTSPOTS:\n{spaghetti_text}\n\n"
             + "\n\n".join(findings_sections)
@@ -164,6 +185,8 @@ class AuditSynthesizer:
             endpoint_url=ep_url,
         )
         win = getattr(budget, "window_tokens", None) or 0
+        if win >= 250_000:
+            num_predict = max(num_predict, getattr(budget, "output_reserve", 8192))
         max_chars = (
             max(TASK_MAX_CHARS["audit"], getattr(budget, "output_reserve", 8192) * 4)
             if win >= 250_000
@@ -737,7 +760,12 @@ class AuditSynthesizer:
         return "\n".join(lines)
 
     @staticmethod
-    def _format_findings(findings: List[Finding], max_items: int = 20) -> str:
+    def _format_findings(
+        findings: List[Finding],
+        max_items: int = 20,
+        *,
+        max_desc_chars: int = 200,
+    ) -> str:
         """Format findings as text for LLM prompts."""
         lines: List[str] = []
         for f in findings[:max_items]:
@@ -745,7 +773,7 @@ class AuditSynthesizer:
             lines.append(
                 f"[{f.severity.upper()}] {f.title}\n"
                 f"  Files: {files_str}\n"
-                f"  {f.description[:200]}\n"
+                f"  {f.description[:max_desc_chars]}\n"
                 f"  Action: {f.suggested_action}"
             )
         if len(findings) > max_items:

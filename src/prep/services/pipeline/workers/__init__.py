@@ -1206,7 +1206,12 @@ class WorkerFactory:
             _t0 = time.time()
             logger.info("[%s/Group Reasoning] Starting: model=%s", project.name, llm_client.model)
             log_cb = WorkerFactory._logged_progress("Group Reasoning", progress_cb, project.name)
-            engine = GroupReasoningEngine(llm=llm_client, index_dir=idx_dir, project_id=project_id)
+            engine = GroupReasoningEngine(
+                llm=llm_client,
+                index_dir=idx_dir,
+                project_id=project_id,
+                repo_root=Path(project.path),
+            )
             # Phase 135: inject the Changeset. `worker` is the inner-closure
             # self-reference; Task 0 set base_worker.changeset so this read works.
             engine.changeset = getattr(worker, "changeset", None)
@@ -1324,9 +1329,10 @@ class WorkerFactory:
                     slot=slot,
                     project_id=project_id,
                 )
-                # Atlas generates 4096 tokens of free-form prose — thinking
-                # models need much longer than the default 60s timeout.
-                llm_client.timeout = 300.0
+                # Atlas generates long-form prose — give at least 300s while preserving
+                # larger configured timeouts (e.g., 600s for 1M/4M ultra-long context models).
+                if float(getattr(llm_client, "timeout", 0) or 0) < 300.0:
+                    llm_client.timeout = 300.0
             except RuntimeError:
                 llm_client = None
 
@@ -1523,6 +1529,7 @@ class WorkerFactory:
                 llm=llm_client,
                 repo_root=Path(project.path),
                 index_dir=idx_dir,
+                batch_profile=WorkerFactory._get_batch_profile(llm_client),
                 project_id=project_id,
             )
             # Phase 134: inject changeset onto the enricher so _needs_enrichment
@@ -1980,12 +1987,16 @@ class WorkerFactory:
 
                     # Reuse grounding/docs loaded during Generate when available
                     # so Validate + Editorial Curator don't double-load disks/slices.
+                    from prep.core.prompt_budget import budget_for_client
+                    val_win = budget_for_client(llm_client, 2048).window_tokens
                     grounding = getattr(gen_report, "grounding", None) or load_grounding(
                         project_id, idx_dir=idx_dir, project_name=project_name,
                         project_root=project_root,
+                        window_tokens=val_win,
                     )
                     docs = getattr(gen_report, "docs", None) or load_or_build_docs_grounding(
                         project_id, idx_dir=idx_dir, project_root=project_root,
+                        window_tokens=val_win,
                     )
                     log_cb("Validating concepts via swarm (Pass 3)", 2, 4)
                     val_kwargs: dict[str, Any] = {}
@@ -2261,6 +2272,7 @@ class WorkerFactory:
                     full = pipeline_scheduler.full_budget_for_swarm(
                         llm_client.provider, llm_client.model,
                         project_id=project_id,
+                        endpoint_id=getattr(llm_client, "endpoint_id", None),
                     )
                     if full is not None:
                         tier2_concurrency = full

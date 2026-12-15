@@ -334,10 +334,15 @@ class InferredEdgesAnalyzer(Worker):
                 fallback_items=batch_size,
                 hard_cap=max(batch_size, 100),
             )
+            win = budget.window_tokens or 0
             effective_batch_items = (
-                min(batch_size, max_items_per_call)
-                if (caps.max_output and caps.max_output > 0)
-                else batch_size
+                max_items_per_call
+                if (win >= 250_000 and caps.max_output and caps.max_output > 0)
+                else (
+                    min(batch_size, max_items_per_call)
+                    if (caps.max_output and caps.max_output > 0)
+                    else batch_size
+                )
             )
 
             # Scale known_files list beyond MAX_KNOWN_FILES=100, prioritizing
@@ -373,10 +378,29 @@ class InferredEdgesAnalyzer(Worker):
             )
 
             schema = get_structured_schema("inferred_edges")
-            _concurrency = get_batch_concurrency(self.llm.provider, model=self.llm.model)
+            _concurrency = get_batch_concurrency(
+                self.llm.provider,
+                model=self.llm.model,
+                endpoint_id=getattr(self.llm, "endpoint_id", None),
+            )
             logger.info(
                 "BATCHED concurrency: %d parallel requests (provider=%s, model=%s)",
                 _concurrency, self.llm.provider, self.llm.model,
+            )
+            from .prefix_gate import PrefixCacheGate, call_llm_with_cache, make_cache_key
+            edge_cache_key = (
+                make_cache_key("inferred_edges", getattr(self, "project_id", None) or "proj", known_text)
+                if known_text
+                else None
+            )
+            abort_fn = getattr(self.llm, "_abort_requested", None)
+            edge_gate = (
+                PrefixCacheGate(
+                    enabled=(_concurrency > 1 and len(all_file_paths) > 1 and len(known_text) >= 8_000),
+                    abort_check=abort_fn if callable(abort_fn) else None,
+                )
+                if edge_cache_key
+                else None
             )
 
             # Build all candidate payloads, then bin-pack strictly inside input_budget
@@ -438,18 +462,36 @@ class InferredEdgesAnalyzer(Worker):
                     context_window=budget.window_tokens,
                 )
 
+                from prep.core.llm_client import LLMRequestAborted
+                from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
+                from prep.services.pipeline.holds import HoldPausedError
+
+                is_leader = edge_gate.claim_leader() if edge_gate is not None else False
+                if edge_gate is not None and not is_leader:
+                    edge_gate.wait_for_warm()
+
                 try:
-                    text, tokens = self.llm.generate(
-                        prompt, system=BATCHED_INFERRED_EDGES_SYSTEM,
-                        num_predict=num_predict, num_ctx=num_ctx,
+                    text, tokens = call_llm_with_cache(
+                        self.llm,
+                        prompt,
+                        system=BATCHED_INFERRED_EDGES_SYSTEM,
+                        num_predict=num_predict,
+                        num_ctx=num_ctx,
                         response_schema=schema,
                         think=False,
                         max_chars=batched_max_chars("augmentation", len(items)),
+                        prompt_cache_key=edge_cache_key,
+                        on_first_chunk=edge_gate.mark_warm if (edge_gate is not None and is_leader) else None,
                     )
                     return BatchedResponseParser.parse(text, expected_count=len(items))
+                except (HoldPausedError, PipelinePausedError, PipelineCancelledError, LLMRequestAborted):
+                    raise
                 except Exception as e:
                     logger.warning("Batched inferred edges failed for %d items: %s", len(items), e)
                     return None  # Distinguish from empty parse
+                finally:
+                    if edge_gate is not None and is_leader:
+                        edge_gate.mark_warm()
 
             # Dispatch batches (sequentially for concurrency=1 to avoid thread accumulation)
             done_batches = 0
@@ -510,7 +552,7 @@ class InferredEdgesAnalyzer(Worker):
                     done_items_count += len(items)
                     continue
 
-                matched = match_batch_results_by_id(items, results_list)
+                matched = match_batch_results_by_id(items, results_list, path_key="file")
                 for idx, item in enumerate(items):
                     fp = item["file_path"]
                     parsed = matched[idx]

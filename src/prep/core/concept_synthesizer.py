@@ -456,6 +456,7 @@ def load_grounding(
     docs_top_n: int = 10,
     source_slice_max: int = 44,
     source_slice_lines: int = 45,
+    window_tokens: Optional[int] = None,
 ) -> Grounding:
     """Load every upstream artifact into a single struct for synthesis.
 
@@ -464,6 +465,46 @@ def load_grounding(
     clusters, so workers can verify their assertions against real code.
     Requires ``project_root`` to resolve relative anchor paths.
     """
+    win = window_tokens or 0
+    if win >= 3_500_000:
+        rationale_top_n = max(rationale_top_n, 1500)
+        audit_top_n = max(audit_top_n, 120)
+        spaghetti_top_n = max(spaghetti_top_n, 80)
+        docs_top_n = max(docs_top_n, 80)
+        source_slice_max = max(source_slice_max, 300)
+        source_slice_lines = max(source_slice_lines, 400)
+        atlas_chars, arch_chars = 160_000, 24_000
+        seg_limit, seg_content_chars, manifest_seg_limit = 100, 24_000, 100
+        hub_cap, ab_cap = 250, 80
+        mod_sum_chars, mod_df_chars, mod_files_cap = 3_500, 2_000, 120
+    elif win >= 1_000_000:
+        rationale_top_n = max(rationale_top_n, 1000)
+        audit_top_n = max(audit_top_n, 80)
+        spaghetti_top_n = max(spaghetti_top_n, 60)
+        docs_top_n = max(docs_top_n, 60)
+        source_slice_max = max(source_slice_max, 180)
+        source_slice_lines = max(source_slice_lines, 250)
+        atlas_chars, arch_chars = 80_000, 16_000
+        seg_limit, seg_content_chars, manifest_seg_limit = 60, 12_000, 60
+        hub_cap, ab_cap = 200, 50
+        mod_sum_chars, mod_df_chars, mod_files_cap = 2_500, 1_500, 80
+    elif win >= 250_000:
+        rationale_top_n = max(rationale_top_n, 500)
+        audit_top_n = max(audit_top_n, 40)
+        spaghetti_top_n = max(spaghetti_top_n, 30)
+        docs_top_n = max(docs_top_n, 30)
+        source_slice_max = max(source_slice_max, 90)
+        source_slice_lines = max(source_slice_lines, 120)
+        atlas_chars, arch_chars = 32_000, 8_000
+        seg_limit, seg_content_chars, manifest_seg_limit = 25, 6_000, 25
+        hub_cap, ab_cap = 80, 24
+        mod_sum_chars, mod_df_chars, mod_files_cap = 1_200, 800, 30
+    else:
+        atlas_chars, arch_chars = 12_000, 4_000
+        seg_limit, seg_content_chars, manifest_seg_limit = 10, 2_200, 12
+        hub_cap, ab_cap = 25, 8
+        mod_sum_chars, mod_df_chars, mod_files_cap = 360, 220, 8
+
     g = Grounding(project_name=project_name)
 
     # Atlas summary + per-segment architecture atlases
@@ -471,16 +512,16 @@ def load_grounding(
     if atlas_path.is_file():
         try:
             atlas = json.loads(atlas_path.read_text())
-            g.atlas_summary = (atlas.get("content") or "")[:12000]
+            g.atlas_summary = (atlas.get("content") or "")[:atlas_chars]
         except Exception:
             pass
     arch_analysis_path = idx_dir / "audit" / "ARCHITECTURE_ANALYSIS.md"
-    if arch_analysis_path.is_file() and len(g.atlas_summary) < 4000:
+    if arch_analysis_path.is_file() and len(g.atlas_summary) < arch_chars:
         try:
             arch_txt = arch_analysis_path.read_text(encoding="utf-8", errors="replace").strip()
             if arch_txt:
                 prefix = f"{g.atlas_summary}\n\n" if g.atlas_summary else ""
-                g.atlas_summary = f"{prefix}ARCHITECTURE OVERVIEW:\n{arch_txt[:4000]}"
+                g.atlas_summary = f"{prefix}ARCHITECTURE OVERVIEW:\n{arch_txt[:arch_chars]}"
         except Exception:
             pass
     seg_path = idx_dir / "atlas_segments_manifest.json"
@@ -495,7 +536,7 @@ def load_grounding(
                         "file_count": s.get("file_count", 0),
                         "domain_tags": (s.get("domain_tags") or [])[:5],
                     }
-                    for s in segs[:12]
+                    for s in segs[:manifest_seg_limit]
                 ]
         except Exception:
             pass
@@ -521,11 +562,11 @@ def load_grounding(
                     {
                         "name": dir_path,
                         "file_count": fcount,
-                        "content": content[:2200],
+                        "content": content[:seg_content_chars],
                     },
                 ))
             loaded_segs.sort(key=lambda item: (-item[0], -item[1], item[2]["name"]))
-            g.segment_atlases = [item[2] for item in loaded_segs[:10]]
+            g.segment_atlases = [item[2] for item in loaded_segs[:seg_limit]]
         except Exception:
             pass
 
@@ -573,7 +614,7 @@ def load_grounding(
                 continue
             seen_hub_paths.add(fp)
             selected_hubs.append(kv)
-            if len(selected_hubs) >= 25:
+            if len(selected_hubs) >= hub_cap:
                 break
         g.top_hub_files = [
             {
@@ -631,7 +672,7 @@ def load_grounding(
     # antibody_store if available; otherwise skip.
     try:
         from prep.services.antibody_store import antibody_store
-        antibodies = antibody_store.list_antibodies(project_id, status="testing")[:8]
+        antibodies = antibody_store.list_antibodies(project_id, status="testing")[:ab_cap]
         g.antibody_patterns = [
             {
                 "name": a.name[:80],
@@ -698,9 +739,9 @@ def load_grounding(
                     )
                     g.module_summaries.append({
                         "name": (m.get("name") or m.get("module_id") or "")[:90],
-                        "summary": (m.get("summary") or "")[:360],
-                        "data_flow": (m.get("data_flow") or "")[:220],
-                        "files": (code_mfiles or mfiles)[:8],
+                        "summary": (m.get("summary") or "")[:mod_sum_chars],
+                        "data_flow": (m.get("data_flow") or "")[:mod_df_chars],
+                        "files": (code_mfiles or mfiles)[:mod_files_cap],
                         "importing_subsystems": mod_subsys,
                         "in_degree": mod_in,
                         "_out_degree": mod_out,
@@ -1442,9 +1483,19 @@ def synthesize_concepts(
                     pass
                 return report
 
+    synth_budget = None
+    if llm is not None:
+        try:
+            from .prompt_budget import budget_for_client
+            synth_budget = budget_for_client(llm, 5000)
+        except Exception:
+            synth_budget = None
+    synth_win = getattr(synth_budget, "window_tokens", None) if synth_budget is not None else None
+
     grounding = load_grounding(
         project_id, idx_dir=idx_dir, project_name=project_name,
         project_root=project_root,
+        window_tokens=synth_win,
     )
     report.grounding_summary = {
         "audit_findings": len(grounding.audit_findings),
@@ -1471,22 +1522,40 @@ def synthesize_concepts(
             llm = WorkerFactory._get_llm_client_for_task("concepts")
         except Exception as e:
             raise RuntimeError(f"could not resolve LLM client: {e}")
+        try:
+            from .prompt_budget import budget_for_client
+            synth_budget = budget_for_client(llm, 5000)
+        except Exception:
+            synth_budget = None
 
-    # Single LLM call. Defensive defaults aligned with T3_RESEARCH.md.
-    # num_predict=5000 is sufficient for ~50 well-formed concepts at
-    # ~100 tokens each. Larger budgets risk hitting the cap mid-JSON
-    # (SourcePrep 2026-05-03 evidence: 8000-token cap → truncated array
-    # → parse failure). The salvage parser catches truncations anyway,
-    # but a tighter budget reduces the risk and shortens wall-time.
-    try:
-        text, _tokens = llm.generate(
-            prompt=user,
-            system=system,
-            json_mode=True,
-            temperature=0.1,
-            num_predict=5000,
+    num_predict = 5000
+    num_ctx = None
+    if synth_budget is not None and (synth_budget.window_tokens or 0) >= 250_000:
+        from prep.core.context_config import PipelineTask, compute_optimal_settings
+        prompt_tokens = max(1, int((len(system) + len(user)) / max(1.0, synth_budget.chars_per_token)))
+        opt_pred, num_ctx, _ = compute_optimal_settings(
+            task=PipelineTask.CONCEPTS,
+            prompt_tokens=prompt_tokens,
+            model=getattr(llm, "model", ""),
             think=False,
+            endpoint_id=getattr(llm, "endpoint_id", None),
+            provider=getattr(llm, "provider", ""),
+            endpoint_url=str(getattr(llm, "endpoint_url", "") or ""),
         )
+        num_predict = max(5000, opt_pred, getattr(synth_budget, "output_reserve", 5000))
+
+    try:
+        gen_kw: dict[str, Any] = {
+            "prompt": user,
+            "system": system,
+            "json_mode": True,
+            "temperature": 0.1,
+            "num_predict": num_predict,
+            "think": False,
+        }
+        if num_ctx is not None:
+            gen_kw["num_ctx"] = num_ctx
+        text, _tokens = llm.generate(**gen_kw)
     except Exception as e:
         logger.warning("synthesis LLM call failed: %s", e, exc_info=True)
         report.parse_failure = True

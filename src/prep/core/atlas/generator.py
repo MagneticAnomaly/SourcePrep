@@ -169,14 +169,17 @@ class CodebaseAtlas(Worker):
         budget: Any,
         share: float = 0.35,
     ) -> str:
-        """Build a budgeted source block of key hub files at >=1M context windows."""
+        """Build a budgeted source block of key hub files at >=250K context windows."""
         win = getattr(budget, "window_tokens", None) or 0
-        if win < 1_000_000 or not hub_paths or self.project_root is None:
+        if win < 250_000 or not hub_paths or self.project_root is None:
             return ""
         if not self.project_root.is_dir():
             return ""
         from prep.core.source_bundle import build_budgeted_source_bundle
-        hard_cap = 2_400_000 if win >= 4_000_000 else 800_000
+        hard_cap = (
+            2_400_000 if win >= 4_000_000
+            else (800_000 if win >= 1_000_000 else 120_000)
+        )
         max_chars = min(hard_cap, int(budget.input_budget_chars * share))
         bundle_txt, _inc = build_budgeted_source_bundle(
             self.project_root, hub_paths, max_total_chars=max_chars, max_chars_per_file=40_000,
@@ -184,6 +187,189 @@ class CodebaseAtlas(Worker):
         if not bundle_txt:
             return ""
         return f"\n\n--- KEY SOURCE FILES (line-numbered) ---\n{bundle_txt}"
+
+    def _atlas_output_limits(
+        self,
+        file_count: int,
+        *,
+        kind: str = "segment",
+    ) -> Tuple[int, int]:
+        """Return (target_chars, max_chars) scaled above 250K while keeping <250K identical."""
+        if kind == "full":
+            base = max(MIN_ATLAS_CHARS, compute_atlas_budget(file_count))
+        elif kind == "root":
+            base = compute_root_atlas_budget(file_count)
+        else:
+            base = min(
+                SEGMENT_ATLAS_MAX_CHARS,
+                max(SEGMENT_ATLAS_MIN_CHARS, int(file_count * 8)),
+            )
+        if base <= 0:
+            return 0, 0
+        win = 0
+        if self.llm is not None:
+            try:
+                from prep.core.prompt_budget import budget_for_client
+                win = budget_for_client(self.llm, 16_384).window_tokens or 0
+            except Exception:
+                win = 0
+        target_chars = base
+        if win >= 4_000_000:
+            if kind == "full":
+                target_chars = max(base, min(28_000, max(8_000, int(file_count * 6))))
+            elif kind == "root":
+                target_chars = max(base, min(20_000, max(6_000, int(file_count * 4))))
+            else:
+                target_chars = max(base, min(10_000, max(3_500, int(file_count * 16))))
+        elif win >= 1_000_000:
+            if kind == "full":
+                target_chars = max(base, min(18_000, max(6_000, int(file_count * 5))))
+            elif kind == "root":
+                target_chars = max(base, min(12_000, max(4_500, int(file_count * 3))))
+            else:
+                target_chars = max(base, min(6_000, max(2_500, int(file_count * 12))))
+        elif win >= 250_000:
+            if kind == "full":
+                target_chars = max(base, min(10_000, max(4_500, int(file_count * 4))))
+            elif kind == "root":
+                target_chars = max(base, min(6_000, max(3_000, int(file_count * 2))))
+            else:
+                target_chars = max(base, min(3_000, max(1_800, int(file_count * 10))))
+        return target_chars, int(target_chars * 1.3)
+
+    def _build_segment_cache_context(
+        self,
+        segments: List[Segment],
+        hub_files: List[Tuple[str, int]],
+        root_doc: Optional[AtlasDocument],
+        concurrency: int,
+    ) -> Tuple[str, Optional[str], Optional[Any]]:
+        """Build static workspace orientation prefix, cache key, and PrefixCacheGate."""
+        from prep.core.prefix_gate import PrefixCacheGate, make_cache_key
+        from prep.core.prompt_budget import budget_for_client
+
+        seg_budget = budget_for_client(self.llm, 16_384) if self.llm is not None else None
+        if (
+            concurrency <= 1
+            or len(segments) <= 1
+            or seg_budget is None
+            or (seg_budget.window_tokens or 0) < 250_000
+        ):
+            return "", None, None
+
+        seg_overview = "\n".join(
+            f"- {s.name} ({s.dir_path}, {s.file_count} files)" for s in segments
+        )
+        root_text = root_doc.content if root_doc is not None else ""
+        hub_src = self._format_hub_source_grounding(
+            [p for p, _ in hub_files], budget=seg_budget, share=0.20,
+        )
+        shared_prefix = (
+            f"--- WORKSPACE ORIENTATION (shared across segments) ---\n"
+            f"{root_text}\n\n"
+            f"--- SEGMENT OVERVIEW ---\n{seg_overview}"
+            f"{hub_src}"
+        )
+        cache_key = make_cache_key(
+            "atlas_segments", self.project_id or self.project_name or "proj", shared_prefix,
+        )
+        abort_fn = getattr(self.llm, "_abort_requested", None)
+        prefix_gate = PrefixCacheGate(
+            enabled=len(shared_prefix) >= 8_000,
+            abort_check=abort_fn if callable(abort_fn) else None,
+        )
+        return shared_prefix, cache_key, prefix_gate
+
+    def _prepare_segment_prompt(
+        self,
+        segment: Segment,
+        all_modules: List[Dict[str, Any]],
+        hub_files: List[Tuple[str, int]],
+        all_segments: List[Segment],
+        *,
+        analysis_focus: Optional[str] = None,
+        cross_segment_hints: Optional[List[str]] = None,
+    ) -> Tuple[str, str, int]:
+        """Build (system, prompt, max_chars) shared by segment atlas generators."""
+        target_chars, max_chars = self._atlas_output_limits(segment.file_count, kind="segment")
+
+        seg_file_set = set(segment.file_paths)
+        seg_modules = [
+            m for m in all_modules
+            if any(fp in seg_file_set for fp in m.get("member_files", []))
+        ]
+        seg_hubs = [(p, d) for p, d in hub_files if p in seg_file_set]
+        seg_to_other = self._compute_external_deps(segment, all_segments)
+        module_text = self._format_modules(seg_modules) if seg_modules else "(no module data for this segment)"
+
+        seg_layers: Counter = Counter()
+        epi_path = self.index_dir / "trace_epistemic.jsonl"
+        if epi_path.exists():
+            try:
+                with open(epi_path, "r", encoding="utf-8") as f:
+                    for line in f:
+                        line = line.strip()
+                        if not line:
+                            continue
+                        try:
+                            d = json.loads(line)
+                            nid = d.get("node_id", "")
+                            fp = nid.replace("file:", "", 1) if nid.startswith("file:") else ""
+                            if fp in seg_file_set:
+                                seg_layers[d.get("architecture_layer", "unknown")] += 1
+                        except json.JSONDecodeError:
+                            continue
+            except OSError:
+                pass
+        layer_text = ", ".join(f"{l}: {c}" for l, c in seg_layers.most_common(5)) if seg_layers else "(no layer data)"
+        hub_text = self._format_hubs(seg_hubs) if seg_hubs else "(no hub data for this segment)"
+        ext_deps_text = seg_to_other if seg_to_other else "(no cross-segment dependencies detected)"
+
+        from prep.core.prompt_budget import budget_for_client
+        seg_call_budget = budget_for_client(self.llm, 16_384)
+        file_list_cap = len(segment.file_paths) if (seg_call_budget.window_tokens or 0) >= 250_000 else 50
+        file_lines = list(segment.file_paths[:file_list_cap])
+        if len(segment.file_paths) > file_list_cap:
+            file_lines.append(f"... +{len(segment.file_paths) - file_list_cap} more files")
+        file_listing = "\n".join(file_lines) if file_lines else "(no files)"
+
+        system = SEGMENT_ATLAS_SYSTEM.format(target_chars=target_chars, max_chars=max_chars)
+        seg_body_prompt = self._segment_prompt_for(segment).format(
+            segment_name=segment.name,
+            segment_dir=segment.dir_path,
+            segment_file_count=segment.file_count,
+            module_summaries=module_text,
+            architecture_layers=layer_text,
+            hub_files=hub_text,
+            file_listing=file_listing,
+            external_deps=ext_deps_text,
+            target_chars=target_chars,
+            max_chars=max_chars,
+        )
+        if analysis_focus is not None:
+            hints_text = (
+                "\n".join(f"- {h}" for h in (cross_segment_hints or []))
+                if cross_segment_hints
+                else "- (none identified)"
+            )
+            seg_body_prompt += (
+                "\n\n## Coordinator Guidance\n"
+                f"Analysis focus: {analysis_focus}\n"
+                "Cross-segment connections to highlight:\n"
+                f"{hints_text}\n"
+            )
+
+        seg_src_paths = [p for p, _ in seg_hubs] + [
+            fp for fp in segment.file_paths if fp not in {p for p, _ in seg_hubs}
+        ]
+        seg_src = self._format_hub_source_grounding(
+            seg_src_paths, budget=seg_call_budget, share=0.25,
+        )
+        if self._active_segment_shared_prefix:
+            prompt = f"{self._active_segment_shared_prefix}\n\n{seg_body_prompt}{seg_src}"
+        else:
+            prompt = f"{seg_body_prompt}{seg_src}"
+        return system, prompt, max_chars, seg_modules, seg_hubs
 
     def _get_swarm_enabled(self) -> bool:
         """Check if swarm is enabled in pipeline settings."""
@@ -255,9 +441,7 @@ class CodebaseAtlas(Worker):
 
         # Compute budget-aware char targets
         file_count = graph_stats.get("file_count", 0)
-        budget = compute_atlas_budget(file_count)
-        target_chars = max(MIN_ATLAS_CHARS, budget)
-        max_chars = int(target_chars * 1.3)  # allow 30% overflow before hard truncation
+        target_chars, max_chars = self._atlas_output_limits(file_count, kind="full")
 
         # Format prompt inputs
         module_text = self._format_modules(modules)
@@ -484,7 +668,12 @@ class CodebaseAtlas(Worker):
 
         # Phase 79: Swarm-orchestrated segment generation
         # Use swarm when: model supports it, swarm is enabled, and enough segments
-        swarm_tier = get_swarm_tier(self.llm.provider, self.llm.model)
+        swarm_tier = get_swarm_tier(
+            self.llm.provider,
+            self.llm.model,
+            endpoint_id=getattr(self.llm, "endpoint_id", None),
+            endpoint_url=str(getattr(self.llm, "endpoint_url", "") or ""),
+        )
         swarm_threshold = get_min_groups_threshold()
         use_swarm = (
             swarm_tier.can_coordinate
@@ -500,6 +689,7 @@ class CodebaseAtlas(Worker):
                 segments, modules, epistemic, graph_stats, hub_files,
                 progress_callback=progress_callback,
                 cancel_token=cancel_token,
+                root_doc=root_doc,
             )
             # 2026-05-27 (Phase 141): check completeness BEFORE accepting
             # swarm output as the final atlas.  If the wall-cap or stall
@@ -511,7 +701,6 @@ class CodebaseAtlas(Worker):
             # complete result, so fall through to it rather than raising
             # — wasted swarm work, but the user gets a complete atlas.
             if swarm_result is not None and swarm_result.paused:
-                from prep.services.pipeline.holds import HoldPausedError
                 info = swarm_result.pause_info or {}
                 raise HoldPausedError(
                     info.get("project_id") or self.project_id or "<unset>",
@@ -567,7 +756,11 @@ class CodebaseAtlas(Worker):
         # process multiple segments in parallel when using cloud endpoints.
         try:
             from prep.core.batch_profiles import get_batch_concurrency
-            concurrency = get_batch_concurrency(self.llm.provider, model=self.llm.model)
+            concurrency = get_batch_concurrency(
+                self.llm.provider,
+                model=self.llm.model,
+                endpoint_id=getattr(self.llm, "endpoint_id", None),
+            )
         except Exception as exc:
             logger.warning("get_batch_concurrency failed for atlas, falling back to sequential: %s", exc)
             concurrency = 1
@@ -578,29 +771,9 @@ class CodebaseAtlas(Worker):
         )
 
         segment_docs: List[SegmentDocument] = []
-        from prep.core.prefix_gate import PrefixCacheGate, make_cache_key
-        from prep.core.prompt_budget import budget_for_client
-        seg_budget = budget_for_client(self.llm, 16_384) if self.llm is not None else None
-        shared_prefix = ""
-        cache_key = None
-        prefix_gate = None
-        if concurrency > 1 and len(segments) > 1 and seg_budget is not None and (seg_budget.window_tokens or 0) >= 250_000:
-            seg_overview = "\n".join(
-                f"- {s.name} ({s.dir_path}, {s.file_count} files)" for s in segments
-            )
-            shared_prefix = (
-                f"--- WORKSPACE ORIENTATION (shared across segments) ---\n"
-                f"{root_doc.content}\n\n"
-                f"--- SEGMENT OVERVIEW ---\n{seg_overview}"
-            )
-            cache_key = make_cache_key(
-                "atlas_segments", self.project_id or self.project_name or "proj", shared_prefix,
-            )
-            abort_fn = getattr(self.llm, "_abort_requested", None)
-            prefix_gate = PrefixCacheGate(
-                enabled=len(shared_prefix) >= 8_000,
-                abort_check=abort_fn if callable(abort_fn) else None,
-            )
+        shared_prefix, cache_key, prefix_gate = self._build_segment_cache_context(
+            segments, hub_files, root_doc, concurrency,
+        )
 
         self._active_segment_shared_prefix = shared_prefix
         self._active_segment_cache_key = cache_key
@@ -801,8 +974,7 @@ class CodebaseAtlas(Worker):
         clamped 1200-2500) so it's useful on its own in the dashboard.
         """
         file_count = graph_stats.get("file_count", 0)
-        target_chars = compute_root_atlas_budget(file_count)
-        max_chars = int(target_chars * 1.3)
+        target_chars, max_chars = self._atlas_output_limits(file_count, kind="root")
 
         # Format segment map
         seg_lines: List[str] = []
@@ -860,6 +1032,14 @@ class CodebaseAtlas(Worker):
             target_chars=target_chars,
             max_chars=max_chars,
         )
+        if self.llm is not None and hub_files:
+            from prep.core.prompt_budget import budget_for_client
+            root_budget = budget_for_client(self.llm, 8192)
+            src_grounding = self._format_hub_source_grounding(
+                [p for p, _deg in hub_files], budget=root_budget, share=0.25,
+            )
+            if src_grounding:
+                prompt = f"{prompt}{src_grounding}"
 
         prompt_tokens = len(prompt) // 4
         num_predict, num_ctx, warnings = compute_optimal_settings(
@@ -939,93 +1119,9 @@ class CodebaseAtlas(Worker):
         all_segments: List[Segment],
     ) -> SegmentDocument:
         """Generate atlas for one segment."""
-        # Compute adaptive budget for this segment
-        target_chars = min(
-            SEGMENT_ATLAS_MAX_CHARS,
-            max(SEGMENT_ATLAS_MIN_CHARS, int(segment.file_count * 8)),
+        system, prompt, max_chars, seg_modules, seg_hubs = self._prepare_segment_prompt(
+            segment, all_modules, hub_files, all_segments,
         )
-        max_chars = int(target_chars * 1.3)
-
-        # Filter modules to those within this segment
-        seg_file_set = set(segment.file_paths)
-        seg_modules = [
-            m for m in all_modules
-            if any(fp in seg_file_set for fp in m.get("member_files", []))
-        ]
-
-        # Filter hub files to those within this segment
-        seg_hubs = [(p, d) for p, d in hub_files if p in seg_file_set]
-
-        # Build external dependency info: edges from this segment to others
-        seg_to_other = self._compute_external_deps(segment, all_segments)
-
-        # Format prompt data
-        module_text = self._format_modules(seg_modules) if seg_modules else "(no module data for this segment)"
-
-        # Segment-specific layer distribution
-        seg_layers: Counter = Counter()
-        epi_path = self.index_dir / "trace_epistemic.jsonl"
-        if epi_path.exists():
-            try:
-                with open(epi_path, "r", encoding="utf-8") as f:
-                    for line in f:
-                        line = line.strip()
-                        if not line:
-                            continue
-                        try:
-                            d = json.loads(line)
-                            nid = d.get("node_id", "")
-                            fp = nid.replace("file:", "", 1) if nid.startswith("file:") else ""
-                            if fp in seg_file_set:
-                                layer = d.get("architecture_layer", "unknown")
-                                seg_layers[layer] += 1
-                        except json.JSONDecodeError:
-                            continue
-            except OSError:
-                pass
-        layer_text = ", ".join(f"{l}: {c}" for l, c in seg_layers.most_common(5)) if seg_layers else "(no layer data)"
-
-        hub_text = self._format_hubs(seg_hubs) if seg_hubs else "(no hub data for this segment)"
-
-        ext_deps_text = seg_to_other if seg_to_other else "(no cross-segment dependencies detected)"
-
-        # Build file listing — scale with context window (floor 50, unlimited at >=250K)
-        file_list_cap = 50
-        if self.llm:
-            from prep.core.prompt_budget import budget_for_client
-            atlas_budget = budget_for_client(self.llm, 16_384)
-            if atlas_budget.window_tokens and atlas_budget.window_tokens >= 250_000:
-                file_list_cap = len(segment.file_paths)
-        file_lines = list(segment.file_paths[:file_list_cap])
-        if len(segment.file_paths) > file_list_cap:
-            file_lines.append(f"... +{len(segment.file_paths) - file_list_cap} more files")
-        file_listing = "\n".join(file_lines) if file_lines else "(no files)"
-
-        system = SEGMENT_ATLAS_SYSTEM.format(target_chars=target_chars, max_chars=max_chars)
-        seg_body_prompt = self._segment_prompt_for(segment).format(
-            segment_name=segment.name,
-            segment_dir=segment.dir_path,
-            segment_file_count=segment.file_count,
-            module_summaries=module_text,
-            architecture_layers=layer_text,
-            hub_files=hub_text,
-            file_listing=file_listing,
-            external_deps=ext_deps_text,
-            target_chars=target_chars,
-            max_chars=max_chars,
-        )
-        from prep.core.prompt_budget import budget_for_client
-        seg_call_budget = budget_for_client(self.llm, 16_384)
-        seg_src_paths = [p for p, _ in seg_hubs] + [
-            fp for fp in segment.file_paths if fp not in {p for p, _ in seg_hubs}
-        ]
-        seg_src = self._format_hub_source_grounding(
-            seg_src_paths, budget=seg_call_budget, share=0.25,
-        )
-        if self._active_segment_shared_prefix:
-            prompt = f"{self._active_segment_shared_prefix}\n\n{seg_body_prompt}{seg_src}"
-        else:
-            prompt = f"{seg_body_prompt}{seg_src}"
 
         prompt_tokens = len(prompt) // 4
         num_predict, num_ctx, warnings = compute_optimal_settings(
@@ -1125,85 +1221,13 @@ class CodebaseAtlas(Worker):
         Extends _generate_segment_atlas by appending coordinator guidance to
         the prompt before the LLM call. Used by the atlas swarm fan-out phase.
         """
-        # Compute adaptive budget for this segment
-        target_chars = min(
-            SEGMENT_ATLAS_MAX_CHARS,
-            max(SEGMENT_ATLAS_MIN_CHARS, int(segment.file_count * 8)),
-        )
-        max_chars = int(target_chars * 1.3)
-
-        # Filter modules to those within this segment
-        seg_file_set = set(segment.file_paths)
-        seg_modules = [
-            m for m in all_modules
-            if any(fp in seg_file_set for fp in m.get("member_files", []))
-        ]
-
-        # Filter hub files to those within this segment
-        seg_hubs = [(p, d) for p, d in hub_files if p in seg_file_set]
-
-        # Build external dependency info
-        seg_to_other = self._compute_external_deps(segment, all_segments)
-
-        # Format prompt data
-        module_text = self._format_modules(seg_modules) if seg_modules else "(no module data for this segment)"
-
-        # Segment-specific layer distribution
-        seg_layers: Counter = Counter()
-        epi_path = self.index_dir / "trace_epistemic.jsonl"
-        if epi_path.exists():
-            try:
-                with open(epi_path, "r", encoding="utf-8") as f:
-                    for line in f:
-                        line = line.strip()
-                        if not line:
-                            continue
-                        try:
-                            d = json.loads(line)
-                            nid = d.get("node_id", "")
-                            fp = nid.replace("file:", "", 1) if nid.startswith("file:") else ""
-                            if fp in seg_file_set:
-                                layer = d.get("architecture_layer", "unknown")
-                                seg_layers[layer] += 1
-                        except json.JSONDecodeError:
-                            continue
-            except OSError:
-                pass
-        layer_text = ", ".join(f"{l}: {c}" for l, c in seg_layers.most_common(5)) if seg_layers else "(no layer data)"
-
-        hub_text = self._format_hubs(seg_hubs) if seg_hubs else "(no hub data for this segment)"
-        ext_deps_text = seg_to_other if seg_to_other else "(no cross-segment dependencies detected)"
-
-        # Build file listing
-        file_lines = segment.file_paths[:50]
-        if len(segment.file_paths) > 50:
-            file_lines.append(f"... +{len(segment.file_paths) - 50} more files")
-        file_listing = "\n".join(file_lines) if file_lines else "(no files)"
-
-        system = SEGMENT_ATLAS_SYSTEM.format(target_chars=target_chars, max_chars=max_chars)
-        prompt = self._segment_prompt_for(segment).format(
-            segment_name=segment.name,
-            segment_dir=segment.dir_path,
-            segment_file_count=segment.file_count,
-            module_summaries=module_text,
-            architecture_layers=layer_text,
-            hub_files=hub_text,
-            file_listing=file_listing,
-            external_deps=ext_deps_text,
-            target_chars=target_chars,
-            max_chars=max_chars,
-        )
-
-        # Append coordinator guidance
-        if cross_segment_hints:
-            hints_text = "\n".join(f"- {h}" for h in cross_segment_hints)
-        else:
-            hints_text = "- (none identified)"
-        prompt += (
-            "\n\n## Coordinator Guidance\n"
-            f"Analysis focus: {analysis_focus}\n"
-            "Cross-segment connections to highlight:\n"
-            f"{hints_text}\n"
+        system, prompt, max_chars, seg_modules, seg_hubs = self._prepare_segment_prompt(
+            segment,
+            all_modules,
+            hub_files,
+            all_segments,
+            analysis_focus=analysis_focus,
+            cross_segment_hints=cross_segment_hints,
         )
 
         prompt_tokens = len(prompt) // 4
@@ -1214,12 +1238,27 @@ class CodebaseAtlas(Worker):
             think=False, endpoint_id=getattr(self.llm, "endpoint_id", None), provider=self.llm.provider, endpoint_url=str(getattr(self.llm, "endpoint_url", "") or ""),
         )
 
+        gate = self._active_segment_prefix_gate
+        cache_key = self._active_segment_cache_key
+        is_leader = gate.claim_leader() if gate is not None else False
+        if gate is not None and not is_leader:
+            gate.wait_for_warm()
+
         try:
             if hold_paused_for_llm(self.llm, self.project_id, logger):
                 raise_hold_paused_for_llm(self.llm, self.project_id)
-            text, tokens = self.llm.generate(
-                prompt, system=system, num_predict=num_predict, num_ctx=num_ctx,
-                json_mode=False, temperature=0.3, think=False,
+            from prep.core.prefix_gate import call_llm_with_cache
+            text, tokens = call_llm_with_cache(
+                self.llm,
+                prompt,
+                system=system,
+                num_predict=num_predict,
+                num_ctx=num_ctx,
+                json_mode=False,
+                temperature=0.3,
+                think=False,
+                prompt_cache_key=cache_key,
+                on_first_chunk=gate.mark_warm if (gate is not None and is_leader) else None,
             )
             content = self._postprocess(text, max_chars)
         except HoldPausedError:
@@ -1230,6 +1269,9 @@ class CodebaseAtlas(Worker):
                 segment.name, e,
             )
             content = ""
+        finally:
+            if gate is not None and is_leader:
+                gate.mark_warm()
 
         # Quality gate: fall back to structural summary for this segment
         reject_reason = (
@@ -1282,6 +1324,7 @@ class CodebaseAtlas(Worker):
         hub_files: List[Tuple[str, int]],
         progress_callback: Optional[Callable[..., None]] = None,
         cancel_token: Optional[Any] = None,
+        root_doc: Optional[AtlasDocument] = None,
     ) -> Tuple[List[SegmentDocument], Optional[SwarmResult]]:
         """Run swarm-orchestrated segment atlas generation.
 
@@ -1310,7 +1353,11 @@ class CodebaseAtlas(Worker):
         if concurrency <= 1:
             try:
                 from prep.core.batch_profiles import get_batch_concurrency
-                concurrency = get_batch_concurrency(self.llm.provider, model=self.llm.model)
+                concurrency = get_batch_concurrency(
+                    self.llm.provider,
+                    model=self.llm.model,
+                    endpoint_id=getattr(self.llm, "endpoint_id", None),
+                )
             except Exception:
                 concurrency = 1
         is_cloud = _is_cloud_endpoint(self.llm)
@@ -1418,22 +1465,25 @@ class CodebaseAtlas(Worker):
             if progress_callback:
                 progress_callback("atlas_segmented", 1 + done, 1 + total)
 
-        result = orch.execute(
-            items=items,
-            coordinator_prompt=coordinator_prompt,
-            worker_fn=worker_fn,
-            synthesis_prompt=synthesis_prompt,
-            progress_fn=progress_fn,
-            # Phase 127 (P127-F9): forward cancel_token so the swarm
-            # honors user-pause at phase boundaries and inside fanout's
-            # as_completed loop.  Currently the atlas worker dispatcher
-            # in workers.py doesn't pass a cancel_token (atlas was
-            # historically a single LLM call), so this defaults to None
-            # and the cancel checks become no-ops.  When the atlas
-            # worker grows cancel_token support, this plumbing is in
-            # place to honor it.
-            cancel_token=cancel_token,
+        shared_prefix, cache_key, prefix_gate = self._build_segment_cache_context(
+            segments, hub_files, root_doc, concurrency,
         )
+        self._active_segment_shared_prefix = shared_prefix
+        self._active_segment_cache_key = cache_key
+        self._active_segment_prefix_gate = prefix_gate
+        try:
+            result = orch.execute(
+                items=items,
+                coordinator_prompt=coordinator_prompt,
+                worker_fn=worker_fn,
+                synthesis_prompt=synthesis_prompt,
+                progress_fn=progress_fn,
+                cancel_token=cancel_token,
+            )
+        finally:
+            self._active_segment_shared_prefix = ""
+            self._active_segment_cache_key = None
+            self._active_segment_prefix_gate = None
 
         if result is None:
             return [], None

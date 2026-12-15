@@ -184,13 +184,20 @@ def build_validate_user_prompt(
     related_audit_findings: Iterable[dict] = (),
     related_source_excerpts: Iterable[dict] = (),
     source_verification: str = "",
+    shared_prefix: str = "",
+    max_source_chars: int | None = None,
+    max_doc_chars: int | None = None,
 ) -> str:
     """Build the user prompt for one Validate worker.
 
     `related_*` arguments contain only the grounding rows whose anchors
     overlap with the candidate's anchors (T3b's runner job to filter).
+    When *shared_prefix* is provided, it is placed first for KV-cache hits.
     """
     parts: list[str] = []
+    if shared_prefix:
+        parts.append(shared_prefix.rstrip())
+        parts.append("")
     parts.append("CANDIDATE CONCEPT (from Generate)")
     parts.append("-" * 50)
     parts.append(f"title: {candidate.title}")
@@ -218,7 +225,8 @@ def build_validate_user_prompt(
         parts.append("-" * 50)
         for s in sources:
             path = s.get("path", "")
-            excerpt = (s.get("excerpt") or "")[:2000]
+            raw_excerpt = s.get("excerpt") or ""
+            excerpt = raw_excerpt[:max_source_chars] if max_source_chars is not None else raw_excerpt
             parts.append(f"### {path}")
             if excerpt:
                 parts.append(excerpt)
@@ -244,7 +252,8 @@ def build_validate_user_prompt(
         parts.append("-" * 50)
         for d in docs:
             path = d.get("path", "")
-            excerpt = (d.get("excerpt") or "")[:1000]
+            raw_excerpt = d.get("excerpt") or ""
+            excerpt = raw_excerpt[:max_doc_chars] if max_doc_chars is not None else raw_excerpt
             parts.append(f"## {path}")
             if excerpt:
                 parts.append(excerpt)
@@ -279,6 +288,9 @@ def build_validate_prompt(
     related_audit_findings: Iterable[dict] = (),
     related_source_excerpts: Iterable[dict] = (),
     source_verification: str = "",
+    shared_prefix: str = "",
+    max_source_chars: int | None = None,
+    max_doc_chars: int | None = None,
 ) -> tuple[str, str]:
     """Return ``(system, user)`` prompts for one Validate worker."""
     return (
@@ -290,6 +302,9 @@ def build_validate_prompt(
             related_audit_findings=related_audit_findings,
             related_source_excerpts=related_source_excerpts,
             source_verification=source_verification,
+            shared_prefix=shared_prefix,
+            max_source_chars=max_source_chars,
+            max_doc_chars=max_doc_chars,
         ),
     )
 

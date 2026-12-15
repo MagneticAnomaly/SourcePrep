@@ -23,17 +23,24 @@ BATCHED_SYMBOL_SYSTEM = """You are a code analyst. You produce concise, accurate
 You MUST respond with a JSON object containing a "results" array. Each element corresponds to one input symbol, in order.
 No markdown, no explanation outside the JSON."""
 
-def build_batched_symbol_prompt(items: List[Dict[str, Any]]) -> str:
+def build_batched_symbol_prompt(
+    items: List[Dict[str, Any]],
+    *,
+    shared_prefix: str = "",
+) -> str:
     """Build a batched prompt for multiple symbol summaries.
 
     Each item dict should contain: name, symbol_type, file_path, start_line,
     end_line, source_code, imports, role_hint.
     """
-    parts = [
+    parts: List[str] = []
+    if shared_prefix:
+        parts.append(shared_prefix.rstrip() + "\n")
+    parts.append(
         f"Analyze each of the following {len(items)} code symbols. "
         f"For EACH symbol, produce one JSON object with: summary, role, confidence.\n"
         f"Return a JSON object: {{\"results\": [{{...}}, {{...}}, ...]}}\n"
-    ]
+    )
 
     for i, item in enumerate(items, 1):
         parts.append(f"\n=== SYMBOL {i}: {item.get('name', '?')} ===")
@@ -60,17 +67,24 @@ BATCHED_FILE_SYSTEM = """You are a code analyst. You classify files by their rol
 You MUST respond with a JSON object containing a "results" array. Each element corresponds to one input file, in order.
 No markdown, no explanation outside the JSON."""
 
-def build_batched_file_prompt(items: List[Dict[str, Any]]) -> str:
+def build_batched_file_prompt(
+    items: List[Dict[str, Any]],
+    *,
+    shared_prefix: str = "",
+) -> str:
     """Build a batched prompt for multiple file role classifications.
 
     Each item dict should contain: file_path, symbol_names, imports,
     content_label, head.
     """
-    parts = [
+    parts: List[str] = []
+    if shared_prefix:
+        parts.append(shared_prefix.rstrip() + "\n")
+    parts.append(
         f"Classify each of the following {len(items)} files. "
         f"For EACH file, produce one JSON object with: summary, role, confidence, key_exports, related_files.\n"
         f"Return a JSON object: {{\"results\": [{{...}}, {{...}}, ...]}}\n"
-    ]
+    )
 
     for i, item in enumerate(items, 1):
         parts.append(f"\n=== FILE {i}: {item.get('file_path', '?')} ===")
@@ -103,17 +117,24 @@ BATCHED_DOC_SYSTEM = """You are a documentation analyst. You classify documentat
 You MUST respond with a JSON object containing a "results" array. Each element corresponds to one input document, in order.
 No markdown, no explanation outside the JSON."""
 
-def build_batched_doc_prompt(items: List[Dict[str, Any]]) -> str:
+def build_batched_doc_prompt(
+    items: List[Dict[str, Any]],
+    *,
+    shared_prefix: str = "",
+) -> str:
     """Build a batched prompt for multiple doc role classifications.
 
     Each item dict should contain: file_path, section_names, file_refs,
     link_targets, content_label, content.
     """
-    parts = [
+    parts: List[str] = []
+    if shared_prefix:
+        parts.append(shared_prefix.rstrip() + "\n")
+    parts.append(
         f"Analyze each of the following {len(items)} documentation files. "
         f"For EACH file, produce one JSON object.\n"
         f"Return a JSON object: {{\"results\": [{{...}}, {{...}}, ...]}}\n"
-    ]
+    )
 
     for i, item in enumerate(items, 1):
         parts.append(f"\n=== DOC {i}: {item.get('file_path', '?')} ===")
@@ -145,7 +166,11 @@ object containing a "results" array. Each element corresponds to one input
 document, in order. No markdown, no explanation outside the JSON."""
 
 
-def build_batched_refdoc_prompt(items: List[Dict[str, Any]]) -> str:
+def build_batched_refdoc_prompt(
+    items: List[Dict[str, Any]],
+    *,
+    shared_prefix: str = "",
+) -> str:
     """Build a batched prompt for reference-doc classification (prose_docs).
 
     Mirrors build_batched_doc_prompt but uses the reference-doc taxonomy
@@ -154,11 +179,14 @@ def build_batched_refdoc_prompt(items: List[Dict[str, Any]]) -> str:
     related_files. Items carry: file_path, section_names, cross_refs,
     content_label, content.
     """
-    parts = [
+    parts: List[str] = []
+    if shared_prefix:
+        parts.append(shared_prefix.rstrip() + "\n")
+    parts.append(
         f"Analyze each of the following {len(items)} reference documents. "
         f"For EACH document, produce one JSON object.\n"
         f"Return a JSON object: {{\"results\": [{{...}}, {{...}}, ...]}}\n"
-    ]
+    )
 
     for i, item in enumerate(items, 1):
         parts.append(f"\n=== REFDOC {i}: {item.get('file_path', '?')} ===")
@@ -188,16 +216,23 @@ corresponds to one input file, in order. No markdown, no explanation outside
 the JSON."""
 
 
-def build_batched_config_prompt(items: List[Dict[str, Any]]) -> str:
+def build_batched_config_prompt(
+    items: List[Dict[str, Any]],
+    *,
+    shared_prefix: str = "",
+) -> str:
     """Build a batched prompt for system-config classification.
 
     Items carry: file_path, section_names, content_label, content.
     """
-    parts = [
+    parts: List[str] = []
+    if shared_prefix:
+        parts.append(shared_prefix.rstrip() + "\n")
+    parts.append(
         f"Analyze each of the following {len(items)} system configuration files. "
         f"For EACH file, produce one JSON object.\n"
         f"Return a JSON object: {{\"results\": [{{...}}, {{...}}, ...]}}\n"
-    ]
+    )
 
     for i, item in enumerate(items, 1):
         parts.append(f"\n=== CONFIG {i}: {item.get('file_path', '?')} ===")
@@ -223,7 +258,12 @@ BATCHED_NARRATIVE_SYSTEM = """You are a document summarizer. You produce brief, 
 You MUST respond with a JSON object containing a "results" array. Each element corresponds to one input document, in order.
 No markdown, no explanation outside the JSON."""
 
-def build_batched_narrative_prompt(items: List[Dict[str, Any]]) -> str:
+def build_batched_narrative_prompt(
+    items: List[Dict[str, Any]],
+    *,
+    shared_prefix: str = "",
+    max_head_chars: Optional[int] = None,
+) -> str:
     """Build a batched prompt for unstructured narrative documents.
 
     Uses a simpler prompt than build_batched_doc_prompt to avoid parse
@@ -231,17 +271,20 @@ def build_batched_narrative_prompt(items: List[Dict[str, Any]]) -> str:
 
     Each item dict should contain: file_path, content_label, head.
     """
-    parts = [
+    parts: List[str] = []
+    if shared_prefix:
+        parts.append(shared_prefix.rstrip() + "\n")
+    parts.append(
         f"Summarize each of the following {len(items)} documents briefly. "
         f"For EACH document, produce one JSON object with: summary, role, confidence.\n"
         f"Return a JSON object: {{\"results\": [{{...}}, {{...}}, ...]}}\n"
-    ]
+    )
 
     for i, item in enumerate(items, 1):
         parts.append(f"\n=== DOC {i}: {item.get('file_path', '?')} ===")
         label = item.get('content_label', 'Content')
-        # Truncate content to avoid overwhelming small models
-        head = (item.get('head', '') or '')[:2000]
+        raw_head = item.get('head', '') or ''
+        head = raw_head[:max_head_chars] if max_head_chars is not None else raw_head
         parts.append(f"{label}:\n{head}")
 
     parts.append(
@@ -283,16 +326,16 @@ def build_batched_inferred_edges_prompt(
     items: List[Dict[str, Any]],
     known_files: str,
 ) -> str:
-    """Build a batched prompt for inferred edge detection on multiple files.
+    """Build a cache-first batched prompt for inferred edge detection on multiple files.
 
-    Each item dict should contain: file_path, language, source_code, existing_edges.
-    known_files is the shared list of known file paths in the codebase.
+    Static ``known_files`` precedes per-batch ``len(items)`` so provider KV-prefix
+    caches remain hot across full and trailing batches.
     """
     parts = [
+        f"Known files in the codebase:\n{known_files}\n\n"
         f"For each of the following {len(items)} source files, identify relationships "
         f"to OTHER files that static import analysis would miss.\n"
         f"Return a JSON object: {{\"results\": [{{...}}, {{...}}, ...]}}\n"
-        f"\nKnown files in the codebase:\n{known_files}\n"
     ]
 
     for i, item in enumerate(items, 1):
@@ -320,17 +363,24 @@ You produce structured, accurate analysis grounded in the actual source code sho
 You MUST respond with a JSON object containing a "results" array. Each element corresponds to one input file, in order.
 No markdown, no explanation outside the JSON."""
 
-def build_batched_epistemic_code_prompt(items: List[Dict[str, Any]]) -> str:
+def build_batched_epistemic_code_prompt(
+    items: List[Dict[str, Any]],
+    *,
+    shared_prefix: str = "",
+) -> str:
     """Build a batched prompt for epistemic code enrichment.
 
     Each item dict should contain: file_path, language, pass1_summary,
     pass1_role, neighbor_context, source_excerpt.
     """
-    parts = [
+    parts: List[str] = []
+    if shared_prefix:
+        parts.append(shared_prefix.rstrip() + "\n")
+    parts.append(
         f"Perform deep epistemic analysis of each of the following {len(items)} code files. "
         f"For EACH file, produce a detailed analysis.\n"
         f"Return a JSON object: {{\"results\": [{{...}}, {{...}}, ...]}}\n"
-    ]
+    )
 
     for i, item in enumerate(items, 1):
         parts.append(f"\n=== CODE FILE {i}: {item.get('file_path', '?')} ===")
@@ -370,18 +420,25 @@ You produce structured, accurate analysis grounded in the actual document conten
 You MUST respond with a JSON object containing a "results" array. Each element corresponds to one input document, in order.
 No markdown, no explanation outside the JSON."""
 
-def build_batched_epistemic_doc_prompt(items: List[Dict[str, Any]]) -> str:
+def build_batched_epistemic_doc_prompt(
+    items: List[Dict[str, Any]],
+    *,
+    shared_prefix: str = "",
+) -> str:
     """Build a batched prompt for epistemic doc enrichment.
 
     Each item dict should contain: file_path, section_names, pass1_summary,
     pass1_doc_type, pass1_doc_status, file_refs, link_targets,
     neighbor_context, content_excerpt.
     """
-    parts = [
+    parts: List[str] = []
+    if shared_prefix:
+        parts.append(shared_prefix.rstrip() + "\n")
+    parts.append(
         f"Perform deep epistemic analysis of each of the following {len(items)} documentation files. "
         f"For EACH file, produce a detailed analysis.\n"
         f"Return a JSON object: {{\"results\": [{{...}}, {{...}}, ...]}}\n"
-    ]
+    )
 
     for i, item in enumerate(items, 1):
         parts.append(f"\n=== DOC FILE {i}: {item.get('file_path', '?')} ===")
@@ -485,11 +542,13 @@ def get_structured_schema(stage: str) -> Dict[str, Any]:
     schemas = {
         "catalogue_symbol": {
             "type": "object",
+            "additionalProperties": False,
             "properties": {
                 "results": {
                     "type": "array",
                     "items": {
                         "type": "object",
+                        "additionalProperties": False,
                         "properties": {
                             "id": {"type": "integer"},
                             "name": {"type": "string"},
@@ -527,11 +586,13 @@ def get_structured_schema(stage: str) -> Dict[str, Any]:
         },
         "inferred_edges": {
             "type": "object",
+            "additionalProperties": False,
             "properties": {
                 "results": {
                     "type": "array",
                     "items": {
                         "type": "object",
+                        "additionalProperties": False,
                         "properties": {
                             "id": {"type": "integer"},
                             "file": {"type": "string"},
@@ -539,6 +600,7 @@ def get_structured_schema(stage: str) -> Dict[str, Any]:
                                 "type": "array",
                                 "items": {
                                     "type": "object",
+                                    "additionalProperties": False,
                                     "properties": {
                                         "target_file": {"type": "string"},
                                         "kind": {"type": "string"},

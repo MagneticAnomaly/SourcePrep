@@ -195,6 +195,7 @@ class HeadlessWorkerFactory:
             return resolve_profile(
                 client.provider,
                 client.model,
+                endpoint_id=getattr(client, "endpoint_id", None),
                 endpoint_url=str(getattr(client, "endpoint_url", "") or ""),
             )
         except Exception:
@@ -307,6 +308,7 @@ class HeadlessWorkerFactory:
             index_dir=self.index_dir,
             batch_profile=batch_profile,
             project_id="",
+            repo_root=self.repo_root,
         )
         result = synthesizer.run(progress_callback=progress_cb)
         return {"stage": "clustering", **(result or {})}
@@ -352,6 +354,7 @@ class HeadlessWorkerFactory:
             llm=llm,
             repo_root=self.repo_root,
             index_dir=self.index_dir,
+            batch_profile=self._get_batch_profile(),
         )
         loop = DeepeningLoop(
             enricher=enricher,
@@ -373,7 +376,12 @@ class HeadlessWorkerFactory:
         from prep.core import GroupReasoningEngine
 
         llm = self._get_llm()
-        engine = GroupReasoningEngine(llm=llm, index_dir=self.index_dir, project_id="")
+        engine = GroupReasoningEngine(
+            llm=llm,
+            index_dir=self.index_dir,
+            project_id="",
+            repo_root=self.repo_root,
+        )
         result = engine.run(progress_callback=progress_cb)
         return {"stage": "group_reasoning", **(result or {})}
 

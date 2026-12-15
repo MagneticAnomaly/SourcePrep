@@ -1304,9 +1304,11 @@ def _load_t4_links(
 
 
 def _relevant_docs_for_module(
-    md_links: Any,
+    md_links: Optional[Any],
     project_root: Optional[Path],
     mod: dict[str, Any],
+    *,
+    window_tokens: Optional[int] = None,
 ) -> list[dict[str, str]]:
     """Extract relevant linked doc excerpts for one module."""
     if md_links is None or project_root is None:
@@ -1319,12 +1321,19 @@ def _relevant_docs_for_module(
     members = [m for m in members if not m.endswith(".md")]
     if not members:
         return []
-    paths = docs_for_module(md_links, members, cap=5)
+    win = window_tokens or 0
+    if win >= 1_000_000:
+        cap, w_lines, ex_chars = 30, 12, 6000
+    elif win >= 250_000:
+        cap, w_lines, ex_chars = 15, 8, 2500
+    else:
+        cap, w_lines, ex_chars = 5, 4, 500
+    paths = docs_for_module(md_links, members, cap=cap)
     out: list[dict[str, str]] = []
     for p in paths:
         excerpt = extract_excerpt(
             project_root / p, members,
-            window_lines=4, max_chars=500,
+            window_lines=w_lines, max_chars=ex_chars,
         )
         if excerpt:
             out.append({"path": p, "excerpt": excerpt})
@@ -1441,7 +1450,8 @@ def _seed_concepts_window_packed(
     caps = resolve_caps(ep_id, llm.model, provider=llm.provider, endpoint_url=ep_url)
 
     md_links = _load_t4_links(index_dir, project_id, emit_telemetry=(mode_label == "swarm"))
-    project_root = Path(project.path) if (md_links is not None and getattr(project, "path", None)) else None
+    repo_root = Path(project.path) if getattr(project, "path", None) else None
+    project_root = repo_root if md_links is not None else None
     project_name = getattr(project, "name", "") or project_id
 
     shared_parts: list[str] = [f"PROJECT: {project_name}"]
@@ -1457,13 +1467,30 @@ def _seed_concepts_window_packed(
     shared_parts.append("SUBSYSTEM OVERVIEW:")
     for mod in modules:
         shared_parts.append(f"- {_build_module_summary(mod)}")
+    win = getattr(budget, "window_tokens", None) or 0
+    if win >= 250_000 and repo_root is not None and repo_root.is_dir():
+        from prep.core.source_bundle import build_budgeted_source_bundle
+        seen_paths: set[str] = set()
+        candidate_paths: list[str] = []
+        for mod in modules:
+            for fp in (mod.get("member_files") or mod.get("files") or []):
+                if fp and not str(fp).endswith(".md") and fp not in seen_paths:
+                    seen_paths.add(fp)
+                    candidate_paths.append(fp)
+        if candidate_paths:
+            hub_cap = min(200_000 if win >= 1_000_000 else 48_000, int(budget.input_budget_chars * 0.25))
+            src_bundle, _ = build_budgeted_source_bundle(
+                repo_root, candidate_paths, max_total_chars=hub_cap, max_chars_per_file=20_000,
+            )
+            if src_bundle:
+                shared_parts.append(f"\nKEY SUBSYSTEM SOURCE FILES:\n{src_bundle}")
     shared_prefix = "\n".join(shared_parts)
     cache_key = make_cache_key("concept_seed_batched", project_id, shared_prefix)
 
     ctx_cap = 40_000
     items: list[dict[str, str]] = []
     for mod in modules:
-        rel_docs = _relevant_docs_for_module(md_links, project_root, mod)
+        rel_docs = _relevant_docs_for_module(md_links, project_root, mod, window_tokens=win)
         mod_ctx = _build_module_context(
             mod, relevant_docs=rel_docs, max_summary_chars=2500, max_files=100,
         )

@@ -279,6 +279,13 @@ def match_batch_results_by_id(
     if not parsed_items:
         return out
 
+    def _extract_path(row: Mapping[str, Any]) -> str:
+        for key in (path_key, "file_path", "file", "path"):
+            val = row.get(key)
+            if isinstance(val, str) and val.strip():
+                return val.strip()
+        return ""
+
     by_id: Dict[int, Dict[str, Any]] = {}
     by_path: Dict[str, Dict[str, Any]] = {}
     for entry in parsed_items:
@@ -289,23 +296,25 @@ def match_batch_results_by_id(
             by_id.setdefault(int(raw_id), entry)
         elif isinstance(raw_id, str) and raw_id.strip().isdigit():
             by_id.setdefault(int(raw_id.strip()), entry)
-        p = entry.get(path_key)
-        if isinstance(p, str) and p.strip():
-            by_path.setdefault(p.strip(), entry)
+        p = _extract_path(entry)
+        if p:
+            by_path.setdefault(p, entry)
 
     if by_id:
         for idx, item in enumerate(items):
             if (idx + 1) in by_id:
                 out[idx] = by_id[idx + 1]
-            elif path_key in item and str(item[path_key]) in by_path:
-                out[idx] = by_path[str(item[path_key])]
+            else:
+                ip = _extract_path(item)
+                if ip and ip in by_path:
+                    out[idx] = by_path[ip]
         return out
 
     if by_path:
         for idx, item in enumerate(items):
-            p = str(item.get(path_key) or "")
-            if p in by_path:
-                out[idx] = by_path[p]
+            ip = _extract_path(item)
+            if ip and ip in by_path:
+                out[idx] = by_path[ip]
         return out
 
     for idx in range(min(len(items), len(parsed_items))):

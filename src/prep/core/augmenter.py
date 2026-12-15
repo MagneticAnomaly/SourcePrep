@@ -396,6 +396,9 @@ class TraceAugmenter(HoldAwareMixin, Worker):
         schema: Any,
         result: AugmentResult,
         stage_name: str,
+        shared_prefix: str = "",
+        cache_key: Optional[str] = None,
+        prefix_gate: Optional[Any] = None,
     ) -> List[Optional[Dict]]:
         """
         Executes an LLM batch with an internal queue for fallback subdivision.
@@ -403,8 +406,11 @@ class TraceAugmenter(HoldAwareMixin, Worker):
         where failed items are None.
         """
         from prep.core.batch_strategy import BatchedResponseParser
+        from prep.core.llm_client import LLMRequestAborted
         from prep.core.model_capabilities import resolve_caps
-        from prep.core.prompt_budget import clamp_batch_num_predict
+        from prep.core.prefix_gate import call_llm_with_cache
+        from prep.core.prompt_budget import clamp_batch_num_predict, match_batch_results_by_id
+        from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
         import time
 
         raw_ep_id = getattr(self.llm, "endpoint_id", None)
@@ -420,7 +426,11 @@ class TraceAugmenter(HoldAwareMixin, Worker):
         while queue:
             current_batch = queue.pop(0)
 
-            prompt = prompt_builder_fn(current_batch)
+            prompt = (
+                prompt_builder_fn(current_batch, shared_prefix=shared_prefix)
+                if shared_prefix
+                else prompt_builder_fn(current_batch)
+            )
             prompt_tokens = len(prompt) // 4
             num_predict, num_ctx, warnings = compute_optimal_settings(
                 task=PipelineTask.AUGMENT,
@@ -456,6 +466,10 @@ class TraceAugmenter(HoldAwareMixin, Worker):
             
             start_time = time.monotonic()
 
+            is_leader = prefix_gate.claim_leader() if prefix_gate is not None else False
+            if prefix_gate is not None and not is_leader:
+                prefix_gate.wait_for_warm()
+
             try:
                 # Phase 127: respect soft-holds before dispatching the batch.
                 # Raise HoldPausedError so the queue-subdivide retry path
@@ -465,12 +479,15 @@ class TraceAugmenter(HoldAwareMixin, Worker):
                 if self._hold_paused():
                     self._raise_hold_paused()
 
-                text, tokens = self.llm.generate(
+                text, tokens = call_llm_with_cache(
+                    self.llm,
                     prompt, system=system_msg,
                     num_predict=num_predict, num_ctx=num_ctx,
                     response_schema=schema,
                     think=False,
                     max_chars=batched_max_chars("augmentation", len(current_batch)),
+                    prompt_cache_key=cache_key,
+                    on_first_chunk=prefix_gate.mark_warm if (prefix_gate is not None and is_leader) else None,
                 )
                 parsed_items = BatchedResponseParser.parse(text, expected_count=len(current_batch))
                 duration = (time.monotonic() - start_time) * 1000
@@ -480,18 +497,11 @@ class TraceAugmenter(HoldAwareMixin, Worker):
                     
                 result.items_parsed += len(parsed_items)
                 
-                # Reorder results by 'id' field if present to map back to inputs
-                if parsed_items and all(isinstance(r.get("id"), (int, float)) for r in parsed_items):
-                    id_map = {int(r["id"]): r for r in parsed_items}
-                    for i, item in enumerate(current_batch):
-                        parsed = id_map.get(i + 1)
-                        if parsed:
-                            final_results_by_id[item["_node_id"]] = parsed
-                else:
-                    # Fallback zip order
-                    for idx, parsed in enumerate(parsed_items):
-                        if idx < len(current_batch):
-                            final_results_by_id[current_batch[idx]["_node_id"]] = parsed
+                # Reorder results by id/file/name/index to map back to inputs
+                matched = match_batch_results_by_id(current_batch, parsed_items, path_key="file")
+                for idx, parsed in enumerate(matched):
+                    if parsed is not None:
+                        final_results_by_id[current_batch[idx]["_node_id"]] = parsed
 
                 result.retry_telemetry.append({
                     "original_batch_size": len(initial_items),
@@ -506,6 +516,8 @@ class TraceAugmenter(HoldAwareMixin, Worker):
             except HoldPausedError:
                 # Phase 127: pause is not a failure — bubble up to
                 # ``run()`` without subdividing the batch.
+                raise
+            except (PipelinePausedError, PipelineCancelledError, LLMRequestAborted):
                 raise
             except Exception as e:
                 duration = (time.monotonic() - start_time) * 1000
@@ -529,6 +541,9 @@ class TraceAugmenter(HoldAwareMixin, Worker):
                 # Use strategy to calculate subdivisions and prepend to queue
                 next_batches = self.retry_strategy.calculate_next_attempts(current_batch, error_type)
                 queue = next_batches + queue
+            finally:
+                if prefix_gate is not None and is_leader:
+                    prefix_gate.mark_warm()
                 
         # Return mapped list matching order of initial_items
         return [final_results_by_id.get(item["_node_id"]) for item in initial_items]
@@ -1501,7 +1516,11 @@ class TraceAugmenter(HoldAwareMixin, Worker):
             batches.append(batchable[batch_start:batch_start + batch_size])
 
         from .batch_profiles import get_batch_concurrency
-        _concurrency = get_batch_concurrency(self.llm.provider, model=self.llm.model)
+        _concurrency = get_batch_concurrency(
+            self.llm.provider,
+            model=self.llm.model,
+            endpoint_id=getattr(self.llm, "endpoint_id", None),
+        )
 
         def _call_symbol_batch(items):
             return self._process_with_exploratory_fallback(
@@ -1742,10 +1761,16 @@ class TraceAugmenter(HoldAwareMixin, Worker):
         budget = budget_for_client(self.llm, 4096)
 
         batch_size = self._batch_profile.batch_size(BatchStage.CATALOGUE_FILE)
+        win = budget.window_tokens or 0
         out_bound_items = output_bounded_max_items(
             caps, 400, fallback_items=batch_size, hard_cap=100,
         )
-        code_max_items = min(batch_size, out_bound_items) if (caps.max_output and caps.max_output > 0) else batch_size
+        if win >= 250_000 and caps.max_output and caps.max_output > 0:
+            code_max_items = out_bound_items
+        elif caps.max_output and caps.max_output > 0:
+            code_max_items = min(batch_size, out_bound_items)
+        else:
+            code_max_items = batch_size
         logger.info(
             "Batched file augmentation: %d files, max_items=%d (%s profile)",
             len(file_nodes), code_max_items, self._batch_profile.name.value,
@@ -1784,7 +1809,45 @@ class TraceAugmenter(HoldAwareMixin, Worker):
 
         # Process code files in batches (concurrent batch dispatch for cloud APIs)
         from .batch_profiles import get_batch_concurrency
-        _concurrency = get_batch_concurrency(self.llm.provider, model=self.llm.model)
+        from .prefix_gate import PrefixCacheGate, make_cache_key
+        _concurrency = get_batch_concurrency(
+            self.llm.provider,
+            model=self.llm.model,
+            endpoint_id=getattr(self.llm, "endpoint_id", None),
+        )
+        shared_tree_prefix = ""
+        if win >= 250_000 and _concurrency > 1:
+            tree_paths = sorted(
+                n.get("file_path", "")
+                for n in nodes_by_id.values()
+                if n.get("kind") == "file" and n.get("file_path")
+            )
+            if tree_paths:
+                tree_cap = min(64_000 if win >= 1_000_000 else 20_000, int(budget.input_budget_chars * 0.08))
+                tree_lines: List[str] = ["--- REPOSITORY FILE TREE (shared context) ---"]
+                used_tree = len(tree_lines[0])
+                for p_tree in tree_paths:
+                    line = f"- {p_tree}"
+                    if used_tree + len(line) + 1 > tree_cap:
+                        break
+                    tree_lines.append(line)
+                    used_tree += len(line) + 1
+                shared_tree_prefix = "\n".join(tree_lines)
+        aug_cache_key = (
+            make_cache_key("augment", getattr(self, "project_id", "") or "proj", shared_tree_prefix)
+            if shared_tree_prefix
+            else None
+        )
+        abort_fn = getattr(self.llm, "_abort_requested", None)
+        aug_gate = (
+            PrefixCacheGate(
+                enabled=len(shared_tree_prefix) >= 8_000,
+                abort_check=abort_fn if callable(abort_fn) else None,
+            )
+            if shared_tree_prefix
+            else None
+        )
+        tree_overhead_tok = max(0, int(len(shared_tree_prefix) / max(1.0, budget.chars_per_token)))
 
         # Pre-build all code payloads, scaling source excerpt for large windows
         large_win = bool(budget.window_tokens and budget.window_tokens >= 200_000)
@@ -1822,7 +1885,7 @@ class TraceAugmenter(HoldAwareMixin, Worker):
                 int((len(it["head"]) + len(it["tail_section"]) + len(it["symbol_names"]) + len(it["imports"]) + 200) / max(1.0, budget.chars_per_token)),
             ),
             input_budget=budget.input_budget,
-            fixed_overhead_tokens=1500,
+            fixed_overhead_tokens=tree_overhead_tok + 1500,
             max_items=code_max_items,
         )
 
@@ -1834,6 +1897,9 @@ class TraceAugmenter(HoldAwareMixin, Worker):
                 schema=file_schema,
                 result=result,
                 stage_name="code_file",
+                shared_prefix=shared_tree_prefix,
+                cache_key=aug_cache_key,
+                prefix_gate=aug_gate,
             )
 
         # Dispatch batches concurrently (or sequentially for concurrency=1)
@@ -1922,7 +1988,16 @@ class TraceAugmenter(HoldAwareMixin, Worker):
                 and nodes_by_id[e["target"]].get("kind") == "section"
             ]
             section_names = [s.get("name", "") for s in section_nodes]
-            content = self._get_strategic_excerpt(fp, section_nodes)[:per_doc_char_cap]
+            if win >= 1_000_000:
+                content = self._get_strategic_excerpt(
+                    fp, section_nodes, head_lines=2500, section_lines=200, max_total=8000,
+                )[:per_doc_char_cap]
+            elif large_win:
+                content = self._get_strategic_excerpt(
+                    fp, section_nodes, head_lines=800, section_lines=100, max_total=3000,
+                )[:per_doc_char_cap]
+            else:
+                content = self._get_strategic_excerpt(fp, section_nodes)[:per_doc_char_cap]
             file_refs = ", ".join(
                 e.get("target", "").replace("file:", "")
                 for e in edges
@@ -1944,6 +2019,14 @@ class TraceAugmenter(HoldAwareMixin, Worker):
                 "_node_id": nid,
             })
 
+        doc_out_items = output_bounded_max_items(
+            caps, 500, fallback_items=doc_batch_size, hard_cap=80,
+        )
+        eff_doc_items = (
+            doc_out_items
+            if (win >= 250_000 and caps.max_output and caps.max_output > 0)
+            else doc_batch_size
+        )
         doc_batches = pack_batches_by_budget(
             doc_items_all,
             lambda it: max(
@@ -1951,8 +2034,8 @@ class TraceAugmenter(HoldAwareMixin, Worker):
                 int((len(it["content"]) + len(it["section_names"]) + len(it["file_refs"]) + 200) / max(1.0, budget.chars_per_token)),
             ),
             input_budget=budget.input_budget,
-            fixed_overhead_tokens=1500,
-            max_items=doc_batch_size,
+            fixed_overhead_tokens=tree_overhead_tok + 1500,
+            max_items=eff_doc_items,
         )
 
         def _call_doc_batch(items):
@@ -1963,6 +2046,9 @@ class TraceAugmenter(HoldAwareMixin, Worker):
                 schema=doc_schema,
                 result=result,
                 stage_name="doc_file",
+                shared_prefix=shared_tree_prefix,
+                cache_key=aug_cache_key,
+                prefix_gate=aug_gate,
             )
 
         def _iter_doc_batch_results():
@@ -2153,12 +2239,15 @@ class TraceAugmenter(HoldAwareMixin, Worker):
 
         # Phase 53 / 155B: Unstructured narrative files — pack batches on >=128K windows
         if narrative_files:
-            narr_max_lines = 300 if (budget.window_tokens and budget.window_tokens >= 250_000) else 50
-            narr_max_items = (
-                max(1, min(batch_size, 25))
-                if (budget.window_tokens and budget.window_tokens >= 128_000)
-                else 1
-            )
+            narr_max_lines = 1500 if win >= 1_000_000 else (300 if win >= 250_000 else 50)
+            if win >= 250_000 and caps.max_output and caps.max_output > 0:
+                narr_max_items = output_bounded_max_items(
+                    caps, 400, fallback_items=batch_size, hard_cap=60,
+                )
+            elif win >= 128_000:
+                narr_max_items = max(1, min(batch_size, 25))
+            else:
+                narr_max_items = 1
             logger.info(
                 "Narrative file augmentation: %d files (max_items=%d, lines=%d)",
                 len(narrative_files), narr_max_items, narr_max_lines,
@@ -2180,7 +2269,7 @@ class TraceAugmenter(HoldAwareMixin, Worker):
                 narrative_items,
                 lambda it: max(30, int((len(it["head"]) + len(it["file_path"]) + 150) / max(1.0, budget.chars_per_token))),
                 input_budget=budget.input_budget,
-                fixed_overhead_tokens=1500,
+                fixed_overhead_tokens=tree_overhead_tok + 1500,
                 max_items=narr_max_items,
             )
 
@@ -2192,6 +2281,9 @@ class TraceAugmenter(HoldAwareMixin, Worker):
                     schema=narrative_schema,
                     result=result,
                     stage_name="narrative_file",
+                    shared_prefix=shared_tree_prefix,
+                    cache_key=aug_cache_key,
+                    prefix_gate=aug_gate,
                 )
 
             def _iter_narrative_results():

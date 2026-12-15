@@ -109,6 +109,48 @@ class CustodianEngine:
 
         return candidates[:max_candidates]
 
+    def _extract_imports(self, file_path: str, file_contents: str) -> List[str]:
+        """Extract static imports for *file_path* from trace_edges or file source."""
+        imports: List[str] = []
+        seen: set[str] = set()
+        edges_path = self._index_dir / "trace_edges.jsonl" if self._index_dir else None
+        if edges_path and edges_path.is_file():
+            node_id = f"file:{file_path}"
+            try:
+                with open(edges_path, encoding="utf-8", errors="replace") as f:
+                    for line in f:
+                        line = line.strip()
+                        if not line or file_path not in line:
+                            continue
+                        try:
+                            e = json.loads(line)
+                        except json.JSONDecodeError:
+                            continue
+                        if e.get("source") == node_id and e.get("kind") in ("imports", "uses", "calls"):
+                            tgt = str(e.get("target", ""))
+                            cleaned = tgt[len("file:"):] if tgt.startswith("file:") else tgt
+                            if cleaned and cleaned not in seen:
+                                seen.add(cleaned)
+                                imports.append(cleaned)
+                                if len(imports) >= 50:
+                                    return imports
+            except OSError:
+                pass
+        if imports:
+            return imports
+        import re as _re
+        for raw_line in file_contents.splitlines()[:300]:
+            s = raw_line.strip()
+            m = _re.match(r"^(?:from\s+([A-Za-z0-9_.]+)\s+import|import\s+([A-Za-z0-9_.,\s]+))", s)
+            if m:
+                mod = (m.group(1) or m.group(2) or "").split(",")[0].strip().split()[0]
+                if mod and mod not in seen:
+                    seen.add(mod)
+                    imports.append(mod)
+                    if len(imports) >= 50:
+                        break
+        return imports
+
     # -- Stage 2: Safety Verification --
 
     def verify_candidate(
@@ -117,14 +159,27 @@ class CustodianEngine:
         llm_fn: LLMFn,
     ) -> CleanupCandidate:
         file_contents = self._read_file_contents(candidate.file_path)
+        client = getattr(llm_fn, "__self__", None) or getattr(self._core, "llm", None)
+        max_lines = 200
+        if client is not None and hasattr(client, "model"):
+            try:
+                from prep.core.prompt_budget import budget_for_client
+                win = budget_for_client(client, 4096).window_tokens or 0
+                if win >= 1_000_000:
+                    max_lines = 2000
+                elif win >= 250_000:
+                    max_lines = 800
+            except Exception:
+                max_lines = 200
 
         prompt = render_safety_verification_prompt(
             file_path=candidate.file_path,
             file_contents=file_contents,
             dependent_count=candidate.dependent_count,
-            import_list=[],
+            import_list=self._extract_imports(candidate.file_path, file_contents),
             module_name="",
             domain_tags=[],
+            max_lines=max_lines,
         )
 
         response, _ = llm_fn(prompt, system=SAFETY_VERIFICATION_SYSTEM, json_mode=True)

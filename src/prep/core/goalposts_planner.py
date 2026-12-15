@@ -347,10 +347,24 @@ class GoalpostsPlanner:
             ),
         )
 
-        for f in priority_findings[:15]:
+        win = 0
+        if getattr(self, "llm", None) is not None:
+            try:
+                from prep.core.prompt_budget import budget_for_client
+                win = budget_for_client(self.llm, 8192).window_tokens or 0
+            except Exception:
+                win = 0
+        if win >= 1_000_000:
+            max_findings, max_desc, max_files = 100, 1000, 10
+        elif win >= 250_000:
+            max_findings, max_desc, max_files = 40, 500, 6
+        else:
+            max_findings, max_desc, max_files = 15, 150, 3
+
+        for f in priority_findings[:max_findings]:
             title = f.get("title", "")
-            desc = f.get("description", "")[:150]
-            files = ", ".join(f.get("file_paths", [])[:3])
+            desc = f.get("description", "")[:max_desc]
+            files = ", ".join(f.get("file_paths", [])[:max_files])
             action = f.get("suggested_action", "")
             lines.append(f"[{f.get('severity', 'info').upper()}] {title}")
             if files:
@@ -360,8 +374,8 @@ class GoalpostsPlanner:
                 lines.append(f"  Action: {action}")
             lines.append("")
 
-        if len(findings) > 15:
-            lines.append(f"... and {len(findings) - 15} more findings")
+        if len(findings) > max_findings:
+            lines.append(f"... and {len(findings) - max_findings} more findings")
 
         return "\n".join(lines)
 

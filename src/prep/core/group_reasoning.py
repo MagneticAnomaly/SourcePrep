@@ -305,10 +305,12 @@ class GroupReasoningEngine(Worker):
         llm: LLMClient,
         index_dir: Path,
         project_id: str = "",
+        repo_root: Path | None = None,
     ):
         self.llm = llm
         self.index_dir = index_dir
         self.project_id = project_id
+        self.repo_root = Path(repo_root) if repo_root else None
         self.output_path = index_dir / "trace_group_reasoning.jsonl"
         # Phase 127: stash slots for swarm pause signaling.  Initialized
         # here (instead of relying on getattr fallbacks at the read site)
@@ -472,6 +474,39 @@ class GroupReasoningEngine(Worker):
         except Exception:
             return True  # Default to enabled
 
+    def _group_source_bundle_block(self, member_ids: list[str]) -> str:
+        """Attach line-numbered member source implementations at >=1M context windows."""
+        if self.repo_root is None or not self.repo_root.is_dir() or self.llm is None:
+            return ""
+        try:
+            from .prompt_budget import budget_for_client
+            b = budget_for_client(self.llm, 8192)
+            win = b.window_tokens or 0
+            if win < 1_000_000:
+                return ""
+            from prep.core.source_bundle import build_budgeted_source_bundle
+            rel_paths = [
+                nid[len("file:"):] for nid in member_ids if nid.startswith("file:")
+            ]
+            max_chars = min(240_000, int(b.input_budget_chars * 0.35))
+            bundle_txt, _inc = build_budgeted_source_bundle(
+                self.repo_root, rel_paths, max_total_chars=max_chars, max_chars_per_file=24_000,
+            )
+            return bundle_txt
+        except Exception:
+            return ""
+
+    def _text_clip_limit(self) -> int:
+        """Scale data_flow / architectural_insight clip beyond 250K while keeping <250K at 500."""
+        if self.llm is None:
+            return 500
+        try:
+            from .prompt_budget import budget_for_client
+            win = budget_for_client(self.llm, 8192).window_tokens or 0
+            return 4000 if win >= 250_000 else 500
+        except Exception:
+            return 500
+
     def analyze_group_with_angle(
         self,
         group_id: str,
@@ -490,6 +525,9 @@ class GroupReasoningEngine(Worker):
             member_details=member_details,
             internal_edges=internal_edges,
         )
+        src_bundle = self._group_source_bundle_block(member_ids)
+        if src_bundle:
+            prompt += f"\n\nMember source implementations (line-numbered):\n{src_bundle}"
 
         # Append coordinator guidance
         concerns_text = "\n".join(f"- {c}" for c in priority_concerns) if priority_concerns else "None specified"
@@ -551,14 +589,15 @@ class GroupReasoningEngine(Worker):
             )
             return None
 
+        clip_len = self._text_clip_limit()
         return GroupReasoningEntry(
             group_id=group_id,
             member_node_ids=member_ids,
             pattern=str(parsed.get("pattern", "unknown"))[:200],
-            data_flow=str(parsed.get("data_flow", ""))[:500],
+            data_flow=str(parsed.get("data_flow", ""))[:clip_len],
             coupling_risks=[str(r) for r in parsed.get("coupling_risks", [])][:10],
             blast_radius=[str(r) for r in parsed.get("blast_radius", [])][:20],
-            architectural_insight=str(parsed.get("architectural_insight", ""))[:500],
+            architectural_insight=str(parsed.get("architectural_insight", ""))[:clip_len],
             confidence=max(0.0, min(1.0, float(parsed.get("confidence", 0.7)))),
             analyzed_at=datetime.now(UTC).isoformat(),
             model=self.llm.model,
@@ -595,7 +634,11 @@ class GroupReasoningEngine(Worker):
             # Fallback: use the standard fair-share path
             try:
                 from prep.core.batch_profiles import get_batch_concurrency
-                concurrency = get_batch_concurrency(self.llm.provider, model=self.llm.model)
+                concurrency = get_batch_concurrency(
+                    self.llm.provider,
+                    model=self.llm.model,
+                    endpoint_id=getattr(self.llm, "endpoint_id", None),
+                )
             except Exception:
                 concurrency = 1
         # Phase 112: plan-tier enforcement happens upstream in
@@ -801,7 +844,12 @@ class GroupReasoningEngine(Worker):
         return client
 
     @staticmethod
-    def _synthesis_view(entry: GroupReasoningEntry) -> dict[str, Any]:
+    def _synthesis_view(
+        entry: GroupReasoningEntry,
+        *,
+        data_flow_limit: int = 300,
+        insight_limit: int = 400,
+    ) -> dict[str, Any]:
         """Compact projection of one group for the synthesis prompt.
 
         The full ``to_dict()`` carries every member node id, the blast radius,
@@ -818,9 +866,9 @@ class GroupReasoningEngine(Worker):
             "group_id": entry.group_id,
             "file_count": len(entry.member_node_ids),
             "pattern": entry.pattern,
-            "data_flow": clip(entry.data_flow, 300),
+            "data_flow": clip(entry.data_flow, data_flow_limit),
             "coupling_risks": (entry.coupling_risks or [])[:5],
-            "architectural_insight": clip(entry.architectural_insight, 400),
+            "architectural_insight": clip(entry.architectural_insight, insight_limit),
         }
 
     def _synthesize_incremental(
@@ -838,11 +886,16 @@ class GroupReasoningEngine(Worker):
             return False
 
         _mg, _sum_c, _ec, synth_max_chars = self._budget_params()
+        view_df = 1500 if self._text_clip_limit() >= 2500 else 300
+        view_in = 2000 if self._text_clip_limit() >= 2500 else 400
         summaries: list[str] = []
         used = 0
         ordered = sorted(entries.values(), key=lambda x: x.group_id)
         for entry in ordered:
-            blob = json.dumps(self._synthesis_view(entry), sort_keys=True)
+            blob = json.dumps(
+                self._synthesis_view(entry, data_flow_limit=view_df, insight_limit=view_in),
+                sort_keys=True,
+            )
             if used + len(blob) > synth_max_chars and summaries:
                 break
             summaries.append(blob)
@@ -872,7 +925,7 @@ class GroupReasoningEngine(Worker):
             text, tokens = coordinator_llm.generate(
                 prompt, num_predict=4096, json_mode=True, think=True,
             )
-            parsed = json.loads(text)
+            parsed = _parse_json_response(text)
         except HoldPausedError:
             raise
         except Exception as exc:
@@ -937,6 +990,9 @@ class GroupReasoningEngine(Worker):
             member_details=member_details,
             internal_edges=internal_edges,
         )
+        src_bundle = self._group_source_bundle_block(member_ids)
+        if src_bundle:
+            prompt += f"\n\nMember source implementations (line-numbered):\n{src_bundle}"
 
         import time as _time
         _start = _time.monotonic()
@@ -993,14 +1049,15 @@ class GroupReasoningEngine(Worker):
             )
             return None
 
+        clip_len = self._text_clip_limit()
         return GroupReasoningEntry(
             group_id=group_id,
             member_node_ids=member_ids,
             pattern=str(parsed.get("pattern", "unknown"))[:200],
-            data_flow=str(parsed.get("data_flow", ""))[:500],
+            data_flow=str(parsed.get("data_flow", ""))[:clip_len],
             coupling_risks=[str(r) for r in parsed.get("coupling_risks", [])][:10],
             blast_radius=[str(r) for r in parsed.get("blast_radius", [])][:20],
-            architectural_insight=str(parsed.get("architectural_insight", ""))[:500],
+            architectural_insight=str(parsed.get("architectural_insight", ""))[:clip_len],
             confidence=max(0.0, min(1.0, float(parsed.get("confidence", 0.7)))),
             analyzed_at=datetime.now(UTC).isoformat(),
             model=self.llm.model,
@@ -1121,7 +1178,12 @@ class GroupReasoningEngine(Worker):
         results: dict[str, GroupReasoningEntry] = dict(reuse)
 
         # ── Swarm decision ──────────────────────────────────────────
-        swarm_tier = get_swarm_tier(self.llm.provider, self.llm.model)
+        swarm_tier = get_swarm_tier(
+            self.llm.provider,
+            self.llm.model,
+            endpoint_id=getattr(self.llm, "endpoint_id", None),
+            endpoint_url=str(getattr(self.llm, "endpoint_url", "") or ""),
+        )
         swarm_enabled = self._get_swarm_enabled()
         coordinator_llm = self._coordinator_client()
         # H4.3: the 3-group floor exists because swarm overhead is not worth
@@ -1129,7 +1191,12 @@ class GroupReasoningEngine(Worker):
         # arithmetic, so it synthesises from a single stale group.
         min_threshold = (
             1 if coordinator_llm is not None
-            and is_frontier(coordinator_llm.provider, coordinator_llm.model)
+            and is_frontier(
+                coordinator_llm.provider,
+                coordinator_llm.model,
+                endpoint_id=getattr(coordinator_llm, "endpoint_id", None),
+                endpoint_url=str(getattr(coordinator_llm, "endpoint_url", "") or ""),
+            )
             else get_min_groups_threshold()
         )
         use_swarm = (
@@ -1242,7 +1309,11 @@ class GroupReasoningEngine(Worker):
         # handle concurrent requests; local models fall back to 1.
         try:
             from prep.core.batch_profiles import get_batch_concurrency
-            concurrency = get_batch_concurrency(self.llm.provider, model=self.llm.model)
+            concurrency = get_batch_concurrency(
+                self.llm.provider,
+                model=self.llm.model,
+                endpoint_id=getattr(self.llm, "endpoint_id", None),
+            )
         except Exception as exc:
             logger.warning("get_batch_concurrency failed, falling back to sequential: %s", exc)
             concurrency = 1
@@ -1364,7 +1435,12 @@ class GroupReasoningEngine(Worker):
         # the artifact describes the tree as it stands.
         synthesised = False
         if to_analyze and coordinator_llm is not None:
-            if get_swarm_tier(coordinator_llm.provider, coordinator_llm.model).can_coordinate:
+            if get_swarm_tier(
+                coordinator_llm.provider,
+                coordinator_llm.model,
+                endpoint_id=getattr(coordinator_llm, "endpoint_id", None),
+                endpoint_url=str(getattr(coordinator_llm, "endpoint_url", "") or ""),
+            ).can_coordinate:
                 synthesised = self._synthesize_incremental(results, coordinator_llm)
 
         duration_ms = (time.monotonic() - start) * 1000

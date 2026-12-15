@@ -423,6 +423,64 @@ class EpistemicEnricher(HoldAwareMixin, Worker):
                             edges.append(json.loads(line))
         return edges
 
+    def _window_code_limits(self) -> Tuple[int, int, int, int]:
+        """Return (code_max_lines, max_neighbors, per_item_chars, window_tokens) scaled to LLM window."""
+        try:
+            from prep.core.prompt_budget import budget_for_client
+            b = budget_for_client(self.llm, 4096) if self.llm is not None else None
+            win = (getattr(b, "window_tokens", None) or 0) if b is not None else 0
+            in_chars = (getattr(b, "input_budget_chars", None) or 32_000) if b is not None else 32_000
+        except Exception:
+            win = 0
+            in_chars = 32_000
+        if win >= 1_000_000:
+            return 4000, 100, max(8_000, int(in_chars * 0.25)), win
+        if win >= 200_000:
+            return 600, 40, max(8_000, int(in_chars * 0.25)), win
+        return 150, 8, 8_000, win
+
+    def _max_extended_summary_chars(self) -> int:
+        """Scale stored extended_summary cap with model context window while keeping <250K unchanged."""
+        win = self._window_code_limits()[3]
+        if win >= 1_000_000:
+            return 4000
+        if win >= 250_000:
+            return 2500
+        return 1000
+
+    def _neighbor_file_paths(
+        self,
+        node_id: str,
+        edges: List[Dict[str, Any]],
+        nodes_by_id: Dict[str, Dict[str, Any]],
+        max_neighbors: Optional[int] = None,
+    ) -> List[str]:
+        """Return ordered neighbor file paths for *node_id*."""
+        if max_neighbors is None:
+            max_neighbors = self._window_code_limits()[1]
+        neighbor_ids: Set[str] = set()
+        for e in edges:
+            if e.get("source") == node_id:
+                neighbor_ids.add(e["target"])
+            elif e.get("target") == node_id:
+                neighbor_ids.add(e["source"])
+        edge_counts: Dict[str, int] = {}
+        for e in edges:
+            s, t = e.get("source", ""), e.get("target", "")
+            if s in neighbor_ids:
+                edge_counts[s] = edge_counts.get(s, 0) + 1
+            if t in neighbor_ids:
+                edge_counts[t] = edge_counts.get(t, 0) + 1
+        file_neighbors = sorted(
+            (nid for nid in neighbor_ids if nid.startswith("file:") and nid in nodes_by_id),
+            key=lambda nid: (-edge_counts.get(nid, 0), nodes_by_id.get(nid, {}).get("file_path", nid)),
+        )
+        return [
+            str(nodes_by_id.get(nid, {}).get("file_path", ""))
+            for nid in file_neighbors[:max_neighbors]
+            if nodes_by_id.get(nid, {}).get("file_path")
+        ]
+
     def _get_neighbor_context(
         self,
         node_id: str,
@@ -430,9 +488,11 @@ class EpistemicEnricher(HoldAwareMixin, Worker):
         nodes_by_id: Dict[str, Dict[str, Any]],
         augmentations: Dict[str, Dict[str, Any]],
         epistemic_entries: Dict[str, EpistemicEntry],
-        max_neighbors: int = 8,
+        max_neighbors: Optional[int] = None,
     ) -> str:
         """Build a context string from enriched neighbors."""
+        if max_neighbors is None:
+            max_neighbors = self._window_code_limits()[1]
         neighbor_ids: Set[str] = set()
         for e in edges:
             if e.get("source") == node_id:
@@ -617,29 +677,54 @@ class EpistemicEnricher(HoldAwareMixin, Worker):
         if profile == "system_config":
             return self._enrich_config(node, edges, nodes_by_id, aug, neighbor_context)
 
+        neighbor_paths = self._neighbor_file_paths(node_id, edges, nodes_by_id)
         if is_markdown:
             return self._enrich_doc(node, edges, nodes_by_id, aug, neighbor_context)
         else:
-            return self._enrich_code(node, aug, neighbor_context)
+            return self._enrich_code(node, aug, neighbor_context, neighbor_paths=neighbor_paths)
 
     def _enrich_code(
         self,
         node: Dict[str, Any],
         aug: Dict[str, Any],
         neighbor_context: str,
+        *,
+        neighbor_paths: Optional[List[str]] = None,
     ) -> Optional[EpistemicEntry]:
         """Enrich a code file."""
         file_path = node.get("file_path", "")
-        source = self._get_file_excerpt(file_path, max_lines=150)
+        code_max_lines, _max_neighbors, per_item_chars, win = self._window_code_limits()
+        source = self._get_file_excerpt(file_path, max_lines=code_max_lines)
         if not source:
             return None
+        if win >= 200_000 and len(source) > per_item_chars:
+            source = source[:per_item_chars]
+
+        full_neighbor_ctx = neighbor_context
+        if win >= 250_000 and self.repo_root is not None and self.repo_root.is_dir():
+            cand_paths = list(neighbor_paths or [])
+            if not cand_paths and neighbor_context and neighbor_context != "(no enriched neighbors)":
+                for line in neighbor_context.splitlines():
+                    if line.startswith("- ") and ": " in line:
+                        p = line[2:].split(": ", 1)[0].strip()
+                        if p and p != file_path and p not in cand_paths:
+                            cand_paths.append(p)
+            cand_paths = [p for p in cand_paths if p != file_path]
+            if cand_paths:
+                from prep.core.source_bundle import build_budgeted_source_bundle
+                max_nb_chars = min(120_000 if win >= 1_000_000 else 32_000, max(8_000, per_item_chars))
+                nb_bundle, _inc = build_budgeted_source_bundle(
+                    self.repo_root, cand_paths, max_total_chars=max_nb_chars, max_chars_per_file=12_000,
+                )
+                if nb_bundle:
+                    full_neighbor_ctx = f"{neighbor_context}\n\nNeighbor source excerpts (line-numbered):\n{nb_bundle}"
 
         prompt = EPISTEMIC_CODE_PROMPT.format(
             file_path=file_path,
             language=node.get("language", "unknown"),
             pass1_summary=aug.get("summary", "(none)"),
             pass1_role=aug.get("role", "unknown"),
-            neighbor_context=neighbor_context,
+            neighbor_context=full_neighbor_ctx,
             source_excerpt=source,
         )
 
@@ -737,9 +822,12 @@ class EpistemicEnricher(HoldAwareMixin, Worker):
         CONFIG epistemic prompt: controlled resources, conflicts with
         siblings, effective-value notes, security sensitivity. (T-S2.2)"""
         file_path = node.get("file_path", "")
-        content = self._get_file_excerpt(file_path, max_lines=150)
+        cfg_max_lines, _, per_item_chars, win = self._window_code_limits()
+        content = self._get_file_excerpt(file_path, max_lines=cfg_max_lines)
         if not content:
             return None
+        if win >= 200_000 and len(content) > per_item_chars:
+            content = content[:per_item_chars]
 
         section_names = self._get_section_names(node["id"], edges, nodes_by_id)
 
@@ -834,10 +922,10 @@ class EpistemicEnricher(HoldAwareMixin, Worker):
         if arch not in VALID_ARCHITECTURE_LAYERS:
             arch = "unknown"
 
-        # Build entry
+        max_sum_chars = self._max_extended_summary_chars()
         entry = EpistemicEntry(
             node_id=node_id,
-            extended_summary=str(parsed.get("extended_summary", ""))[:1000],
+            extended_summary=str(parsed.get("extended_summary", ""))[:max_sum_chars],
             domain_tags=[str(t) for t in parsed.get("domain_tags", [])][:6],
             architecture_layer=arch,
             subsystem=parsed.get("subsystem"),
@@ -922,9 +1010,11 @@ class EpistemicEnricher(HoldAwareMixin, Worker):
             pack_batches_by_budget,
         )
 
-        _concurrency = get_batch_concurrency(self.llm.provider, model=self.llm.model)
         raw_ep_id = getattr(self.llm, "endpoint_id", None)
         ep_id = raw_ep_id if isinstance(raw_ep_id, str) and raw_ep_id else None
+        _concurrency = get_batch_concurrency(
+            self.llm.provider, model=self.llm.model, endpoint_id=ep_id,
+        )
         ep_url = str(getattr(self.llm, "endpoint_url", "") or "")
         caps = resolve_caps(
             ep_id, self.llm.model, provider=self.llm.provider, endpoint_url=ep_url,
@@ -935,11 +1025,54 @@ class EpistemicEnricher(HoldAwareMixin, Worker):
         code_max_lines = 4000 if win >= 1_000_000 else (600 if win >= 200_000 else 150)
         max_neighbors_cap = 100 if win >= 1_000_000 else (40 if win >= 200_000 else 8)
         per_item_char_cap = max(8_000, int(budget.input_budget_chars * 0.25))
-        eff_code_max_items = (
-            min(code_batch_size, output_bounded_max_items(caps, 550, fallback_items=code_batch_size, hard_cap=max(code_batch_size, 50)))
-            if (caps.max_output and caps.max_output > 0)
-            else code_batch_size
+        max_sum_chars = self._max_extended_summary_chars()
+        out_bound_code = output_bounded_max_items(
+            caps, 550, fallback_items=code_batch_size, hard_cap=max(code_batch_size, 50),
         )
+        eff_code_max_items = (
+            out_bound_code
+            if (win >= 250_000 and caps.max_output and caps.max_output > 0)
+            else (
+                min(code_batch_size, out_bound_code)
+                if (caps.max_output and caps.max_output > 0)
+                else code_batch_size
+            )
+        )
+
+        from .prefix_gate import PrefixCacheGate, call_llm_with_cache, make_cache_key
+        shared_tree_prefix = ""
+        if win >= 250_000 and _concurrency > 1:
+            all_fps = sorted(
+                n.get("file_path", "")
+                for n in nodes_by_id.values()
+                if n.get("kind") == "file" and n.get("file_path")
+            )
+            if all_fps:
+                tree_cap = min(80_000 if win >= 1_000_000 else 24_000, int(budget.input_budget_chars * 0.10))
+                tree_lines: List[str] = ["--- REPOSITORY FILE TREE (shared context) ---"]
+                used_tree = len(tree_lines[0])
+                for p_tree in all_fps:
+                    line = f"- {p_tree}"
+                    if used_tree + len(line) + 1 > tree_cap:
+                        break
+                    tree_lines.append(line)
+                    used_tree += len(line) + 1
+                shared_tree_prefix = "\n".join(tree_lines)
+        ep_cache_key = (
+            make_cache_key("epistemic", self.project_id or "proj", shared_tree_prefix)
+            if shared_tree_prefix
+            else None
+        )
+        abort_fn = getattr(self.llm, "_abort_requested", None)
+        ep_gate = (
+            PrefixCacheGate(
+                enabled=len(shared_tree_prefix) >= 8_000,
+                abort_check=abort_fn if callable(abort_fn) else None,
+            )
+            if shared_tree_prefix
+            else None
+        )
+        tree_tokens = max(0, int(len(shared_tree_prefix) / max(1.0, budget.chars_per_token)))
 
         # Build code items, then pack strictly inside budget.input_budget
         code_items_all = []
@@ -970,12 +1103,12 @@ class EpistemicEnricher(HoldAwareMixin, Worker):
                 int((len(it["source_excerpt"]) + len(it["neighbor_context"]) + len(it["pass1_summary"]) + 300) / max(1.0, budget.chars_per_token)),
             ),
             input_budget=budget.input_budget,
-            fixed_overhead_tokens=2000,
+            fixed_overhead_tokens=tree_tokens + 2000,
             max_items=eff_code_max_items,
         )
 
         def _dispatch_code_call(items):
-            prompt = build_batched_epistemic_code_prompt(items)
+            prompt = build_batched_epistemic_code_prompt(items, shared_prefix=shared_tree_prefix)
             prompt_tokens = max(1, int(len(prompt) / max(1.0, budget.chars_per_token)))
             num_predict, _num_ctx, warnings = compute_optimal_settings(
                 task=PipelineTask.EPISTEMIC,
@@ -1003,15 +1136,27 @@ class EpistemicEnricher(HoldAwareMixin, Worker):
             if self._hold_paused():
                 self._raise_hold_paused()
 
-            text, tokens = self.llm.generate(
-                prompt, system=BATCHED_EPISTEMIC_CODE_SYSTEM,
-                num_predict=num_predict, num_ctx=num_ctx,
-                response_schema=code_schema,
-                think=False,
-                max_chars=batched_max_chars("epistemic", len(items)),
-            )
+            is_leader = ep_gate.claim_leader() if ep_gate is not None else False
+            if ep_gate is not None and not is_leader:
+                ep_gate.wait_for_warm()
+            try:
+                text, tokens = call_llm_with_cache(
+                    self.llm,
+                    prompt,
+                    system=BATCHED_EPISTEMIC_CODE_SYSTEM,
+                    num_predict=num_predict,
+                    num_ctx=num_ctx,
+                    response_schema=code_schema,
+                    think=False,
+                    max_chars=batched_max_chars("epistemic", len(items)),
+                    prompt_cache_key=ep_cache_key,
+                    on_first_chunk=ep_gate.mark_warm if (ep_gate is not None and is_leader) else None,
+                )
+            finally:
+                if ep_gate is not None and is_leader:
+                    ep_gate.mark_warm()
             raw_parsed = BatchedResponseParser.parse(text, expected_count=len(items))
-            return match_batch_results_by_id(items, raw_parsed)
+            return match_batch_results_by_id(items, raw_parsed, path_key="file")
 
         def _call_code_batch(items):
             try:
@@ -1122,7 +1267,7 @@ class EpistemicEnricher(HoldAwareMixin, Worker):
                         arch = "unknown"
                     entry = EpistemicEntry(
                         node_id=nid,
-                        extended_summary=str(parsed.get("extended_summary", ""))[:1000],
+                        extended_summary=str(parsed.get("extended_summary", ""))[:max_sum_chars],
                         domain_tags=[str(t) for t in parsed.get("domain_tags", [])][:6],
                         architecture_layer=arch,
                         subsystem=parsed.get("subsystem"),
@@ -1161,10 +1306,17 @@ class EpistemicEnricher(HoldAwareMixin, Worker):
         # Build doc items and pack strictly inside budget.input_budget
         sec_cap = 100 if win >= 200_000 else 20
         ref_cap = 50 if win >= 200_000 else 10
+        out_bound_doc = output_bounded_max_items(
+            caps, 600, fallback_items=doc_batch_size, hard_cap=max(doc_batch_size, 30),
+        )
         eff_doc_max_items = (
-            min(doc_batch_size, output_bounded_max_items(caps, 600, fallback_items=doc_batch_size, hard_cap=max(doc_batch_size, 30)))
-            if (caps.max_output and caps.max_output > 0)
-            else doc_batch_size
+            out_bound_doc
+            if (win >= 250_000 and caps.max_output and caps.max_output > 0)
+            else (
+                min(doc_batch_size, out_bound_doc)
+                if (caps.max_output and caps.max_output > 0)
+                else doc_batch_size
+            )
         )
         doc_items_all = []
         for node in doc_nodes:
@@ -1200,12 +1352,12 @@ class EpistemicEnricher(HoldAwareMixin, Worker):
                 int((len(it["content_excerpt"]) + len(it["neighbor_context"]) + len(it["section_names"]) + 350) / max(1.0, budget.chars_per_token)),
             ),
             input_budget=budget.input_budget,
-            fixed_overhead_tokens=2000,
+            fixed_overhead_tokens=tree_tokens + 2000,
             max_items=eff_doc_max_items,
         )
 
         def _dispatch_doc_call(items):
-            prompt = build_batched_epistemic_doc_prompt(items)
+            prompt = build_batched_epistemic_doc_prompt(items, shared_prefix=shared_tree_prefix)
             prompt_tokens = max(1, int(len(prompt) / max(1.0, budget.chars_per_token)))
             num_predict, _num_ctx, warnings = compute_optimal_settings(
                 task=PipelineTask.EPISTEMIC,
@@ -1233,15 +1385,27 @@ class EpistemicEnricher(HoldAwareMixin, Worker):
             if self._hold_paused():
                 self._raise_hold_paused()
 
-            text, tokens = self.llm.generate(
-                prompt, system=BATCHED_EPISTEMIC_DOC_SYSTEM,
-                num_predict=num_predict, num_ctx=num_ctx,
-                response_schema=doc_schema,
-                think=False,
-                max_chars=batched_max_chars("epistemic", len(items)),
-            )
+            is_leader = ep_gate.claim_leader() if ep_gate is not None else False
+            if ep_gate is not None and not is_leader:
+                ep_gate.wait_for_warm()
+            try:
+                text, tokens = call_llm_with_cache(
+                    self.llm,
+                    prompt,
+                    system=BATCHED_EPISTEMIC_DOC_SYSTEM,
+                    num_predict=num_predict,
+                    num_ctx=num_ctx,
+                    response_schema=doc_schema,
+                    think=False,
+                    max_chars=batched_max_chars("epistemic", len(items)),
+                    prompt_cache_key=ep_cache_key,
+                    on_first_chunk=ep_gate.mark_warm if (ep_gate is not None and is_leader) else None,
+                )
+            finally:
+                if ep_gate is not None and is_leader:
+                    ep_gate.mark_warm()
             raw_parsed = BatchedResponseParser.parse(text, expected_count=len(items))
-            return match_batch_results_by_id(items, raw_parsed)
+            return match_batch_results_by_id(items, raw_parsed, path_key="file")
 
         def _call_doc_batch(items):
             try:
@@ -1280,7 +1444,7 @@ class EpistemicEnricher(HoldAwareMixin, Worker):
                         arch = "documentation"
                     entry = EpistemicEntry(
                         node_id=nid,
-                        extended_summary=str(parsed.get("extended_summary", ""))[:1000],
+                        extended_summary=str(parsed.get("extended_summary", ""))[:max_sum_chars],
                         domain_tags=[str(t) for t in parsed.get("domain_tags", [])][:6],
                         architecture_layer=arch,
                         subsystem=parsed.get("subsystem"),
