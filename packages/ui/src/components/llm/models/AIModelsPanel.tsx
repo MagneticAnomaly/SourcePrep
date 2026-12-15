@@ -326,7 +326,7 @@ export function AIModelsPanel(props: AIModelsPanelProps) {
   const facts = (endpointId: string, model: string, minContext?: number): ReactNode => {
     const ep = endpoints.find((e) => e.id === endpointId);
     const ctx = contextFor(endpointId, model);
-    const cloud = runsInCloud(ep, model);
+    const cloud = runsInCloud(ep, model, planLimits ?? undefined);
     return (
       <>
         <span className="inline-flex items-center gap-1">

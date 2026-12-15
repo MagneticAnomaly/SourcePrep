@@ -589,3 +589,27 @@ def test_blocker3_concepts_worker_abort_paths_raise_and_invalidate_manifest(
     _run_case("hold", HoldPausedError)
     _run_case("pause", PipelinePausedError)
     _run_case("cancel_mid", PipelineCancelledError)
+
+
+def test_minor2_editorial_curator_reraises_abort_without_fallback_persist(tmp_path) -> None:
+    """Review Minor 2: curate_validated_concepts must re-raise LLMRequestAborted
+    rather than catching Exception and writing uncurated fallback concepts."""
+    from prep.core.concept_editorial_curator import curate_validated_concepts
+
+    class AbortingCuratorLLM:
+        def generate(self, **kwargs: Any):
+            raise LLMRequestAborted("cancelled during curation")
+
+    with patch("prep.services.concept_store.concept_store") as store:
+        with pytest.raises(LLMRequestAborted):
+            curate_validated_concepts(
+                "proj",
+                validated_items=[{"title": "C1", "content": "desc", "category": "technical",
+                                  "tier": "T2", "status": "active", "confidence": 0.8,
+                                  "anchors": ["src/a.py"]}],
+                llm=AbortingCuratorLLM(),
+                grounding=Grounding(project_name="test"),
+                idx_dir=tmp_path,
+            )
+        store.clear_generated.assert_not_called()
+        store.save_many.assert_not_called()

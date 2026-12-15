@@ -452,3 +452,24 @@ def test_strict_gate_non_hook_caller_raises_typed_timeout(router, monkeypatch) -
         assert sent == []
     finally:
         sched.release_request(held)
+
+
+def test_uncapped_retry_after_does_not_freeze_endpoint_pacing(router, monkeypatch) -> None:
+    """Review Blocker 1: when a provider sends Retry-After: 86400 (daily quota)
+    above policy.max_delay, the caller fails fast AND pace_slot is capped at
+    policy.max_delay instead of locking the endpoint gate for 24 hours."""
+    sched, client = router(1)
+    now = [1000.0]
+    sched._now = lambda: now[0]  # type: ignore[method-assign]
+    _serve(monkeypatch, client, [_Resp(429, {"Retry-After": "86400"})])
+
+    with pytest.raises(requests.HTTPError):
+        client.generate(prompt="hi", json_mode=False)
+
+    slot = sched._slots["cloud:router"]
+    assert slot.pacing_until <= now[0] + 75.0 + 1e-6
+    assert sched.acquire_request("cloud:router", timeout=0.02) is None
+    now[0] += 76.0
+    tok = sched.acquire_request("cloud:router", timeout=0.1)
+    assert tok is not None
+    sched.release_request(tok)

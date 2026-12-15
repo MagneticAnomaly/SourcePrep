@@ -21,6 +21,7 @@ export interface ConcurrencyEvent {
     | 'growth_paused'
     | 'user_ceiling'
     | 'config_reset'
+    | 'reset'
     | 'auto_transition'
     | 'user_tier_set';
   in_flight: number;
@@ -69,6 +70,7 @@ const REASON_TONE: Record<ConcurrencyEvent['reason'], string> = {
   growth_paused: 'text-warning',
   user_ceiling: 'text-text-muted',
   config_reset: 'text-text-muted',
+  reset: 'text-text-muted',
   auto_transition: 'text-info',
   user_tier_set: 'text-text-muted',
 };
@@ -84,6 +86,7 @@ const REASON_ARROW: Record<ConcurrencyEvent['reason'], string> = {
   growth_paused: '⏸',
   user_ceiling: '⊟',
   config_reset: '↺',
+  reset: '↺',
   auto_transition: '⇄',
   user_tier_set: '⚙',
 };

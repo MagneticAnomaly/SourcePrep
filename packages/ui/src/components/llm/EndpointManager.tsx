@@ -6,7 +6,8 @@ import { Button } from '../primitives/Button';
 import { Select } from '../primitives/Select';
 import { InfoTooltip } from '../primitives/InfoTooltip';
 import { PlanDropdown, type PlanLimitsTable } from './PlanDropdown';
-import { endpointHost, mapProviderToTableKey, providerNeedsCloudPlan, resolveProviderProfile } from './providerProfile';
+import { mapProviderToTableKey, providerNeedsCloudPlan, resolveProviderProfile } from './providerProfile';
+import { isLocalProviderType, needsApiKey, usesCloudPlan } from './models/provider-capacity';
 import { ProbeButton } from './ProbeButton';
 
 export interface EndpointManagerProps {
@@ -31,7 +32,7 @@ const PROVIDER_OPTIONS: { value: LLMProvider; label: string; hint?: string }[] =
   { value: 'azure-openai' as LLMProvider, label: 'Azure OpenAI', hint: 'https://<resource>.openai.azure.com' },
 ];
 
-const LOCAL_PROVIDERS = new Set<string>(['ollama', 'lm-studio']);
+const EMPTY_LIMITS_TABLE: PlanLimitsTable = { version: 2, providers: {} };
 
 /**
  * Derive Ollama Cloud plan tier from a concurrent value.
@@ -118,11 +119,13 @@ export function EndpointManager({
     setEditingId(null);
   };
 
+  const formIsCloud = planLimits
+    ? resolveProviderProfile(planLimits, formProvider, formUrl).isCloud
+    : usesCloudPlan(formProvider, formUrl, EMPTY_LIMITS_TABLE);
+
   const handleAdd = () => {
     if (!formName.trim() || !formUrl.trim()) return;
-    const isCloud = planLimits
-      ? resolveProviderProfile(planLimits, formProvider, formUrl).isCloud
-      : !LOCAL_PROVIDERS.has(formProvider) || endpointHost(formUrl) === 'ollama.com' || endpointHost(formUrl).endsWith('.ollama.com');
+    const isCloud = formIsCloud;
     const ollamaCloud = formProvider === 'ollama' && isCloud;
     const isLocal = !isCloud;
     onAdd({
@@ -153,9 +156,7 @@ export function EndpointManager({
 
   const handleSaveEdit = () => {
     if (!editingId || !formName.trim() || !formUrl.trim()) return;
-    const isCloud = planLimits
-      ? resolveProviderProfile(planLimits, formProvider, formUrl).isCloud
-      : !LOCAL_PROVIDERS.has(formProvider) || endpointHost(formUrl) === 'ollama.com' || endpointHost(formUrl).endsWith('.ollama.com');
+    const isCloud = formIsCloud;
     const ollamaCloud = formProvider === 'ollama' && isCloud;
     const isLocal = !isCloud;
     onEdit({
@@ -187,14 +188,14 @@ export function EndpointManager({
     setTestingId(null);
   };
 
-  const providerNeedsApiKey = (provider: LLMProvider) =>
-    provider === 'openai' || provider === 'anthropic' || provider === 'openai-compatible' || provider === 'google' || (provider as string) === 'azure-openai';
+  const providerNeedsApiKey = (provider: LLMProvider, url: string) =>
+    needsApiKey(provider, url, planLimits ?? undefined);
 
   // EA-C5: Filter providers by admin policy allowlist
   const isProviderAllowed = (provider: string): boolean => {
     if (!adminPolicy) return true;
     const p = provider.toLowerCase();
-    if (LOCAL_PROVIDERS.has(p) && adminPolicy.provider.allow_local_providers) return true;
+    if (isLocalProviderType(p as LLMProvider) && adminPolicy.provider.allow_local_providers) return true;
     if (adminPolicy.provider.blocked_providers.length > 0) {
       if (adminPolicy.provider.blocked_providers.map(x => x.toLowerCase()).includes(p)) return false;
     }
@@ -330,7 +331,7 @@ export function EndpointManager({
                       )}
                     </div>
                   </div>
-                  {providerNeedsApiKey(formProvider) && (
+                  {providerNeedsApiKey(formProvider, formUrl) && (
                     <div>
                       <label className="block text-xs font-medium text-text-muted mb-1">API Key</label>
                       {canEditApiKeys ? (
@@ -378,7 +379,7 @@ export function EndpointManager({
                             }}
                           />
                         </div>
-                      ) : !LOCAL_PROVIDERS.has(formProvider) ? (
+                      ) : formIsCloud ? (
                         /* Cloud provider, plan limits not yet loaded — fall back to numeric */
                         <div className="col-span-2">
                           <label className="block text-[10px] text-text-subtle mb-1">Concurrent API Requests</label>
@@ -607,7 +608,7 @@ export function EndpointManager({
               )}
             </div>
           </div>
-          {providerNeedsApiKey(formProvider) && (
+          {providerNeedsApiKey(formProvider, formUrl) && (
             <div>
               <label className="block text-xs font-medium text-text-muted mb-1">API Key</label>
               {canEditApiKeys ? (
@@ -655,7 +656,7 @@ export function EndpointManager({
                     }}
                   />
                 </div>
-              ) : !LOCAL_PROVIDERS.has(formProvider) ? (
+              ) : formIsCloud ? (
                 <div className="col-span-2">
                   <label className="block text-[10px] text-text-subtle mb-1">Concurrent API Requests</label>
                   <Select

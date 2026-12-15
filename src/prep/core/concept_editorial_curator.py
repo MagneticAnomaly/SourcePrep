@@ -26,6 +26,7 @@ from prep.services.pipeline.holds import (
 
 from .concept_synthesizer import Grounding, _strip_fence, order_code_anchors_first
 from .concept_validate_swarm import _clean_assertion_text
+from .llm_client import LLMRequestAborted
 
 logger = logging.getLogger(__name__)
 
@@ -244,6 +245,9 @@ def curate_validated_concepts(
     try:
         if hold_paused_for_llm(llm, project_id, logger):
             raise_hold_paused_for_llm(llm, project_id)
+        abort_fn = getattr(llm, "_abort_requested", None)
+        if callable(abort_fn) and abort_fn() is True:
+            raise LLMRequestAborted("curate aborted before dispatch")
         text, _tokens = llm.generate(
             prompt=user_prompt,
             system=sys_prompt,
@@ -253,7 +257,7 @@ def curate_validated_concepts(
             think=False,
         )
         parsed = _parse_curator_payload(text or "")
-    except HoldPausedError:
+    except (HoldPausedError, LLMRequestAborted):
         raise
     except Exception as e:
         logger.warning("[EditorialCurator] LLM curation failed (falling back): %s", e)

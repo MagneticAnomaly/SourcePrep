@@ -79,7 +79,11 @@ class InMemoryCloudProvider:
         now = time.monotonic()
         with self._lock:
             if self.max_concurrent is not None and self._in_flight >= self.max_concurrent:
-                headers = {"Retry-After": "1"} if self.retry_after_window else {}
+                headers = (
+                    {"Retry-After": f"{max(1.0 * self.scale, 0.002):.4f}"}
+                    if self.retry_after_window
+                    else {}
+                )
                 return _FakeHTTPResponse(429, headers=headers)
             if self.rpm is not None:
                 win_len = self._window_len_real()

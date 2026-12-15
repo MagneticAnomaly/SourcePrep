@@ -1591,7 +1591,8 @@ class PipelineScheduler:
             slot = self._slots.get(node_id)
             if slot is None or slot.capacity_model != "adaptive":
                 return
-            until = self._now() + float(delay_s)
+            capped = min(float(delay_s), self._CEILING_HOLD_MAX_S)
+            until = self._now() + capped
             if until > slot.pacing_until:
                 slot.pacing_until = until
 

@@ -882,10 +882,14 @@ class LLMClient:
                     outcome=outcome,
                 )
                 if outcome == RATE_LIMITED and lease is not None:
+                    hint = server_retry_delay(headers)
                     pace_s = (
                         decision.delay
                         if decision.retry
-                        else (server_retry_delay(headers) or policy.base_delay)
+                        else min(
+                            hint if hint is not None else policy.base_delay,
+                            policy.max_delay,
+                        )
                     )
                     from prep.services.pipeline.scheduler import pipeline_scheduler
                     pipeline_scheduler.pace_slot(lease.node_id, pace_s)
