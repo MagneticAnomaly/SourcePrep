@@ -426,26 +426,36 @@ function Manifesto() {
     <>
       <div id="gap-to-manifesto" className="h-[150vh] pointer-events-none" />
       <section id="manifesto" ref={container} className="w-full h-[100dvh] relative z-10 flex flex-col items-center justify-center px-6 pointer-events-none">
-        <div className="text-center w-full max-w-6xl mx-auto">
-          {/* Subtitle mask strip: OUT OF FLOW so the visible headline centers
-              as a unit in flow. top-anchored (no CSS transform — GSAP's
-              entrance/scrub tweens animate this element's y). The bar sits
-              BELOW the headline: near edge +100px from section center, the
-              same clearance it kept above (−140px top, 40px tall → −100px
-              bottom edge), mirrored. The citation block that used to own
-              this slot is gone. */}
-          <div className="manifesto-neutral absolute left-0 top-[calc(50%+100px)] w-screen flex items-center justify-center" style={{ height: '2.5rem' }}>
+        <div className="relative text-center w-full max-w-6xl mx-auto">
+          {/* Citation bar: OUT OF FLOW so the quote centers as a unit in
+              flow. Anchored to the quote's bottom edge (top: 100% of this
+              wrapper, whose only in-flow child is the h2) plus 2.5rem, so
+              the gap holds however many lines the quote wraps to. Full
+              bleed via left: calc(50% − 50vw), with no CSS transform:
+              GSAP's entrance/scrub tweens animate this element's y. */}
+          <div className="manifesto-neutral absolute left-[calc(50%-50vw)] top-[calc(100%+2.5rem)] w-screen flex items-center justify-center" style={{ height: '2.5rem' }}>
             <div className="subtitle-mask-manifesto absolute w-screen h-full bg-[#030305]/95 backdrop-blur-sm border-y border-white/5 flex items-center justify-center translate-z-0"
               style={{ clipPath: 'polygon(0% 0%, 0% 0%, 0% 100%, 0% 100%)' }}>
               <p className="absolute w-screen text-center font-mono text-[#8B949E] max-md:text-[3.2vw] md:text-base tracking-widest uppercase" style={{ textShadow: '0 0 10px rgba(255,255,255,0.1)' }}>
                 {/* We don't make games but we game design */}
-                So have fun arriving&nbsp;there.
+                {/* So have fun arriving there. */}
+                Seneca • Rome, circa 54&nbsp;AD
               </p>
             </div>
           </div>
-          <h2 className="manifesto-drama font-serif text-5xl md:text-7xl xl:text-8xl italic text-white leading-tight max-md:text-[3.5em] max-md:leading-[1.1] max-sm:px-0 max-md:px-[0.25em] drop-shadow-[1px_2px_10px_rgba(0,0,0,0.8)] md:drop-shadow-[1px_2px_30px_rgba(0,0,0,0.4)]">
+          {/* Seneca, Hercules Furens 437 (Megara): "Non est ad astra mollis
+              e terris via." The play is dated to shortly before 54 AD.
+              Lines break at the phrases: two lines from md up, three on
+              wide phones, four below 430px ("There is no / easy way").
+              The 13vw cap keeps "from the earth" on one line at 320px. */}
+          <h2 className="manifesto-drama font-serif text-4xl md:text-6xl/[1.15] xl:text-7xl/[1.15] italic text-white leading-tight max-md:text-[length:min(2.75em,13vw)] max-md:leading-[1.1] max-sm:px-0 max-md:px-[0.25em] drop-shadow-[1px_2px_10px_rgba(0,0,0,0.8)] md:drop-shadow-[1px_2px_30px_rgba(0,0,0,0.4)]">
             {/* App Design is a Puzzle & Strategy Game. */}
-            It is what it could&nbsp;be.
+            {/* It is what it could be. */}
+            There is no easy&nbsp;way{' '}
+            <br />
+            from the earth{' '}
+            <br className="md:hidden" />
+            to the&nbsp;stars.
           </h2>
         </div>
       </section>
