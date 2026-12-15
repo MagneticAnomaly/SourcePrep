@@ -232,8 +232,9 @@ prep serve                                # then open http://localhost:8400/ui
 
 Building the wheels needs Node 20 and a Rust toolchain. Installing them needs neither.
 
-A page in a browser cannot open a native folder dialog, so Add Project browses folders
-through the daemon: it lists folder names on the machine the daemon runs on, never files.
+In Add Project, the folder button opens the host OS's native folder picker (Finder on
+macOS, Explorer on Windows, Zenity/KDialog on Linux) through the local daemon, falling
+back to an inline folder browser only on headless or remote hosts.
 
 ### With Ollama
 
