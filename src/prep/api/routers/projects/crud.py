@@ -12,7 +12,13 @@ from fastapi import APIRouter, BackgroundTasks
 from prep.api.envelope import ApiException, ok
 from prep.core.feature_gate import Tier, get_license
 from prep.core.project_registry import (
-    ProjectAlreadyExists, ProjectNotFound, Project, project_index_dir,
+    Project,
+    ProjectAlreadyExists,
+    ProjectNotFound,
+    ProjectPointerMismatch,
+    ProjectRegistryError,
+    ProjectUnverified,
+    project_index_dir,
 )
 from prep.core.repo_policy import (
     load_repo_policy, policy_path_for_index, write_repo_policy,
@@ -281,6 +287,104 @@ def update_project(project_id: str, req: UpdateProjectRequest) -> Dict[str, Any]
 
     # Detect activity toggle: compare old config.active with new config.active
     old_proj = _srv()._require_project(project_id)
+    relinked: Optional[Dict[str, str]] = None
+    if req.path is not None:
+        from prep.services.pipeline_orchestrator import pipeline_orchestrator
+
+        srv = _srv()
+        if (
+            srv._is_project_building(project_id)
+            or srv._is_project_trace_building(project_id)
+            or pipeline_orchestrator.has_active_run(project_id)
+        ):
+            raise ApiException(
+                status_code=409,
+                code="BUILD_IN_PROGRESS",
+                message="Cannot relink project while a build or pipeline run is active.",
+                hint="Wait for or stop the active build before changing the project path.",
+            )
+
+        old_path_before_relink = old_proj.path
+        old_watcher = srv._project_watchers.pop(project_id, None)
+        if old_watcher is not None:
+            try:
+                old_watcher.stop()
+            except Exception:
+                pass
+
+        def _restore_old_watcher_if_alive() -> None:
+            if old_watcher is not None and Path(old_path_before_relink).expanduser().is_dir():
+                try:
+                    from .watch import start_project_watch
+
+                    start_project_watch(project_id, debounce_ms=5000, min_gap_ms=2000)
+                except Exception as exc:
+                    logger.debug("Could not restore old watcher on %s after refused relink: %s", project_id, exc)
+
+        try:
+            rel_updated = reg.set_path(
+                project_id,
+                req.path,
+                confirm=req.confirm,
+                touch=req.touch,
+            )
+        except ProjectPointerMismatch as exc:
+            _restore_old_watcher_if_alive()
+            foreign = reg.get_project(exc.foreign_id)
+            owner_desc = f"'{foreign.name}' ({exc.foreign_id})" if foreign is not None else exc.foreign_id
+            raise ApiException(
+                status_code=409,
+                code="POINTER_MISMATCH",
+                message=f"Target directory carries a .sourceprep/project.json marker owned by {owner_desc}.",
+                hint="Choose the folder belonging to this project or remove the foreign marker if copied accidentally.",
+            )
+        except ProjectUnverified:
+            _restore_old_watcher_if_alive()
+            raise ApiException(
+                status_code=409,
+                code="UNVERIFIED",
+                message="Target directory has no .sourceprep/project.json marker matching this project.",
+                hint="Resubmit with confirm=true to relink anyway.",
+            )
+        except ProjectAlreadyExists:
+            _restore_old_watcher_if_alive()
+            owner = reg.get_project_by_path(req.path)
+            owner_desc = f"'{owner.name}' ({owner.id})" if owner is not None else req.path
+            raise ApiException(
+                status_code=409,
+                code="PATH_IN_USE",
+                message=f"Target directory is already registered to project {owner_desc}.",
+                hint="Remove or relink the other project first.",
+            )
+        except ProjectRegistryError as exc:
+            _restore_old_watcher_if_alive()
+            raise ApiException(
+                status_code=400,
+                code="VALIDATION_ERROR",
+                message=str(exc),
+                hint="Provide an existing directory path on disk.",
+            )
+
+        try:
+            bm = srv.build_manager
+            bm.project_indexes.pop(project_id, None)
+            bm.project_trace_indexes.pop(project_id, None)
+            bm.project_knowledge_indexes.pop(project_id, None)
+            bm._layered_indexes.pop(project_id, None)
+        except Exception:
+            pass
+
+        if old_watcher is not None:
+            try:
+                from .watch import start_project_watch
+
+                start_project_watch(project_id, debounce_ms=5000, min_gap_ms=2000)
+            except Exception as exc:
+                logger.warning("Failed to restart watcher after relinking %s: %s", project_id, exc)
+
+        relinked = {"old_path": old_path_before_relink, "new_path": rel_updated.path}
+        old_proj = rel_updated
+
     old_active = (old_proj.config or {}).get("active", True)
     new_active = old_active  # default: unchanged
     if req.config and "active" in req.config:
@@ -467,7 +571,9 @@ def update_project(project_id: str, req: UpdateProjectRequest) -> Dict[str, Any]
             except Exception as exc:
                 logger.warning("Failed to update scheduler priority: %s", exc)
 
-    response_data = {"project": _srv()._project_to_dict(updated)}
+    response_data: Dict[str, Any] = {"project": _srv()._project_to_dict(updated)}
+    if relinked is not None:
+        response_data["relinked"] = relinked
     if warning_msg:
         response_data["warning"] = warning_msg
     return ok(response_data)
@@ -485,6 +591,90 @@ def get_path_weights(project_id: str) -> Dict[str, Any]:
     proj = _srv()._require_project(project_id)
     pw = proj.config.get("path_weights", {})
     return ok({"path_weights": pw})
+
+
+def _serialize_trust_evaluation(config_path: Path, verdict: Any) -> Dict[str, Any]:
+    return {
+        "config_path": str(config_path),
+        "exists": config_path.is_file(),
+        "status": verdict.status,
+        "action": verdict.action,
+        "digest": verdict.digest,
+        "gated": {
+            "has_items": verdict.gated.has_items,
+            "hooks": [list(x) for x in verdict.gated.hooks],
+            "outside_paths": [list(x) for x in verdict.gated.outside_paths],
+            "endpoints": [list(x) for x in verdict.gated.endpoints],
+            "models": [list(x) for x in verdict.gated.models],
+            "security_relaxations": [list(x) for x in verdict.gated.security_relaxations],
+        },
+    }
+
+
+@router.get("/config-trust")
+def list_trusted_configs() -> Dict[str, Any]:
+    """List all approved project-local configuration digests."""
+    from prep.core.config_trust import list_trusted
+
+    return ok({"trusted": list_trusted()})
+
+
+@router.get("/projects/{project_id}/config-trust")
+def get_project_config_trust(project_id: str) -> Dict[str, Any]:
+    """Inspect the digest-gated trust status of a project's local team_config.json."""
+    from prep.core.team_config import evaluate_team_config_trust, team_config_path
+
+    proj = _srv()._require_project(project_id)
+    root = Path(proj.path).expanduser().resolve()
+    cfg_path = team_config_path(root)
+    verdict = evaluate_team_config_trust(root, is_interactive=False)
+    return ok(_serialize_trust_evaluation(cfg_path, verdict))
+
+
+@router.post("/projects/{project_id}/config-trust/approve")
+def approve_project_config_trust(project_id: str) -> Dict[str, Any]:
+    """Approve the current SHA-256 sensitive digest of a project's local team_config.json."""
+    from prep.core.config_trust import record_trust
+    from prep.core.team_config import (
+        _read_confined_team_config_json,
+        evaluate_team_config_trust,
+    )
+
+    proj = _srv()._require_project(project_id)
+    root = Path(proj.path).expanduser().resolve()
+    present, cfg_path, raw, err = _read_confined_team_config_json(root)
+    if not present:
+        raise ApiException(
+            status_code=404,
+            code="CONFIG_NOT_FOUND",
+            message=f"No local team_config.json found at {cfg_path}",
+            hint="Only projects with a .sourceprep/team_config.json file require config approval.",
+        )
+    if err is not None or raw is None:
+        raise ApiException(
+            status_code=400,
+            code="VALIDATION_ERROR",
+            message=f"Cannot approve invalid or symlinked team_config.json: {err}",
+            hint="Replace any symlink with a regular JSON file inside .sourceprep/ before approving.",
+        )
+    before = evaluate_team_config_trust(root, is_interactive=False)
+    rec = record_trust(cfg_path, before.digest)
+    after = evaluate_team_config_trust(root, is_interactive=False)
+    return ok({**_serialize_trust_evaluation(cfg_path, after), "trusted_at": rec.trusted_at})
+
+
+@router.delete("/projects/{project_id}/config-trust")
+def revoke_project_config_trust(project_id: str) -> Dict[str, Any]:
+    """Revoke trust approval for a project's local team_config.json."""
+    from prep.core.config_trust import revoke_trust
+    from prep.core.team_config import evaluate_team_config_trust, team_config_path
+
+    proj = _srv()._require_project(project_id)
+    root = Path(proj.path).expanduser().resolve()
+    cfg_path = team_config_path(root)
+    revoked = revoke_trust(cfg_path)
+    after = evaluate_team_config_trust(root, is_interactive=False)
+    return ok({"revoked": revoked, **_serialize_trust_evaluation(cfg_path, after)})
 
 
 def _deactivate_project(project_id: str) -> None:

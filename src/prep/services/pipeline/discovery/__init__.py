@@ -39,6 +39,9 @@ _ANTHROPIC = AnthropicDiscoveryAdapter()
 _ADAPTERS: dict[str, DiscoveryAdapter] = {
     "openai": _OPENAI,
     "anthropic": _ANTHROPIC,
+    # Compatible endpoints may expose OpenAI-shaped headers. The parser is
+    # neutral when absent; their static capability remains reactive Auto.
+    "openai-compatible": _OPENAI,
 }
 
 

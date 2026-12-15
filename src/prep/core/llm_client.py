@@ -15,7 +15,7 @@ import logging
 import re
 import time
 from collections import Counter
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -520,6 +520,7 @@ class LLMClient:
                 is_429_or_timeout=is_429_or_timeout,
                 headers=headers,
                 status=status,
+                node_id=self._resolve_scheduler_node_id(),
             )
         except Exception as e:
             logger.debug("Failed to report latency throughput to scheduler: %s", e)
@@ -560,6 +561,11 @@ class LLMClient:
                 return cloud_id
             if local_id in slots:
                 return local_id
+
+        # Subprocess CLI providers without an explicit endpoint_id do not map to
+        # HTTP host slots and must not trigger DNS resolution on synthetic URIs.
+        if self.provider in ("claude-cli", "claude_cli", "claude-code"):
+            return None
 
         # 2) URL-host-based classification.  localhost/private/loopback
         # → local:.  Anything else with a public host → cloud:.
@@ -660,6 +666,39 @@ class LLMClient:
                 )
             finally:
                 self._track_active("stop")
+
+    def _cloud_request_with_retries(self, request: Callable[[], Any]) -> Any:
+        """Execute a frontier HTTP request with bounded, reported retries.
+
+        The caller's existing request gate lease remains held across retries.
+        Response parsing stays in the provider-specific caller.
+        """
+        import requests
+        from prep.core.cloud_retry import CloudRetryPolicy
+
+        policy = CloudRetryPolicy(max_retries=self._MAX_429_RETRIES)
+        while True:
+            try:
+                response = request()
+            except requests.exceptions.Timeout:
+                self._record_throughput(is_429_or_timeout=True)
+                raise
+            decision = policy.after_response(response)
+            if response.status_code >= 400:
+                self._record_throughput(
+                    is_429_or_timeout=decision.retry or bool(decision.reason),
+                    headers=dict(response.headers),
+                    status=response.status_code,
+                )
+            if decision.retry:
+                logger.info(
+                    "Cloud request %s; waiting %.2fs",
+                    decision.reason, decision.delay,
+                )
+                policy.sleep(decision.delay)
+                continue
+            response.raise_for_status()
+            return response, policy.attempted_retries > 0
 
     def _generate_internal(
         self,
@@ -773,6 +812,19 @@ class LLMClient:
                 max_chars=max_chars, num_ctx=num_ctx,
             )
             # CORE: validate output for suspicious patterns
+            try:
+                text, _warnings = validate_llm_output(text)
+            except Exception:
+                pass
+            return text, tokens
+
+        if self.provider in ("claude-cli", "claude_cli", "claude-code"):
+            text, tokens = self._generate_claude_cli(
+                prompt,
+                system=system,
+                json_mode=json_mode,
+                max_chars=max_chars,
+            )
             try:
                 text, _warnings = validate_llm_output(text)
             except Exception:
@@ -1026,54 +1078,22 @@ class LLMClient:
             t0 = time.monotonic()
             _resp = None
             rate_limit_remaining = None
-            for _attempt in range(self._MAX_429_RETRIES + 1):
-                try:
-                    _resp = self._session.post(url, json=payload, headers=headers, timeout=self.timeout)
-
-                    # Parse OpenAI ratelimit headers
-                    srem = _resp.headers.get("x-ratelimit-remaining-requests")
-                    if srem and srem.isdigit():
-                        rate_limit_remaining = int(srem)
-
-                    if _resp.status_code != 429:
-                        break
-                except requests.exceptions.Timeout:
-                    self._record_throughput(is_429_or_timeout=True)
-                    raise
-
-                if _attempt < self._MAX_429_RETRIES:
-                    # Phase 119 Phase B: pass full response headers so the
-                    # discovery adapter can compute saturation and the
-                    # scheduler can react with appropriate hint logic.
-                    _hdrs_429 = dict(_resp.headers) if _resp is not None else None
-                    self._record_throughput(
-                        is_429_or_timeout=True,
-                        headers=_hdrs_429,
-                        status=_resp.status_code if _resp is not None else 429,
-                    )
-                    _wait = 5 * (_attempt + 1)
-                    logger.info("429 rate-limited by %s — retry %d/%d in %ds", self.model, _attempt + 1, self._MAX_429_RETRIES, _wait)
-                    time.sleep(_wait)
-            resp = _resp
-            if resp.status_code >= 500:
-                self._record_throughput(
-                    is_429_or_timeout=True,
-                    headers=dict(resp.headers),
-                    status=resp.status_code,
+            resp, retried = self._cloud_request_with_retries(
+                lambda: self._session.post(
+                    url, json=payload, headers=headers, timeout=self.timeout,
                 )
-            resp.raise_for_status()
+            )
+            srem = resp.headers.get("x-ratelimit-remaining-requests")
+            if srem and srem.isdigit():
+                rate_limit_remaining = int(srem)
 
             t1 = time.monotonic()
             wall_time_ms = (t1 - t0) * 1000.0
-            # Phase 119 Phase B: feed the full success-path header set into
-            # the scheduler so the OpenAI discovery adapter can predict
-            # saturation from x-ratelimit-{limit,remaining}-{requests,tokens}.
-            self._record_throughput(
-                queue_time_ms=wall_time_ms,
-                rate_limit_remaining=rate_limit_remaining,
-                headers=dict(resp.headers),
-                status=resp.status_code,
-            )
+            if not retried:
+                self._record_throughput(
+                    rate_limit_remaining=rate_limit_remaining,
+                    headers=dict(resp.headers), status=resp.status_code,
+                )
             data = resp.json()
 
             choice = data.get("choices", [{}])[0]
@@ -1116,52 +1136,23 @@ class LLMClient:
             t0 = time.monotonic()
             _resp = None
             rate_limit_remaining = None
-            for _attempt in range(self._MAX_429_RETRIES + 1):
-                try:
-                    _resp = self._session.post(url, json=payload, headers=headers, timeout=self.timeout)
-
-                    # Parse Anthropic ratelimit headers
-                    srem = _resp.headers.get("anthropic-ratelimit-requests-remaining")
-                    if srem and srem.isdigit():
-                        rate_limit_remaining = int(srem)
-
-                    if _resp.status_code != 429:
-                        break
-                except requests.exceptions.Timeout:
-                    self._record_throughput(is_429_or_timeout=True)
-                    raise
-
-                if _attempt < self._MAX_429_RETRIES:
-                    # Phase 119 Phase B: hand full headers to the scheduler
-                    # so the Anthropic discovery adapter can read the dense
-                    # ratelimit set (requests + combined/input/output tokens).
-                    _hdrs_429 = dict(_resp.headers) if _resp is not None else None
-                    self._record_throughput(
-                        is_429_or_timeout=True,
-                        headers=_hdrs_429,
-                        status=_resp.status_code if _resp is not None else 429,
-                    )
-                    _wait = 5 * (_attempt + 1)
-                    logger.info("429 rate-limited by %s — retry %d/%d in %ds", self.model, _attempt + 1, self._MAX_429_RETRIES, _wait)
-                    time.sleep(_wait)
-            resp = _resp
-            if resp.status_code >= 500:
-                self._record_throughput(
-                    is_429_or_timeout=True,
-                    headers=dict(resp.headers),
-                    status=resp.status_code,
+            resp, retried = self._cloud_request_with_retries(
+                lambda: self._session.post(
+                    url, json=payload, headers=headers, timeout=self.timeout,
                 )
-            resp.raise_for_status()
+            )
+            srem = resp.headers.get("anthropic-ratelimit-requests-remaining")
+            if srem and srem.isdigit():
+                rate_limit_remaining = int(srem)
 
             t1 = time.monotonic()
             wall_time_ms = (t1 - t0) * 1000.0
             # Phase 119 Phase B: success-path headers feed the discovery layer.
-            self._record_throughput(
-                queue_time_ms=wall_time_ms,
-                rate_limit_remaining=rate_limit_remaining,
-                headers=dict(resp.headers),
-                status=resp.status_code,
-            )
+            if not retried:
+                self._record_throughput(
+                    rate_limit_remaining=rate_limit_remaining,
+                    headers=dict(resp.headers), status=resp.status_code,
+                )
             data = resp.json()
 
             # Anthropic returns content as a list of blocks
@@ -1255,8 +1246,11 @@ class LLMClient:
 
             url = f"{self.endpoint_url}/v1beta/models/{self.model}:generateContent"
             params = {"key": self.api_key} if self.api_key else {}
-            resp = self._session.post(url, json=payload, params=params, timeout=self.timeout)
-            resp.raise_for_status()
+            resp, _retried = self._cloud_request_with_retries(
+                lambda: self._session.post(
+                    url, json=payload, params=params, timeout=self.timeout,
+                )
+            )
             data = resp.json()
 
             candidates = data.get("candidates", [{}])
@@ -1467,9 +1461,89 @@ class LLMClient:
                 url = f"{self.endpoint_url}/openai/deployments?api-version=2024-02-01"
                 resp = self._session.get(url, headers=headers, timeout=5)
                 return resp.status_code == 200
+            elif self.provider in ("claude-cli", "claude_cli", "claude-code"):
+                import shutil
+
+                return shutil.which("claude") is not None
             return False
         except Exception:
             return False
+
+    def _generate_claude_cli(
+        self,
+        prompt: str,
+        *,
+        system: Optional[str] = None,
+        json_mode: bool = True,
+        max_chars: int = 0,
+    ) -> Tuple[str, int]:
+        """Invokes the ``claude`` CLI in an isolated hook-free subprocess environment."""
+        import json as _json
+        import shutil
+        import subprocess
+
+        from prep.core.claude_cli_env import isolated_claude_subprocess_kwargs
+
+        binary = shutil.which("claude")
+        if binary is None:
+            raise RuntimeError("Claude CLI ('claude') is not installed or not on PATH")
+
+        iso = isolated_claude_subprocess_kwargs(oauth_token=self.api_key or None)
+        cmd: list[str] = [
+            binary,
+            "-p",
+            "--output-format",
+            "json",
+            "--no-session-persistence",
+            "--setting-sources",
+            "",
+        ]
+        if self.model and self.model not in ("default", "claude-cli"):
+            cmd.extend(["--model", self.model])
+        effective_system = system or ""
+        if json_mode:
+            json_directive = "Respond with valid JSON only, without markdown prose."
+            effective_system = f"{effective_system}\n\n{json_directive}".strip()
+        if effective_system:
+            cmd.extend(["--system-prompt", effective_system])
+
+        effective_prompt = prompt[:max_chars] if max_chars > 0 else prompt
+        proc = subprocess.run(
+            cmd,
+            input=effective_prompt,
+            text=True,
+            capture_output=True,
+            cwd=iso["cwd"],
+            env=iso["env"],
+            timeout=self.timeout,
+            check=False,
+        )
+        if proc.returncode != 0:
+            stderr_tail = (proc.stderr or proc.stdout or "").strip()[:400]
+            raise RuntimeError(f"claude CLI exited with status {proc.returncode}: {stderr_tail}")
+
+        raw_out = (proc.stdout or "").strip()
+        text = raw_out
+        tokens = (len(effective_prompt) + len(raw_out)) // 4
+        try:
+            parsed = _json.loads(raw_out)
+            if isinstance(parsed, dict):
+                if isinstance(parsed.get("result"), str):
+                    text = parsed["result"]
+                usage = parsed.get("usage")
+                if isinstance(usage, dict):
+                    inp = (
+                        int(usage.get("input_tokens") or 0)
+                        + int(usage.get("cache_read_input_tokens") or 0)
+                        + int(usage.get("cache_creation_input_tokens") or 0)
+                    )
+                    out_tok = int(usage.get("output_tokens") or 0)
+                    if inp + out_tok > 0:
+                        tokens = inp + out_tok
+        except (_json.JSONDecodeError, TypeError, ValueError):
+            pass
+
+        return text, tokens
 
     def unload(self) -> bool:
         """Unload the model from VRAM to free memory.

@@ -101,14 +101,14 @@ def seed_system_concepts(project_id: str) -> int:
                 title=spec["title"],
                 content=spec["content"],
                 category=spec.get("category", "technical"),
-                # 'verified' status keeps these out of the unverified-seed
-                # noise filter that some UI surfaces apply.
-                status="verified",
+                status="active",
                 confidence=spec.get("confidence", 1.0),
                 anchors=spec.get("anchors", []),
                 tags=spec.get("tags", []),
                 assertion=spec.get("assertion", ""),
                 doc_links=spec.get("doc_links", []),
+                kind="concept",
+                provenance="system",
             )
             saved += 1
         except Exception as e:
@@ -119,15 +119,23 @@ def seed_system_concepts(project_id: str) -> int:
     return saved
 
 
+def _project_matches_system_concept(project_path: str, spec: Dict[str, Any]) -> bool:
+    """True when the project root actually contains the anchored SourcePrep source files."""
+    if not project_path:
+        return False
+    from pathlib import Path
+    root = Path(project_path)
+    anchors = spec.get("anchors") or []
+    if not anchors:
+        return True
+    return all((root / a).is_file() for a in anchors)
+
+
 def seed_system_concepts_for_all_projects() -> int:
-    """Seed the system concept catalog into every registered project.
-
-    Called once at daemon startup, after concept_store.init() and after
-    project registry pointer validation. Idempotent — the underlying
-    concept_store.save dedupes by (project_id, title).
-
-    Returns the total number of concepts saved across all projects.
+    """Seed SourcePrep's built-in operational concepts only into SourcePrep workspaces,
+    and remove previously leaked copies from unrelated user repositories.
     """
+    from prep.services.concept_store import concept_store
     from prep.services.project_helpers import get_registry
 
     total = 0
@@ -141,9 +149,23 @@ def seed_system_concepts_for_all_projects() -> int:
         )
         return 0
 
+    system_titles = [s["title"] for s in _SYSTEM_CONCEPTS if s.get("title")]
     for project in projects:
         try:
-            total += seed_system_concepts(project.id)
+            p_path = getattr(project, "path", "") or ""
+            if all(_project_matches_system_concept(p_path, s) for s in _SYSTEM_CONCEPTS):
+                for r in concept_store.list_concepts(
+                    project.id, kind="module_rationale", include_archived=True,
+                ):
+                    if r.title in system_titles:
+                        concept_store.delete(r.id)
+                total += seed_system_concepts(project.id)
+            else:
+                for r in concept_store.list_concepts(
+                    project.id, kind=None, include_archived=True,
+                ):
+                    if r.title in system_titles:
+                        concept_store.delete(r.id)
         except Exception:
             logger.debug(
                 "system_concept_seeder: per-project seed failed for %s",
@@ -153,7 +175,7 @@ def seed_system_concepts_for_all_projects() -> int:
 
     if total:
         logger.info(
-            "Seeded %d system concept(s) across %d project(s)",
-            total, len(projects),
+            "Seeded %d system concept(s) across matching workspace(s)",
+            total,
         )
     return total

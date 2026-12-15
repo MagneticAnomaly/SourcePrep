@@ -1,6 +1,8 @@
 export { ModelCard } from './ModelCard';
 export { EndpointManager } from './EndpointManager';
 export { AIModelsSettings } from './AIModelsSettings';
+export { AIModelsPanel, AIModelsSummary, AI_MODELS_ANCHOR } from './models';
+export type { AIModelsPanelProps, AIModelsSummaryProps, AIModelsFocus } from './models';
 export { DeepAnalysisSettings } from './DeepAnalysisSettings';
 export type { DeepAnalysisSchedule, DeepAnalysisStatus, DeepAnalysisSettingsProps } from './DeepAnalysisSettings';
 export { AdvancedLLMSettings } from './AdvancedLLMSettings';

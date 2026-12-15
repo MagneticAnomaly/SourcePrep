@@ -78,10 +78,11 @@ export const STOPS = [
     num: '05',
     name: 'Directory',
     triggerId: 'gap-to-footer',
-    // Unpinned: snap anchors the app list's top 80px below the viewport top
-    // (computed from the live rect, clamped to the scrollable range) instead
-    // of a pin start. The footer below is scroll-past content, not a stop.
-    snapToTop: 'system-index',
+    // Unpinned full-viewport final screen: snaps to the top of #gap-to-footer
+    // (which equals maxScroll whenever the 5 apps + footer fit inside 100dvh,
+    // and lands cleanly at the top of the app list on ultra-short viewports).
+    snapToTop: 'gap-to-footer',
+    snapOffset: 0,
     // commlink orbit end (angle -π/2) — the resting state this unpinned
     // section inherits from the camera trigger above it
     pos: new THREE.Vector3(-150, -30, -10),

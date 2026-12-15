@@ -43,6 +43,7 @@ from pydantic import BaseModel
 
 from prep import __version__
 from prep.api.envelope import ApiException, ok
+from prep.api.shutdown import daemon_stopping
 from prep.core.events import get_event_bus
 from prep.mcp_config import generate_mcp_configs
 
@@ -175,7 +176,9 @@ async def events_endpoint(request: Request):
             heartbeat_interval = 15  # seconds between heartbeats
             last_heartbeat = _time.time()
 
-            while True:
+            # The stream ends when the daemon is told to stop. uvicorn waits
+            # for open responses before it exits, and this one never ends.
+            while not daemon_stopping(request.app):
                 # Drain all available events (non-blocking)
                 had_events = False
                 try:
@@ -372,6 +375,7 @@ def get_global_config_v2() -> Dict[str, Any]:
 _PROVIDER_TO_LIMITS_KEY: Dict[str, str] = {
     "openai": "openai",
     "anthropic": "anthropic",
+    "openai-compatible": "openai_compatible",
     "google": "google_gemini",
     # Note: 'ollama' resolves to ollama_local for localhost URLs and
     # ollama_cloud for ollama.com hosts — see _resolve_ollama_provider_key.
@@ -509,6 +513,7 @@ async def update_global_config_v2(req: Request) -> Dict[str, Any]:
 
     def _do_save() -> Dict[str, Any]:
         current = _load_ui_config()
+        previous_llm_config = dict(current.get("llm_config") or {})
 
         old_emb = (current.get("llm_config") or {}).get("embedding") or {}
         new_emb = (data.get("llm_config") or {}).get("embedding") or {}
@@ -524,7 +529,9 @@ async def update_global_config_v2(req: Request) -> Dict[str, Any]:
         # Phase 72: Live-sync endpoint concurrency into the scheduler
         try:
             from prep.services.pipeline.scheduler import pipeline_scheduler
-            pipeline_scheduler.sync_endpoint_concurrency()
+            pipeline_scheduler.sync_endpoint_concurrency(
+                previous_llm_config=previous_llm_config,
+            )
         except Exception:
             pass
 

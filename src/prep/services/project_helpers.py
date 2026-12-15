@@ -75,6 +75,7 @@ def project_to_dict(proj: Project) -> Dict[str, Any]:
         "id": proj.id,
         "name": proj.name,
         "path": proj.path,
+        "path_exists": Path(proj.path).expanduser().is_dir(),
         "mode": proj.mode,
         "config": proj.config,
         "created_at": proj.created_at,

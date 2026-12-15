@@ -619,13 +619,15 @@ fn sanitize_code_fences(content: &str) -> String {
 }
 
 #[pyfunction]
-fn strip_invisible_unicode(text: &str) -> String {
-    prep_sanitize::strip_invisible_unicode(text)
+#[pyo3(signature = (text, preserve_joiners=false))]
+fn strip_invisible_unicode(text: &str, preserve_joiners: bool) -> String {
+    prep_sanitize::strip_invisible_unicode_with_options(text, preserve_joiners)
 }
 
 #[pyfunction]
-fn has_invisible_unicode(text: &str) -> bool {
-    prep_sanitize::has_invisible_unicode(text)
+#[pyo3(signature = (text, preserve_joiners=false))]
+fn has_invisible_unicode(text: &str, preserve_joiners: bool) -> bool {
+    prep_sanitize::has_invisible_unicode_with_options(text, preserve_joiners)
 }
 
 #[pyfunction]

@@ -21,7 +21,7 @@ import logging
 import uuid
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 
 from prep.api.envelope import ApiException, ok
@@ -53,6 +53,24 @@ class UpdateNodeRequest(BaseModel):
     gpu_name: Optional[str] = None
     gpu_vram_gb: Optional[float] = None
     endpoint_ids: Optional[List[str]] = None
+
+
+@router.get("/compute/admission")
+def get_admission_status(request: Request) -> Dict[str, Any]:
+    """Return live per-lane HTTP admission limits and counters."""
+    controller = getattr(request.app.state, "admission", None)
+    if controller is None:
+        return ok({"enabled": False, "lanes": {}})
+    lanes_out: Dict[str, Any] = {}
+    for lane_name, lane_stats in controller.stats().items():
+        cfg = controller.lane_config(lane_name)
+        lanes_out[lane_name] = {
+            "enabled": bool(cfg and cfg.enabled),
+            "max_in_flight": cfg.max_in_flight if cfg else 0,
+            "max_wait_seconds": cfg.max_wait_seconds if cfg else 0.0,
+            **lane_stats.to_dict(),
+        }
+    return ok({"enabled": True, "lanes": lanes_out})
 
 
 # ── Helpers ──────────────────────────────────────────────────────

@@ -70,6 +70,8 @@ export interface ProjectSummary {
   id: string;
   name: string;
   path: string;
+  /** False when the registered folder is missing on disk (Phase 152). */
+  path_exists?: boolean;
   mode: ProjectMode;
   status: StatusState;
   chunk_count?: number;
@@ -1099,6 +1101,7 @@ export interface Project {
   id: string;
   name: string;
   path: string;
+  path_exists?: boolean;
   mode: ProjectMode;
   config: ProjectConfig;
   created_at: string;

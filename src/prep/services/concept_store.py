@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import sqlite3
 import threading
 import time
@@ -845,6 +846,8 @@ class ConceptStore:
         tags: Optional[List[str]] = None,
         assertion: Optional[str] = None,
         doc_links: Optional[List[Dict[str, str]]] = None,
+        *,
+        mark_user_edited: bool = True,
     ) -> bool:
         """Update a concept.  Returns True if it existed."""
         conn = self._require_conn()
@@ -891,9 +894,11 @@ class ConceptStore:
         # Clear staleness on edit
         updates.append("stale = 0")
         updates.append("stale_reason = NULL")
-        # Investigation 2026-08-22 (4.4): mark the row as human-edited so
-        # pipeline re-runs via save_many don't clobber this curation.
-        updates.append("user_edited = 1")
+        # Investigation 2026-08-22 (4.4): mark the row as human-edited when
+        # updated through curation surfaces so pipeline re-runs via save_many
+        # don't clobber it; automated pipeline passes pass mark_user_edited=False.
+        if mark_user_edited:
+            updates.append("user_edited = 1")
 
         params.append(concept_id)
 
@@ -984,6 +989,45 @@ class ConceptStore:
                 "DELETE FROM concept_questions WHERE project_id = ?",
                 (project_id,),
             )
+            conn.commit()
+            return cur.rowcount
+
+    def clear_generated(
+        self,
+        project_id: str,
+        kind: str = "concept",
+    ) -> int:
+        """Delete auto-generated (non-user_edited) rows of ``kind`` for a project.
+
+        Preserves human-curated / MCP-edited rows (``user_edited = 1``) and
+        leaves other ``kind`` layers untouched so Stage 13 re-runs replace
+        stale auto-generated concepts cleanly.
+        """
+        conn = self._require_conn()
+        with self._lock:
+            ids = [
+                r["id"] for r in conn.execute(
+                    """SELECT id FROM concepts
+                       WHERE project_id = ? AND kind = ?
+                         AND COALESCE(user_edited, 0) = 0
+                         AND COALESCE(provenance, '') != 'system'""",
+                    (project_id, kind),
+                ).fetchall()
+            ]
+            if not ids:
+                return 0
+            cur = conn.execute(
+                """DELETE FROM concepts
+                   WHERE project_id = ? AND kind = ?
+                     AND COALESCE(user_edited, 0) = 0
+                     AND COALESCE(provenance, '') != 'system'""",
+                (project_id, kind),
+            )
+            for cid in ids:
+                try:
+                    conn.execute("DELETE FROM concepts_fts WHERE id = ?", (cid,))
+                except sqlite3.OperationalError:
+                    pass
             conn.commit()
             return cur.rowcount
 
@@ -1124,14 +1168,64 @@ class ConceptStore:
             rows = conn.execute(sql, params).fetchall()
         return [Concept.from_row(r) for r in rows]
 
+    _QUERY_STOPWORDS: frozenset[str] = frozenset({
+        "a", "above", "across", "after", "against", "an", "and", "are", "as",
+        "at", "be", "because", "been", "before", "being", "below", "between",
+        "but", "by", "can", "could", "did", "do", "does", "doing", "done",
+        "during", "exist", "existing", "exists", "for", "from", "had", "has",
+        "have", "having", "how", "if", "in", "instead", "into", "is", "it",
+        "its", "may", "might", "must", "no", "not", "of", "on", "or", "our",
+        "out", "over", "rather", "should", "so", "some", "such", "than",
+        "that", "the", "their", "them", "then", "there", "these", "they",
+        "this", "those", "through", "to", "too", "under", "up", "use", "used",
+        "uses", "using", "very", "via", "was", "we", "were", "what", "when",
+        "where", "whether", "which", "while", "who", "whom", "why", "will",
+        "with", "within", "without", "work", "working", "works", "would",
+    })
+    _META_CONCEPT_STEMS: frozenset[str] = frozenset({
+        "allow", "architectur", "avoid", "code", "codebas", "concept",
+        "constrain", "constraint", "decis", "decision", "design", "enforc",
+        "ensur", "evaluat", "file", "implement", "independ", "modul",
+        "pattern", "prevent", "project", "rule", "system", "tradeoff",
+    })
+
+    @classmethod
+    def _extract_query_terms(cls, query: str) -> List[str]:
+        """Extract lowercased, stopword-filtered domain tokens from a query."""
+        raw_tokens = re.findall(r"[A-Za-z0-9_]{2,}", (query or "").lower())
+        terms = [t for t in raw_tokens if t not in cls._QUERY_STOPWORDS]
+        seen: List[str] = []
+        for t in terms:
+            if t not in seen:
+                seen.append(t)
+        return seen
+
     @staticmethod
-    def _fts_query(query: str) -> str:
-        """Convert a natural language query to FTS5 OR query."""
-        cleaned = query.replace('"', " ").replace("*", " ").replace("-", " ")
-        terms = [t for t in cleaned.split() if len(t) >= 2]
+    def _stem_prefix(term: str) -> str:
+        """Light English suffix stem so plurals/gerunds match root concepts."""
+        if len(term) >= 6 and term.endswith("ing"):
+            return term[:-3]
+        if len(term) >= 5 and term.endswith("ies"):
+            return term[:-3] + "y"
+        if len(term) >= 5 and term.endswith("es"):
+            return term[:-2]
+        if len(term) >= 4 and term.endswith("s") and not term.endswith("ss"):
+            return term[:-1]
+        return term
+
+    @classmethod
+    def _fts_query(cls, query: str) -> str:
+        """Convert a natural language query to a stopword-filtered FTS5 query."""
+        terms = cls._extract_query_terms(query)
         if not terms:
-            return query
-        return " OR ".join(f'"{t}"' for t in terms)
+            return ""
+        clauses: List[str] = []
+        for t in terms:
+            clauses.append(f'"{t}"')
+            stem = cls._stem_prefix(t)
+            if len(stem) >= 4 and stem.isalnum():
+                clauses.append(f"{stem}*")
+        return " OR ".join(dict.fromkeys(clauses))
 
     def search(
         self,
@@ -1141,55 +1235,125 @@ class ConceptStore:
         include_archived: bool = False,
         kind: Optional[str] = "concept",
     ) -> List[Concept]:
-        """Search concepts by title and content.  Uses FTS5 if available.
+        """Search concepts by title, content, tags, and anchors with relevance filtering.
 
-        Phase 125b / Investigation 2026-08-22 (B-sub): ``kind`` defaults to
-        ``"concept"`` so the curated cross-cutting layer is searched
-        without leaking thousands of ``module_rationale`` rows. Pass
-        ``kind=None`` to search both layers, or ``kind="module_rationale"``
-        for the rationale layer.
+        Phase 125b / Investigation 2026-08-22 (B-sub) + Overhaul: strips query
+        stopwords before FTS5 matching, also checks tags and anchor file paths,
+        and enforces a minimum domain-term overlap so unrelated concepts do not
+        leak via common words.
         """
+        terms = self._extract_query_terms(query)
+        if not terms:
+            return []
+        stems = [self._stem_prefix(t) for t in terms]
+
         conn = self._require_conn()
-        results: List[Concept] = []
+        candidates_by_id: Dict[str, Concept] = {}
+        fts_rank_order: Dict[str, int] = {}
 
         with self._lock:
-            try:
-                fts_query = self._fts_query(query)
-                fts_sql = """
-                    SELECT c.* FROM concepts c
-                    JOIN concepts_fts f ON c.id = f.id
-                    WHERE f.concepts_fts MATCH ? AND c.project_id = ?
-                """
-                if not include_archived:
-                    fts_sql += " AND c.status != 'archived'"
-                if kind is not None:
-                    fts_sql += " AND c.kind = ?"
-                fts_sql += " ORDER BY rank LIMIT ?"
-                fts_params: list = [fts_query, project_id]
-                if kind is not None:
-                    fts_params.append(kind)
-                fts_params.append(limit)
-                rows = conn.execute(fts_sql, fts_params).fetchall()
-                results = [Concept.from_row(r) for r in rows]
-            except sqlite3.OperationalError:
-                # FTS not available — fall back to LIKE
-                like_sql = """
-                    SELECT * FROM concepts
-                    WHERE project_id = ? AND (title LIKE ? OR content LIKE ?)
-                """
-                if not include_archived:
-                    like_sql += " AND status != 'archived'"
-                if kind is not None:
-                    like_sql += " AND kind = ?"
-                like_sql += " ORDER BY created_at DESC LIMIT ?"
-                like_params: list = [project_id, f"%{query}%", f"%{query}%"]
-                if kind is not None:
-                    like_params.append(kind)
-                like_params.append(limit)
-                rows = conn.execute(like_sql, like_params).fetchall()
-                results = [Concept.from_row(r) for r in rows]
+            fts_query = self._fts_query(query)
+            if fts_query:
+                try:
+                    fts_sql = """
+                        SELECT c.* FROM concepts c
+                        JOIN concepts_fts f ON c.id = f.id
+                        WHERE f.concepts_fts MATCH ? AND c.project_id = ?
+                    """
+                    if not include_archived:
+                        fts_sql += " AND c.status != 'archived'"
+                    if kind is not None:
+                        fts_sql += " AND c.kind = ?"
+                    fts_sql += " ORDER BY rank LIMIT ?"
+                    fts_params: list = [fts_query, project_id]
+                    if kind is not None:
+                        fts_params.append(kind)
+                    fts_params.append(max(limit * 4, 25))
+                    for idx_r, r in enumerate(conn.execute(fts_sql, fts_params).fetchall()):
+                        c_obj = Concept.from_row(r)
+                        candidates_by_id[c_obj.id] = c_obj
+                        fts_rank_order[c_obj.id] = idx_r
+                except sqlite3.OperationalError:
+                    pass
 
-        return results
+            # Also scan project rows so matches in tags or anchor filenames
+            # (not indexed in concepts_fts) and stem variants are never missed.
+            scan_sql = "SELECT * FROM concepts WHERE project_id = ?"
+            scan_params: list = [project_id]
+            if not include_archived:
+                scan_sql += " AND status != 'archived'"
+            if kind is not None:
+                scan_sql += " AND kind = ?"
+                scan_params.append(kind)
+            scan_sql += " LIMIT 300"
+            for r in conn.execute(scan_sql, scan_params).fetchall():
+                c_obj = Concept.from_row(r)
+                if c_obj.id not in candidates_by_id:
+                    candidates_by_id[c_obj.id] = c_obj
+
+        scored: List[tuple[float, Concept]] = []
+        n_terms = len(terms)
+        is_domain_term = [
+            (st not in self._META_CONCEPT_STEMS and t not in self._META_CONCEPT_STEMS)
+            for t, st in zip(terms, stems)
+        ]
+        n_domain_terms = sum(1 for d in is_domain_term if d)
+        for cid, c in candidates_by_id.items():
+            title_l = (c.title or "").lower()
+            content_l = (c.content or "").lower()
+            tags_l = " ".join(c.tags or []).lower()
+            anchors_l = " ".join(c.anchors or []).lower()
+
+            title_hits = 0
+            meta_hits = 0
+            body_hits = 0
+            matched_terms = 0
+            domain_matched = 0
+            domain_title_or_meta = 0
+            for t, st, is_dom in zip(terms, stems, is_domain_term):
+                in_title = (t in title_l) or (len(st) >= 4 and st in title_l)
+                in_meta = (t in tags_l or t in anchors_l) or (
+                    len(st) >= 4 and (st in tags_l or st in anchors_l)
+                )
+                in_body = (t in content_l) or (len(st) >= 4 and st in content_l)
+                if in_title or in_meta or in_body:
+                    matched_terms += 1
+                    if is_dom:
+                        domain_matched += 1
+                if in_title:
+                    title_hits += 1
+                if in_meta:
+                    meta_hits += 1
+                if (in_title or in_meta) and is_dom:
+                    domain_title_or_meta += 1
+                if in_body:
+                    body_hits += 1
+
+            if matched_terms == 0:
+                continue
+            # Require at least one non-generic domain token when the query contains one,
+            # so rubric words like "decision" never inject unrelated concepts.
+            if n_domain_terms >= 1 and domain_matched == 0:
+                continue
+            if n_domain_terms >= 3 and domain_matched < 2 and domain_title_or_meta == 0:
+                continue
+            if n_terms >= 3 and matched_terms < 2 and title_hits == 0 and meta_hits == 0:
+                continue
+
+            fts_bonus = max(0.0, 1.0 - 0.03 * fts_rank_order.get(cid, 30)) if cid in fts_rank_order else 0.0
+            score = (
+                domain_matched * 3.0
+                + (matched_terms - domain_matched) * 0.75
+                + title_hits * 3.0
+                + meta_hits * 2.5
+                + body_hits * 1.0
+                + float(c.confidence or 0.0) * 0.5
+                + fts_bonus
+            )
+            scored.append((score, c))
+
+        scored.sort(key=lambda pair: (-pair[0], -(pair[1].created_at or 0.0)))
+        return [c for _s, c in scored[:limit]]
 
     def get_for_anchors_directory(
         self,

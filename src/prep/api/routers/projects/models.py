@@ -93,6 +93,8 @@ class AddProjectRequest(BaseModel):
 
 class UpdateProjectRequest(BaseModel):
     name: Optional[str] = None
+    path: Optional[str] = None
+    confirm: bool = False
     config: Optional[Dict[str, Any]] = None
     path_weights: Optional[Dict[str, float]] = None
     touch: bool = True

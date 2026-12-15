@@ -36,6 +36,13 @@
         {"tier_key": "tier_4", "tier_label": "Tier 4 ($400)", "concurrent": 80, "source_url": "https://platform.claude.com/docs/en/api/rate-limits"}
       ]
     },
+    "openai_compatible": {
+      "label": "OpenAI-compatible BYOK",
+      "auto_detect": true,
+      "discovery_mode": "reactive",
+      "auto_detect_reason": "Adaptive concurrency from demand and rate-limit responses; predictive headers are used when supplied",
+      "tiers": []
+    },
     "google_gemini": {
       "label": "Google Gemini",
       "auto_detect": false,

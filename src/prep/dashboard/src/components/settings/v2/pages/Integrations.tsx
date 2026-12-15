@@ -25,7 +25,7 @@ export function IntegrationsPage({
     <SettingsPage
       title="Integrations"
       scope="global"
-      description="Connect coding IDEs over MCP, manage Paperclip skills, and configure the AI Gateway."
+      description="Connect coding IDEs over MCP, manage Paperclip skills, and configure AI models."
     >
       <Section title="Connect Your IDE (MCP)">
         <div className="p-4">
@@ -35,15 +35,15 @@ export function IntegrationsPage({
 
       <Section title="AI Gateway">
         <SettingRow
-          label="AI Gateway"
-          description="Model slots, endpoints, and cloud concurrency reset live in the AI Gateway inspector."
+          label="AI Models"
+          description="Providers, model roles and capacity live on the AI Models page."
           control={
             <button
               type="button"
               onClick={onOpenAiGateway}
               className="text-xs font-medium border border-border hover:bg-surface-raised rounded-md px-3 py-1.5 text-text transition-colors"
             >
-              Open AI Gateway →
+              Open AI Models
             </button>
           }
           last

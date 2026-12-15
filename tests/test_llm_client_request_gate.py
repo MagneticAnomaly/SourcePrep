@@ -173,7 +173,7 @@ def test_get_llm_concurrency_honors_explicit_cap_when_above_default(monkeypatch)
 
     monkeypatch.setattr(settings, "get", _fake_get)
     sched = sched_mod.pipeline_scheduler
-    sched.configure_node("cloud:kimi", max_concurrent=10)
+    sched.configure_node("cloud:kimi", max_concurrent=0)
     sched._slots["cloud:kimi"].current_limit = 49  # AIMD discovered 49
 
     assert _get_llm_concurrency("deep") == 24
@@ -193,7 +193,7 @@ def test_get_llm_concurrency_clamps_to_pool_ceiling(monkeypatch) -> None:
 
     monkeypatch.setattr(settings, "get", _fake_get)
     sched = sched_mod.pipeline_scheduler
-    sched.configure_node("cloud:kimi", max_concurrent=10)
+    sched.configure_node("cloud:kimi", max_concurrent=0)
     sched._slots["cloud:kimi"].current_limit = 100
 
     assert _get_llm_concurrency("deep") == llm_pool.max_workers
@@ -218,7 +218,7 @@ def test_get_llm_concurrency_scales_with_aimd_when_setting_stale(monkeypatch) ->
     monkeypatch.setattr(settings, "get", _fake_get)
 
     sched = sched_mod.pipeline_scheduler
-    sched.configure_node("cloud:kimi", max_concurrent=10)
+    sched.configure_node("cloud:kimi", max_concurrent=0)
     slot = sched._slots["cloud:kimi"]
     slot.current_limit = 20  # dynamic_capacity for cloud slots = max(1, current_limit)
 
@@ -243,7 +243,7 @@ def test_get_llm_concurrency_clamps_aimd_to_pool_ceiling(monkeypatch) -> None:
     monkeypatch.setattr(settings, "get", _fake_get)
 
     sched = sched_mod.pipeline_scheduler
-    sched.configure_node("cloud:gem3", max_concurrent=10)
+    sched.configure_node("cloud:gem3", max_concurrent=0)
     slot = sched._slots["cloud:gem3"]
     slot.current_limit = 200
 

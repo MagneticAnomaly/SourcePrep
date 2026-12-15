@@ -62,23 +62,25 @@ const OLLAMA_CLOUD_OPTIONS = [
 const PROVIDER_TO_TABLE_KEY: Partial<Record<LLMProvider, string>> = {
   openai: 'openai',
   anthropic: 'anthropic',
+  'openai-compatible': 'openai_compatible',
   google: 'google_gemini',
 };
 
-const PROVIDER_NEEDS_CLOUD_PLAN: LLMProvider[] = ['openai', 'anthropic', 'google'];
+const PROVIDER_NEEDS_CLOUD_PLAN: LLMProvider[] = ['openai', 'anthropic', 'google', 'openai-compatible'];
+
+function isOllamaCloud(p: LLMProvider, url: string): boolean {
+  if (p !== 'ollama') return false;
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    return host === 'ollama.com' || host.endsWith('.ollama.com');
+  } catch {
+    return false;
+  }
+}
 
 function providerNeedsCloudPlan(p: LLMProvider, url: string): boolean {
   if (PROVIDER_NEEDS_CLOUD_PLAN.includes(p)) return true;
-  // ollama → cloud only when host is ollama.com
-  if (p === 'ollama') {
-    try {
-      const host = new URL(url).hostname.toLowerCase();
-      return host === 'ollama.com' || host.endsWith('.ollama.com');
-    } catch {
-      return false;
-    }
-  }
-  return false;
+  return isOllamaCloud(p, url);
 }
 
 function mapProviderToTableKey(p: LLMProvider, url: string): string {
@@ -115,7 +117,7 @@ export function EndpointManager({
   const [formUrl, setFormUrl] = useState('');
   const [formApiKey, setFormApiKey] = useState('');
   const [formLocalConcurrency, setFormLocalConcurrency] = useState(1);
-  const [formCloudConcurrency, setFormCloudConcurrency] = useState(1);
+  const [formCloudConcurrency, setFormCloudConcurrency] = useState(0);
   // Dropdown selection (e.g. "max", "tier_3", "auto", "custom").
   const [formPlanTier, setFormPlanTier] = useState<string | undefined>(undefined);
 
@@ -149,14 +151,16 @@ export function EndpointManager({
 
   const handleAdd = () => {
     if (!formName.trim() || !formUrl.trim()) return;
+    const isLocal = LOCAL_PROVIDERS.has(formProvider);
+    const ollamaCloud = isOllamaCloud(formProvider, formUrl);
     onAdd({
       name: formName.trim(),
       provider: formProvider,
       url: formUrl.trim(),
       api_key: formApiKey.trim() || undefined,
-      local_concurrency: formLocalConcurrency,
-      cloud_concurrency: formCloudConcurrency,
-      plan_tier: formPlanTier,
+      local_concurrency: isLocal ? formLocalConcurrency : 1,
+      cloud_concurrency: formProvider === 'ollama' ? formCloudConcurrency : 0,
+      plan_tier: isLocal ? (ollamaCloud ? formPlanTier : undefined) : 'auto',
     });
     resetForm();
   };
@@ -175,15 +179,17 @@ export function EndpointManager({
 
   const handleSaveEdit = () => {
     if (!editingId || !formName.trim() || !formUrl.trim()) return;
+    const isLocal = LOCAL_PROVIDERS.has(formProvider);
+    const ollamaCloud = isOllamaCloud(formProvider, formUrl);
     onEdit({
       id: editingId,
       name: formName.trim(),
       provider: formProvider,
       url: formUrl.trim(),
       api_key: formApiKey.trim() || undefined,
-      local_concurrency: formLocalConcurrency,
-      cloud_concurrency: formCloudConcurrency,
-      plan_tier: formPlanTier,
+      local_concurrency: isLocal ? formLocalConcurrency : 1,
+      cloud_concurrency: formProvider === 'ollama' ? formCloudConcurrency : 0,
+      plan_tier: isLocal ? (ollamaCloud ? formPlanTier : undefined) : 'auto',
     });
     resetForm();
   };
@@ -372,80 +378,85 @@ export function EndpointManager({
                       )}
                     </div>
                   )}
-                  {/* Phase 56: Concurrency settings */}
-                  <div className="pt-2 border-t border-border/50 mt-1">
-                    <div className="flex items-center gap-1.5 mb-2">
-                      <Zap className="w-3.5 h-3.5 text-primary" />
-                      <label className="text-xs font-medium text-text-muted">Concurrency</label>
-                    </div>
-                    <div className="grid grid-cols-2 gap-3">
-                      {providerNeedsCloudPlan(formProvider, formUrl) && planLimits ? (
-                        /* Plan-tier dropdown for cloud providers */
-                        <div className="col-span-2">
-                          <PlanDropdown
-                            providerKey={mapProviderToTableKey(formProvider, formUrl)}
-                            value={formPlanTier}
-                            customConcurrent={formCloudConcurrency}
-                            limits={planLimits}
-                            onChange={({ plan_tier, cloud_concurrency }) => {
-                              setFormPlanTier(plan_tier || undefined);
-                              setFormCloudConcurrency(cloud_concurrency);
-                            }}
-                          />
-                        </div>
-                      ) : !LOCAL_PROVIDERS.has(formProvider) ? (
-                        /* Cloud provider, plan limits not yet loaded — fall back to numeric */
-                        <div className="col-span-2">
-                          <label className="block text-[10px] text-text-subtle mb-1">Concurrent API Requests</label>
-                          <Select
-                            size="sm"
-                            value={String(formCloudConcurrency)}
-                            onChange={(e) => setFormCloudConcurrency(Number(e.target.value))}
-                            options={[1,2,3,4,5,6,8,10,12,16,20].map(n => ({ value: String(n), label: String(n) }))}
-                            className="w-full"
-                          />
-                          <p className="text-[9px] text-text-subtle mt-0.5">Max parallel API calls across all pipeline stages</p>
-                        </div>
-                      ) : (
-                        /* Ollama / LM Studio (local OSS): local + cloud concurrency */
-                        <>
-                          <div>
-                            <label className="block text-[10px] text-text-subtle mb-1">Local GPU</label>
-                            <Select
-                              size="sm"
-                              value={String(formLocalConcurrency)}
-                              onChange={(e) => setFormLocalConcurrency(Number(e.target.value))}
-                              options={[1,2,3,4].map(n => ({ value: String(n), label: String(n) }))}
-                              className="w-full"
-                            />
-                            <p className="text-[9px] text-text-subtle mt-0.5">Models in VRAM</p>
+                  {/* Concurrency settings: only shown for local providers (Ollama / LM Studio) and Ollama Cloud */}
+                  {LOCAL_PROVIDERS.has(formProvider) && (
+                    <div className="pt-2 border-t border-border/50 mt-1">
+                      <div className="flex items-center gap-1.5 mb-2">
+                        <Zap className="w-3.5 h-3.5 text-primary" />
+                        <label className="text-xs font-medium text-text-muted">Concurrency</label>
+                      </div>
+                      <div className="grid grid-cols-2 gap-3">
+                        {isOllamaCloud(formProvider, formUrl) ? (
+                          planLimits ? (
+                            <div className="col-span-2">
+                              <PlanDropdown
+                                providerKey={mapProviderToTableKey(formProvider, formUrl)}
+                                value={formPlanTier}
+                                customConcurrent={formCloudConcurrency}
+                                limits={planLimits}
+                                onChange={({ plan_tier, cloud_concurrency }) => {
+                                  setFormPlanTier(plan_tier || undefined);
+                                  setFormCloudConcurrency(cloud_concurrency);
+                                }}
+                              />
+                            </div>
+                          ) : (
+                            <div className="col-span-2">
+                              <label className="block text-[10px] text-text-subtle mb-1">Ollama Cloud Concurrency</label>
+                              <Select
+                                size="sm"
+                                value={String(Math.max(1, Math.min(10, formCloudConcurrency || 1)))}
+                                onChange={(e) => setFormCloudConcurrency(Number(e.target.value))}
+                                options={OLLAMA_CLOUD_OPTIONS as unknown as Array<{value: string; label: string}>}
+                                className="w-full"
+                              />
+                              <p className="text-[9px] text-text-subtle mt-0.5">
+                                Ollama cloud = {ollamaCloudTier(formCloudConcurrency || 1)}
+                              </p>
+                            </div>
+                          )
+                        ) : (
+                          <>
+                            <div className={formProvider === 'ollama' ? '' : 'col-span-2'}>
+                              <label className="block text-[10px] text-text-subtle mb-1">Local GPU</label>
+                              <Select
+                                size="sm"
+                                value={String(formLocalConcurrency)}
+                                onChange={(e) => setFormLocalConcurrency(Number(e.target.value))}
+                                options={[1,2,3,4].map(n => ({ value: String(n), label: String(n) }))}
+                                className="w-full"
+                              />
+                              <p className="text-[9px] text-text-subtle mt-0.5">Models in VRAM</p>
+                            </div>
+                            {formProvider === 'ollama' && (
+                              <div>
+                                <label className="block text-[10px] text-text-subtle mb-1">Cloud Models</label>
+                                <Select
+                                  size="sm"
+                                  value={String(Math.max(1, Math.min(10, formCloudConcurrency || 1)))}
+                                  onChange={(e) => setFormCloudConcurrency(Number(e.target.value))}
+                                  options={OLLAMA_CLOUD_OPTIONS as unknown as Array<{value: string; label: string}>}
+                                  className="w-full"
+                                />
+                                <p className="text-[9px] text-text-subtle mt-0.5">Proxied (kimi, gemini…)</p>
+                                <p className="text-[9px] text-text-subtle mt-0.5">
+                                  Ollama cloud = {ollamaCloudTier(formCloudConcurrency || 1)}
+                                </p>
+                              </div>
+                            )}
+                          </>
+                        )}
+                      </div>
+                      {formProvider === 'ollama' && !isOllamaCloud(formProvider, formUrl) && (formLocalConcurrency > 1 || formCloudConcurrency > 1) && (
+                        <div className="mt-4 p-2.5 rounded bg-amber-500/10 border border-amber-500/20 flex gap-2 items-start text-amber-500/90 leading-tight">
+                          <AlertCircle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+                          <div className="text-[11px]">
+                            <strong>Ollama requires manual startup configuration to run concurrently.</strong> Start your Ollama server with <code className="bg-amber-500/20 px-1 py-0.5 rounded font-mono mx-0.5 text-[10px]">OLLAMA_NUM_PARALLEL={formLocalConcurrency + formCloudConcurrency}</code> (the sum: <strong>{formLocalConcurrency}</strong> local-GPU model{formLocalConcurrency === 1 ? '' : 's'} + <strong>{formCloudConcurrency}</strong> cloud-routed call{formCloudConcurrency === 1 ? '' : 's'}). Otherwise, requests will queue sequentially.
                           </div>
-                          <div>
-                            <label className="block text-[10px] text-text-subtle mb-1">Cloud Models</label>
-                            <Select
-                              size="sm"
-                              value={String(Math.max(1, Math.min(10, formCloudConcurrency || 1)))}
-                              onChange={(e) => setFormCloudConcurrency(Number(e.target.value))}
-                              options={OLLAMA_CLOUD_OPTIONS as unknown as Array<{value: string; label: string}>}
-                              className="w-full"
-                            />
-                            <p className="text-[9px] text-text-subtle mt-0.5">Proxied (kimi, gemini…)</p>
-                            <p className="text-[9px] text-text-subtle mt-0.5">
-                              Ollama cloud = {ollamaCloudTier(formCloudConcurrency || 1)}
-                            </p>
-                          </div>
-                        </>
+                        </div>
                       )}
                     </div>
-                    {formProvider === 'ollama' && (formLocalConcurrency > 1 || formCloudConcurrency > 1) && (
-                      <div className="mt-4 p-2.5 rounded bg-amber-500/10 border border-amber-500/20 flex gap-2 items-start text-amber-500/90 leading-tight">
-                        <AlertCircle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
-                        <div className="text-[11px]">
-                          <strong>Ollama requires manual startup configuration to run concurrently.</strong> Start your Ollama server with <code className="bg-amber-500/20 px-1 py-0.5 rounded font-mono mx-0.5 text-[10px]">OLLAMA_NUM_PARALLEL={formLocalConcurrency + formCloudConcurrency}</code> (the sum: <strong>{formLocalConcurrency}</strong> local-GPU model{formLocalConcurrency === 1 ? '' : 's'} + <strong>{formCloudConcurrency}</strong> cloud-routed call{formCloudConcurrency === 1 ? '' : 's'}). Otherwise, requests will queue sequentially.
-                        </div>
-                      </div>
-                    )}
-                  </div>
+                  )}
                   <div className="flex flex-col items-end gap-1 pt-2">
                     <div className="flex gap-2 justify-end w-full">
                       <Button 
@@ -647,70 +658,85 @@ export function EndpointManager({
               )}
             </div>
           )}
-          {/* Phase 56: Concurrency settings */}
-          <div className="pt-2 border-t border-border/50 mt-1">
-            <div className="flex items-center gap-1.5 mb-2">
-              <Zap className="w-3.5 h-3.5 text-primary" />
-              <label className="text-xs font-medium text-text-muted">Concurrency</label>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              {providerNeedsCloudPlan(formProvider, formUrl) && planLimits ? (
-                /* Plan-tier dropdown for cloud providers */
-                <div className="col-span-2">
-                  <PlanDropdown
-                    providerKey={mapProviderToTableKey(formProvider, formUrl)}
-                    value={formPlanTier}
-                    customConcurrent={formCloudConcurrency}
-                    limits={planLimits}
-                    onChange={({ plan_tier, cloud_concurrency }) => {
-                      setFormPlanTier(plan_tier || undefined);
-                      setFormCloudConcurrency(cloud_concurrency);
-                    }}
-                  />
-                </div>
-              ) : !LOCAL_PROVIDERS.has(formProvider) ? (
-                <div className="col-span-2">
-                  <label className="block text-[10px] text-text-subtle mb-1">Concurrent API Requests</label>
-                  <Select
-                    size="sm"
-                    value={String(formCloudConcurrency)}
-                    onChange={(e) => setFormCloudConcurrency(Number(e.target.value))}
-                    options={[1,2,3,4,5,6,8,10,12,16,20].map(n => ({ value: String(n), label: String(n) }))}
-                    className="w-full"
-                  />
-                  <p className="text-[9px] text-text-subtle mt-0.5">Max parallel API calls across all pipeline stages</p>
-                </div>
-              ) : (
-                <>
-                  <div>
-                    <label className="block text-[10px] text-text-subtle mb-1">Local GPU</label>
-                    <Select
-                      size="sm"
-                      value={String(formLocalConcurrency)}
-                      onChange={(e) => setFormLocalConcurrency(Number(e.target.value))}
-                      options={[1,2,3,4].map(n => ({ value: String(n), label: String(n) }))}
-                      className="w-full"
-                    />
-                    <p className="text-[9px] text-text-subtle mt-0.5">Models in VRAM</p>
+          {/* Concurrency settings: only shown for local providers (Ollama / LM Studio) and Ollama Cloud */}
+          {LOCAL_PROVIDERS.has(formProvider) && (
+            <div className="pt-2 border-t border-border/50 mt-1">
+              <div className="flex items-center gap-1.5 mb-2">
+                <Zap className="w-3.5 h-3.5 text-primary" />
+                <label className="text-xs font-medium text-text-muted">Concurrency</label>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                {isOllamaCloud(formProvider, formUrl) ? (
+                  planLimits ? (
+                    <div className="col-span-2">
+                      <PlanDropdown
+                        providerKey={mapProviderToTableKey(formProvider, formUrl)}
+                        value={formPlanTier}
+                        customConcurrent={formCloudConcurrency}
+                        limits={planLimits}
+                        onChange={({ plan_tier, cloud_concurrency }) => {
+                          setFormPlanTier(plan_tier || undefined);
+                          setFormCloudConcurrency(cloud_concurrency);
+                        }}
+                      />
+                    </div>
+                  ) : (
+                    <div className="col-span-2">
+                      <label className="block text-[10px] text-text-subtle mb-1">Ollama Cloud Concurrency</label>
+                      <Select
+                        size="sm"
+                        value={String(Math.max(1, Math.min(10, formCloudConcurrency || 1)))}
+                        onChange={(e) => setFormCloudConcurrency(Number(e.target.value))}
+                        options={OLLAMA_CLOUD_OPTIONS as unknown as Array<{value: string; label: string}>}
+                        className="w-full"
+                      />
+                      <p className="text-[9px] text-text-subtle mt-0.5">
+                        Ollama cloud = {ollamaCloudTier(formCloudConcurrency || 1)}
+                      </p>
+                    </div>
+                  )
+                ) : (
+                  <>
+                    <div className={formProvider === 'ollama' ? '' : 'col-span-2'}>
+                      <label className="block text-[10px] text-text-subtle mb-1">Local GPU</label>
+                      <Select
+                        size="sm"
+                        value={String(formLocalConcurrency)}
+                        onChange={(e) => setFormLocalConcurrency(Number(e.target.value))}
+                        options={[1,2,3,4].map(n => ({ value: String(n), label: String(n) }))}
+                        className="w-full"
+                      />
+                      <p className="text-[9px] text-text-subtle mt-0.5">Models in VRAM</p>
+                    </div>
+                    {formProvider === 'ollama' && (
+                      <div>
+                        <label className="block text-[10px] text-text-subtle mb-1">Cloud Models</label>
+                        <Select
+                          size="sm"
+                          value={String(Math.max(1, Math.min(10, formCloudConcurrency || 1)))}
+                          onChange={(e) => setFormCloudConcurrency(Number(e.target.value))}
+                          options={OLLAMA_CLOUD_OPTIONS as unknown as Array<{value: string; label: string}>}
+                          className="w-full"
+                        />
+                        <p className="text-[9px] text-text-subtle mt-0.5">Proxied (kimi, gemini…)</p>
+                        <p className="text-[9px] text-text-subtle mt-0.5">
+                          Ollama cloud = {ollamaCloudTier(formCloudConcurrency || 1)}
+                        </p>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+              {formProvider === 'ollama' && !isOllamaCloud(formProvider, formUrl) && (formLocalConcurrency > 1 || formCloudConcurrency > 1) && (
+                <div className="mt-4 p-2.5 rounded bg-amber-500/10 border border-amber-500/20 flex gap-2 items-start text-amber-500/90 leading-tight">
+                  <AlertCircle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+                  <div className="text-[11px]">
+                    <strong>Ollama requires manual startup configuration to run concurrently.</strong> Start your Ollama server with <code className="bg-amber-500/20 px-1 py-0.5 rounded font-mono mx-0.5 text-[10px]">OLLAMA_NUM_PARALLEL={formLocalConcurrency + formCloudConcurrency}</code> (the sum: <strong>{formLocalConcurrency}</strong> local-GPU model{formLocalConcurrency === 1 ? '' : 's'} + <strong>{formCloudConcurrency}</strong> cloud-routed call{formCloudConcurrency === 1 ? '' : 's'}). Otherwise, requests will queue sequentially.
                   </div>
-                  <div>
-                    <label className="block text-[10px] text-text-subtle mb-1">Cloud Models</label>
-                    <Select
-                      size="sm"
-                      value={String(Math.max(1, Math.min(10, formCloudConcurrency || 1)))}
-                      onChange={(e) => setFormCloudConcurrency(Number(e.target.value))}
-                      options={OLLAMA_CLOUD_OPTIONS as unknown as Array<{value: string; label: string}>}
-                      className="w-full"
-                    />
-                    <p className="text-[9px] text-text-subtle mt-0.5">Proxied (kimi, gemini…)</p>
-                    <p className="text-[9px] text-text-subtle mt-0.5">
-                      Ollama cloud = {ollamaCloudTier(formCloudConcurrency || 1)}
-                    </p>
-                  </div>
-                </>
+                </div>
               )}
             </div>
-          </div>
+          )}
           <div className="flex gap-2 pt-2">
             <Button
               onClick={handleAdd}

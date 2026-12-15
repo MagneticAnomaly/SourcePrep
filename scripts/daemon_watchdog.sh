@@ -6,14 +6,27 @@
 # Usage (from dev.sh or standalone):
 #   PROJECT_ROOT=/path/to/Prep DAEMON_PORT=8400 scripts/daemon_watchdog.sh
 #
-# Stops: Ctrl-C, SIGTERM, or touch /tmp/prep_daemon_stop
+# Stops: Ctrl-C, SIGTERM, or touch /tmp/prep_daemon_stop. Only this script
+# reads that file; the launchd agent has its own (/tmp/prep_agent_stop).
+#
+# The launchd agent (scripts/install_launchagent.sh) may already be serving
+# the port. Before each spawn this script waits while another daemon serves,
+# holds, or is starting on the port, and takes over when it comes free. The
+# checks and the log bounds are shared with the agent in
+# daemon_supervisor_lib.sh.
 
 set -u
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="${PROJECT_ROOT:-/Volumes/4TB-BAD/HumanAI/Prep}"
 DAEMON_PORT="${DAEMON_PORT:-8400}"
 LOG_DIR="${LOG_DIR:-/tmp/prep_daemon_logs}"
-STOP_FILE="/tmp/prep_daemon_stop"
+STOP_FILE="${PREP_DAEMON_STOP_FILE:-/tmp/prep_daemon_stop}"
 HISTORY_LOG="$LOG_DIR/history.log"
+SUP_TAG="[watchdog]"
+SUP_ECHO=1
+
+# shellcheck source=daemon_supervisor_lib.sh
+. "$SCRIPT_DIR/daemon_supervisor_lib.sh" || exit 1
 
 # Prevent huggingface/tokenizers fork-after-parallelism deadlock when
 # the daemon spawns subprocesses after tokenizer init. (Standalone
@@ -28,15 +41,22 @@ mkdir -p "$LOG_DIR"
 rm -f "$STOP_FILE"
 
 STOP_REQUESTED=0
+CHILD_PID=""
+# Every exit goes through here, so no poll sleep or prune outlives the script.
+quit() {
+  sup_stop_helpers
+  exit "$1"
+}
+# CHILD_PID is the daemon itself. Its tee is its own child (the process
+# substitution execs tee) and exits once it has written the daemon's last
+# lines, the shutdown ones included.
 cleanup() {
   STOP_REQUESTED=1
-  echo "[watchdog] shutting down, killing child PID ${CHILD_PID:-?}" | tee -a "$HISTORY_LOG"
-  if [ -n "${CHILD_PID:-}" ]; then
+  sup_log "shutting down, killing child PID ${CHILD_PID:-?}"
+  if [ -n "$CHILD_PID" ]; then
     kill "$CHILD_PID" 2>/dev/null
-    # Kill everything the watchdog spawned (daemon subshell + tee)
-    pkill -P $$ 2>/dev/null
   fi
-  exit 0
+  quit 0
 }
 # F-81: Trap HUP too (parent dev.sh teardown sends SIGHUP to children)
 trap cleanup INT TERM HUP
@@ -44,27 +64,33 @@ trap cleanup INT TERM HUP
 # Crash-loop guard: if the daemon dies within MIN_UPTIME seconds, we wait
 # COOLDOWN before trying again, and bail after MAX_FAST_CRASHES consecutive
 # fast crashes so we don't thrash a broken build.
-MIN_UPTIME=30
-COOLDOWN=5
-MAX_FAST_CRASHES=5
+sup_read_crash_settings
 fast_crashes=0
 
-echo "[watchdog] started pid=$$ port=$DAEMON_PORT log_dir=$LOG_DIR" | tee -a "$HISTORY_LOG"
+sup_log "started pid=$$ port=$DAEMON_PORT log_dir=$LOG_DIR"
+sup_prune_run_logs_bg
 
 while true; do
-  if [ -f "$STOP_FILE" ]; then
-    echo "[watchdog] stop file present, exiting" | tee -a "$HISTORY_LOG"
+  # Returns at once when the port is free; fails when the stop file appears.
+  if ! sup_wait_for_free_port; then
+    sup_log "stop file present, exiting"
     rm -f "$STOP_FILE"
-    exit 0
+    quit 0
   fi
+  sup_prune_run_logs_bg
 
   ts=$(date -u +%Y%m%d_%H%M%S)
   run_log="$LOG_DIR/daemon_${ts}.log"
   started_at=$(date -u +%s)
-  echo "[watchdog] $(date -u +%Y-%m-%dT%H:%M:%SZ) spawning daemon → $run_log" | tee -a "$HISTORY_LOG"
+  sup_log "$(date -u +%Y-%m-%dT%H:%M:%SZ) spawning daemon → $run_log"
 
-  # Launch in its own process group so we can send signals cleanly.
-  # Tee to both the per-run log and our own stdout for live monitoring.
+  # Tee to both the per-run log and our own stdout for live monitoring,
+  # through a process substitution rather than a pipe: $! is then the daemon,
+  # not tee, so wait gives the daemon's exit code and the TERM trap stops the
+  # daemon while its tee still runs to write the shutdown lines. bash forks
+  # the substitution inside the daemon's subshell; `exec tee` keeps it from
+  # leaving a copy of this script (which pgrep -f daemon_watchdog.sh lists as
+  # a second watchdog) between the daemon and tee.
   # Phase 133: prefer .venv/bin/python over system python3.11. The venv
   # has prep_engine (Rust PyO3 binding) installed via maturin develop;
   # system python3.11 typically does not. After Phase 133, prep_engine
@@ -78,20 +104,35 @@ while true; do
   (
     cd "$PROJECT_ROOT"
     PYTHONPATH="$PROJECT_ROOT/src" exec "$DAEMON_PY" -m prep.cli serve --port "$DAEMON_PORT" 2>&1
-  ) | tee "$run_log" &
+  ) > >(exec tee "$run_log") &
   CHILD_PID=$!
+  sup_spawn_started "$CHILD_PID"
 
   wait "$CHILD_PID"
   exit_code=$?
+  # Cleared so a later TERM, possibly hours into a wait, signals no
+  # recycled pid.
+  CHILD_PID=""
   ended_at=$(date -u +%s)
   uptime=$((ended_at - started_at))
+  # tee writes the daemon's last lines after the daemon has exited. Give it
+  # 2-3 s (SECONDS counts whole seconds), so the tail below has them: one ps
+  # to find it, then the kill -0 builtin. Twenty passes of a ps each made the
+  # wait 7-8 s, and more under load. A child of the daemon that keeps its
+  # stdout open keeps tee running past that.
+  tee_pid=$(ps -Ao pid=,args= 2>/dev/null | awk -v a="tee $run_log" '
+    { line = $0; sub(/^ *[0-9]+ /, "", line); if (line == a) { print $1; exit } }')
+  tee_until=$((SECONDS + 3))
+  while [ -n "$tee_pid" ] && [ "$SECONDS" -lt "$tee_until" ] && kill -0 "$tee_pid" 2>/dev/null; do
+    sleep 0.1
+  done
 
   # If cleanup was triggered or stop file appeared while we were waiting,
   # don't respawn — exit cleanly.
   if [ "$STOP_REQUESTED" -eq 1 ] || [ -f "$STOP_FILE" ]; then
-    echo "[watchdog] stop requested, not respawning" | tee -a "$HISTORY_LOG"
+    sup_log "stop requested, not respawning"
     rm -f "$STOP_FILE"
-    exit 0
+    quit 0
   fi
 
   tail_n=40
@@ -106,14 +147,14 @@ while true; do
 
   if [ "$uptime" -lt "$MIN_UPTIME" ]; then
     fast_crashes=$((fast_crashes + 1))
-    echo "[watchdog] fast crash #$fast_crashes (uptime=${uptime}s < ${MIN_UPTIME}s)" | tee -a "$HISTORY_LOG"
+    sup_log "fast crash #$fast_crashes (uptime=${uptime}s < ${MIN_UPTIME}s)"
     if [ "$fast_crashes" -ge "$MAX_FAST_CRASHES" ]; then
-      echo "[watchdog] $MAX_FAST_CRASHES fast crashes in a row — stopping to avoid thrash. Fix the issue and restart manually." | tee -a "$HISTORY_LOG"
-      exit 1
+      sup_log "$MAX_FAST_CRASHES fast crashes in a row — stopping to avoid thrash. Fix the issue and restart manually."
+      quit 1
     fi
-    sleep "$COOLDOWN"
+    sup_sleep "$COOLDOWN"
   else
     fast_crashes=0
-    sleep 1
+    sup_sleep 1
   fi
 done

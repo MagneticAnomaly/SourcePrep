@@ -260,12 +260,25 @@ def serve(
         console.print(f"[yellow]Warning:[/yellow] {escape(bind_warning)}", highlight=False)
 
     import uvicorn
+    from prep.api.shutdown import run_daemon, shutdown_grace_seconds
     from prep.server import app as fastapi_app, configure, mount_dashboard
 
     configure()
     mount_dashboard()
-    
-    uvicorn.run("prep.server:app" if reload else fastapi_app, host=host, port=port, reload=reload)
+
+    if reload:
+        # The reloader needs an import string and runs the app in a child
+        # process, so the streams there cannot see a stop request. The grace
+        # period still ends the wait for them.
+        uvicorn.run(
+            "prep.server:app",
+            host=host,
+            port=port,
+            reload=True,
+            timeout_graceful_shutdown=shutdown_grace_seconds(),
+        )
+    else:
+        run_daemon(fastapi_app, host=host, port=port)
 
 
 @app.command()
@@ -2122,6 +2135,148 @@ def custodian_push(
             console.print(f"  - {iss.get('title', '?')} → {iss.get('id', '?')}")
     else:
         console.print(f"[dim]{data.get('reason', 'Nothing to push')}[/dim]")
+
+def _resolve_relink_project_id(
+    base: str,
+    target_path: Path,
+    explicit_project_id: Optional[str] = None,
+) -> str:
+    """Resolves project ID for ``prep relink``: explicit flag -> pointer at new path -> CWD/single."""
+    if explicit_project_id:
+        return explicit_project_id
+    from prep.core.project_registry import read_project_pointer
+
+    ptr = read_project_pointer(target_path)
+    if ptr and ptr.get("id"):
+        return str(ptr["id"])
+    return _resolve_project(base, None)
+
+
+@app.command("relink")
+def relink_project(
+    path: Path = typer.Argument(..., help="New directory location for the moved project"),
+    project_id: Optional[str] = typer.Option(None, "--project", "-p", help="Project ID to relink"),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Confirm relinking without a .sourceprep/project.json marker"),
+    host: str = typer.Option("127.0.0.1", "--host", help="Server host"),
+    port: int = typer.Option(8400, "--port", help="Server port"),
+) -> None:
+    """Relink a registered project after its directory moved on disk."""
+    base = _base_url(host, port)
+    resolved_target = path.expanduser().resolve()
+    pid = _resolve_relink_project_id(base, resolved_target, project_id)
+    url = f"{base}/projects/{pid}"
+
+    def _put(confirm_flag: bool) -> tuple[int, dict]:
+        try:
+            resp = requests.put(
+                url,
+                json={"path": str(resolved_target), "confirm": confirm_flag},
+                timeout=30,
+            )
+            return resp.status_code, resp.json()
+        except requests.exceptions.ConnectionError:
+            console.print(f"[red]Error: Cannot connect to Prep daemon at {url}[/red]")
+            console.print("[dim]Is the server running? Try: prep serve[/dim]")
+            raise typer.Exit(1)
+
+    status, body = _put(yes)
+    used_confirm = yes
+    if status == 409 and isinstance(body, dict) and (body.get("error") or {}).get("code") == "UNVERIFIED" and not yes:
+        console.print(f"[yellow]No matching .sourceprep/project.json marker found at {resolved_target}.[/yellow]")
+        if not typer.confirm("Relink this project anyway?", default=False):
+            raise typer.Exit(1)
+        used_confirm = True
+        status, body = _put(True)
+
+    if status >= 400:
+        err = (body.get("error") if isinstance(body, dict) else None) or {}
+        code = err.get("code", f"HTTP_{status}")
+        msg = err.get("message", f"HTTP {status}")
+        console.print(f"[red]Error ({code}): {msg}[/red]")
+        if err.get("hint"):
+            console.print(f"[dim]Hint: {err['hint']}[/dim]")
+        raise typer.Exit(1)
+
+    data = _unwrap_envelope(body)
+    proj = data.get("project") or {}
+    relinked = data.get("relinked") or {}
+    mode_note = "(unverified, confirm flag used)" if used_confirm else "(pointer-verified)"
+    console.print(
+        f"[green]{proj.get('name', pid)}:[/green] "
+        f"{relinked.get('old_path', '?')} -> {relinked.get('new_path', str(resolved_target))} "
+        f"[dim]{mode_note}[/dim]"
+    )
+
+
+trust_app = typer.Typer(help="Inspect, approve, or revoke project-local config trust digests.")
+app.add_typer(trust_app, name="trust")
+
+
+@trust_app.command("list")
+def trust_list(
+    host: str = typer.Option("127.0.0.1", "--host", help="Server host"),
+    port: int = typer.Option(8400, "--port", help="Server port"),
+) -> None:
+    """List all trusted project-local config digests."""
+    base = _base_url(host, port)
+    data = _get_json(f"{base}/config-trust")
+    entries = data.get("trusted") or []
+    if not entries:
+        console.print("[dim]No trusted project-local configs recorded.[/dim]")
+        return
+    table = Table(title="Trusted Project-Local Configs")
+    table.add_column("Config Path", style="cyan")
+    table.add_column("Digest", style="green")
+    table.add_column("Trusted At")
+    for item in entries:
+        table.add_row(str(item.get("path", "")), str(item.get("digest", ""))[:16], str(item.get("trusted_at", "")))
+    console.print(table)
+
+
+@trust_app.command("status")
+def trust_status(
+    project_id: Optional[str] = typer.Option(None, "--project", "-p", help="Project ID"),
+    host: str = typer.Option("127.0.0.1", "--host", help="Server host"),
+    port: int = typer.Option(8400, "--port", help="Server port"),
+) -> None:
+    """Show digest-gated trust status for a project's local team_config.json."""
+    base = _base_url(host, port)
+    pid = _resolve_project(base, project_id)
+    data = _get_json(f"{base}/projects/{pid}/config-trust")
+    console.print(f"Config: [cyan]{data.get('config_path')}[/cyan]")
+    console.print(f"Status: [bold]{data.get('status')}[/bold] (action={data.get('action')})")
+    console.print(f"Digest: [dim]{data.get('digest')}[/dim]")
+
+
+@trust_app.command("approve")
+def trust_approve(
+    project_id: Optional[str] = typer.Option(None, "--project", "-p", help="Project ID"),
+    host: str = typer.Option("127.0.0.1", "--host", help="Server host"),
+    port: int = typer.Option(8400, "--port", help="Server port"),
+) -> None:
+    """Approve the current sensitive digest of a project's local team_config.json."""
+    base = _base_url(host, port)
+    pid = _resolve_project(base, project_id)
+    data = _post_json(f"{base}/projects/{pid}/config-trust/approve", {})
+    console.print(
+        f"[green]Approved[/green] {data.get('config_path')} "
+        f"[dim](digest={str(data.get('digest', ''))[:16]})[/dim]"
+    )
+
+
+@trust_app.command("revoke")
+def trust_revoke(
+    project_id: Optional[str] = typer.Option(None, "--project", "-p", help="Project ID"),
+    host: str = typer.Option("127.0.0.1", "--host", help="Server host"),
+    port: int = typer.Option(8400, "--port", help="Server port"),
+) -> None:
+    """Revoke trust approval for a project's local team_config.json."""
+    base = _base_url(host, port)
+    pid = _resolve_project(base, project_id)
+    data = _delete_json(f"{base}/projects/{pid}/config-trust")
+    state = "Revoked" if data.get("revoked") else "No prior approval found for"
+    console.print(f"[yellow]{state}[/yellow] {data.get('config_path')}")
+
 
 def main() -> None:
     """Entry point for the CLI."""

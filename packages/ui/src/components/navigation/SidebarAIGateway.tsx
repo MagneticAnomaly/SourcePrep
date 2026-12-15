@@ -18,6 +18,9 @@ export interface SidebarAIGatewayProps {
   slotsStatus: LLMSlotsStatus | null;
   collapsed?: boolean;
   onOpenDetails?: () => void;
+  /** Opens the setting for one slot (e.g. Settings → AI Models at that row).
+   *  Receives the slot key: `embedding`, `small_model`, `large_model`, … */
+  onOpenSlot?: (slotKey: string) => void;
   className?: string;
 }
 
@@ -203,12 +206,14 @@ function ExpandedView({
   sectionOpen,
   onToggleSection,
   onOpenDetails,
+  onOpenSlot,
 }: {
   slotsStatus: LLMSlotsStatus | null;
   runningTasks: RunningTask[];
   sectionOpen: boolean;
   onToggleSection: () => void;
   onOpenDetails?: () => void;
+  onOpenSlot?: (slotKey: string) => void;
 }) {
   const slots = getSlots(slotsStatus);
   const totalRunning = totalConcurrentWorkers(runningTasks);
@@ -236,7 +241,8 @@ function ExpandedView({
               size="icon-sm"
               onClick={onOpenDetails}
               className="text-text-muted hover:text-text w-5 h-5"
-              title="Open AI Gateway details"
+              title="Open AI Models settings"
+              aria-label="Open AI Models settings"
             >
               <Maximize2 className="w-3 h-3" />
             </Button>
@@ -274,7 +280,18 @@ function ExpandedView({
                   </div>
 
                   {/* Label + model name */}
-                  <div className="min-w-0 flex-1">
+                  <div
+                    className={cn('min-w-0 flex-1', onOpenSlot && 'cursor-pointer rounded-sm hover:bg-surface-raised/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary')}
+                    {...(onOpenSlot ? {
+                      role: 'button',
+                      tabIndex: 0,
+                      title: `Change the ${slot.label} model`,
+                      onClick: () => onOpenSlot(slot.key),
+                      onKeyDown: (e: React.KeyboardEvent) => {
+                        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpenSlot(slot.key); }
+                      },
+                    } : {})}
+                  >
                     <div className="flex items-center gap-1.5">
                       <span className={cn(
                         "text-xs font-medium truncate",
@@ -338,6 +355,7 @@ export function SidebarAIGateway({
   slotsStatus,
   collapsed = false,
   onOpenDetails,
+  onOpenSlot,
   className,
 }: SidebarAIGatewayProps) {
   const storageKey = 'prep_sidebar_ai_gateway_open';
@@ -371,6 +389,7 @@ export function SidebarAIGateway({
           sectionOpen={sectionOpen}
           onToggleSection={handleToggle}
           onOpenDetails={onOpenDetails}
+          onOpenSlot={onOpenSlot}
         />
       )}
     </div>

@@ -1,14 +1,26 @@
 # Phase 153 — Swarm Concurrency Realism & Architectural Scrutiny Handoff
 
-**Created:** 2026-09-15  
-**Context:** Scrutiny of the historical "10-worker swarm limitation" in light of real-world multi-agent proof (Claude Code running 38 simultaneous Ollama agents)  
-**Status:** Research & Architectural Blueprint — Ready for Execution once current agent workloads finish  
+**Created:** 2026-09-15
+**Context:** Scrutiny of the historical "10-worker swarm limitation" in light of real-world multi-agent proof (Claude Code running 38 simultaneous Ollama agents)
+**Status:** Reviewed; original universal-cap verdict superseded — see `02_FRONTIER_BYOK_IMPLEMENTATION_PLAN.md`
 
 ---
 
-## 1. Executive Summary & Core Verdict
+## Review correction — 2026-11-18
 
-Our hypothesis that **"Prep/CoDRAG is capping our swarm to 10 for no reason"** was thoroughly investigated and is **100% verified**:
+The original universal-cap conclusion was wrong. The registry's `10` is Ollama Cloud's published Max-plan limit, not a universal cap on direct BYOK providers. Frontier BYOK instead had broken Auto configuration, RPM-to-connection conversion, wrong-slot compatible-endpoint telemetry, and fixed three/five-worker concept stages.
+
+The reference harness `/Volumes/Thunderbolt/AI/OSS/open-claude-code` retries rejected requests with Retry-After or bounded exponential backoff; it does not convert remaining-request budgets into simultaneous-request limits. The corrected provider-specific implementation and test evidence are in `02_FRONTIER_BYOK_IMPLEMENTATION_PLAN.md`.
+
+Ollama Cloud/local scheduling remains unchanged. No paid live benchmark or automatic settings migration was performed.
+
+---
+
+## 1. Original Executive Summary & Core Verdict (historical; superseded)
+
+The following research claims are retained for context, not as an implementation specification:
+
+Our original hypothesis was that **"Prep/CoDRAG is capping our swarm to 10 for no reason"**:
 
 1. **Ollama has no 10-concurrency cap:** The belief originated from conflating **Ollama Cloud's hosted SaaS pricing tiers** ($100/mo Max plan = 10 concurrent models) with the **Ollama server engine itself**.
 2. **Defensive Trauma from Bug F-59:** During Phase 96 (April 2026), worker threads hung during swarm execution. Developers erroneously assumed Ollama choked under >10 requests. F-59 was later proven to be a payload streaming mismatch (`stream=True` in Ollama API payload vs `stream=False` in HTTP client) and socket keep-alive deadlocks—not an Ollama concurrency ceiling. The defensive 10-cap remained in the code.

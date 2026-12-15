@@ -165,7 +165,7 @@ def test_capacity_growth_via_aimd_wakes_blocked_waiter() -> None:
     until the 120s timeout. This is the F-28 idle-recovery case."""
     sched = PipelineScheduler()
     node_id = "cloud:ep-growth"
-    sched.configure_node(node_id, max_concurrent=1)
+    sched.configure_node(node_id, max_concurrent=0)
     slot = sched._slots[node_id]
     slot.current_limit = 1
     slot.mode = "congestion_avoidance"
@@ -213,7 +213,7 @@ def test_notify_all_wakes_multiple_waiters_on_release() -> None:
     acquire."""
     sched = PipelineScheduler()
     node_id = "cloud:ep-multi"
-    sched.configure_node(node_id, max_concurrent=1)
+    sched.configure_node(node_id, max_concurrent=2)
     slot = sched._slots[node_id]
     # Seed limit=2 so after release there is room for one waiter.
     slot.current_limit = 2

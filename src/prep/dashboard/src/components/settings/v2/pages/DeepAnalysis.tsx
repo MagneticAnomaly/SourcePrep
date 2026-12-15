@@ -9,6 +9,8 @@ export interface DeepAnalysisPageProps {
   onScheduleChange: (next: DeepAnalysisSchedule) => void;
   largeModelConfigured: boolean;
   fastModelConfigured: boolean;
+  /** Fix-it link to Settings → AI Models when no model is assigned. */
+  onOpenModels?: () => void;
 }
 
 /**
@@ -30,6 +32,7 @@ export function DeepAnalysisPage({
   onScheduleChange,
   largeModelConfigured,
   fastModelConfigured,
+  onOpenModels,
 }: DeepAnalysisPageProps) {
   const description = projectName
     ? `Schedule and budget for ${projectName} deep enrichment.`
@@ -42,6 +45,7 @@ export function DeepAnalysisPage({
         onScheduleChange={onScheduleChange}
         largeModelConfigured={largeModelConfigured}
         fastModelConfigured={fastModelConfigured}
+        onOpenModels={onOpenModels}
       />
     </SettingsPage>
   );

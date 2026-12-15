@@ -30,7 +30,7 @@ def test_anthropic_low_usage_returns_low_score() -> None:
     hint = predict_saturation("anthropic", headers, 200)
     assert isinstance(hint, SaturationHint)
     assert hint.score < 0.10
-    assert hint.suggested_max == 475
+    assert hint.suggested_max is None
 
 
 def test_anthropic_picks_worst_bucket() -> None:
@@ -46,7 +46,7 @@ def test_anthropic_picks_worst_bucket() -> None:
     hint = predict_saturation("anthropic", headers, 200)
     # Worst remaining = 0.10 → score = 0.90.
     assert hint.score >= 0.85
-    assert hint.suggested_max == 495  # half of remaining requests
+    assert hint.suggested_max is None  # half of remaining requests
 
 
 def test_anthropic_input_tokens_cache_aware_variant() -> None:
@@ -70,7 +70,7 @@ def test_anthropic_input_tokens_cache_aware_variant() -> None:
     hint = predict_saturation("anthropic", headers, 200)
     # Worst remaining ratio is 0.15 → score = 0.85.
     assert 0.80 <= hint.score <= 0.90
-    assert hint.suggested_max == 400
+    assert hint.suggested_max is None
 
 
 def test_anthropic_429_returns_score_one() -> None:
@@ -82,7 +82,7 @@ def test_anthropic_429_returns_score_one() -> None:
     )
     hint = predict_saturation("anthropic", headers, 429)
     assert hint.score == 1.0
-    assert hint.suggested_max == 1
+    assert hint.suggested_max == 1  # legacy 429 signal; not a success cap
     assert "429" in hint.reason
 
 
@@ -103,7 +103,7 @@ def test_anthropic_partial_headers_still_useful() -> None:
     )
     hint = predict_saturation("anthropic", headers, 200)
     assert 0.75 <= hint.score <= 0.85
-    assert hint.suggested_max == 100
+    assert hint.suggested_max is None
 
 
 def test_anthropic_score_clamped() -> None:
@@ -124,5 +124,5 @@ def test_anthropic_case_insensitive_headers() -> None:
         "Anthropic-RateLimit-Requests-Remaining": "100",
     }
     hint = predict_saturation("anthropic", headers, 200)
-    assert hint.suggested_max == 50
+    assert hint.suggested_max is None
     assert 0.85 <= hint.score <= 0.95

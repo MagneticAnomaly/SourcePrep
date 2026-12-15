@@ -26,6 +26,7 @@ For the full record:
 | [11_DOGFOOD_FINDINGS.md](11_DOGFOOD_FINDINGS.md) | reference | What SourcePrep's own tools returned during the review: graded probe queries (DQ1-DQ19), index-dogfood findings DF1-DF16, and the saved `prep_observe` ids |
 | [12_OPEN_QUESTIONS.md](12_OPEN_QUESTIONS.md) | reference | Every question the review raised, Q1-Q139, with why it matters, what is known and how to answer it. Q114-Q138 were added while the register was checked; Q1, Q3, Q9, Q12, Q18, Q33, Q77-Q113 and Q139 are answered |
 | [13_VERIFICATION_LEDGER.md](13_VERIFICATION_LEDGER.md) | reference | All 106 verifier verdicts and 28 new findings, generated from the raw verifier output, and a hand-written Errata section for the entries later found wrong |
+| [14_HANDOFF_2026-12-09_supervisors-and-open-work.md](14_HANDOFF_2026-12-09_supervisors-and-open-work.md) | reference (handoff) | State on 2026-12-09: the :8400 supervisor fixes and the live agent, the side branches, decisions waiting on Eric, and the open defects and plan tasks |
 
 ## Identifiers
 

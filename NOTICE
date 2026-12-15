@@ -61,6 +61,21 @@ texts are available from each project.
 - **react-grid-layout**, **react-syntax-highlighter** — MIT
 - **clsx**, **tailwind-merge**, **Tailwind CSS** — MIT
 
+## Adapted third-party source code
+- **Hindsight (`hindsight-api-slim`)** — MIT License — Copyright (c) 2025
+  Vectorize AI, Inc. Portions adapted in `src/prep/core/content_sanitizer.py`,
+  `engine/crates/prep-sanitize/src/lib.rs`, `src/prep/core/loop_watchdog.py`,
+  `src/prep/core/embedding_coalescer.py`, `src/prep/api/admission.py`,
+  `src/prep/api/disconnect.py`, `src/prep/core/epistemic_adjudication.py`,
+  and `src/prep/core/claude_cli_env.py`.
+- **claude-obsidian** — MIT License — Copyright (c) 2026 AgriciDaniel (AI
+  Marketing Hub). Portions adapted in `src/prep/core/content_sanitizer.py`,
+  `engine/crates/prep-sanitize/src/lib.rs`, and `src/prep/core/fs_confined.py`.
+- **qmd** — MIT License — Copyright (c) 2024-2026 Tobi Lutke. Portions adapted
+  in `src/prep/core/config_trust.py`.
+- **graphiti** — Apache License 2.0 — Copyright 2026, Zep Software, Inc.
+  Portions adapted in `src/prep/core/lease_gate.py`.
+
 ---
 
 ## Trademark

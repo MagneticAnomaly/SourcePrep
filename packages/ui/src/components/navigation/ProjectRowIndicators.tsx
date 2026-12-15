@@ -1,4 +1,4 @@
-import { CircleSlash, Lock, RefreshCw, Star } from 'lucide-react';
+import { CircleSlash, Link2Off, Lock, RefreshCw, Star } from 'lucide-react';
 import type { ActivityStatus, PriorityLevel, ProjectSummary } from '../../types';
 import { cn } from '../../lib/utils';
 import { StatusBadge, STATUS_DOT_BASE } from '../status/StatusBadge';
@@ -36,6 +36,8 @@ const AUTO_BUILD_LABEL = 'Auto-run on';
 const AUTO_BUILD_EMPTY = 'Auto-run off';
 const QUEUED_LABEL = 'Queued behind an exclusive project';
 const QUEUED_EMPTY = 'Not queued behind an exclusive project';
+const UNLINKED_LABEL = 'Project folder not found';
+const UNLINKED_EMPTY = 'Project folder present';
 
 interface SlotProps {
   /** Accessibility label for the empty slot. */
@@ -89,6 +91,7 @@ export function ProjectRowIndicators({
   const autoBuild = project.auto_rebuild_enabled ?? false;
   const statusKnown = project.status_known ?? false;
   const queued = deprioritized && priority === 'none';
+  const unlinked = project.path_exists === false;
 
   const priorityLabel =
     priority === 'exclusive' ? PRIORITY_LABEL.exclusive : PRIORITY_LABEL.boost;
@@ -107,26 +110,30 @@ export function ProjectRowIndicators({
         className,
       )}
     >
-      <Slot
-        present={!isLocked}
-        emptyLabel={ACTIVITY_LABEL.locked}
-      >
-        <span
-          role="img"
-          aria-label={ACTIVITY_LABEL[activity as Exclude<ActivityStatus, 'locked'>]}
-          title={ACTIVITY_LABEL[activity as Exclude<ActivityStatus, 'locked'>]}
-          className={cn(STATUS_DOT_BASE, ACTIVITY_TONE[activity as Exclude<ActivityStatus, 'locked'>])}
-        />
-      </Slot>
-      <Slot
-        present={isLocked}
-        emptyLabel={ACTIVITY_LABEL.locked}
-      >
-        <span title={ACTIVITY_LABEL.locked}>
-          <Lock
+      <Slot present emptyLabel={ACTIVITY_LABEL.locked}>
+        {isLocked ? (
+          <span title={ACTIVITY_LABEL.locked}>
+            <Lock
+              role="img"
+              aria-label={ACTIVITY_LABEL.locked}
+              className="w-3 h-3 text-text-muted"
+            />
+          </span>
+        ) : (
+          <span
             role="img"
-            aria-label={ACTIVITY_LABEL.locked}
-            className="w-3 h-3 text-text-muted"
+            aria-label={ACTIVITY_LABEL[activity as Exclude<ActivityStatus, 'locked'>]}
+            title={ACTIVITY_LABEL[activity as Exclude<ActivityStatus, 'locked'>]}
+            className={cn(STATUS_DOT_BASE, ACTIVITY_TONE[activity as Exclude<ActivityStatus, 'locked'>])}
+          />
+        )}
+      </Slot>
+      <Slot present={unlinked} emptyLabel={UNLINKED_EMPTY}>
+        <span title={UNLINKED_LABEL}>
+          <Link2Off
+            role="img"
+            aria-label={UNLINKED_LABEL}
+            className="w-3 h-3 text-error"
           />
         </span>
       </Slot>

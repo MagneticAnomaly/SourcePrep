@@ -41,6 +41,7 @@ import json
 import logging
 import re
 import time
+from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Optional
@@ -128,22 +129,319 @@ class SynthesisReport:
 # Grounding loader — pulls every upstream artifact
 # ──────────────────────────────────────────────────────────────────────
 
+@dataclass(frozen=True)
+class FileCentrality:
+    """Structural centrality of a source file in trace dependency graphs."""
+    in_degree: int = 0
+    out_degree: int = 0
+    importing_subsystems: int = 0
+
+    @property
+    def is_isolated_leaf(self) -> bool:
+        return self.in_degree == 0 and self.out_degree == 0
+
+
 @dataclass
 class Grounding:
     """All inputs the synthesizer needs in a single struct."""
     project_name: str = ""
     atlas_summary: str = ""
     segments: list[dict] = field(default_factory=list)
+    segment_atlases: list[dict] = field(default_factory=list)
     audit_findings: list[dict] = field(default_factory=list)
     spaghetti_hotspots: list[dict] = field(default_factory=list)
     antibody_patterns: list[dict] = field(default_factory=list)
     rationale_clusters: list[dict] = field(default_factory=list)
     top_md_docs: list[dict] = field(default_factory=list)
-    # Investigation 2026-08-22 (A): source code slices for anchor files
-    # so workers can verify their assertions against real code instead
-    # of hallucinating about files they've never seen. Maps relative
-    # path → ±20-line content slice.
+    file_centrality: dict[str, FileCentrality] = field(default_factory=dict)
+    top_hub_files: list[dict] = field(default_factory=list)
+    # Code module summaries from trace_modules.jsonl so Generate sees every
+    # code subsystem even when per-module rationale is sparse or doc-skewed.
+    module_summaries: list[dict] = field(default_factory=list)
+    # Investigation 2026-08-22 (A) + Overhaul: meaningful source code slices
+    # for anchor and module files so workers see declarations, docstrings,
+    # and key implementation lines rather than only import headers.
     source_slices: dict[str, str] = field(default_factory=dict)
+
+
+_DOC_ANCHOR_EXTS = (".md", ".markdown", ".rst", ".txt")
+_ARCHIVED_SEGMENT_NAMES = frozenset({
+    "archive", "archived", "deprecated", "legacy", "old",
+    "vendor", "third_party", "node_modules", "__snapshots__",
+    "ownerfixtures",
+})
+_PHASE_SEGMENT_RE = re.compile(r"^phase[_-]?(\d+)\b", re.IGNORECASE)
+
+
+def is_archived_or_fixture_anchor(path_str: str) -> bool:
+    """True when a repo-relative path lives inside an archive, legacy, vendor,
+    or eval-corpus snapshot directory that should not generate project concepts.
+    """
+    norm = clean_anchor_path(path_str).replace("\\", "/")
+    if not norm:
+        return False
+    low = norm.lower()
+    if low.startswith(("tests/eval/real_repos/", "results/")):
+        return True
+    parts = [p for p in low.split("/") if p]
+    for seg in parts[:-1]:
+        if seg in _ARCHIVED_SEGMENT_NAMES:
+            return True
+        if seg.endswith(("-old", "_old", "-deprecated", "_deprecated", "-archive", "_archive")):
+            return True
+    return False
+
+
+_GRAPH_DEPENDENCY_EDGE_KINDS = frozenset({
+    "imports", "calls", "inherits", "implements", "references",
+})
+_ENTRYPOINT_BASENAME_STEMS = frozenset({
+    "main", "server", "cli", "app", "index", "__init__", "stages", "orchestrator",
+    "pipeline_orchestrator",
+})
+
+
+def _node_id_to_file_path(nid: str) -> str:
+    """Extract repo-relative file path from a trace graph node ID."""
+    if not isinstance(nid, str):
+        return ""
+    if nid.startswith("file:"):
+        return clean_anchor_path(nid[5:])
+    if nid.startswith("sym:") and "@" in nid:
+        rest = nid.split("@", 1)[1]
+        return clean_anchor_path(rest.rsplit(":", 1)[0])
+    return ""
+
+
+def _is_test_caller_path(path_str: str) -> bool:
+    low = (path_str or "").replace("\\", "/").lower()
+    if low.startswith("tests/") or "/tests/" in low or "/__tests__/" in low:
+        return True
+    name = low.rsplit("/", 1)[-1]
+    return ".test." in name or ".spec." in name or name.startswith("test_")
+
+
+def compute_file_centrality(idx_dir: Path) -> dict[str, FileCentrality]:
+    """Compute non-test dependency fan-in, fan-out, and cross-subsystem fan-in
+    across ``trace_edges.jsonl`` and ``trace_inferred_edges.jsonl``.
+    """
+    in_files: dict[str, set[str]] = defaultdict(set)
+    out_files: dict[str, set[str]] = defaultdict(set)
+    in_subsys: dict[str, set[str]] = defaultdict(set)
+    all_files: set[str] = set()
+
+    for fname, filter_kinds in (
+        ("trace_edges.jsonl", True),
+        ("trace_inferred_edges.jsonl", False),
+    ):
+        ep = idx_dir / fname
+        if not ep.is_file():
+            continue
+        try:
+            with ep.open(encoding="utf-8", errors="replace") as fh:
+                for ln in fh:
+                    if filter_kinds and '"contains"' in ln:
+                        continue
+                    s_ln = ln.strip()
+                    if not s_ln:
+                        continue
+                    try:
+                        edge = json.loads(s_ln)
+                    except json.JSONDecodeError:
+                        continue
+                    if filter_kinds and edge.get("kind") not in _GRAPH_DEPENDENCY_EDGE_KINDS:
+                        continue
+                    sf = _node_id_to_file_path(edge.get("source", ""))
+                    tf = _node_id_to_file_path(edge.get("target", ""))
+                    if not sf or not tf or sf == tf:
+                        continue
+                    if is_doc_anchor_path(sf) or is_doc_anchor_path(tf):
+                        continue
+                    if is_archived_or_fixture_anchor(sf) or is_archived_or_fixture_anchor(tf):
+                        continue
+                    all_files.add(sf)
+                    all_files.add(tf)
+                    out_files[sf].add(tf)
+                    if not _is_test_caller_path(sf):
+                        in_files[tf].add(sf)
+                        sb_s = _code_subsystem_bucket(sf)
+                        sb_t = _code_subsystem_bucket(tf)
+                        if sb_s != sb_t:
+                            in_subsys[tf].add(sb_s)
+        except OSError:
+            continue
+
+    return {
+        fp: FileCentrality(
+            in_degree=len(in_files[fp]),
+            out_degree=len(out_files[fp]),
+            importing_subsystems=len(in_subsys[fp]),
+        )
+        for fp in all_files
+    }
+
+
+def _code_subsystem_bucket(path_str: str) -> str:
+    """Group source files into balanced subsystem buckets for monorepos and
+    nested Python/TypeScript package layouts (e.g. ``src/prep/core`` or
+    ``halbert_core/halbert_core/persona`` instead of collapsing the entire
+    codebase into a single ``src/prep`` bucket).
+    """
+    norm = clean_anchor_path(path_str).replace("\\", "/")
+    parts = [p for p in norm.split("/") if p]
+    if not parts:
+        return "_unanchored"
+    if len(parts) == 1:
+        return parts[0]
+    if parts[0] == "src" and len(parts) >= 4 and parts[2] == "services":
+        return "/".join(parts[:4])
+    if parts[0] == "src" and len(parts) >= 3:
+        return "/".join(parts[:3])
+    if parts[0] == parts[1] and len(parts) >= 3:
+        return "/".join(parts[:3])
+    return "/".join(parts[:2])
+_STRUCTURAL_LINE_RE = re.compile(
+    r"^\s*(?:"
+    r"///|//\s*MARK:|#\s*MARK:|\"\"\"|'''|"
+    r"(?:public\s+|private\s+|internal\s+|fileprivate\s+|open\s+|final\s+|static\s+|async\s+|export\s+)*"
+    r"(?:protocol|class|struct|enum|extension|actor|func|def|interface|type|trait|impl|mod|fn)\b|"
+    r"@router\.|@[A-Za-z_][A-Za-z0-9_]*|"
+    r".*\b(?:dlopen|dlsym|signal\(|SIGINT|SIGTERM|Timer\.scheduledTimer|CBCentralManager|IOService|AudioObject)\b"
+    r")"
+)
+_IMPORT_LINE_RE = re.compile(r"^\s*(?:import\s+|from\s+\S+\s+import\s+|using\s+|#include\s+)")
+
+
+def clean_anchor_path(raw_anchor: str) -> str:
+    """Strip inline quote suffixes, line anchors, or './' prefixes from an anchor."""
+    s = (raw_anchor or "").strip()
+    if not s:
+        return ""
+    if ": " in s:
+        s = s.split(": ", 1)[0].strip()
+    if "#" in s:
+        s = s.split("#", 1)[0].strip()
+    if s.startswith("./"):
+        s = s[2:]
+    return s
+
+
+def is_doc_anchor_path(path_str: str) -> bool:
+    """True when an anchor points to prose documentation rather than code."""
+    norm = clean_anchor_path(path_str).replace("\\", "/")
+    low = norm.lower()
+    if low.endswith(_DOC_ANCHOR_EXTS):
+        return True
+    if low.endswith("/") and low.startswith(("docs/", "documentation/")):
+        return True
+    if low.startswith(("docs/", "documentation/")) and not low.endswith((
+        ".py", ".ts", ".tsx", ".js", ".jsx", ".swift", ".rs", ".go", ".sh",
+    )):
+        return True
+    return False
+
+
+def order_code_anchors_first(anchors: Iterable[str]) -> tuple[str, ...]:
+    """Clean, deduplicate, and stably place source-code anchors before doc anchors."""
+    cleaned: list[str] = []
+    for raw in anchors:
+        if not isinstance(raw, str):
+            continue
+        ca = clean_anchor_path(raw)
+        if ca and ca not in cleaned:
+            cleaned.append(ca)
+    code_first = sorted(cleaned, key=lambda p: 1 if is_doc_anchor_path(p) else 0)
+    return tuple(code_first)
+
+
+def extract_meaningful_code_slice(
+    file_path: Path,
+    *,
+    max_lines: int = 45,
+    max_chars: int = 2200,
+    focus_terms: Iterable[str] = (),
+) -> str:
+    """Extract high-signal declarations, docstrings, and term-matched windows
+    from a source file instead of burning the slice budget on import headers.
+    """
+    try:
+        text = file_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    lines = text.splitlines()
+    non_empty = [ln for ln in lines if ln.strip()]
+    if len(non_empty) <= max_lines:
+        return "\n".join(non_empty)[:max_chars]
+
+    selected_indices: set[int] = set()
+
+    terms = [
+        t.strip() for t in focus_terms
+        if isinstance(t, str) and len(t.strip()) >= 3
+    ]
+    if terms:
+        terms_lower = [t.lower() for t in terms[:15]]
+        match_centers: list[int] = []
+        for idx, ln in enumerate(lines):
+            low = ln.lower()
+            if any(tl in low for tl in terms_lower):
+                if not match_centers or (idx - match_centers[-1]) >= 8:
+                    match_centers.append(idx)
+                if len(match_centers) >= 4:
+                    break
+        for center in match_centers:
+            lo = max(0, center - 6)
+            hi = min(len(lines), center + 9)
+            for k in range(lo, hi):
+                if lines[k].strip():
+                    selected_indices.add(k)
+
+    imports_kept = 0
+    for idx, ln in enumerate(lines):
+        if len(selected_indices) >= max_lines:
+            break
+        stripped = ln.strip()
+        if not stripped:
+            continue
+        if _IMPORT_LINE_RE.match(ln):
+            if imports_kept < 3:
+                selected_indices.add(idx)
+                imports_kept += 1
+            continue
+        if idx < 12 and (stripped.startswith(("//", "#", '"""', "'''", "/*")) or not imports_kept):
+            selected_indices.add(idx)
+            continue
+        if _STRUCTURAL_LINE_RE.match(ln):
+            selected_indices.add(idx)
+            added_body = 0
+            for nxt in range(idx + 1, min(len(lines), idx + 5)):
+                if lines[nxt].strip() and not _IMPORT_LINE_RE.match(lines[nxt]):
+                    selected_indices.add(nxt)
+                    added_body += 1
+                    if added_body >= 2 or len(selected_indices) >= max_lines:
+                        break
+
+    if len(selected_indices) < min(15, len(non_empty)):
+        for idx, ln in enumerate(lines):
+            if len(selected_indices) >= max_lines:
+                break
+            if ln.strip() and not _IMPORT_LINE_RE.match(ln):
+                selected_indices.add(idx)
+
+    ordered = sorted(selected_indices)[:max_lines]
+    out_lines: list[str] = []
+    prev_idx = -1
+    total_chars = 0
+    for idx in ordered:
+        if prev_idx >= 0 and idx > prev_idx + 1:
+            out_lines.append("  ...")
+        ln = lines[idx]
+        if total_chars + len(ln) + 1 > max_chars:
+            break
+        out_lines.append(ln)
+        total_chars += len(ln) + 1
+        prev_idx = idx
+    return "\n".join(out_lines)
 
 
 def load_grounding(
@@ -152,17 +450,12 @@ def load_grounding(
     idx_dir: Path,
     project_name: str = "",
     project_root: Optional[Path] = None,
-    # Phase 125c post-review: rationale_top_n bumped 50 -> 200 so that
-    # after Generate's per-category scope filter (3-axis fan-out divides
-    # the rationale across workers), each worker still sees a meaningful
-    # slice (~67 rows per axis on a typical project).
     rationale_top_n: int = 200,
     audit_top_n: int = 12,
     spaghetti_top_n: int = 10,
     docs_top_n: int = 10,
-    # Investigation 2026-08-22 (A): max source slices to load.
-    source_slice_max: int = 30,
-    source_slice_lines: int = 20,
+    source_slice_max: int = 44,
+    source_slice_lines: int = 45,
 ) -> Grounding:
     """Load every upstream artifact into a single struct for synthesis.
 
@@ -173,12 +466,21 @@ def load_grounding(
     """
     g = Grounding(project_name=project_name)
 
-    # Atlas summary + segments
+    # Atlas summary + per-segment architecture atlases
     atlas_path = idx_dir / "atlas.json"
     if atlas_path.is_file():
         try:
             atlas = json.loads(atlas_path.read_text())
-            g.atlas_summary = (atlas.get("content") or "")[:3000]
+            g.atlas_summary = (atlas.get("content") or "")[:12000]
+        except Exception:
+            pass
+    arch_analysis_path = idx_dir / "audit" / "ARCHITECTURE_ANALYSIS.md"
+    if arch_analysis_path.is_file() and len(g.atlas_summary) < 4000:
+        try:
+            arch_txt = arch_analysis_path.read_text(encoding="utf-8", errors="replace").strip()
+            if arch_txt:
+                prefix = f"{g.atlas_summary}\n\n" if g.atlas_summary else ""
+                g.atlas_summary = f"{prefix}ARCHITECTURE OVERVIEW:\n{arch_txt[:4000]}"
         except Exception:
             pass
     seg_path = idx_dir / "atlas_segments_manifest.json"
@@ -197,6 +499,91 @@ def load_grounding(
                 ]
         except Exception:
             pass
+
+    seg_dir = idx_dir / "atlas_segments"
+    if seg_dir.is_dir():
+        try:
+            loaded_segs: list[tuple[int, int, dict]] = []
+            for p in sorted(seg_dir.glob("seg_*.json")):
+                try:
+                    sd = json.loads(p.read_text())
+                except Exception:
+                    continue
+                content = (sd.get("content") or "").strip()
+                if not content:
+                    continue
+                dir_path = sd.get("dir_path") or p.stem
+                fcount = int(sd.get("file_count") or 0)
+                is_root = 1 if (dir_path == "_root" or p.name == "seg__root.json") else 0
+                loaded_segs.append((
+                    is_root,
+                    fcount,
+                    {
+                        "name": dir_path,
+                        "file_count": fcount,
+                        "content": content[:2200],
+                    },
+                ))
+            loaded_segs.sort(key=lambda item: (-item[0], -item[1], item[2]["name"]))
+            g.segment_atlases = [item[2] for item in loaded_segs[:10]]
+        except Exception:
+            pass
+
+    # Structural dependency centrality across trace graphs: balance cross-subsystem
+    # fan-in hubs with high-coordination orchestrator/entrypoint files (high out_degree),
+    # skipping demo stories and bare same-package barrel index re-exports.
+    g.file_centrality = compute_file_centrality(idx_dir)
+    if g.file_centrality:
+        def _is_non_hub_boilerplate(fp: str, fc: FileCentrality) -> bool:
+            low = fp.lower()
+            if _is_test_caller_path(fp) or ".stories." in low or ".story." in low:
+                return True
+            if fc.importing_subsystems == 0 and fc.in_degree <= 2 and Path(fp).stem.lower() == "index":
+                return True
+            return False
+
+        def _hub_score(kv: tuple[str, FileCentrality]) -> tuple:
+            fp, fc = kv
+            if _is_non_hub_boilerplate(fp, fc):
+                return (-1, 0, 0, 0)
+            stem_bonus = 6 if Path(fp).stem.lower() in _ENTRYPOINT_BASENAME_STEMS else 0
+            eff_out = min(fc.out_degree, 25) if (fc.importing_subsystems > 0 or fc.in_degree >= 1) else min(fc.out_degree, 12)
+            combined = fc.importing_subsystems * 4 + min(fc.in_degree, 25) + eff_out + stem_bonus
+            return (combined, fc.importing_subsystems, fc.in_degree, fc.out_degree)
+
+        ranked_hubs = sorted(g.file_centrality.items(), key=_hub_score, reverse=True)
+        coord_hubs = sorted(
+            (
+                kv for kv in g.file_centrality.items()
+                if kv[1].out_degree >= 10 and not _is_non_hub_boilerplate(kv[0], kv[1])
+            ),
+            key=lambda kv: (
+                min(kv[1].importing_subsystems, 5) * 4 + min(kv[1].in_degree, 20) + min(kv[1].out_degree, 35),
+                kv[1].out_degree,
+            ),
+            reverse=True,
+        )
+        selected_hubs: list[tuple[str, FileCentrality]] = []
+        seen_hub_paths: set[str] = set()
+        for kv in ranked_hubs[:15] + coord_hubs[:10] + ranked_hubs[15:]:
+            fp, fc = kv
+            if fp in seen_hub_paths or (fc.in_degree == 0 and fc.out_degree == 0):
+                continue
+            if _is_non_hub_boilerplate(fp, fc):
+                continue
+            seen_hub_paths.add(fp)
+            selected_hubs.append(kv)
+            if len(selected_hubs) >= 25:
+                break
+        g.top_hub_files = [
+            {
+                "path": fp,
+                "in_degree": fc.in_degree,
+                "out_degree": fc.out_degree,
+                "importing_subsystems": fc.importing_subsystems,
+            }
+            for fp, fc in selected_hubs
+        ]
 
     # Audit findings
     findings_path = idx_dir / "audit" / "findings.json"
@@ -271,71 +658,307 @@ def load_grounding(
         except Exception:
             pass
 
-    # Rationale clusters: pull from concept_store with kind='module_rationale'.
-    # Ranking by anchor-count proxy (more anchored entries == more grounded).
+    # Code module summaries from trace_modules.jsonl
+    tm_path = idx_dir / "trace_modules.jsonl"
+    module_code_files: list[str] = []
+    if tm_path.is_file():
+        try:
+            raw_mods: list[dict] = []
+            for line in tm_path.read_text(encoding="utf-8", errors="replace").splitlines():
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    raw_mods.append(json.loads(line))
+                except json.JSONDecodeError:
+                    continue
+            for m in raw_mods:
+                mfiles = [
+                    clean_anchor_path(str(f))
+                    for f in (m.get("member_files") or m.get("files") or [])
+                    if f
+                ]
+                mfiles = [f for f in mfiles if f and not is_archived_or_fixture_anchor(f)]
+                if not mfiles:
+                    continue
+                code_mfiles = [f for f in mfiles if f and not is_doc_anchor_path(f)]
+                for cf in code_mfiles:
+                    if cf not in module_code_files:
+                        module_code_files.append(cf)
+                if code_mfiles or "documentation" not in (m.get("architecture_layers") or []):
+                    mod_subsys = max(
+                        (g.file_centrality.get(f, FileCentrality()).importing_subsystems for f in code_mfiles),
+                        default=0,
+                    )
+                    mod_in = sum(
+                        g.file_centrality.get(f, FileCentrality()).in_degree for f in code_mfiles
+                    )
+                    mod_out = sum(
+                        g.file_centrality.get(f, FileCentrality()).out_degree for f in code_mfiles
+                    )
+                    g.module_summaries.append({
+                        "name": (m.get("name") or m.get("module_id") or "")[:90],
+                        "summary": (m.get("summary") or "")[:360],
+                        "data_flow": (m.get("data_flow") or "")[:220],
+                        "files": (code_mfiles or mfiles)[:8],
+                        "importing_subsystems": mod_subsys,
+                        "in_degree": mod_in,
+                        "_out_degree": mod_out,
+                    })
+            g.module_summaries.sort(
+                key=lambda ms: (
+                    ms.get("importing_subsystems", 0),
+                    ms.get("in_degree", 0) + min(ms.get("_out_degree", 0), 20),
+                    len(ms.get("files") or []),
+                ),
+                reverse=True,
+            )
+            module_code_files.sort(
+                key=lambda fp: (
+                    g.file_centrality.get(fp, FileCentrality()).importing_subsystems,
+                    g.file_centrality.get(fp, FileCentrality()).in_degree,
+                    g.file_centrality.get(fp, FileCentrality()).out_degree,
+                ),
+                reverse=True,
+            )
+        except Exception:
+            pass
+
+    # Rationale clusters: pull from concept_store with kind='module_rationale',
+    # cluster near-duplicates, filter out foreign system-seeded anchors, and
+    # balance selection across code subsystems rather than letting doc-heavy
+    # entries crowd out source modules.
     try:
+        from prep.core.concept_clustering import ConceptInput, cluster_concepts
         from prep.services.concept_store import concept_store
+
         rationale = concept_store.list_concepts(
             project_id,
             kind="module_rationale",
             include_archived=False,
         )
-        rationale.sort(key=lambda c: -(len(c.anchors) + len(c.tags)))
-        # Phase 125c post-review: include content[:400] so workers see
-        # the WHY of each rationale row, not just the title. Title-only
-        # grounding contributed to bug-description-shaped outputs because
-        # workers were guessing meaning from short titles + anchor paths.
+        if rationale:
+            max_phase = 0
+            for c in rationale:
+                for a in (c.anchors or []):
+                    for seg in clean_anchor_path(str(a)).split("/"):
+                        pm = _PHASE_SEGMENT_RE.match(seg)
+                        if pm:
+                            max_phase = max(max_phase, int(pm.group(1)))
+
+            linked_md = {d.get("path") for d in g.top_md_docs if d.get("path")}
+            live_rationale = []
+            for c in rationale:
+                cleaned_anc = [clean_anchor_path(str(a)) for a in (c.anchors or []) if a]
+                live_anc = [a for a in cleaned_anc if a and not is_archived_or_fixture_anchor(a)]
+                if cleaned_anc and not live_anc:
+                    continue
+                if project_root is not None and live_anc:
+                    if not any((project_root / a).exists() for a in live_anc):
+                        if (project_root / "src").exists() or (project_root / "Sources").exists() or tm_path.is_file():
+                            continue
+                # Drop stale early-phase doc-only rationales unless linked from code
+                if live_anc and all(is_doc_anchor_path(a) for a in live_anc) and max_phase >= 25:
+                    phase_nums = [
+                        int(pm.group(1))
+                        for a in live_anc
+                        if a not in linked_md
+                        for seg in a.split("/")
+                        for pm in (_PHASE_SEGMENT_RE.match(seg),)
+                        if pm is not None
+                    ]
+                    if phase_nums and max(phase_nums) < (max_phase - 20):
+                        continue
+                live_rationale.append(c)
+            if live_rationale:
+                rationale = live_rationale
+
+        if len(rationale) >= 2:
+            c_inputs = [
+                ConceptInput(
+                    id=c.id,
+                    title=c.title,
+                    confidence=float(c.confidence or 0.0),
+                    anchors=tuple(clean_anchor_path(str(a)) for a in (c.anchors or []) if a),
+                )
+                for c in rationale
+            ]
+            c_report = cluster_concepts(
+                c_inputs, min_shared_anchors=2, title_jaccard_threshold=0.55,
+            )
+            rep_ids = {cl.representative_id for cl in c_report.clusters}
+            rationale = [c for c in rationale if c.id in rep_ids]
+
+        def _is_entrypoint_file(path_str: str) -> bool:
+            stem = Path(clean_anchor_path(path_str)).stem.lower()
+            return stem in _ENTRYPOINT_BASENAME_STEMS
+
+        def _rat_rank(c: Any) -> tuple:
+            ancs = [clean_anchor_path(str(a)) for a in (c.anchors or []) if a]
+            code_ancs = [a for a in ancs if not is_doc_anchor_path(a)]
+            code_anc_n = len(code_ancs)
+            max_subsys = max(
+                (g.file_centrality.get(a, FileCentrality()).importing_subsystems for a in code_ancs),
+                default=0,
+            )
+            max_in = max(
+                (g.file_centrality.get(a, FileCentrality()).in_degree for a in code_ancs),
+                default=0,
+            )
+            return (
+                1 if code_anc_n > 0 else 0,
+                max_subsys,
+                min(max_in, 25),
+                code_anc_n,
+                round(float(c.confidence or 0.0), 2),
+                len(ancs) + len(c.tags or []),
+            )
+
+        rationale.sort(key=_rat_rank, reverse=True)
+
+        use_leaf_filter = len(g.file_centrality) >= 60
+        code_rationale: list[Any] = []
+        doc_only_rationale: list[Any] = []
+        for c in rationale:
+            ancs = [
+                clean_anchor_path(str(a))
+                for a in (c.anchors or [])
+                if a and not is_archived_or_fixture_anchor(str(a))
+            ]
+            code_ancs = [a for a in ancs if not is_doc_anchor_path(a)]
+            if code_ancs:
+                if use_leaf_filter:
+                    all_isolated_leaf = all(
+                        g.file_centrality.get(a, FileCentrality()).in_degree == 0
+                        and g.file_centrality.get(a, FileCentrality()).out_degree <= 1
+                        and not _is_entrypoint_file(a)
+                        for a in code_ancs
+                    )
+                    if all_isolated_leaf:
+                        continue
+                code_rationale.append(c)
+            else:
+                doc_only_rationale.append(c)
+
+        max_doc_slots = max(4, rationale_top_n // 7) if code_rationale else rationale_top_n
+        code_budget = (
+            max(1, rationale_top_n - min(len(doc_only_rationale), max_doc_slots))
+            if code_rationale else 0
+        )
+
+        buckets: dict[str, list[Any]] = {}
+        bucket_order: list[str] = []
+        for c in code_rationale:
+            ancs = [
+                clean_anchor_path(str(a))
+                for a in (c.anchors or [])
+                if a and not is_archived_or_fixture_anchor(str(a))
+            ]
+            code_ancs = [a for a in ancs if not is_doc_anchor_path(a)]
+            primary = code_ancs[0] if code_ancs else "_unanchored"
+            bkey = _code_subsystem_bucket(primary)
+            if bkey not in buckets:
+                buckets[bkey] = []
+                bucket_order.append(bkey)
+            buckets[bkey].append(c)
+
+        # Weighted round-robin: large subsystems take up to ceil(sqrt(N)/2) items
+        # per pass so core packages aren't starved by tiny 2-file script folders.
+        bucket_cursors: dict[str, int] = {b: 0 for b in bucket_order}
+        bucket_strides: dict[str, int] = {
+            b: max(1, min(4, int(len(buckets[b]) ** 0.5 // 2) or 1))
+            for b in bucket_order
+        }
+        balanced: list[Any] = []
+        while len(balanced) < code_budget and bucket_order:
+            progressed = False
+            for bkey in bucket_order:
+                blist = buckets[bkey]
+                cur = bucket_cursors[bkey]
+                if cur >= len(blist):
+                    continue
+                stride = bucket_strides[bkey]
+                end = min(len(blist), cur + stride)
+                for item in blist[cur:end]:
+                    balanced.append(item)
+                    progressed = True
+                    if len(balanced) >= code_budget:
+                        break
+                bucket_cursors[bkey] = end
+                if len(balanced) >= code_budget:
+                    break
+            if not progressed:
+                break
+
+        for doc_c in doc_only_rationale:
+            if len(balanced) >= rationale_top_n:
+                break
+            balanced.append(doc_c)
+
         g.rationale_clusters = [
             {
                 "title": c.title[:90],
                 "category": c.category,
-                "anchors": list(c.anchors)[:3],
+                "anchors": [
+                    a for a in order_code_anchors_first(c.anchors)
+                    if not is_archived_or_fixture_anchor(a)
+                ][:4],
                 "content": (c.content or "")[:400],
             }
-            for c in rationale[:rationale_top_n]
+            for c in balanced[:rationale_top_n]
         ]
     except Exception:
         pass
 
-    # Investigation 2026-08-22 (A): load source code slices for anchor
-    # files referenced by rationale clusters. Workers are asked to emit
-    # grep-falsifiable assertions about source files, but until now they
-    # never saw the actual source code — leading to hallucinated
-    # assertions. We pull ±source_slice_lines around the first non-trivial
-    # line of each anchor file, capped at source_slice_max files.
     if project_root is not None:
         seen_paths: set[str] = set()
+        candidate_anchors: list[str] = []
+        for hub in g.top_hub_files[:18]:
+            hp = hub.get("path", "")
+            if hp and hp not in candidate_anchors:
+                candidate_anchors.append(hp)
+        for ms in g.module_summaries[:10]:
+            for mf in (ms.get("files") or [])[:2]:
+                ca = clean_anchor_path(str(mf))
+                if ca and not is_doc_anchor_path(ca) and ca not in candidate_anchors:
+                    candidate_anchors.append(ca)
         for rc in g.rationale_clusters:
             for anchor in (rc.get("anchors") or []):
-                if len(g.source_slices) >= source_slice_max:
-                    break
-                anchor_str = str(anchor)
-                # Normalize: anchors may be relative or absolute
-                candidate = Path(anchor_str)
-                if not candidate.is_absolute():
-                    candidate = project_root / anchor_str
-                rel_key = str(candidate.relative_to(project_root)) if (
-                    candidate.is_absolute() and str(candidate).startswith(str(project_root))
-                ) else anchor_str
-                if rel_key in seen_paths:
-                    continue
-                try:
-                    if candidate.is_file():
-                        text = candidate.read_text(errors="replace")
-                        lines = text.splitlines()
-                        # Take first N non-empty lines (the meaningful
-                        # top-of-file context — imports, class/function
-                        # signatures, module docstring).
-                        picked: list[str] = []
-                        for line in lines:
-                            if line.strip():
-                                picked.append(line)
-                            if len(picked) >= source_slice_lines:
-                                break
-                        g.source_slices[rel_key] = "\n".join(picked)
+                ca = clean_anchor_path(str(anchor))
+                if ca and not is_doc_anchor_path(ca) and ca not in candidate_anchors:
+                    candidate_anchors.append(ca)
+        for mf in module_code_files:
+            if mf not in candidate_anchors:
+                candidate_anchors.append(mf)
+        for rc in g.rationale_clusters:
+            for anchor in (rc.get("anchors") or []):
+                ca = clean_anchor_path(str(anchor))
+                if ca and ca not in candidate_anchors:
+                    candidate_anchors.append(ca)
+
+        for anchor_str in candidate_anchors:
+            if len(g.source_slices) >= source_slice_max:
+                break
+            candidate = Path(anchor_str)
+            if not candidate.is_absolute():
+                candidate = project_root / anchor_str
+            rel_key = (
+                str(candidate.relative_to(project_root))
+                if (candidate.is_absolute() and str(candidate).startswith(str(project_root)))
+                else anchor_str
+            )
+            if rel_key in seen_paths:
+                continue
+            try:
+                if candidate.is_file():
+                    slice_txt = extract_meaningful_code_slice(
+                        candidate, max_lines=source_slice_lines,
+                    )
+                    if slice_txt:
+                        g.source_slices[rel_key] = slice_txt
                         seen_paths.add(rel_key)
-                except Exception:
-                    pass
+            except Exception:
+                pass
 
     return g
 
@@ -344,14 +967,17 @@ def load_grounding(
 # Prompt construction
 # ──────────────────────────────────────────────────────────────────────
 
-SYNTH_SYSTEM_PROMPT = """You synthesize cross-cutting concepts from a codebase analysis.
+SYNTH_SYSTEM_PROMPT = """You synthesize the foundational architectural concepts of a codebase.
 
-A "concept" is a SINGLE statement that:
-- spans MULTIPLE modules or files (>= 3 anchors)
-- captures a constraint, decision, or tradeoff that is NOT obvious from
-  reading code or filenames
-- is action-shaping for an AI agent working on this codebase
-- has at MOST ~30 across an entire project. Fewer is better.
+Imagine onboarding a staff engineer who must modify this system safely today and only has time to read 10-18 concepts. Each concept MUST explain a load-bearing pillar of how the codebase works across subsystems — NOT a local helper, isolated UI page, or CI/deploy detail.
+
+Synthesize through four high-altitude lenses:
+1. EXECUTION, PROCESS & PIPELINE SPINE: How work, stages, requests, or processes are partitioned (e.g., fast synchronous paths vs. async background stages, long-lived daemon ownership vs. thin client proxies, native/compiled engines vs. higher-level orchestrators).
+2. CANONICAL TRUTH & STATE AUTHORITY: Which store, ledger, changeset, or state machine owns authoritative truth, and which indexes, masks, projections, or views are derived/orthogonal.
+3. CROSS-CUTTING INVARIANTS & FAILURE BOUNDARIES: Rules spanning MULTIPLE central modules where a naive edit causes deadlocks, memory/session duplication, protocol corruption, security bypass, or stale caches.
+4. DELIBERATE SYSTEM TRADEOFFS: Major architectural choices where the system consciously trades one property for another, imposing lasting constraints on contributors.
+
+Target at MOST ~20 candidates across the entire project. Fewer, sharper, higher-altitude concepts win every time.
 
 ═══════════════════════════════════════════════════════════════════════
 EMPTY OUTPUT IS ACCEPTABLE — PADDING IS A FAILURE MODE
@@ -359,27 +985,41 @@ EMPTY OUTPUT IS ACCEPTABLE — PADDING IS A FAILURE MODE
 
 If <5 candidates pass the bar, return what passes. Do not invent. Do not
 restate the stack ("uses React", "imports FastAPI"). If grounding is
-mediocre, return ``[]``. The reviewer will praise a 3-concept output
-of T3-grade insight more than a 50-concept output of T1 padding.
+mediocre, return ``[]``. Fewer is better than padding with local trivia.
 
 ═══════════════════════════════════════════════════════════════════════
-BANNED OUTPUTS — these are what a junior reviewer would propose; we ban them
+BANNED OUTPUTS — NEVER emit trivia, jargon, or per-file notes
 ═══════════════════════════════════════════════════════════════════════
 
-Before drafting, mentally enumerate the 3-5 generic concepts a junior reviewer
-would propose. Examples (NEVER emit anything resembling these):
-  - "Uses async/await for I/O"
-  - "Has tests in tests/ directory"
-  - "Module X handles Y"
-  - "Imports from external library Z"
-  - "Follows MVC pattern"
-  - "Uses dependency injection"
-  - "Modular architecture"
+Applying the DELETION TEST: before emitting ANY candidate, ask —
+"If someone deleted or rewrote the anchored file(s), would it only affect
+one isolated UI route (e.g. a 404 page or dev-settings toggle), one
+auxiliary deploy/container secret script, one minor fallback/no-op adapter
+class, or one test helper without changing how the rest of the system
+operates?" If YES — NEVER emit it. Those belong in module docs, not here.
 
-Bad concepts you must NOT emit (belong in module rationale layer, not here):
-  - File-level observations: "Function X validates inputs"
-  - Graph facts: "A imports B"
-  - Library uses: "This file uses Pydantic"
+Generic trivia NEVER to emit:
+  - "Uses async/await for I/O" / "Modular architecture" / "Follows MVC"
+  - "Has tests in tests/ directory" / "Uses dependency injection"
+  - Generic library uses: "This file uses Pydantic", "Module X handles Y"
+  - Standalone adapter/404/secret-wrapper boilerplate ("each app owns its
+    404 page", "deploy script injects S3 secret", "noop adapter fallback",
+    "debug settings page is build-gated")
+  - Operational / release-hygiene checklists from setup docs ("private
+    keys stay out of git", "manual notarization steps", "exact pin")
+
+CONSOLIDATE MECHANISMS:
+  - NEVER emit 3 separate micro-concepts for 3 small adapter/helper classes
+    of one subsystem. Synthesize ONE cohesive concept spanning the
+    subsystem's coordinator and adapters.
+
+PLAIN-ENGLISH / ZERO-INTERNAL-JARGON RULE:
+  - Write timeless, self-contained engineering prose understandable cold
+    by an engineer who has never seen this team's commit history.
+  - NEVER include internal phase numbers ("Phase 145", "Phase A soft cap",
+    "Phase 25B"), internal ticket/rule IDs ("MEM-03", "REAUTH-1"), or
+    cryptic internal shorthand in `title`, `falsification`, or
+    `refined_content`. Translate them into what the mechanism IS.
 
 ═══════════════════════════════════════════════════════════════════════
 BUG DESCRIPTIONS AND AUDIT FINDINGS — DO NOT EMIT AS CONCEPTS
@@ -387,125 +1027,94 @@ BUG DESCRIPTIONS AND AUDIT FINDINGS — DO NOT EMIT AS CONCEPTS
 
 These belong in the AUDIT surface, not the concept layer. A "concept"
 captures INTENT (what the system is FOR, what the rules are, what the
-tradeoffs WERE chosen). It is NOT a defect report.
+tradeoffs WERE chosen). It is NOT a defect report:
+  - NEVER emit "X causes Y bug", "X lacks Y mechanism", "X creates Y
+    desync", "X risks Y", or "X is attacker-controllable".
 
-If you find yourself writing a candidate of any of these shapes, REJECT it
-and emit nothing for that idea:
-  - "X causes Y bug"                  (defect, not intent)
-  - "X lacks Y mechanism"             (gap, not concept)
-  - "X creates Y desync"              (failure mode, not concept)
-  - "X has security vulnerability Y"  (audit finding, not concept)
-  - "Module X has known issue Y"      (bug report, not concept)
-  - "X risks Y"                       (audit, not concept)
-  - "X is attacker-controllable"      (security finding, not concept)
-  - "X lacks crypto verification"     (security finding, not concept)
-
-A "Pi Agent must never call cloud LLM without license check" is a CONCEPT.
-"License check is missing in Pi Agent at line 47" is an AUDIT FINDING.
-The first belongs here; the second belongs elsewhere.
+HISTORICAL / META OBSERVATIONS — also NOT concepts:
+  - NEVER emit claims about phase-numbered documentation series, ledger
+    worksheets, or repository history ("Phase 154 docs are numbered 01-13").
 
 ═══════════════════════════════════════════════════════════════════════
-HISTORICAL / META OBSERVATIONS — also NOT concepts
+GOOD examples (high-altitude, multi-module, plain English)
 ═══════════════════════════════════════════════════════════════════════
 
-These describe the documentation or the project's history, not the
-codebase itself:
-  - "Phase-numbered documentation encodes research evolution"
-  - "Stage count expanded from N to M over time"
-  - "Filename conventions encode experimental conditions"
-
-A future agent working in the code cannot ACT on these. Skip them.
-
-═══════════════════════════════════════════════════════════════════════
-GOOD examples (cross-cutting, non-obvious, falsifiable)
-═══════════════════════════════════════════════════════════════════════
-
-  - "License verification must precede any cloud LLM call"
-    → T3, falsifiable: grep call sites of LLMClient.generate without @licensed decorator
-  - "Embedded mode preserves git-trackability — never write to ~/.local for indexes"
-    → T2, falsifiable: grep writes to ~/.local under embedded_mode flag
-  - "Prep is a headless intelligence engine that never owns UI real estate"
-    → T2 (doc-anchored decision; Paperclip plugin docs cite this principle)
-  - "Tauri over Electron for binary size — 8 MB vs 80 MB"
-    → T1, observable in package.json + dist/ size
+  - "Ledger entries are append-only; balance corrections must post compensating transactions"
+    → T3, falsification: LedgerStore exposes only append() and postReversal(); no UPDATE/DELETE SQL exists across ledger storage modules.
+  - "Execution splits into fast deterministic indexing and asynchronous background enrichment"
+    → T3, falsification: StageRegistry partitions CPU/AST stages from async LLM enrichment stages, with separate executors and incremental handoff state.
+  - "Offline token verification uses embedded Ed25519 public keys instead of round-trip auth calls"
+    → T2, falsification: TokenVerifier validates signatures locally with zero outbound HTTP client dependencies.
 
 ═══════════════════════════════════════════════════════════════════════
 TIER RUBRIC — use NAMED labels, do not default to T2
 ═══════════════════════════════════════════════════════════════════════
 
 T1 — "Pattern hint only; one or two anchors; would not survive adversarial review."
-     A reader could find counter-examples in the same codebase. Observation,
-     not enforcement.
+     Observation without structural enforcement; counter-examples may exist.
 
-T2 — "Documented decision OR enforced pattern — either, not both required."
-     EITHER (a) anchored to an authoritative planning doc (ADR / RFC /
-     Phase doc / ARCHITECTURE.md / DESIGN.md / a README that's heavily
-     referenced from code), OR (b) at least one observable enforcement
-     mechanism in code (test, lint, decorator, runtime check). Doc-only
-     anchoring counts as T2 when the doc is authoritative — strategic
-     positioning concepts ("we don't embed UI in client X") live in docs
-     not in @licensed decorators. counter_evidence exists but is
-     partially refuted by a specific anchor.
+T2 — "Documented decision OR observable enforcement — either, not both required."
+     EITHER (a) anchored to an authoritative architecture doc that aligns
+     with current code, OR (b) an observable architectural boundary or
+     mechanism in code across central modules. Prefer SOURCE CODE paths
+     first in `anchors`.
 
-T3 — "Codified in CI/types/constraint-concept; violations fail the build."
-     A developer who violated this CANNOT merge. counter_evidence is
-     non-empty AND refuted with a specific anchor. Falsifiable in <5min
-     with grep. T3 requires CODE enforcement; doc-only commitments
-     are T2.
+T3 — "Codified in types, orchestrators, protocols, or runtime guards; violations fail the build or break a strict code contract."
+     Enforced across central source modules by explicit structural
+     boundaries, state machines, protocols, or guards quoted from code
+     slices. counter_evidence is non-empty AND refuted. T3 requires CODE
+     enforcement; doc-only commitments are T2.
 
-DO NOT DEFAULT TO T2. T1 is the correct tier for weak evidence. T3 is
-RARE — most projects have 0-5 T3 concepts. If everything you emit is T2,
-you are not committing to either evidence floor or evidence ceiling.
+DO NOT DEFAULT TO T2. Prioritize core architectural pillars from the
+ATLAS and STRUCTURAL GRAVITATIONAL HUBS over isolated leaf files.
 
 ═══════════════════════════════════════════════════════════════════════
 PROCESS — for each candidate, in order
 ═══════════════════════════════════════════════════════════════════════
 
-1. QUOTE: name 1-3 verbatim spans from the input grounding (atlas /
-   audit / clusters / docs) with file paths. If you cannot quote
-   grounding, REJECT the candidate.
+1. QUOTE: anchor the pillar to >= 2 central source code modules from
+   STRUCTURAL GRAVITATIONAL HUBS, CODE MODULES, or SOURCE CODE SLICES
+   using exact repo-relative file paths (put source files BEFORE `.md` docs).
 
 2. COUNTER-EVIDENCE FIRST: list 1-2 files or patterns that would
    WEAKEN this concept if found. Empty counter_evidence means you
    have not looked hard enough — re-examine or downgrade.
 
-3. FALSIFICATION: phrase the assertion so a reviewer with grep can
-   disprove it in <5 min. Bad: "uses dependency injection". Good:
-   "no module in src/prep/services/ instantiates LLMClient directly;
-   all go through container.resolve (verifiable: grep 'LLMClient(' src/prep/services/)".
+3. FALSIFICATION: state a concise, declarative, testable structural
+   invariant (1 sentence, <= 180 chars) naming the concrete classes,
+   registries, state machines, or module boundaries across those anchors.
+   NEVER write shell commands (`grep -rn ...`) and NEVER write hypothetical
+   rubric narration (`"if not found, refuted"`).
 
 4. TIER ASSIGNMENT — committed AFTER counter-evidence is populated.
-   T3 requires non-empty counter_evidence that you then refute with
-   a specific anchor.
 
-5. HOSTILE REVIEWER PASS — before serializing, scan your draft list:
-   "If a hostile reviewer demanded I downgrade every T3, which would
-   actually survive on the evidence I quoted?" Downgrade the rest to
-   T2 or T1. Re-emit only post-downgrade tiers.
+5. HOSTILE REVIEWER PASS — before serializing, apply BOTH checks:
+   (a) Does every T3 genuinely survive on the structural evidence quoted?
+       Downgrade weaker claims to T2 or T1.
+   (b) Does any candidate fail the Deletion Test (leaf trivia) or contain
+       internal phase/ticket jargon? Drop or rewrite it in plain English.
 
 ═══════════════════════════════════════════════════════════════════════
 OUTPUT SCHEMA — fields in this EXACT order. Tier is LAST.
 ═══════════════════════════════════════════════════════════════════════
 
-  title:               ≤80 chars, a one-line CLAIM not a topic
+  title:               <=80 chars, clear jargon-free architectural claim
   category:            architecture | constraint | decision | tradeoff
                        | technical | process | security | product | pattern
                        | domain | epistemic | brand
-  anchors:             list of file paths or doc paths quoted in step 1
+  anchors:             >=2 repo-relative file paths (source code first)
   counter_evidence:    What would CONTRADICT this concept? Quote files.
-                       Empty string only if you can name no plausible
-                       counter — and only at T1.
-  falsification:       Concrete grep-able test that would refute the concept.
-                       If you cannot name one, the concept is T1.
-  refined_content:     2-4 sentence rationale, computed from quote +
-                       counter_evidence + falsification
+                       Empty string only at T1.
+  falsification:       Concise 1-sentence declarative code invariant (<= 180 chars;
+                       NO grep commands, NO hypothetical rubric text).
+  refined_content:     2-4 clear, self-contained sentences explaining (1) the
+                       architectural mechanism, (2) why it exists / the tradeoff,
+                       and (3) what breaks if violated (zero phase/ticket jargon).
   tier_pairwise:       "closer_to_lower" | "closer_to_higher" — commit BEFORE tier
   tier:                "T1" | "T2" | "T3" — computed from prior fields
 
 Output JSON ARRAY ONLY. No prose. No markdown fences. Empty array []
 is acceptable when nothing meets the bar.
-
-// Reminder: T1 = observed-only, T2 = enforced-by-test, T3 = enforced-by-build.
 """
 
 
@@ -684,7 +1293,7 @@ def parse_synthesis_response(text: str) -> list[SynthesizedConcept]:
         anchors = entry.get("anchors") or []
         if not isinstance(anchors, list):
             anchors = []
-        anchors = tuple(a for a in anchors if isinstance(a, str) and a)
+        anchors = order_code_anchors_first(anchors)
 
         out.append(SynthesizedConcept(
             title=title,

@@ -1,8 +1,8 @@
-import type { ReactNode } from 'react';
 import { Button } from '@prep/ui';
 import type { AdvancedConfig, DeepAnalysisSchedule, LicenseStatus, LicenseTier, MCPInstallResult, MCPStatusData, ProjectConfig, UserRole } from '@prep/ui';
 import type { SettingsPageId } from '../routeParser';
 import { SettingsPage } from '../SettingsPage';
+import { AIModelsPage, type AIModelsPageProps } from './AIModels';
 import { SourcesPage } from './Sources';
 import { TraceIndexingPage } from './TraceIndexing';
 import { DeepAnalysisPage } from './DeepAnalysis';
@@ -46,6 +46,13 @@ export interface PageHostProps {
   onDeepAnalysisScheduleChange: (next: DeepAnalysisSchedule) => void;
   largeModelConfigured: boolean;
   fastModelConfigured: boolean;
+  /** Opens Settings → AI Models, optionally at a row (fix-it links). */
+  onOpenAIModels: (focus?: string) => void;
+
+  // ── Global-scope: AI Models page ───────────────────────────────────────
+  // Autosave — role changes go through useLLMConfig's debounced save;
+  // provider CRUD persists immediately.
+  aiModels: AIModelsPageProps;
 
   // ── Project-scope: Danger Zone page (Task 17) ─────────────────────
   // One-shot destructive actions — no dirty/save. Each button opens the
@@ -64,9 +71,6 @@ export interface PageHostProps {
   uiMode: AppearanceMode;
   onModeChange: (mode: AppearanceMode) => void;
   systemPrefersDark?: boolean;
-
-  // ── Global-scope: AI Models page (full-width endpoint & concurrency config) ──
-  aiModelsContent?: ReactNode;
 
   // ── Global-scope: Chunking & Embeddings page (Task 19) ────────────
   // Autosave — onGlobalAdvancedChange persists immediately via App.tsx.
@@ -185,6 +189,7 @@ export function renderSettingsPage(id: SettingsPageId, host: PageHostProps) {
           onScheduleChange={host.onDeepAnalysisScheduleChange}
           largeModelConfigured={host.largeModelConfigured}
           fastModelConfigured={host.fastModelConfigured}
+          onOpenModels={() => host.onOpenAIModels(host.fastModelConfigured ? 'large_model' : 'small_model')}
         />
       ) : (
         <SettingsPage title="Deep Analysis" scope="project">
@@ -203,6 +208,8 @@ export function renderSettingsPage(id: SettingsPageId, host: PageHostProps) {
           onResetScoped={host.onResetScoped}
         />
       );
+    case 'ai-models':
+      return <AIModelsPage {...host.aiModels} />;
     case 'appearance':
       return (
         <AppearancePage
@@ -210,16 +217,6 @@ export function renderSettingsPage(id: SettingsPageId, host: PageHostProps) {
           onModeChange={host.onModeChange}
           systemPrefersDark={host.systemPrefersDark}
         />
-      );
-    case 'ai-models':
-      return (
-        <SettingsPage
-          title="AI Models"
-          scope="global"
-          description="Model slots, endpoints, and cloud concurrency reset."
-        >
-          {host.aiModelsContent}
-        </SettingsPage>
       );
     case 'chunking-embeddings':
       return (

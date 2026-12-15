@@ -10,7 +10,7 @@ from prep.services.pipeline.scheduler import ComputeSlot, PipelineScheduler
 def _cloud_slot(node_id: str = "cloud:ep-test", current_limit: int = 6) -> ComputeSlot:
     return ComputeSlot(
         node_id=node_id,
-        max_concurrent=1,
+        max_concurrent=0,
         current_limit=current_limit,
         min_limit=3,
         mode="congestion_avoidance",
@@ -120,7 +120,7 @@ def test_first_backoff_records_ceiling_with_lock(monkeypatch, tmp_path) -> None:
     store_mod._store = None
 
     sched = PipelineScheduler()
-    sched.configure_node("cloud:ep-edge", max_concurrent=1)
+    sched.configure_node("cloud:ep-edge", max_concurrent=0)
     slot = sched._slots["cloud:ep-edge"]
     slot.current_limit = 16
     slot.in_flight_requests = 8
@@ -183,7 +183,7 @@ def test_locked_ceiling_blocks_growth_above(monkeypatch, tmp_path) -> None:
     store_mod._store = None
 
     sched = PipelineScheduler()
-    sched.configure_node("cloud:ep-cap", max_concurrent=1)
+    sched.configure_node("cloud:ep-cap", max_concurrent=0)
     slot = sched._slots["cloud:ep-cap"]
     slot.mode = "congestion_avoidance"
     slot.current_limit = 9
@@ -221,7 +221,7 @@ def test_lock_expires_after_ttl(monkeypatch, tmp_path) -> None:
     store_mod._store = None
 
     sched = PipelineScheduler()
-    sched.configure_node("cloud:ep-ttl", max_concurrent=1)
+    sched.configure_node("cloud:ep-ttl", max_concurrent=0)
     slot = sched._slots["cloud:ep-ttl"]
     slot.mode = "congestion_avoidance"
     slot.current_limit = 10
@@ -255,7 +255,7 @@ def test_configure_node_hydrates_lock_from_store(monkeypatch, tmp_path) -> None:
     )
 
     sched = PipelineScheduler()
-    sched.configure_node("cloud:ep-restart", max_concurrent=1)
+    sched.configure_node("cloud:ep-restart", max_concurrent=0)
     slot = sched._slots["cloud:ep-restart"]
 
     assert slot.discovered_ceiling == 12
@@ -284,7 +284,7 @@ def test_configure_node_hydrates_ceiling_only_when_unlocked(monkeypatch, tmp_pat
     store_mod.concurrency_store().save("cloud:ep-legacy", "__default__", ceiling=8)
 
     sched = PipelineScheduler()
-    sched.configure_node("cloud:ep-legacy", max_concurrent=1)
+    sched.configure_node("cloud:ep-legacy", max_concurrent=0)
     slot = sched._slots["cloud:ep-legacy"]
 
     # Ceiling hydrated as starting point, but NO lock applied.
@@ -328,7 +328,7 @@ def test_jumpstart_blocked_when_gate_not_binding(monkeypatch, tmp_path) -> None:
     store_mod._store = None
 
     sched = PipelineScheduler()
-    sched.configure_node("cloud:ep-jump", max_concurrent=1)
+    sched.configure_node("cloud:ep-jump", max_concurrent=0)
     slot = sched._slots["cloud:ep-jump"]
     slot.mode = "jumpstart"
     slot.current_limit = 10
@@ -353,7 +353,7 @@ def test_jumpstart_grows_when_gate_was_binding(monkeypatch, tmp_path) -> None:
     store_mod._store = None
 
     sched = PipelineScheduler()
-    sched.configure_node("cloud:ep-jump-ok", max_concurrent=1)
+    sched.configure_node("cloud:ep-jump-ok", max_concurrent=0)
     slot = sched._slots["cloud:ep-jump-ok"]
     slot.mode = "jumpstart"
     slot.current_limit = 10
@@ -376,7 +376,7 @@ def test_additive_increase_blocked_when_gate_not_binding(monkeypatch, tmp_path) 
     store_mod._store = None
 
     sched = PipelineScheduler()
-    sched.configure_node("cloud:ep-ca", max_concurrent=1)
+    sched.configure_node("cloud:ep-ca", max_concurrent=0)
     slot = sched._slots["cloud:ep-ca"]
     slot.mode = "congestion_avoidance"
     slot.current_limit = 10
@@ -397,7 +397,7 @@ def test_additive_increase_grows_when_gate_was_binding(monkeypatch, tmp_path) ->
     store_mod._store = None
 
     sched = PipelineScheduler()
-    sched.configure_node("cloud:ep-ca-ok", max_concurrent=1)
+    sched.configure_node("cloud:ep-ca-ok", max_concurrent=0)
     slot = sched._slots["cloud:ep-ca-ok"]
     slot.mode = "congestion_avoidance"
     slot.current_limit = 10

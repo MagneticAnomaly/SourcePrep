@@ -64,7 +64,7 @@ Investigation into the serve/build split, per-project controls, global resource 
 
 ### Proposal status (2026-11-17)
 
-[`PROPOSAL_global-orchestrator-state-machine-v2.md`](PROPOSAL_global-orchestrator-state-machine-v2.md) supersedes v1. Its independent scrutiny, [`SCRUTINY_v2_global-orchestrator-state-machine.md`](SCRUTINY_v2_global-orchestrator-state-machine.md), found 3 critical defects and 7 product questions (roadmap DEC-9). The next step is a v3 written against current `main`, after those questions are answered.
+[`PROPOSAL_global-orchestrator-state-machine-v2.md`](PROPOSAL_global-orchestrator-state-machine-v2.md) supersedes v1. Its independent scrutiny, [`SCRUTINY_v2_global-orchestrator-state-machine.md`](SCRUTINY_v2_global-orchestrator-state-machine.md), found 3 critical defects and 7 product questions (roadmap DEC-9). The questions were decided on 2026-12-01 (the table at the end of the scrutiny doc). The next step is a v3 written against current `main`.
 
 ### 3. Research Questions
 

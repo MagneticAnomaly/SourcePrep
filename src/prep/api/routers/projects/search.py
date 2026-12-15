@@ -12,8 +12,9 @@ import re as _re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException, Request
 
+from prep.api.disconnect import RequestCancelledError, get_request_cancellation_token
 from prep.api.envelope import ApiException, ok
 from prep.core.feature_gate import require_feature, FeatureGateError
 from prep.core.project_registry import project_index_dir
@@ -29,7 +30,14 @@ router = APIRouter(tags=["projects"])
 
 
 @router.post("/projects/{project_id}/search")
-def search_project(project_id: str, req: SearchRequest) -> Dict[str, Any]:
+def search_project(project_id: str, req: SearchRequest, request: Request = None) -> Dict[str, Any]:
+    cancel_tok = get_request_cancellation_token(request) if request is not None else None
+    try:
+        if cancel_tok is not None:
+            cancel_tok.raise_if_cancelled()
+    except RequestCancelledError:
+        raise HTTPException(status_code=499, detail="client disconnected") from None
+
     proj = _srv()._require_project(project_id)
     if not req.query.strip():
         raise ApiException(status_code=400, code="VALIDATION_ERROR", message="query is required")
@@ -48,6 +56,12 @@ def search_project(project_id: str, req: SearchRequest) -> Dict[str, Any]:
         score_drop_ratio=req.score_drop_ratio, mmr_lambda=req.mmr_lambda,
         exclude_paths=req.exclude_paths or None,
     )
+
+    try:
+        if cancel_tok is not None:
+            cancel_tok.raise_if_cancelled()
+    except RequestCancelledError:
+        raise HTTPException(status_code=499, detail="client disconnected") from None
 
     # ── Phase 120: Named scope filtering (replaces Phase 67 role auto-mask) ──
     from prep.core.scope_resolver import resolve_mask, path_matches_any_scope
@@ -97,8 +111,23 @@ _OBS_MAX_COUNT = 3
 # Prepend relevant active concepts as a [active concepts] section so
 # the agent's search context includes the curated "why" layer that
 # concept_store holds but the RAG path never queried.
-_CONCEPT_MAX_CHARS = 1200
-_CONCEPT_MAX_COUNT = 5
+_CONCEPT_MAX_CHARS = 1800
+_CONCEPT_MAX_COUNT = 3
+
+
+def _trim_on_boundary(text: str, max_len: int) -> str:
+    """Truncate text cleanly on a sentence or word boundary instead of mid-word."""
+    s = (text or "").strip()
+    if len(s) <= max_len:
+        return s
+    cut = s[:max_len]
+    dot = max(cut.rfind(". "), cut.rfind(".\n"))
+    if dot >= max_len // 2:
+        return cut[: dot + 1]
+    sp = cut.rfind(" ")
+    if sp >= max_len // 2:
+        return cut[:sp].rstrip(",;:") + "..."
+    return cut + "..."
 
 
 def _inject_concepts(
@@ -109,19 +138,14 @@ def _inject_concepts(
     """Prepend relevant active concepts to the context string.
 
     Returns (new_context_str, concepts_meta_dict_or_None).
-    Investigation 2026-08-22 (B-main): the primary AI search path never
-    queried concept_store, so agents never received the active concept
-    layer. This mirrors _inject_observations but for concepts.
     """
     try:
         from prep.services.concept_store import concept_store as _cs
         results = _cs.search(
-            project_id, query, limit=_CONCEPT_MAX_COUNT,
+            project_id, query, limit=_CONCEPT_MAX_COUNT + 2,
             kind="concept",
         )
-        # Filter to active concepts only — seed/triage are not yet curated
-        # enough to inject into agent context.
-        active = [c for c in results if c.status == "active"]
+        active = [c for c in results if c.status == "active"][:_CONCEPT_MAX_COUNT]
         if not active:
             return context_str, None
 
@@ -129,10 +153,11 @@ def _inject_concepts(
         chars = 0
         included = 0
         for c in active:
-            content = (c.content or "")[:200]
+            content = _trim_on_boundary(c.content or "", 420)
             cat = f"({c.category}) " if c.category != "technical" else ""
-            line = f"- {cat}{c.title}: {content}"
-            if chars + len(line) > _CONCEPT_MAX_CHARS:
+            anc = f" [anchors: {', '.join(c.anchors[:3])}]" if c.anchors else ""
+            line = f"- {cat}{c.title}{anc}: {content}"
+            if chars + len(line) > _CONCEPT_MAX_CHARS and included > 0:
                 break
             lines.append(line)
             chars += len(line)
@@ -1013,7 +1038,14 @@ def _assemble_ambient_context(
 
 
 @router.post("/projects/{project_id}/context")
-def context_project(project_id: str, req: ContextRequest) -> Dict[str, Any]:
+def context_project(project_id: str, req: ContextRequest, request: Request = None) -> Dict[str, Any]:
+    cancel_tok = get_request_cancellation_token(request) if request is not None else None
+    try:
+        if cancel_tok is not None:
+            cancel_tok.raise_if_cancelled()
+    except RequestCancelledError:
+        raise HTTPException(status_code=499, detail="client disconnected") from None
+
     proj = _srv()._require_project(project_id)
 
     idx = _srv()._get_project_layered_index(proj)
@@ -1391,6 +1423,12 @@ def context_project(project_id: str, req: ContextRequest) -> Dict[str, Any]:
     # Update boosted_files to total pool size after both routing tiers
     if _routing_meta is not None and _segment_file_paths:
         _routing_meta["boosted_files"] = len(_segment_file_paths)
+
+    try:
+        if cancel_tok is not None:
+            cancel_tok.raise_if_cancelled()
+    except RequestCancelledError:
+        raise HTTPException(status_code=499, detail="client disconnected") from None
 
     if not req.structured:
         ctx = idx.get_context(

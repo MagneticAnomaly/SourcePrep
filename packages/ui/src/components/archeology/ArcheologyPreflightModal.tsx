@@ -13,6 +13,9 @@ export interface ArcheologyPreflightModalProps {
   loading: boolean;
   onClose(): void;
   onAuthorize(args: ArcheologyAuthorizeArgs): void;
+  /** Fix-it: opens Settings → AI Models at the archeology rows. Shown when no
+   *  archeology model is assigned. */
+  onAssignModels?(): void;
   className?: string;
 }
 
@@ -45,6 +48,7 @@ export function ArcheologyPreflightModal({
   loading,
   onClose,
   onAuthorize,
+  onAssignModels,
   className,
 }: ArcheologyPreflightModalProps) {
   const [origin, setOrigin] = useState('');
@@ -103,6 +107,7 @@ export function ArcheologyPreflightModal({
       suggestedCeiling={suggestedCeiling}
       onClose={onClose}
       onAuthorize={onAuthorize}
+      onAssignModels={onAssignModels}
     />
   );
 
@@ -160,13 +165,15 @@ interface BodyProps {
   suggestedCeiling: number;
   onClose(): void;
   onAuthorize(args: ArcheologyAuthorizeArgs): void;
+  onAssignModels?(): void;
 }
 
 function PreflightBody({
   data, origin, setOrigin, acknowledged, setAcknowledged,
   windowInput, setWindowInput, ceilingInput, setCeilingInput,
-  suggestedCeiling, onClose, onAuthorize,
+  suggestedCeiling, onClose, onAuthorize, onAssignModels,
 }: BodyProps) {
+  const noModel = data.endpoint == null;
   const windowUnknown = data.window_tokens == null;
   const suppliedWindow = Number(windowInput);
   const windowAnswered = !windowUnknown || (Number.isFinite(suppliedWindow) && suppliedWindow > 0);
@@ -181,7 +188,7 @@ function PreflightBody({
 
   const consentGiven = origin.trim().length > 0 && acknowledged;
   const canAuthorize =
-    consentGiven && windowAnswered && !ceilingTooLow && !localityBlocked && !sizeBlocked;
+    consentGiven && windowAnswered && !ceilingTooLow && !localityBlocked && !sizeBlocked && !noModel;
 
   return (
     <>
@@ -206,6 +213,21 @@ function PreflightBody({
         )}
 
         {/* ── the refusals, each in its own words ── */}
+        {noModel && (
+          <Notice tone="warn" testId="archeology-preflight-no-model" icon={<AlertTriangle className="w-4 h-4" />}>
+            No model is assigned to archeology yet. It needs a model with a large context window.
+            {onAssignModels && (
+              <button
+                type="button"
+                onClick={onAssignModels}
+                data-testid="archeology-preflight-assign"
+                className="block mt-1 font-medium underline underline-offset-2 hover:no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm"
+              >
+                Assign an archeology model
+              </button>
+            )}
+          </Notice>
+        )}
         {localityBlocked && (
           <Notice tone="error" testId="archeology-preflight-locality" icon={<ShieldAlert className="w-4 h-4" />}>
             {data.locality.detail}

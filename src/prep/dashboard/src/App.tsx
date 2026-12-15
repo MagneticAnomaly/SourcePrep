@@ -236,12 +236,17 @@ function App() {
   const resolvedColorMode: 'light' | 'dark' =
     uiMode === 'system' ? (systemPrefersDark ? 'dark' : 'light') : uiMode
 
-  const openSettingsAt = useCallback((page: SettingsPageId) => {
+  const openSettingsAt = useCallback((page: SettingsPageId, focus?: string) => {
     const next = new URL(window.location.href)
     next.searchParams.set('settings', page)
+    if (focus) next.searchParams.set('focus', focus)
+    else next.searchParams.delete('focus')
     window.history.pushState(window.history.state, '', next.toString())
     window.dispatchEvent(new PopStateEvent('popstate'))
   }, [])
+  /** Settings → AI Models, optionally scrolled to one row (a role key,
+   *  `embedding`, `providers` or `archeology`). */
+  const openAIModels = useCallback((focus?: string) => openSettingsAt('ai-models', focus), [openSettingsAt])
 
   const [fastCollapsed, setFastCollapsed] = useState<boolean>(true)
   const [deepCollapsed, setDeepCollapsed] = useState<boolean>(true)
@@ -266,6 +271,7 @@ function App() {
     exploratory_testing_mode?: boolean
     developer_show_dev_panels?: boolean
   }>({})
+  const [adminPolicy, setAdminPolicy] = useState<any>(null)
 
   // ── License (hook) ─────────────────────────────────────────
   const {
@@ -288,14 +294,12 @@ function App() {
     if (licTier) project.refreshProjects()
   }, [licTier]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Open full-width Settings › AI Models when triggered via event
+  // "Open AI Gateway" events (from older surfaces) land on Settings → AI Models.
   useEffect(() => {
-    const handler = () => {
-      openSettingsAt('ai-models')
-    }
+    const handler = () => openAIModels()
     window.addEventListener('prep:open-ai-gateway', handler)
     return () => window.removeEventListener('prep:open-ai-gateway', handler)
-  }, [openSettingsAt])
+  }, [openAIModels])
 
   // ── Watch & Project Manager ─────────────────────────────────
   const watchHookPlaceholder = useRef<ReturnType<typeof useWatchSystem> | null>(null)
@@ -844,9 +848,7 @@ function App() {
     [api],
   )
 
-  const handleOpenAiGateway = useCallback(() => {
-    openSettingsAt('ai-models')
-  }, [openSettingsAt])
+  const handleOpenAiGateway = useCallback(() => openAIModels(), [openAIModels])
 
   const handleGlobalAdvancedChange = useCallback(
     (patch: Partial<AdvancedConfig>) => {
@@ -934,12 +936,13 @@ function App() {
     return () => clearInterval(interval)
   }, [isConnected, api])
 
-  // License periodic validation
+  // License periodic validation + admin policy fetch
   useEffect(() => {
     if (!isConnected) return
     const validate = () => {
       api.validateLicense().catch(() => {})
     }
+    api.getAdminPolicy().then(setAdminPolicy).catch(() => {})
     validate()
     const interval = setInterval(validate, 60 * 60 * 1000)
     return () => clearInterval(interval)
@@ -1171,7 +1174,7 @@ function App() {
       setInspectorMode('files')
       setAuxOpen(false)
     },
-    onOpenAiModelsSettings: handleOpenAiGateway,
+    onOpenAiModelsSettings: openAIModels,
     search: {
       query,
       setQuery,
@@ -1768,6 +1771,34 @@ function App() {
             onDeepAnalysisScheduleChange: setDeepAnalysisSchedule,
             largeModelConfigured: !!(llmConfig.large_model?.endpoint_id && llmConfig.large_model?.model),
             fastModelConfigured: !!(llmConfig.small_model?.endpoint_id && llmConfig.small_model?.model),
+            onOpenAIModels: openAIModels,
+            aiModels: {
+              config: llmConfig,
+              onConfigChange: handleLLMConfigChange,
+              onAddEndpoint: handleAddEndpoint,
+              onEditEndpoint: handleEditEndpoint,
+              onDeleteEndpoint: handleDeleteEndpoint,
+              onTestEndpoint: handleTestEndpoint,
+              onFetchModels: handleFetchModels,
+              onFetchCloudModels: handleFetchCloudModels,
+              onTestModel: handleTestModel,
+              onClearTestResult: handleClearTestResult,
+              onHFDownload: handleDownloadModel,
+              availableModels,
+              modelDetails,
+              loadingModels,
+              cloudModels,
+              loadingCloudModels,
+              testingSlot,
+              testResults,
+              computeNodes,
+              adminPolicy,
+              schedulerStatus,
+              baseUrl: api.baseUrl,
+              readOnlyReason: isDaemonUnhealthy
+                ? 'The SourcePrep daemon is offline \u2014 showing your saved settings. Changes are paused until it reconnects.'
+                : null,
+            },
             pipelineRunning: settingsPipelineRunning,
             onRebuildScoped: (scope) => {
               if (scope === 'all') {
@@ -1790,7 +1821,6 @@ function App() {
             uiMode,
             onModeChange: handleUiModeChange,
             systemPrefersDark,
-            aiModelsContent: auxViews.aiModelsSettingsView,
             globalAdvanced,
             onGlobalAdvancedChange: handleGlobalAdvancedChange,
             maxActiveProjects,
@@ -2051,6 +2081,7 @@ function App() {
         loading={preflightLoading}
         onClose={closePreflight}
         onAuthorize={authorizePreflight}
+        onAssignModels={() => { closePreflight(); openAIModels('archeology') }}
       />
 
       <ConfirmDialog

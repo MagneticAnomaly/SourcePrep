@@ -25,6 +25,22 @@ class ProjectNotFound(ProjectRegistryError):
     pass
 
 
+class ProjectPointerMismatch(ProjectRegistryError):
+    """Raised when the target directory's pointer belongs to a different project."""
+
+    def __init__(self, foreign_id: str) -> None:
+        super().__init__(f"Directory pointer belongs to another project: {foreign_id}")
+        self.foreign_id = foreign_id
+
+
+class ProjectUnverified(ProjectRegistryError):
+    """Raised when relinking to a directory without a matching pointer and confirm=False."""
+
+    def __init__(self, path: str) -> None:
+        super().__init__(f"No matching .sourceprep/project.json marker found at {path}")
+        self.path = path
+
+
 @dataclass(frozen=True)
 class Project:
     id: str
@@ -275,6 +291,96 @@ class ProjectRegistry:
         if row is None:
             return None
         return self._row_to_project(row)
+
+    def get_project_by_path(self, path: str | Path) -> Optional[Project]:
+        """Looks up a registered project by its resolved filesystem path."""
+        resolved = str(Path(path).expanduser().resolve())
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT id, name, path, mode, config, created_at, updated_at FROM projects WHERE path = ?",
+                (resolved,),
+            ).fetchone()
+        if row is None:
+            return None
+        return self._row_to_project(row)
+
+    def set_path(
+        self,
+        project_id: str,
+        new_path: str | Path,
+        *,
+        confirm: bool = False,
+        touch: bool = True,
+    ) -> Project:
+        """Relinks ``project_id`` to ``new_path`` with pointer verification."""
+        existing = self.get_project(project_id)
+        if existing is None:
+            raise ProjectNotFound(project_id)
+
+        old_resolved = Path(existing.path).expanduser().resolve()
+        new_resolved = Path(new_path).expanduser().resolve()
+        if not new_resolved.is_dir():
+            raise ProjectRegistryError(f"Directory does not exist: {new_resolved}")
+        if new_resolved == old_resolved:
+            return existing
+
+        collision = self.get_project_by_path(new_resolved)
+        if collision is not None and collision.id != existing.id:
+            raise ProjectAlreadyExists(str(new_resolved))
+
+        pointer = read_project_pointer(new_resolved)
+        if pointer is not None:
+            if pointer.get("id") != existing.id:
+                raise ProjectPointerMismatch(str(pointer.get("id")))
+        elif not confirm:
+            raise ProjectUnverified(str(new_resolved))
+
+        now = _now_iso() if touch else existing.updated_at
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE projects SET path = ?, updated_at = ? WHERE id = ?",
+                (str(new_resolved), now, str(project_id)),
+            )
+
+        def _remap_included_paths(cfg: Dict[str, Any]) -> Dict[str, Any]:
+            inc = cfg.get("included_paths")
+            if not isinstance(inc, list) or not inc:
+                return dict(cfg)
+            remapped: List[str] = []
+            changed = False
+            for item in inc:
+                if not isinstance(item, str):
+                    continue
+                raw_p = Path(item)
+                if raw_p.is_absolute():
+                    resolved_item = raw_p.expanduser().resolve()
+                    try:
+                        rel = resolved_item.relative_to(old_resolved)
+                        remapped.append(str(new_resolved / rel))
+                        changed = True
+                        continue
+                    except ValueError:
+                        pass
+                remapped.append(item)
+            if not changed:
+                return dict(cfg)
+            out = dict(cfg)
+            out["included_paths"] = remapped
+            return out
+
+        updated = self.mutate_config(project_id, _remap_included_paths, touch=touch)
+
+        # Unlink only the stale pointer file at the old directory (never rmtree .sourceprep).
+        try:
+            if old_resolved.is_dir():
+                old_ptr = read_project_pointer(old_resolved)
+                if old_ptr and old_ptr.get("id") == existing.id:
+                    (old_resolved / ".sourceprep" / _POINTER_FILENAME).unlink(missing_ok=True)
+        except Exception:
+            pass
+
+        ensure_prep_pointer(updated)
+        return updated
 
     def list_projects(self) -> List[Project]:
         with self._connect() as conn:

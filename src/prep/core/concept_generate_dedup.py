@@ -45,17 +45,26 @@ def load_or_build_docs_grounding(
     idx_dir: Path,
     project_root: Path,
     rebuild_if_missing: bool = True,
+    force_rebuild: bool = False,
     top_n: int = 30,
 ) -> DocsGrounding:
     """Read ``<idx_dir>/docs_grounding.json`` or build it.
 
     The file is the T1 output. Generate workers depend on it for
-    rich planning-doc grounding. We keep the build side here so a
-    fresh project with no atlas yet can still feed the synthesizer
-    the convention-name and folder-concentration signals.
+    rich planning-doc grounding. Rebuilds automatically when
+    ``force_rebuild=True`` or when ``atlas_markdown_links.json`` is
+    newer than ``docs_grounding.json`` on disk.
     """
     out_path = idx_dir / "docs_grounding.json"
-    if out_path.is_file():
+    links_path = idx_dir / "atlas_markdown_links.json"
+    stale_vs_links = False
+    if out_path.is_file() and links_path.is_file():
+        try:
+            stale_vs_links = links_path.stat().st_mtime > out_path.stat().st_mtime
+        except OSError:
+            stale_vs_links = False
+
+    if out_path.is_file() and not force_rebuild and not stale_vs_links:
         try:
             import json
             data = json.loads(out_path.read_text(encoding="utf-8"))
@@ -108,6 +117,53 @@ def _from_dict(data: dict) -> DocsGrounding:
 # ── Cross-worker dedup ──────────────────────────────────────────────
 
 
+_DOC_EXTENSIONS = (".md", ".markdown", ".rst", ".txt")
+
+
+def _clean_anchor_for_dedup(raw: str) -> str:
+    """Normalize an anchor string by stripping inline quotes or line suffixes."""
+    s = (raw or "").strip()
+    if ": " in s:
+        s = s.split(": ", 1)[0].strip()
+    if "#" in s:
+        s = s.split("#", 1)[0].strip()
+    if s.startswith("./"):
+        s = s[2:]
+    return s
+
+
+def _is_doc_anchor(path_str: str) -> bool:
+    low = path_str.lower()
+    return low.endswith(_DOC_EXTENSIONS)
+
+
+def _merge_cluster_anchors(
+    winner: SynthesizedConcept,
+    members: list[SynthesizedConcept],
+    max_anchors: int = 6,
+) -> tuple[str, ...]:
+    """Preserve all winner anchors while absorbing additional code anchors
+    from merged sibling concepts so cross-worker dedup never drops code grounding.
+    """
+    seen: list[str] = []
+    for a in winner.anchors:
+        ca = _clean_anchor_for_dedup(a)
+        if ca and ca not in seen:
+            seen.append(ca)
+    for m in members:
+        if m is winner:
+            continue
+        for a in m.anchors:
+            ca = _clean_anchor_for_dedup(a)
+            if ca and ca not in seen and not _is_doc_anchor(ca):
+                seen.append(ca)
+                if len(seen) >= max_anchors:
+                    break
+        if len(seen) >= max_anchors:
+            break
+    return tuple(seen) if seen else winner.anchors
+
+
 def dedupe_swarm_outputs(
     concepts: Iterable[SynthesizedConcept],
     *,
@@ -116,29 +172,37 @@ def dedupe_swarm_outputs(
 ) -> list[SynthesizedConcept]:
     """Collapse near-duplicates that two workers produced independently.
 
-    Uses ``concept_clustering.cluster_concepts`` (the existing Phase 125
-    T1 primitive) on the worker outputs. Within each cluster we keep
-    the highest-tier candidate (T3 > T2 > T1, ties broken by anchor
-    count). Singletons pass through unchanged.
-
-    Anchor-overlap clustering is what the Phase 125 architecture relies
-    on — same logic, applied here at the worker output layer rather
-    than the rationale layer.
+    Combines ``concept_clustering.cluster_concepts`` (shared-anchor +
+    high-Jaccard title clustering) with a cross-category paraphrase check
+    so two category workers emitting the same underlying invariant with
+    paraphrased titles and 1 shared anchor collapse cleanly into the
+    strongest representative.
     """
+    from dataclasses import replace as _dc_replace
+    from .concept_clustering import _jaccard, _tokenize, _UnionFind
+
     items = list(concepts)
     if len(items) < 2:
         return items
 
-    # Convert to ConceptInput shape (the clusterer's input format).
-    # Use list index as id so we can map cluster results back.
+    # Sort deterministically before clustering so tie-breaks never depend
+    # on ThreadPoolExecutor completion order.
+    indexed_items = list(enumerate(items))
+    cleaned_anchors = [
+        tuple(
+            ca for ca in (_clean_anchor_for_dedup(a) for a in c.anchors) if ca
+        )
+        for c in items
+    ]
+
     inputs = [
         ConceptInput(
             id=str(i),
             title=c.title,
             confidence=TIER_TO_CONFIDENCE.get(c.tier, 0.0),
-            anchors=list(c.anchors),
+            anchors=cleaned_anchors[i],
         )
-        for i, c in enumerate(items)
+        for i, c in indexed_items
     ]
     report = cluster_concepts(
         inputs,
@@ -146,25 +210,123 @@ def dedupe_swarm_outputs(
         title_jaccard_threshold=title_jaccard_threshold,
     )
 
-    # Walk multi-member clusters. Override the clusterer's confidence-based
-    # pick with our own (tier, anchor_count, title_length) pick — synthesizer
-    # tier is a stronger quality signal than the float-cast confidence.
-    shadows: set[str] = set()
+    uf = _UnionFind([str(i) for i in range(len(items))])
     for cluster in report.clusters:
-        if cluster.member_count < 2:
+        for sid in cluster.shadow_ids:
+            uf.union(cluster.representative_id, sid)
+
+    # Second pass: catch cross-worker paraphrases that share >=1 anchor with
+    # moderate title/body overlap, or have very high title+body token overlap.
+    extra_stop = frozenset({"content", "concept", "codebase", "project", "system", "module", "file", "files"})
+
+    def _stem_set(tokens: frozenset[str]) -> frozenset[str]:
+        out_s: set[str] = set()
+        for tok in tokens:
+            if tok in extra_stop:
+                continue
+            if len(tok) >= 5 and tok.endswith("s") and not tok.endswith("ss"):
+                out_s.add(tok[:-1])
+            else:
+                out_s.add(tok)
+        return frozenset(out_s)
+
+    title_tokens = [_stem_set(_tokenize(c.title)) for c in items]
+    body_tokens = [
+        _stem_set(_tokenize(c.title) | _tokenize(c.refined_content or c.content))
+        for c in items
+    ]
+    anchor_sets = [frozenset(a) for a in cleaned_anchors]
+    code_anchor_sets = [
+        frozenset(a for a in anc if not _is_doc_anchor(a))
+        for anc in cleaned_anchors
+    ]
+
+    for i in range(len(items)):
+        for j in range(i + 1, len(items)):
+            if uf.find(str(i)) == uf.find(str(j)):
+                continue
+            shared_all = len(anchor_sets[i] & anchor_sets[j])
+            shared_code = len(code_anchor_sets[i] & code_anchor_sets[j])
+            t_jac = _jaccard(title_tokens[i], title_tokens[j])
+            b_jac = _jaccard(body_tokens[i], body_tokens[j])
+            is_dup = False
+            # Single-file cap: multiple single-anchor candidates pointing exclusively
+            # to the exact same file belong in module_rationale, not N project concepts.
+            if (
+                len(cleaned_anchors[i]) == 1
+                and len(cleaned_anchors[j]) == 1
+                and cleaned_anchors[i] == cleaned_anchors[j]
+            ):
+                is_dup = True
+            elif shared_code >= 1 and (t_jac >= 0.28 or b_jac >= 0.36):
+                is_dup = True
+            elif shared_all >= 1 and (t_jac >= 0.32 or (t_jac >= 0.20 and b_jac >= 0.38)):
+                is_dup = True
+            elif t_jac >= 0.52 or (t_jac >= 0.36 and b_jac >= 0.45):
+                is_dup = True
+            if is_dup:
+                uf.union(str(i), str(j))
+
+    _CATEGORY_PRIORITY: dict[str, int] = {
+        "constraint": 4,
+        "architecture": 4,
+        "security": 3,
+        "decision": 2,
+        "tradeoff": 2,
+        "technical": 1,
+        "pattern": 1,
+        "domain": 1,
+        "product": 1,
+        "process": 0,
+        "epistemic": 0,
+        "brand": 0,
+    }
+
+    shadows: set[int] = set()
+    merged_replacements: dict[int, SynthesizedConcept] = {}
+    for comp_ids in uf.components().values():
+        if len(comp_ids) < 2:
             continue
-        member_ids = (cluster.representative_id, *cluster.shadow_ids)
-        cluster_items = [items[int(mid)] for mid in member_ids]
-        winner = max(
-            cluster_items,
-            key=lambda c: (
-                TIER_TO_CONFIDENCE.get(c.tier, 0.0),
-                len(c.anchors),
-                len(c.title),
+        idxs = [int(mid) for mid in comp_ids]
+        winner_idx = max(
+            idxs,
+            key=lambda k: (
+                TIER_TO_CONFIDENCE.get(items[k].tier, 0.0),
+                len(code_anchor_sets[k]),
+                len(items[k].anchors),
+                _CATEGORY_PRIORITY.get(items[k].category, 0),
+                len(items[k].title),
+                items[k].title,
             ),
         )
-        for mid in member_ids:
-            if items[int(mid)] is not winner:
-                shadows.add(mid)
+        cluster_members = [items[k] for k in idxs]
+        merged_anchors = _merge_cluster_anchors(items[winner_idx], cluster_members)
+        best_structural = max(
+            cluster_members,
+            key=lambda m: _CATEGORY_PRIORITY.get(m.category, 0),
+        )
+        new_category = items[winner_idx].category
+        if (
+            _CATEGORY_PRIORITY.get(new_category, 0) <= 1
+            and _CATEGORY_PRIORITY.get(best_structural.category, 0) >= 3
+        ):
+            new_category = best_structural.category
+        if (
+            merged_anchors != items[winner_idx].anchors
+            or new_category != items[winner_idx].category
+        ):
+            merged_replacements[winner_idx] = _dc_replace(
+                items[winner_idx],
+                anchors=merged_anchors,
+                category=new_category,
+            )
+        for k in idxs:
+            if k != winner_idx:
+                shadows.add(k)
 
-    return [c for i, c in enumerate(items) if str(i) not in shadows]
+    out: list[SynthesizedConcept] = []
+    for i, c in enumerate(items):
+        if i in shadows:
+            continue
+        out.append(merged_replacements.get(i, c))
+    return out

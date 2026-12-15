@@ -76,89 +76,102 @@ def _stable_antibody_id(
     return hashlib.sha256(key.encode("utf-8")).hexdigest()[:12]
 
 
-def suggest_antibody(concept: Dict[str, Any]) -> Optional[Antibody]:
-    """Suggest an antibody from a concept, if derivable.
+_DOC_EXTS = (".md", ".markdown", ".rst", ".txt")
 
-    Only ``kind='concept'`` constraint/architecture rows with anchors
-    are candidates. ``module_rationale`` rows are skipped to keep the
-    immune system tied to curated cross-cutting axioms, not bulk
-    per-module observations. Archived/superseded/deprecated concepts
-    skip derivation. The derived antibody inherits the concept's status
-    (active concepts produce firing antibodies; seed/testing/proposed
-    concepts produce testing antibodies that still require manual
-    promotion). The antibody ID is a stable hash so re-derivation
-    upserts the existing row instead of creating duplicates.
-    Returns None if the concept can't produce a useful antibody.
-    """
-    # Phase 125b layer filter — only the small curated layer derives.
-    # Default to the derivable kind so legacy concept dicts without an
-    # explicit kind field still produce antibodies.
+
+def _select_code_anchors(anchors: List[str]) -> List[str]:
+    """Return non-doc code/config anchors; skip prose docs so antibodies never watch .md files."""
+    cleaned = [a.strip() for a in anchors if isinstance(a, str) and a.strip()]
+    if not cleaned:
+        return []
+    return [a for a in cleaned if not a.lower().endswith(_DOC_EXTS)]
+
+
+def _clean_antibody_note(assertion: str, content: str) -> str:
+    """Avoid surfacing raw hypothetical grep commands inside runtime immune alerts."""
+    a = (assertion or "").strip().strip("_")
+    if a and not a.lower().startswith(("grep ", "run `grep", "run grep", "rg ", "without grounding")):
+        return a[:220]
+    c = (content or "").strip()
+    return c[:200] if c else a[:200]
+
+
+def suggest_antibody(concept: Dict[str, Any], *, target_override: Optional[str] = None) -> Optional[Antibody]:
+    """Suggest an antibody from a concept, if derivable."""
     kind = concept.get("kind", _DERIVABLE_KIND)
     if kind != _DERIVABLE_KIND:
         return None
 
     category = concept.get("category", "")
-    if category not in ("constraint", "architecture"):
-        return None
+    confidence = float(concept.get("confidence") or 0.0)
+    assertion = (concept.get("assertion") or "").strip()
 
     concept_status = concept.get("status", "seed")
     if concept_status in _SKIP_DERIVATION_STATUSES:
         return None
 
     anchors = concept.get("anchors", [])
-    if not anchors:
+    selected_anchors = _select_code_anchors(anchors)
+    if not selected_anchors:
         return None
+    has_code_anchor = any(
+        isinstance(a, str) and a.strip() and not a.strip().lower().endswith(_DOC_EXTS)
+        for a in anchors
+    )
+    is_structural_category = category in ("constraint", "architecture", "security")
+    is_t3_code_invariant = confidence >= 0.90 and bool(assertion) and has_code_anchor
+    if not (is_structural_category or is_t3_code_invariant):
+        return None
+    target_anchor = target_override or selected_anchors[0]
 
     title = concept.get("title", "")
     assertion = concept.get("assertion", "")
     content = concept.get("content", "")
     concept_id = concept.get("id", "")
 
-    # Try to derive trigger from assertion or content
     text = assertion or content
     if not text:
         return None
 
+    note = _clean_antibody_note(assertion, content)
     antibody_status = _antibody_status_for_concept(concept_status)
 
-    # Detect import restriction patterns
     import_pattern = _extract_import_pattern(text)
     if import_pattern:
         severity = Severity.REVIEW if category == "constraint" else Severity.WARN
         return Antibody(
             id=_stable_antibody_id(
-                concept_id, TriggerType.IMPORT_ADDED, anchors[0], import_pattern,
+                concept_id, TriggerType.IMPORT_ADDED, target_anchor, import_pattern,
             ),
             name=f"Guard: {title}",
             source_concept_id=concept_id,
             trigger=Trigger(
                 type=TriggerType.IMPORT_ADDED,
-                target=anchors[0],
+                target=target_anchor,
                 pattern=import_pattern,
             ),
             response=Response(
                 type=ResponseType.AMBIENT_INJECT,
-                message=f"Potential violation of '{title}': {assertion or content[:100]}",
+                message=f"Potential violation of '{title}': {note}",
             ),
             severity=severity,
             status=antibody_status,
         )
 
-    # Default: watch for any modification to anchored files
     severity = Severity.INFORM if category == "architecture" else Severity.WARN
     return Antibody(
         id=_stable_antibody_id(
-            concept_id, TriggerType.FILE_MODIFIED, anchors[0],
+            concept_id, TriggerType.FILE_MODIFIED, target_anchor,
         ),
         name=f"Watch: {title}",
         source_concept_id=concept_id,
         trigger=Trigger(
             type=TriggerType.FILE_MODIFIED,
-            target=anchors[0],
+            target=target_anchor,
         ),
         response=Response(
             type=ResponseType.AMBIENT_INJECT,
-            message=f"File modified — concept '{title}' applies here: {assertion or content[:100]}",
+            message=f"File modified — concept '{title}' applies here: {note}",
         ),
         severity=severity,
         status=antibody_status,
@@ -200,10 +213,18 @@ def _extract_import_pattern(text: str) -> Optional[str]:
 
 
 def derive_antibodies_for_project(concepts: List[Dict[str, Any]]) -> List[Antibody]:
-    """Derive antibody suggestions for all derivable concepts in a project."""
-    antibodies = []
+    """Derive antibody suggestions for all derivable concepts in a project.
+
+    Covers up to 3 code anchors per concept so multi-file invariants fire on
+    whichever participating source file is edited, rather than only anchors[0].
+    """
+    antibodies: List[Antibody] = []
     for c in concepts:
-        ab = suggest_antibody(c)
-        if ab is not None:
-            antibodies.append(ab)
+        code_targets = _select_code_anchors(c.get("anchors", []))[:3]
+        if not code_targets:
+            continue
+        for target in code_targets:
+            ab = suggest_antibody(c, target_override=target)
+            if ab is not None:
+                antibodies.append(ab)
     return antibodies

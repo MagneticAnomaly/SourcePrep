@@ -135,6 +135,37 @@ plausible-tags.txt
 # Git worktrees (isolated workspaces — never tracked)
 .claude/worktrees/
 
+# Agent tooling under the MagneticAnomaly site: nested git worktrees,
+# local settings and installed skills. A `git add -A` would stage all of it.
+/websites/MagneticAnomaly/.claude/
+/websites/MagneticAnomaly/.agents/
+
+# Skill symlinks that point to absolute paths on one machine. The skills
+# tracked under .agents/skills are real directories and are not listed here.
+/.agents/skills/code-documentation
+/.agents/skills/copy-editing
+/.agents/skills/copywriting
+/.agents/skills/copywriting-cta
+/.agents/skills/copywriting-hooks
+/.agents/skills/documentation-writer
+/.agents/skills/impeccable
+/.agents/skills/natural-writing
+/.agents/skills/technical-article-writer
+/.claude/skills/impeccable
+
+# Skills installed on one machine that carry no licence file. The skills
+# tracked under .claude/skills are written for this repo.
+/.claude/skills/code-documentation/
+/.claude/skills/copy-editing/
+/.claude/skills/copywriting/
+/.claude/skills/copywriting-cta/
+/.claude/skills/copywriting-hooks/
+/.claude/skills/natural-writing/
+/.claude/skills/technical-article-writer/
+
+# Impeccable live-session state (pid, port, heartbeat)
+/.impeccable/questions/
+
 # Archived one-off scripts (patches, debug, benchmarks, research)
 archive/
 

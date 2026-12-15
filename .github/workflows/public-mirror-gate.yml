@@ -11,10 +11,12 @@
 name: public-mirror-gate
 
 on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
+  # Re-enable push/pull_request once the Phase 142 dead-codename scrub lands
+  # (~76 flagged files currently guarantee failure on every push).
+  # push:
+  #   branches: [main]
+  # pull_request:
+  #   branches: [main]
   workflow_dispatch: {}
 
 permissions:

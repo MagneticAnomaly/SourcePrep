@@ -41,6 +41,8 @@ export interface DeepAnalysisSettingsProps {
   onScheduleChange: (schedule: DeepAnalysisSchedule) => void;
   largeModelConfigured?: boolean;
   fastModelConfigured?: boolean;
+  /** When provided, the model warnings link straight to Settings → AI Models. */
+  onOpenModels?: () => void;
   className?: string;
 }
 
@@ -82,6 +84,7 @@ export function DeepAnalysisSettings({
   onScheduleChange,
   largeModelConfigured = false,
   fastModelConfigured = false,
+  onOpenModels,
   className,
 }: DeepAnalysisSettingsProps) {
   const update = (patch: Partial<DeepAnalysisSchedule>) =>
@@ -95,6 +98,14 @@ export function DeepAnalysisSettings({
           <Info className="w-4 h-4 shrink-0 mt-0.5" />
           <span className="text-xs">
             Configure a model in <strong>AI Models</strong> settings to enable deep analysis.
+            {onOpenModels && (
+              <>
+                {' '}
+                <button type="button" onClick={onOpenModels} className="underline underline-offset-2 hover:no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm">
+                  Assign a model
+                </button>
+              </>
+            )}
           </span>
         </div>
       )}
@@ -103,6 +114,14 @@ export function DeepAnalysisSettings({
           <Info className="w-4 h-4 shrink-0 mt-0.5" />
           <span className="text-xs">
             Using <strong>Fast Model</strong> for deep analysis. For best results, configure a <strong>Thinking Model</strong> (reasoning-capable).
+            {onOpenModels && (
+              <>
+                {' '}
+                <button type="button" onClick={onOpenModels} className="underline underline-offset-2 hover:no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm">
+                  Choose a deep reasoning model
+                </button>
+              </>
+            )}
           </span>
         </div>
       )}

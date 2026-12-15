@@ -353,4 +353,17 @@ describe('ProjectRowIndicators — contract', () => {
     // future edit adds and nothing renders yet.
     expect(CODE).not.toMatch(/opacity-\d/);
   });
+
+  it('renders the unlinked glyph iff path_exists === false', () => {
+    const { rerender } = render(<ProjectRowIndicators project={project()} />);
+    expect(screen.queryByRole('img', { name: 'Project folder not found' })).toBeNull();
+
+    rerender(<ProjectRowIndicators project={project({ path_exists: true })} />);
+    expect(screen.queryByRole('img', { name: 'Project folder not found' })).toBeNull();
+
+    rerender(<ProjectRowIndicators project={project({ path_exists: false })} />);
+    const glyph = screen.getByRole('img', { name: 'Project folder not found' });
+    expect(glyph).toBeInTheDocument();
+    expect(classOf(glyph)).toContain('text-error');
+  });
 });

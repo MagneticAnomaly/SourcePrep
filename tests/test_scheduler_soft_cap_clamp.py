@@ -38,6 +38,7 @@ def test_cloud_slot_clamps_at_max_concurrent_when_current_limit_lower() -> None:
         max_concurrent=10,
         current_limit=4,
         min_limit=3,
+        supports_auto_detect=True,
     )
     assert slot.dynamic_capacity == 4
 

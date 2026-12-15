@@ -1,6 +1,6 @@
 # Scrutiny of the S0 v2 proposal
 
-**Status:** independent scrutiny pass, 2026-11-17. **Verdict: needs a v3.** Not ready for external review or implementation.
+**Status:** independent scrutiny pass, 2026-11-17. **Verdict: needs a v3.** Not ready for external review or implementation. The seven product questions at the end were decided on 2026-12-01 (DEC-9), so v3 can start.
 **Subject:** [`PROPOSAL_global-orchestrator-state-machine-v2.md`](PROPOSAL_global-orchestrator-state-machine-v2.md) (draft 2026-11-14, code baseline `46ad74e9`).
 **Method:** a fresh agent that had not seen the proposal being written read it against the code at `327e2cf8`. It was read-only on git and ran in an isolated worktree. The orchestrator, scheduler, state machine and recovery files are unchanged through `8c6dcd33`, so the line numbers below hold on local `main`. The session that commissioned the pass re-read the code behind the three critical findings (S0-D1, S0-D2 (a), S0-D3) and confirmed each one.
 
@@ -60,7 +60,9 @@ It also keeps pause ownership in a new store when S1 and the pause marker alread
 - Watcher pending paths fire promptly after resume.
 - A user Cancel of a held queued run removes its queue entry.
 
-## Questions for Eric before v3
+## Product questions (DEC-9, decided 2026-12-01)
+
+Eric accepted the recommended answer to each question on 2026-12-01. The questions:
 
 1. Should a global pause keep the requested chain going (park the next group), or end the pipeline at the group boundary?
 2. If a user pauses a run that Pause All already paused, does the user take ownership, so that Resume All leaves it paused?
@@ -70,4 +72,14 @@ It also keeps pause ownership in a new store when S1 and the pause marker alread
 6. With a corrupt S0 state file, are manual starts blocked too?
 7. Should DEGRADED and EMERGENCY stay out of Phase A?
 
-Recommendations, for the v3 author to confirm: (1) park, since a user's Run should still reach finalize; (2) yes, the later explicit action wins; (3) gate both, since the Compact view offers one control; (4) cancel the slot after a fixed deadline, keeping S1 PAUSED; (5) convert to PAUSED, which is simpler and survives restart; (6) allow manual starts, refuse automatic ones; (7) yes, defer them to Phase D.
+The decisions v3 must implement:
+
+| # | Decision | Why |
+|---|---|---|
+| 1 | A global pause **parks the next group**. After Resume All the requested chain continues. | A user's Run should still reach finalize. |
+| 2 | A user's Pause on a run that Pause All paused **takes ownership**. Resume All leaves that run paused. | The later, explicit action wins. |
+| 3 | Pause All **covers archeology and the CodeIndex build**. Both are gated and counted in the drain. | The dashboard offers one global control. |
+| 4 | The drain has a **fixed deadline**. When it passes, S0 cancels only the build slot; the run stays PAUSED and S0-owned, and the worker's in-flight batch is lost. | Waiting indefinitely can never end, and cancelling the run would destroy work the user asked for. v3 sets the value (the existing pause flush waits 30 s). |
+| 5 | A held queued run is **converted to PAUSED** and loses its FIFO position. | Simpler than a hold-plus-pump design, and it survives a restart. |
+| 6 | With a corrupt S0 state file, **manual starts are allowed and automatic starts are refused**. | The user can always get work done; nothing starts unattended in an unknown state. |
+| 7 | **DEGRADED and EMERGENCY stay out of Phase A** and are deferred to Phase D. | Nothing triggers them before the LLM probe exists. |

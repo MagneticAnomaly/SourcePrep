@@ -70,6 +70,7 @@ class SearchConceptsRequest(BaseModel):
     query: str
     limit: int = 10
     include_archived: bool = False
+    kind: Optional[str] = "concept"
 
 
 def _calculate_coverage(project_id: str, store) -> Dict[str, Any]:
@@ -197,14 +198,16 @@ async def concept_stats(project_id: str):
 
 @router.post("/projects/{project_id}/concepts/search")
 async def search_concepts(project_id: str, body: SearchConceptsRequest):
-    """Search concepts by title and content."""
+    """Search concepts by title, content, tags, and anchors."""
     _require_project(project_id)
     store = _get_store()
+    resolved_kind = None if body.kind in (None, "", "all") else body.kind
     results = store.search(
         project_id,
         query=body.query,
         limit=body.limit,
         include_archived=body.include_archived,
+        kind=resolved_kind,
     )
     return ok({
         "concepts": [c.to_dict() for c in results],

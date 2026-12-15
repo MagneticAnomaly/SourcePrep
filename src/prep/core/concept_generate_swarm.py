@@ -70,7 +70,17 @@ _GEN_SWARM_MANIFEST_FILENAME = "concept_generate_manifest.json"
 #       (B) BUG DESCRIPTION / AUDIT FINDING explicitly BANNED
 #       (C) T2 relaxed to allow doc-only anchoring
 #       (D) rationale grounding includes content + bumped to top-200
-_GEN_PROMPT_REVISION = 2
+#   revision 3 — Concepts overhaul (2026-12):
+#       (A) subsystem-balanced rationale clustering + code module summaries
+#       (B) meaningful declaration/implementation source slices
+#       (C) declarative invariants (no grep shell scripts) + boilerplate ban
+#       (D) cross-worker paraphrase dedup + code-first anchor ordering
+#   revision 4 — structural category preservation across cross-worker dedup
+#   revision 5 — deep subsystem bucketing + archive/stale-phase rationale filtering
+#   revision 6 — graph centrality + segmented atlas + Day-1 pillar prompt + curator
+#   revision 7 — combined fan-in + coordinator fan-out spine weighting
+#   revision 8 — exclude story/barrel clutter from cross-subsystem hub spine
+_GEN_PROMPT_REVISION = 8
 
 
 def _read_gen_swarm_manifest(idx_dir: Optional[Path]) -> Optional[dict]:
@@ -116,6 +126,8 @@ class GenerateSwarmReport:
     candidates_emitted_total: int = 0
     candidates_after_dedup: int = 0
     saved: int = 0
+    requested_capacity: Optional[int] = None
+    effective_max_workers: int = 0
     skipped: int = 0
     failed_workers: list[str] = field(default_factory=list)
     elapsed_seconds: float = 0.0
@@ -144,6 +156,7 @@ def synthesize_concepts_swarm(
     dry_run: bool = False,
     save: bool = True,
     force: bool = False,
+    max_workers: Optional[int] = None,
 ) -> GenerateSwarmReport:
     """Run the Generate swarm and (optionally) persist deduped output.
 
@@ -188,6 +201,7 @@ def synthesize_concepts_swarm(
     # Mirrors Phase 125b's single-call freshness check but reads/writes
     # its own manifest file so a 125b → 125c upgrade doesn't wrongly
     # short-circuit on the legacy artifact.
+    revision_changed = False
     if not force and not dry_run:
         rationale_count, rationale_max_ts = _rationale_fingerprint(project_id)
         if rationale_count > 0:
@@ -196,6 +210,7 @@ def synthesize_concepts_swarm(
                 last_count = int(manifest.get("rationale_count") or 0)
                 last_ts = float(manifest.get("rationale_max_updated_at") or 0.0)
                 manifest_revision = int(manifest.get("prompt_revision") or 0)
+                revision_changed = manifest_revision != _GEN_PROMPT_REVISION
                 # Skip only when rationale is unchanged AND prompts haven't
                 # been bumped. Prompt-revision mismatch forces a re-run so
                 # behavior changes (banned-list additions, rubric tweaks,
@@ -203,7 +218,7 @@ def synthesize_concepts_swarm(
                 if (
                     last_count == rationale_count
                     and rationale_max_ts <= last_ts
-                    and manifest_revision == _GEN_PROMPT_REVISION
+                    and not revision_changed
                 ):
                     logger.info(
                         "[GenSwarm] skipping for %s — rationale unchanged "
@@ -235,10 +250,15 @@ def synthesize_concepts_swarm(
     )
     docs = load_or_build_docs_grounding(
         project_id, idx_dir=idx_dir, project_root=project_root,
+        force_rebuild=(force or revision_changed),
     )
 
     scopes = build_worker_scopes(swarm_size)
     report.worker_count = len(scopes)
+    report.requested_capacity = max_workers
+    report.effective_max_workers = min(
+        len(scopes), max_workers,
+    ) if max_workers is not None else len(scopes)
 
     # Build per-worker payloads and prompts.
     payloads = [
@@ -258,7 +278,9 @@ def synthesize_concepts_swarm(
 
     # Fire workers in parallel. Each worker is an independent LLM call.
     all_concepts: list[SynthesizedConcept] = []
-    with ThreadPoolExecutor(max_workers=len(scopes)) as pool:
+    with ThreadPoolExecutor(
+        max_workers=min(len(scopes), max_workers) if max_workers is not None else len(scopes)
+    ) as pool:
         future_to_scope = {
             pool.submit(
                 _run_one_worker,
@@ -352,6 +374,8 @@ def synthesize_concepts_swarm(
             {
                 "swarm_size": swarm_size,
                 "worker_count": len(scopes),
+                "requested_capacity": report.requested_capacity,
+                "effective_max_workers": report.effective_max_workers,
                 "candidates_emitted_total": report.candidates_emitted_total,
                 "candidates_after_dedup": report.candidates_after_dedup,
                 "saved": report.saved,

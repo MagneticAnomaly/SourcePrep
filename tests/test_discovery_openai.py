@@ -28,7 +28,7 @@ def test_openai_low_usage_returns_low_score() -> None:
     assert isinstance(hint, SaturationHint)
     assert hint.score < 0.10
     # ``suggested_max`` = floor(remaining_requests / 2).
-    assert hint.suggested_max == 475 // 2
+    assert hint.suggested_max is None
 
 
 def test_openai_medium_usage_returns_mid_score() -> None:
@@ -42,10 +42,9 @@ def test_openai_medium_usage_returns_mid_score() -> None:
         }
     )
     hint = predict_saturation("openai", headers, 200)
-    # We take the LARGER remaining-fraction (less saturated of the two).
-    # tokens has 90% remaining, so score = 1 - 0.9 = 0.10.
-    assert 0.05 <= hint.score <= 0.15
-    assert hint.suggested_max == 125
+    # The request bucket is tighter, so its 50% remaining wins.
+    assert 0.45 <= hint.score <= 0.55
+    assert hint.suggested_max is None
 
 
 def test_openai_near_saturation_returns_high_score() -> None:
@@ -61,7 +60,7 @@ def test_openai_near_saturation_returns_high_score() -> None:
     hint = predict_saturation("openai", headers, 200)
     # Larger remaining: requests at 10% → score = 1 - 0.10 = 0.90.
     assert hint.score >= 0.85
-    assert hint.suggested_max == 25
+    assert hint.suggested_max is None
 
 
 def test_openai_429_returns_score_one() -> None:
@@ -75,7 +74,7 @@ def test_openai_429_returns_score_one() -> None:
     )
     hint = predict_saturation("openai", headers, 429)
     assert hint.score == 1.0
-    assert hint.suggested_max == 1
+    assert hint.suggested_max == 1  # legacy 429 signal; not a success cap
     assert "429" in hint.reason
 
 
@@ -99,7 +98,7 @@ def test_openai_score_is_clamped_to_unit_interval() -> None:
     assert 0.0 <= hint.score <= 1.0
 
 
-def test_openai_zero_remaining_requests_suggests_one() -> None:
+def test_openai_zero_remaining_requests_pauses_growth_without_cap() -> None:
     """When remaining_requests==0 (but not 429 yet), suggested_max=1."""
     headers = _h(
         **{
@@ -110,7 +109,7 @@ def test_openai_zero_remaining_requests_suggests_one() -> None:
         }
     )
     hint = predict_saturation("openai", headers, 200)
-    assert hint.suggested_max == 1
+    assert hint.suggested_max is None
 
 
 def test_openai_case_insensitive_headers() -> None:
@@ -120,5 +119,5 @@ def test_openai_case_insensitive_headers() -> None:
         "X-RateLimit-Remaining-Requests": "100",
     }
     hint = predict_saturation("openai", headers, 200)
-    assert hint.suggested_max == 50
+    assert hint.suggested_max is None
     assert hint.score == 0.8

@@ -1178,26 +1178,31 @@ class MCPServer:
                         coverage_line = f"[query terms: {' | '.join(parts)}]\n"
                         context_str = coverage_line + context_str
 
-            # Phase 74: Concept augmentation — surface matching concepts
+            # Concept augmentation — skip duplicate HTTP fetch when /context
+            # already injected [active concepts] via _inject_concepts().
             concept_hint = ""
-            try:
-                concept_data = await self._api_post(
-                    f"/projects/{project_id}/concepts/search",
-                    {"query": query, "limit": 3},
-                )
-                if isinstance(concept_data, dict):
-                    cdata = concept_data.get("data", concept_data)
-                    concepts = cdata.get("concepts", [])
-                    if concepts:
-                        c_lines = ["[Related concepts:]"]
-                        for c in concepts[:2]:  # Max 2 to limit token usage
-                            title = c.get("title", "")
-                            content = c.get("content", "")[:150]
-                            category = c.get("category", "")
-                            c_lines.append(f"  • {title} [{category}]: {content}")
-                        concept_hint = "\n".join(c_lines) + "\n"
-            except Exception:
-                pass  # Non-critical
+            if "[active concepts]" not in context_str:
+                try:
+                    concept_data = await self._api_post(
+                        f"/projects/{project_id}/concepts/search",
+                        {"query": query, "limit": 2},
+                    )
+                    if isinstance(concept_data, dict):
+                        cdata = concept_data.get("data", concept_data)
+                        concepts = [
+                            c for c in cdata.get("concepts", [])
+                            if c.get("status") == "active"
+                        ]
+                        if concepts:
+                            c_lines = ["[Related concepts:]"]
+                            for c in concepts[:2]:
+                                title = c.get("title", "")
+                                content = (c.get("content", "") or "")[:320]
+                                category = c.get("category", "")
+                                c_lines.append(f"  • {title} [{category}]: {content}")
+                            concept_hint = "\n".join(c_lines) + "\n"
+                except Exception:
+                    pass  # Non-critical
 
             prefix = concept_hint + subsystem_hint if concept_hint else subsystem_hint
             result["_to_markdown"] = prefix + context_str if prefix else context_str
@@ -2472,13 +2477,21 @@ class MCPServer:
                     )
                     anchors_str = ""
                     if c.get("anchors"):
-                        anchors_str = f" → {', '.join(c['anchors'][:3])}"
+                        anchors_str = f" → {', '.join(c['anchors'][:4])}"
                     assertion_str = ""
-                    if c.get("assertion"):
-                        assertion_str = f"\n  Assertion: _{c['assertion']}_"
+                    raw_assert = (c.get("assertion") or "").strip().strip("_")
+                    if raw_assert and not raw_assert.lower().startswith(
+                        ("grep ", "run `grep", "run grep", "rg ", "without grounding", "since grounding")
+                    ):
+                        assertion_str = f"\n  Assertion: _{raw_assert}_"
+                    body_txt = (c.get("content") or "").strip()
+                    if len(body_txt) > 800:
+                        cut = body_txt[:800]
+                        dot = max(cut.rfind(". "), cut.rfind(".\n"))
+                        body_txt = cut[: dot + 1] if dot >= 400 else (cut.rsplit(" ", 1)[0] + "...")
                     md_lines.append(
                         f"- **{c['title']}** [{c['category']}]{status_tag}{stale_tag}{anchors_str}{assertion_str}\n"
-                        f"  {c['content'][:200]}"
+                        f"  {body_txt}"
                     )
                 concepts_md = "\n".join(md_lines)
             else:
@@ -4710,39 +4723,40 @@ class MCPServer:
                         project_override=project_override,
                     )
                 elif detected_intent == SearchIntent.RATIONALE:
-                    # Concepts-first, fall back to semantic search
+                    # Blend active concepts + per-module rationale + semantic code search
+                    # so "why..." queries never suppress the underlying source files.
+                    result = await self.tool_search(
+                        query=clean_query,
+                        k=args.get("k", 5),
+                        max_chars=args.get("max_chars", 12000),
+                        trace_expand=True,
+                        exclude_paths=args.get("exclude_paths") or None,
+                        role=args.get("role"),
+                        scope=args.get("scope"),
+                        working_dir=args.get("working_dir"),
+                        project_override=project_override,
+                    )
                     try:
-                        result = await self.tool_concepts(
-                            action="get",
-                            query=clean_query,
-                            scope=args.get("scope"),  # Phase 120
-                            project_override=project_override,
+                        _pid_rat = await self._resolve_project_id(override=project_override)
+                        rat_data = await self._api_post(
+                            f"/projects/{_pid_rat}/concepts/search",
+                            {"query": clean_query, "limit": 3, "kind": "module_rationale"},
                         )
-                        # If no concepts found, fall back to semantic search
-                        if isinstance(result, dict) and result.get("count", 0) == 0:
-                            result = await self.tool_search(
-                                query=clean_query,
-                                k=args.get("k", 5),
-                                max_chars=args.get("max_chars", 12000),
-                                trace_expand=True,
-                                exclude_paths=args.get("exclude_paths") or None,
-                                role=args.get("role"),
-                                scope=args.get("scope"),  # Phase 120
-                                working_dir=args.get("working_dir"),
-                                project_override=project_override,
-                            )
+                        if isinstance(rat_data, dict):
+                            rdata = rat_data.get("data", rat_data)
+                            rat_rows = rdata.get("concepts", []) or []
+                            if rat_rows and isinstance(result, dict):
+                                r_lines = ["[module rationale]"]
+                                for r in rat_rows[:3]:
+                                    r_anc = ", ".join((r.get("anchors") or [])[:3])
+                                    r_anc_str = f" [{r_anc}]" if r_anc else ""
+                                    r_body = (r.get("content") or "").strip()[:320]
+                                    r_lines.append(f"- {r.get('title', '')}{r_anc_str}: {r_body}")
+                                rat_block = "\n".join(r_lines) + "\n\n---\n\n"
+                                md_cur = result.get("_to_markdown") or result.get("context") or ""
+                                result["_to_markdown"] = rat_block + md_cur
                     except Exception:
-                        result = await self.tool_search(
-                            query=clean_query,
-                            k=args.get("k", 5),
-                            max_chars=args.get("max_chars", 12000),
-                            trace_expand=True,
-                            exclude_paths=args.get("exclude_paths") or None,
-                            role=args.get("role"),
-                            scope=args.get("scope"),  # Phase 120
-                            working_dir=args.get("working_dir"),
-                            project_override=project_override,
-                        )
+                        pass
                 elif detected_intent == SearchIntent.DISCOVER:
                     # Module overview — use ambient context scoped to query
                     result = await self.tool_search(

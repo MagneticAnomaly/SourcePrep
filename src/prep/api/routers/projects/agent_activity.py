@@ -10,7 +10,7 @@ Privacy & security invariants:
 - Rejects unregistered or test-polluted project IDs via ``_require_project``.
 - Default responses expose **zero query text** (``query_preview`` is ``None``).
 - Opt-in ``include_query_previews=true`` passes every query through
-  ``prep.core.secret_scan._redact`` and caps it at 80 characters.
+  ``prep.core.secret_scan.apply_secret_policy(..., "redact")`` and caps it at 80 characters.
 """
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ from prep.api.routers.projects.helpers import _srv
 from prep.core.audit_log import get_audit_log
 from prep.core.dogfood_report import _percentile, _rows
 from prep.core.paths import data_dir
-from prep.core.secret_scan import _redact
+from prep.core.secret_scan import apply_secret_policy
 
 logger = logging.getLogger(__name__)
 
@@ -78,7 +78,7 @@ def _redact_preview(query: Optional[str]) -> Optional[str]:
     text = " ".join(str(query).split())
     if not text:
         return None
-    redacted = _redact(text)
+    redacted = apply_secret_policy(text, "redact")[0] or ""
     if len(redacted) <= _MAX_QUERY_PREVIEW_CHARS:
         return redacted
     return redacted[: _MAX_QUERY_PREVIEW_CHARS - 1].rstrip() + "…"
