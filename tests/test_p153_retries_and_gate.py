@@ -89,8 +89,9 @@ def _spy_reports(monkeypatch, sched: PipelineScheduler) -> list[str]:
 
 
 def test_retry_wait_does_not_hold_the_gate_lease(router, monkeypatch) -> None:
-    """Reviewer probe P7: with Custom 1 a request slept through an 89 s
-    Retry-After holding the only lease, so nothing else could run."""
+    """Reviewer probe P7 + Blocker 4: a retry wait releases the gate lease
+    for both transient (503) and rate-limited (429) responses. Transient sleeps
+    let another caller through immediately; 429 paces the endpoint slot."""
     sched, client = router(1)
     slot = sched._slots["cloud:router"]
     during: dict[str, Any] = {}
@@ -104,6 +105,38 @@ def test_retry_wait_does_not_hold_the_gate_lease(router, monkeypatch) -> None:
         return True
 
     monkeypatch.setattr(CloudRetryPolicy, "sleep", _sleep)
+    sent = _serve(monkeypatch, client, [_Resp(503), _Resp(200)])
+
+    text, _tokens = client.generate(prompt="hi", json_mode=False)
+
+    assert text == "ok"
+    assert sent == [1, 2]
+    assert during["delay"] > 0
+    assert during["in_flight"] == 0, "the lease was given up for the wait"
+    assert during["second_caller_got_in"] is True
+    assert slot.in_flight_requests == 0, "and the retry's lease was released"
+    assert not slot._live_tokens
+
+
+def test_rate_limit_wait_releases_lease_and_paces_endpoint(router, monkeypatch) -> None:
+    """On 429 the gate lease is released (no deadlock) AND new callers are
+    paced behind the Retry-After deadline until it expires."""
+    sched, client = router(1)
+    slot = sched._slots["cloud:router"]
+    now = [100.0]
+    sched._now = lambda: now[0]  # type: ignore[method-assign]
+    during: dict[str, Any] = {}
+
+    def _sleep(self: CloudRetryPolicy, delay: float, abort: Any = None) -> bool:
+        during["delay"] = delay
+        during["in_flight"] = slot.in_flight_requests
+        blocked = sched.acquire_request("cloud:router", timeout=0.03)
+        during["blocked_while_paced"] = blocked is None
+        sched.release_request(blocked)
+        now[0] += delay + 0.01
+        return True
+
+    monkeypatch.setattr(CloudRetryPolicy, "sleep", _sleep)
     sent = _serve(monkeypatch, client, [_Resp(429, {"Retry-After": "20"}), _Resp(200)])
 
     text, _tokens = client.generate(prompt="hi", json_mode=False)
@@ -111,9 +144,9 @@ def test_retry_wait_does_not_hold_the_gate_lease(router, monkeypatch) -> None:
     assert text == "ok"
     assert sent == [1, 2]
     assert 20.0 <= during["delay"] <= 25.0
-    assert during["in_flight"] == 0, "the lease was given up for the wait"
-    assert during["second_caller_got_in"] is True
-    assert slot.in_flight_requests == 0, "and the retry's lease was released"
+    assert during["in_flight"] == 0
+    assert during["blocked_while_paced"] is True
+    assert slot.in_flight_requests == 0
     assert not slot._live_tokens
 
 
@@ -144,7 +177,7 @@ def test_retry_waits_its_turn_when_another_request_took_the_slot(router, monkeyp
         return True
 
     monkeypatch.setattr(CloudRetryPolicy, "sleep", _sleep)
-    _serve(monkeypatch, client, [_Resp(429, {"Retry-After": "1"}), _Resp(200)])
+    _serve(monkeypatch, client, [_Resp(503), _Resp(200)])
     started = time.monotonic()
     client.generate(prompt="hi", json_mode=False)
     assert time.monotonic() - started >= 0.12, "the retry queued behind the other request"
@@ -188,12 +221,16 @@ def test_abort_seen_between_attempts_stops_the_retry(router, monkeypatch) -> Non
     assert sent == [1]
 
 
-def test_a_request_that_needs_no_retry_ignores_abort(router, monkeypatch) -> None:
-    """Abort stops waiting. It does not refuse work that needs no wait."""
+def test_pre_dispatch_abort_refuses_adaptive_request(router, monkeypatch) -> None:
+    """Blocker 3: an aborted or soft-held adaptive call must not dispatch
+    a fresh HTTP request even on its first attempt."""
     sched, client = router()
     client.abort_check = lambda: True
-    _serve(monkeypatch, client, [_Resp(200)])
-    assert client.generate(prompt="hi", json_mode=False)[0] == "ok"
+    sent = _serve(monkeypatch, client, [_Resp(200)])
+    with pytest.raises(LLMRequestAborted):
+        client.generate(prompt="hi", json_mode=False)
+    assert sent == []
+    assert sched._slots["cloud:router"].in_flight_requests == 0
 
 
 # ── Reporting ───────────────────────────────────────────────────────
@@ -202,8 +239,15 @@ def test_a_request_that_needs_no_retry_ignores_abort(router, monkeypatch) -> Non
 def test_recovered_retry_reports_the_rejection_and_no_success(router, monkeypatch) -> None:
     """Through the whole ``generate()`` path: one 429, then success."""
     sched, client = router()
+    now = [100.0]
+    sched._now = lambda: now[0]  # type: ignore[method-assign]
     seen = _spy_reports(monkeypatch, sched)
-    monkeypatch.setattr(CloudRetryPolicy, "sleep", lambda self, delay, abort=None: True)
+
+    def _sleep(self: CloudRetryPolicy, delay: float, abort: Any = None) -> bool:
+        now[0] += delay + 0.01
+        return True
+
+    monkeypatch.setattr(CloudRetryPolicy, "sleep", _sleep)
     _serve(monkeypatch, client, [_Resp(429, {"Retry-After": "1"}), _Resp(200)])
 
     client.generate(prompt="hi", json_mode=False)
@@ -220,7 +264,7 @@ def test_clean_success_reports_one_success(router, monkeypatch) -> None:
 
 
 @pytest.mark.parametrize("responses,expected", [
-    ([_Resp(429), _Resp(429), _Resp(429)], ["rate_limited"] * 3),
+    ([_Resp(429, {"Retry-After": "61"}), _Resp(429, {"Retry-After": "61"}), _Resp(429, {"Retry-After": "61"})], ["rate_limited"] * 3),
     ([_Resp(500), _Resp(503), _Resp(502)], ["transient"] * 3),
     ([_Resp(529, {"Retry-After": "1"}), _Resp(200)], ["rate_limited"]),
     ([_Resp(401)], ["neutral"]),
@@ -233,8 +277,15 @@ def test_every_rejected_attempt_is_reported_exactly_once(
     router, monkeypatch, responses, expected,
 ) -> None:
     sched, client = router()
+    now = [100.0]
+    sched._now = lambda: now[0]  # type: ignore[method-assign]
     seen = _spy_reports(monkeypatch, sched)
-    monkeypatch.setattr(CloudRetryPolicy, "sleep", lambda self, delay, abort=None: True)
+
+    def _sleep(self: CloudRetryPolicy, delay: float, abort: Any = None) -> bool:
+        now[0] += delay + 0.01
+        return True
+
+    monkeypatch.setattr(CloudRetryPolicy, "sleep", _sleep)
     sent = _serve(monkeypatch, client, list(responses))
     try:
         client.generate(prompt="hi", json_mode=False)
@@ -259,12 +310,19 @@ def test_every_cloud_transport_reports_successes_and_rejections(
     an adaptive slot behind either could neither grow nor back off."""
     saved_endpoints([{"id": "ep", "provider": provider, "url": url, "cloud_concurrency": 0}])
     sched = PipelineScheduler()
+    now = [100.0]
+    sched._now = lambda: now[0]  # type: ignore[method-assign]
     sched.sync_endpoint_concurrency()
     monkeypatch.setattr(sched_mod, "pipeline_scheduler", sched)
     assert sched._slots["cloud:ep"].capacity_model == "adaptive"
     client = LLMClient(url, "m", provider=provider, endpoint_id="ep", api_key="k")
     seen = _spy_reports(monkeypatch, sched)
-    monkeypatch.setattr(CloudRetryPolicy, "sleep", lambda self, delay, abort=None: True)
+
+    def _sleep(self: CloudRetryPolicy, delay: float, abort: Any = None) -> bool:
+        now[0] += delay + 0.01
+        return True
+
+    monkeypatch.setattr(CloudRetryPolicy, "sleep", _sleep)
 
     class _Ok(_Resp):
         def json(self) -> dict:
@@ -348,3 +406,49 @@ def test_ollama_gate_still_times_out_and_proceeds(saved_endpoints, monkeypatch) 
     text, _tokens = client.generate(prompt="hi", json_mode=False)
     assert text == "ok"
     sched.release_request(held)
+
+
+def test_remove_node_wakes_strict_adaptive_waiter(router) -> None:
+    """Minor 8: removing an adaptive node wakes blocked infinite-wait callers
+    and fails cleanly rather than stranding them."""
+    sched, client = router(1)
+    held = sched.acquire_request("cloud:router", timeout=1)
+    results: list[Any] = []
+    waiter_started = threading.Event()
+
+    def _waiter() -> None:
+        waiter_started.set()
+        results.append(sched.acquire_request("cloud:router", timeout=None))
+
+    thread = threading.Thread(target=_waiter, daemon=True)
+    thread.start()
+    waiter_started.wait(1)
+    deadline = time.monotonic() + 2
+    while sched._slots["cloud:router"].waiting_requests < 1:
+        assert time.monotonic() < deadline
+        time.sleep(0.005)
+
+    sched.remove_node("cloud:router")
+    thread.join(timeout=2)
+    assert not thread.is_alive()
+    assert results == [None]
+    sched.release_request(held)
+
+
+def test_strict_gate_non_hook_caller_raises_typed_timeout(router, monkeypatch) -> None:
+    """Minor 8: callers without an abort_check hook get a bounded wait that
+    raises RequestGateTimeoutError instead of bypassing the ceiling."""
+    from prep.core.llm_client import RequestGateTimeoutError
+
+    sched, client = router(1)
+    client.abort_check = None
+    monkeypatch.setattr("prep.core.llm_client._STRICT_CALLER_TIMEOUT_S", 0.06)
+    monkeypatch.setattr("prep.core.llm_client._REQUEST_GATE_TIMEOUT_S", 0.02)
+    held = sched.acquire_request("cloud:router", timeout=1)
+    sent = _serve(monkeypatch, client, [_Resp(200)])
+    try:
+        with pytest.raises(RequestGateTimeoutError):
+            client.generate(prompt="hi", json_mode=False)
+        assert sent == []
+    finally:
+        sched.release_request(held)

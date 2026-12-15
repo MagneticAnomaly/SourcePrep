@@ -32,7 +32,10 @@ import requests
 
 from prep.core.llm_client import LLMClient
 from prep.services.pipeline import scheduler as sched_mod
-from prep.services.pipeline.concurrency_store import concurrency_store
+from prep.services.pipeline.concurrency_store import (
+    ADAPTIVE_ALGO_VERSION,
+    concurrency_store,
+)
 from prep.services.pipeline.discovery import SaturationHint
 from prep.services.pipeline.scheduler import ComputeSlot, PipelineScheduler
 
@@ -173,17 +176,17 @@ def test_auto_starts_at_the_initial_limit_for_every_adaptive_endpoint(
     assert slot.capacity_model == "adaptive"
     assert slot.max_concurrent == 0
     assert (slot.current_limit, slot.dynamic_capacity) == (5, 5)
-    assert slot.min_limit == 3
+    assert slot.min_limit == 1
     assert slot.discovered_ceiling is None
 
 
-@pytest.mark.parametrize("ceiling,expected", [(1, 1), (2, 2), (4, 4), (5, 5), (8, 5), (40, 5)])
+@pytest.mark.parametrize("ceiling,expected", [(1, 1), (2, 2), (4, 4), (5, 5), (8, 8), (40, 40)])
 def test_custom_ceiling_bounds_the_starting_limit(adaptive, ceiling, expected) -> None:
     _sched, slot, _clock, _demand = adaptive(dict(ROUTER, cloud_concurrency=ceiling))
     assert slot.max_concurrent == ceiling
     assert slot.current_limit == expected
     assert slot.dynamic_capacity == expected
-    assert slot.min_limit == min(3, ceiling)
+    assert slot.min_limit == 1
 
 
 # ── Finding 1: growth follows real demand ───────────────────────────
@@ -252,7 +255,8 @@ def test_growth_never_passes_a_small_multiple_of_peak_in_flight(adaptive) -> Non
     slot.peak_in_flight = 4
     slot.waiting_requests = 1          # claimed demand, no load behind it
     _round(sched, slot)
-    assert slot.current_limit == 40
+    # Must never grow past headroom and converges downward toward max(5, ceil(4*1.25)) == 5.
+    assert slot.current_limit == 5
     slot.waiting_requests = 0
 
 
@@ -320,14 +324,11 @@ def test_oversubscribed_pool_discovers_and_capacity_sized_pool_does_not(adaptive
 # ── Finding 2: one failure never pins or locks ──────────────────────
 
 
-@pytest.mark.parametrize("outcome", [OUTCOME_TRANSIENT, OUTCOME_RATE_LIMITED, OUTCOME_NEUTRAL])
+@pytest.mark.parametrize("outcome", [OUTCOME_TRANSIENT, OUTCOME_NEUTRAL])
 def test_one_failure_with_one_request_in_flight_changes_nothing(
     adaptive, outcome,
 ) -> None:
-    """Reviewer probe P3: one timeout with one request in flight took the
-    draft's Auto limit from 40 to 1, locked it for 24 hours and persisted
-    the lock. A rejection that far under the limit is no evidence about
-    the limit, whatever kind it is."""
+    """Transient or neutral failures never pin or lower the adaptive limit."""
     sched, slot, clock, demand = adaptive(OPENAI)
     slot.current_limit = 40
     slot.mode = "congestion_avoidance"
@@ -345,6 +346,22 @@ def test_one_failure_with_one_request_in_flight_changes_nothing(
     restarted.configure_node(slot.node_id, 0)
     assert restarted._slots[slot.node_id].discovered_ceiling is None
     assert clock.now == clock.now  # no time passed: nothing was waited out
+
+
+def test_rate_limit_with_one_in_flight_drops_to_one(adaptive) -> None:
+    """Blocker 1: a real 429 with 1 in flight under an oversized limit
+    drops the limit to 1 rather than staying stuck above real capacity."""
+    sched, slot, clock, demand = adaptive(OPENAI)
+    slot.current_limit = 40
+    slot.mode = "congestion_avoidance"
+    demand.hold(1)
+
+    sched.record_throughput(slot.node_id, outcome=OUTCOME_RATE_LIMITED)
+
+    assert slot.current_limit == 1
+    assert slot.dynamic_capacity == 1
+    assert slot.discovered_ceiling == 1
+    assert slot.ceiling_locked_until >= clock.now + 60.0
 
 
 def test_legacy_boolean_failure_is_read_as_transient(adaptive) -> None:
@@ -405,27 +422,27 @@ def test_rate_limit_is_sized_from_in_flight_not_from_the_limit(adaptive) -> None
 
 
 @pytest.mark.parametrize("limit,in_flight", [(40, 1), (40, 19), (12, 5), (6, 2)])
-def test_rate_limit_far_below_the_limit_is_not_evidence(adaptive, limit, in_flight) -> None:
+def test_rate_limit_below_half_limit_lowers_to_in_flight(adaptive, limit, in_flight) -> None:
     sched, slot, clock, demand = adaptive(OPENAI)
     slot.current_limit = limit
     demand.hold(in_flight)
     sched.record_throughput(slot.node_id, outcome=OUTCOME_RATE_LIMITED)
-    assert slot.current_limit == limit
-    assert slot.discovered_ceiling is None
+    assert slot.current_limit == in_flight
+    assert slot.discovered_ceiling == in_flight
     assert slot._growth_paused_until == pytest.approx(clock.now + 30.0)
 
 
-def test_a_learned_ceiling_never_goes_under_the_swarm_floor(adaptive) -> None:
-    """F-28: three workers is what swarm fan-out needs."""
+def test_adaptive_learned_ceiling_reaches_one(adaptive) -> None:
+    """Blocker 1: adaptive endpoints can learn a ceiling down to 1."""
     sched, slot, clock, demand = adaptive(ROUTER)
     demand.fill()
     for _ in range(10):
         clock.advance(3)
         sched.record_throughput(slot.node_id, outcome=OUTCOME_RATE_LIMITED)
         demand.release().fill()
-    assert slot.current_limit == 3
-    assert slot.discovered_ceiling == 3
-    assert slot.dynamic_capacity == 3
+    assert slot.current_limit == 1
+    assert slot.discovered_ceiling == 1
+    assert slot.dynamic_capacity == 1
 
 
 def test_one_congested_burst_is_one_decrease(adaptive) -> None:
@@ -563,9 +580,11 @@ def test_custom_ceiling_backs_off_under_itself(adaptive, endpoint) -> None:
 
 
 def test_custom_ceiling_is_never_exceeded_by_growth(adaptive) -> None:
-    """Reviewer probe P5 / finding 13: under Custom 8 the draft's jumpstart
-    reached ``current_limit`` 10 and persisted 10."""
+    """Minor 5 + finding 13: Custom 8 starts at 8, never grows past 8,
+    and after backing off and recovering it grows back up to 8 and persists 8."""
     sched, slot, _clock, demand = adaptive(dict(OPENAI, cloud_concurrency=8))
+    assert slot.current_limit == 8
+    slot.current_limit = 5
     for _ in range(12):
         demand.release().fill().wait(1)
         _round(sched, slot)
@@ -653,24 +672,39 @@ def test_restart_resumes_from_what_was_learned(adaptive) -> None:
 
 
 def test_a_24_hour_lock_from_before_is_cut_to_the_longest_hold(saved_endpoints) -> None:
-    """Records written by the draft or by the earlier AIMD carry ceilings
-    as low as 1 locked for a day. Neither survives hydration."""
+    """Records written with the current adaptive version have 24-hour holds
+    clamped to 1800 s, while allowing floor=1."""
     now = time.time()
     concurrency_store().save_edge(
         "cloud:oai", "__default__", ceiling=1,
         locked_until=now + 24 * 3600, edge_observed_at=now,
+        algo_version=ADAPTIVE_ALGO_VERSION,
     )
     saved_endpoints([OPENAI])
     sched = PipelineScheduler()
     sched.sync_endpoint_concurrency()
     slot = sched._slots["cloud:oai"]
-    assert slot.current_limit == 3, "the floor, not 1"
-    assert slot.discovered_ceiling == 3
+    assert slot.current_limit == 1
+    assert slot.discovered_ceiling == 1
     assert slot.ceiling_locked_until <= now + 1800 + 5
 
 
+def test_legacy_unversioned_record_is_ignored_on_hydration(saved_endpoints) -> None:
+    """Blocker 2: pre-153 persisted ceilings (algo_version=0) like 320 are
+    ignored on adaptive Auto and cleared from the store."""
+    concurrency_store().save("cloud:oai", "__default__", ceiling=320, algo_version=0)
+    saved_endpoints([OPENAI])
+    sched = PipelineScheduler()
+    sched.sync_endpoint_concurrency()
+    slot = sched._slots["cloud:oai"]
+    assert slot.current_limit == 5
+    assert concurrency_store().load_full("cloud:oai", "__default__") is None
+
+
 def test_hydration_respects_a_custom_ceiling(saved_endpoints) -> None:
-    concurrency_store().save("cloud:oai", "__default__", ceiling=40)
+    concurrency_store().save(
+        "cloud:oai", "__default__", ceiling=40, algo_version=ADAPTIVE_ALGO_VERSION,
+    )
     saved_endpoints([dict(OPENAI, cloud_concurrency=8)])
     sched = PipelineScheduler()
     sched.sync_endpoint_concurrency()
@@ -751,3 +785,34 @@ def test_outcome_constants_spell_the_contract() -> None:
     )
     assert (sched_mod.OUTCOME_TRANSIENT, cloud_retry.TRANSIENT) == ("transient", "transient")
     assert (sched_mod.OUTCOME_NEUTRAL, cloud_retry.NEUTRAL) == ("neutral", "neutral")
+
+
+def test_blocker4_over_1050_rate_limit_confirmations_do_not_overflow(adaptive) -> None:
+    """Blocker 4 & Minor 9: > 1050 rate-limit hits must not raise
+    OverflowError in 60 * 2**(n-1); counters and hold stay bounded."""
+    sched, slot, clock, demand = adaptive(ROUTER)
+    for _ in range(1100):
+        slot._last_backoff_time = 0.0
+        demand.fill()
+        sched.record_throughput(slot.node_id, outcome=OUTCOME_RATE_LIMITED)
+        demand.release()
+
+    assert slot.current_limit == 1
+    assert slot.ceiling_confirmations <= PipelineScheduler._MAX_CEILING_CONFIRMATIONS
+    assert slot.ceiling_locked_until <= clock.now + PipelineScheduler._CEILING_HOLD_MAX_S + 1e-6
+
+
+def test_minor5_explicit_tier_10_and_50_start_at_tier_and_adapt_down(adaptive) -> None:
+    """Minor 5: explicit Custom 10 / Custom 50 start discovery at 10 / 50
+    instead of 5, and back off when rate-limited."""
+    for tier in (10, 50):
+        ep = {**OPENAI, "id": f"oai_{tier}", "cloud_concurrency": tier}
+        sched, slot, clock, demand = adaptive(ep)
+        assert slot.current_limit == tier
+        assert slot.dynamic_capacity == tier
+        assert sched.full_budget_for_swarm("openai", endpoint_id=ep["id"]) == tier
+        demand.hold(tier)
+        sched.record_throughput(slot.node_id, outcome=OUTCOME_RATE_LIMITED)
+        assert slot.current_limit < tier
+        demand.close()
+        clock.advance(5)

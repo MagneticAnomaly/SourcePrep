@@ -1,2234 +1,2417 @@
 {
- "compatible http://100.64.1.2:8000/v1": {
-  "after_timeout": {
-   "cloud:lan": {
-    "cap": 3,
-    "ceil": null,
-    "cur": 5,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 3,
-    "min": 3,
-    "mode": "jumpstart"
-   },
-   "local:lan": {
-    "cap": 1,
-    "ceil": null,
-    "cur": 1,
-    "history": [
-     "backoff",
-     "edge_lock"
+  "compatible cloud_c=10": {
+    "budgets": {
+      "batch_for_provider": 2,
+      "max_llm_budget": 5,
+      "swarm": null
+    },
+    "gate_node": "cloud:lan",
+    "slots": {
+      "cloud:lan": {
+        "cap": 5,
+        "ceil": null,
+        "cur": 5,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 10,
+        "min": 3,
+        "mode": "jumpstart"
+      },
+      "local:lan": {
+        "cap": 2,
+        "ceil": null,
+        "cur": 2,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 2,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "stage_node": "local:lan"
+  },
+  "compatible cloud_c=16": {
+    "budgets": {
+      "batch_for_provider": 2,
+      "max_llm_budget": 5,
+      "swarm": null
+    },
+    "gate_node": "cloud:lan",
+    "slots": {
+      "cloud:lan": {
+        "cap": 5,
+        "ceil": null,
+        "cur": 5,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 16,
+        "min": 3,
+        "mode": "jumpstart"
+      },
+      "local:lan": {
+        "cap": 2,
+        "ceil": null,
+        "cur": 2,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 2,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "stage_node": "local:lan"
+  },
+  "compatible cloud_c=8": {
+    "budgets": {
+      "batch_for_provider": 2,
+      "max_llm_budget": 5,
+      "swarm": null
+    },
+    "gate_node": "cloud:lan",
+    "slots": {
+      "cloud:lan": {
+        "cap": 5,
+        "ceil": null,
+        "cur": 5,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 8,
+        "min": 3,
+        "mode": "jumpstart"
+      },
+      "local:lan": {
+        "cap": 2,
+        "ceil": null,
+        "cur": 2,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 2,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "stage_node": "local:lan"
+  },
+  "compatible http://100.64.1.2:8000/v1": {
+    "after_timeout": {
+      "cloud:lan": {
+        "cap": 3,
+        "ceil": null,
+        "cur": 5,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 3,
+        "min": 3,
+        "mode": "jumpstart"
+      },
+      "local:lan": {
+        "cap": 1,
+        "ceil": null,
+        "cur": 1,
+        "history": [
+          "backoff",
+          "edge_lock"
+        ],
+        "in_flight": 0,
+        "locked": false,
+        "max": 2,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "budgets": {
+      "batch_for_provider": 2,
+      "max_llm_budget": 3,
+      "swarm": null
+    },
+    "gate_node": "cloud:lan",
+    "slots": {
+      "cloud:lan": {
+        "cap": 3,
+        "ceil": null,
+        "cur": 5,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 3,
+        "min": 3,
+        "mode": "jumpstart"
+      },
+      "local:lan": {
+        "cap": 2,
+        "ceil": null,
+        "cur": 2,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 2,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "stage_node": "local:lan"
+  },
+  "compatible http://127.0.0.1:1234/v1": {
+    "after_timeout": {
+      "cloud:lan": {
+        "cap": 3,
+        "ceil": null,
+        "cur": 5,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 3,
+        "min": 3,
+        "mode": "jumpstart"
+      },
+      "local:lan": {
+        "cap": 1,
+        "ceil": null,
+        "cur": 1,
+        "history": [
+          "backoff",
+          "edge_lock"
+        ],
+        "in_flight": 0,
+        "locked": false,
+        "max": 2,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "budgets": {
+      "batch_for_provider": 2,
+      "max_llm_budget": 3,
+      "swarm": null
+    },
+    "gate_node": "cloud:lan",
+    "slots": {
+      "cloud:lan": {
+        "cap": 3,
+        "ceil": null,
+        "cur": 5,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 3,
+        "min": 3,
+        "mode": "jumpstart"
+      },
+      "local:lan": {
+        "cap": 2,
+        "ceil": null,
+        "cur": 2,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 2,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "stage_node": "local:lan"
+  },
+  "compatible http://192.168.1.20:8000/v1": {
+    "after_timeout": {
+      "cloud:lan": {
+        "cap": 3,
+        "ceil": null,
+        "cur": 5,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 3,
+        "min": 3,
+        "mode": "jumpstart"
+      },
+      "local:lan": {
+        "cap": 1,
+        "ceil": null,
+        "cur": 1,
+        "history": [
+          "backoff",
+          "edge_lock"
+        ],
+        "in_flight": 0,
+        "locked": false,
+        "max": 2,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "budgets": {
+      "batch_for_provider": 2,
+      "max_llm_budget": 3,
+      "swarm": null
+    },
+    "gate_node": "cloud:lan",
+    "slots": {
+      "cloud:lan": {
+        "cap": 3,
+        "ceil": null,
+        "cur": 5,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 3,
+        "min": 3,
+        "mode": "jumpstart"
+      },
+      "local:lan": {
+        "cap": 2,
+        "ceil": null,
+        "cur": 2,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 2,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "stage_node": "local:lan"
+  },
+  "compatible http://[::1]:1234/v1": {
+    "after_timeout": {
+      "cloud:lan": {
+        "cap": 3,
+        "ceil": null,
+        "cur": 5,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 3,
+        "min": 3,
+        "mode": "jumpstart"
+      },
+      "local:lan": {
+        "cap": 1,
+        "ceil": null,
+        "cur": 1,
+        "history": [
+          "backoff",
+          "edge_lock"
+        ],
+        "in_flight": 0,
+        "locked": false,
+        "max": 2,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "budgets": {
+      "batch_for_provider": 2,
+      "max_llm_budget": 3,
+      "swarm": null
+    },
+    "gate_node": "cloud:lan",
+    "slots": {
+      "cloud:lan": {
+        "cap": 3,
+        "ceil": null,
+        "cur": 5,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 3,
+        "min": 3,
+        "mode": "jumpstart"
+      },
+      "local:lan": {
+        "cap": 2,
+        "ceil": null,
+        "cur": 2,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 2,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "stage_node": "local:lan"
+  },
+  "compatible http://box.tailnet-1234.ts.net:8000/v1": {
+    "after_timeout": {
+      "cloud:lan": {
+        "cap": 3,
+        "ceil": null,
+        "cur": 5,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 3,
+        "min": 3,
+        "mode": "jumpstart"
+      },
+      "local:lan": {
+        "cap": 1,
+        "ceil": null,
+        "cur": 1,
+        "history": [
+          "backoff",
+          "edge_lock"
+        ],
+        "in_flight": 0,
+        "locked": false,
+        "max": 2,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "budgets": {
+      "batch_for_provider": 2,
+      "max_llm_budget": 3,
+      "swarm": null
+    },
+    "gate_node": "cloud:lan",
+    "slots": {
+      "cloud:lan": {
+        "cap": 3,
+        "ceil": null,
+        "cur": 5,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 3,
+        "min": 3,
+        "mode": "jumpstart"
+      },
+      "local:lan": {
+        "cap": 2,
+        "ceil": null,
+        "cur": 2,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 2,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "stage_node": "local:lan"
+  },
+  "compatible http://gpu-box.lan:8000/v1": {
+    "after_timeout": {
+      "cloud:lan": {
+        "cap": 3,
+        "ceil": null,
+        "cur": 5,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 3,
+        "min": 3,
+        "mode": "jumpstart"
+      },
+      "local:lan": {
+        "cap": 1,
+        "ceil": null,
+        "cur": 1,
+        "history": [
+          "backoff",
+          "edge_lock"
+        ],
+        "in_flight": 0,
+        "locked": false,
+        "max": 2,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "budgets": {
+      "batch_for_provider": 2,
+      "max_llm_budget": 3,
+      "swarm": null
+    },
+    "gate_node": "cloud:lan",
+    "slots": {
+      "cloud:lan": {
+        "cap": 3,
+        "ceil": null,
+        "cur": 5,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 3,
+        "min": 3,
+        "mode": "jumpstart"
+      },
+      "local:lan": {
+        "cap": 2,
+        "ceil": null,
+        "cur": 2,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 2,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "stage_node": "local:lan"
+  },
+  "compatible http://gpu-box:8000/v1": {
+    "after_timeout": {
+      "cloud:lan": {
+        "cap": 3,
+        "ceil": null,
+        "cur": 5,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 3,
+        "min": 3,
+        "mode": "jumpstart"
+      },
+      "local:lan": {
+        "cap": 1,
+        "ceil": null,
+        "cur": 1,
+        "history": [
+          "backoff",
+          "edge_lock"
+        ],
+        "in_flight": 0,
+        "locked": false,
+        "max": 2,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "budgets": {
+      "batch_for_provider": 2,
+      "max_llm_budget": 3,
+      "swarm": null
+    },
+    "gate_node": "cloud:lan",
+    "slots": {
+      "cloud:lan": {
+        "cap": 3,
+        "ceil": null,
+        "cur": 5,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 3,
+        "min": 3,
+        "mode": "jumpstart"
+      },
+      "local:lan": {
+        "cap": 2,
+        "ceil": null,
+        "cur": 2,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 2,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "stage_node": "local:lan"
+  },
+  "compatible http://host.docker.internal:1234/v1": {
+    "after_timeout": {
+      "cloud:lan": {
+        "cap": 3,
+        "ceil": null,
+        "cur": 5,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 3,
+        "min": 3,
+        "mode": "jumpstart"
+      },
+      "local:lan": {
+        "cap": 1,
+        "ceil": null,
+        "cur": 1,
+        "history": [
+          "backoff",
+          "edge_lock"
+        ],
+        "in_flight": 0,
+        "locked": false,
+        "max": 2,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "budgets": {
+      "batch_for_provider": 2,
+      "max_llm_budget": 3,
+      "swarm": null
+    },
+    "gate_node": "cloud:lan",
+    "slots": {
+      "cloud:lan": {
+        "cap": 3,
+        "ceil": null,
+        "cur": 5,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 3,
+        "min": 3,
+        "mode": "jumpstart"
+      },
+      "local:lan": {
+        "cap": 2,
+        "ceil": null,
+        "cur": 2,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 2,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "stage_node": "local:lan"
+  },
+  "compatible http://localhost:1234/v1": {
+    "after_timeout": {
+      "cloud:lan": {
+        "cap": 3,
+        "ceil": null,
+        "cur": 5,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 3,
+        "min": 3,
+        "mode": "jumpstart"
+      },
+      "local:lan": {
+        "cap": 1,
+        "ceil": null,
+        "cur": 1,
+        "history": [
+          "backoff",
+          "edge_lock"
+        ],
+        "in_flight": 0,
+        "locked": false,
+        "max": 2,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "budgets": {
+      "batch_for_provider": 2,
+      "max_llm_budget": 3,
+      "swarm": null
+    },
+    "gate_node": "cloud:lan",
+    "slots": {
+      "cloud:lan": {
+        "cap": 3,
+        "ceil": null,
+        "cur": 5,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 3,
+        "min": 3,
+        "mode": "jumpstart"
+      },
+      "local:lan": {
+        "cap": 2,
+        "ceil": null,
+        "cur": 2,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 2,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "stage_node": "local:lan"
+  },
+  "compatible http://studio.local:1234/v1": {
+    "after_timeout": {
+      "cloud:lan": {
+        "cap": 3,
+        "ceil": null,
+        "cur": 5,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 3,
+        "min": 3,
+        "mode": "jumpstart"
+      },
+      "local:lan": {
+        "cap": 1,
+        "ceil": null,
+        "cur": 1,
+        "history": [
+          "backoff",
+          "edge_lock"
+        ],
+        "in_flight": 0,
+        "locked": false,
+        "max": 2,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "budgets": {
+      "batch_for_provider": 2,
+      "max_llm_budget": 3,
+      "swarm": null
+    },
+    "gate_node": "cloud:lan",
+    "slots": {
+      "cloud:lan": {
+        "cap": 3,
+        "ceil": null,
+        "cur": 5,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 3,
+        "min": 3,
+        "mode": "jumpstart"
+      },
+      "local:lan": {
+        "cap": 2,
+        "ceil": null,
+        "cur": 2,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 2,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "stage_node": "local:lan"
+  },
+  "lm_studio": {
+    "after_timeout": {
+      "cloud:lms": {
+        "cap": 3,
+        "ceil": null,
+        "cur": 5,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 3,
+        "min": 3,
+        "mode": "jumpstart"
+      },
+      "local:lms": {
+        "cap": 1,
+        "ceil": null,
+        "cur": 1,
+        "history": [
+          "backoff",
+          "edge_lock"
+        ],
+        "in_flight": 0,
+        "locked": false,
+        "max": 2,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "gate_node": "cloud:lms",
+    "slots": {
+      "cloud:lms": {
+        "cap": 3,
+        "ceil": null,
+        "cur": 5,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 3,
+        "min": 3,
+        "mode": "jumpstart"
+      },
+      "local:lms": {
+        "cap": 2,
+        "ceil": null,
+        "cur": 2,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 2,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "stage_node": "local:lms"
+  },
+  "lm_studio cloud_c=10": {
+    "gate_node": "cloud:lms",
+    "slots": {
+      "cloud:lms": {
+        "cap": 5,
+        "ceil": null,
+        "cur": 5,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 10,
+        "min": 3,
+        "mode": "jumpstart"
+      },
+      "local:lms": {
+        "cap": 2,
+        "ceil": null,
+        "cur": 2,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 2,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "stage_node": "local:lms"
+  },
+  "lm_studio cloud_c=16": {
+    "gate_node": "cloud:lms",
+    "slots": {
+      "cloud:lms": {
+        "cap": 5,
+        "ceil": null,
+        "cur": 5,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 16,
+        "min": 3,
+        "mode": "jumpstart"
+      },
+      "local:lms": {
+        "cap": 2,
+        "ceil": null,
+        "cur": 2,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 2,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "stage_node": "local:lms"
+  },
+  "lm_studio cloud_c=8": {
+    "gate_node": "cloud:lms",
+    "slots": {
+      "cloud:lms": {
+        "cap": 5,
+        "ceil": null,
+        "cur": 5,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 8,
+        "min": 3,
+        "mode": "jumpstart"
+      },
+      "local:lms": {
+        "cap": 2,
+        "ceil": null,
+        "cur": 2,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 2,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "stage_node": "local:lms"
+  },
+  "ollama plan=1 local=1": {
+    "after_12_successes_local_model": {
+      "cloud:oll": {
+        "cap": 1,
+        "ceil": null,
+        "cur": 9,
+        "history": [
+          "additive_increase",
+          "additive_increase",
+          "additive_increase",
+          "additive_increase",
+          "additive_increase",
+          "additive_increase",
+          "additive_increase",
+          "additive_increase"
+        ],
+        "in_flight": 0,
+        "locked": false,
+        "max": 1,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      },
+      "local:oll": {
+        "cap": 1,
+        "ceil": null,
+        "cur": 1,
+        "history": [
+          "edge_lock",
+          "edge_lock",
+          "edge_lock"
+        ],
+        "in_flight": 0,
+        "locked": false,
+        "max": 1,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "after_3_timeouts_local_model": {
+      "cloud:oll": {
+        "cap": 1,
+        "ceil": null,
+        "cur": 9,
+        "history": [
+          "additive_increase",
+          "additive_increase",
+          "additive_increase",
+          "additive_increase",
+          "additive_increase",
+          "additive_increase",
+          "additive_increase",
+          "additive_increase"
+        ],
+        "in_flight": 0,
+        "locked": false,
+        "max": 1,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      },
+      "local:oll": {
+        "cap": 1,
+        "ceil": null,
+        "cur": 1,
+        "history": [
+          "edge_lock",
+          "edge_lock",
+          "edge_lock"
+        ],
+        "in_flight": 0,
+        "locked": false,
+        "max": 1,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "after_40_successes_cloud_model": {
+      "cloud:oll": {
+        "cap": 1,
+        "ceil": null,
+        "cur": 9,
+        "history": [
+          "additive_increase",
+          "additive_increase",
+          "additive_increase",
+          "additive_increase",
+          "additive_increase",
+          "additive_increase",
+          "additive_increase",
+          "additive_increase"
+        ],
+        "in_flight": 0,
+        "locked": false,
+        "max": 1,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      },
+      "local:oll": {
+        "cap": 1,
+        "ceil": null,
+        "cur": 1,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 1,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "after_5_rejections_cloud_model": {
+      "cloud:oll": {
+        "cap": 1,
+        "ceil": null,
+        "cur": 1,
+        "history": [],
+        "in_flight": 1,
+        "locked": false,
+        "max": 1,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      },
+      "local:oll": {
+        "cap": 1,
+        "ceil": null,
+        "cur": 1,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 1,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "budgets_after_cloud_model": {
+      "batch_for_provider": 1,
+      "max_llm_budget": 1,
+      "swarm": null
+    },
+    "budgets_after_local_model": {
+      "batch_for_provider": 1,
+      "max_llm_budget": 1,
+      "swarm": null
+    },
+    "budgets_cloud_model": {
+      "batch_for_provider": 1,
+      "max_llm_budget": 1,
+      "swarm": null
+    },
+    "budgets_local_model": {
+      "batch_for_provider": 1,
+      "max_llm_budget": 1,
+      "swarm": null
+    },
+    "gate_admitted": 1,
+    "gate_full": {
+      "cap": 1,
+      "ceil": null,
+      "cur": 1,
+      "history": [],
+      "in_flight": 1,
+      "locked": false,
+      "max": 1,
+      "min": 1,
+      "mode": "congestion_avoidance"
+    },
+    "gate_node_cloud_model": "cloud:oll",
+    "gate_node_local_model": "cloud:oll",
+    "initial": {
+      "cloud:oll": {
+        "cap": 1,
+        "ceil": null,
+        "cur": 1,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 1,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      },
+      "local:oll": {
+        "cap": 1,
+        "ceil": null,
+        "cur": 1,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 1,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "stage_node_cloud_model": "cloud:oll",
+    "stage_node_local_model": "local:oll"
+  },
+  "ollama plan=1 local=4": {
+    "after_12_successes_local_model": {
+      "cloud:oll": {
+        "cap": 1,
+        "ceil": null,
+        "cur": 9,
+        "history": [
+          "additive_increase",
+          "additive_increase",
+          "additive_increase",
+          "additive_increase",
+          "additive_increase",
+          "additive_increase",
+          "additive_increase",
+          "additive_increase"
+        ],
+        "in_flight": 0,
+        "locked": false,
+        "max": 1,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      },
+      "local:oll": {
+        "cap": 4,
+        "ceil": null,
+        "cur": 4,
+        "history": [
+          "backoff",
+          "edge_lock",
+          "edge_lock",
+          "edge_lock",
+          "additive_increase",
+          "additive_increase",
+          "additive_increase"
+        ],
+        "in_flight": 0,
+        "locked": false,
+        "max": 4,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "after_3_timeouts_local_model": {
+      "cloud:oll": {
+        "cap": 1,
+        "ceil": null,
+        "cur": 9,
+        "history": [
+          "additive_increase",
+          "additive_increase",
+          "additive_increase",
+          "additive_increase",
+          "additive_increase",
+          "additive_increase",
+          "additive_increase",
+          "additive_increase"
+        ],
+        "in_flight": 0,
+        "locked": false,
+        "max": 1,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      },
+      "local:oll": {
+        "cap": 1,
+        "ceil": null,
+        "cur": 1,
+        "history": [
+          "backoff",
+          "edge_lock",
+          "edge_lock",
+          "edge_lock"
+        ],
+        "in_flight": 0,
+        "locked": false,
+        "max": 4,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "after_40_successes_cloud_model": {
+      "cloud:oll": {
+        "cap": 1,
+        "ceil": null,
+        "cur": 9,
+        "history": [
+          "additive_increase",
+          "additive_increase",
+          "additive_increase",
+          "additive_increase",
+          "additive_increase",
+          "additive_increase",
+          "additive_increase",
+          "additive_increase"
+        ],
+        "in_flight": 0,
+        "locked": false,
+        "max": 1,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      },
+      "local:oll": {
+        "cap": 4,
+        "ceil": null,
+        "cur": 4,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 4,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "after_5_rejections_cloud_model": {
+      "cloud:oll": {
+        "cap": 1,
+        "ceil": null,
+        "cur": 1,
+        "history": [],
+        "in_flight": 1,
+        "locked": false,
+        "max": 1,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      },
+      "local:oll": {
+        "cap": 4,
+        "ceil": null,
+        "cur": 4,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 4,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "budgets_after_cloud_model": {
+      "batch_for_provider": 1,
+      "max_llm_budget": 4,
+      "swarm": null
+    },
+    "budgets_after_local_model": {
+      "batch_for_provider": 4,
+      "max_llm_budget": 4,
+      "swarm": 4
+    },
+    "budgets_cloud_model": {
+      "batch_for_provider": 1,
+      "max_llm_budget": 4,
+      "swarm": null
+    },
+    "budgets_local_model": {
+      "batch_for_provider": 4,
+      "max_llm_budget": 4,
+      "swarm": 4
+    },
+    "gate_admitted": 1,
+    "gate_full": {
+      "cap": 1,
+      "ceil": null,
+      "cur": 1,
+      "history": [],
+      "in_flight": 1,
+      "locked": false,
+      "max": 1,
+      "min": 1,
+      "mode": "congestion_avoidance"
+    },
+    "gate_node_cloud_model": "cloud:oll",
+    "gate_node_local_model": "cloud:oll",
+    "initial": {
+      "cloud:oll": {
+        "cap": 1,
+        "ceil": null,
+        "cur": 1,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 1,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      },
+      "local:oll": {
+        "cap": 4,
+        "ceil": null,
+        "cur": 4,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 4,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "stage_node_cloud_model": "cloud:oll",
+    "stage_node_local_model": "local:oll"
+  },
+  "ollama plan=10 local=1": {
+    "after_12_successes_local_model": {
+      "cloud:oll": {
+        "cap": 10,
+        "ceil": null,
+        "cur": 13,
+        "history": [
+          "additive_increase",
+          "additive_increase",
+          "additive_increase"
+        ],
+        "in_flight": 0,
+        "locked": false,
+        "max": 10,
+        "min": 3,
+        "mode": "congestion_avoidance"
+      },
+      "local:oll": {
+        "cap": 1,
+        "ceil": null,
+        "cur": 1,
+        "history": [
+          "edge_lock",
+          "edge_lock",
+          "edge_lock"
+        ],
+        "in_flight": 0,
+        "locked": false,
+        "max": 1,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "after_3_timeouts_local_model": {
+      "cloud:oll": {
+        "cap": 10,
+        "ceil": null,
+        "cur": 13,
+        "history": [
+          "additive_increase",
+          "additive_increase",
+          "additive_increase"
+        ],
+        "in_flight": 0,
+        "locked": false,
+        "max": 10,
+        "min": 3,
+        "mode": "congestion_avoidance"
+      },
+      "local:oll": {
+        "cap": 1,
+        "ceil": null,
+        "cur": 1,
+        "history": [
+          "edge_lock",
+          "edge_lock",
+          "edge_lock"
+        ],
+        "in_flight": 0,
+        "locked": false,
+        "max": 1,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "after_40_successes_cloud_model": {
+      "cloud:oll": {
+        "cap": 10,
+        "ceil": null,
+        "cur": 13,
+        "history": [
+          "additive_increase",
+          "additive_increase",
+          "additive_increase"
+        ],
+        "in_flight": 0,
+        "locked": false,
+        "max": 10,
+        "min": 3,
+        "mode": "congestion_avoidance"
+      },
+      "local:oll": {
+        "cap": 1,
+        "ceil": null,
+        "cur": 1,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 1,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "after_5_rejections_cloud_model": {
+      "cloud:oll": {
+        "cap": 10,
+        "ceil": null,
+        "cur": 10,
+        "history": [],
+        "in_flight": 10,
+        "locked": false,
+        "max": 10,
+        "min": 3,
+        "mode": "congestion_avoidance"
+      },
+      "local:oll": {
+        "cap": 1,
+        "ceil": null,
+        "cur": 1,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 1,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "budgets_after_cloud_model": {
+      "batch_for_provider": 10,
+      "max_llm_budget": 10,
+      "swarm": 10
+    },
+    "budgets_after_local_model": {
+      "batch_for_provider": 1,
+      "max_llm_budget": 10,
+      "swarm": null
+    },
+    "budgets_cloud_model": {
+      "batch_for_provider": 10,
+      "max_llm_budget": 10,
+      "swarm": 10
+    },
+    "budgets_local_model": {
+      "batch_for_provider": 1,
+      "max_llm_budget": 10,
+      "swarm": null
+    },
+    "gate_admitted": 10,
+    "gate_full": {
+      "cap": 10,
+      "ceil": null,
+      "cur": 10,
+      "history": [],
+      "in_flight": 10,
+      "locked": false,
+      "max": 10,
+      "min": 3,
+      "mode": "congestion_avoidance"
+    },
+    "gate_node_cloud_model": "cloud:oll",
+    "gate_node_local_model": "cloud:oll",
+    "initial": {
+      "cloud:oll": {
+        "cap": 10,
+        "ceil": null,
+        "cur": 10,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 10,
+        "min": 3,
+        "mode": "congestion_avoidance"
+      },
+      "local:oll": {
+        "cap": 1,
+        "ceil": null,
+        "cur": 1,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 1,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "stage_node_cloud_model": "cloud:oll",
+    "stage_node_local_model": "local:oll"
+  },
+  "ollama plan=10 local=4": {
+    "after_12_successes_local_model": {
+      "cloud:oll": {
+        "cap": 10,
+        "ceil": null,
+        "cur": 13,
+        "history": [
+          "additive_increase",
+          "additive_increase",
+          "additive_increase"
+        ],
+        "in_flight": 0,
+        "locked": false,
+        "max": 10,
+        "min": 3,
+        "mode": "congestion_avoidance"
+      },
+      "local:oll": {
+        "cap": 4,
+        "ceil": null,
+        "cur": 4,
+        "history": [
+          "backoff",
+          "edge_lock",
+          "edge_lock",
+          "edge_lock",
+          "additive_increase",
+          "additive_increase",
+          "additive_increase"
+        ],
+        "in_flight": 0,
+        "locked": false,
+        "max": 4,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "after_3_timeouts_local_model": {
+      "cloud:oll": {
+        "cap": 10,
+        "ceil": null,
+        "cur": 13,
+        "history": [
+          "additive_increase",
+          "additive_increase",
+          "additive_increase"
+        ],
+        "in_flight": 0,
+        "locked": false,
+        "max": 10,
+        "min": 3,
+        "mode": "congestion_avoidance"
+      },
+      "local:oll": {
+        "cap": 1,
+        "ceil": null,
+        "cur": 1,
+        "history": [
+          "backoff",
+          "edge_lock",
+          "edge_lock",
+          "edge_lock"
+        ],
+        "in_flight": 0,
+        "locked": false,
+        "max": 4,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "after_40_successes_cloud_model": {
+      "cloud:oll": {
+        "cap": 10,
+        "ceil": null,
+        "cur": 13,
+        "history": [
+          "additive_increase",
+          "additive_increase",
+          "additive_increase"
+        ],
+        "in_flight": 0,
+        "locked": false,
+        "max": 10,
+        "min": 3,
+        "mode": "congestion_avoidance"
+      },
+      "local:oll": {
+        "cap": 4,
+        "ceil": null,
+        "cur": 4,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 4,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "after_5_rejections_cloud_model": {
+      "cloud:oll": {
+        "cap": 10,
+        "ceil": null,
+        "cur": 10,
+        "history": [],
+        "in_flight": 10,
+        "locked": false,
+        "max": 10,
+        "min": 3,
+        "mode": "congestion_avoidance"
+      },
+      "local:oll": {
+        "cap": 4,
+        "ceil": null,
+        "cur": 4,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 4,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "budgets_after_cloud_model": {
+      "batch_for_provider": 10,
+      "max_llm_budget": 10,
+      "swarm": 10
+    },
+    "budgets_after_local_model": {
+      "batch_for_provider": 4,
+      "max_llm_budget": 10,
+      "swarm": 4
+    },
+    "budgets_cloud_model": {
+      "batch_for_provider": 10,
+      "max_llm_budget": 10,
+      "swarm": 10
+    },
+    "budgets_local_model": {
+      "batch_for_provider": 4,
+      "max_llm_budget": 10,
+      "swarm": 4
+    },
+    "gate_admitted": 10,
+    "gate_full": {
+      "cap": 10,
+      "ceil": null,
+      "cur": 10,
+      "history": [],
+      "in_flight": 10,
+      "locked": false,
+      "max": 10,
+      "min": 3,
+      "mode": "congestion_avoidance"
+    },
+    "gate_node_cloud_model": "cloud:oll",
+    "gate_node_local_model": "cloud:oll",
+    "initial": {
+      "cloud:oll": {
+        "cap": 10,
+        "ceil": null,
+        "cur": 10,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 10,
+        "min": 3,
+        "mode": "congestion_avoidance"
+      },
+      "local:oll": {
+        "cap": 4,
+        "ceil": null,
+        "cur": 4,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 4,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "stage_node_cloud_model": "cloud:oll",
+    "stage_node_local_model": "local:oll"
+  },
+  "ollama plan=3 local=1": {
+    "after_12_successes_local_model": {
+      "cloud:oll": {
+        "cap": 3,
+        "ceil": null,
+        "cur": 9,
+        "history": [
+          "additive_increase",
+          "additive_increase",
+          "additive_increase",
+          "additive_increase",
+          "additive_increase",
+          "additive_increase"
+        ],
+        "in_flight": 0,
+        "locked": false,
+        "max": 3,
+        "min": 3,
+        "mode": "congestion_avoidance"
+      },
+      "local:oll": {
+        "cap": 1,
+        "ceil": null,
+        "cur": 1,
+        "history": [
+          "edge_lock",
+          "edge_lock",
+          "edge_lock"
+        ],
+        "in_flight": 0,
+        "locked": false,
+        "max": 1,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "after_3_timeouts_local_model": {
+      "cloud:oll": {
+        "cap": 3,
+        "ceil": null,
+        "cur": 9,
+        "history": [
+          "additive_increase",
+          "additive_increase",
+          "additive_increase",
+          "additive_increase",
+          "additive_increase",
+          "additive_increase"
+        ],
+        "in_flight": 0,
+        "locked": false,
+        "max": 3,
+        "min": 3,
+        "mode": "congestion_avoidance"
+      },
+      "local:oll": {
+        "cap": 1,
+        "ceil": null,
+        "cur": 1,
+        "history": [
+          "edge_lock",
+          "edge_lock",
+          "edge_lock"
+        ],
+        "in_flight": 0,
+        "locked": false,
+        "max": 1,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "after_40_successes_cloud_model": {
+      "cloud:oll": {
+        "cap": 3,
+        "ceil": null,
+        "cur": 9,
+        "history": [
+          "additive_increase",
+          "additive_increase",
+          "additive_increase",
+          "additive_increase",
+          "additive_increase",
+          "additive_increase"
+        ],
+        "in_flight": 0,
+        "locked": false,
+        "max": 3,
+        "min": 3,
+        "mode": "congestion_avoidance"
+      },
+      "local:oll": {
+        "cap": 1,
+        "ceil": null,
+        "cur": 1,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 1,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "after_5_rejections_cloud_model": {
+      "cloud:oll": {
+        "cap": 3,
+        "ceil": null,
+        "cur": 3,
+        "history": [],
+        "in_flight": 3,
+        "locked": false,
+        "max": 3,
+        "min": 3,
+        "mode": "congestion_avoidance"
+      },
+      "local:oll": {
+        "cap": 1,
+        "ceil": null,
+        "cur": 1,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 1,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "budgets_after_cloud_model": {
+      "batch_for_provider": 3,
+      "max_llm_budget": 3,
+      "swarm": 3
+    },
+    "budgets_after_local_model": {
+      "batch_for_provider": 1,
+      "max_llm_budget": 3,
+      "swarm": null
+    },
+    "budgets_cloud_model": {
+      "batch_for_provider": 3,
+      "max_llm_budget": 3,
+      "swarm": 3
+    },
+    "budgets_local_model": {
+      "batch_for_provider": 1,
+      "max_llm_budget": 3,
+      "swarm": null
+    },
+    "gate_admitted": 3,
+    "gate_full": {
+      "cap": 3,
+      "ceil": null,
+      "cur": 3,
+      "history": [],
+      "in_flight": 3,
+      "locked": false,
+      "max": 3,
+      "min": 3,
+      "mode": "congestion_avoidance"
+    },
+    "gate_node_cloud_model": "cloud:oll",
+    "gate_node_local_model": "cloud:oll",
+    "initial": {
+      "cloud:oll": {
+        "cap": 3,
+        "ceil": null,
+        "cur": 3,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 3,
+        "min": 3,
+        "mode": "congestion_avoidance"
+      },
+      "local:oll": {
+        "cap": 1,
+        "ceil": null,
+        "cur": 1,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 1,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "stage_node_cloud_model": "cloud:oll",
+    "stage_node_local_model": "local:oll"
+  },
+  "ollama plan=3 local=4": {
+    "after_12_successes_local_model": {
+      "cloud:oll": {
+        "cap": 3,
+        "ceil": null,
+        "cur": 9,
+        "history": [
+          "additive_increase",
+          "additive_increase",
+          "additive_increase",
+          "additive_increase",
+          "additive_increase",
+          "additive_increase"
+        ],
+        "in_flight": 0,
+        "locked": false,
+        "max": 3,
+        "min": 3,
+        "mode": "congestion_avoidance"
+      },
+      "local:oll": {
+        "cap": 4,
+        "ceil": null,
+        "cur": 4,
+        "history": [
+          "backoff",
+          "edge_lock",
+          "edge_lock",
+          "edge_lock",
+          "additive_increase",
+          "additive_increase",
+          "additive_increase"
+        ],
+        "in_flight": 0,
+        "locked": false,
+        "max": 4,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "after_3_timeouts_local_model": {
+      "cloud:oll": {
+        "cap": 3,
+        "ceil": null,
+        "cur": 9,
+        "history": [
+          "additive_increase",
+          "additive_increase",
+          "additive_increase",
+          "additive_increase",
+          "additive_increase",
+          "additive_increase"
+        ],
+        "in_flight": 0,
+        "locked": false,
+        "max": 3,
+        "min": 3,
+        "mode": "congestion_avoidance"
+      },
+      "local:oll": {
+        "cap": 1,
+        "ceil": null,
+        "cur": 1,
+        "history": [
+          "backoff",
+          "edge_lock",
+          "edge_lock",
+          "edge_lock"
+        ],
+        "in_flight": 0,
+        "locked": false,
+        "max": 4,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "after_40_successes_cloud_model": {
+      "cloud:oll": {
+        "cap": 3,
+        "ceil": null,
+        "cur": 9,
+        "history": [
+          "additive_increase",
+          "additive_increase",
+          "additive_increase",
+          "additive_increase",
+          "additive_increase",
+          "additive_increase"
+        ],
+        "in_flight": 0,
+        "locked": false,
+        "max": 3,
+        "min": 3,
+        "mode": "congestion_avoidance"
+      },
+      "local:oll": {
+        "cap": 4,
+        "ceil": null,
+        "cur": 4,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 4,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "after_5_rejections_cloud_model": {
+      "cloud:oll": {
+        "cap": 3,
+        "ceil": null,
+        "cur": 3,
+        "history": [],
+        "in_flight": 3,
+        "locked": false,
+        "max": 3,
+        "min": 3,
+        "mode": "congestion_avoidance"
+      },
+      "local:oll": {
+        "cap": 4,
+        "ceil": null,
+        "cur": 4,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 4,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "budgets_after_cloud_model": {
+      "batch_for_provider": 3,
+      "max_llm_budget": 4,
+      "swarm": 3
+    },
+    "budgets_after_local_model": {
+      "batch_for_provider": 4,
+      "max_llm_budget": 4,
+      "swarm": 4
+    },
+    "budgets_cloud_model": {
+      "batch_for_provider": 3,
+      "max_llm_budget": 4,
+      "swarm": 3
+    },
+    "budgets_local_model": {
+      "batch_for_provider": 4,
+      "max_llm_budget": 4,
+      "swarm": 4
+    },
+    "gate_admitted": 3,
+    "gate_full": {
+      "cap": 3,
+      "ceil": null,
+      "cur": 3,
+      "history": [],
+      "in_flight": 3,
+      "locked": false,
+      "max": 3,
+      "min": 3,
+      "mode": "congestion_avoidance"
+    },
+    "gate_node_cloud_model": "cloud:oll",
+    "gate_node_local_model": "cloud:oll",
+    "initial": {
+      "cloud:oll": {
+        "cap": 3,
+        "ceil": null,
+        "cur": 3,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 3,
+        "min": 3,
+        "mode": "congestion_avoidance"
+      },
+      "local:oll": {
+        "cap": 4,
+        "ceil": null,
+        "cur": 4,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 4,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "stage_node_cloud_model": "cloud:oll",
+    "stage_node_local_model": "local:oll"
+  },
+  "ollama_com": {
+    "slots": {
+      "cloud:olc": {
+        "cap": 3,
+        "ceil": null,
+        "cur": 3,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 3,
+        "min": 3,
+        "mode": "congestion_avoidance"
+      },
+      "local:olc": {
+        "cap": 1,
+        "ceil": null,
+        "cur": 1,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 1,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "stage_node_cloud_model": "cloud:olc",
+    "stage_node_plain_model": "local:olc",
+    "warns_localhost": false,
+    "warns_with_plan": false,
+    "warns_without_plan": true
+  },
+  "reset button": {
+    "after": {
+      "cloud:oll": {
+        "cap": 10,
+        "ceil": null,
+        "cur": 10,
+        "history": [
+          "additive_increase",
+          "additive_increase",
+          "additive_increase",
+          "reset"
+        ],
+        "in_flight": 0,
+        "locked": false,
+        "max": 10,
+        "min": 3,
+        "mode": "congestion_avoidance"
+      },
+      "local:oll": {
+        "cap": 2,
+        "ceil": null,
+        "cur": 2,
+        "history": [
+          "backoff",
+          "edge_lock",
+          "reset"
+        ],
+        "in_flight": 0,
+        "locked": false,
+        "max": 2,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "before": {
+      "cloud:oll": {
+        "cap": 10,
+        "ceil": null,
+        "cur": 13,
+        "history": [
+          "additive_increase",
+          "additive_increase",
+          "additive_increase"
+        ],
+        "in_flight": 0,
+        "locked": false,
+        "max": 10,
+        "min": 3,
+        "mode": "congestion_avoidance"
+      },
+      "local:oll": {
+        "cap": 1,
+        "ceil": null,
+        "cur": 1,
+        "history": [
+          "backoff",
+          "edge_lock"
+        ],
+        "in_flight": 0,
+        "locked": false,
+        "max": 2,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "clear_cloud": {
+      "new_limit": 10,
+      "new_mode": "congestion_avoidance",
+      "node_id": "cloud:oll",
+      "old_limit": 13,
+      "status": "ok"
+    },
+    "clear_local": {
+      "new_limit": 2,
+      "new_mode": "congestion_avoidance",
+      "node_id": "local:oll",
+      "old_limit": 1,
+      "status": "ok"
+    }
+  },
+  "settings changes": {
+    "api_key_added": {
+      "cloud:oll": {
+        "cap": 10,
+        "ceil": null,
+        "cur": 10,
+        "history": [
+          "additive_increase",
+          "additive_increase",
+          "additive_increase",
+          "user_tier_set",
+          "user_tier_set",
+          "user_tier_set"
+        ],
+        "in_flight": 0,
+        "locked": false,
+        "max": 10,
+        "min": 3,
+        "mode": "congestion_avoidance"
+      },
+      "local:oll": {
+        "cap": 1,
+        "ceil": null,
+        "cur": 1,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 1,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "local_2_to_4": {
+      "cloud:oll": {
+        "cap": 10,
+        "ceil": null,
+        "cur": 10,
+        "history": [
+          "additive_increase",
+          "additive_increase",
+          "additive_increase",
+          "user_tier_set",
+          "user_tier_set",
+          "user_tier_set"
+        ],
+        "in_flight": 0,
+        "locked": false,
+        "max": 10,
+        "min": 3,
+        "mode": "congestion_avoidance"
+      },
+      "local:oll": {
+        "cap": 4,
+        "ceil": null,
+        "cur": 4,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 4,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "local_4_to_1": {
+      "cloud:oll": {
+        "cap": 10,
+        "ceil": null,
+        "cur": 10,
+        "history": [
+          "additive_increase",
+          "additive_increase",
+          "additive_increase",
+          "user_tier_set",
+          "user_tier_set",
+          "user_tier_set"
+        ],
+        "in_flight": 0,
+        "locked": false,
+        "max": 10,
+        "min": 3,
+        "mode": "congestion_avoidance"
+      },
+      "local:oll": {
+        "cap": 1,
+        "ceil": null,
+        "cur": 1,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 1,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "plan_10_to_3": {
+      "cloud:oll": {
+        "cap": 3,
+        "ceil": null,
+        "cur": 3,
+        "history": [
+          "additive_increase",
+          "additive_increase",
+          "additive_increase",
+          "user_tier_set"
+        ],
+        "in_flight": 0,
+        "locked": false,
+        "max": 3,
+        "min": 3,
+        "mode": "congestion_avoidance"
+      },
+      "local:oll": {
+        "cap": 2,
+        "ceil": null,
+        "cur": 2,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 2,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "plan_1_to_10_and_url_edit": {
+      "cloud:oll": {
+        "cap": 10,
+        "ceil": null,
+        "cur": 10,
+        "history": [
+          "additive_increase",
+          "additive_increase",
+          "additive_increase",
+          "user_tier_set",
+          "user_tier_set",
+          "user_tier_set"
+        ],
+        "in_flight": 0,
+        "locked": false,
+        "max": 10,
+        "min": 3,
+        "mode": "congestion_avoidance"
+      },
+      "local:oll": {
+        "cap": 2,
+        "ceil": null,
+        "cur": 2,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 2,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "plan_3_to_1": {
+      "cloud:oll": {
+        "cap": 1,
+        "ceil": null,
+        "cur": 1,
+        "history": [
+          "additive_increase",
+          "additive_increase",
+          "additive_increase",
+          "user_tier_set",
+          "user_tier_set"
+        ],
+        "in_flight": 0,
+        "locked": false,
+        "max": 1,
+        "min": 3,
+        "mode": "congestion_avoidance"
+      },
+      "local:oll": {
+        "cap": 2,
+        "ceil": null,
+        "cur": 2,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 2,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "same_again": {
+      "cloud:oll": {
+        "cap": 10,
+        "ceil": null,
+        "cur": 10,
+        "history": [
+          "additive_increase",
+          "additive_increase",
+          "additive_increase",
+          "user_tier_set",
+          "user_tier_set",
+          "user_tier_set"
+        ],
+        "in_flight": 0,
+        "locked": false,
+        "max": 10,
+        "min": 3,
+        "mode": "congestion_avoidance"
+      },
+      "local:oll": {
+        "cap": 1,
+        "ceil": null,
+        "cur": 1,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 1,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "start": {
+      "cloud:oll": {
+        "cap": 10,
+        "ceil": null,
+        "cur": 13,
+        "history": [
+          "additive_increase",
+          "additive_increase",
+          "additive_increase"
+        ],
+        "in_flight": 0,
+        "locked": false,
+        "max": 10,
+        "min": 3,
+        "mode": "congestion_avoidance"
+      },
+      "local:oll": {
+        "cap": 2,
+        "ceil": null,
+        "cur": 2,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 2,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "url_edit": {
+      "cloud:oll": {
+        "cap": 3,
+        "ceil": null,
+        "cur": 3,
+        "history": [
+          "additive_increase",
+          "additive_increase",
+          "additive_increase",
+          "user_tier_set"
+        ],
+        "in_flight": 0,
+        "locked": false,
+        "max": 3,
+        "min": 3,
+        "mode": "congestion_avoidance"
+      },
+      "local:oll": {
+        "cap": 2,
+        "ceil": null,
+        "cur": 2,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 2,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    }
+  },
+  "stage level": {
+    "acquire_cloud": true,
+    "acquire_local": true,
+    "after_local_acquire_recovery": {
+      "cloud:oll": {
+        "cap": 10,
+        "ceil": null,
+        "cur": 10,
+        "history": [],
+        "in_flight": 0,
+        "locked": false,
+        "max": 10,
+        "min": 3,
+        "mode": "congestion_avoidance"
+      },
+      "local:oll": {
+        "cap": 3,
+        "ceil": null,
+        "cur": 3,
+        "history": [
+          "demand_recovery"
+        ],
+        "in_flight": 0,
+        "locked": false,
+        "max": 4,
+        "min": 1,
+        "mode": "congestion_avoidance"
+      }
+    },
+    "budgets_cloud_project": {
+      "batch_for_provider": 10,
+      "max_llm_budget": 10,
+      "swarm": 10
+    },
+    "budgets_local_project": {
+      "batch_for_provider": 3,
+      "max_llm_budget": 10,
+      "swarm": 3
+    },
+    "status_cloud": {
+      "aimd_mode": "congestion_avoidance",
+      "current_limit": 10,
+      "discovered_ceiling": null,
+      "dynamic_capacity": 10,
+      "locked_until": null,
+      "max_concurrent": 10
+    },
+    "status_keys": [
+      "active",
+      "aimd_mode",
+      "current_limit",
+      "current_load",
+      "discovered_ceiling",
+      "dynamic_capacity",
+      "in_flight_requests",
+      "locked_until",
+      "max_concurrent",
+      "queued",
+      "state"
     ],
-    "in_flight": 0,
-    "locked": false,
-    "max": 2,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "budgets": {
-   "batch_for_provider": 2,
-   "max_llm_budget": 3,
-   "swarm": null
-  },
-  "gate_node": "cloud:lan",
-  "slots": {
-   "cloud:lan": {
-    "cap": 3,
-    "ceil": null,
-    "cur": 5,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 3,
-    "min": 3,
-    "mode": "jumpstart"
-   },
-   "local:lan": {
-    "cap": 2,
-    "ceil": null,
-    "cur": 2,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 2,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "stage_node": "local:lan"
- },
- "compatible http://127.0.0.1:1234/v1": {
-  "after_timeout": {
-   "cloud:lan": {
-    "cap": 3,
-    "ceil": null,
-    "cur": 5,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 3,
-    "min": 3,
-    "mode": "jumpstart"
-   },
-   "local:lan": {
-    "cap": 1,
-    "ceil": null,
-    "cur": 1,
-    "history": [
-     "backoff",
-     "edge_lock"
-    ],
-    "in_flight": 0,
-    "locked": false,
-    "max": 2,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "budgets": {
-   "batch_for_provider": 2,
-   "max_llm_budget": 3,
-   "swarm": null
-  },
-  "gate_node": "cloud:lan",
-  "slots": {
-   "cloud:lan": {
-    "cap": 3,
-    "ceil": null,
-    "cur": 5,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 3,
-    "min": 3,
-    "mode": "jumpstart"
-   },
-   "local:lan": {
-    "cap": 2,
-    "ceil": null,
-    "cur": 2,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 2,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "stage_node": "local:lan"
- },
- "compatible http://192.168.1.20:8000/v1": {
-  "after_timeout": {
-   "cloud:lan": {
-    "cap": 3,
-    "ceil": null,
-    "cur": 5,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 3,
-    "min": 3,
-    "mode": "jumpstart"
-   },
-   "local:lan": {
-    "cap": 1,
-    "ceil": null,
-    "cur": 1,
-    "history": [
-     "backoff",
-     "edge_lock"
-    ],
-    "in_flight": 0,
-    "locked": false,
-    "max": 2,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "budgets": {
-   "batch_for_provider": 2,
-   "max_llm_budget": 3,
-   "swarm": null
-  },
-  "gate_node": "cloud:lan",
-  "slots": {
-   "cloud:lan": {
-    "cap": 3,
-    "ceil": null,
-    "cur": 5,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 3,
-    "min": 3,
-    "mode": "jumpstart"
-   },
-   "local:lan": {
-    "cap": 2,
-    "ceil": null,
-    "cur": 2,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 2,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "stage_node": "local:lan"
- },
- "compatible http://[::1]:1234/v1": {
-  "after_timeout": {
-   "cloud:lan": {
-    "cap": 3,
-    "ceil": null,
-    "cur": 5,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 3,
-    "min": 3,
-    "mode": "jumpstart"
-   },
-   "local:lan": {
-    "cap": 1,
-    "ceil": null,
-    "cur": 1,
-    "history": [
-     "backoff",
-     "edge_lock"
-    ],
-    "in_flight": 0,
-    "locked": false,
-    "max": 2,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "budgets": {
-   "batch_for_provider": 2,
-   "max_llm_budget": 3,
-   "swarm": null
-  },
-  "gate_node": "cloud:lan",
-  "slots": {
-   "cloud:lan": {
-    "cap": 3,
-    "ceil": null,
-    "cur": 5,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 3,
-    "min": 3,
-    "mode": "jumpstart"
-   },
-   "local:lan": {
-    "cap": 2,
-    "ceil": null,
-    "cur": 2,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 2,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "stage_node": "local:lan"
- },
- "compatible http://box.tailnet-1234.ts.net:8000/v1": {
-  "after_timeout": {
-   "cloud:lan": {
-    "cap": 3,
-    "ceil": null,
-    "cur": 5,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 3,
-    "min": 3,
-    "mode": "jumpstart"
-   },
-   "local:lan": {
-    "cap": 1,
-    "ceil": null,
-    "cur": 1,
-    "history": [
-     "backoff",
-     "edge_lock"
-    ],
-    "in_flight": 0,
-    "locked": false,
-    "max": 2,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "budgets": {
-   "batch_for_provider": 2,
-   "max_llm_budget": 3,
-   "swarm": null
-  },
-  "gate_node": "cloud:lan",
-  "slots": {
-   "cloud:lan": {
-    "cap": 3,
-    "ceil": null,
-    "cur": 5,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 3,
-    "min": 3,
-    "mode": "jumpstart"
-   },
-   "local:lan": {
-    "cap": 2,
-    "ceil": null,
-    "cur": 2,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 2,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "stage_node": "local:lan"
- },
- "compatible http://gpu-box.lan:8000/v1": {
-  "after_timeout": {
-   "cloud:lan": {
-    "cap": 3,
-    "ceil": null,
-    "cur": 5,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 3,
-    "min": 3,
-    "mode": "jumpstart"
-   },
-   "local:lan": {
-    "cap": 1,
-    "ceil": null,
-    "cur": 1,
-    "history": [
-     "backoff",
-     "edge_lock"
-    ],
-    "in_flight": 0,
-    "locked": false,
-    "max": 2,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "budgets": {
-   "batch_for_provider": 2,
-   "max_llm_budget": 3,
-   "swarm": null
-  },
-  "gate_node": "cloud:lan",
-  "slots": {
-   "cloud:lan": {
-    "cap": 3,
-    "ceil": null,
-    "cur": 5,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 3,
-    "min": 3,
-    "mode": "jumpstart"
-   },
-   "local:lan": {
-    "cap": 2,
-    "ceil": null,
-    "cur": 2,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 2,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "stage_node": "local:lan"
- },
- "compatible http://gpu-box:8000/v1": {
-  "after_timeout": {
-   "cloud:lan": {
-    "cap": 3,
-    "ceil": null,
-    "cur": 5,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 3,
-    "min": 3,
-    "mode": "jumpstart"
-   },
-   "local:lan": {
-    "cap": 1,
-    "ceil": null,
-    "cur": 1,
-    "history": [
-     "backoff",
-     "edge_lock"
-    ],
-    "in_flight": 0,
-    "locked": false,
-    "max": 2,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "budgets": {
-   "batch_for_provider": 2,
-   "max_llm_budget": 3,
-   "swarm": null
-  },
-  "gate_node": "cloud:lan",
-  "slots": {
-   "cloud:lan": {
-    "cap": 3,
-    "ceil": null,
-    "cur": 5,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 3,
-    "min": 3,
-    "mode": "jumpstart"
-   },
-   "local:lan": {
-    "cap": 2,
-    "ceil": null,
-    "cur": 2,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 2,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "stage_node": "local:lan"
- },
- "compatible http://host.docker.internal:1234/v1": {
-  "after_timeout": {
-   "cloud:lan": {
-    "cap": 3,
-    "ceil": null,
-    "cur": 5,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 3,
-    "min": 3,
-    "mode": "jumpstart"
-   },
-   "local:lan": {
-    "cap": 1,
-    "ceil": null,
-    "cur": 1,
-    "history": [
-     "backoff",
-     "edge_lock"
-    ],
-    "in_flight": 0,
-    "locked": false,
-    "max": 2,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "budgets": {
-   "batch_for_provider": 2,
-   "max_llm_budget": 3,
-   "swarm": null
-  },
-  "gate_node": "cloud:lan",
-  "slots": {
-   "cloud:lan": {
-    "cap": 3,
-    "ceil": null,
-    "cur": 5,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 3,
-    "min": 3,
-    "mode": "jumpstart"
-   },
-   "local:lan": {
-    "cap": 2,
-    "ceil": null,
-    "cur": 2,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 2,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "stage_node": "local:lan"
- },
- "compatible http://localhost:1234/v1": {
-  "after_timeout": {
-   "cloud:lan": {
-    "cap": 3,
-    "ceil": null,
-    "cur": 5,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 3,
-    "min": 3,
-    "mode": "jumpstart"
-   },
-   "local:lan": {
-    "cap": 1,
-    "ceil": null,
-    "cur": 1,
-    "history": [
-     "backoff",
-     "edge_lock"
-    ],
-    "in_flight": 0,
-    "locked": false,
-    "max": 2,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "budgets": {
-   "batch_for_provider": 2,
-   "max_llm_budget": 3,
-   "swarm": null
-  },
-  "gate_node": "cloud:lan",
-  "slots": {
-   "cloud:lan": {
-    "cap": 3,
-    "ceil": null,
-    "cur": 5,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 3,
-    "min": 3,
-    "mode": "jumpstart"
-   },
-   "local:lan": {
-    "cap": 2,
-    "ceil": null,
-    "cur": 2,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 2,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "stage_node": "local:lan"
- },
- "compatible http://studio.local:1234/v1": {
-  "after_timeout": {
-   "cloud:lan": {
-    "cap": 3,
-    "ceil": null,
-    "cur": 5,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 3,
-    "min": 3,
-    "mode": "jumpstart"
-   },
-   "local:lan": {
-    "cap": 1,
-    "ceil": null,
-    "cur": 1,
-    "history": [
-     "backoff",
-     "edge_lock"
-    ],
-    "in_flight": 0,
-    "locked": false,
-    "max": 2,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "budgets": {
-   "batch_for_provider": 2,
-   "max_llm_budget": 3,
-   "swarm": null
-  },
-  "gate_node": "cloud:lan",
-  "slots": {
-   "cloud:lan": {
-    "cap": 3,
-    "ceil": null,
-    "cur": 5,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 3,
-    "min": 3,
-    "mode": "jumpstart"
-   },
-   "local:lan": {
-    "cap": 2,
-    "ceil": null,
-    "cur": 2,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 2,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "stage_node": "local:lan"
- },
- "lm_studio": {
-  "after_timeout": {
-   "cloud:lms": {
-    "cap": 3,
-    "ceil": null,
-    "cur": 5,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 3,
-    "min": 3,
-    "mode": "jumpstart"
-   },
-   "local:lms": {
-    "cap": 1,
-    "ceil": null,
-    "cur": 1,
-    "history": [
-     "backoff",
-     "edge_lock"
-    ],
-    "in_flight": 0,
-    "locked": false,
-    "max": 2,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "gate_node": "cloud:lms",
-  "slots": {
-   "cloud:lms": {
-    "cap": 3,
-    "ceil": null,
-    "cur": 5,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 3,
-    "min": 3,
-    "mode": "jumpstart"
-   },
-   "local:lms": {
-    "cap": 2,
-    "ceil": null,
-    "cur": 2,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 2,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "stage_node": "local:lms"
- },
- "ollama plan=1 local=1": {
-  "after_12_successes_local_model": {
-   "cloud:oll": {
-    "cap": 1,
-    "ceil": null,
-    "cur": 9,
-    "history": [
-     "additive_increase",
-     "additive_increase",
-     "additive_increase",
-     "additive_increase",
-     "additive_increase",
-     "additive_increase",
-     "additive_increase",
-     "additive_increase"
-    ],
-    "in_flight": 0,
-    "locked": false,
-    "max": 1,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   },
-   "local:oll": {
-    "cap": 1,
-    "ceil": null,
-    "cur": 1,
-    "history": [
-     "edge_lock",
-     "edge_lock",
-     "edge_lock"
-    ],
-    "in_flight": 0,
-    "locked": false,
-    "max": 1,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "after_3_timeouts_local_model": {
-   "cloud:oll": {
-    "cap": 1,
-    "ceil": null,
-    "cur": 9,
-    "history": [
-     "additive_increase",
-     "additive_increase",
-     "additive_increase",
-     "additive_increase",
-     "additive_increase",
-     "additive_increase",
-     "additive_increase",
-     "additive_increase"
-    ],
-    "in_flight": 0,
-    "locked": false,
-    "max": 1,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   },
-   "local:oll": {
-    "cap": 1,
-    "ceil": null,
-    "cur": 1,
-    "history": [
-     "edge_lock",
-     "edge_lock",
-     "edge_lock"
-    ],
-    "in_flight": 0,
-    "locked": false,
-    "max": 1,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "after_40_successes_cloud_model": {
-   "cloud:oll": {
-    "cap": 1,
-    "ceil": null,
-    "cur": 9,
-    "history": [
-     "additive_increase",
-     "additive_increase",
-     "additive_increase",
-     "additive_increase",
-     "additive_increase",
-     "additive_increase",
-     "additive_increase",
-     "additive_increase"
-    ],
-    "in_flight": 0,
-    "locked": false,
-    "max": 1,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   },
-   "local:oll": {
-    "cap": 1,
-    "ceil": null,
-    "cur": 1,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 1,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "after_5_rejections_cloud_model": {
-   "cloud:oll": {
-    "cap": 1,
-    "ceil": null,
-    "cur": 1,
-    "history": [],
-    "in_flight": 1,
-    "locked": false,
-    "max": 1,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   },
-   "local:oll": {
-    "cap": 1,
-    "ceil": null,
-    "cur": 1,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 1,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "budgets_after_cloud_model": {
-   "batch_for_provider": 1,
-   "max_llm_budget": 1,
-   "swarm": null
-  },
-  "budgets_after_local_model": {
-   "batch_for_provider": 1,
-   "max_llm_budget": 1,
-   "swarm": null
-  },
-  "budgets_cloud_model": {
-   "batch_for_provider": 1,
-   "max_llm_budget": 1,
-   "swarm": null
-  },
-  "budgets_local_model": {
-   "batch_for_provider": 1,
-   "max_llm_budget": 1,
-   "swarm": null
-  },
-  "gate_admitted": 1,
-  "gate_full": {
-   "cap": 1,
-   "ceil": null,
-   "cur": 1,
-   "history": [],
-   "in_flight": 1,
-   "locked": false,
-   "max": 1,
-   "min": 1,
-   "mode": "congestion_avoidance"
-  },
-  "gate_node_cloud_model": "cloud:oll",
-  "gate_node_local_model": "cloud:oll",
-  "initial": {
-   "cloud:oll": {
-    "cap": 1,
-    "ceil": null,
-    "cur": 1,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 1,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   },
-   "local:oll": {
-    "cap": 1,
-    "ceil": null,
-    "cur": 1,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 1,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "stage_node_cloud_model": "cloud:oll",
-  "stage_node_local_model": "local:oll"
- },
- "ollama plan=1 local=4": {
-  "after_12_successes_local_model": {
-   "cloud:oll": {
-    "cap": 1,
-    "ceil": null,
-    "cur": 9,
-    "history": [
-     "additive_increase",
-     "additive_increase",
-     "additive_increase",
-     "additive_increase",
-     "additive_increase",
-     "additive_increase",
-     "additive_increase",
-     "additive_increase"
-    ],
-    "in_flight": 0,
-    "locked": false,
-    "max": 1,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   },
-   "local:oll": {
-    "cap": 4,
-    "ceil": null,
-    "cur": 4,
-    "history": [
-     "backoff",
-     "edge_lock",
-     "edge_lock",
-     "edge_lock",
-     "additive_increase",
-     "additive_increase",
-     "additive_increase"
-    ],
-    "in_flight": 0,
-    "locked": false,
-    "max": 4,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "after_3_timeouts_local_model": {
-   "cloud:oll": {
-    "cap": 1,
-    "ceil": null,
-    "cur": 9,
-    "history": [
-     "additive_increase",
-     "additive_increase",
-     "additive_increase",
-     "additive_increase",
-     "additive_increase",
-     "additive_increase",
-     "additive_increase",
-     "additive_increase"
-    ],
-    "in_flight": 0,
-    "locked": false,
-    "max": 1,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   },
-   "local:oll": {
-    "cap": 1,
-    "ceil": null,
-    "cur": 1,
-    "history": [
-     "backoff",
-     "edge_lock",
-     "edge_lock",
-     "edge_lock"
-    ],
-    "in_flight": 0,
-    "locked": false,
-    "max": 4,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "after_40_successes_cloud_model": {
-   "cloud:oll": {
-    "cap": 1,
-    "ceil": null,
-    "cur": 9,
-    "history": [
-     "additive_increase",
-     "additive_increase",
-     "additive_increase",
-     "additive_increase",
-     "additive_increase",
-     "additive_increase",
-     "additive_increase",
-     "additive_increase"
-    ],
-    "in_flight": 0,
-    "locked": false,
-    "max": 1,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   },
-   "local:oll": {
-    "cap": 4,
-    "ceil": null,
-    "cur": 4,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 4,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "after_5_rejections_cloud_model": {
-   "cloud:oll": {
-    "cap": 1,
-    "ceil": null,
-    "cur": 1,
-    "history": [],
-    "in_flight": 1,
-    "locked": false,
-    "max": 1,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   },
-   "local:oll": {
-    "cap": 4,
-    "ceil": null,
-    "cur": 4,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 4,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "budgets_after_cloud_model": {
-   "batch_for_provider": 1,
-   "max_llm_budget": 4,
-   "swarm": null
-  },
-  "budgets_after_local_model": {
-   "batch_for_provider": 4,
-   "max_llm_budget": 4,
-   "swarm": 4
-  },
-  "budgets_cloud_model": {
-   "batch_for_provider": 1,
-   "max_llm_budget": 4,
-   "swarm": null
-  },
-  "budgets_local_model": {
-   "batch_for_provider": 4,
-   "max_llm_budget": 4,
-   "swarm": 4
-  },
-  "gate_admitted": 1,
-  "gate_full": {
-   "cap": 1,
-   "ceil": null,
-   "cur": 1,
-   "history": [],
-   "in_flight": 1,
-   "locked": false,
-   "max": 1,
-   "min": 1,
-   "mode": "congestion_avoidance"
-  },
-  "gate_node_cloud_model": "cloud:oll",
-  "gate_node_local_model": "cloud:oll",
-  "initial": {
-   "cloud:oll": {
-    "cap": 1,
-    "ceil": null,
-    "cur": 1,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 1,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   },
-   "local:oll": {
-    "cap": 4,
-    "ceil": null,
-    "cur": 4,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 4,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "stage_node_cloud_model": "cloud:oll",
-  "stage_node_local_model": "local:oll"
- },
- "ollama plan=10 local=1": {
-  "after_12_successes_local_model": {
-   "cloud:oll": {
-    "cap": 10,
-    "ceil": null,
-    "cur": 13,
-    "history": [
-     "additive_increase",
-     "additive_increase",
-     "additive_increase"
-    ],
-    "in_flight": 0,
-    "locked": false,
-    "max": 10,
-    "min": 3,
-    "mode": "congestion_avoidance"
-   },
-   "local:oll": {
-    "cap": 1,
-    "ceil": null,
-    "cur": 1,
-    "history": [
-     "edge_lock",
-     "edge_lock",
-     "edge_lock"
-    ],
-    "in_flight": 0,
-    "locked": false,
-    "max": 1,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "after_3_timeouts_local_model": {
-   "cloud:oll": {
-    "cap": 10,
-    "ceil": null,
-    "cur": 13,
-    "history": [
-     "additive_increase",
-     "additive_increase",
-     "additive_increase"
-    ],
-    "in_flight": 0,
-    "locked": false,
-    "max": 10,
-    "min": 3,
-    "mode": "congestion_avoidance"
-   },
-   "local:oll": {
-    "cap": 1,
-    "ceil": null,
-    "cur": 1,
-    "history": [
-     "edge_lock",
-     "edge_lock",
-     "edge_lock"
-    ],
-    "in_flight": 0,
-    "locked": false,
-    "max": 1,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "after_40_successes_cloud_model": {
-   "cloud:oll": {
-    "cap": 10,
-    "ceil": null,
-    "cur": 13,
-    "history": [
-     "additive_increase",
-     "additive_increase",
-     "additive_increase"
-    ],
-    "in_flight": 0,
-    "locked": false,
-    "max": 10,
-    "min": 3,
-    "mode": "congestion_avoidance"
-   },
-   "local:oll": {
-    "cap": 1,
-    "ceil": null,
-    "cur": 1,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 1,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "after_5_rejections_cloud_model": {
-   "cloud:oll": {
-    "cap": 10,
-    "ceil": null,
-    "cur": 10,
-    "history": [],
-    "in_flight": 10,
-    "locked": false,
-    "max": 10,
-    "min": 3,
-    "mode": "congestion_avoidance"
-   },
-   "local:oll": {
-    "cap": 1,
-    "ceil": null,
-    "cur": 1,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 1,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "budgets_after_cloud_model": {
-   "batch_for_provider": 10,
-   "max_llm_budget": 10,
-   "swarm": 10
-  },
-  "budgets_after_local_model": {
-   "batch_for_provider": 1,
-   "max_llm_budget": 10,
-   "swarm": null
-  },
-  "budgets_cloud_model": {
-   "batch_for_provider": 10,
-   "max_llm_budget": 10,
-   "swarm": 10
-  },
-  "budgets_local_model": {
-   "batch_for_provider": 1,
-   "max_llm_budget": 10,
-   "swarm": null
-  },
-  "gate_admitted": 10,
-  "gate_full": {
-   "cap": 10,
-   "ceil": null,
-   "cur": 10,
-   "history": [],
-   "in_flight": 10,
-   "locked": false,
-   "max": 10,
-   "min": 3,
-   "mode": "congestion_avoidance"
-  },
-  "gate_node_cloud_model": "cloud:oll",
-  "gate_node_local_model": "cloud:oll",
-  "initial": {
-   "cloud:oll": {
-    "cap": 10,
-    "ceil": null,
-    "cur": 10,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 10,
-    "min": 3,
-    "mode": "congestion_avoidance"
-   },
-   "local:oll": {
-    "cap": 1,
-    "ceil": null,
-    "cur": 1,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 1,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "stage_node_cloud_model": "cloud:oll",
-  "stage_node_local_model": "local:oll"
- },
- "ollama plan=10 local=4": {
-  "after_12_successes_local_model": {
-   "cloud:oll": {
-    "cap": 10,
-    "ceil": null,
-    "cur": 13,
-    "history": [
-     "additive_increase",
-     "additive_increase",
-     "additive_increase"
-    ],
-    "in_flight": 0,
-    "locked": false,
-    "max": 10,
-    "min": 3,
-    "mode": "congestion_avoidance"
-   },
-   "local:oll": {
-    "cap": 4,
-    "ceil": null,
-    "cur": 4,
-    "history": [
-     "backoff",
-     "edge_lock",
-     "edge_lock",
-     "edge_lock",
-     "additive_increase",
-     "additive_increase",
-     "additive_increase"
-    ],
-    "in_flight": 0,
-    "locked": false,
-    "max": 4,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "after_3_timeouts_local_model": {
-   "cloud:oll": {
-    "cap": 10,
-    "ceil": null,
-    "cur": 13,
-    "history": [
-     "additive_increase",
-     "additive_increase",
-     "additive_increase"
-    ],
-    "in_flight": 0,
-    "locked": false,
-    "max": 10,
-    "min": 3,
-    "mode": "congestion_avoidance"
-   },
-   "local:oll": {
-    "cap": 1,
-    "ceil": null,
-    "cur": 1,
-    "history": [
-     "backoff",
-     "edge_lock",
-     "edge_lock",
-     "edge_lock"
-    ],
-    "in_flight": 0,
-    "locked": false,
-    "max": 4,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "after_40_successes_cloud_model": {
-   "cloud:oll": {
-    "cap": 10,
-    "ceil": null,
-    "cur": 13,
-    "history": [
-     "additive_increase",
-     "additive_increase",
-     "additive_increase"
-    ],
-    "in_flight": 0,
-    "locked": false,
-    "max": 10,
-    "min": 3,
-    "mode": "congestion_avoidance"
-   },
-   "local:oll": {
-    "cap": 4,
-    "ceil": null,
-    "cur": 4,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 4,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "after_5_rejections_cloud_model": {
-   "cloud:oll": {
-    "cap": 10,
-    "ceil": null,
-    "cur": 10,
-    "history": [],
-    "in_flight": 10,
-    "locked": false,
-    "max": 10,
-    "min": 3,
-    "mode": "congestion_avoidance"
-   },
-   "local:oll": {
-    "cap": 4,
-    "ceil": null,
-    "cur": 4,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 4,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "budgets_after_cloud_model": {
-   "batch_for_provider": 10,
-   "max_llm_budget": 10,
-   "swarm": 10
-  },
-  "budgets_after_local_model": {
-   "batch_for_provider": 4,
-   "max_llm_budget": 10,
-   "swarm": 4
-  },
-  "budgets_cloud_model": {
-   "batch_for_provider": 10,
-   "max_llm_budget": 10,
-   "swarm": 10
-  },
-  "budgets_local_model": {
-   "batch_for_provider": 4,
-   "max_llm_budget": 10,
-   "swarm": 4
-  },
-  "gate_admitted": 10,
-  "gate_full": {
-   "cap": 10,
-   "ceil": null,
-   "cur": 10,
-   "history": [],
-   "in_flight": 10,
-   "locked": false,
-   "max": 10,
-   "min": 3,
-   "mode": "congestion_avoidance"
-  },
-  "gate_node_cloud_model": "cloud:oll",
-  "gate_node_local_model": "cloud:oll",
-  "initial": {
-   "cloud:oll": {
-    "cap": 10,
-    "ceil": null,
-    "cur": 10,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 10,
-    "min": 3,
-    "mode": "congestion_avoidance"
-   },
-   "local:oll": {
-    "cap": 4,
-    "ceil": null,
-    "cur": 4,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 4,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "stage_node_cloud_model": "cloud:oll",
-  "stage_node_local_model": "local:oll"
- },
- "ollama plan=3 local=1": {
-  "after_12_successes_local_model": {
-   "cloud:oll": {
-    "cap": 3,
-    "ceil": null,
-    "cur": 9,
-    "history": [
-     "additive_increase",
-     "additive_increase",
-     "additive_increase",
-     "additive_increase",
-     "additive_increase",
-     "additive_increase"
-    ],
-    "in_flight": 0,
-    "locked": false,
-    "max": 3,
-    "min": 3,
-    "mode": "congestion_avoidance"
-   },
-   "local:oll": {
-    "cap": 1,
-    "ceil": null,
-    "cur": 1,
-    "history": [
-     "edge_lock",
-     "edge_lock",
-     "edge_lock"
-    ],
-    "in_flight": 0,
-    "locked": false,
-    "max": 1,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "after_3_timeouts_local_model": {
-   "cloud:oll": {
-    "cap": 3,
-    "ceil": null,
-    "cur": 9,
-    "history": [
-     "additive_increase",
-     "additive_increase",
-     "additive_increase",
-     "additive_increase",
-     "additive_increase",
-     "additive_increase"
-    ],
-    "in_flight": 0,
-    "locked": false,
-    "max": 3,
-    "min": 3,
-    "mode": "congestion_avoidance"
-   },
-   "local:oll": {
-    "cap": 1,
-    "ceil": null,
-    "cur": 1,
-    "history": [
-     "edge_lock",
-     "edge_lock",
-     "edge_lock"
-    ],
-    "in_flight": 0,
-    "locked": false,
-    "max": 1,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "after_40_successes_cloud_model": {
-   "cloud:oll": {
-    "cap": 3,
-    "ceil": null,
-    "cur": 9,
-    "history": [
-     "additive_increase",
-     "additive_increase",
-     "additive_increase",
-     "additive_increase",
-     "additive_increase",
-     "additive_increase"
-    ],
-    "in_flight": 0,
-    "locked": false,
-    "max": 3,
-    "min": 3,
-    "mode": "congestion_avoidance"
-   },
-   "local:oll": {
-    "cap": 1,
-    "ceil": null,
-    "cur": 1,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 1,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "after_5_rejections_cloud_model": {
-   "cloud:oll": {
-    "cap": 3,
-    "ceil": null,
-    "cur": 3,
-    "history": [],
-    "in_flight": 3,
-    "locked": false,
-    "max": 3,
-    "min": 3,
-    "mode": "congestion_avoidance"
-   },
-   "local:oll": {
-    "cap": 1,
-    "ceil": null,
-    "cur": 1,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 1,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "budgets_after_cloud_model": {
-   "batch_for_provider": 3,
-   "max_llm_budget": 3,
-   "swarm": 3
-  },
-  "budgets_after_local_model": {
-   "batch_for_provider": 1,
-   "max_llm_budget": 3,
-   "swarm": null
-  },
-  "budgets_cloud_model": {
-   "batch_for_provider": 3,
-   "max_llm_budget": 3,
-   "swarm": 3
-  },
-  "budgets_local_model": {
-   "batch_for_provider": 1,
-   "max_llm_budget": 3,
-   "swarm": null
-  },
-  "gate_admitted": 3,
-  "gate_full": {
-   "cap": 3,
-   "ceil": null,
-   "cur": 3,
-   "history": [],
-   "in_flight": 3,
-   "locked": false,
-   "max": 3,
-   "min": 3,
-   "mode": "congestion_avoidance"
-  },
-  "gate_node_cloud_model": "cloud:oll",
-  "gate_node_local_model": "cloud:oll",
-  "initial": {
-   "cloud:oll": {
-    "cap": 3,
-    "ceil": null,
-    "cur": 3,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 3,
-    "min": 3,
-    "mode": "congestion_avoidance"
-   },
-   "local:oll": {
-    "cap": 1,
-    "ceil": null,
-    "cur": 1,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 1,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "stage_node_cloud_model": "cloud:oll",
-  "stage_node_local_model": "local:oll"
- },
- "ollama plan=3 local=4": {
-  "after_12_successes_local_model": {
-   "cloud:oll": {
-    "cap": 3,
-    "ceil": null,
-    "cur": 9,
-    "history": [
-     "additive_increase",
-     "additive_increase",
-     "additive_increase",
-     "additive_increase",
-     "additive_increase",
-     "additive_increase"
-    ],
-    "in_flight": 0,
-    "locked": false,
-    "max": 3,
-    "min": 3,
-    "mode": "congestion_avoidance"
-   },
-   "local:oll": {
-    "cap": 4,
-    "ceil": null,
-    "cur": 4,
-    "history": [
-     "backoff",
-     "edge_lock",
-     "edge_lock",
-     "edge_lock",
-     "additive_increase",
-     "additive_increase",
-     "additive_increase"
-    ],
-    "in_flight": 0,
-    "locked": false,
-    "max": 4,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "after_3_timeouts_local_model": {
-   "cloud:oll": {
-    "cap": 3,
-    "ceil": null,
-    "cur": 9,
-    "history": [
-     "additive_increase",
-     "additive_increase",
-     "additive_increase",
-     "additive_increase",
-     "additive_increase",
-     "additive_increase"
-    ],
-    "in_flight": 0,
-    "locked": false,
-    "max": 3,
-    "min": 3,
-    "mode": "congestion_avoidance"
-   },
-   "local:oll": {
-    "cap": 1,
-    "ceil": null,
-    "cur": 1,
-    "history": [
-     "backoff",
-     "edge_lock",
-     "edge_lock",
-     "edge_lock"
-    ],
-    "in_flight": 0,
-    "locked": false,
-    "max": 4,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "after_40_successes_cloud_model": {
-   "cloud:oll": {
-    "cap": 3,
-    "ceil": null,
-    "cur": 9,
-    "history": [
-     "additive_increase",
-     "additive_increase",
-     "additive_increase",
-     "additive_increase",
-     "additive_increase",
-     "additive_increase"
-    ],
-    "in_flight": 0,
-    "locked": false,
-    "max": 3,
-    "min": 3,
-    "mode": "congestion_avoidance"
-   },
-   "local:oll": {
-    "cap": 4,
-    "ceil": null,
-    "cur": 4,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 4,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "after_5_rejections_cloud_model": {
-   "cloud:oll": {
-    "cap": 3,
-    "ceil": null,
-    "cur": 3,
-    "history": [],
-    "in_flight": 3,
-    "locked": false,
-    "max": 3,
-    "min": 3,
-    "mode": "congestion_avoidance"
-   },
-   "local:oll": {
-    "cap": 4,
-    "ceil": null,
-    "cur": 4,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 4,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "budgets_after_cloud_model": {
-   "batch_for_provider": 3,
-   "max_llm_budget": 4,
-   "swarm": 3
-  },
-  "budgets_after_local_model": {
-   "batch_for_provider": 4,
-   "max_llm_budget": 4,
-   "swarm": 4
-  },
-  "budgets_cloud_model": {
-   "batch_for_provider": 3,
-   "max_llm_budget": 4,
-   "swarm": 3
-  },
-  "budgets_local_model": {
-   "batch_for_provider": 4,
-   "max_llm_budget": 4,
-   "swarm": 4
-  },
-  "gate_admitted": 3,
-  "gate_full": {
-   "cap": 3,
-   "ceil": null,
-   "cur": 3,
-   "history": [],
-   "in_flight": 3,
-   "locked": false,
-   "max": 3,
-   "min": 3,
-   "mode": "congestion_avoidance"
-  },
-  "gate_node_cloud_model": "cloud:oll",
-  "gate_node_local_model": "cloud:oll",
-  "initial": {
-   "cloud:oll": {
-    "cap": 3,
-    "ceil": null,
-    "cur": 3,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 3,
-    "min": 3,
-    "mode": "congestion_avoidance"
-   },
-   "local:oll": {
-    "cap": 4,
-    "ceil": null,
-    "cur": 4,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 4,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "stage_node_cloud_model": "cloud:oll",
-  "stage_node_local_model": "local:oll"
- },
- "ollama_com": {
-  "slots": {
-   "cloud:olc": {
-    "cap": 3,
-    "ceil": null,
-    "cur": 3,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 3,
-    "min": 3,
-    "mode": "congestion_avoidance"
-   },
-   "local:olc": {
-    "cap": 1,
-    "ceil": null,
-    "cur": 1,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 1,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "stage_node_cloud_model": "cloud:olc",
-  "stage_node_plain_model": "local:olc",
-  "warns_localhost": false,
-  "warns_with_plan": false,
-  "warns_without_plan": true
- },
- "reset button": {
-  "after": {
-   "cloud:oll": {
-    "cap": 10,
-    "ceil": null,
-    "cur": 10,
-    "history": [
-     "additive_increase",
-     "additive_increase",
-     "additive_increase",
-     "reset"
-    ],
-    "in_flight": 0,
-    "locked": false,
-    "max": 10,
-    "min": 3,
-    "mode": "congestion_avoidance"
-   },
-   "local:oll": {
-    "cap": 2,
-    "ceil": null,
-    "cur": 2,
-    "history": [
-     "backoff",
-     "edge_lock",
-     "reset"
-    ],
-    "in_flight": 0,
-    "locked": false,
-    "max": 2,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "before": {
-   "cloud:oll": {
-    "cap": 10,
-    "ceil": null,
-    "cur": 13,
-    "history": [
-     "additive_increase",
-     "additive_increase",
-     "additive_increase"
-    ],
-    "in_flight": 0,
-    "locked": false,
-    "max": 10,
-    "min": 3,
-    "mode": "congestion_avoidance"
-   },
-   "local:oll": {
-    "cap": 1,
-    "ceil": null,
-    "cur": 1,
-    "history": [
-     "backoff",
-     "edge_lock"
-    ],
-    "in_flight": 0,
-    "locked": false,
-    "max": 2,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "clear_cloud": {
-   "new_limit": 10,
-   "new_mode": "congestion_avoidance",
-   "node_id": "cloud:oll",
-   "old_limit": 13,
-   "status": "ok"
-  },
-  "clear_local": {
-   "new_limit": 2,
-   "new_mode": "congestion_avoidance",
-   "node_id": "local:oll",
-   "old_limit": 1,
-   "status": "ok"
+    "workers_cloud_project": 10
   }
- },
- "settings changes": {
-  "api_key_added": {
-   "cloud:oll": {
-    "cap": 10,
-    "ceil": null,
-    "cur": 10,
-    "history": [
-     "additive_increase",
-     "additive_increase",
-     "additive_increase",
-     "user_tier_set",
-     "user_tier_set",
-     "user_tier_set"
-    ],
-    "in_flight": 0,
-    "locked": false,
-    "max": 10,
-    "min": 3,
-    "mode": "congestion_avoidance"
-   },
-   "local:oll": {
-    "cap": 1,
-    "ceil": null,
-    "cur": 1,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 1,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "local_2_to_4": {
-   "cloud:oll": {
-    "cap": 10,
-    "ceil": null,
-    "cur": 10,
-    "history": [
-     "additive_increase",
-     "additive_increase",
-     "additive_increase",
-     "user_tier_set",
-     "user_tier_set",
-     "user_tier_set"
-    ],
-    "in_flight": 0,
-    "locked": false,
-    "max": 10,
-    "min": 3,
-    "mode": "congestion_avoidance"
-   },
-   "local:oll": {
-    "cap": 4,
-    "ceil": null,
-    "cur": 4,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 4,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "local_4_to_1": {
-   "cloud:oll": {
-    "cap": 10,
-    "ceil": null,
-    "cur": 10,
-    "history": [
-     "additive_increase",
-     "additive_increase",
-     "additive_increase",
-     "user_tier_set",
-     "user_tier_set",
-     "user_tier_set"
-    ],
-    "in_flight": 0,
-    "locked": false,
-    "max": 10,
-    "min": 3,
-    "mode": "congestion_avoidance"
-   },
-   "local:oll": {
-    "cap": 1,
-    "ceil": null,
-    "cur": 1,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 1,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "plan_10_to_3": {
-   "cloud:oll": {
-    "cap": 3,
-    "ceil": null,
-    "cur": 3,
-    "history": [
-     "additive_increase",
-     "additive_increase",
-     "additive_increase",
-     "user_tier_set"
-    ],
-    "in_flight": 0,
-    "locked": false,
-    "max": 3,
-    "min": 3,
-    "mode": "congestion_avoidance"
-   },
-   "local:oll": {
-    "cap": 2,
-    "ceil": null,
-    "cur": 2,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 2,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "plan_1_to_10_and_url_edit": {
-   "cloud:oll": {
-    "cap": 10,
-    "ceil": null,
-    "cur": 10,
-    "history": [
-     "additive_increase",
-     "additive_increase",
-     "additive_increase",
-     "user_tier_set",
-     "user_tier_set",
-     "user_tier_set"
-    ],
-    "in_flight": 0,
-    "locked": false,
-    "max": 10,
-    "min": 3,
-    "mode": "congestion_avoidance"
-   },
-   "local:oll": {
-    "cap": 2,
-    "ceil": null,
-    "cur": 2,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 2,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "plan_3_to_1": {
-   "cloud:oll": {
-    "cap": 1,
-    "ceil": null,
-    "cur": 1,
-    "history": [
-     "additive_increase",
-     "additive_increase",
-     "additive_increase",
-     "user_tier_set",
-     "user_tier_set"
-    ],
-    "in_flight": 0,
-    "locked": false,
-    "max": 1,
-    "min": 3,
-    "mode": "congestion_avoidance"
-   },
-   "local:oll": {
-    "cap": 2,
-    "ceil": null,
-    "cur": 2,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 2,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "same_again": {
-   "cloud:oll": {
-    "cap": 10,
-    "ceil": null,
-    "cur": 10,
-    "history": [
-     "additive_increase",
-     "additive_increase",
-     "additive_increase",
-     "user_tier_set",
-     "user_tier_set",
-     "user_tier_set"
-    ],
-    "in_flight": 0,
-    "locked": false,
-    "max": 10,
-    "min": 3,
-    "mode": "congestion_avoidance"
-   },
-   "local:oll": {
-    "cap": 1,
-    "ceil": null,
-    "cur": 1,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 1,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "start": {
-   "cloud:oll": {
-    "cap": 10,
-    "ceil": null,
-    "cur": 13,
-    "history": [
-     "additive_increase",
-     "additive_increase",
-     "additive_increase"
-    ],
-    "in_flight": 0,
-    "locked": false,
-    "max": 10,
-    "min": 3,
-    "mode": "congestion_avoidance"
-   },
-   "local:oll": {
-    "cap": 2,
-    "ceil": null,
-    "cur": 2,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 2,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "url_edit": {
-   "cloud:oll": {
-    "cap": 3,
-    "ceil": null,
-    "cur": 3,
-    "history": [
-     "additive_increase",
-     "additive_increase",
-     "additive_increase",
-     "user_tier_set"
-    ],
-    "in_flight": 0,
-    "locked": false,
-    "max": 3,
-    "min": 3,
-    "mode": "congestion_avoidance"
-   },
-   "local:oll": {
-    "cap": 2,
-    "ceil": null,
-    "cur": 2,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 2,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  }
- },
- "stage level": {
-  "acquire_cloud": true,
-  "acquire_local": true,
-  "after_local_acquire_recovery": {
-   "cloud:oll": {
-    "cap": 10,
-    "ceil": null,
-    "cur": 10,
-    "history": [],
-    "in_flight": 0,
-    "locked": false,
-    "max": 10,
-    "min": 3,
-    "mode": "congestion_avoidance"
-   },
-   "local:oll": {
-    "cap": 3,
-    "ceil": null,
-    "cur": 3,
-    "history": [
-     "demand_recovery"
-    ],
-    "in_flight": 0,
-    "locked": false,
-    "max": 4,
-    "min": 1,
-    "mode": "congestion_avoidance"
-   }
-  },
-  "budgets_cloud_project": {
-   "batch_for_provider": 10,
-   "max_llm_budget": 10,
-   "swarm": 10
-  },
-  "budgets_local_project": {
-   "batch_for_provider": 3,
-   "max_llm_budget": 10,
-   "swarm": 3
-  },
-  "status_cloud": {
-   "aimd_mode": "congestion_avoidance",
-   "current_limit": 10,
-   "discovered_ceiling": null,
-   "dynamic_capacity": 10,
-   "locked_until": null,
-   "max_concurrent": 10
-  },
-  "status_keys": [
-   "active",
-   "aimd_mode",
-   "current_limit",
-   "current_load",
-   "discovered_ceiling",
-   "dynamic_capacity",
-   "in_flight_requests",
-   "locked_until",
-   "max_concurrent",
-   "queued",
-   "state"
-  ],
-  "workers_cloud_project": 10
- }
 }

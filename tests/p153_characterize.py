@@ -294,6 +294,29 @@ def _other_local_shapes() -> dict:
         client._record_throughput(is_429_or_timeout=True)
         entry["after_timeout"] = _snap(sched)
         out[f"compatible {url}"] = entry
+
+    for cloud_c in (8, 10, 16):
+        compat_c = {"id": "lan", "provider": "openai-compatible",
+                    "url": "http://localhost:1234/v1",
+                    "local_concurrency": 2, "cloud_concurrency": cloud_c}
+        sched = _fresh([compat_c])
+        client = _client(compat_c, "m")
+        out[f"compatible cloud_c={cloud_c}"] = {
+            "slots": _snap(sched),
+            "stage_node": sched.resolve_node_for_model("openai-compatible", "m", "lan"),
+            "gate_node": client._resolve_scheduler_node_id(),
+            "budgets": _budgets(sched, "openai-compatible", "m"),
+        }
+        lms_c = {"id": "lms", "provider": "lm-studio",
+                 "url": "http://localhost:1234",
+                 "local_concurrency": 2, "cloud_concurrency": cloud_c}
+        sched = _fresh([lms_c])
+        client = _client(lms_c, "qwen-local")
+        out[f"lm_studio cloud_c={cloud_c}"] = {
+            "slots": _snap(sched),
+            "stage_node": sched.resolve_node_for_model("lm-studio", "qwen-local", "lms"),
+            "gate_node": client._resolve_scheduler_node_id(),
+        }
     return out
 
 

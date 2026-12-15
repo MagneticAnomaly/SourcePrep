@@ -46,11 +46,23 @@ def test_second_delay_is_exponential() -> None:
 
 def test_exhaustion_does_not_request_another_sleep() -> None:
     policy = CloudRetryPolicy(max_retries=2, random_source=lambda: 0.5)
-    assert policy.after_response(Response(429)).retry
-    assert policy.after_response(Response(429)).retry
-    decision = policy.after_response(Response(429))
+    assert policy.after_response(Response(503)).retry
+    assert policy.after_response(Response(503)).retry
+    decision = policy.after_response(Response(503))
     assert not decision.retry
     assert "exhausted" in decision.reason
+
+
+def test_rate_limit_retries_use_time_budget_beyond_two_attempts() -> None:
+    policy = CloudRetryPolicy(max_retries=2, random_source=lambda: 0.5)
+    assert policy.after_response(Response(429)).retry  # 5s
+    assert policy.after_response(Response(429)).retry  # 10s
+    assert policy.after_response(Response(429)).retry  # 20s (>2 retries!)
+    assert policy.after_response(Response(429)).retry  # 40s
+    assert policy.after_response(Response(429)).retry  # 75s (sum=150s <= 180s)
+    over = policy.after_response(Response(429))        # +75s > 180s
+    assert not over.retry
+    assert "budget" in over.reason
 
 
 def test_server_delay_is_bounded() -> None:
@@ -173,15 +185,16 @@ def test_what_a_response_says_about_capacity(
 
 
 def test_one_wait_is_capped() -> None:
-    """The draft slept as long as the server said, up to 90 s."""
+    """Single-wait cap (75s) covers a full 60s window plus jitter, while
+    rejecting absurd hints above 75s."""
     policy = CloudRetryPolicy(random_source=lambda: 1.0)
-    over = policy.after_response(Response(429, {"Retry-After": "31"}))
+    over = policy.after_response(Response(429, {"Retry-After": "76"}))
     assert not over.retry and "cap" in over.reason
     assert policy.attempted_retries == 0
 
-    under = policy.after_response(Response(429, {"Retry-After": "29"}))
+    under = policy.after_response(Response(429, {"Retry-After": "61"}))
     assert under.retry
-    assert under.delay == 30.0, "jitter never carries a wait past the cap"
+    assert under.delay == 75.0, "jitter never carries a wait past the 75s cap"
 
 
 @pytest.mark.parametrize("rand", [0.0, 0.3, 1.0])

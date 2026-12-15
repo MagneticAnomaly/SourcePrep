@@ -479,3 +479,113 @@ def test_generate_stopped_by_an_abort_does_not_mark_itself_fresh(
     assert report.aborted_workers == 3 - stop_after
     assert len(report.failed_workers) == 3 - stop_after
     assert bool(written) is marks_fresh
+
+
+def test_blocker3_concepts_worker_abort_paths_raise_and_invalidate_manifest(
+    saved_endpoints, monkeypatch, tmp_path,
+) -> None:
+    """Blocker 3: driving the real WorkerFactory._concepts_worker through
+    pre-cancel, soft-hold, pause, and mid-run cancel raises HoldPausedError /
+    PipelinePausedError / PipelineCancelledError, invalidates the generate
+    manifest so resume re-runs, and never returns completed."""
+    from types import SimpleNamespace
+    from prep.services.cancellation import (
+        CancellationToken,
+        PipelineCancelledError,
+        PipelinePausedError,
+    )
+    from prep.services.pipeline.holds import HoldPausedError
+
+    ep = {
+        "id": "router",
+        "provider": "openai-compatible",
+        "url": "https://openrouter.ai/api/v1",
+        "cloud_concurrency": 1,
+    }
+    saved_endpoints([ep])
+    sched = PipelineScheduler()
+    sched.sync_endpoint_concurrency()
+    monkeypatch.setattr(sched_mod, "pipeline_scheduler", sched)
+
+    idx_dir = tmp_path / "idx"
+    idx_dir.mkdir()
+    proj = SimpleNamespace(id="proj", name="test", path=str(tmp_path))
+    monkeypatch.setattr("prep.services.project_helpers.require_project", lambda pid: proj)
+    monkeypatch.setattr("prep.core.project_registry.project_index_dir", lambda p: str(idx_dir))
+
+    gen_payload = json.dumps([
+        {"title": f"Concept {i}", "content": "A grounded concept description.",
+         "category": "technical", "tier": "T2", "tier_pairwise": "closer_to_lower",
+         "anchors": [f"src/{i}.py"], "counter_evidence": "none", "falsification": "check"}
+        for i in range(6)
+    ])
+
+    class ScriptedAdaptiveLLM(GatedLLM):
+        def __init__(self, on_val_call) -> None:
+            super().__init__(ep, gen_payload, latency=0.005)
+            self._on_val_call = on_val_call
+            self.val_calls = 0
+
+        def _generate_internal(self, **kwargs: Any):
+            with self._count_lock:
+                self.calls += 1
+            prompt = kwargs.get("prompt", "")
+            if "Concept 0" in prompt or "Concept " in prompt:
+                with self._count_lock:
+                    self.val_calls += 1
+                    n = self.val_calls
+                self._on_val_call(n)
+                return VERDICT, 1
+            return gen_payload, 1
+
+    def _run_case(mode: str, expected_exc: type[BaseException]) -> int:
+        token = CancellationToken()
+        sched._holds.clear()
+        manifest = idx_dir / _GEN_SWARM_MANIFEST_FILENAME
+        manifest.write_text("{}")
+        seed_calls = 0
+
+        def _on_val(n: int) -> None:
+            if n == 1:
+                if mode == "hold":
+                    sched.set_hold(
+                        "proj", "cloud:router",
+                        reason="soft_hold", set_by_project="other",
+                    )
+                elif mode == "pause":
+                    token.pause()
+                elif mode == "cancel_mid":
+                    token.cancel()
+
+        llm = ScriptedAdaptiveLLM(_on_val)
+        if mode == "pre_cancel":
+            token.cancel()
+
+        def _fake_seed(*a, **kw):
+            nonlocal seed_calls
+            seed_calls += 1
+            return {"concepts_created": 0, "questions_created": 0}
+
+        monkeypatch.setattr(WorkerFactory, "_get_llm_client_for_task", staticmethod(lambda task: llm))
+        monkeypatch.setattr("prep.core.concept_seeder.seed_concepts", _fake_seed)
+        with patch("prep.services.concept_store.concept_store") as store, patch(
+            "prep.core.concept_generate_swarm.load_grounding",
+            return_value=Grounding(project_name="test"),
+        ), patch(
+            "prep.core.concept_generate_swarm.load_or_build_docs_grounding",
+            return_value=DocsGrounding(version=1, generated_at=0, docs=[]),
+        ):
+            store.get_stats.return_value = {"module_rationale_count": 0, "total": 0}
+            store.save_many.return_value = (1, 0)
+            slot = SimpleNamespace(cancel_token=token)
+            worker = WorkerFactory._concepts_worker("proj")
+            with pytest.raises(expected_exc):
+                worker(slot, lambda *a, **kw: None)
+
+        assert not manifest.exists(), f"{mode}: manifest must be invalidated"
+        return llm.calls + seed_calls
+
+    assert _run_case("pre_cancel", PipelineCancelledError) == 0
+    _run_case("hold", HoldPausedError)
+    _run_case("pause", PipelinePausedError)
+    _run_case("cancel_mid", PipelineCancelledError)

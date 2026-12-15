@@ -68,6 +68,16 @@
     {"name": "ollama cloud direct, local slot", "endpoint": {"provider": "ollama", "url": "https://ollama.com"}, "slot_is_cloud": false, "expect": {"table_key": "ollama_local", "is_cloud": false, "capacity_model": "local"}},
     {"name": "lm studio, cloud slot", "endpoint": {"provider": "lm-studio", "url": "http://localhost:1234"}, "slot_is_cloud": true, "expect": {"table_key": "local_server", "is_cloud": false, "capacity_model": "local"}},
     {"name": "compatible on localhost, cloud slot", "endpoint": {"provider": "openai-compatible", "url": "http://localhost:1234/v1"}, "slot_is_cloud": true, "expect": {"table_key": "local_server", "is_cloud": false, "capacity_model": "local"}},
-    {"name": "openrouter, cloud slot", "endpoint": {"provider": "openai-compatible", "url": "https://openrouter.ai/api/v1"}, "slot_is_cloud": true, "expect": {"table_key": "openrouter", "is_cloud": true, "capacity_model": "adaptive"}}
+    {"name": "openrouter, cloud slot", "endpoint": {"provider": "openai-compatible", "url": "https://openrouter.ai/api/v1"}, "slot_is_cloud": true, "expect": {"table_key": "openrouter", "is_cloud": true, "capacity_model": "adaptive"}},
+
+    {"name": "compatible on a .fritz.box router domain", "endpoint": {"provider": "openai-compatible", "url": "http://gpu.fritz.box:8000/v1"}, "expect": {"table_key": "local_server", "is_cloud": false, "capacity_model": "local"}},
+    {"name": "compatible on a .home domain", "endpoint": {"provider": "openai-compatible", "url": "http://nas.home:8000/v1"}, "expect": {"table_key": "local_server", "is_cloud": false, "capacity_model": "local"}},
+    {"name": "compatible on a .corp domain", "endpoint": {"provider": "openai-compatible", "url": "http://llm.corp:8000/v1"}, "expect": {"table_key": "local_server", "is_cloud": false, "capacity_model": "local"}},
+    {"name": "compatible on a .intranet domain", "endpoint": {"provider": "openai-compatible", "url": "http://vllm.intranet:8000/v1"}, "expect": {"table_key": "local_server", "is_cloud": false, "capacity_model": "local"}},
+    {"name": "compatible on a .localdomain host", "endpoint": {"provider": "openai-compatible", "url": "http://localhost.localdomain:8000/v1"}, "expect": {"table_key": "local_server", "is_cloud": false, "capacity_model": "local"}},
+    {"name": "compatible on scheme-relative local url", "endpoint": {"provider": "openai-compatible", "url": "//gpu-box:8000/v1"}, "expect": {"table_key": "local_server", "is_cloud": false, "capacity_model": "local"}},
+    {"name": "compatible on shorthand loopback ipv4", "endpoint": {"provider": "openai-compatible", "url": "http://127.1:8000/v1"}, "expect": {"table_key": "local_server", "is_cloud": false, "capacity_model": "local"}},
+    {"name": "compatible on hex loopback ipv4", "endpoint": {"provider": "openai-compatible", "url": "http://0x7f.0.0.1:8000/v1"}, "expect": {"table_key": "local_server", "is_cloud": false, "capacity_model": "local"}},
+    {"name": "compatible on invalid all-numeric dotted ipv4", "endpoint": {"provider": "openai-compatible", "url": "http://256.1.1.1:8000/v1"}, "expect": {"table_key": "local_server", "is_cloud": false, "capacity_model": "local"}}
   ]
 }

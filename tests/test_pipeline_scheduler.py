@@ -260,44 +260,32 @@ class TestEndpointAwareConcurrency:
         assert sched.can_start("proj-b", StageId.CATALOGUE, "local:ep-1")
 
     def test_cloud_concurrent_three(self):
-        """Phase 82: cloud slots seed at jumpstart=5 regardless of the
-        configured cap (when the cap is generous).
-
-        Phase 119 Phase A amendment: ``max_concurrent`` IS now a real
-        cap when set > 0. To keep this test exercising the *seed* (5)
-        behavior — not the cap behavior — we configure with a generous
-        cap (50) so the seed=5 remains the binding constraint.
-        """
+        """Auto cloud slots seed at jumpstart=5."""
         sched = PipelineScheduler()
-        sched.configure_node("cloud:ep-1", 50)
+        sched.configure_node("cloud:ep-1", 0)
         # Suppress idle recovery to observe the pure seed.
         sched._slots["cloud:ep-1"]._last_recovery_time = time.time()
 
-        # Seeded at current_limit=5 even though max_concurrent=50.
+        # Seeded at current_limit=5 on Auto.
         for i in range(5):
             assert sched.acquire(f"proj-{i}", StageId.ENRICHMENT, "cloud:ep-1")
         # 6th blocks until AIMD grows current_limit past 5.
         assert not sched.can_start("proj-5", StageId.ENRICHMENT, "cloud:ep-1")
 
     def test_cloud_concurrent_ten(self):
-        """Phase 82: cloud slots seed at current_limit=5 even when max=10.
-
-        Growth past the seed happens via AIMD on successful LLM completions
-        (see TestAIMDFloorAndRecovery). Configuring max_concurrent=10 does
-        NOT pre-fill the slot to 10 — cloud discovery is live.
-        """
+        """Explicit Custom N starts at N, while Auto (0) seeds at 5."""
         sched = PipelineScheduler()
-        sched.configure_node("cloud:ep-1", 10)
-        # Suppress idle recovery so the test observes the pure seed value.
-        # Without this, the first acquire() would grow current_limit 5→6
-        # via the F-28 time-based recovery path.
+        sched.configure_node("cloud:ep-1", 0)
         sched._slots["cloud:ep-1"]._last_recovery_time = time.time()
 
         # Seed is 5, so first 5 succeed.
         for i in range(5):
             assert sched.acquire(f"proj-{i}", StageId.ENRICHMENT, "cloud:ep-1")
-        # 6th blocks — AIMD hasn't grown the limit yet.
         assert not sched.can_start("proj-5", StageId.ENRICHMENT, "cloud:ep-1")
+
+        # Explicit tier 10 starts at 10 immediately.
+        sched.configure_node("cloud:ep-2", 10)
+        assert sched._slots["cloud:ep-2"].current_limit == 10
 
     def test_mixed_local_and_cloud_independent(self):
         """Local and cloud slots on the same endpoint don't contend."""
@@ -611,10 +599,7 @@ class TestAutoDiscoveryBatchWorkers:
         seed value.
         """
         sched = PipelineScheduler()
-        sched.configure_node("cloud:ep-1", 50)
-        # Pin AIMD state: suppress idle recovery so dynamic_capacity
-        # stays at the seed (test is about provider discovery, not AIMD
-        # drift — see Phase 82 I1 fix).
+        sched.configure_node("cloud:ep-1", 0)
         with sched._lock:
             sched._slots["cloud:ep-1"]._last_recovery_time = time.time()
         sched.acquire("proj-a", StageId.CATALOGUE, "cloud:ep-1")
@@ -623,14 +608,9 @@ class TestAutoDiscoveryBatchWorkers:
         assert result == 5  # Single project gets full dynamic_capacity (seed=5)
 
     def test_cloud_provider_with_two_projects(self):
-        """Cloud provider with 2 active projects splits budget.
-
-        Phase 82: dynamic_capacity=5 (seed), 5 // 2 = 2. Phase 119 Phase A
-        amendment: use a generous cap (50) so the seed is the binding
-        constraint, not the user cap.
-        """
+        """Cloud provider with 2 active projects splits Auto budget 5 // 2 = 2."""
         sched = PipelineScheduler()
-        sched.configure_node("cloud:ep-1", 50)
+        sched.configure_node("cloud:ep-1", 0)
         # Pin AIMD state — see test above.
         with sched._lock:
             sched._slots["cloud:ep-1"]._last_recovery_time = time.time()
@@ -778,12 +758,9 @@ class TestFullBudgetForSwarm:
     """Phase 79: Swarm stages bypass fair-share and get full concurrency."""
 
     def test_single_project_gets_full_budget(self):
-        """Phase 82: cloud slot seeds at current_limit=5, so swarm
-        gets 5 (the undivided dynamic_capacity) even though max=10.
-        AIMD will grow it past 5 as LLM calls succeed.
-        """
+        """Auto cloud slot seeds at current_limit=5, so swarm gets 5."""
         sched = PipelineScheduler()
-        sched.configure_node("cloud:ep-1", 10)
+        sched.configure_node("cloud:ep-1", 0)
         # Suppress idle recovery so we observe the pure seed (avoid 5→6 bump).
         sched._slots["cloud:ep-1"]._last_recovery_time = time.time()
         sched.acquire("proj-a", StageId.GROUP_REASONING, "cloud:ep-1")
@@ -792,12 +769,9 @@ class TestFullBudgetForSwarm:
         assert result == 5
 
     def test_two_projects_still_gets_full_budget(self):
-        """Swarm bypasses fair-share — even with 2 active projects,
-        gets the full (undivided) dynamic_capacity. Phase 82: that's 5
-        at startup for cloud, not the configured max=10.
-        """
+        """Swarm bypasses fair-share on Auto — gets full seed 5."""
         sched = PipelineScheduler()
-        sched.configure_node("cloud:ep-1", 10)
+        sched.configure_node("cloud:ep-1", 0)
         sched._slots["cloud:ep-1"]._last_recovery_time = time.time()
         sched.acquire("proj-a", StageId.GROUP_REASONING, "cloud:ep-1")
         sched.acquire("proj-b", StageId.ENRICHMENT, "cloud:ep-1")
@@ -811,14 +785,9 @@ class TestFullBudgetForSwarm:
         assert normal == 2
 
     def test_three_projects_with_boost_still_gets_full(self):
-        """Swarm ignores boost/normal weighting entirely.
-
-        Phase 82: cloud seeds at 5, so swarm owner gets the full 5
-        regardless of other projects' priority. (Fair-share with 3
-        projects would give 1-2 workers.)
-        """
+        """Swarm ignores boost/normal weighting entirely."""
         sched = PipelineScheduler()
-        sched.configure_node("cloud:ep-1", 10)
+        sched.configure_node("cloud:ep-1", 0)
         sched._slots["cloud:ep-1"]._last_recovery_time = time.time()
         sched.acquire("proj-a", StageId.GROUP_REASONING, "cloud:ep-1")
         sched.acquire("proj-b", StageId.ENRICHMENT, "cloud:ep-1")
@@ -830,13 +799,9 @@ class TestFullBudgetForSwarm:
         assert result == 5
 
     def test_prefix_fallback_when_no_project_id(self):
-        """Without project_id, falls back to prefix discovery.
-
-        Phase 82: cloud seeds at 5 regardless of max_concurrent=8,
-        so prefix discovery returns the seed value.
-        """
+        """Without project_id, falls back to prefix discovery on Auto seed 5."""
         sched = PipelineScheduler()
-        sched.configure_node("cloud:ep-1", 8)
+        sched.configure_node("cloud:ep-1", 0)
         # No acquire() here — no idle recovery runs, so seed=5 is observed.
 
         result = sched.full_budget_for_swarm("openai")
@@ -995,16 +960,13 @@ class TestSchedulerStatusAIMD:
 
     def test_status_includes_aimd_fields(self):
         sched = PipelineScheduler()
-        sched.configure_node("cloud:ep-1", 10)
+        sched.configure_node("cloud:ep-1", 0)
         status = sched.status()
         node = status["nodes"]["cloud:ep-1"]
         assert "aimd_mode" in node
         assert "current_limit" in node
-        # Phase 82: Cloud slots seed at current_limit=5 in "jumpstart" mode per
-        # the Latency-Aware Discovery spec. AIMD grows the limit unbounded as
-        # LLM calls succeed — max_concurrent is only a legacy UI slider input.
         assert node["aimd_mode"] == "jumpstart"
-        assert node["current_limit"] == 5  # jumpstart seed, not max_concurrent
+        assert node["current_limit"] == 5  # Auto jumpstart seed
 
 
 class TestIsHeldBy:
@@ -1191,11 +1153,9 @@ class TestLowResourceGuardrails:
         assert share_a == share_b  # Boost has no effect at low capacity
 
     def test_get_max_dynamic_capacity(self):
-        """Phase 82: cloud seeds at current_limit=5 (jumpstart),
-        local clamps to min(max_concurrent, current_limit).
-        With cloud(max=10)→5 and local(max=3)→3, max is 5."""
+        """Auto cloud seeds at 5, local clamps to min(max_concurrent, current_limit)."""
         sched = PipelineScheduler()
-        sched.configure_node("cloud:ep-1", 10)
+        sched.configure_node("cloud:ep-1", 0)
         sched.configure_node("local:ep-2", 3)
         assert sched._get_max_dynamic_capacity() == 5
 
@@ -1315,14 +1275,14 @@ class TestAIMDFloorAndRecovery:
         sched = PipelineScheduler()
         sched.configure_node("cloud:ep-1", 10)
         slot = sched._slots["cloud:ep-1"]
-        assert slot.min_limit == 3
+        assert slot.min_limit == 1
 
     def test_cloud_node_floor_capped_by_max(self):
         sched = PipelineScheduler()
         sched.configure_node("cloud:tiny", 2)
         slot = sched._slots["cloud:tiny"]
-        # min_limit can't exceed max_concurrent
-        assert slot.min_limit == 2
+        # Adaptive nodes can back off all the way to floor=1.
+        assert slot.min_limit == 1
 
     def test_local_node_floor_is_1(self):
         sched = PipelineScheduler()
@@ -1347,13 +1307,13 @@ class TestAIMDFloorAndRecovery:
         slot = sched._slots["cloud:ep-1"]
         slot.active_stages["proj-a"] = "concepts"
         # Hammer it with rate limits (separated by >2s cooldown each),
-        # the slot full every time.
-        for _ in range(5):
+        # the slot full every time, down to the adaptive floor of 1.
+        for _ in range(12):
             slot._last_backoff_time = 0  # bypass cooldown
             slot.in_flight_requests = slot.current_limit
             sched._record_throughput_for_slot(slot, outcome="rate_limited")
-        assert slot.current_limit == 3
-        assert slot.discovered_ceiling == 3
+        assert slot.current_limit == 1
+        assert slot.discovered_ceiling == 1
 
     def test_local_node_can_drop_to_1(self):
         sched = PipelineScheduler()
@@ -1497,20 +1457,19 @@ class TestAIMDFloorAndRecovery:
         )
 
     def test_rejection_after_the_burst_drained_is_not_evidence(self):
-        # Drained-tail case: a tail request is refused after the burst has
-        # mostly drained. Phase 153: with 5 in flight under a limit of 59
-        # the provider has already taken ten times this many at once, so
-        # the refusal says nothing about the limit. (It used to cut 59 to
-        # 5.) Growth pauses; the limit and the absence of a ceiling stay.
+        # Drained-tail case: under Phase 153 Repair Round 2 Blocker 1, a
+        # rate_limited rejection at low utilization lowers the limit to
+        # max(min_limit, in_flight) and locks/holds there rather than
+        # staying stuck at 59 when the true limit may be <= 5.
         sched = PipelineScheduler()
         sched.configure_node("cloud:ep-1", 0)
         slot = sched._slots["cloud:ep-1"]
         slot.current_limit = 59
         slot.active_stages["proj-a"] = "concepts"
-        slot.in_flight_requests = 5                 # burst nearly drained
+        slot.in_flight_requests = 5
 
         sched._record_throughput_for_slot(slot, outcome="rate_limited")
 
-        assert slot.current_limit == 59
-        assert slot.discovered_ceiling is None
+        assert slot.current_limit == 5
+        assert slot.discovered_ceiling == 5
         assert slot._growth_paused_until > 0

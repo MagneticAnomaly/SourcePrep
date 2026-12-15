@@ -20,7 +20,7 @@ from typing import Any
 
 import pytest
 
-from prep.services.pipeline.concurrency_store import concurrency_store
+from prep.services.pipeline.concurrency_store import ADAPTIVE_ALGO_VERSION, concurrency_store
 from prep.services.pipeline.scheduler import PipelineScheduler
 
 _REPO = Path(__file__).resolve().parent.parent
@@ -112,6 +112,7 @@ def test_the_guard_catches_what_it_is_for() -> None:
 def _load_swarm_stress(monkeypatch, enabled: bool):
     """Import tests/test_swarm_stress.py afresh, with any HTTP forbidden
     unless the live tests are enabled."""
+    import socket
     import requests
 
     calls: list[str] = []
@@ -120,7 +121,11 @@ def _load_swarm_stress(monkeypatch, enabled: bool):
         calls.append(url)
         raise requests.exceptions.ConnectionError("no network in this test")
 
+    def _no_socket(*args: Any, **kwargs: Any):
+        raise AssertionError("no network in this test")
+
     monkeypatch.setattr(requests, "get", _get)
+    monkeypatch.setattr(socket, "create_connection", _no_socket)
     if enabled:
         monkeypatch.setenv("PREP_LIVE_TESTS", "1")
     else:
@@ -248,11 +253,22 @@ def test_ceiling_of_one_recovers_after_its_hold(one) -> None:
 
 
 def test_ceiling_of_one_clamps_what_an_earlier_run_learned(saved_endpoints) -> None:
-    concurrency_store().save("cloud:one", "__default__", ceiling=40)
+    concurrency_store().save(
+        "cloud:one", "__default__", ceiling=40, algo_version=ADAPTIVE_ALGO_VERSION,
+    )
     saved_endpoints([ONE])
     sched = PipelineScheduler()
     sched.sync_endpoint_concurrency()
     assert (_slot(sched).current_limit, _slot(sched).dynamic_capacity) == (1, 1)
+
+
+def test_legacy_unversioned_learned_ceiling_is_ignored_on_adaptive(saved_endpoints) -> None:
+    concurrency_store().save("cloud:one", "__default__", ceiling=40, algo_version=0)
+    saved_endpoints([dict(ONE, cloud_concurrency=0)])
+    sched = PipelineScheduler()
+    sched.sync_endpoint_concurrency()
+    assert _slot(sched).current_limit == PipelineScheduler._ADAPTIVE_INITIAL_LIMIT
+    assert concurrency_store().load("cloud:one", "__default__") is None
 
 
 def test_moving_from_auto_to_a_ceiling_of_one_clamps_at_once(saved_endpoints) -> None:

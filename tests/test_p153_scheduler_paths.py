@@ -292,7 +292,7 @@ def test_ollama_traffic_does_not_move_an_adaptive_slot(saved_endpoints, monkeypa
     (ROUTER, 5),
     (OPENAI, 5),
     (dict(ROUTER, cloud_concurrency=3), 3),
-    (dict(OPENAI, cloud_concurrency=40), 5),
+    (dict(OPENAI, cloud_concurrency=40), 40),
 ])
 def test_reset_button_restarts_adaptive_discovery(
     saved_endpoints, monkeypatch, endpoint, expected_limit,
@@ -364,7 +364,12 @@ def test_learned_state_resets_exactly_when_it_stops_applying(
     apply(sched)
 
     if resets:
-        assert slot.current_limit == 5
+        expected_start = (
+            PipelineScheduler._ADAPTIVE_INITIAL_LIMIT
+            if slot.max_concurrent == 0
+            else slot.max_concurrent
+        )
+        assert slot.current_limit == expected_start
         assert slot.mode == "jumpstart"
         assert slot.discovered_ceiling is None
         assert slot.ceiling_confirmations == 0

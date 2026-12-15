@@ -87,10 +87,13 @@ def test_the_baseline_covers_what_it_claims(baseline) -> None:
     assert changes["url_edit"]["cloud:oll"]["history"] == \
         changes["plan_10_to_3"]["cloud:oll"]["history"]
     compatible = [key for key in baseline if key.startswith("compatible ")]
-    assert len(compatible) == 10
+    assert len(compatible) == 13
     for key in compatible:
         assert baseline[key]["stage_node"] == "local:lan", key
         assert baseline[key]["slots"]["local:lan"]["cap"] == 2, key
+    for c in (8, 10, 16):
+        assert baseline[f"compatible cloud_c={c}"]["slots"]["cloud:lan"]["cap"] == 5
+        assert baseline[f"lm_studio cloud_c={c}"]["slots"]["cloud:lms"]["cap"] == 5
     assert baseline["lm_studio"]["stage_node"] == "local:lms"
     assert baseline["ollama_com"]["warns_without_plan"] is True
 

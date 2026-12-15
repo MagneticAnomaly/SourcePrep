@@ -106,21 +106,20 @@ def test_custom_cap_bounds_growth_and_recovery(saved_endpoints, endpoint) -> Non
 
 
 def test_auto_does_not_back_off_below_the_swarm_floor(saved_endpoints, endpoint) -> None:
-    """The draft let one failure with one request in flight take Auto to 1
-    (and locked it there). One request under a limit of 5 is no evidence,
-    and no amount of evidence goes under the floor of 3."""
+    """With the adaptive floor of 1, a low-utilization 429 lowers the limit
+    to in_flight, and repeated rate limits reach 1 cleanly."""
     sched = _scheduler(saved_endpoints, endpoint)
     slot = sched._slots["cloud:router"]
     slot.in_flight_requests = 1
     sched.record_throughput("cloud:router", outcome="rate_limited")
-    assert slot.dynamic_capacity == 5
+    assert slot.dynamic_capacity == 1
 
-    for _ in range(6):
+    for _ in range(4):
         slot._last_backoff_time = 0.0
         slot.in_flight_requests = slot.current_limit
         sched.record_throughput("cloud:router", outcome="rate_limited")
-    assert slot.dynamic_capacity == 3
-    assert slot.min_limit == 3
+    assert slot.dynamic_capacity == 1
+    assert slot.min_limit == 1
 
 
 def test_raw_remaining_rpm_does_not_mutate_capacity(saved_endpoints, endpoint) -> None:
@@ -185,15 +184,24 @@ def test_transport_reports_final_rejection_once(
     calls: list[dict] = []
     monkeypatch.setattr(client, "_record_throughput", lambda **kw: calls.append(kw))
 
+    # Transient failures (503) remain bounded by 2 retries (3 total calls).
+    with pytest.raises(requests.HTTPError):
+        client._cloud_request_with_retries(lambda: _Response(503))
+    assert len(calls) == 3
+    assert [c["outcome"] for c in calls] == ["transient"] * 3
+    assert len(no_sleep) == 2
+
+    # 429 with Retry-After: 0 uses the bounded rate-limit retry budget (>2),
+    # and never loops indefinitely.
+    calls.clear()
+    no_sleep.clear()
     with pytest.raises(requests.HTTPError):
         client._cloud_request_with_retries(
             lambda: _Response(429, {"Retry-After": "0"})
         )
-
-    # Three attempts (one request, two retries), each reported exactly once.
-    assert len(calls) == 3
-    assert [c["outcome"] for c in calls] == ["rate_limited"] * 3
-    assert len(no_sleep) == 2
+    assert len(calls) > 3
+    assert all(c["outcome"] == "rate_limited" for c in calls)
+    assert len(no_sleep) == len(calls) - 1
 
 
 def test_recovered_retry_does_not_emit_success_growth(
