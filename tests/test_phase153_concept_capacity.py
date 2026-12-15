@@ -566,7 +566,7 @@ def test_blocker3_concepts_worker_abort_paths_raise_and_invalidate_manifest(
             seed_calls += 1
             return {"concepts_created": 0, "questions_created": 0}
 
-        monkeypatch.setattr(WorkerFactory, "_get_llm_client_for_task", staticmethod(lambda task: llm))
+        monkeypatch.setattr(WorkerFactory, "_get_llm_client_for_task", staticmethod(lambda task, *a, **kw: llm))
         monkeypatch.setattr("prep.core.concept_seeder.seed_concepts", _fake_seed)
         with patch("prep.services.concept_store.concept_store") as store, patch(
             "prep.core.concept_generate_swarm.load_grounding",

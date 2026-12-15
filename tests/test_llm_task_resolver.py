@@ -300,7 +300,7 @@ class TestMappingConsistency:
             # (Phase 74) and goalposts were already registered and unlisted, so
             # it failed on main for three releases and stopped guarding
             # anything.  Re-anchored, with the archeology tasks (plan O6).
-            "advisor", "concepts", "goalposts",
+            "advisor", "agent", "concepts", "goalposts",
             "archeology.subsystem", "archeology.protocol", "archeology.redteam",
         }
         assert set(TASK_TO_SLOT.keys()) == expected
