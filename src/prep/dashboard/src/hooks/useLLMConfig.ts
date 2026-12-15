@@ -66,7 +66,7 @@ export function useLLMConfig({ onDirty, onSwapModel, onWarnings }: UseLLMConfigO
     code_model: { enabled: false },
   })
   const [availableModels, setAvailableModels] = useState<Record<string, string[]>>({})
-  const [modelDetails, setModelDetails] = useState<Record<string, Array<{ name: string; context_window?: string; cost_tier?: string; rate_limits?: { rpd?: number; rpm?: number }; batch_estimate?: { files_per_request: number; daily_file_capacity?: number } }>>>({})
+  const [modelDetails, setModelDetails] = useState<Record<string, Array<{ name: string; context_window?: string; context_tokens?: number; cost_tier?: string; rate_limits?: { rpd?: number; rpm?: number }; batch_estimate?: { files_per_request: number; daily_file_capacity?: number } }>>>({})
   const [loadingModels, setLoadingModels] = useState<Record<string, boolean>>({})
   // On-demand Ollama Cloud models not in /api/tags (verified via /api/show).
   // Populated lazily when the user toggles "Show all cloud models" in a picker.
@@ -139,7 +139,7 @@ export function useLLMConfig({ onDirty, onSwapModel, onWarnings }: UseLLMConfigO
     const r = await fetch('/api/llm/proxy/test', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ provider: endpoint.provider, url: endpoint.url, api_key: endpoint.api_key }),
+      body: JSON.stringify({ provider: endpoint.provider, url: endpoint.url, api_key: endpoint.api_key, endpoint_id: endpoint.id }),
     })
     if (!r.ok) throw new Error(`HTTP ${r.status}`)
     const json = await r.json()
@@ -152,7 +152,7 @@ export function useLLMConfig({ onDirty, onSwapModel, onWarnings }: UseLLMConfigO
       mergeContextCache(data.model_details)
     }
     return data as EndpointTestResult
-  }, [])
+  }, [mergeContextCache])
 
   const handleFetchModels = useCallback(async (endpointId: string, slot?: string) => {
     const ep = llmConfig.saved_endpoints.find((e) => e.id === endpointId)
@@ -162,7 +162,7 @@ export function useLLMConfig({ onDirty, onSwapModel, onWarnings }: UseLLMConfigO
       const r = await fetch('/api/llm/proxy/models', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ provider: ep.provider, url: ep.url, api_key: ep.api_key, slot }),
+        body: JSON.stringify({ provider: ep.provider, url: ep.url, api_key: ep.api_key, slot, endpoint_id: endpointId }),
       })
       const json = await r.json().catch(() => null)
       if (!r.ok) {
@@ -184,7 +184,7 @@ export function useLLMConfig({ onDirty, onSwapModel, onWarnings }: UseLLMConfigO
     } finally {
       setLoadingModels((prev) => ({ ...prev, [endpointId]: false }))
     }
-  }, [llmConfig.saved_endpoints])
+  }, [llmConfig.saved_endpoints, mergeContextCache])
 
   // Lazy fetch of on-demand Ollama Cloud models (not in /api/tags). Called
   // only when the user toggles "Show all cloud models" in a picker. The
@@ -201,7 +201,7 @@ export function useLLMConfig({ onDirty, onSwapModel, onWarnings }: UseLLMConfigO
       const r = await fetch('/api/llm/proxy/cloud-models', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ provider: ep.provider, url: ep.url, api_key: ep.api_key }),
+        body: JSON.stringify({ provider: ep.provider, url: ep.url, api_key: ep.api_key, endpoint_id: endpointId }),
       })
       const json = await r.json().catch(() => null)
       if (!r.ok) {
@@ -211,6 +211,22 @@ export function useLLMConfig({ onDirty, onSwapModel, onWarnings }: UseLLMConfigO
       const data = json?.data ?? json
       const models: string[] = Array.isArray(data.cloud_models) ? data.cloud_models : []
       setCloudModels((prev) => ({ ...prev, [endpointId]: models }))
+      if (Array.isArray(data.cloud_model_details) && data.cloud_model_details.length > 0) {
+        const cloudDetails = data.cloud_model_details as Array<{ name: string; context_window?: string; context_tokens?: number; cost_tier?: string }>
+        setModelDetails((prev) => {
+          const existing = prev[endpointId] ?? []
+          const seen = new Set(existing.map((d) => d.name))
+          const merged = [...existing]
+          for (const d of cloudDetails) {
+            if (!seen.has(d.name)) {
+              seen.add(d.name)
+              merged.push(d)
+            }
+          }
+          return { ...prev, [endpointId]: merged }
+        })
+        mergeContextCache(cloudDetails)
+      }
       return models
     } catch (e) {
       console.warn('[LLM] Cloud model fetch error:', e)
@@ -218,7 +234,7 @@ export function useLLMConfig({ onDirty, onSwapModel, onWarnings }: UseLLMConfigO
     } finally {
       setLoadingCloudModels((prev) => ({ ...prev, [endpointId]: false }))
     }
-  }, [llmConfig.saved_endpoints, cloudModels])
+  }, [llmConfig.saved_endpoints, cloudModels, mergeContextCache])
 
   const handleTestModel = useCallback(async (slotType: 'embedding' | 'small' | 'large' | 'code' | 'coordinator' | 'frontier_archeology' | 'frontier_archeology_coordinator') => {
     let endpointId: string | undefined
@@ -256,7 +272,7 @@ export function useLLMConfig({ onDirty, onSwapModel, onWarnings }: UseLLMConfigO
       const r = await fetch('/api/llm/proxy/test-model', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ provider: ep.provider, url: ep.url, api_key: ep.api_key, model, kind, slot: slotKey }),
+        body: JSON.stringify({ provider: ep.provider, url: ep.url, api_key: ep.api_key, model, kind, slot: slotKey, endpoint_id: ep.id }),
       })
       if (!r.ok) throw new Error(`HTTP ${r.status}`)
       const json = await r.json()
@@ -381,14 +397,18 @@ export function useLLMConfig({ onDirty, onSwapModel, onWarnings }: UseLLMConfigO
     setAutoSaveEnabled(true)
   }, [])
 
-  // ── Auto-fetch models for pre-configured endpoints ──────────
+  // ── Auto-fetch models for pre-configured endpoints once hydrated ──
+  const didInitialFetchRef = useRef(false)
   useEffect(() => {
+    if (!autoSaveEnabled || didInitialFetchRef.current) return
+    didInitialFetchRef.current = true
     const endpointIds = new Set<string>()
     if (llmConfig.embedding.source === 'endpoint' && llmConfig.embedding.endpoint_id) {
       endpointIds.add(llmConfig.embedding.endpoint_id)
     }
     if (llmConfig.small_model.endpoint_id) endpointIds.add(llmConfig.small_model.endpoint_id)
     if (llmConfig.large_model.endpoint_id) endpointIds.add(llmConfig.large_model.endpoint_id)
+    if (llmConfig.code_model?.endpoint_id) endpointIds.add(llmConfig.code_model.endpoint_id)
     if (llmConfig.coordinator_model?.endpoint_id) endpointIds.add(llmConfig.coordinator_model.endpoint_id)
     if (llmConfig.frontier_archeology_model?.endpoint_id) endpointIds.add(llmConfig.frontier_archeology_model.endpoint_id)
     if (llmConfig.frontier_archeology_coordinator_model?.endpoint_id) endpointIds.add(llmConfig.frontier_archeology_coordinator_model.endpoint_id)
@@ -398,9 +418,7 @@ export function useLLMConfig({ onDirty, onSwapModel, onWarnings }: UseLLMConfigO
         void handleFetchModels(epId)
       }
     }
-  // Run once on mount — intentionally omitting deps to avoid re-fetching on every config change
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [autoSaveEnabled, llmConfig, availableModels, handleFetchModels])
 
   return {
     llmConfig,

@@ -308,6 +308,11 @@ class AuditLog:
         stage: str = "",
         project_id: Optional[str] = None,
         endpoint_url: str = "",
+        prompt_tokens: int = 0,
+        completion_tokens: int = 0,
+        cached_tokens: int = 0,
+        reasoning_tokens: int = 0,
+        cost_usd: Optional[float] = None,
     ) -> int:
         """Record token usage for an LLM API call.
 
@@ -321,6 +326,11 @@ class AuditLog:
             provider=provider,
             model=model,
             tokens=tokens,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            cached_tokens=cached_tokens,
+            reasoning_tokens=reasoning_tokens,
+            cost_usd=cost_usd,
             stage=stage,
             endpoint_url=endpoint_url,
         )

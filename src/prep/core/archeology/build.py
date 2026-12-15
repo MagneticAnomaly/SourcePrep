@@ -177,6 +177,7 @@ class ArcheologyBuild:
         on_progress: Optional[Callable[[str, int, int], None]] = None,
         redteam_client_factory: Optional[Callable[[], Any]] = None,
         max_cluster_abs: Optional[int] = None,
+        project_id: Optional[str] = None,
     ) -> None:
         self.idx_dir = Path(idx_dir)
         self.repo_root = Path(repo_root)
@@ -189,6 +190,7 @@ class ArcheologyBuild:
         self.cancel = cancel or threading.Event()
         self.on_progress = on_progress or (lambda *_: None)
         self.max_cluster_abs = max_cluster_abs
+        self.project_id = project_id
         self._step = 0
         self._total = 1
         self._redteam_in = 0
@@ -237,6 +239,16 @@ class ArcheologyBuild:
     # ── run ──────────────────────────────────────────────────────────
 
     def run(self) -> ArcheologyManifest:
+        import contextlib
+        try:
+            from prep.services.token_telemetry import set_telemetry_context
+            telemetry_ctx = set_telemetry_context(self.project_id or self.idx_dir.name, "archeology")
+        except Exception:
+            telemetry_ctx = contextlib.nullcontext()
+        with telemetry_ctx:
+            return self._run_with_telemetry()
+
+    def _run_with_telemetry(self) -> ArcheologyManifest:
         from prep.core.trace.loaders import load_all_build_edges
 
         clusters = cluster_map(cluster_for_archeology(
@@ -454,6 +466,7 @@ def make_archeology_worker(
     consent: Optional[ConsentRecord] = None,
     redteam_client_factory: Optional[Callable[[], Any]] = None,
     max_cluster_abs: Optional[int] = None,
+    project_id: Optional[str] = None,
 ) -> Callable[[Any, Callable[[str, int, int], None]], Dict[str, Any]]:
     """Build a ``WorkerFn`` for ``BuildOrchestrator.start(...)``.
 
@@ -471,6 +484,7 @@ def make_archeology_worker(
             token_ceiling=token_ceiling, resolution=resolution, consent=consent,
             cancel=_TokenAsEvent(getattr(slot, "cancel_token", None)),
             on_progress=progress_cb, max_cluster_abs=max_cluster_abs,
+            project_id=project_id,
         )
         manifest = build.run()
         return {

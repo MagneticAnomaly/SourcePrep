@@ -213,6 +213,13 @@ class ComputeSlot:
     # oversized hydrated limit down to ceil(1.25 * peak_in_flight).
     _round_completions: int = 0
 
+    # ── Phase 155A: Two-dimensional token gate & input-TPM pacer ─
+    in_flight_input_tokens: int = 0
+    max_concurrent_input_tokens: Optional[int] = None
+    input_tpm_limit: Optional[int] = None
+    _token_leases: Dict[int, int] = field(default_factory=dict)
+    _input_tpm_window: Deque[Tuple[float, int, int]] = field(default_factory=deque)
+
     # Phase 82 follow-up: per-request gate. `in_flight_requests` counts
     # LLM calls currently in flight against this slot. `_cond` is the
     # Condition new requests wait on when in_flight_requests >= current_limit.
@@ -1596,6 +1603,60 @@ class PipelineScheduler:
             if until > slot.pacing_until:
                 slot.pacing_until = until
 
+    def configure_node_token_limits(
+        self,
+        node_id: str,
+        *,
+        max_concurrent_input_tokens: Optional[int] = None,
+        input_tpm_limit: Optional[int] = None,
+        overwrite: bool = False,
+    ) -> None:
+        """Set or initialize 2D input-token concurrency and 60s input-TPM caps."""
+        with self._lock:
+            slot = self._slots.get(node_id)
+            if slot is None or slot.capacity_model != "adaptive":
+                return
+            if max_concurrent_input_tokens is not None and (
+                overwrite or slot.max_concurrent_input_tokens is None
+            ):
+                slot.max_concurrent_input_tokens = max(1, int(max_concurrent_input_tokens))
+            if input_tpm_limit is not None and (overwrite or slot.input_tpm_limit is None):
+                slot.input_tpm_limit = max(1, int(input_tpm_limit))
+            self._wake_slot_waiters(slot)
+
+    @staticmethod
+    def _prune_tpm_window(slot: ComputeSlot, now: float) -> int:
+        cutoff = now - 60.0
+        while slot._input_tpm_window and slot._input_tpm_window[0][0] <= cutoff:
+            slot._input_tpm_window.popleft()
+        return sum(entry[2] for entry in slot._input_tpm_window)
+
+    def reconcile_input_tokens(
+        self,
+        token: Optional[Tuple[str, int]],
+        actual_prompt_tokens: int,
+    ) -> None:
+        """Reconcile estimated input tokens with actual ``usage.prompt_tokens``."""
+        if token is None:
+            return
+        node_id, stamp = token
+        actual = max(0, int(actual_prompt_tokens))
+        with self._lock:
+            slot = self._slots.get(node_id)
+            if slot is None:
+                return
+            if stamp in slot._live_tokens:
+                old_est = slot._token_leases.get(stamp, 0)
+                slot._token_leases[stamp] = actual
+                slot.in_flight_input_tokens = max(
+                    0, slot.in_flight_input_tokens - old_est + actual,
+                )
+            for idx, (ts, entry_stamp, _toks) in enumerate(slot._input_tpm_window):
+                if entry_stamp == stamp:
+                    slot._input_tpm_window[idx] = (ts, entry_stamp, actual)
+                    break
+            self._wake_slot_waiters(slot)
+
     def _record_adaptive(
         self,
         slot: ComputeSlot,
@@ -2165,17 +2226,20 @@ class PipelineScheduler:
         timeout: float | None = 120.0,
         *,
         abort: Callable[[], bool] | None = None,
+        estimated_input_tokens: int = 0,
     ) -> Optional[Tuple[str, int]]:
         """Acquire one in-flight request slot on ``node_id``.
 
         Blocks up to ``timeout`` seconds (``None``: as long as it takes)
-        waiting for ``in_flight_requests < dynamic_capacity``. Returns an
-        opaque token (node_id, stamp) that must be passed to
-        ``release_request``.
+        waiting for ``in_flight_requests < dynamic_capacity`` and, on adaptive
+        slots with token limits configured, ``in_flight_input_tokens`` and
+        60-second ``input_tpm_limit``. Returns an opaque token
+        ``(node_id, stamp)`` that must be passed to ``release_request``.
 
         Returns ``None`` on timeout, if the node doesn't exist or has been
         retired, or when ``abort`` (checked while waiting) returns True.
         """
+        est = max(0, int(estimated_input_tokens))
         deadline = (
             None if timeout is None else time.monotonic() + max(0.0, timeout)
         )
@@ -2193,8 +2257,32 @@ class PipelineScheduler:
                     and self._now() < slot.pacing_until
                 )
 
+            def _token_conc_blocked() -> bool:
+                return (
+                    slot.capacity_model == "adaptive"
+                    and slot.max_concurrent_input_tokens is not None
+                    and est > 0
+                    and slot.in_flight_requests > 0
+                    and (slot.in_flight_input_tokens + est) > slot.max_concurrent_input_tokens
+                )
+
+            def _tpm_blocked() -> bool:
+                if (
+                    slot.capacity_model != "adaptive"
+                    or slot.input_tpm_limit is None
+                    or est <= 0
+                ):
+                    return False
+                used = self._prune_tpm_window(slot, self._now())
+                return used > 0 and (used + est) > slot.input_tpm_limit
+
             def _blocked() -> bool:
-                return slot.in_flight_requests >= slot.dynamic_capacity or _is_paced()
+                return (
+                    slot.in_flight_requests >= slot.dynamic_capacity
+                    or _is_paced()
+                    or _token_conc_blocked()
+                    or _tpm_blocked()
+                )
 
             if _blocked():
                 capacity_blocked = slot.in_flight_requests >= slot.dynamic_capacity
@@ -2223,6 +2311,9 @@ class PipelineScheduler:
                         if _is_paced():
                             pace_rem = max(0.001, slot.pacing_until - self._now())
                             wait_s = pace_rem if wait_s is None else min(wait_s, pace_rem)
+                        if _tpm_blocked() and slot._input_tpm_window:
+                            tpm_rem = max(0.001, (slot._input_tpm_window[0][0] + 60.0) - self._now())
+                            wait_s = tpm_rem if wait_s is None else min(wait_s, tpm_rem)
                         if abort is not None:
                             wait_s = (
                                 self._GATE_ABORT_POLL_S if wait_s is None
@@ -2239,12 +2330,18 @@ class PipelineScheduler:
                     if capacity_blocked:
                         slot.waiting_requests -= 1
 
+            now = self._now()
             slot.in_flight_requests += 1
             if slot.in_flight_requests > slot.peak_in_flight:
                 slot.peak_in_flight = slot.in_flight_requests
             slot._request_stamp_seq += 1
             stamp = slot._request_stamp_seq
             slot._live_tokens.add(stamp)
+            slot._token_leases[stamp] = est
+            slot.in_flight_input_tokens += est
+            if est > 0 and slot.capacity_model == "adaptive" and slot.input_tpm_limit is not None:
+                self._prune_tpm_window(slot, now)
+                slot._input_tpm_window.append((now, stamp, est))
             return (node_id, stamp)
 
     def release_request(self, token: Optional[Tuple[str, int]]) -> None:
@@ -2263,6 +2360,8 @@ class PipelineScheduler:
             if stamp not in slot._live_tokens:
                 return
             slot._live_tokens.discard(stamp)
+            reserved = slot._token_leases.pop(stamp, 0)
+            slot.in_flight_input_tokens = max(0, slot.in_flight_input_tokens - reserved)
             if slot.in_flight_requests > 0:
                 slot.in_flight_requests -= 1
             cond = self._slot_condition(slot)
@@ -2276,13 +2375,19 @@ class PipelineScheduler:
         timeout: float | None = 120.0,
         *,
         abort: Callable[[], bool] | None = None,
+        estimated_input_tokens: int = 0,
     ):
         """Context-manager wrapper around acquire_request / release_request.
 
         Yields the token (or ``None`` on timeout). Always releases, even
         on exception.
         """
-        token = self.acquire_request(node_id, timeout=timeout, abort=abort)
+        token = self.acquire_request(
+            node_id,
+            timeout=timeout,
+            abort=abort,
+            estimated_input_tokens=estimated_input_tokens,
+        )
         try:
             yield token
         finally:
@@ -3349,6 +3454,10 @@ class PipelineScheduler:
                     "aimd_mode": slot.mode,
                     "current_limit": slot.current_limit,
                     "in_flight_requests": slot.in_flight_requests,
+                    "in_flight_input_tokens": slot.in_flight_input_tokens,
+                    "max_concurrent_input_tokens": slot.max_concurrent_input_tokens,
+                    "input_tpm_used_60s": self._prune_tpm_window(slot, self._now()),
+                    "input_tpm_limit": slot.input_tpm_limit,
                     "discovered_ceiling": slot.discovered_ceiling,
                     "locked_until": slot.ceiling_locked_until or None,
                     "capacity_model": slot.capacity_model,

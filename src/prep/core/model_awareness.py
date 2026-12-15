@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 
 # ── Provider classification ───────────────────────────────────────
 
-CLOUD_PROVIDERS: Set[str] = {"openai", "anthropic", "google", "openai-compatible"}
+CLOUD_PROVIDERS: Set[str] = {"openai", "anthropic", "google", "openai-compatible", "azure-openai"}
 LOCAL_PROVIDERS: Set[str] = {"ollama", "lm-studio"}
 
 # LM Studio defaults to 4096 context which is too small for most Prep tasks.
@@ -30,7 +30,16 @@ LOCAL_PROVIDERS: Set[str] = {"ollama", "lm-studio"}
 _LMSTUDIO_DEFAULT_CONTEXT_LENGTH = 16384
 
 
-def is_cloud_provider(provider: str) -> bool:
+def is_cloud_provider(provider: str, endpoint_url: str = "", model: str = "") -> bool:
+    """Return True when the provider/URL/model targets a cloud endpoint."""
+    if model and ":cloud" in model.lower():
+        return True
+    if endpoint_url:
+        try:
+            from prep.services.pipeline.provider_profile import resolve_provider_profile
+            return resolve_provider_profile({"provider": provider, "url": endpoint_url}).is_cloud
+        except Exception:
+            pass
     return provider in CLOUD_PROVIDERS
 
 
@@ -71,7 +80,7 @@ class ModelSlot:
 
     @property
     def is_cloud(self) -> bool:
-        return is_cloud_provider(self.provider)
+        return is_cloud_provider(self.provider, self.endpoint_url, self.identity[1])
 
     @property
     def is_manageable(self) -> bool:
@@ -179,7 +188,7 @@ class ModelAwareness:
             slot = self._slots.get(identity)
 
             # ── Cloud providers: always ready ──
-            if is_cloud_provider(provider):
+            if is_cloud_provider(provider, endpoint_url, model_name):
                 if slot is None:
                     slot = ModelSlot(
                         identity=identity,

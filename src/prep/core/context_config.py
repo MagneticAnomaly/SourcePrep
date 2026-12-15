@@ -222,41 +222,64 @@ def compute_num_ctx(
     prompt_tokens: int,
     num_predict: int,
     model: str = "",
+    *,
+    endpoint_id: Optional[str] = None,
+    provider: str = "",
+    endpoint_url: str = "",
+    context_window: Optional[int] = None,
 ) -> int:
     """Compute the minimum num_ctx needed for prompt + response.
 
     Returns the context window size that should be passed to Ollama's
     options.num_ctx.  Includes a safety margin.
 
-    If the model's max context is smaller, clamps to that.
+    If the model's max context is known (via ``context_window`` or
+    ``resolve_caps``), clamps to that. Never defaults unknown models to 262,144.
     """
     # prompt + response + 512 safety margin
     needed = prompt_tokens + num_predict + 512
 
-    max_ctx = MAX_CONTEXT.get(model, 262_144)
-    return min(needed, max_ctx)
+    max_ctx: Optional[int] = context_window
+    if max_ctx is None and model:
+        try:
+            from prep.core.model_capabilities import resolve_caps
+            max_ctx = resolve_caps(
+                endpoint_id, model, provider=provider, endpoint_url=endpoint_url,
+            ).effective_window
+        except Exception:
+            max_ctx = MAX_CONTEXT.get(model)
+    if max_ctx and max_ctx > 0:
+        return min(needed, int(max_ctx))
+    return needed
 
 
 def compute_module_cap(
     total_modules: int,
     available_vram_gb: float = 0.0,
     model: str = "",
+    *,
+    is_local: bool = True,
+    context_window: Optional[int] = None,
 ) -> int:
     """Compute how many modules to include in an Atlas prompt.
 
-    Large repos (3000+ modules) produce prompts that exceed any model's
-    context window.  This caps the module count to keep the prompt within
-    a usable range while maximizing coverage.
+    Cloud / remote models skip local-VRAM caps and scale from
+    ``context_window`` when provided. Local models fall back to the
+    VRAM-based caps so consumer GPUs don't overflow.
 
     Returns:
         Module cap (int).  Pass this to sorted_modules[:cap].
     """
+    if not is_local:
+        if context_window and context_window > 0:
+            return min(total_modules, max(150, int((context_window * 0.40) // 60)))
+        return total_modules
+
     if total_modules <= 100:
         return total_modules  # no capping needed
 
-    # For large repos, cap based on available VRAM
+    # For large local repos, cap based on available VRAM
     # Each module adds ~180 chars (~45 tokens) to the prompt
-    # Target: keep Atlas prompt under ~20K tokens for mid-range hardware
     if available_vram_gb >= 64:
         return min(total_modules, 150)  # ~27K tokens, fits in 128K ctx
     elif available_vram_gb >= 32:
@@ -290,24 +313,55 @@ def compute_optimal_settings(
     *,
     think: bool = False,
     available_vram_gb: Optional[float] = None,
+    endpoint_id: Optional[str] = None,
+    provider: str = "",
+    endpoint_url: str = "",
+    is_local: Optional[bool] = None,
 ) -> Tuple[int, int, list]:
-    """Compute optimal (num_predict, num_ctx) with VRAM awareness.
+    """Compute optimal (num_predict, num_ctx) with VRAM awareness for local models.
+
+    Cloud/remote models skip local VRAM throttling and resolve their window
+    via ``resolve_caps``.
 
     Returns:
         (num_predict, num_ctx, warnings)
         where warnings is a list of human-readable warning strings.
         num_predict is the BASE value — llm_client handles think scaling.
     """
-    if available_vram_gb is None:
-        available_vram_gb = detect_available_vram_gb()
-
-    warnings = []
+    warnings: list = []
+    caps_window: Optional[int] = None
+    effective_is_local = is_local
+    try:
+        from prep.core.model_capabilities import resolve_caps
+        caps = resolve_caps(
+            endpoint_id, model, provider=provider, endpoint_url=endpoint_url,
+        )
+        caps_window = caps.effective_window
+        if effective_is_local is None:
+            effective_is_local = caps.is_local
+    except Exception:
+        if effective_is_local is None:
+            effective_is_local = ":cloud" not in (model or "").lower()
 
     num_predict = compute_num_predict(task, prompt_tokens, think=think)
 
     # For think mode, the effective budget is 3× — account for that in ctx
     effective_np = max(num_predict * 3, num_predict + 8192) if think else num_predict
-    num_ctx = compute_num_ctx(prompt_tokens, effective_np, model)
+    num_ctx = compute_num_ctx(
+        prompt_tokens,
+        effective_np,
+        model,
+        endpoint_id=endpoint_id,
+        provider=provider,
+        endpoint_url=endpoint_url,
+        context_window=caps_window,
+    )
+
+    if not effective_is_local:
+        return num_predict, num_ctx, warnings
+
+    if available_vram_gb is None:
+        available_vram_gb = detect_available_vram_gb()
 
     vram_needed = estimate_vram_usage_gb(model, num_ctx)
 

@@ -224,6 +224,11 @@ _MODEL_REGISTRY = [
     ("azure-openai", r"gpt-4", BatchProfileName.COMPACT),
     ("azure-openai", r".*", BatchProfileName.COMPACT),
 
+    # Google — direct Gemini API
+    ("google", r"gemini.*(?:3|2\.5).*pro", BatchProfileName.LARGE),
+    ("google", r"gemini.*flash", BatchProfileName.COMPACT),
+    ("google", r".*", BatchProfileName.STANDARD),
+
     # Ollama — always local, no batching
     ("ollama", r".*", BatchProfileName.OFF),
 ]
@@ -254,9 +259,12 @@ def is_cloud_model_via_ollama(
     via the Ollama API (provider="ollama").
 
     Detection signals (any one is sufficient):
-    1. Model name has `:cloud` suffix
+    1. Model name has ``:cloud`` suffix
     2. Model name matches a known cloud-only family
-    3. Context window > 200K (no consumer-local model has this)
+
+    Note: ``context_tokens`` is retained for signature compatibility only —
+    high-context local models (e.g. 262K Qwen3.5) must NOT be misclassified
+    as Ollama Cloud.
     """
     if provider.lower().strip() != "ollama":
         return False
@@ -271,10 +279,6 @@ def is_cloud_model_via_ollama(
     for pattern in _OLLAMA_CLOUD_PATTERNS:
         if re.search(pattern, model_lower):
             return True
-
-    # Signal 3: Very large context window
-    if context_tokens > 200_000:
-        return True
 
     return False
 
@@ -455,24 +459,16 @@ def resolve_profile(
     model: str,
     override: Optional[str] = None,
     context_tokens: Optional[int] = None,
+    *,
+    endpoint_id: Optional[str] = None,
+    endpoint_url: str = "",
 ) -> BatchProfile:
     """Resolve the batch profile, respecting user override.
 
     Resolution order:
     1. Explicit user override ("large", "standard", "compact", "off")
-    2. Context-window-based detection (if context_tokens is known)
+    2. Unified ``resolve_caps`` / explicit ``context_tokens`` (window + max_output)
     3. Regex-based model name detection (fallback)
-
-    Args:
-        provider: LLM provider identifier
-        model: Model name string
-        override: User-selected profile name ("auto", "large", "standard",
-                  "compact", "off"), or None for auto-detect.
-        context_tokens: Model context window in tokens, if known from the
-                        provider API. Enables accurate auto-detection.
-
-    Returns:
-        The resolved BatchProfile.
     """
     if override and override.lower() != "auto":
         try:
@@ -501,12 +497,45 @@ def resolve_profile(
             return PROFILE_LARGE
         return PROFILE_STANDARD
 
+    caps_max_output: Optional[int] = None
+    caps_is_local: Optional[bool] = None
+    eff_ctx = context_tokens
+    try:
+        from prep.core.model_capabilities import resolve_caps
+        caps = resolve_caps(
+            endpoint_id, model, provider=provider, endpoint_url=endpoint_url,
+        )
+        if not eff_ctx and caps.effective_window:
+            eff_ctx = caps.effective_window
+        caps_max_output = caps.max_output
+        caps_is_local = caps.is_local
+    except Exception:
+        pass
+
+    provider_lower = (provider or "").lower().strip()
+    if caps_is_local and provider_lower == "openai-compatible" and (endpoint_url or endpoint_id):
+        return PROFILE_OFF
+
     # Prefer context-window-based detection when available
-    if context_tokens and context_tokens > 0:
-        profile = detect_profile_from_context(context_tokens, provider, model)
+    if eff_ctx and eff_ctx > 0:
+        profile = detect_profile_from_context(eff_ctx, provider, model)
+        # If max_output is explicitly capped <= 16K on a direct API model,
+        # avoid overshooting output tokens with PROFILE_LARGE.
+        if (
+            caps_max_output is not None
+            and 0 < caps_max_output <= 16_384
+            and profile in (PROFILE_LARGE, PROFILE_STANDARD)
+        ):
+            profile = PROFILE_COMPACT
+        elif (
+            caps_max_output is not None
+            and 16_384 < caps_max_output <= 32_768
+            and profile == PROFILE_LARGE
+        ):
+            profile = PROFILE_STANDARD
         logger.info(
             "Batch profile for %s/%s: %s (via %dK context window)",
-            provider, model, profile.name.value, context_tokens // 1000,
+            provider, model, profile.name.value, eff_ctx // 1000,
         )
         return profile
 

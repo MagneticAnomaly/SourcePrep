@@ -86,14 +86,33 @@ _PRICING_PREFIXES = [
 LOCAL_PROVIDERS = {"ollama", "lm-studio"}
 
 
-def get_model_pricing(model: str, provider: str = "") -> Optional[Tuple[float, float]]:
+def get_model_pricing(
+    model: str,
+    provider: str = "",
+    *,
+    endpoint_id: Optional[str] = None,
+    endpoint_url: str = "",
+) -> Optional[Tuple[float, float]]:
     """Look up pricing for a model. Returns (input_per_1M, output_per_1M) or None.
 
-    Local providers always return (0, 0). Cloud models use exact match
-    then prefix fallback.
+    Checks ``resolve_caps`` first (overrides, endpoint listings, bundled catalog,
+    locality), then falls back to legacy ``MODEL_PRICING`` tables.
     """
-    if provider in LOCAL_PROVIDERS:
+    is_cloud_ollama = ":cloud" in (model or "").lower()
+    if provider in LOCAL_PROVIDERS and not is_cloud_ollama:
         return (0.0, 0.0)
+
+    try:
+        from prep.core.model_capabilities import resolve_caps
+        caps = resolve_caps(
+            endpoint_id, model, provider=provider, endpoint_url=endpoint_url,
+        )
+        if (endpoint_id or endpoint_url or provider in LOCAL_PROVIDERS) and caps.is_local:
+            return (0.0, 0.0)
+        if caps.price_in is not None and caps.price_out is not None:
+            return (caps.price_in, caps.price_out)
+    except Exception:
+        pass
 
     # Exact match
     pricing = MODEL_PRICING.get(model)
@@ -107,6 +126,79 @@ def get_model_pricing(model: str, provider: str = "") -> Optional[Tuple[float, f
             return price
 
     return None
+
+
+def estimate_cost_detailed(
+    prompt_tokens: int,
+    completion_tokens: int,
+    *,
+    cached_tokens: int = 0,
+    reasoning_tokens: int = 0,
+    model: str = "",
+    provider: str = "",
+    endpoint_id: Optional[str] = None,
+    endpoint_url: str = "",
+) -> Dict[str, Any]:
+    """Compute USD cost with exact input/cached/output/reasoning breakdown.
+
+    Note: ``completion_tokens`` already includes ``reasoning_tokens`` on OpenAI,
+    Subquadratic, and Google APIs (tracked here for attribution).
+    """
+    price_in: Optional[float] = None
+    price_cached: Optional[float] = None
+    price_out: Optional[float] = None
+    try:
+        from prep.core.model_capabilities import resolve_caps
+        caps = resolve_caps(
+            endpoint_id, model, provider=provider, endpoint_url=endpoint_url,
+        )
+        if (endpoint_id or endpoint_url or provider in LOCAL_PROVIDERS) and caps.is_local:
+            price_in, price_cached, price_out = 0.0, 0.0, 0.0
+        elif caps.price_in is not None and caps.price_out is not None:
+            price_in = caps.price_in
+            price_cached = caps.price_cached_in
+            price_out = caps.price_out
+    except Exception:
+        pass
+
+    if price_in is None or price_out is None:
+        fallback = get_model_pricing(
+            model, provider, endpoint_id=endpoint_id, endpoint_url=endpoint_url,
+        )
+        if fallback is None:
+            return {
+                "estimated_cost_usd": None,
+                "model": model,
+                "prompt_tokens": prompt_tokens,
+                "completion_tokens": completion_tokens,
+                "cached_tokens": cached_tokens,
+                "reasoning_tokens": reasoning_tokens,
+                "pricing_found": False,
+            }
+        price_in, price_out = fallback
+
+    if price_cached is None:
+        price_cached = price_in
+
+    cached = max(0, min(int(cached_tokens), int(prompt_tokens)))
+    uncached = max(0, int(prompt_tokens) - cached)
+    cost = (
+        (uncached / 1_000_000.0) * price_in
+        + (cached / 1_000_000.0) * price_cached
+        + (max(0, int(completion_tokens)) / 1_000_000.0) * price_out
+    )
+    return {
+        "estimated_cost_usd": round(cost, 6),
+        "model": model,
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": completion_tokens,
+        "cached_tokens": cached,
+        "reasoning_tokens": reasoning_tokens,
+        "pricing_found": True,
+        "input_price_per_1M": price_in,
+        "cached_input_price_per_1M": price_cached,
+        "output_price_per_1M": price_out,
+    }
 
 
 def estimate_cost(

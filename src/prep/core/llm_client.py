@@ -88,6 +88,39 @@ class RequestGateTimeoutError(RuntimeError):
     within its caller bound or because the compute node was removed."""
 
 
+class LLMOutputTruncatedError(RuntimeError):
+    """Raised when a response hit the output/length ceiling with empty content."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        finish_reason: str = "length",
+        output_reserve: int = 0,
+        completion_tokens: int = 0,
+        reasoning_tokens: int = 0,
+        model: str = "",
+        provider: str = "",
+    ) -> None:
+        super().__init__(message)
+        self.finish_reason = finish_reason
+        self.output_reserve = output_reserve
+        self.completion_tokens = completion_tokens
+        self.reasoning_tokens = reasoning_tokens
+        self.model = model
+        self.provider = provider
+
+
+def _normalize_openai_v1_base(endpoint_url: str) -> str:
+    """Ensure ``endpoint_url`` ends with ``/v1`` without duplicating ``/v1/v1``."""
+    base = (endpoint_url or "").strip().rstrip("/")
+    if not base:
+        return base
+    if re.search(r"/v1(?:/|$)", base):
+        return base
+    return f"{base}/v1"
+
+
 @contextlib.contextmanager
 def thread_abort_scope(llm: Any, check: Callable[[], bool]) -> Iterator[None]:
     """Give the calls this thread makes on ``llm`` an extra reason to abort.
@@ -117,12 +150,19 @@ class _GateLease:
     takes a new one; it is None while no lease is held.
     """
 
-    __slots__ = ("node_id", "token", "strict")
+    __slots__ = ("node_id", "token", "strict", "estimated_input_tokens")
 
-    def __init__(self, node_id: str, token: Any, strict: bool) -> None:
+    def __init__(
+        self,
+        node_id: str,
+        token: Any,
+        strict: bool,
+        estimated_input_tokens: int = 0,
+    ) -> None:
         self.node_id = node_id
         self.token = token
         self.strict = strict
+        self.estimated_input_tokens = estimated_input_tokens
 
 
 # ── Output safety guards ──────────────────────────────────────────────
@@ -530,14 +570,42 @@ class LLMClient:
         return s
 
 
-    def _record_telemetry(self, prompt_tokens: int, completion_tokens: int, total_tokens: int) -> None:
-        """Record token usage if a telemetry context is active.
-        
-        Caches the store reference after first successful import to avoid
-        repeated module lookups on every LLM call.
-        """
+    @property
+    def last_response_meta(self) -> Dict[str, Any]:
+        """Metadata captured from the most recent ``generate()`` call on this thread."""
+        meta = getattr(self._thread_local, "last_response_meta", None)
+        return dict(meta) if isinstance(meta, dict) else {}
+
+    def _record_telemetry(
+        self,
+        prompt_tokens: int,
+        completion_tokens: int,
+        total_tokens: int,
+        *,
+        cached_tokens: int = 0,
+        reasoning_tokens: int = 0,
+    ) -> Optional[float]:
+        """Record token usage + cost if a telemetry context is active."""
+        cost_usd: Optional[float] = None
         try:
-            store = getattr(self, '_telemetry_store', None)
+            from prep.core.cost_estimation import estimate_cost_detailed
+            est = estimate_cost_detailed(
+                prompt_tokens,
+                completion_tokens,
+                cached_tokens=cached_tokens,
+                reasoning_tokens=reasoning_tokens,
+                model=self.model,
+                provider=self.provider,
+                endpoint_id=self.endpoint_id,
+                endpoint_url=self.endpoint_url,
+            )
+            if est.get("pricing_found"):
+                cost_usd = est.get("estimated_cost_usd")
+        except Exception:
+            pass
+
+        try:
+            store = getattr(self, "_telemetry_store", None)
             if store is None:
                 from prep.services.token_telemetry import telemetry
                 store = self._telemetry_store = telemetry
@@ -547,9 +615,36 @@ class LLMClient:
                 total_tokens=total_tokens,
                 model=self.model,
                 provider=self.provider,
+                cached_tokens=cached_tokens,
+                reasoning_tokens=reasoning_tokens,
+                endpoint_id=self.endpoint_id or "",
+                cost_usd=cost_usd,
             )
         except Exception as e:
             logger.debug("Failed to record token telemetry: %s", e)
+
+        try:
+            from prep.core.audit_log import get_audit_log
+            from prep.services.token_telemetry import get_active_telemetry_context
+            ctx = get_active_telemetry_context()
+            if total_tokens > 0 and ctx:
+                get_audit_log().record_token_usage(
+                    provider=self.provider,
+                    model=self.model,
+                    tokens=total_tokens,
+                    stage=ctx.get("task_id", ""),
+                    project_id=ctx.get("project_id"),
+                    endpoint_url=self.endpoint_url,
+                    prompt_tokens=prompt_tokens,
+                    completion_tokens=completion_tokens,
+                    cached_tokens=cached_tokens,
+                    reasoning_tokens=reasoning_tokens,
+                    cost_usd=cost_usd,
+                )
+        except Exception:
+            pass
+
+        return cost_usd
 
     def _track_active(self, action: str) -> None:
         """Track active LLM requests for AI Gateway telemetry."""
@@ -716,7 +811,13 @@ class LLMClient:
             or getattr(self._thread_local, "abort_check", None) is not None
         )
 
-    def _acquire_gate_token(self, node_id: str, strict: bool) -> Any:
+    def _acquire_gate_token(
+        self,
+        node_id: str,
+        strict: bool,
+        *,
+        estimated_input_tokens: int = 0,
+    ) -> Any:
         """Take a request-gate lease outside ``generate()``'s own (a retry
         taking its lease back). Raises LLMRequestAborted on abort and
         RequestGateTimeoutError if a strict gate cannot be acquired."""
@@ -731,6 +832,7 @@ class LLMClient:
                 node_id,
                 timeout=None if has_hook else _STRICT_CALLER_TIMEOUT_S,
                 abort=self._abort_requested if has_hook else None,
+                estimated_input_tokens=estimated_input_tokens,
             )
             if token is None:
                 if self._abort_requested():
@@ -756,11 +858,23 @@ class LLMClient:
         think: Optional[bool] = None,
         max_chars: int = 0,
         num_ctx: Optional[int] = None,
+        reasoning_effort: Optional[str] = None,
+        prompt_cache_key: Optional[str] = None,
+        stream: Optional[bool] = None,
+        on_first_chunk: Optional[Callable[[], None]] = None,
     ) -> Tuple[str, int]:
         # Track active only while a request is truly in flight. Tracking
         # before the gate inflated AI Gateway's "active" count by including
         # threads blocked waiting for AIMD capacity, not real HTTP calls.
         node_id = self._resolve_scheduler_node_id()
+        est_input_tokens = 0
+        try:
+            from prep.core.model_capabilities import estimate_tokens
+            combined = f"{system}\n{prompt}" if system else prompt
+            est_input_tokens = estimate_tokens(combined, self.model)
+        except Exception:
+            est_input_tokens = max(1, (len(prompt) + len(system or "")) // 4) if prompt else 0
+
         if node_id is None:
             self._track_active("start")
             try:
@@ -769,6 +883,10 @@ class LLMClient:
                     json_mode=json_mode, temperature=temperature,
                     response_schema=response_schema, think=think,
                     max_chars=max_chars, num_ctx=num_ctx,
+                    reasoning_effort=reasoning_effort,
+                    prompt_cache_key=prompt_cache_key,
+                    stream=stream,
+                    on_first_chunk=on_first_chunk,
                 )
             finally:
                 self._track_active("stop")
@@ -781,6 +899,23 @@ class LLMClient:
         # 120 s timeout and proceeds uncapped, as before.
         strict = pipeline_scheduler.slot_capacity_model(node_id) == "adaptive"
         if strict:
+            try:
+                from prep.core.model_capabilities import resolve_caps
+                caps = resolve_caps(
+                    self.endpoint_id, self.model,
+                    provider=self.provider, endpoint_url=self.endpoint_url,
+                )
+                if (
+                    caps.rate_limits.concurrent_input_tokens is not None
+                    or caps.rate_limits.input_tpm is not None
+                ):
+                    pipeline_scheduler.configure_node_token_limits(
+                        node_id,
+                        max_concurrent_input_tokens=caps.rate_limits.concurrent_input_tokens,
+                        input_tpm_limit=caps.rate_limits.input_tpm,
+                    )
+            except Exception:
+                pass
             if self._abort_requested():
                 raise LLMRequestAborted(
                     f"aborted before dispatching request on {node_id}"
@@ -790,6 +925,7 @@ class LLMClient:
                 node_id,
                 timeout=None if has_hook else _STRICT_CALLER_TIMEOUT_S,
                 abort=self._abort_requested if has_hook else None,
+                estimated_input_tokens=est_input_tokens,
             )
         else:
             gate = pipeline_scheduler.acquire_request_ctx(
@@ -820,7 +956,7 @@ class LLMClient:
                     )
             # A retry gives the lease up for its wait and takes a new one;
             # the lease on this thread is whichever it holds now.
-            lease = _GateLease(node_id, token, strict)
+            lease = _GateLease(node_id, token, strict, est_input_tokens)
             self._thread_local.gate_lease = lease
             self._track_active("start")
             try:
@@ -829,6 +965,10 @@ class LLMClient:
                     json_mode=json_mode, temperature=temperature,
                     response_schema=response_schema, think=think,
                     max_chars=max_chars, num_ctx=num_ctx,
+                    reasoning_effort=reasoning_effort,
+                    prompt_cache_key=prompt_cache_key,
+                    stream=stream,
+                    on_first_chunk=on_first_chunk,
                 )
             finally:
                 self._track_active("stop")
@@ -836,22 +976,16 @@ class LLMClient:
                 if lease.token is not token:
                     pipeline_scheduler.release_request(lease.token)
 
-    def _cloud_request_with_retries(self, request: Callable[[], Any]) -> Any:
+    def _cloud_request_with_retries(
+        self,
+        request: Callable[[], Any],
+        *,
+        allow_400: bool = False,
+    ) -> Any:
         """Execute an HTTP request with bounded, reported retries.
 
         Returns ``(response, retried)``. Response parsing stays in the
         provider-specific caller.
-
-        Every rejected attempt is reported to the scheduler once, with what
-        it says about capacity (``response_outcome``). A request that
-        succeeds after a retry reports no success: its rejection is the
-        signal, and a success on top would cancel it.
-
-        A retry's wait does not hold the request-gate lease. Sleeping on a
-        lease would keep other work out of a slot nothing is using, for up
-        to the length of the wait. The lease is released before the wait
-        and taken again after it, and the wait stops at once when
-        ``abort_check`` says the run was cancelled or held.
         """
         import requests
 
@@ -894,6 +1028,8 @@ class LLMClient:
                     from prep.services.pipeline.scheduler import pipeline_scheduler
                     pipeline_scheduler.pace_slot(lease.node_id, pace_s)
             if not decision.retry:
+                if allow_400 and response.status_code == 400:
+                    return response, policy.attempted_retries > 0
                 response.raise_for_status()
                 return response, policy.attempted_retries > 0
 
@@ -915,7 +1051,11 @@ class LLMClient:
                     f"{response.status_code}"
                 )
             if lease is not None:
-                lease.token = self._acquire_gate_token(lease.node_id, lease.strict)
+                lease.token = self._acquire_gate_token(
+                    lease.node_id,
+                    lease.strict,
+                    estimated_input_tokens=lease.estimated_input_tokens,
+                )
 
     def _generate_internal(
         self,
@@ -928,6 +1068,10 @@ class LLMClient:
         think: Optional[bool] = None,
         max_chars: int = 0,
         num_ctx: Optional[int] = None,
+        reasoning_effort: Optional[str] = None,
+        prompt_cache_key: Optional[str] = None,
+        stream: Optional[bool] = None,
+        on_first_chunk: Optional[Callable[[], None]] = None,
     ) -> Tuple[str, int]:
         """
         Call the LLM and return (response_text, tokens_used).
@@ -1259,68 +1403,289 @@ class LLMClient:
             return text, tokens
 
         elif effective_provider in ("openai", "openai-compatible"):
+            from prep.core.model_capabilities import (
+                clamp_reasoning_effort,
+                is_parameter_unsupported,
+                parse_context_limit_from_error,
+                parse_unsupported_param_from_error,
+                record_provider_context_limit,
+                record_token_ratio,
+                record_unsupported_parameter,
+                resolve_caps,
+            )
+
+            self._thread_local.last_response_meta = {}
+            caps = resolve_caps(
+                self.endpoint_id, self.model,
+                provider=self.provider, endpoint_url=self.endpoint_url,
+            )
+            ep_key = self.endpoint_id or self.endpoint_url
+
             messages = []
             if system:
                 messages.append({"role": "system", "content": system})
             messages.append({"role": "user", "content": prompt})
 
-            payload = {
+            payload: Dict[str, Any] = {
                 "model": self.model,
                 "messages": messages,
                 "temperature": temperature,
             }
-            
-            if response_schema:
+
+            effective_max_tokens = int(num_predict or 0)
+            if caps.reasoning.mode == "always" and effective_max_tokens > 0:
+                effective_max_tokens = max(effective_max_tokens, 16_000)
+            if caps.max_output is not None and caps.max_output > 0 and effective_max_tokens > 0:
+                effective_max_tokens = min(effective_max_tokens, caps.max_output)
+            if effective_max_tokens > 0:
+                if is_parameter_unsupported(ep_key, self.model, "max_tokens"):
+                    if not is_parameter_unsupported(ep_key, self.model, "max_completion_tokens"):
+                        payload["max_completion_tokens"] = effective_max_tokens
+                else:
+                    payload["max_tokens"] = effective_max_tokens
+
+            if response_schema and not is_parameter_unsupported(ep_key, self.model, "response_format"):
                 payload["response_format"] = {
                     "type": "json_schema",
                     "json_schema": {
                         "name": "structured_response",
                         "schema": response_schema,
-                        "strict": True
-                    }
+                        "strict": True,
+                    },
                 }
-            
-            headers = {
+            elif json_mode and not is_parameter_unsupported(ep_key, self.model, "response_format"):
+                payload["response_format"] = {"type": "json_object"}
+
+            if not is_parameter_unsupported(ep_key, self.model, "reasoning_effort"):
+                desired_effort = reasoning_effort.strip().lower() if reasoning_effort else None
+                if desired_effort is None and caps.reasoning.mode in ("always", "optional") and caps.reasoning.supported_efforts:
+                    slot_tag = getattr(self, "_model_slot", None)
+                    if think is False:
+                        desired_effort = "none"
+                    elif think is True:
+                        desired_effort = "high"
+                    elif slot_tag in ("small", "code"):
+                        desired_effort = "low"
+                    elif slot_tag in ("large", "coordinator", "frontier_archeology", "frontier_archeology_coordinator"):
+                        desired_effort = "high"
+                if desired_effort:
+                    if caps.reasoning.supported_efforts:
+                        clamped = clamp_reasoning_effort(desired_effort, caps.reasoning.supported_efforts)
+                        if clamped:
+                            payload["reasoning_effort"] = clamped
+                    elif reasoning_effort and desired_effort != "none":
+                        payload["reasoning_effort"] = desired_effort
+
+            headers: Dict[str, str] = {
                 "Content-Type": "application/json",
             }
             if self.api_key:
                 headers["Authorization"] = f"Bearer {self.api_key}"
+            if prompt_cache_key and not is_parameter_unsupported(ep_key, self.model, "prompt_cache_key"):
+                payload["prompt_cache_key"] = prompt_cache_key
+                headers["x-session-id"] = prompt_cache_key
 
-            # Normalize base URL: OpenAI uses https://api.openai.com/v1,
-            # but LM Studio / other servers use http://localhost:1234 (no /v1).
-            # Auto-add /v1 if missing so the request hits /v1/chat/completions.
-            base = self.endpoint_url if "v1" in self.endpoint_url else f"{self.endpoint_url}/v1"
-            url = f"{base}/chat/completions"
-            
-            t0 = time.monotonic()
-            _resp = None
-            rate_limit_remaining = None
-            resp, retried = self._cloud_request_with_retries(
-                lambda: self._session.post(
-                    url, json=payload, headers=headers, timeout=self.timeout,
-                )
+            prompt_chars = len(prompt) + len(system or "")
+            est_tokens = max(1, prompt_chars // 4)
+            use_stream = (
+                bool(stream)
+                if stream is not None
+                else (on_first_chunk is not None or max_chars > 0 or prompt_chars >= 100_000)
             )
+            if use_stream:
+                payload["stream"] = True
+                if not is_parameter_unsupported(ep_key, self.model, "stream_options"):
+                    payload["stream_options"] = {"include_usage": True}
+
+            base = _normalize_openai_v1_base(self.endpoint_url)
+            url = f"{base}/chat/completions"
+
+            max_read = 900.0 if use_stream else 1200.0
+            read_timeout = max(float(self.timeout), min(max_read, 120.0 + (est_tokens / 100_000.0) * 15.0))
+            req_timeout: Any = (30.0, read_timeout) if use_stream else (read_timeout if float(self.timeout) != 60.0 or prompt_chars >= 100_000 else self.timeout)
+
+            def _send_openai() -> Any:
+                if use_stream:
+                    return self._session.post(
+                        url, json=payload, headers=headers, timeout=req_timeout, stream=True,
+                    )
+                return self._session.post(
+                    url, json=payload, headers=headers, timeout=req_timeout,
+                )
+
+            t0 = time.monotonic()
+            rate_limit_remaining = None
+            resp, retried = self._cloud_request_with_retries(_send_openai, allow_400=True)
+            if resp.status_code == 400:
+                body_text = ""
+                try:
+                    raw_text = getattr(resp, "text", None)
+                    body_text = raw_text if isinstance(raw_text, str) else json.dumps(resp.json())
+                except Exception:
+                    body_text = ""
+                ctx_limit = parse_context_limit_from_error(body_text)
+                if ctx_limit is not None:
+                    record_provider_context_limit(ep_key, self.model, ctx_limit)
+                    resp.raise_for_status()
+                bad_param = parse_unsupported_param_from_error(body_text, payload.keys())
+                if bad_param:
+                    record_unsupported_parameter(ep_key, self.model, bad_param)
+                    if bad_param == "max_tokens" and not is_parameter_unsupported(ep_key, self.model, "max_completion_tokens"):
+                        payload["max_completion_tokens"] = payload.pop("max_tokens")
+                    else:
+                        payload.pop(bad_param, None)
+                        if bad_param == "prompt_cache_key":
+                            headers.pop("x-session-id", None)
+                    resp, retry_again = self._cloud_request_with_retries(_send_openai, allow_400=False)
+                    retried = retried or retry_again
+                else:
+                    resp.raise_for_status()
+
             srem = resp.headers.get("x-ratelimit-remaining-requests")
             if srem and srem.isdigit():
                 rate_limit_remaining = int(srem)
 
-            t1 = time.monotonic()
-            wall_time_ms = (t1 - t0) * 1000.0
             if not retried:
                 self._record_throughput(
                     rate_limit_remaining=rate_limit_remaining,
                     headers=dict(resp.headers), status=resp.status_code,
                 )
-            data = resp.json()
 
-            choice = data.get("choices", [{}])[0]
-            text = choice.get("message", {}).get("content", "")
-            usage = data.get("usage", {})
-            prompt_toks = usage.get("prompt_tokens", 0)
-            comp_toks = usage.get("completion_tokens", 0)
+            content_type = ""
+            raw_headers = getattr(resp, "headers", None) or {}
+            if hasattr(raw_headers, "items"):
+                for hk, hv in raw_headers.items():
+                    if str(hk).lower() == "content-type":
+                        content_type = str(hv or "").lower()
+                        break
+            finish_reason: Optional[str] = None
+            usage: Dict[str, Any] = {}
+            streamed_actual = False
+
+            if use_stream and "text/event-stream" in content_type and hasattr(resp, "iter_lines"):
+                streamed_actual = True
+                monitor = OutputMonitor(max_chars=max_chars) if max_chars else None
+                text_parts: List[str] = []
+                aborted_loop = False
+                abort_reason = ""
+                chunk_hook_fired = False
+                try:
+                    for raw_line in resp.iter_lines(decode_unicode=True):
+                        if self._abort_requested():
+                            raise LLMRequestAborted("aborted during streamed response")
+                        if not raw_line:
+                            continue
+                        line = raw_line.strip()
+                        if line.startswith("data:"):
+                            line = line[5:].strip()
+                        if not line or line == "[DONE]":
+                            continue
+                        try:
+                            chunk = json.loads(line)
+                        except json.JSONDecodeError:
+                            continue
+                        if not isinstance(chunk, dict):
+                            continue
+                        if isinstance(chunk.get("usage"), dict):
+                            usage = chunk["usage"]
+                        choices = chunk.get("choices") or []
+                        if choices and isinstance(choices[0], dict):
+                            c0 = choices[0]
+                            if c0.get("finish_reason"):
+                                finish_reason = str(c0["finish_reason"])
+                            delta = c0.get("delta") or {}
+                            if isinstance(delta, dict):
+                                piece = delta.get("content") or ""
+                                reason_piece = delta.get("reasoning_content") or delta.get("reasoning") or ""
+                                if not chunk_hook_fired and (piece or reason_piece):
+                                    chunk_hook_fired = True
+                                    if on_first_chunk is not None:
+                                        try:
+                                            on_first_chunk()
+                                        except Exception:
+                                            logger.debug("on_first_chunk failed", exc_info=True)
+                                if piece:
+                                    text_parts.append(str(piece))
+                                    if monitor:
+                                        should_abort, reason = monitor.feed(str(piece))
+                                        if should_abort:
+                                            aborted_loop = True
+                                            abort_reason = reason
+                                            logger.warning("OutputMonitor aborted: %s", reason)
+                                            break
+                finally:
+                    if hasattr(resp, "close"):
+                        try:
+                            resp.close()
+                        except Exception:
+                            pass
+                text = "".join(text_parts)
+                if aborted_loop and monitor:
+                    text = monitor.truncate_to_good_content()
+                    logger.info("Truncated streamed output (%s)", abort_reason)
+            else:
+                data = resp.json()
+                choice = (data.get("choices") or [{}])[0]
+                msg = choice.get("message") or {}
+                raw_content = msg.get("content")
+                text = "" if raw_content is None else str(raw_content)
+                finish_reason = choice.get("finish_reason")
+                usage = data.get("usage") or {}
+                if on_first_chunk is not None and (text or msg.get("reasoning_content") or msg.get("reasoning")):
+                    try:
+                        on_first_chunk()
+                    except Exception:
+                        logger.debug("on_first_chunk failed", exc_info=True)
+
+            prompt_toks = int(usage.get("prompt_tokens", 0) or 0)
+            comp_toks = int(usage.get("completion_tokens", 0) or 0)
+            prompt_details = usage.get("prompt_tokens_details") or {}
+            comp_details = usage.get("completion_tokens_details") or {}
+            cached_toks = int(prompt_details.get("cached_tokens", 0) or 0) if isinstance(prompt_details, dict) else 0
+            reasoning_toks = int(comp_details.get("reasoning_tokens", 0) or 0) if isinstance(comp_details, dict) else 0
             tokens = prompt_toks + comp_toks
-            self._record_telemetry(prompt_toks, comp_toks, tokens)
-            
+
+            if prompt_toks > 0:
+                record_token_ratio(self.model, prompt_chars, prompt_toks)
+                lease = getattr(self._thread_local, "gate_lease", None)
+                if lease is not None and lease.token is not None:
+                    try:
+                        from prep.services.pipeline.scheduler import pipeline_scheduler
+                        pipeline_scheduler.reconcile_input_tokens(lease.token, prompt_toks)
+                    except Exception:
+                        pass
+
+            cost_usd = self._record_telemetry(
+                prompt_toks, comp_toks, tokens,
+                cached_tokens=cached_toks, reasoning_tokens=reasoning_toks,
+            )
+            self._thread_local.last_response_meta = {
+                "finish_reason": finish_reason,
+                "prompt_tokens": prompt_toks,
+                "completion_tokens": comp_toks,
+                "cached_tokens": cached_toks,
+                "reasoning_tokens": reasoning_toks,
+                "total_tokens": tokens,
+                "model": self.model,
+                "provider": self.provider,
+                "endpoint_id": self.endpoint_id,
+                "streamed": streamed_actual,
+                "cost_usd": cost_usd,
+            }
+
+            if finish_reason == "length" and not text.strip():
+                raise LLMOutputTruncatedError(
+                    f"Model {self.model} hit finish_reason='length' with empty content "
+                    f"(output_reserve={effective_max_tokens}, completion_tokens={comp_toks}, "
+                    f"reasoning_tokens={reasoning_toks}). Increase output reserve.",
+                    finish_reason=str(finish_reason),
+                    output_reserve=effective_max_tokens,
+                    completion_tokens=comp_toks,
+                    reasoning_tokens=reasoning_toks,
+                    model=self.model,
+                    provider=self.provider,
+                )
+
             # CORE: validate output
             try:
                 from prep.core.content_sanitizer import validate_llm_output
@@ -1330,6 +1695,7 @@ class LLMClient:
             return text, tokens
         
         elif effective_provider == "anthropic":
+            self._thread_local.last_response_meta = {}
             messages = []
             messages.append({"role": "user", "content": prompt})
 
@@ -1340,7 +1706,14 @@ class LLMClient:
                 "temperature": temperature,
             }
             if system:
-                payload["system"] = system
+                if prompt_cache_key:
+                    payload["system"] = [{
+                        "type": "text",
+                        "text": system,
+                        "cache_control": {"type": "ephemeral"},
+                    }]
+                else:
+                    payload["system"] = system
 
             headers = {
                 "Content-Type": "application/json",
@@ -1375,11 +1748,38 @@ class LLMClient:
             # Anthropic returns content as a list of blocks
             content_blocks = data.get("content", [])
             text = "".join(b.get("text", "") for b in content_blocks if b.get("type") == "text")
+            stop_reason = data.get("stop_reason")
             usage = data.get("usage", {})
-            input_toks = usage.get("input_tokens", 0)
-            output_toks = usage.get("output_tokens", 0)
+            input_toks = int(usage.get("input_tokens", 0) or 0)
+            output_toks = int(usage.get("output_tokens", 0) or 0)
+            cached_toks = int(usage.get("cache_read_input_tokens", 0) or 0)
             tokens = input_toks + output_toks
-            self._record_telemetry(input_toks, output_toks, tokens)
+            cost_usd = self._record_telemetry(
+                input_toks, output_toks, tokens, cached_tokens=cached_toks,
+            )
+            self._thread_local.last_response_meta = {
+                "finish_reason": stop_reason,
+                "prompt_tokens": input_toks,
+                "completion_tokens": output_toks,
+                "cached_tokens": cached_toks,
+                "reasoning_tokens": 0,
+                "total_tokens": tokens,
+                "model": self.model,
+                "provider": self.provider,
+                "endpoint_id": self.endpoint_id,
+                "streamed": False,
+                "cost_usd": cost_usd,
+            }
+            if stop_reason == "max_tokens" and not text.strip():
+                raise LLMOutputTruncatedError(
+                    f"Model {self.model} hit stop_reason='max_tokens' with empty content "
+                    f"(output_reserve={num_predict}). Increase output reserve.",
+                    finish_reason=str(stop_reason),
+                    output_reserve=num_predict,
+                    completion_tokens=output_toks,
+                    model=self.model,
+                    provider=self.provider,
+                )
             
             # CORE: validate output
             try:
@@ -1448,6 +1848,7 @@ class LLMClient:
             return text, tokens
 
         elif effective_provider == "google":
+            self._thread_local.last_response_meta = {}
             # Google Gemini API — uses systemInstruction for system prompts
             contents = [{"role": "user", "parts": [{"text": prompt}]}]
 
@@ -1485,11 +1886,42 @@ class LLMClient:
             candidates = data.get("candidates", [{}])
             parts = candidates[0].get("content", {}).get("parts", []) if candidates else []
             text = "".join(p.get("text", "") for p in parts)
+            finish_reason = candidates[0].get("finishReason") if candidates else None
             usage = data.get("usageMetadata", {})
-            prompt_toks = usage.get("promptTokenCount", 0)
-            comp_toks = usage.get("candidatesTokenCount", 0)
+            prompt_toks = int(usage.get("promptTokenCount", 0) or 0)
+            comp_toks = int(usage.get("candidatesTokenCount", 0) or 0)
+            cached_toks = int(usage.get("cachedContentTokenCount", 0) or 0)
+            reasoning_toks = int(usage.get("thoughtsTokenCount", 0) or 0)
             tokens = prompt_toks + comp_toks
-            self._record_telemetry(prompt_toks, comp_toks, tokens)
+            cost_usd = self._record_telemetry(
+                prompt_toks, comp_toks, tokens,
+                cached_tokens=cached_toks, reasoning_tokens=reasoning_toks,
+            )
+            self._thread_local.last_response_meta = {
+                "finish_reason": finish_reason,
+                "prompt_tokens": prompt_toks,
+                "completion_tokens": comp_toks,
+                "cached_tokens": cached_toks,
+                "reasoning_tokens": reasoning_toks,
+                "total_tokens": tokens,
+                "model": self.model,
+                "provider": self.provider,
+                "endpoint_id": self.endpoint_id,
+                "streamed": False,
+                "cost_usd": cost_usd,
+            }
+            if finish_reason == "MAX_TOKENS" and not text.strip():
+                raise LLMOutputTruncatedError(
+                    f"Model {self.model} hit finishReason='MAX_TOKENS' with empty content "
+                    f"(output_reserve={num_predict}, thoughtsTokenCount={reasoning_toks}). "
+                    "Increase output reserve.",
+                    finish_reason=str(finish_reason),
+                    output_reserve=num_predict,
+                    completion_tokens=comp_toks,
+                    reasoning_tokens=reasoning_toks,
+                    model=self.model,
+                    provider=self.provider,
+                )
             # CORE: validate output
             try:
                 from prep.core.content_sanitizer import validate_llm_output
@@ -1671,13 +2103,15 @@ class LLMClient:
                 headers = {}
                 if self.api_key:
                     headers["Authorization"] = f"Bearer {self.api_key}"
-                resp = self._session.get(f"{self.endpoint_url}/v1/models", headers=headers, timeout=5)
+                base = _normalize_openai_v1_base(self.endpoint_url)
+                resp = self._session.get(f"{base}/models", headers=headers, timeout=5)
                 return resp.status_code == 200
             elif self.provider == "anthropic":
                 headers = {"anthropic-version": "2023-06-01"}
                 if self.api_key:
                     headers["x-api-key"] = self.api_key
-                resp = self._session.get(f"{self.endpoint_url}/v1/models", headers=headers, timeout=5)
+                base = _normalize_openai_v1_base(self.endpoint_url)
+                resp = self._session.get(f"{base}/models", headers=headers, timeout=5)
                 return resp.status_code == 200
             elif self.provider == "google":
                 params = {"key": self.api_key} if self.api_key else {}
@@ -1736,7 +2170,7 @@ class LLMClient:
         if effective_system:
             cmd.extend(["--system-prompt", effective_system])
 
-        effective_prompt = prompt[:max_chars] if max_chars > 0 else prompt
+        effective_prompt = prompt
         proc = subprocess.run(
             cmd,
             input=effective_prompt,

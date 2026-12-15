@@ -86,11 +86,7 @@ def _endpoint_record(endpoint_id: str) -> Optional[Dict[str, Any]]:
 
 
 def _window_tokens(endpoint: Optional[Dict[str, Any]], model: str) -> Optional[int]:
-    """Window resolution order (F1): listed model, then endpoint, then unknown.
-
-    Nothing is inferred from the model's name — an unknown window is reported
-    as unknown so the modal can ask.
-    """
+    """Window resolution order (F1): listed model, then endpoint, then catalog/unknown."""
     if not endpoint:
         return None
     for m in endpoint.get("models") or []:
@@ -98,15 +94,27 @@ def _window_tokens(endpoint: Optional[Dict[str, Any]], model: str) -> Optional[i
             continue
         if model and str(m.get("name") or m.get("model") or m.get("id") or "") != model:
             continue
-        for key in ("context_window", "context_length"):
+        for key in ("context_tokens", "context_window", "context_length"):
             val = m.get(key)
             if isinstance(val, (int, float)) and val > 0:
                 return int(val)
-    for key in ("context_window", "context_length"):
+    for key in ("context_window", "context_length", "context_tokens"):
         val = endpoint.get(key)
         if isinstance(val, (int, float)) and val > 0:
             return int(val)
-    return None
+    try:
+        from prep.core.model_capabilities import resolve_caps
+        caps = resolve_caps(
+            endpoint.get("id"),
+            model,
+            provider=str(endpoint.get("provider") or ""),
+            endpoint_url=str(endpoint.get("url") or endpoint.get("base_url") or ""),
+            endpoint=endpoint,
+            ui_config={},
+        )
+        return caps.effective_window
+    except Exception:
+        return None
 
 
 def _locality(repo_root: Path, clients: Dict[str, Any]) -> Dict[str, Any]:
@@ -414,6 +422,7 @@ def archeology_run(project_id: str, req: RunRequest) -> Dict[str, Any]:
         coordinator_client_factory=lambda: _client_for_task(TASK_PROTOCOL),
         redteam_client_factory=lambda: _client_for_task(TASK_REDTEAM),
         token_ceiling=req.token_ceiling, resolution=req.resolution, consent=consent,
+        project_id=project_id,
     )
     started = build_orchestrator.start(project_id, BuildType.ARCHEOLOGY, worker)
     if not started:

@@ -638,7 +638,11 @@ def _get_llm_client_for_slot(slot: str):
     # Deep reasoning models (large slot) need very long timeouts because
     # thinking models like qwen3.5:27b generate 2000-5000+ thinking tokens
     # before content on complex files, taking 300-500s+ per call at ~11 tok/s.
-    _LARGE_SLOTS = {"large", "large_model", "coordinator", "coordinator_model"}
+    _LARGE_SLOTS = {
+        "large", "large_model", "coordinator", "coordinator_model",
+        "frontier_archeology", "frontier_archeology_model",
+        "frontier_archeology_coordinator", "frontier_archeology_coordinator_model",
+    }
     timeout = 600.0 if slot in _LARGE_SLOTS else 120.0
     client = LLMClient(
         endpoint_url=url,
@@ -733,7 +737,8 @@ _SLOT_FALLBACK_TO_SMALL = {"code", "large"}
 
 # Tasks whose mapped-mode blocks should use the long (600s) timeout
 _LONG_TIMEOUT_TASKS = {
-    "enrichment", "clustering", "atlas", "deepening", "audit", "goalposts",
+    "enrichment", "group_reasoning", "clustering", "atlas", "deepening", "audit",
+    "goalposts", "concepts", "advisor",
     # A million-token prompt does not return inside 120s.
     "archeology.subsystem", "archeology.protocol", "archeology.redteam",
 }

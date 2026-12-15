@@ -28,6 +28,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, List, Optional
@@ -238,6 +239,7 @@ class LLMProxyRequest(BaseModel):
     url: str
     api_key: Optional[str] = None
     slot: Optional[str] = None  # Model slot context for filtering (e.g. "code_model")
+    endpoint_id: Optional[str] = None
 
 
 class LLMModelTestRequest(BaseModel):
@@ -247,6 +249,7 @@ class LLMModelTestRequest(BaseModel):
     api_key: Optional[str] = None
     kind: str = "completion"
     slot: Optional[str] = None  # small_model, large_model, code_model — for context recommendations
+    endpoint_id: Optional[str] = None
 
 
 # ── Context Window Recommendations ────────────────────────────────
@@ -265,14 +268,85 @@ _SLOT_LABELS: Dict[str, str] = {
 }
 
 
+def _format_context_label(ctx: int) -> str:
+    if not ctx or ctx <= 0:
+        return ""
+    if ctx >= 1_000_000:
+        label = f"{ctx / 1_000_000:.1f}".rstrip("0").rstrip(".")
+        return f"{label}M"
+    if ctx >= 1000:
+        return f"{ctx // 1000}k"
+    return str(ctx)
+
+
+def _persist_discovered_models(
+    endpoint_id: Optional[str],
+    model_details: List[Dict[str, Any]],
+) -> None:
+    """Persist discovered model capabilities onto the saved endpoint & cache."""
+    if not endpoint_id or not model_details:
+        return
+    try:
+        from prep.server import _load_ui_config, _save_ui_config
+        cfg = _load_ui_config()
+        if not isinstance(cfg, dict):
+            return
+        llm_cfg = cfg.get("llm_config")
+        if not isinstance(llm_cfg, dict):
+            return
+        changed = False
+        cache = dict(llm_cfg.get("model_context_cache") or {})
+        by_name: Dict[str, Dict[str, Any]] = {}
+        for d in model_details:
+            if not isinstance(d, dict) or not d.get("name"):
+                continue
+            name = str(d["name"])
+            rec: Dict[str, Any] = {"name": name}
+            ctx = d.get("context_tokens")
+            if isinstance(ctx, (int, float)) and ctx > 0:
+                rec["context_tokens"] = int(ctx)
+                if cache.get(name) != int(ctx):
+                    cache[name] = int(ctx)
+                    changed = True
+            for key in ("max_output_tokens", "pricing", "supported_parameters", "rate_limits", "is_chat_model"):
+                if d.get(key) is not None:
+                    rec[key] = d[key]
+            by_name[name] = rec
+
+        for ep in llm_cfg.get("saved_endpoints") or []:
+            if not isinstance(ep, dict) or ep.get("id") != endpoint_id:
+                continue
+            existing_by_name = {
+                str(m.get("name") or m.get("model") or m.get("id")): dict(m)
+                for m in (ep.get("models") or [])
+                if isinstance(m, dict) and (m.get("name") or m.get("model") or m.get("id"))
+            }
+            merged: List[Dict[str, Any]] = []
+            seen: set[str] = set()
+            for name, rec in by_name.items():
+                base = existing_by_name.get(name, {})
+                merged.append({**base, **rec})
+                seen.add(name)
+            for name, rec in existing_by_name.items():
+                if name not in seen:
+                    merged.append(rec)
+            if merged != (ep.get("models") or []):
+                ep["models"] = merged
+                changed = True
+
+        if changed:
+            llm_cfg["model_context_cache"] = cache
+            cfg["llm_config"] = llm_cfg
+            _save_ui_config(cfg)
+    except Exception:
+        logger.debug("Could not persist discovered model metadata", exc_info=True)
+
+
 def _query_context_window(
     provider: str, url: str, model: str, api_key: Optional[str] = None,
+    endpoint_id: Optional[str] = None,
 ) -> Optional[int]:
-    """Try to detect the model's current context window size.
-
-    - Ollama: ``/api/show`` returns model parameters including ``num_ctx``.
-    - LM Studio / OpenAI-compatible: no standard API for this; returns None.
-    """
+    """Try to detect the model's current context window size."""
     url = url.rstrip("/")
     try:
         if provider == "ollama":
@@ -300,7 +374,13 @@ def _query_context_window(
                                 pass
     except Exception:
         pass
-    return None
+    try:
+        from prep.core.model_capabilities import resolve_caps
+        return resolve_caps(
+            endpoint_id, model, provider=provider, endpoint_url=url,
+        ).effective_window
+    except Exception:
+        return None
 
 
 class ModelStatusRequest(BaseModel):
@@ -1255,7 +1335,57 @@ def proxy_models(req: LLMProxyRequest) -> Dict[str, Any]:
         return ok({"models": [], "error": "Invalid or unsafe URL"})
     models: List[str] = []
     model_details: List[Dict[str, Any]] = []
-    
+    filtered_non_chat: List[str] = []
+
+    from prep.core.llm_client import _normalize_openai_v1_base
+    from prep.core.model_capabilities import resolve_caps
+
+    def _enrich_detail_with_caps(name: str, detail: Dict[str, Any]) -> bool:
+        """Enrich discovered item with capabilities catalog/listing data.
+
+        Returns False if the model is non-chat (e.g. ``subq-snap-*``) and
+        must be filtered out of chat slot pickers.
+        """
+        ep_stub = {
+            "id": req.endpoint_id or "",
+            "provider": req.provider,
+            "url": url,
+            "models": [{"name": name, **{k: v for k, v in detail.items() if v is not None}}],
+        }
+        caps = resolve_caps(
+            req.endpoint_id,
+            name,
+            provider=req.provider,
+            endpoint_url=url,
+            endpoint=ep_stub,
+            ui_config={},
+        )
+        if not caps.is_chat_model:
+            return False
+        if not detail.get("context_tokens") and caps.effective_window:
+            detail["context_tokens"] = caps.effective_window
+            detail["context_window"] = _format_context_label(caps.effective_window)
+        if detail.get("max_output_tokens") is None and caps.max_output is not None and caps.max_output > 0:
+            detail["max_output_tokens"] = caps.max_output
+        if detail.get("pricing") is None and (caps.price_in is not None or caps.price_out is not None):
+            detail["pricing"] = {
+                "input": caps.price_in,
+                "cached_input": caps.price_cached_in,
+                "output": caps.price_out,
+            }
+        if detail.get("rate_limits") is None and caps.rate_limits.rpm is not None:
+            detail["rate_limits"] = {
+                k: v for k, v in {
+                    "rpm": caps.rate_limits.rpm,
+                    "input_tpm": caps.rate_limits.input_tpm,
+                    "output_tpm": caps.rate_limits.output_tpm,
+                    "total_tpm": caps.rate_limits.total_tpm,
+                    "concurrent_requests": caps.rate_limits.concurrent_requests,
+                    "concurrent_input_tokens": caps.rate_limits.concurrent_input_tokens,
+                }.items() if v is not None
+            }
+        return True
+
     try:
         if req.provider == "ollama":
             r = requests.get(f"{url}/api/tags", timeout=5)
@@ -1291,31 +1421,96 @@ def proxy_models(req: LLMProxyRequest) -> Dict[str, Any]:
                     show = _ollama_show_detail(url, md["name"])
                     if show and show["context_tokens"] > 0:
                         md["context_tokens"] = show["context_tokens"]
-                        md["context_window"] = show["context_window"]
-        
-        elif req.provider in ("openai", "openai-compatible", "lm-studio", "anthropic"):
+                        md["context_window"] = _format_context_label(show["context_tokens"])
+
+        elif req.provider == "anthropic":
+            headers = {"anthropic-version": "2023-06-01"}
+            if req.api_key:
+                headers["x-api-key"] = req.api_key
+            base = _normalize_openai_v1_base(url)
+            r = requests.get(f"{base}/models", headers=headers, timeout=5)
+            if r.status_code == 200:
+                data = r.json()
+                for m in data.get("data", []):
+                    if not isinstance(m, dict) or "id" not in m:
+                        continue
+                    name = m["id"]
+                    detail = {"name": name, "cost_tier": "Anthropic"}
+                    ctx = m.get("context_window") or m.get("context_length") or m.get("max_input_tokens") or 0
+                    if isinstance(ctx, (int, float)) and ctx > 0:
+                        detail["context_tokens"] = int(ctx)
+                        detail["context_window"] = _format_context_label(int(ctx))
+                    max_out = m.get("max_output_tokens") or m.get("max_tokens")
+                    if isinstance(max_out, (int, float)) and max_out > 0:
+                        detail["max_output_tokens"] = int(max_out)
+                    if _enrich_detail_with_caps(name, detail):
+                        models.append(name)
+                        model_details.append(detail)
+                    else:
+                        filtered_non_chat.append(name)
+
+        elif req.provider == "azure-openai":
+            headers = {}
+            if req.api_key:
+                headers["api-key"] = req.api_key
+            r = requests.get(f"{url}/openai/deployments?api-version=2024-02-01", headers=headers, timeout=5)
+            if r.status_code == 200:
+                data = r.json()
+                items = data.get("data") or data.get("value") or []
+                for m in items:
+                    if not isinstance(m, dict):
+                        continue
+                    name = m.get("id") or m.get("name") or m.get("model")
+                    if not name:
+                        continue
+                    detail = {"name": str(name), "cost_tier": "Azure OpenAI"}
+                    if _enrich_detail_with_caps(str(name), detail):
+                        models.append(str(name))
+                        model_details.append(detail)
+                    else:
+                        filtered_non_chat.append(str(name))
+
+        elif req.provider in ("openai", "openai-compatible", "lm-studio"):
             headers = {}
             if req.api_key:
                 headers["Authorization"] = f"Bearer {req.api_key}"
-            
-            target = f"{url}/models"
-            if "v1" not in url and req.provider != "anthropic":
-                 target = f"{url}/v1/models"
-            
+
+            base = _normalize_openai_v1_base(url)
+            target = f"{base}/models"
+
             r = requests.get(target, headers=headers, timeout=5)
             if r.status_code == 200:
                 data = r.json()
                 for m in data.get("data", []):
                     if isinstance(m, dict) and "id" in m:
                         name = m["id"]
-                        models.append(name)
-                        # Extract metadata when available (OpenAI, LM Studio)
-                        detail: Dict[str, Any] = {"name": name}
-                        ctx = m.get("context_window") or m.get("context_length") or 0
+                        detail = {"name": name}
+                        top = m.get("top_provider") if isinstance(m.get("top_provider"), dict) else {}
+                        ctx = (
+                            m.get("context_window")
+                            or m.get("context_length")
+                            or m.get("max_context_length")
+                            or top.get("context_length")
+                            or 0
+                        )
                         if isinstance(ctx, (int, float)) and ctx > 0:
                             ctx = int(ctx)
                             detail["context_tokens"] = ctx
-                            detail["context_window"] = f"{ctx // 1000}k" if ctx >= 1000 else str(ctx)
+                            detail["context_window"] = _format_context_label(ctx)
+                        max_out = (
+                            m.get("max_output_tokens")
+                            or m.get("max_output")
+                            or m.get("max_completion_tokens")
+                            or top.get("max_completion_tokens")
+                        )
+                        if isinstance(max_out, (int, float)) and max_out > 0:
+                            detail["max_output_tokens"] = int(max_out)
+                        if isinstance(m.get("pricing"), dict):
+                            detail["pricing"] = m["pricing"]
+                        if isinstance(m.get("supported_parameters"), list):
+                            detail["supported_parameters"] = m["supported_parameters"]
+                        if isinstance(m.get("rate_limits"), dict):
+                            detail["rate_limits"] = m["rate_limits"]
                         # LM Studio includes architecture/quantization as strings.
                         # OpenRouter returns architecture as a dict — guard against non-strings.
                         arch = m.get("architecture") or ""
@@ -1329,9 +1524,11 @@ def proxy_models(req: LLMProxyRequest) -> Dict[str, Any]:
                             detail["cost_tier"] = " · ".join(parts)
                         elif req.provider == "openai":
                             detail["cost_tier"] = "OpenAI"
-                        elif req.provider == "anthropic":
-                            detail["cost_tier"] = "Anthropic"
-                        model_details.append(detail)
+                        if _enrich_detail_with_caps(name, detail):
+                            models.append(name)
+                            model_details.append(detail)
+                        else:
+                            filtered_non_chat.append(name)
 
         elif req.provider == "google":
             if not req.api_key:
@@ -1398,17 +1595,26 @@ def proxy_models(req: LLMProxyRequest) -> Dict[str, Any]:
 
     # Inject batch profile tier based on context window
     try:
-        from prep.core.batch_profiles import detect_profile_from_context, _LOCAL_PROVIDERS
-        is_local = req.provider.lower().strip() in _LOCAL_PROVIDERS
+        from prep.core.batch_profiles import resolve_profile
+        from prep.services.pipeline.provider_profile import resolve_provider_profile
+        is_local = resolve_provider_profile({"provider": req.provider, "url": url}).capacity_model == "local"
         for detail in model_details:
             ctx = detail.get("context_tokens", 0)
             if ctx and ctx > 0 and not is_local:
-                bp = detect_profile_from_context(ctx, req.provider)
+                bp = resolve_profile(
+                    req.provider,
+                    detail["name"],
+                    context_tokens=int(ctx),
+                    endpoint_id=req.endpoint_id,
+                    endpoint_url=url,
+                )
                 detail["batch_profile"] = bp.name.value
             else:
                 detail["batch_profile"] = "off"
     except Exception:
         pass
+
+    _persist_discovered_models(req.endpoint_id, model_details)
 
     # GW-3: Filter models through admin policy if applicable
     try:
@@ -1427,7 +1633,10 @@ def proxy_models(req: LLMProxyRequest) -> Dict[str, Any]:
     except Exception as e:
         logger.warning("Failed to apply model policy filtering: %s", e)
 
-    return ok({"models": models, "model_details": model_details})
+    out_payload: Dict[str, Any] = {"models": models, "model_details": model_details}
+    if filtered_non_chat:
+        out_payload["filtered_non_chat_models"] = filtered_non_chat
+    return ok(out_payload)
 
 
 # In-memory probe cache for /api/llm/proxy/cloud-models. Keyed by
@@ -1506,6 +1715,7 @@ def proxy_cloud_models(req: LLMProxyRequest) -> Dict[str, Any]:
             detail["context_window"] = show["context_window"]
         cloud_model_details.append(detail)
 
+    _persist_discovered_models(req.endpoint_id, cloud_model_details)
     payload = {"cloud_models": cloud_models, "cloud_model_details": cloud_model_details}
     _cloud_probe_cache[cache_key] = (now, payload)
     return ok(payload)
@@ -1520,6 +1730,9 @@ def proxy_test(req: LLMProxyRequest) -> Dict[str, Any]:
     success = False
     message = ""
     models: List[str] = []
+
+    from prep.core.llm_client import _normalize_openai_v1_base
+    from prep.core.model_capabilities import resolve_caps
 
     try:
         if req.provider == "ollama":
@@ -1549,20 +1762,61 @@ def proxy_test(req: LLMProxyRequest) -> Dict[str, Any]:
             else:
                 message = f"HTTP {r.status_code}: {r.text[:100]}"
 
+        elif req.provider == "anthropic":
+            headers = {"anthropic-version": "2023-06-01"}
+            if req.api_key:
+                headers["x-api-key"] = req.api_key
+            base = _normalize_openai_v1_base(url)
+            r = requests.get(f"{base}/models", headers=headers, timeout=5)
+            if r.status_code == 200:
+                success = True
+                data = r.json()
+                models = [
+                    str(m.get("id"))
+                    for m in data.get("data", [])
+                    if isinstance(m, dict) and m.get("id")
+                    and resolve_caps(req.endpoint_id, str(m.get("id")), provider=req.provider, endpoint_url=url, ui_config={}).is_chat_model
+                ]
+                message = "Connected successfully"
+            else:
+                message = f"HTTP {r.status_code}: {r.text[:100]}"
+
+        elif req.provider == "azure-openai":
+            headers = {}
+            if req.api_key:
+                headers["api-key"] = req.api_key
+            r = requests.get(f"{url}/openai/deployments?api-version=2024-02-01", headers=headers, timeout=5)
+            if r.status_code == 200:
+                success = True
+                data = r.json()
+                items = data.get("data") or data.get("value") or []
+                models = [
+                    str(m.get("id") or m.get("name"))
+                    for m in items
+                    if isinstance(m, dict) and (m.get("id") or m.get("name"))
+                ]
+                message = "Connected successfully"
+            else:
+                message = f"HTTP {r.status_code}: {r.text[:100]}"
+
         else:
             headers = {}
             if req.api_key:
                 headers["Authorization"] = f"Bearer {req.api_key}"
-            
-            target = f"{url}/models"
-            if "v1" not in url and req.provider != "anthropic":
-                 target = f"{url}/v1/models"
+
+            base = _normalize_openai_v1_base(url)
+            target = f"{base}/models"
 
             r = requests.get(target, headers=headers, timeout=5)
             if r.status_code == 200:
                 success = True
                 data = r.json()
-                models = [m.get("id") for m in data.get("data", []) if "id" in m]
+                models = [
+                    str(m.get("id"))
+                    for m in data.get("data", [])
+                    if isinstance(m, dict) and m.get("id")
+                    and resolve_caps(req.endpoint_id, str(m.get("id")), provider=req.provider, endpoint_url=url, ui_config={}).is_chat_model
+                ]
                 message = "Connected successfully"
             else:
                 message = f"HTTP {r.status_code}: {r.text[:100]}"
@@ -1735,13 +1989,58 @@ def proxy_test_model(req: LLMModelTestRequest) -> Dict[str, Any]:
             except requests.Timeout:
                 message = f"Model '{req.model}' timed out"
 
+        elif req.provider == "anthropic":
+            headers = {"Content-Type": "application/json", "anthropic-version": "2023-06-01"}
+            if req.api_key:
+                headers["x-api-key"] = req.api_key
+            r = requests.post(
+                f"{url}/v1/messages",
+                headers=headers,
+                json={
+                    "model": req.model,
+                    "messages": [{"role": "user", "content": "Hi"}],
+                    "max_tokens": 16,
+                },
+                timeout=30,
+            )
+            if r.status_code == 200:
+                success = True
+                message = "Model responded successfully"
+                model_status_str = ModelStatus.READY.value
+            else:
+                message = f"HTTP {r.status_code}: {r.text[:100]}"
+
+        elif req.provider == "azure-openai":
+            headers = {"Content-Type": "application/json"}
+            if req.api_key:
+                headers["api-key"] = req.api_key
+            r = requests.post(
+                f"{url}/openai/deployments/{req.model}/chat/completions",
+                params={"api-version": "2024-02-01"},
+                headers=headers,
+                json={"messages": [{"role": "user", "content": "Hi"}], "max_tokens": 16},
+                timeout=30,
+            )
+            if r.status_code == 200:
+                success = True
+                message = "Model responded successfully"
+                model_status_str = ModelStatus.READY.value
+            else:
+                message = f"HTTP {r.status_code}: {r.text[:100]}"
+
         elif req.provider in ("openai", "openai-compatible", "lm-studio"):
+            from prep.core.llm_client import _normalize_openai_v1_base
+            from prep.core.model_capabilities import clamp_reasoning_effort, resolve_caps
+
             headers = {}
             if req.api_key:
                 headers["Authorization"] = f"Bearer {req.api_key}"
-            
-            base = url if "v1" in url else f"{url}/v1"
-            
+
+            base = _normalize_openai_v1_base(url)
+            caps = resolve_caps(
+                req.endpoint_id, req.model, provider=req.provider, endpoint_url=url,
+            )
+
             if req.kind == "embedding":
                 r = requests.post(
                     f"{base}/embeddings",
@@ -1750,17 +2049,24 @@ def proxy_test_model(req: LLMModelTestRequest) -> Dict[str, Any]:
                     timeout=30,
                 )
             else:
+                test_body: Dict[str, Any] = {
+                    "model": req.model,
+                    "messages": [{"role": "user", "content": "Hi"}],
+                }
+                if caps.reasoning.mode == "always":
+                    if caps.reasoning.supported_efforts:
+                        clamped = clamp_reasoning_effort("low", caps.reasoning.supported_efforts)
+                        if clamped:
+                            test_body["reasoning_effort"] = clamped
+                else:
+                    test_body["max_tokens"] = 16
                 r = requests.post(
                     f"{base}/chat/completions",
                     headers=headers,
-                    json={
-                        "model": req.model, 
-                        "messages": [{"role": "user", "content": "Hi"}],
-                        "max_tokens": 5
-                    },
+                    json=test_body,
                     timeout=30,
                 )
-                
+
             if r.status_code == 200:
                 success = True
                 message = "Model responded successfully"
@@ -1779,7 +2085,9 @@ def proxy_test_model(req: LLMModelTestRequest) -> Dict[str, Any]:
     recommendations: Dict[str, Any] = {}
 
     if success and req.slot:
-        detected_ctx = _query_context_window(req.provider, url, req.model, req.api_key)
+        detected_ctx = _query_context_window(
+            req.provider, url, req.model, req.api_key, endpoint_id=req.endpoint_id,
+        )
         min_ctx = _SLOT_MIN_CONTEXT.get(req.slot)
         slot_label = _SLOT_LABELS.get(req.slot, req.slot)
 

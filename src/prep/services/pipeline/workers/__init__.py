@@ -641,8 +641,11 @@ class WorkerFactory:
                 pass
 
             return resolve_profile(
-                llm_client.provider, llm_client.model,
+                llm_client.provider,
+                llm_client.model,
                 context_tokens=context_tokens,
+                endpoint_id=getattr(llm_client, "endpoint_id", None),
+                endpoint_url=getattr(llm_client, "endpoint_url", ""),
             )
         except Exception:
             return None

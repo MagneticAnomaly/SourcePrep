@@ -28,6 +28,32 @@ _telemetry_ctx: contextvars.ContextVar[Optional[Dict[str, str]]] = contextvars.C
 # per project at a time, so this fallback always reflects the active stage.
 _fallback_ctx: Optional[Dict[str, str]] = None
 _fallback_lock = threading.Lock()
+_thread_ctx_local = threading.local()
+
+
+def get_active_telemetry_context() -> Optional[Dict[str, str]]:
+    """Return active ``{project_id, task_id}`` from ContextVar, thread-local, or fallback."""
+    ctx = _telemetry_ctx.get()
+    if ctx:
+        return ctx
+    local_ctx = getattr(_thread_ctx_local, "ctx", None)
+    if local_ctx:
+        return local_ctx
+    with _fallback_lock:
+        return _fallback_ctx
+
+
+def inherit_telemetry_context(fn):
+    """Wrap ``fn`` so it inherits the caller's ``{project_id, task_id}`` in worker threads."""
+    captured = get_active_telemetry_context()
+    if not captured:
+        return fn
+
+    def _wrapped(*args, **kwargs):
+        with set_telemetry_context(captured["project_id"], captured["task_id"]):
+            return fn(*args, **kwargs)
+
+    return _wrapped
 
 @dataclass
 class ActiveLLMRequest:
@@ -105,21 +131,22 @@ def set_telemetry_context(project_id: str, task_id: str) -> Iterator[None]:
 
     Any LLM generation performed within this block will automatically
     log token usage against this project and task.
-
-    Sets both a ContextVar (correct for asyncio) and a module-level
-    fallback (works in ThreadPoolExecutor child threads on Python <3.12).
     """
     global _fallback_ctx
     ctx_data = {"project_id": project_id, "task_id": task_id}
     token = _telemetry_ctx.set(ctx_data)
+    prev_local = getattr(_thread_ctx_local, "ctx", None)
+    _thread_ctx_local.ctx = ctx_data
     with _fallback_lock:
+        prev_fallback = _fallback_ctx
         _fallback_ctx = ctx_data
     try:
         yield
     finally:
         _telemetry_ctx.reset(token)
+        _thread_ctx_local.ctx = prev_local
         with _fallback_lock:
-            _fallback_ctx = None
+            _fallback_ctx = prev_fallback
 
 
 @dataclass
@@ -132,6 +159,10 @@ class TokenUsageRow:
     total_tokens: int
     model: str
     provider: str
+    cached_tokens: int = 0
+    reasoning_tokens: int = 0
+    endpoint_id: str = ""
+    cost_usd: Optional[float] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -141,12 +172,17 @@ class TokenUsageRow:
             "prompt_tokens": self.prompt_tokens,
             "completion_tokens": self.completion_tokens,
             "total_tokens": self.total_tokens,
+            "cached_tokens": self.cached_tokens,
+            "reasoning_tokens": self.reasoning_tokens,
+            "endpoint_id": self.endpoint_id,
+            "cost_usd": self.cost_usd,
             "model": self.model,
             "provider": self.provider,
         }
 
     @staticmethod
     def from_row(row: sqlite3.Row) -> "TokenUsageRow":
+        keys = set(row.keys())
         return TokenUsageRow(
             project_id=row["project_id"],
             task_id=row["task_id"],
@@ -156,6 +192,10 @@ class TokenUsageRow:
             total_tokens=row["total_tokens"],
             model=row["model"],
             provider=row["provider"],
+            cached_tokens=int(row["cached_tokens"] or 0) if "cached_tokens" in keys else 0,
+            reasoning_tokens=int(row["reasoning_tokens"] or 0) if "reasoning_tokens" in keys else 0,
+            endpoint_id=str(row["endpoint_id"] or "") if "endpoint_id" in keys else "",
+            cost_usd=row["cost_usd"] if "cost_usd" in keys else None,
         )
 
 
@@ -211,6 +251,10 @@ class TokenTelemetryStore:
                 prompt_tokens INTEGER NOT NULL DEFAULT 0,
                 completion_tokens INTEGER NOT NULL DEFAULT 0,
                 total_tokens INTEGER NOT NULL DEFAULT 0,
+                cached_tokens INTEGER NOT NULL DEFAULT 0,
+                reasoning_tokens INTEGER NOT NULL DEFAULT 0,
+                endpoint_id TEXT NOT NULL DEFAULT '',
+                cost_usd REAL,
                 model TEXT NOT NULL,
                 provider TEXT NOT NULL
             );
@@ -218,6 +262,18 @@ class TokenTelemetryStore:
             CREATE INDEX IF NOT EXISTS idx_token_usage_project ON token_usage (project_id, timestamp DESC);
             CREATE INDEX IF NOT EXISTS idx_token_usage_task ON token_usage (project_id, task_id);
         """)
+        existing_cols = {
+            row[1] for row in conn.execute("PRAGMA table_info(token_usage)").fetchall()
+        }
+        migrations = (
+            ("cached_tokens", "INTEGER NOT NULL DEFAULT 0"),
+            ("reasoning_tokens", "INTEGER NOT NULL DEFAULT 0"),
+            ("endpoint_id", "TEXT NOT NULL DEFAULT ''"),
+            ("cost_usd", "REAL"),
+        )
+        for col_name, col_def in migrations:
+            if col_name not in existing_cols:
+                conn.execute(f"ALTER TABLE token_usage ADD COLUMN {col_name} {col_def}")
 
     def record_usage(
         self,
@@ -226,24 +282,20 @@ class TokenTelemetryStore:
         total_tokens: int,
         model: str,
         provider: str,
+        *,
+        cached_tokens: int = 0,
+        reasoning_tokens: int = 0,
+        endpoint_id: str = "",
+        cost_usd: Optional[float] = None,
     ) -> None:
-        """Record usage if a telemetry context is currently active.
-
-        Thread-safe DB write.  Checks ContextVar first (asyncio-correct),
-        then falls back to the module-level fallback (works in
-        ThreadPoolExecutor child threads on Python <3.12).
-        """
-        ctx = _telemetry_ctx.get()
-        if not ctx:
-            # Fallback for ThreadPoolExecutor child threads (Python 3.11)
-            with _fallback_lock:
-                ctx = _fallback_ctx
+        """Record usage if a telemetry context is currently active."""
+        ctx = get_active_telemetry_context()
         if not ctx:
             return  # No active pipeline context
 
         project_id = ctx["project_id"]
         task_id = ctx["task_id"]
-        
+
         # Don't record zero-token events
         if total_tokens <= 0:
             return
@@ -252,9 +304,11 @@ class TokenTelemetryStore:
             if self._conn is None:
                 return
             self._conn.execute(
-                """INSERT INTO token_usage 
-                   (project_id, task_id, timestamp, prompt_tokens, completion_tokens, total_tokens, model, provider)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                """INSERT INTO token_usage
+                   (project_id, task_id, timestamp, prompt_tokens, completion_tokens,
+                    total_tokens, cached_tokens, reasoning_tokens, endpoint_id, cost_usd,
+                    model, provider)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     project_id,
                     task_id,
@@ -262,6 +316,10 @@ class TokenTelemetryStore:
                     prompt_tokens,
                     completion_tokens,
                     total_tokens,
+                    int(cached_tokens or 0),
+                    int(reasoning_tokens or 0),
+                    str(endpoint_id or ""),
+                    cost_usd,
                     model,
                     provider,
                 )
@@ -276,10 +334,13 @@ class TokenTelemetryStore:
         conn = self._require_conn()
         with self._lock:
             rows = conn.execute(
-                """SELECT task_id, 
-                          SUM(prompt_tokens) as prompt, 
-                          SUM(completion_tokens) as completion, 
-                          SUM(total_tokens) as total
+                """SELECT task_id,
+                          SUM(prompt_tokens) as prompt,
+                          SUM(completion_tokens) as completion,
+                          SUM(total_tokens) as total,
+                          SUM(cached_tokens) as cached,
+                          SUM(reasoning_tokens) as reasoning,
+                          SUM(COALESCE(cost_usd, 0.0)) as cost
                    FROM token_usage
                    WHERE project_id = ? AND timestamp >= ?
                    GROUP BY task_id""",
@@ -292,14 +353,14 @@ class TokenTelemetryStore:
                 "prompt_tokens": row["prompt"],
                 "completion_tokens": row["completion"],
                 "total_tokens": row["total"],
+                "cached_tokens": row["cached"] or 0,
+                "reasoning_tokens": row["reasoning"] or 0,
+                "cost_usd": round(float(row["cost"] or 0.0), 6),
             }
         return result
 
     def track_active_request(self, model: str, provider: str, model_slot: Optional[str] = None) -> None:
-        ctx = _telemetry_ctx.get()
-        if not ctx:
-            with _fallback_lock:
-                ctx = _fallback_ctx
+        ctx = get_active_telemetry_context()
         if not ctx:
             return
 
