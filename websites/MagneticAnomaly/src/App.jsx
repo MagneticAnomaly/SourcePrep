@@ -897,7 +897,7 @@ export default function App() {
     if (targetScrollY === null) {
       const targetTrigger = ScrollTrigger.getById('st-' + stop.triggerId);
       if (targetTrigger) {
-        // Stops with landingProgress (Origin, Manifesto) land mid-pin so the
+        // Stops with landingProgress (Origin, Interlude) land mid-pin so the
         // section's top bar has finished revealing on arrival — the bar's
         // clip-path open completes at 0.4 of the pin. Their STOPS poses are
         // the scrub poses at that progress, so landing == scroll-resume still

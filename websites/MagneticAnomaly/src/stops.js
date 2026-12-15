@@ -2,7 +2,7 @@
 // the camera's resting state at the START of each stop's pinned section —
 // i.e. exactly where the ScrollTrigger onUpdate math (App.jsx useGSAP block)
 // places the camera at progress 0 of the `triggerId` trigger. Two stops
-// carry `landingProgress` (Origin, Manifesto): their hops land that far into
+// carry `landingProgress` (Origin, Interlude): their hops land that far into
 // the pin instead of at its start, so the top bar has finished revealing on
 // arrival (its clip-path open completes at 0.4 of the pin), and their
 // coordinates are the scrub pose AT that progress — landing still equals
@@ -49,9 +49,11 @@ export const STOPS = [
     lookAt: new THREE.Vector3(150, 20, -100),
   },
   {
+    // Shown in the nav as "Interlude" (the stop carries a quote now). The id,
+    // the section and its triggers keep the older name 'manifesto'.
     id: 'manifesto',
     num: '03',
-    name: 'Manifesto',
+    name: 'Interlude',
     triggerId: 'manifesto',
     // Same rule as Origin: land at pin progress 0.45, past the manifesto
     // bar reveal (completes at 0.4). pos is the scrub pose at 0.45 of the
