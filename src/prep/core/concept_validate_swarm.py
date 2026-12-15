@@ -74,6 +74,7 @@ class ValidateSwarmReport:
     # archived: nothing is saved for them, and the caller makes the next
     # run generate and validate again.
     unvalidated: int = 0
+    aborted_workers: int = 0
     timed_out: bool = False
     elapsed_seconds: float = 0.0
     validated_items: list[dict] = field(default_factory=list)
@@ -469,6 +470,13 @@ def validate_concepts_swarm(
     pool_size = min(max_workers, len(pre_built))
     report.effective_max_workers = pool_size
     gave_up = threading.Event()
+    abort_fn = getattr(llm, "_abort_requested", None)
+    if callable(abort_fn) and abort_fn():
+        report.unvalidated = len(pre_built)
+        report.aborted_workers = len(pre_built)
+        report.elapsed_seconds = time.time() - t0
+        return report
+
     pool = ThreadPoolExecutor(max_workers=pool_size)
     try:
         future_to_idx = {
@@ -492,6 +500,9 @@ def validate_concepts_swarm(
                     verdicts[i] = fut.result()
                 except LLMRequestAborted:
                     unreached.add(i)
+                    report.aborted_workers += 1
+                    if callable(abort_fn) and abort_fn():
+                        gave_up.set()
                 except Exception as e:
                     logger.warning(
                         "[ValSwarm] worker %d failed: %s",
@@ -515,7 +526,7 @@ def validate_concepts_swarm(
                 total_timeout_s, len(unreached), len(pre_built),
             )
     finally:
-        pool.shutdown(wait=not report.timed_out, cancel_futures=True)
+        pool.shutdown(wait=not (report.timed_out or report.aborted_workers > 0), cancel_futures=True)
     report.unvalidated = len(unreached)
 
     # Reconcile + assemble save_dicts.
@@ -615,6 +626,9 @@ def _validate_one(
 
     if gave_up is not None and gave_up.is_set():
         raise LLMRequestAborted("validate swarm gave up before this worker started")
+    abort_fn = getattr(llm, "_abort_requested", None)
+    if callable(abort_fn) and abort_fn():
+        raise LLMRequestAborted("validate swarm aborted before this worker started")
     system, user = build_validate_prompt(
         candidate=candidate,
         related_rationale=related_rationale,

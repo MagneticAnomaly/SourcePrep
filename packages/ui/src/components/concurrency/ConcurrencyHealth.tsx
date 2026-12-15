@@ -12,11 +12,17 @@ export interface ConcurrencyEvent {
   after: number;
   reason:
     | 'demand_recovery'
+    | 'demand_converge'
     | 'additive_increase'
     | 'jumpstart'
     | 'backoff'
     | 'hydrate'
-    | 'edge_lock';
+    | 'edge_lock'
+    | 'growth_paused'
+    | 'user_ceiling'
+    | 'config_reset'
+    | 'auto_transition'
+    | 'user_tier_set';
   in_flight: number;
   mode: string;
 }
@@ -54,20 +60,32 @@ const STATE_BADGES: Record<ConcurrencyState, { icon: string; label: string; tone
 
 const REASON_TONE: Record<ConcurrencyEvent['reason'], string> = {
   demand_recovery: 'text-warning',
+  demand_converge: 'text-info',
   additive_increase: 'text-info',
   jumpstart: 'text-info',
   backoff: 'text-error',
   hydrate: 'text-text-muted',
   edge_lock: 'text-success',
+  growth_paused: 'text-warning',
+  user_ceiling: 'text-text-muted',
+  config_reset: 'text-text-muted',
+  auto_transition: 'text-info',
+  user_tier_set: 'text-text-muted',
 };
 
 const REASON_ARROW: Record<ConcurrencyEvent['reason'], string> = {
   demand_recovery: '↗',
+  demand_converge: '↘',
   additive_increase: '↗',
   jumpstart: '⇈',
   backoff: '↘',
   hydrate: '⟲',
   edge_lock: '🔒',
+  growth_paused: '⏸',
+  user_ceiling: '⊟',
+  config_reset: '↺',
+  auto_transition: '⇄',
+  user_tier_set: '⚙',
 };
 
 function relativeTime(ts: number, now: number): string {

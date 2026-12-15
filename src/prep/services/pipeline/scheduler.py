@@ -44,7 +44,10 @@ PriorityLevel = Literal["none", "boost", "exclusive"]
 
 from .stages import QueueType, STAGE_QUEUE_TYPE, StageId
 from prep.services.pipeline import ollama_probe
-from prep.services.pipeline.concurrency_store import concurrency_store
+from prep.services.pipeline.concurrency_store import (
+    ADAPTIVE_ALGO_VERSION,
+    concurrency_store,
+)
 from prep.services.pipeline.discovery import SaturationHint, predict_saturation
 from prep.services.pipeline.holds import HoldEntry, HoldKey, HoldReason
 from prep.services.pipeline.provider_profile import (
@@ -204,6 +207,11 @@ class ComputeSlot:
     # Rejections that confirmed discovered_ceiling since it was learned;
     # each one doubles the next hold.
     ceiling_confirmations: int = 0
+    # Endpoint-wide rate-limit pacing deadline (wall clock matching _now()).
+    pacing_until: float = 0.0
+    # Total completions since the last adjustment, used to converge an
+    # oversized hydrated limit down to ceil(1.25 * peak_in_flight).
+    _round_completions: int = 0
 
     # Phase 82 follow-up: per-request gate. `in_flight_requests` counts
     # LLM calls currently in flight against this slot. `_cond` is the
@@ -275,6 +283,10 @@ class ComputeSlot:
         if self.capacity_model == "adaptive":
             if self.max_concurrent > 0:
                 return max(1, min(self.max_concurrent, self.current_limit))
+            return max(1, self.current_limit)
+        if self.capacity_model == "local":
+            if self.max_concurrent > 0:
+                return min(max(1, self.max_concurrent), max(1, self.current_limit))
             return max(1, self.current_limit)
         if self.max_concurrent > 0:
             return max(1, self.max_concurrent)
@@ -533,6 +545,7 @@ class PipelineScheduler:
                 discovered_ceiling: Optional[int] = None
                 ceiling_locked_until: float = 0.0
                 record = None
+                hydrated = False
                 if is_cloud:
                     try:
                         record = concurrency_store().load_full(node_id, "__default__")
@@ -553,30 +566,40 @@ class PipelineScheduler:
                         )
                         store_ops.append(("clear", node_id))
                     elif record is not None and adaptive:
-                        # Resume from what the last run learned, inside
-                        # today's bounds: never under the swarm floor,
-                        # never over the user's ceiling, and never held
-                        # longer than a hold can now last (records from
-                        # before Phase 153 carry 24-hour locks).
-                        floor = self._compute_min_limit(node_id, new_max, model)
-                        seed = max(floor, int(record["ceiling"]))
-                        if new_max > 0:
-                            seed = min(seed, new_max)
-                        mode = "congestion_avoidance"
-                        now = self._now()
-                        if record["locked_until"] > now:
-                            discovered_ceiling = seed
-                            ceiling_locked_until = min(
-                                record["locked_until"],
-                                now + self._CEILING_HOLD_MAX_S,
+                        if int(record.get("algo_version", 0)) != ADAPTIVE_ALGO_VERSION:
+                            # Pre-Phase-153 (or round-1) records lack the
+                            # current algorithm version and may carry an
+                            # unbounded limit from single-flight traffic.
+                            logger.info(
+                                "Scheduler: ignoring legacy ceiling=%d for %s "
+                                "(algo_version=%s != %d); starting fresh",
+                                record["ceiling"], node_id,
+                                record.get("algo_version", 0),
+                                ADAPTIVE_ALGO_VERSION,
                             )
-                        logger.info(
-                            "Scheduler: hydrated %s at %d (held=%s)",
-                            node_id, seed, discovered_ceiling is not None,
-                        )
+                            store_ops.append(("clear", node_id))
+                        else:
+                            floor = self._compute_min_limit(node_id, new_max, model)
+                            seed = max(floor, int(record["ceiling"]))
+                            if new_max > 0:
+                                seed = min(seed, new_max)
+                            mode = "congestion_avoidance"
+                            now = self._now()
+                            if record["locked_until"] > now:
+                                discovered_ceiling = seed
+                                ceiling_locked_until = min(
+                                    record["locked_until"],
+                                    now + self._CEILING_HOLD_MAX_S,
+                                )
+                            hydrated = True
+                            logger.info(
+                                "Scheduler: hydrated %s at %d (held=%s)",
+                                node_id, seed, discovered_ceiling is not None,
+                            )
                     elif record is not None:
                         seed = record["ceiling"]
                         mode = "congestion_avoidance"
+                        hydrated = True
                         # Phase 119: hydrate lock state when persisted.
                         if record["locked_until"] > 0:
                             discovered_ceiling = record["ceiling"]
@@ -629,7 +652,7 @@ class PipelineScheduler:
                 # weather-report panel shows where a re-seeded ceiling came
                 # from.  ``record is not None`` means we restored from
                 # ConcurrencyStore — distinguish that from a fresh jumpstart.
-                if is_cloud and record is not None:
+                if is_cloud and hydrated:
                     self._record_history(
                         self._slots[node_id], 0, seed, "hydrate",
                     )
@@ -720,10 +743,13 @@ class PipelineScheduler:
         logger.info("Scheduler: retired node %s", slot.node_id)
 
     def remove_node(self, node_id: str) -> None:
-        """Remove a compute node."""
+        """Remove a compute node, waking any waiters blocked at its gate."""
         with self._lock:
-            self._slots.pop(node_id, None)
+            slot = self._slots.pop(node_id, None)
             self._queues.pop(node_id, None)
+            if slot is not None:
+                slot.retired = True
+                self._wake_slot_waiters(slot)
 
     def set_default_concurrency(self, max_concurrent: int) -> None:
         """Set the default concurrency for the local node."""
@@ -1545,6 +1571,8 @@ class PipelineScheduler:
     # so one event never holds for more than a minute.
     _CEILING_HOLD_S = 60.0
     _CEILING_HOLD_MAX_S = 1800.0
+    _MAX_CEILING_CONFIRMATIONS = 16
+    _MAX_HOLD_EXPONENT = 10
 
     def _now(self) -> float:
         """Wall clock for the adaptive rules; tests replace it."""
@@ -1552,8 +1580,20 @@ class PipelineScheduler:
 
     def _adaptive_initial_limit(self, max_concurrent: int) -> int:
         if max_concurrent > 0:
-            return min(self._ADAPTIVE_INITIAL_LIMIT, max_concurrent)
+            return max_concurrent
         return self._ADAPTIVE_INITIAL_LIMIT
+
+    def pace_slot(self, node_id: str, delay_s: float) -> None:
+        """Pace new adaptive admissions on ``node_id`` for ``delay_s`` seconds."""
+        if delay_s <= 0:
+            return
+        with self._lock:
+            slot = self._slots.get(node_id)
+            if slot is None or slot.capacity_model != "adaptive":
+                return
+            until = self._now() + float(delay_s)
+            if until > slot.pacing_until:
+                slot.pacing_until = until
 
     def _record_adaptive(
         self,
@@ -1597,27 +1637,27 @@ class PipelineScheduler:
         in_flight = max(1, slot.in_flight_requests)
         self._adaptive_pause_growth(slot, now)
         slot.mode = "congestion_avoidance"
-        if in_flight < limit * self._EVIDENCE_UTILIZATION:
-            logger.info(
-                "Scheduler: %s rate-limited with %d in flight under a limit "
-                "of %d; not evidence about the limit, growth paused",
-                slot.node_id, in_flight, limit,
-            )
-            return
+        slot._round_completions = 0
         if now - slot._last_backoff_time <= self._DECREASE_DEBOUNCE_S:
             return
-        at_rejection = min(in_flight, limit)
-        learned = at_rejection - max(1, at_rejection // self._DECREASE_DIVISOR)
-        learned = max(slot.min_limit, learned)
+        if in_flight < limit * self._EVIDENCE_UTILIZATION:
+            # With in-flight well below the limit, bring the limit down to
+            # what was actually in flight (down to min_limit).
+            learned = max(slot.min_limit, min(limit - 1, in_flight))
+        else:
+            at_rejection = min(in_flight, limit)
+            learned = at_rejection - max(1, at_rejection // self._DECREASE_DIVISOR)
+            learned = max(slot.min_limit, learned)
         if slot.max_concurrent > 0:
             learned = min(learned, slot.max_concurrent)
-        slot.ceiling_confirmations = (
-            slot.ceiling_confirmations + 1
-            if slot.discovered_ceiling is not None else 1
+        slot.ceiling_confirmations = min(
+            self._MAX_CEILING_CONFIRMATIONS,
+            slot.ceiling_confirmations + 1 if slot.discovered_ceiling is not None else 1,
         )
+        exp = min(slot.ceiling_confirmations - 1, self._MAX_HOLD_EXPONENT)
         hold = min(
             self._CEILING_HOLD_MAX_S,
-            self._CEILING_HOLD_S * (2 ** (slot.ceiling_confirmations - 1)),
+            self._CEILING_HOLD_S * (2 ** exp),
         )
         slot.discovered_ceiling = learned
         slot.ceiling_locked_until = now + hold
@@ -1641,66 +1681,91 @@ class PipelineScheduler:
         now: float,
         store_ops: list[tuple[Any, ...]],
     ) -> None:
-        """A request succeeded. Grow only if the limit is what is holding
-        work back, and only as far as the load that was really there."""
-        if now < slot._growth_paused_until:
-            return
-        if slot.waiting_requests <= 0:
-            # Nobody is waiting at the gate, so more capacity would not be
-            # used. A success without demand counts for nothing.
-            return
-        if hint is not None and hint.score >= self._SAT_SOFT:
-            # The provider's own headers say the budget is nearly spent.
-            if hint.score >= self._SAT_HARD and slot.mode == "jumpstart":
-                slot.mode = "congestion_avoidance"
-                self._record_history(
-                    slot, slot.current_limit, slot.current_limit,
-                    "saturation_hint_hard",
-                )
-            slot.success_streak = 0
-            return
-        slot.success_streak += 1
-        if slot.success_streak < max(1, slot.current_limit):
-            return
-        slot.success_streak = 0
-
-        limit = slot.current_limit
-        held = (
-            slot.discovered_ceiling is not None
-            and now < slot.ceiling_locked_until
-        )
-        target = limit + max(1, limit // self._GROWTH_DIVISOR)
-        target = min(target, math.ceil(slot.peak_in_flight * self._DEMAND_HEADROOM))
-        if slot.max_concurrent > 0:
-            target = min(target, slot.max_concurrent)
-        if held:
-            target = min(target, slot.discovered_ceiling or target)
-        if hint is not None and hint.suggested_max is not None:
-            target = min(target, hint.suggested_max)
-        if target <= limit:
-            return
-
-        reason = "additive_increase"
-        if slot.discovered_ceiling is not None and not held:
-            if limit > slot.discovered_ceiling:
-                # A whole round ran above the old ceiling without a
-                # rejection: it no longer holds.
-                slot.discovered_ceiling = None
-                slot.ceiling_locked_until = 0.0
-                slot.ceiling_confirmations = 0
+        """A request succeeded. Grow under real demand, or converge an
+        oversized limit down to demonstrated load after a full round."""
+        slot._round_completions += 1
+        grew = False
+        if (
+            now >= slot._growth_paused_until
+            and slot.waiting_requests > 0
+        ):
+            if hint is not None and hint.score >= self._SAT_SOFT:
+                if hint.score >= self._SAT_HARD and slot.mode == "jumpstart":
+                    slot.mode = "congestion_avoidance"
+                    self._record_history(
+                        slot, slot.current_limit, slot.current_limit,
+                        "saturation_hint_hard",
+                    )
+                slot.success_streak = 0
             else:
-                reason = "demand_recovery"
-        logger.info(
-            "Scheduler: %s %s %d -> %d (peak in flight %d, waiting %d)",
-            slot.node_id, reason, limit, target,
-            slot.peak_in_flight, slot.waiting_requests,
+                slot.success_streak += 1
+                if slot.success_streak >= max(1, slot.current_limit):
+                    slot.success_streak = 0
+                    limit = slot.current_limit
+                    held = (
+                        slot.discovered_ceiling is not None
+                        and now < slot.ceiling_locked_until
+                    )
+                    target = limit + max(1, limit // self._GROWTH_DIVISOR)
+                    target = min(target, math.ceil(slot.peak_in_flight * self._DEMAND_HEADROOM))
+                    if slot.max_concurrent > 0:
+                        target = min(target, slot.max_concurrent)
+                    if held:
+                        target = min(target, slot.discovered_ceiling or target)
+                    if hint is not None and hint.suggested_max is not None:
+                        target = min(target, hint.suggested_max)
+                    if target > limit:
+                        reason = "additive_increase"
+                        if slot.discovered_ceiling is not None and not held:
+                            if limit > slot.discovered_ceiling:
+                                slot.discovered_ceiling = None
+                                slot.ceiling_locked_until = 0.0
+                                slot.ceiling_confirmations = 0
+                            else:
+                                reason = "demand_recovery"
+                        logger.info(
+                            "Scheduler: %s %s %d -> %d (peak in flight %d, waiting %d)",
+                            slot.node_id, reason, limit, target,
+                            slot.peak_in_flight, slot.waiting_requests,
+                        )
+                        slot.current_limit = target
+                        slot.peak_in_flight = slot.in_flight_requests
+                        slot._round_completions = 0
+                        slot._last_recovery_time = now
+                        self._record_history(slot, limit, target, reason)
+                        store_ops.append(("save", slot.node_id))
+                        self._wake_slot_waiters(slot)
+                        grew = True
+
+        converge_round = max(
+            1,
+            min(slot.current_limit, max(slot.peak_in_flight * 2, 20)),
         )
-        slot.current_limit = target
-        slot.peak_in_flight = slot.in_flight_requests
-        slot._last_recovery_time = now
-        self._record_history(slot, limit, target, reason)
-        store_ops.append(("save", slot.node_id))
-        self._wake_slot_waiters(slot)
+        if not grew and slot._round_completions >= converge_round:
+            slot._round_completions = 0
+            if slot.max_concurrent == 0 and slot.peak_in_flight > 0:
+                demand_cap = max(
+                    self._ADAPTIVE_INITIAL_LIMIT,
+                    math.ceil(slot.peak_in_flight * self._DEMAND_HEADROOM),
+                )
+                if slot.current_limit > demand_cap:
+                    before = slot.current_limit
+                    slot.current_limit = max(slot.min_limit, demand_cap)
+                    if slot.discovered_ceiling is not None:
+                        slot.discovered_ceiling = min(
+                            slot.discovered_ceiling, slot.current_limit,
+                        )
+                    slot.success_streak = 0
+                    slot.peak_in_flight = slot.in_flight_requests
+                    logger.info(
+                        "Scheduler: %s demand_converge %d -> %d (peak in flight %d)",
+                        slot.node_id, before, slot.current_limit,
+                        slot.peak_in_flight,
+                    )
+                    self._record_history(
+                        slot, before, slot.current_limit, "demand_converge",
+                    )
+                    store_ops.append(("save", slot.node_id))
 
     def _reseed_slot(
         self,
@@ -1727,9 +1792,11 @@ class PipelineScheduler:
             slot.current_limit = 5
             slot.mode = "jumpstart"
         slot.success_streak = 0
+        slot._round_completions = 0
         slot.discovered_ceiling = None
         slot.ceiling_locked_until = 0.0
         slot.ceiling_confirmations = 0
+        slot.pacing_until = 0.0
         slot.peak_in_flight = slot.in_flight_requests
         slot.saw_predictive_headers = False
         slot._growth_paused_until = 0.0
@@ -1784,17 +1851,24 @@ class PipelineScheduler:
                     ceiling = max(1, slot.current_limit)
                     locked_until = slot.ceiling_locked_until
                     held = slot.discovered_ceiling is not None and locked_until > 0
+                    algo_version = (
+                        ADAPTIVE_ALGO_VERSION
+                        if slot.capacity_model == "adaptive"
+                        else 0
+                    )
                 if held:
                     concurrency_store().save_edge(
                         node_id, "__default__",
                         ceiling=ceiling,
                         locked_until=locked_until,
                         edge_observed_at=min(self._now(), locked_until),
+                        algo_version=algo_version,
                     )
                 else:
                     concurrency_store().save_edge(
                         node_id, "__default__",
                         ceiling=ceiling, locked_until=0.0, edge_observed_at=0.0,
+                        algo_version=algo_version,
                     )
             except Exception as exc:  # pragma: no cover — best-effort
                 logger.debug(
@@ -1976,8 +2050,8 @@ class PipelineScheduler:
         """
         if not node_id.startswith("cloud:"):
             return 1
-        if capacity_model == "adaptive" and max_concurrent <= 0:
-            return self._SWARM_FLOOR
+        if capacity_model == "adaptive":
+            return 1
         return min(self._SWARM_FLOOR, max(1, max_concurrent))
 
     # F-28: idle recovery cadence and cooldown after a backoff before
@@ -2106,40 +2180,63 @@ class PipelineScheduler:
         )
         with self._lock:
             slot = self._slots.get(node_id)
-            if slot is None:
+            if slot is None or slot.retired:
+                return None
+            if abort is not None and abort():
                 return None
             cond = self._slot_condition(slot)
 
-            if slot.in_flight_requests >= slot.dynamic_capacity:
-                # Phase 119: stamp gate-binding observations so the legacy
-                # demand-gated recovery can fire later.
-                slot._gate_binding_until = time.time() + self._DEMAND_WINDOW_S
-                # Phase 153: this request is demand the limit is holding
-                # back, for as long as it waits and no longer.
-                slot.waiting_requests += 1
+            def _is_paced() -> bool:
+                return (
+                    slot.capacity_model == "adaptive"
+                    and self._now() < slot.pacing_until
+                )
+
+            def _blocked() -> bool:
+                return slot.in_flight_requests >= slot.dynamic_capacity or _is_paced()
+
+            if _blocked():
+                capacity_blocked = slot.in_flight_requests >= slot.dynamic_capacity
+                if capacity_blocked:
+                    # Phase 119: stamp gate-binding observations so the legacy
+                    # demand-gated recovery can fire later.
+                    slot._gate_binding_until = time.time() + self._DEMAND_WINDOW_S
+                    # Phase 153: this request is demand the limit is holding
+                    # back, for as long as it waits and no longer.
+                    slot.waiting_requests += 1
                 try:
-                    while slot.in_flight_requests >= slot.dynamic_capacity:
+                    while _blocked():
                         if slot.retired:
                             return None
                         if abort is not None and abort():
                             return None
+                        if not capacity_blocked and slot.in_flight_requests >= slot.dynamic_capacity:
+                            capacity_blocked = True
+                            slot._gate_binding_until = time.time() + self._DEMAND_WINDOW_S
+                            slot.waiting_requests += 1
                         wait_s: float | None = None
                         if deadline is not None:
                             wait_s = deadline - time.monotonic()
                             if wait_s <= 0:
                                 return None
+                        if _is_paced():
+                            pace_rem = max(0.001, slot.pacing_until - self._now())
+                            wait_s = pace_rem if wait_s is None else min(wait_s, pace_rem)
                         if abort is not None:
                             wait_s = (
                                 self._GATE_ABORT_POLL_S if wait_s is None
                                 else min(wait_s, self._GATE_ABORT_POLL_S)
                             )
                         cond.wait(timeout=wait_s)
+                    if slot.retired:
+                        return None
                     # A waiter woken by a release takes the lease only if
                     # it was not told to stop while it waited.
                     if abort is not None and abort():
                         return None
                 finally:
-                    slot.waiting_requests -= 1
+                    if capacity_blocked:
+                        slot.waiting_requests -= 1
 
             slot.in_flight_requests += 1
             if slot.in_flight_requests > slot.peak_in_flight:

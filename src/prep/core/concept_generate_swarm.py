@@ -309,6 +309,14 @@ def synthesize_concepts_swarm(
 
     all_concepts: list[SynthesizedConcept] = []
     gave_up = threading.Event()
+    abort_fn = getattr(llm, "_abort_requested", None)
+    if callable(abort_fn) and abort_fn():
+        report.aborted_workers = len(scopes)
+        report.failed_workers.extend(s.label for s in scopes)
+        invalidate_generate_manifest(idx_dir)
+        report.elapsed_seconds = time.time() - t0
+        return report
+
     pool = ThreadPoolExecutor(max_workers=report.effective_max_workers)
     try:
         future_to_scope = {
@@ -331,6 +339,8 @@ def synthesize_concepts_swarm(
                     report.failed_workers.append(scope.label)
                     if isinstance(e, LLMRequestAborted):
                         report.aborted_workers += 1
+                        if callable(abort_fn) and abort_fn():
+                            gave_up.set()
                     continue
                 report.candidates_emitted_per_scope[scope.label] = len(worker_concepts)
                 all_concepts.extend(worker_concepts)
@@ -350,7 +360,7 @@ def synthesize_concepts_swarm(
                 total_timeout_s, len(unfinished), len(scopes), unfinished,
             )
     finally:
-        pool.shutdown(wait=not report.timed_out, cancel_futures=True)
+        pool.shutdown(wait=not (report.timed_out or report.aborted_workers > 0), cancel_futures=True)
 
     report.candidates_emitted_total = len(all_concepts)
 
@@ -410,9 +420,15 @@ def synthesize_concepts_swarm(
         except Exception:
             logger.debug("[GenSwarm] manifest write failed", exc_info=True)
     else:
+        if report.aborted_workers or report.timed_out:
+            invalidate_generate_manifest(idx_dir)
         logger.info(
-            "[GenSwarm] skipping manifest write — 0 candidates after dedup "
-            "(failed_workers=%d). Next run will not be short-circuited.",
+            "[GenSwarm] skipping manifest write — incomplete or 0 candidates "
+            "(candidates=%d, timed_out=%s, aborted=%d, failed_workers=%d). "
+            "Next run will not be short-circuited.",
+            report.candidates_after_dedup,
+            report.timed_out,
+            report.aborted_workers,
             len(report.failed_workers),
         )
 
@@ -468,10 +484,13 @@ def _run_one_worker(
     ``gave_up`` is set when the swarm stops waiting for stragglers. A
     worker that has not sent its request by then does not send it.
     """
-    from .llm_client import thread_abort_scope
+    from .llm_client import LLMRequestAborted, thread_abort_scope
 
     if gave_up is not None and gave_up.is_set():
-        raise TimeoutError("generate swarm gave up before this worker started")
+        raise LLMRequestAborted("generate swarm gave up before this worker started")
+    abort_fn = getattr(llm, "_abort_requested", None)
+    if callable(abort_fn) and abort_fn():
+        raise LLMRequestAborted("generate swarm aborted before this worker started")
     with thread_abort_scope(llm, gave_up.is_set if gave_up is not None else bool):
         text, _tokens = llm.generate(
             prompt=user,

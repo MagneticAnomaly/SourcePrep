@@ -151,15 +151,19 @@ class RetryDecision:
     retry: bool
     delay: float = 0.0
     reason: str = ""
+    outcome: str = ""
 
 
 class CloudRetryPolicy:
-    """A fixed number of retries, a cap on each wait and on their sum.
+    """Bounded retry policy for cloud HTTP transports.
 
-    ``max_delay`` bounds any single wait. A server that asks for longer
-    is not waited for and not retried early either: a retry sent before
-    the server is ready is refused again and, on providers that count
-    failed requests, spends quota. The caller gets the error instead.
+    * Transient failures (408, 5xx without a retry hint) keep the small
+      attempt cap (``max_retries``, default 2) and ``max_total_delay``
+      (default 90 s).
+    * Rate-limit rejections (429, or 402/503/529 with a retry hint) are
+      bounded by total elapsed wait time (``max_rate_limit_delay``,
+      default 180 s) rather than two attempts, and ``max_delay`` (default
+      75 s) covers a full 60 s per-minute window plus jitter.
     """
 
     def __init__(
@@ -167,8 +171,10 @@ class CloudRetryPolicy:
         max_retries: int = 2,
         *,
         base_delay: float = 5.0,
-        max_delay: float = 30.0,
+        max_delay: float = 75.0,
         max_total_delay: float = 90.0,
+        max_rate_limit_delay: float | None = None,
+        max_rate_limit_retries: int | None = None,
         hint_jitter: float = 0.25,
         sleep: Callable[[float], None] | None = None,
         random_source: Callable[[], float] | None = None,
@@ -178,6 +184,20 @@ class CloudRetryPolicy:
         self.base_delay = base_delay
         self.max_delay = max_delay
         self.max_total_delay = max_total_delay
+        if max_rate_limit_delay is not None:
+            self.max_rate_limit_delay = float(max_rate_limit_delay)
+        elif max_total_delay != 90.0:
+            self.max_rate_limit_delay = float(max_total_delay)
+        else:
+            self.max_rate_limit_delay = 180.0
+        if max_rate_limit_retries is not None:
+            self.max_rate_limit_retries = int(max_rate_limit_retries)
+        elif max_retries <= 0:
+            self.max_rate_limit_retries = 0
+        else:
+            # Never loop forever on Retry-After: 0 while still giving rate
+            # limits enough retries to cover a 180 s window at short hints.
+            self.max_rate_limit_retries = max(24, int(max_retries) * 12)
         self.hint_jitter = hint_jitter
         # Resolved when used, not here: a default bound at definition
         # would make ``patch("prep.core.cloud_retry.time.sleep")`` a no-op.
@@ -185,6 +205,8 @@ class CloudRetryPolicy:
         self._random = random_source
         self._wall_time = wall_time
         self._attempt = 0
+        self._transient_attempts = 0
+        self._rate_limit_attempts = 0
         self._elapsed_delay = 0.0
 
     @property
@@ -200,8 +222,21 @@ class CloudRetryPolicy:
         headers = getattr(response, "headers", {}) or {}
         if not is_retryable_status(status, headers):
             return RetryDecision(False)
-        if self._attempt >= self.max_retries:
-            return RetryDecision(False, reason=f"retry budget exhausted ({status})")
+
+        outcome = response_outcome(status, headers)
+        is_rate_limited = outcome == RATE_LIMITED
+        if not is_rate_limited and self._transient_attempts >= self.max_retries:
+            return RetryDecision(
+                False,
+                reason=f"retry budget exhausted ({status})",
+                outcome=outcome,
+            )
+        if is_rate_limited and self._rate_limit_attempts >= self.max_rate_limit_retries:
+            return RetryDecision(
+                False,
+                reason=f"rate-limit retry cap exhausted ({status})",
+                outcome=outcome,
+            )
 
         suggested = server_retry_delay(
             headers, wall_time=self._wall_time or time.time,
@@ -214,6 +249,7 @@ class CloudRetryPolicy:
                         f"server asked for {suggested:.0f}s, over the "
                         f"{self.max_delay:.0f}s cap on one wait"
                     ),
+                    outcome=outcome,
                 )
             # Jitter is added, never subtracted: not before the server
             # asked, and not all at the same instant as everyone else.
@@ -222,21 +258,39 @@ class CloudRetryPolicy:
                 self.max_delay,
             )
         else:
+            exp_step = (
+                min(self._rate_limit_attempts, 4)
+                if is_rate_limited
+                else self._transient_attempts
+            )
             delay = min(
-                self.base_delay * (2 ** self._attempt) * (0.75 + 0.5 * self._rand()),
+                self.base_delay * (2 ** exp_step) * (0.75 + 0.5 * self._rand()),
                 self.max_delay,
             )
-        remaining = self.max_total_delay - self._elapsed_delay
+
+        budget = self.max_rate_limit_delay if is_rate_limited else self.max_total_delay
+        remaining = budget - self._elapsed_delay
         if remaining <= 0:
-            return RetryDecision(False, reason="retry delay budget exhausted")
+            return RetryDecision(
+                False, reason="retry delay budget exhausted", outcome=outcome,
+            )
         if delay > remaining:
-            return RetryDecision(False, reason="retry delay exceeds remaining budget")
+            return RetryDecision(
+                False, reason="retry delay exceeds remaining budget", outcome=outcome,
+            )
+
         self._attempt += 1
+        if is_rate_limited:
+            self._rate_limit_attempts += 1
+            reason = f"rate-limited HTTP {status}; retry {self._rate_limit_attempts}"
+        else:
+            self._transient_attempts += 1
+            reason = (
+                f"retryable HTTP {status}; retry "
+                f"{self._transient_attempts}/{self.max_retries}"
+            )
         self._elapsed_delay += delay
-        return RetryDecision(
-            True, delay=delay,
-            reason=f"retryable HTTP {status}; retry {self._attempt}/{self.max_retries}",
-        )
+        return RetryDecision(True, delay=delay, reason=reason, outcome=outcome)
 
     def sleep(
         self, delay: float, abort: Callable[[], bool] | None = None,

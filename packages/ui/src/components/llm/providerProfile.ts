@@ -50,9 +50,14 @@ const FALLBACK_LOCAL_KEY = 'local_server';
 export function endpointHost(url: string): string {
   const raw = (url ?? '').trim();
   if (!raw) return '';
+  const target = raw.startsWith('//')
+    ? `http:${raw}`
+    : raw.includes('://')
+      ? raw
+      : `http://${raw}`;
   let host = '';
   try {
-    host = new URL(raw.includes('://') ? raw : `http://${raw}`).hostname;
+    host = new URL(target).hostname;
   } catch {
     return '';
   }
@@ -61,11 +66,61 @@ export function endpointHost(url: string): string {
   return host.replace(/\.+$/, '');
 }
 
-function ipv4Octets(host: string): number[] | null {
+/** Parse canonical, shorthand, hex, or octal IPv4 forms without DNS.
+ * Mirrors `_parse_ipv4_lenient` in provider_profile.py. */
+function parseIpv4Lenient(host: string): { looksNumeric: boolean; octets: number[] | null } {
   const parts = host.split('.');
-  if (parts.length !== 4) return null;
-  const octets = parts.map((part) => (/^\d{1,3}$/.test(part) ? Number(part) : NaN));
-  return octets.every((n) => Number.isInteger(n) && n >= 0 && n <= 255) ? octets : null;
+  if (parts.length < 2) return { looksNumeric: false, octets: null };
+  let valid = parts.length <= 4;
+  const values: number[] = [];
+  for (const part of parts) {
+    if (part.startsWith('0x')) {
+      const hex = part.slice(2);
+      if (!hex || !/^[0-9a-f]+$/.test(hex)) {
+        return { looksNumeric: false, octets: null };
+      }
+      values.push(parseInt(hex, 16));
+    } else if (/^\d+$/.test(part)) {
+      if (part.length > 1 && part.startsWith('0')) {
+        if (!/^[0-7]+$/.test(part)) {
+          valid = false;
+          values.push(-1);
+        } else {
+          values.push(parseInt(part, 8));
+        }
+      } else {
+        values.push(Number(part));
+      }
+    } else {
+      return { looksNumeric: false, octets: null };
+    }
+  }
+  if (!valid) return { looksNumeric: true, octets: null };
+  for (let i = 0; i < values.length - 1; i++) {
+    if (!Number.isInteger(values[i]) || values[i] < 0 || values[i] > 255) {
+      return { looksNumeric: true, octets: null };
+    }
+  }
+  const shift = 8 * (5 - values.length);
+  const tailMax = (shift === 32 ? 0xffffffff : (1 << shift) - 1) >>> 0;
+  const last = values[values.length - 1];
+  if (!Number.isInteger(last) || last < 0 || last > tailMax) {
+    return { looksNumeric: true, octets: null };
+  }
+  let combined = 0;
+  for (let i = 0; i < values.length - 1; i++) {
+    combined = ((combined << 8) | values[i]) >>> 0;
+  }
+  combined = ((combined * (1 << shift)) + last) >>> 0;
+  return {
+    looksNumeric: true,
+    octets: [
+      (combined >>> 24) & 0xff,
+      (combined >>> 16) & 0xff,
+      (combined >>> 8) & 0xff,
+      combined & 0xff,
+    ],
+  };
 }
 
 /** The ranges that are never a public internet host. The same list as
@@ -91,8 +146,8 @@ function ipv6IsLocal(host: string): boolean | null {
   // IPv4-mapped, in either spelling: ::ffff:127.0.0.1 or ::ffff:7f00:1.
   const dotted = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/.exec(address);
   if (dotted) {
-    const octets = ipv4Octets(dotted[1]);
-    return octets ? ipv4IsLocal(octets) : false;
+    const parsed = parseIpv4Lenient(dotted[1]);
+    return parsed.octets ? ipv4IsLocal(parsed.octets) : false;
   }
   const hex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(address);
   if (hex) {
@@ -114,8 +169,8 @@ export function isLocalHost(host: string, table?: Pick<ProviderTable, 'local_hos
   if (!name) return true;
   const v6 = ipv6IsLocal(name);
   if (v6 !== null) return v6;
-  const v4 = ipv4Octets(name);
-  if (v4) return ipv4IsLocal(v4);
+  const v4 = parseIpv4Lenient(name);
+  if (v4.looksNumeric) return v4.octets ? ipv4IsLocal(v4.octets) : true;
   if (!name.includes('.')) return true;
   const rules = table?.local_hosts ?? {};
   if ((rules.exact ?? []).includes(name)) return true;

@@ -116,19 +116,66 @@ def load_limits_table() -> dict[str, Any]:
 def endpoint_host(url: str) -> str:
     """The lower-cased host of an endpoint URL, or ``""``.
 
-    Accepts URLs without a scheme (``localhost:1234/v1``) and IPv6
-    literals (``http://[::1]:1234``).
+    Accepts URLs without a scheme (``localhost:1234/v1``), scheme-relative
+    URLs (``//gpu-box:8000/v1``), and IPv6 literals (``http://[::1]:1234``).
     """
     raw = (url or "").strip()
     if not raw:
         return ""
-    if "://" not in raw:
+    if "://" not in raw and not raw.startswith("//"):
         raw = "//" + raw
     try:
         host = urlsplit(raw).hostname or ""
     except ValueError:
         return ""
     return host.lower().rstrip(".")
+
+
+def _parse_ipv4_lenient(host: str) -> tuple[bool, ipaddress.IPv4Address | None]:
+    """Parse canonical, shorthand, hex, or octal IPv4 forms without DNS.
+
+    Returns ``(looks_numeric_ipv4, parsed_ipv4_or_None)``. When
+    ``looks_numeric_ipv4`` is True and the address is None (e.g. ``256.1.1.1``),
+    the string is an invalid IPv4 literal rather than a public DNS host.
+    """
+    parts = host.split(".")
+    if len(parts) < 2:
+        return False, None
+    numeric_tokens = True
+    values: list[int] = []
+    valid = len(parts) <= 4
+    for idx, part in enumerate(parts):
+        if part.startswith("0x"):
+            hex_digits = part[2:]
+            if not hex_digits or any(ch not in "0123456789abcdef" for ch in hex_digits):
+                return False, None
+            val = int(hex_digits, 16)
+        elif part.isdigit():
+            if len(part) > 1 and part.startswith("0"):
+                if any(ch not in "01234567" for ch in part):
+                    valid = False
+                    val = -1
+                else:
+                    val = int(part, 8)
+            else:
+                val = int(part, 10)
+        else:
+            return False, None
+        values.append(val)
+    if not valid:
+        return numeric_tokens, None
+    for prefix_val in values[:-1]:
+        if prefix_val < 0 or prefix_val > 255:
+            return True, None
+    tail_max = (1 << (8 * (5 - len(values)))) - 1
+    if values[-1] < 0 or values[-1] > tail_max:
+        return True, None
+    combined = 0
+    for prefix_val in values[:-1]:
+        combined = (combined << 8) | prefix_val
+    shift = 8 * (5 - len(values))
+    combined = (combined << shift) | values[-1]
+    return True, ipaddress.IPv4Address(combined)
 
 
 def _ip_is_local(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
@@ -153,7 +200,9 @@ def is_local_host(host: str, table: Mapping[str, Any] | None = None) -> bool:
     try:
         ip = ipaddress.ip_address(host.split("%", 1)[0])
     except ValueError:
-        pass
+        looks_numeric, v4 = _parse_ipv4_lenient(host)
+        if looks_numeric:
+            return True if v4 is None else _ip_is_local(v4)
     else:
         return _ip_is_local(ip)
     if "." not in host:

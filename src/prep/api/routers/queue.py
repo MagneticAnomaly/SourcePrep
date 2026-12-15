@@ -21,10 +21,8 @@ from pydantic import BaseModel
 from prep.api.envelope import ok
 from prep.core.events import get_event_bus
 from prep.services.pipeline.ghost_guard import purge_ghost_locks
-from prep.services.pipeline.scheduler import (
-    SWARM_CAPABLE_STAGES,
-    pipeline_scheduler,
-)
+from prep.services.pipeline import scheduler as _scheduler_mod
+from prep.services.pipeline.scheduler import SWARM_CAPABLE_STAGES
 from prep.services.pipeline_orchestrator import pipeline_orchestrator
 
 logger = logging.getLogger(__name__)
@@ -83,8 +81,8 @@ def _build_queue_item(
     now = time.time()
     elapsed = round(now - started_at, 1) if started_at else None
 
-    priority = pipeline_scheduler.get_priority(project_id)
-    workers, node_id = pipeline_scheduler.concurrent_workers_for_project(
+    priority = _scheduler_mod.pipeline_scheduler.get_priority(project_id)
+    workers, node_id = _scheduler_mod.pipeline_scheduler.concurrent_workers_for_project(
         project_id, stage=current_stage,
     )
 
@@ -97,7 +95,7 @@ def _build_queue_item(
     if current_stage:
         try:
             from prep.services.token_telemetry import telemetry
-            window = pipeline_scheduler.get_swarm_window()
+            window = _scheduler_mod.pipeline_scheduler.get_swarm_window()
             window_stage = window and getattr(window.get("stage"), "value", window.get("stage"))
             window_matches = (
                 window is not None
@@ -139,9 +137,9 @@ def _build_queue_item(
     held_reason: str | None = None
     if node_id:
         try:
-            is_held = pipeline_scheduler.is_held(project_id, node_id)
+            is_held = _scheduler_mod.pipeline_scheduler.is_held(project_id, node_id)
             if is_held:
-                for h in pipeline_scheduler.list_holds():
+                for h in _scheduler_mod.pipeline_scheduler.list_holds():
                     if (
                         h["project_id"] == project_id
                         and h["endpoint_id"] == node_id
@@ -219,7 +217,7 @@ async def get_queue() -> dict[str, Any]:
 def _build_queue_sync() -> dict[str, Any]:
     """Synchronous queue builder — extracted for timeout wrapper."""
     ghost_count = purge_ghost_locks()
-    sched_status = pipeline_scheduler.status()
+    sched_status = _scheduler_mod.pipeline_scheduler.status()
 
     items: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()  # (project_id, group) already emitted
@@ -345,7 +343,7 @@ def _build_queue_sync() -> dict[str, Any]:
 @router.post("/priority")
 def set_priority(req: PriorityRequest) -> dict[str, Any]:
     """Set pipeline priority for a project."""
-    pipeline_scheduler.set_priority(req.project_id, req.level)
+    _scheduler_mod.pipeline_scheduler.set_priority(req.project_id, req.level)
 
     # Persist to project config
     try:

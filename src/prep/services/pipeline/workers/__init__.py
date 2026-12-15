@@ -1739,6 +1739,49 @@ class WorkerFactory:
                     elif rationale_max_ts > latest_input_mtime:
                         should_skip_seeder = True
 
+            def _raise_if_aborted(
+                *, aborted: bool = False, exc: BaseException | None = None,
+            ) -> None:
+                from prep.core.concept_generate_swarm import invalidate_generate_manifest
+                from prep.core.llm_client import LLMRequestAborted
+                from prep.services.cancellation import (
+                    PipelineCancelledError,
+                    PipelinePausedError,
+                )
+                from prep.services.pipeline.holds import (
+                    HoldPausedError,
+                    hold_paused_for_llm,
+                    raise_hold_paused_for_llm,
+                )
+
+                token = getattr(slot, "cancel_token", None)
+                is_cancelled = token is not None and token.is_cancelled
+                is_held = isinstance(exc, HoldPausedError) or hold_paused_for_llm(
+                    llm_client, project_id, logger,
+                )
+                if not (
+                    aborted
+                    or is_cancelled
+                    or is_held
+                    or isinstance(
+                        exc,
+                        (PipelinePausedError, PipelineCancelledError, HoldPausedError, LLMRequestAborted),
+                    )
+                ):
+                    return
+                invalidate_generate_manifest(idx_dir)
+                if is_cancelled:
+                    token.raise_if_cancelled()
+                if isinstance(exc, HoldPausedError):
+                    raise exc
+                if is_held:
+                    raise_hold_paused_for_llm(llm_client, project_id)
+                if isinstance(exc, (PipelinePausedError, PipelineCancelledError, LLMRequestAborted)):
+                    raise exc
+                raise LLMRequestAborted("Concepts stage aborted")
+
+            _raise_if_aborted()
+
             if should_skip_seeder:
                 log_cb(
                     f"{rationale_count} module rationale entries fresh — skipping seeder",
@@ -1775,6 +1818,7 @@ class WorkerFactory:
                     "paused": True,
                     "pause_info": result.get("pause_info") or {},
                 }
+            _raise_if_aborted()
             log_cb(
                 f"{concepts_created} module rationale entries seeded",
                 1, 4,
@@ -1843,6 +1887,7 @@ class WorkerFactory:
                         or not (idx_dir / "concept_generate_manifest.json").is_file()
                     ),
                 )
+                _raise_if_aborted(aborted=bool(gen_report.aborted_workers))
                 synth_emitted = gen_report.candidates_after_dedup
                 if gen_report.skipped_fresh:
                     log_cb(
@@ -1886,6 +1931,7 @@ class WorkerFactory:
                         save=False,
                         **val_kwargs,
                     )
+                    _raise_if_aborted(aborted=bool(val_report.aborted_workers))
                     if val_report.unvalidated:
                         # Candidates Validate never reached were handed
                         # over unsaved and exist nowhere. Make the next
@@ -1928,9 +1974,17 @@ class WorkerFactory:
                         3, 4,
                     )
             except Exception as e:
+                from prep.core.llm_client import LLMRequestAborted
+                from prep.services.cancellation import (
+                    PipelineCancelledError,
+                    PipelinePausedError,
+                )
                 from prep.services.pipeline.holds import HoldPausedError
-                if isinstance(e, HoldPausedError):
-                    raise
+                if isinstance(
+                    e,
+                    (PipelinePausedError, PipelineCancelledError, HoldPausedError, LLMRequestAborted),
+                ):
+                    _raise_if_aborted(aborted=True, exc=e)
                 logger.warning(
                     "[Concepts/Pass2-3] Generate+Validate failed (non-fatal): %s",
                     e, exc_info=True,
@@ -1939,6 +1993,8 @@ class WorkerFactory:
                     "Generate/Validate failed — see logs",
                     3, 4,
                 )
+
+            _raise_if_aborted()
 
             # Phase 125c — Pass 4: deterministic confidence gate.
             # Sweeps any seed concepts not promoted by Validate (e.g.

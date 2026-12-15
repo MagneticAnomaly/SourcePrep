@@ -6,7 +6,19 @@
   "default_local_provider": "local_server",
   "local_hosts": {
     "exact": ["localhost", "host.docker.internal"],
-    "suffixes": [".localhost", ".local", ".lan", ".internal", ".home.arpa", ".ts.net"]
+    "suffixes": [
+      ".localhost",
+      ".local",
+      ".lan",
+      ".internal",
+      ".home.arpa",
+      ".ts.net",
+      ".fritz.box",
+      ".home",
+      ".corp",
+      ".intranet",
+      ".localdomain"
+    ]
   },
   "providers": {
     "ollama_cloud": {

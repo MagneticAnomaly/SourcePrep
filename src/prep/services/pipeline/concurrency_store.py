@@ -29,11 +29,17 @@ CREATE TABLE IF NOT EXISTS discovered_ceilings (
     updated_at REAL NOT NULL DEFAULT (strftime('%s', 'now')),
     locked_until REAL NOT NULL DEFAULT 0,
     edge_observed_at REAL NOT NULL DEFAULT 0,
+    algo_version INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (node_id, model_family)
 )
 """
 
 _PHASE_119_COLUMNS = {"locked_until", "edge_observed_at"}
+_PHASE_153_INT_COLUMNS = {"algo_version"}
+# Round 2 of Phase 153: persisted records without this version were
+# written before adaptive discovery / demand convergence and are ignored
+# on adaptive hydration.
+ADAPTIVE_ALGO_VERSION = 2
 
 
 class ConcurrencyStore:
@@ -60,6 +66,10 @@ class ConcurrencyStore:
                 conn.execute(
                     f"ALTER TABLE discovered_ceilings ADD COLUMN {col} REAL NOT NULL DEFAULT 0"
                 )
+            for col in _PHASE_153_INT_COLUMNS - existing:
+                conn.execute(
+                    f"ALTER TABLE discovered_ceilings ADD COLUMN {col} INTEGER NOT NULL DEFAULT 0"
+                )
             conn.commit()
 
     def load(self, node_id: str, model_family: str) -> int | None:
@@ -71,7 +81,14 @@ class ConcurrencyStore:
             ).fetchone()
         return int(row[0]) if row else None
 
-    def save(self, node_id: str, model_family: str, *, ceiling: int) -> None:
+    def save(
+        self,
+        node_id: str,
+        model_family: str,
+        *,
+        ceiling: int,
+        algo_version: int = 0,
+    ) -> None:
         """Persist a ceiling without a lock (used during jumpstart growth).
 
         For lock-with-TTL writes, use ``save_edge()`` instead.
@@ -80,12 +97,13 @@ class ConcurrencyStore:
             raise ValueError(f"ceiling must be >= 1, got {ceiling!r}")
         with self._connect() as conn:
             conn.execute(
-                "INSERT INTO discovered_ceilings (node_id, model_family, ceiling) "
-                "VALUES (?, ?, ?) "
+                "INSERT INTO discovered_ceilings (node_id, model_family, ceiling, algo_version) "
+                "VALUES (?, ?, ?, ?) "
                 "ON CONFLICT(node_id, model_family) DO UPDATE SET "
                 "ceiling = excluded.ceiling, "
+                "algo_version = excluded.algo_version, "
                 "updated_at = strftime('%s', 'now')",
-                (node_id, model_family, int(ceiling)),
+                (node_id, model_family, int(ceiling), int(algo_version)),
             )
             conn.commit()
 
@@ -99,10 +117,10 @@ class ConcurrencyStore:
             conn.commit()
 
     def load_full(self, node_id: str, model_family: str) -> dict | None:
-        """Load the full ceiling record (ceiling, locked_until, edge_observed_at)."""
+        """Load the full ceiling record (ceiling, locked_until, edge_observed_at, algo_version)."""
         with self._connect() as conn:
             row = conn.execute(
-                "SELECT ceiling, locked_until, edge_observed_at "
+                "SELECT ceiling, locked_until, edge_observed_at, algo_version "
                 "FROM discovered_ceilings WHERE node_id = ? AND model_family = ?",
                 (node_id, model_family),
             ).fetchone()
@@ -112,6 +130,7 @@ class ConcurrencyStore:
             "ceiling": int(row[0]),
             "locked_until": float(row[1]),
             "edge_observed_at": float(row[2]),
+            "algo_version": int(row[3] or 0),
         }
 
     def save_edge(
@@ -122,6 +141,7 @@ class ConcurrencyStore:
         ceiling: int,
         locked_until: float,
         edge_observed_at: float,
+        algo_version: int = 0,
     ) -> None:
         """Persist a ceiling locked until ``locked_until`` based on the edge
         observed at ``edge_observed_at``. Distinct from ``save()`` which is
@@ -136,14 +156,22 @@ class ConcurrencyStore:
         with self._connect() as conn:
             conn.execute(
                 "INSERT INTO discovered_ceilings "
-                "(node_id, model_family, ceiling, locked_until, edge_observed_at) "
-                "VALUES (?, ?, ?, ?, ?) "
+                "(node_id, model_family, ceiling, locked_until, edge_observed_at, algo_version) "
+                "VALUES (?, ?, ?, ?, ?, ?) "
                 "ON CONFLICT(node_id, model_family) DO UPDATE SET "
                 "ceiling = excluded.ceiling, "
                 "locked_until = excluded.locked_until, "
                 "edge_observed_at = excluded.edge_observed_at, "
+                "algo_version = excluded.algo_version, "
                 "updated_at = strftime('%s', 'now')",
-                (node_id, model_family, int(ceiling), float(locked_until), float(edge_observed_at)),
+                (
+                    node_id,
+                    model_family,
+                    int(ceiling),
+                    float(locked_until),
+                    float(edge_observed_at),
+                    int(algo_version),
+                ),
             )
             conn.commit()
 

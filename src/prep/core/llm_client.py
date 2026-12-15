@@ -83,6 +83,11 @@ class LLMRequestAborted(RuntimeError):
     """
 
 
+class RequestGateTimeoutError(RuntimeError):
+    """Raised when a strict adaptive request gate wait cannot be satisfied
+    within its caller bound or because the compute node was removed."""
+
+
 @contextlib.contextmanager
 def thread_abort_scope(llm: Any, check: Callable[[], bool]) -> Iterator[None]:
     """Give the calls this thread makes on ``llm`` an extra reason to abort.
@@ -443,6 +448,10 @@ def _parse_json_response(text: str) -> Optional[Dict[str, Any]]:
 # blocked pipeline is worse than briefly exceeding current_limit.  AIMD
 # will catch real overload via 429/5xx signals.
 _REQUEST_GATE_TIMEOUT_S = 120.0
+# Non-pipeline callers (chat/agent calls with no abort_check) still obey the
+# strict adaptive gate, bounded by this wait before raising
+# RequestGateTimeoutError instead of proceeding uncapped.
+_STRICT_CALLER_TIMEOUT_S = 180.0
 
 
 class LLMClient:
@@ -701,17 +710,35 @@ class LLMClient:
                 )
         return False
 
+    def _has_abort_hook(self) -> bool:
+        return (
+            self.abort_check is not None
+            or getattr(self._thread_local, "abort_check", None) is not None
+        )
+
     def _acquire_gate_token(self, node_id: str, strict: bool) -> Any:
         """Take a request-gate lease outside ``generate()``'s own (a retry
-        taking its lease back). Raises LLMRequestAborted on abort."""
+        taking its lease back). Raises LLMRequestAborted on abort and
+        RequestGateTimeoutError if a strict gate cannot be acquired."""
         from prep.services.pipeline.scheduler import pipeline_scheduler
         if strict:
-            token = pipeline_scheduler.acquire_request(
-                node_id, timeout=None, abort=self._abort_requested,
-            )
-            if token is None and self._abort_requested():
+            if self._abort_requested():
                 raise LLMRequestAborted(
                     f"aborted while waiting for the request gate on {node_id}"
+                )
+            has_hook = self._has_abort_hook()
+            token = pipeline_scheduler.acquire_request(
+                node_id,
+                timeout=None if has_hook else _STRICT_CALLER_TIMEOUT_S,
+                abort=self._abort_requested if has_hook else None,
+            )
+            if token is None:
+                if self._abort_requested():
+                    raise LLMRequestAborted(
+                        f"aborted while waiting for the request gate on {node_id}"
+                    )
+                raise RequestGateTimeoutError(
+                    f"timed out or node removed waiting for request gate on {node_id}"
                 )
             return token
         return pipeline_scheduler.acquire_request(
@@ -747,17 +774,22 @@ class LLMClient:
                 self._track_active("stop")
 
         from prep.services.pipeline.scheduler import pipeline_scheduler
-        # An adaptive endpoint's gate is strict: the call waits for a lease
-        # however long that takes (or until abort_check says stop). Its
-        # limit is what we believe the provider accepts, and a user ceiling
-        # is a promise; going ahead "uncapped" after a timeout would break
-        # both and draw the very rejections the limit exists to avoid.
-        # Every other endpoint keeps the 120 s timeout and proceeds
-        # uncapped, as before.
+        # An adaptive endpoint's gate is strict: pipeline calls wait until
+        # capacity opens or abort_check fires; non-pipeline callers wait up
+        # to _STRICT_CALLER_TIMEOUT_S and raise RequestGateTimeoutError
+        # instead of proceeding uncapped. Every other endpoint keeps the
+        # 120 s timeout and proceeds uncapped, as before.
         strict = pipeline_scheduler.slot_capacity_model(node_id) == "adaptive"
         if strict:
+            if self._abort_requested():
+                raise LLMRequestAborted(
+                    f"aborted before dispatching request on {node_id}"
+                )
+            has_hook = self._has_abort_hook()
             gate = pipeline_scheduler.acquire_request_ctx(
-                node_id, timeout=None, abort=self._abort_requested,
+                node_id,
+                timeout=None if has_hook else _STRICT_CALLER_TIMEOUT_S,
+                abort=self._abort_requested if has_hook else None,
             )
         else:
             gate = pipeline_scheduler.acquire_request_ctx(
@@ -765,9 +797,13 @@ class LLMClient:
             )
         with gate as token:
             if token is None:
-                if strict and self._abort_requested():
-                    raise LLMRequestAborted(
-                        f"aborted while waiting for the request gate on {node_id}"
+                if strict:
+                    if self._abort_requested():
+                        raise LLMRequestAborted(
+                            f"aborted while waiting for the request gate on {node_id}"
+                        )
+                    raise RequestGateTimeoutError(
+                        f"timed out or node removed waiting for request gate on {node_id}"
                     )
                 slot = pipeline_scheduler._slots.get(node_id)
                 if slot is not None:
@@ -824,6 +860,7 @@ class LLMClient:
             TRANSIENT,
             CloudRetryPolicy,
             response_outcome,
+            server_retry_delay,
         )
 
         policy = CloudRetryPolicy(max_retries=self._MAX_429_RETRIES)
@@ -834,6 +871,7 @@ class LLMClient:
                 self._record_throughput(is_429_or_timeout=True, outcome=TRANSIENT)
                 raise
             decision = policy.after_response(response)
+            lease = getattr(self._thread_local, "gate_lease", None)
             if response.status_code >= 400:
                 headers = dict(response.headers)
                 outcome = response_outcome(response.status_code, headers)
@@ -843,6 +881,14 @@ class LLMClient:
                     status=response.status_code,
                     outcome=outcome,
                 )
+                if outcome == RATE_LIMITED and lease is not None:
+                    pace_s = (
+                        decision.delay
+                        if decision.retry
+                        else (server_retry_delay(headers) or policy.base_delay)
+                    )
+                    from prep.services.pipeline.scheduler import pipeline_scheduler
+                    pipeline_scheduler.pace_slot(lease.node_id, pace_s)
             if not decision.retry:
                 response.raise_for_status()
                 return response, policy.attempted_retries > 0
@@ -850,12 +896,16 @@ class LLMClient:
             logger.info(
                 "Cloud request %s; waiting %.2fs", decision.reason, decision.delay,
             )
-            lease = getattr(self._thread_local, "gate_lease", None)
             if lease is not None and lease.token is not None:
                 from prep.services.pipeline.scheduler import pipeline_scheduler
                 pipeline_scheduler.release_request(lease.token)
                 lease.token = None
             if not policy.sleep(decision.delay, abort=self._abort_requested):
+                raise LLMRequestAborted(
+                    f"aborted before retrying a request that got HTTP "
+                    f"{response.status_code}"
+                )
+            if self._abort_requested():
                 raise LLMRequestAborted(
                     f"aborted before retrying a request that got HTTP "
                     f"{response.status_code}"
