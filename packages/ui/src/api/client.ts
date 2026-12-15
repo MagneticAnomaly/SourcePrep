@@ -19,7 +19,7 @@ import type {
   SearchResponse,
   WatchActionResponse,
 } from './types';
-import type { LLMStatus, LicenseStatus, Project, ProjectSummary, ProjectStatus, TraceCoverage, TraceCoverageSummary, TraceStatus, WatchStatus, GlobalConfig, ModelStatusResult, ModelReadinessStatus, AugmentationStatus, DeepAnalysisRunStatus, LLMSlotsStatus, EpistemicStatus, ModuleStatus, DeepeningStatus, KnowledgeEmbeddingStatus, GraphEngineStatus, PipelineStatus, PipelinePauseResult, PipelineResumeResult, CrashedPipelineRun, AssignmentMode, LLMAssignmentBlock, ScopeRecord, ScopesListResponse, SyncStatus, ArcheologyPreflight, ArcheologyAuthorizeArgs, ArcheologySnapshot, FolderListing } from '../types';
+import type { LLMStatus, LicenseStatus, Project, ProjectSummary, ProjectStatus, TraceCoverage, TraceCoverageSummary, TraceStatus, WatchStatus, GlobalConfig, ModelStatusResult, ModelReadinessStatus, AugmentationStatus, DeepAnalysisRunStatus, LLMSlotsStatus, EpistemicStatus, ModuleStatus, DeepeningStatus, KnowledgeEmbeddingStatus, GraphEngineStatus, PipelineStatus, PipelinePauseResult, PipelineResumeResult, CrashedPipelineRun, AssignmentMode, LLMAssignmentBlock, ScopeRecord, ScopesListResponse, SyncStatus, ArcheologyPreflight, ArcheologyAuthorizeArgs, ArcheologySnapshot, FolderListing, NativeFolderPickOptions, NativeFolderPickResult } from '../types';
 
 export interface FileTreeNode {
   name: string;
@@ -123,7 +123,10 @@ export interface ApiClient {
   // Health
   getHealth(): Promise<HealthResponse>;
 
-  // Folder browser: the folders inside a folder on the daemon's machine.
+  // Native OS folder/file dialog via the local daemon (Finder, Explorer, Zenity/KDialog).
+  pickFolder(opts?: NativeFolderPickOptions): Promise<NativeFolderPickResult>;
+
+  // Fallback folder browser: the folders inside a folder on the daemon's machine.
   // No path lists the home folder.
   listFolders(path?: string, opts?: { showHidden?: boolean }): Promise<FolderListing>;
 
@@ -526,7 +529,25 @@ export class PrepApiClient implements ApiClient {
     return res.json();
   }
 
-  // ── Folder browser ─────────────────────────────────────────
+  // ── Folder picker & browser ─────────────────────────────────
+
+  /**
+   * Opens the host OS's native folder/file dialog (macOS Finder, Windows
+   * Explorer, Linux desktop picker) on the daemon's machine and returns the
+   * chosen full path. Uses a generous timeout so the user can browse freely.
+   */
+  async pickFolder(opts?: NativeFolderPickOptions): Promise<NativeFolderPickResult> {
+    return this.requestEnvelope<NativeFolderPickResult>('/folders/pick', {
+      method: 'POST',
+      body: {
+        initial_path: opts?.initialPath ?? null,
+        directory: opts?.directory ?? true,
+        prompt: opts?.prompt ?? null,
+      },
+      timeoutMs: 10 * 60 * 1000,
+      signal: opts?.signal,
+    });
+  }
 
   /**
    * A POST although it changes nothing: the daemon's Origin check covers

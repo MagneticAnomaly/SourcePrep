@@ -1,17 +1,28 @@
 import * as React from 'react';
-import { useState, useCallback, useRef } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import { cn } from '../../lib/utils';
-import { FolderOpen } from 'lucide-react';
+import { FolderOpen, Loader2 } from 'lucide-react';
+import type { NativeFolderPickOptions, NativeFolderPickResult } from '../../types';
 import { FolderBrowser } from './FolderBrowser';
 import type { FolderLister } from './FolderBrowser';
 
 /**
+ * Opens the host OS's native folder/file dialog (Finder on macOS, Explorer on
+ * Windows, desktop dialog on Linux) via the local daemon.
+ */
+export type NativeFolderPicker = (
+  opts?: NativeFolderPickOptions,
+) => Promise<NativeFolderPickResult>;
+
+/**
  * How the file/folder picker button behaves.
  *
- * - `'auto'`    — detect runtime: Tauri native dialog → the folder browser,
- *                 when `listFolders` is given → hidden otherwise. The
- *                 browser's own picker is never used here: it returns a
- *                 folder's name, not its path.
+ * - `'auto'`    — detect runtime: Tauri native dialog → daemon native OS
+ *                 dialog (`pickFolder`: Finder / Explorer / desktop picker) →
+ *                 headless inline folder browser (`listFolders`) → hidden.
+ *                 The browser's own `showDirectoryPicker` is not used in auto
+ *                 mode because browser sandboxes return only the folder name,
+ *                 never its full path.
  * - `'browser'` — always use the browser File System Access API (shows
  *                 the "Allow this site…" permission prompt).
  * - `'none'`    — hide the picker button entirely. Best for remote / network
@@ -36,27 +47,28 @@ export interface PathInputProps {
   /** Custom browse handler — required when pickerMode is 'custom'. */
   onBrowse?: () => void;
   /**
-   * Lists folders on the daemon's machine. In a browser, where no native
-   * dialog exists, the Browse button opens a folder browser fed by it.
+   * Opens the native OS folder/file dialog (Finder on macOS, Explorer on
+   * Windows, desktop file dialog on Linux) through the local daemon and
+   * returns the full filesystem path.
+   */
+  pickFolder?: NativeFolderPicker;
+  /**
+   * Fallback directory listing for headless or remote daemons where no local
+   * GUI dialog can be opened (`supported: false`).
    */
   listFolders?: FolderLister;
   className?: string;
 }
 
-/**
- * PathInput — a molecule combining a text input with a folder/file picker
- * button and a subtle drag-and-drop zone.
- *
- * In the desktop app the button opens the native dialog. In a browser it
- * opens a folder browser that lists folders through the daemon, when
- * `listFolders` is given. In all environments the user can also drag a folder
- * from Finder / Explorer onto the input to populate the path.
- */
 /** Detect whether we're running inside a Tauri webview. */
 function isTauri(): boolean {
   return typeof window !== 'undefined' && '__TAURI__' in window;
 }
 
+/**
+ * PathInput — a molecule combining a text input with a native OS folder/file
+ * picker button and a subtle drag-and-drop zone.
+ */
 export function PathInput({
   value,
   onChange,
@@ -67,20 +79,31 @@ export function PathInput({
   directory = true,
   pickerMode = 'auto',
   onBrowse,
+  pickFolder,
   listFolders,
   className,
 }: PathInputProps) {
   const [isDragOver, setIsDragOver] = useState(false);
   const [browsing, setBrowsing] = useState(false);
+  const [picking, setPicking] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const pickAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      pickAbortRef.current?.abort();
+    };
+  }, []);
 
   // ── Resolve effective picker strategy ─────────────────────────
-  // The folder browser lists folders only, so it cannot pick a file.
-  const browsesDaemon = pickerMode === 'auto' && !isTauri() && directory && !!listFolders;
+  const tauri = isTauri();
+  const usesNativeDaemonPicker = pickerMode === 'auto' && !tauri && !!pickFolder;
+  // The fallback inline browser lists folders only, so it cannot pick a file.
+  const browsesDaemon = pickerMode === 'auto' && !tauri && directory && !!listFolders;
   const showPickerButton =
     pickerMode === 'browser' ||
     pickerMode === 'custom' ||
-    (pickerMode === 'auto' && (isTauri() || browsesDaemon));
+    (pickerMode === 'auto' && (tauri || usesNativeDaemonPicker || browsesDaemon));
 
   // ── Pick handler (environment-aware) ──────────────────────────
   const handlePickFolder = useCallback(async () => {
@@ -90,22 +113,64 @@ export function PathInput({
       return;
     }
 
-    // Tauri native dialog
+    if (picking) return;
+
+    // If the headless fallback browser is open, clicking Browse closes it.
+    if (browsing) {
+      setBrowsing(false);
+      return;
+    }
+
+    // Tauri native dialog (falls through to daemon native picker only if the
+    // Tauri dialog module is not allowlisted/compiled in).
     if (isTauri()) {
       try {
-        // Dynamic import so the module is only loaded inside Tauri
-        // We use a variable to bypass Vite's static analysis
         const tauriDialog = '@tauri-apps/api/dialog';
         const { open } = await import(/* @vite-ignore */ tauriDialog);
         const selected = await open({ directory, multiple: false });
         if (typeof selected === 'string') onChange(selected);
+        return;
       } catch {
-        // User cancelled or Tauri API unavailable
+        if (!pickFolder) return;
+      }
+    }
+
+    // Native OS dialog (Finder / Explorer / Zenity / KDialog) via local daemon
+    if (pickFolder && pickerMode === 'auto') {
+      const controller = new AbortController();
+      pickAbortRef.current = controller;
+      setPicking(true);
+      try {
+        const result = await pickFolder({
+          initialPath: value.trim() || undefined,
+          directory,
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted) return;
+        if (result.supported) {
+          if (!result.cancelled && result.path) {
+            onChange(result.path);
+          }
+          return;
+        }
+        // Headless or remote daemon without a local GUI session — fall back.
+        if (browsesDaemon) {
+          setBrowsing(true);
+        }
+      } catch {
+        if (!controller.signal.aborted && browsesDaemon) {
+          setBrowsing(true);
+        }
+      } finally {
+        if (pickAbortRef.current === controller) {
+          pickAbortRef.current = null;
+          setPicking(false);
+        }
       }
       return;
     }
 
-    // Folder browser fed by the daemon
+    // Fallback folder browser fed by the daemon (headless / stories)
     if (browsesDaemon) {
       setBrowsing((open) => !open);
       return;
@@ -117,7 +182,7 @@ export function PathInput({
     try {
       if ('showDirectoryPicker' in window && directory) {
         const handle = await (window as any).showDirectoryPicker({ mode: 'read' });
-        onChange(handle.name); // Browser only gives the name, not full path
+        onChange(handle.name);
       } else if ('showOpenFilePicker' in window && !directory) {
         const [handle] = await (window as any).showOpenFilePicker({ mode: 'read' });
         onChange(handle.name);
@@ -125,7 +190,17 @@ export function PathInput({
     } catch {
       // User cancelled — ignore
     }
-  }, [directory, onChange, pickerMode, onBrowse, browsesDaemon]);
+  }, [
+    directory,
+    onChange,
+    pickerMode,
+    onBrowse,
+    pickFolder,
+    browsesDaemon,
+    browsing,
+    picking,
+    value,
+  ]);
 
   // ── Drag & drop ──────────────────────────────────────────────
   const handleDragOver = useCallback((e: React.DragEvent) => {
@@ -204,18 +279,23 @@ export function PathInput({
           <button
             type="button"
             onClick={handlePickFolder}
-            disabled={disabled}
+            disabled={disabled || picking}
             title={directory ? 'Browse for folder' : 'Browse for file'}
             aria-label={directory ? 'Browse for folder' : 'Browse for file'}
-            aria-expanded={browsesDaemon ? browsing : undefined}
+            aria-busy={picking || undefined}
+            aria-expanded={!usesNativeDaemonPicker && browsesDaemon ? browsing : undefined}
             className={cn(
               'flex-shrink-0 flex items-center justify-center px-2.5 py-2',
               'text-text-muted hover:text-primary transition-colors',
               'border-l border-border',
-              disabled && 'pointer-events-none',
+              (disabled || picking) && 'pointer-events-none',
             )}
           >
-            <FolderOpen className="w-4 h-4" />
+            {picking ? (
+              <Loader2 className="w-4 h-4 animate-spin text-primary" />
+            ) : (
+              <FolderOpen className="w-4 h-4" />
+            )}
           </button>
         )}
       </div>

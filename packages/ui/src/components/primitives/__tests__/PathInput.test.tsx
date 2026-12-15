@@ -7,8 +7,9 @@
  * path, and a name is not something Add Project can use.
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen, fireEvent, cleanup } from '@testing-library/react';
+import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
 import { PathInput } from '../PathInput';
+import type { NativeFolderPicker } from '../PathInput';
 import type { FolderLister } from '../FolderBrowser';
 import type { FolderListing } from '../../../types';
 
@@ -101,5 +102,76 @@ describe('PathInput', () => {
     render(<PathInput value="" onChange={() => {}} pickerMode="custom" onBrowse={onBrowse} />);
     fireEvent.click(browse()!);
     expect(onBrowse).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens the native OS picker first and sets the chosen full path without opening FolderBrowser', async () => {
+    const onChange = vi.fn();
+    const listFolders = lister();
+    const pickFolder = vi.fn<NativeFolderPicker>(async () => ({
+      supported: true,
+      cancelled: false,
+      path: '/Users/eric/code/my-repo',
+    }));
+    render(
+      <PathInput
+        value="/Users/eric"
+        onChange={onChange}
+        pickFolder={pickFolder}
+        listFolders={listFolders}
+      />,
+    );
+
+    fireEvent.click(browse()!);
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith('/Users/eric/code/my-repo'));
+    expect(pickFolder).toHaveBeenCalledWith(
+      expect.objectContaining({ initialPath: '/Users/eric', directory: true }),
+    );
+    expect(listFolders).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'Use this folder' })).toBeNull();
+  });
+
+  it('leaves the value untouched and does not open FolderBrowser when the user cancels Finder', async () => {
+    const onChange = vi.fn();
+    const listFolders = lister();
+    const pickFolder = vi.fn<NativeFolderPicker>(async () => ({
+      supported: true,
+      cancelled: true,
+      path: null,
+    }));
+    render(
+      <PathInput
+        value="/Users/eric"
+        onChange={onChange}
+        pickFolder={pickFolder}
+        listFolders={listFolders}
+      />,
+    );
+
+    fireEvent.click(browse()!);
+    await waitFor(() => expect(pickFolder).toHaveBeenCalledTimes(1));
+    expect(onChange).not.toHaveBeenCalled();
+    expect(listFolders).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'Use this folder' })).toBeNull();
+  });
+
+  it('falls back to FolderBrowser only when the daemon reports native GUI picker is unsupported', async () => {
+    const listFolders = lister();
+    const pickFolder = vi.fn<NativeFolderPicker>(async () => ({
+      supported: false,
+      cancelled: false,
+      path: null,
+    }));
+    render(
+      <PathInput
+        value="/work"
+        onChange={() => {}}
+        pickFolder={pickFolder}
+        listFolders={listFolders}
+      />,
+    );
+
+    fireEvent.click(browse()!);
+    expect(await screen.findByRole('button', { name: 'Use this folder' })).toBeInTheDocument();
+    expect(listFolders).toHaveBeenCalledWith('/work', { showHidden: false });
   });
 });

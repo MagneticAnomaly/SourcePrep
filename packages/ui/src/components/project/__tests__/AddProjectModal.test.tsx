@@ -8,6 +8,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
 import { AddProjectModal } from '../AddProjectModal';
+import type { NativeFolderPicker } from '../../primitives/PathInput';
 import type { FolderLister } from '../../primitives/FolderBrowser';
 import type { FolderListing } from '../../../types';
 
@@ -52,5 +53,42 @@ describe('AddProjectModal', () => {
   it('has no Browse button when folders cannot be listed', () => {
     render(<AddProjectModal isOpen onClose={() => {}} onAdd={vi.fn()} />);
     expect(screen.queryByRole('button', { name: 'Browse for folder' })).toBeNull();
+  });
+
+  it('uses the native OS folder picker when provided instead of opening the inline browser', async () => {
+    const onAdd = vi.fn();
+    const listFolders = vi.fn<FolderLister>(async () => WORK);
+    const pickFolder = vi.fn<NativeFolderPicker>(async () => ({
+      supported: true,
+      cancelled: false,
+      path: '/Volumes/4TB-BAD/HumanAI/MyApp',
+    }));
+    render(
+      <AddProjectModal
+        isOpen
+        onClose={() => {}}
+        onAdd={onAdd}
+        pickFolder={pickFolder}
+        listFolders={listFolders}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Browse for folder' }));
+    await waitFor(() =>
+      expect(screen.getByPlaceholderText('/path/to/your/project')).toHaveValue(
+        '/Volumes/4TB-BAD/HumanAI/MyApp',
+      ),
+    );
+    expect(listFolders).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add Project' }));
+    await waitFor(() =>
+      expect(onAdd).toHaveBeenCalledWith(
+        '/Volumes/4TB-BAD/HumanAI/MyApp',
+        'MyApp',
+        'standalone',
+        undefined,
+      ),
+    );
   });
 });

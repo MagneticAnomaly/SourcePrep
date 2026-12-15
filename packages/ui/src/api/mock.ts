@@ -8,7 +8,7 @@ import type {
   RebuildRollbackResult,
   VendorScanResult,
 } from './client';
-import type { FolderListing, PipelinePauseResult, PipelineResumeResult } from '../types';
+import type { FolderListing, NativeFolderPickOptions, NativeFolderPickResult, PipelinePauseResult, PipelineResumeResult } from '../types';
 import { ApiClientError } from './errors';
 
 const MOCK_PROJECT = {
@@ -76,6 +76,10 @@ export class MockApiClient implements ApiClient {
 
   async getHealth(): Promise<HealthResponse> {
     return { status: 'ok', version: '0.1.0-mock' };
+  }
+
+  async pickFolder(_opts?: NativeFolderPickOptions): Promise<NativeFolderPickResult> {
+    return { supported: false, cancelled: false, path: null };
   }
 
   async listFolders(path?: string, opts?: { showHidden?: boolean }): Promise<FolderListing> {

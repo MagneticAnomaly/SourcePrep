@@ -2072,6 +2072,7 @@ function App() {
           await handleAddProject(...args)
           setAddModalOpen(false)
         }}
+        pickFolder={(opts) => api.pickFolder(opts)}
         listFolders={(path, opts) => api.listFolders(path, opts)}
       />
 

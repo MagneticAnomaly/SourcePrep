@@ -74,3 +74,40 @@ describe('listFolders', () => {
     expect(child.parent).toBe(home.path);
   });
 });
+
+describe('pickFolder', () => {
+  it('posts to /folders/pick and returns the chosen native OS path', async () => {
+    const picked = { supported: true, cancelled: false, path: '/Volumes/4TB-BAD/repo' };
+    const { client, fetchImpl } = clientAnswering(picked);
+    const res = await client.pickFolder({ initialPath: '/Volumes/4TB-BAD', directory: true });
+    expect(res).toEqual(picked);
+    expect(sent(fetchImpl)).toEqual({
+      url: 'http://127.0.0.1:8400/folders/pick',
+      method: 'POST',
+      body: {
+        initial_path: '/Volumes/4TB-BAD',
+        directory: true,
+        prompt: null,
+      },
+    });
+  });
+
+  it('defaults to directory=true and null initial_path', async () => {
+    const { client, fetchImpl } = clientAnswering({ supported: true, cancelled: true, path: null });
+    await client.pickFolder();
+    expect(sent(fetchImpl).body).toEqual({
+      initial_path: null,
+      directory: true,
+      prompt: null,
+    });
+  });
+
+  it('is answered by MockApiClient with supported=false for headless fallback', async () => {
+    const mock = new MockApiClient();
+    expect(await mock.pickFolder()).toEqual({
+      supported: false,
+      cancelled: false,
+      path: null,
+    });
+  });
+});

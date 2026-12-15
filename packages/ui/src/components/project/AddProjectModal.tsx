@@ -4,6 +4,7 @@ import type { ProjectMode } from '../../types';
 import { FolderPlus, X, Folder, Layout, HardDrive, Info, ChevronDown, ChevronUp } from 'lucide-react';
 import { Button } from '../primitives/Button';
 import { PathInput } from '../primitives/PathInput';
+import type { NativeFolderPicker } from '../primitives/PathInput';
 import type { FolderLister } from '../primitives/FolderBrowser';
 
 export interface AddProjectModalProps {
@@ -11,8 +12,13 @@ export interface AddProjectModalProps {
   onClose: () => void;
   onAdd: (path: string, name: string, mode: ProjectMode, indexPath?: string) => void;
   /**
-   * Lists folders on the daemon's machine. With it, the path fields get a
-   * Browse button in a browser, where no native folder dialog exists.
+   * Opens the host OS's native folder picker (Finder on macOS, Explorer on
+   * Windows, desktop dialog on Linux) via the local daemon.
+   */
+  pickFolder?: NativeFolderPicker;
+  /**
+   * Headless/remote fallback directory listing when the daemon cannot open a
+   * local GUI dialog.
    */
   listFolders?: FolderLister;
   className?: string;
@@ -37,6 +43,7 @@ export function AddProjectModal({
   isOpen,
   onClose,
   onAdd,
+  pickFolder,
   listFolders,
   className,
 }: AddProjectModalProps) {
@@ -55,7 +62,8 @@ export function AddProjectModal({
       setError(null);
       try {
         const indexPath = mode === 'custom' && customIndexPath.trim() ? customIndexPath.trim() : undefined;
-        await onAdd(path.trim(), name.trim() || path.split('/').pop() || 'project', mode, indexPath);
+        const defaultName = path.trim().split(/[\\/]/).filter(Boolean).pop() || 'project';
+        await onAdd(path.trim(), name.trim() || defaultName, mode, indexPath);
         console.log('[AddProjectModal] Success');
         // Parent closes modal on success
       } catch (err) {
@@ -141,6 +149,7 @@ export function AddProjectModal({
             placeholder="/path/to/your/project"
             hint="Type or paste the absolute path to the project root directory"
             directory
+            pickFolder={pickFolder}
             listFolders={listFolders}
           />
           
@@ -188,6 +197,7 @@ export function AddProjectModal({
                   placeholder="/fast-drive/prep-indexes"
                   hint="Path where the index database will be stored"
                   directory
+                  pickFolder={pickFolder}
                   listFolders={listFolders}
                 />
               </div>

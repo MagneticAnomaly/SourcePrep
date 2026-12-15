@@ -2266,8 +2266,26 @@ export interface ScopesListResponse {
 }
 
 // ============================================================
-// Folder browser (POST /folders/list)
+// Folder picker & browser (POST /folders/pick, POST /folders/list)
 // ============================================================
+
+/** Result of opening the host OS's native folder/file dialog via the daemon. */
+export interface NativeFolderPickResult {
+  /** True when the daemon could open a native OS dialog on the local desktop. */
+  supported: boolean;
+  /** True when the user dismissed or cancelled the native OS dialog. */
+  cancelled: boolean;
+  /** Absolute path chosen by the user, or null when cancelled or unsupported. */
+  path: string | null;
+}
+
+/** Options passed to the daemon's native OS folder/file dialog endpoint. */
+export interface NativeFolderPickOptions {
+  initialPath?: string;
+  directory?: boolean;
+  prompt?: string;
+  signal?: AbortSignal;
+}
 
 /** A folder inside the folder being listed. */
 export interface FolderEntry {
