@@ -238,6 +238,7 @@ def test_configure_node_hydrates_a_live_hold_from_store() -> None:
     store_mod.concurrency_store().save_edge(
         "cloud:ep-restart", "__default__",
         ceiling=12, locked_until=now + 1000, edge_observed_at=now - 60,
+        algo_version=store_mod.ADAPTIVE_ALGO_VERSION,
     )
 
     sched = PipelineScheduler()
@@ -260,6 +261,7 @@ def test_configure_node_drops_a_hold_that_ran_out_while_stopped() -> None:
     store_mod.concurrency_store().save_edge(
         "cloud:ep-stale", "__default__",
         ceiling=12, locked_until=now - 5, edge_observed_at=now - 65,
+        algo_version=store_mod.ADAPTIVE_ALGO_VERSION,
     )
     sched = PipelineScheduler()
     sched.configure_node("cloud:ep-stale", max_concurrent=0)
@@ -283,8 +285,11 @@ def test_configure_node_hydrates_ceiling_only_when_unlocked(monkeypatch, tmp_pat
     monkeypatch.setattr(paths_mod, "data_dir", lambda: tmp_path)
     store_mod._store = None
 
-    # Use the legacy save() path: writes ceiling with locked_until=0.
-    store_mod.concurrency_store().save("cloud:ep-legacy", "__default__", ceiling=8)
+    # Unlocked save() path: writes current-version ceiling with locked_until=0.
+    store_mod.concurrency_store().save(
+        "cloud:ep-legacy", "__default__", ceiling=8,
+        algo_version=store_mod.ADAPTIVE_ALGO_VERSION,
+    )
 
     sched = PipelineScheduler()
     sched.configure_node("cloud:ep-legacy", max_concurrent=0)

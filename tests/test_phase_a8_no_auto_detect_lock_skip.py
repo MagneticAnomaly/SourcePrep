@@ -185,7 +185,11 @@ def test_configure_node_discards_persisted_lock_for_fixed_plan(saved_endpoints) 
 def test_configure_node_keeps_what_an_adaptive_slot_learned(saved_endpoints) -> None:
     """For an adaptive endpoint the persisted limit is genuinely useful —
     a restart should resume from it rather than rediscover from 5."""
-    concurrency_store().save("cloud:oai", "__default__", ceiling=20)
+    from prep.services.pipeline.concurrency_store import ADAPTIVE_ALGO_VERSION
+
+    concurrency_store().save(
+        "cloud:oai", "__default__", ceiling=20, algo_version=ADAPTIVE_ALGO_VERSION,
+    )
     saved_endpoints([OPENAI])
     sched = PipelineScheduler()
     sched.sync_endpoint_concurrency()

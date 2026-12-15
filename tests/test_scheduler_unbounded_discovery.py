@@ -190,7 +190,10 @@ def test_new_cloud_slot_hydrates_from_store(monkeypatch, tmp_path) -> None:
 
     # Persist a ceiling BEFORE creating the slot.
     store = mod.concurrency_store()
-    store.save("cloud:ep-persisted", "__default__", ceiling=40)
+    store.save(
+        "cloud:ep-persisted", "__default__", ceiling=40,
+        algo_version=mod.ADAPTIVE_ALGO_VERSION,
+    )
 
     sched = PipelineScheduler()
     sched.configure_node("cloud:ep-persisted", max_concurrent=0)
