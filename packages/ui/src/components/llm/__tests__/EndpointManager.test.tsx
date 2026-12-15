@@ -23,13 +23,13 @@ describe('EndpointManager concurrency visibility', () => {
     return { onAdd };
   }
 
-  it('hides concurrency controls for OpenAI Compatible and saves auto (0)', () => {
+  it('uses adaptive auto (0) fallback for OpenAI Compatible when plan-limits are offline', () => {
     const { onAdd } = renderManager();
     const selects = screen.getAllByRole('combobox');
     fireEvent.change(selects[0], { target: { value: 'openai-compatible' } });
 
-    expect(screen.queryByText('Concurrency')).not.toBeInTheDocument();
-    expect(screen.queryByText('Concurrent API Requests')).not.toBeInTheDocument();
+    expect(screen.getByText('Concurrency')).toBeInTheDocument();
+    expect(screen.getByText('Concurrent API Requests')).toBeInTheDocument();
 
     fireEvent.change(screen.getByPlaceholderText('e.g. Local Ollama'), {
       target: { value: 'Subquadratic' },

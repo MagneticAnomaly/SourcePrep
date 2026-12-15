@@ -6,7 +6,7 @@ import { Button } from '../primitives/Button';
 import { Select } from '../primitives/Select';
 import { InfoTooltip } from '../primitives/InfoTooltip';
 import { PlanDropdown, type PlanLimitsTable } from './PlanDropdown';
-import { mapProviderToTableKey, providerNeedsCloudPlan } from './providerProfile';
+import { endpointHost, mapProviderToTableKey, providerNeedsCloudPlan, resolveProviderProfile } from './providerProfile';
 import { ProbeButton } from './ProbeButton';
 
 export interface EndpointManagerProps {
@@ -120,16 +120,21 @@ export function EndpointManager({
 
   const handleAdd = () => {
     if (!formName.trim() || !formUrl.trim()) return;
-    const isLocal = LOCAL_PROVIDERS.has(formProvider);
-    const ollamaCloud = isOllamaCloud(formProvider, formUrl);
+    const isCloud = planLimits
+      ? resolveProviderProfile(planLimits, formProvider, formUrl).isCloud
+      : !LOCAL_PROVIDERS.has(formProvider) || endpointHost(formUrl) === 'ollama.com' || endpointHost(formUrl).endsWith('.ollama.com');
+    const ollamaCloud = formProvider === 'ollama' && isCloud;
+    const isLocal = !isCloud;
     onAdd({
       name: formName.trim(),
       provider: formProvider,
       url: formUrl.trim(),
       api_key: formApiKey.trim() || undefined,
       local_concurrency: isLocal ? formLocalConcurrency : 1,
-      cloud_concurrency: formProvider === 'ollama' ? formCloudConcurrency : 0,
-      plan_tier: isLocal ? (ollamaCloud ? formPlanTier : undefined) : 'auto',
+      cloud_concurrency: (isCloud || formProvider === 'ollama') ? formCloudConcurrency : 0,
+      plan_tier: isCloud
+        ? (formPlanTier ?? (!ollamaCloud && formCloudConcurrency === 0 ? 'auto' : undefined))
+        : undefined,
     });
     resetForm();
   };
@@ -148,8 +153,11 @@ export function EndpointManager({
 
   const handleSaveEdit = () => {
     if (!editingId || !formName.trim() || !formUrl.trim()) return;
-    const isLocal = LOCAL_PROVIDERS.has(formProvider);
-    const ollamaCloud = isOllamaCloud(formProvider, formUrl);
+    const isCloud = planLimits
+      ? resolveProviderProfile(planLimits, formProvider, formUrl).isCloud
+      : !LOCAL_PROVIDERS.has(formProvider) || endpointHost(formUrl) === 'ollama.com' || endpointHost(formUrl).endsWith('.ollama.com');
+    const ollamaCloud = formProvider === 'ollama' && isCloud;
+    const isLocal = !isCloud;
     onEdit({
       id: editingId,
       name: formName.trim(),
@@ -157,8 +165,10 @@ export function EndpointManager({
       url: formUrl.trim(),
       api_key: formApiKey.trim() || undefined,
       local_concurrency: isLocal ? formLocalConcurrency : 1,
-      cloud_concurrency: formProvider === 'ollama' ? formCloudConcurrency : 0,
-      plan_tier: isLocal ? (ollamaCloud ? formPlanTier : undefined) : 'auto',
+      cloud_concurrency: (isCloud || formProvider === 'ollama') ? formCloudConcurrency : 0,
+      plan_tier: isCloud
+        ? (formPlanTier ?? (!ollamaCloud && formCloudConcurrency === 0 ? 'auto' : undefined))
+        : undefined,
     });
     resetForm();
   };

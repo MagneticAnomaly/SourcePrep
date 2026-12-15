@@ -4,6 +4,7 @@ import { InfoTooltip } from '../primitives/InfoTooltip';
 import type { PrepTaskId, LLMAssignmentBlock, SavedEndpoint } from '../../types';
 import { TASK_LABELS } from '../../types';
 import { getTaskTokenDescription, getTaskTokenVolume } from '../../lib/token-estimates';
+import { resolveProviderProfile } from '../llm/providerProfile';
 
 export interface LLMServiceStatus {
   name: string;
@@ -26,11 +27,9 @@ export interface LLMStatusWidgetProps {
   bare?: boolean;
 }
 
-const CLOUD_PROVIDERS = new Set(['openai', 'anthropic', 'openai-compatible']);
-
 function isCloudEndpoint(endpointId: string, endpoints: SavedEndpoint[]): boolean {
   const ep = endpoints.find(e => e.id === endpointId);
-  return ep ? CLOUD_PROVIDERS.has(ep.provider) : false;
+  return ep ? resolveProviderProfile({ providers: {} }, ep.provider, ep.url).isCloud : false;
 }
 
 function ServiceCard({ service }: { service: LLMServiceStatus }) {

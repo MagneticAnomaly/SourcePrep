@@ -310,7 +310,7 @@ def synthesize_concepts_swarm(
     all_concepts: list[SynthesizedConcept] = []
     gave_up = threading.Event()
     abort_fn = getattr(llm, "_abort_requested", None)
-    if callable(abort_fn) and abort_fn():
+    if callable(abort_fn) and abort_fn() is True:
         report.aborted_workers = len(scopes)
         report.failed_workers.extend(s.label for s in scopes)
         invalidate_generate_manifest(idx_dir)
@@ -489,7 +489,7 @@ def _run_one_worker(
     if gave_up is not None and gave_up.is_set():
         raise LLMRequestAborted("generate swarm gave up before this worker started")
     abort_fn = getattr(llm, "_abort_requested", None)
-    if callable(abort_fn) and abort_fn():
+    if callable(abort_fn) and abort_fn() is True:
         raise LLMRequestAborted("generate swarm aborted before this worker started")
     with thread_abort_scope(llm, gave_up.is_set if gave_up is not None else bool):
         text, _tokens = llm.generate(

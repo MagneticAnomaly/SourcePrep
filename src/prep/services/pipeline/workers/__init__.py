@@ -1957,6 +1957,7 @@ class WorkerFactory:
                         idx_dir=idx_dir,
                         replace_existing=True,
                     )
+                    _raise_if_aborted()
                     val_activated = cur_report.curated_active
                     val_triaged += cur_report.demoted_to_triage
                     val_archived += cur_report.dropped_leaf

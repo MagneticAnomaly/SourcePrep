@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { AlertTriangle, CheckCircle2, Cloud, HardDrive, Loader2, Lock, Plus } from 'lucide-react';
 import { cn } from '../../../lib/utils';
 import type { AdminPolicy, EndpointTestResult, SavedEndpoint } from '../../../types';
+import type { PlanLimitsTable } from '../PlanDropdown';
 import { RowMenu } from './RoleRow';
 import { capacitySummary, hostOf, providerTypeLabel } from './provider-capacity';
 import { isCloudEndpoint } from './roles';
@@ -14,6 +15,7 @@ export interface ProviderListProps {
   onConnect: () => void;
   onRemove: (ep: SavedEndpoint) => void;
   onTest: (ep: SavedEndpoint) => Promise<EndpointTestResult>;
+  planLimits?: PlanLimitsTable | null;
   adminPolicy?: AdminPolicy | null;
   disabled?: boolean;
 }
@@ -22,7 +24,7 @@ export interface ProviderListProps {
  * Connected providers, one line each. Editing happens in the provider sheet,
  * so the page never fills with forms.
  */
-export function ProviderList({ endpoints, usage, onEdit, onConnect, onRemove, onTest, adminPolicy, disabled }: ProviderListProps) {
+export function ProviderList({ endpoints, usage, onEdit, onConnect, onRemove, onTest, planLimits, adminPolicy, disabled }: ProviderListProps) {
   const [testing, setTesting] = useState<string | null>(null);
   const [results, setResults] = useState<Record<string, EndpointTestResult>>({});
   const locked = adminPolicy?.provider.locked_endpoints ?? [];
@@ -53,10 +55,10 @@ export function ProviderList({ endpoints, usage, onEdit, onConnect, onRemove, on
       ))}
 
       {endpoints.map((ep) => {
-        const cloud = isCloudEndpoint(ep);
+        const cloud = isCloudEndpoint(ep, planLimits ?? undefined);
         const used = usage[ep.id] ?? [];
         const r = results[ep.id];
-        const summary = [providerTypeLabel(ep.provider), hostOf(ep.url), capacitySummary(ep)].filter(Boolean).join(' · ');
+        const summary = [providerTypeLabel(ep.provider), hostOf(ep.url), capacitySummary(ep, planLimits ?? undefined)].filter(Boolean).join(' · ');
         return (
           <div key={ep.id} className="border-b border-border-subtle py-3 -mx-6 px-6">
             <div className="flex items-center gap-3">

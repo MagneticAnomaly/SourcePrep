@@ -1,12 +1,18 @@
 /**
  * Provider facts shared by the provider list and the provider sheet:
- * which types exist, their default URLs, whether they need an API key, and
- * how their capacity is expressed (a cloud plan vs. local GPU slots).
- *
- * Mirrors the rules in EndpointManager so both surfaces agree while the old
- * component is still exported.
+ * which UI provider options exist, their default URLs, and thin wrappers
+ * delegating classification/table keys to `providerProfile.ts`.
  */
 import type { LLMProvider, SavedEndpoint } from '../../../types';
+import {
+  endpointHost,
+  mapProviderToTableKey,
+  providerNeedsCloudPlan,
+  resolveProviderProfile,
+  type ProviderTable,
+} from '../providerProfile';
+
+const EMPTY_TABLE: ProviderTable = { providers: {} };
 
 export interface ProviderTypeOption {
   value: LLMProvider;
@@ -38,37 +44,33 @@ export function isLocalProviderType(p: LLMProvider): boolean {
   return p === 'ollama' || p === 'lm-studio';
 }
 
-export function needsApiKey(p: LLMProvider, url: string): boolean {
+export function needsApiKey(p: LLMProvider, url: string, table?: ProviderTable): boolean {
   if (p === 'ollama') return isOllamaCloudUrl(url);
+  if (table) return resolveProviderProfile(table, p, url).isCloud;
   return !isLocalProviderType(p);
 }
 
 export function isOllamaCloudUrl(url: string): boolean {
-  try {
-    const host = new URL(url).hostname.toLowerCase();
-    return host === 'ollama.com' || host.endsWith('.ollama.com');
-  } catch {
-    return false;
-  }
+  const host = endpointHost(url);
+  return host === 'ollama.com' || host.endsWith('.ollama.com');
 }
 
 /** Cloud providers express capacity as a plan tier (PlanDropdown). */
-export function usesCloudPlan(p: LLMProvider, url: string): boolean {
+export function usesCloudPlan(p: LLMProvider, url: string, table?: ProviderTable): boolean {
+  if (table && Object.keys(table.providers ?? {}).length > 0) {
+    return providerNeedsCloudPlan(table, p, url);
+  }
   if (p === 'ollama') return isOllamaCloudUrl(url);
-  return p === 'openai' || p === 'anthropic' || p === 'google' || p === 'openai-compatible';
+  return resolveProviderProfile(EMPTY_TABLE, p, url).isCloud;
 }
 
-const TABLE_KEYS: Partial<Record<LLMProvider, string>> = {
-  openai: 'openai',
-  anthropic: 'anthropic',
-  'openai-compatible': 'openai_compatible',
-  google: 'google_gemini',
-};
-
 /** Key into /llm/plan-limits. */
-export function planTableKey(p: LLMProvider, url: string): string {
+export function planTableKey(p: LLMProvider, url: string, table?: ProviderTable): string {
+  if (table && Object.keys(table.providers ?? {}).length > 0) {
+    return mapProviderToTableKey(table, p, url);
+  }
   if (p === 'ollama') return isOllamaCloudUrl(url) ? 'ollama_cloud' : 'ollama_local';
-  return TABLE_KEYS[p] ?? String(p);
+  return mapProviderToTableKey(EMPTY_TABLE, p, url);
 }
 
 export function ollamaCloudTier(n: number): 'off' | 'free' | 'pro' | 'max' {
@@ -79,14 +81,14 @@ export function ollamaCloudTier(n: number): 'off' | 'free' | 'pro' | 'max' {
 }
 
 /** One-line capacity summary for a provider row. */
-export function capacitySummary(ep: SavedEndpoint): string {
-  if (usesCloudPlan(ep.provider, ep.url)) {
+export function capacitySummary(ep: SavedEndpoint, table?: ProviderTable): string {
+  if (usesCloudPlan(ep.provider, ep.url, table)) {
     if (ep.plan_tier === 'auto') return 'adaptive capacity';
     const n = ep.cloud_concurrency ?? 0;
     if (ep.plan_tier && ep.plan_tier !== 'custom') return `${ep.plan_tier} plan · ${n || 'auto'} parallel`;
-    return n > 0 ? `${n} parallel` : 'capacity not set';
+    return n > 0 ? `${n} parallel` : 'adaptive capacity';
   }
-  if (isLocalProviderType(ep.provider)) {
+  if (isLocalProviderType(ep.provider) || !usesCloudPlan(ep.provider, ep.url, table)) {
     const local = ep.local_concurrency ?? 1;
     const cloud = ep.provider === 'ollama' ? ep.cloud_concurrency ?? 0 : 0;
     const parts = [`${local} GPU slot${local === 1 ? '' : 's'}`];
@@ -101,6 +103,6 @@ export function hostOf(url: string): string {
     const u = new URL(url);
     return u.port ? `${u.hostname}:${u.port}` : u.hostname;
   } catch {
-    return url;
+    return endpointHost(url) || url;
   }
 }

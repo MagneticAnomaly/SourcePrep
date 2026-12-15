@@ -15,6 +15,7 @@ import { ConfirmDialog } from '../../primitives/ConfirmDialog';
 import { ModelCombobox, formatContext, type LeadingOption, type ProviderGroup } from './ModelCombobox';
 import { ProviderList } from './ProviderList';
 import { ProviderSheet } from './ProviderSheet';
+import type { PlanLimitsTable } from '../PlanDropdown';
 import { QuickSetup } from './QuickSetup';
 import { RoleRow, type RowMenuItem } from './RoleRow';
 import { RoutingLine, type RoutingStage } from './RoutingLine';
@@ -127,6 +128,19 @@ export function AIModelsPanel(props: AIModelsPanelProps) {
   const endpoints = config.saved_endpoints ?? [];
   const disabled = !!readOnlyReason;
   const firstRun = endpoints.length === 0;
+  const [planLimits, setPlanLimits] = useState<PlanLimitsTable | null>(null);
+
+  useEffect(() => {
+    const root = (baseUrl ?? '').replace(/\/$/, '');
+    if (typeof fetch !== 'function') return;
+    Promise.resolve(fetch(`${root}/llm/plan-limits`))
+      .then((r) => r.json())
+      .then((body) => {
+        const data = body?.data ?? body;
+        setPlanLimits(data && typeof data === 'object' && 'providers' in data ? (data as PlanLimitsTable) : null);
+      })
+      .catch(() => setPlanLimits(null));
+  }, [baseUrl]);
 
   // ── Model lists ──────────────────────────────────────────────
   const fetchMissingLists = useCallback(() => {
@@ -175,14 +189,14 @@ export function AIModelsPanel(props: AIModelsPanelProps) {
     const extra = cloudModels[ep.id];
     return {
       endpoint: ep,
-      cloud: isCloudEndpoint(ep),
+      cloud: isCloudEndpoint(ep, planLimits ?? undefined),
       models: names.map((name) => ({ name, contextTokens: contextFor(ep.id, name) })),
       loading: loadingModels[ep.id],
       extraModels: extra?.map((name) => ({ name, contextTokens: contextFor(ep.id, name) })),
       extraLoading: loadingCloudModels[ep.id],
       onShowExtra: canShowExtra ? () => void onFetchCloudModels!(ep.id) : undefined,
     };
-  }), [endpoints, availableModels, loadingModels, cloudModels, loadingCloudModels, onFetchCloudModels, contextFor]);
+  }), [endpoints, availableModels, loadingModels, cloudModels, loadingCloudModels, onFetchCloudModels, contextFor, planLimits]);
 
   const groups = useMemo(() => buildGroups(false), [buildGroups]);
   const embeddingGroups = useMemo(() => buildGroups(true), [buildGroups]);
@@ -360,7 +374,7 @@ export function AIModelsPanel(props: AIModelsPanelProps) {
     if (choice.kind === 'model') {
       const ep = endpoints.find((e) => e.id === choice.endpointId);
       menu.push({ label: 'Test again', onSelect: () => void onTestModel(def.testSlot).catch(() => undefined), disabled: disabled || testingSlot === def.testSlot });
-      if (ep && !isCloudEndpoint(ep) && !isCloudModelName(choice.model)) {
+      if (ep && !isCloudEndpoint(ep, planLimits ?? undefined) && !isCloudModelName(choice.model)) {
         const slot = config[def.key];
         menu.push({
           label: 'Keep loaded in memory',
@@ -536,6 +550,7 @@ export function AIModelsPanel(props: AIModelsPanelProps) {
               onConnect={() => connectFrom()}
               onRemove={(ep) => ((usage[ep.id]?.length ?? 0) > 0 ? setRemoving(ep) : onDeleteEndpoint(ep.id))}
               onTest={onTestEndpoint}
+              planLimits={planLimits}
               adminPolicy={adminPolicy}
               disabled={disabled}
             />
@@ -646,6 +661,7 @@ export function AIModelsPanel(props: AIModelsPanelProps) {
         computeNodes={computeNodes}
         adminPolicy={adminPolicy}
         baseUrl={baseUrl}
+        planLimits={planLimits}
       />
 
       <ConfirmDialog

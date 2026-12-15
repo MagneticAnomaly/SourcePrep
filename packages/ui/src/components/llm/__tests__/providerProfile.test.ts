@@ -10,8 +10,8 @@
  * the scheduler treats the endpoint once saved); this is what stops them
  * drifting. Add a case to the fixture before changing either.
  */
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   endpointHost,
@@ -22,6 +22,8 @@ import {
   type ProviderTable,
 } from '../providerProfile';
 import { providerOffersAuto, type PlanLimitsTable } from '../PlanDropdown';
+import { capacitySummary, planTableKey, usesCloudPlan } from '../models/provider-capacity';
+import { isCloudEndpoint } from '../models/roles';
 
 const REPO = resolve(__dirname, '../../../../../..');
 const TABLE = JSON.parse(
@@ -145,5 +147,41 @@ describe('host parsing', () => {
     expect(resolveProviderProfile(empty, 'openai-compatible', 'http://127.0.0.1:1234/v1')).toEqual({
       tableKey: 'local_server', isCloud: false, capacityModel: 'local', label: 'local_server',
     });
+  });
+});
+
+describe('UI single-authority hygiene', () => {
+  function walkTs(dir: string, out: string[] = []): string[] {
+    for (const entry of readdirSync(dir)) {
+      if (entry === '__tests__' || entry === 'node_modules' || entry === 'stories') continue;
+      const full = join(dir, entry);
+      if (statSync(full).isDirectory()) {
+        walkTs(full, out);
+      } else if (/\.(ts|tsx)$/.test(entry) && !/\.(test|stories)\.(ts|tsx)$/.test(entry)) {
+        out.push(full);
+      }
+    }
+    return out;
+  }
+
+  it('keeps no duplicate provider-to-table-key or cloud-provider maps outside providerProfile.ts', () => {
+    const uiSrc = resolve(__dirname, '../../..');
+    const files = walkTs(uiSrc);
+    const forbidden = /\b(TABLE_KEYS|PROVIDER_TO_TABLE_KEY|PROVIDER_NEEDS_CLOUD_PLAN|CLOUD_PROVIDERS)\b/;
+    const offenders = files.filter((file) => {
+      if (file.endsWith('/providerProfile.ts')) return false;
+      return forbidden.test(readFileSync(file, 'utf-8'));
+    });
+    expect(offenders).toEqual([]);
+  });
+
+  it('delegates provider-capacity helpers and roles.isCloudEndpoint to providerProfile', () => {
+    expect(usesCloudPlan('openai', 'https://api.openai.com/v1', TABLE)).toBe(true);
+    expect(usesCloudPlan('openai-compatible', 'http://localhost:1234/v1', TABLE)).toBe(false);
+    expect(usesCloudPlan('openai-compatible', 'https://openrouter.ai/api/v1', TABLE)).toBe(true);
+    expect(planTableKey('google', 'https://generativelanguage.googleapis.com', TABLE)).toBe('google_gemini');
+    expect(isCloudEndpoint({ id: '1', name: 'Local', provider: 'openai-compatible', url: 'http://127.1:1234/v1' })).toBe(false);
+    expect(isCloudEndpoint({ id: '2', name: 'OR', provider: 'openai-compatible', url: 'https://openrouter.ai/api/v1' })).toBe(true);
+    expect(capacitySummary({ id: '2', name: 'OR', provider: 'openai-compatible', url: 'https://openrouter.ai/api/v1', plan_tier: 'auto', cloud_concurrency: 0 }, TABLE)).toBe('adaptive capacity');
   });
 });

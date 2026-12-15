@@ -290,7 +290,7 @@ def test_healthy_row_is_clearly_faster_than_base(saved_endpoints, monkeypatch) -
         "max_concurrent": 10,
         "rpm": None,
         "retry_after_window": False,
-        "latency_sim_s": 0.4,
+        "latency_sim_s": 2.0,
     }
     branch = _run_branch(
         saved_endpoints,
@@ -322,7 +322,7 @@ def test_blocker2_pre153_hydrated_320_does_not_flood_takes_10(
         cloud_concurrency=0,
         n_items=200,
         provider_factory=lambda: InMemoryCloudProvider(
-            max_concurrent=10, latency_sim_s=1.0,
+            max_concurrent=10, latency_sim_s=2.0,
         ),
         pre_seed_fn=lambda: concurrency_store().save(
             "cloud:sim", "__default__", ceiling=320, algo_version=0,

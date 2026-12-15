@@ -16,6 +16,8 @@
  */
 
 import type { EndpointTestResult, LLMConfig, LLMSlotConfig, SavedEndpoint } from '../../../types';
+import type { ProviderTable } from '../providerProfile';
+import { usesCloudPlan } from './provider-capacity';
 
 export type RoleKey =
   | 'small_model'
@@ -229,22 +231,18 @@ export function isCloudModelName(model: string): boolean {
   return /[:-]cloud$/.test(model);
 }
 
-export function isCloudEndpoint(ep: SavedEndpoint | undefined): boolean {
+export function isCloudEndpoint(ep: SavedEndpoint | undefined, table?: ProviderTable): boolean {
   if (!ep) return false;
-  if (ep.provider === 'ollama' || ep.provider === 'lm-studio') {
-    try {
-      const host = new URL(ep.url).hostname.toLowerCase();
-      return host === 'ollama.com' || host.endsWith('.ollama.com');
-    } catch {
-      return false;
-    }
-  }
-  return true;
+  return usesCloudPlan(ep.provider, ep.url, table);
 }
 
 /** Whether calls for this endpoint+model leave the machine. */
-export function runsInCloud(ep: SavedEndpoint | undefined, model: string | undefined): boolean {
-  return isCloudEndpoint(ep) || (!!model && isCloudModelName(model));
+export function runsInCloud(
+  ep: SavedEndpoint | undefined,
+  model: string | undefined,
+  table?: ProviderTable,
+): boolean {
+  return isCloudEndpoint(ep, table) || (!!model && isCloudModelName(model));
 }
 
 // ── Status ──────────────────────────────────────────────────────

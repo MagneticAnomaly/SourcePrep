@@ -471,7 +471,7 @@ def validate_concepts_swarm(
     report.effective_max_workers = pool_size
     gave_up = threading.Event()
     abort_fn = getattr(llm, "_abort_requested", None)
-    if callable(abort_fn) and abort_fn():
+    if callable(abort_fn) and abort_fn() is True:
         report.unvalidated = len(pre_built)
         report.aborted_workers = len(pre_built)
         report.elapsed_seconds = time.time() - t0
@@ -627,7 +627,7 @@ def _validate_one(
     if gave_up is not None and gave_up.is_set():
         raise LLMRequestAborted("validate swarm gave up before this worker started")
     abort_fn = getattr(llm, "_abort_requested", None)
-    if callable(abort_fn) and abort_fn():
+    if callable(abort_fn) and abort_fn() is True:
         raise LLMRequestAborted("validate swarm aborted before this worker started")
     system, user = build_validate_prompt(
         candidate=candidate,

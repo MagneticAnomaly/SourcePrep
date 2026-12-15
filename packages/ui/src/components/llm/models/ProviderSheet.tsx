@@ -6,15 +6,15 @@ import type { AdminPolicy, ComputeNode, EndpointTestResult, LLMProvider, SavedEn
 import { Button } from '../../primitives/Button';
 import { Select } from '../../primitives/Select';
 import { PlanDropdown, type PlanLimitsTable } from '../PlanDropdown';
+import { mapProviderToTableKey, providerNeedsCloudPlan } from '../providerProfile';
 import { ProbeButton } from '../ProbeButton';
 import {
   PROVIDER_TYPES,
   defaultUrlFor,
   isLocalProviderType,
-  isOllamaCloudUrl,
   needsApiKey,
   ollamaCloudTier,
-  planTableKey,
+  usesCloudPlan,
 } from './provider-capacity';
 
 export interface ProviderSheetProps {
@@ -30,6 +30,7 @@ export interface ProviderSheetProps {
   computeNodes?: ComputeNode[];
   adminPolicy?: AdminPolicy | null;
   baseUrl?: string;
+  planLimits?: PlanLimitsTable | null;
 }
 
 interface Form {
@@ -95,12 +96,14 @@ export function ProviderSheet({
   computeNodes,
   adminPolicy,
   baseUrl,
+  planLimits: externalPlanLimits,
 }: ProviderSheetProps) {
   const uid = useId();
   const [form, setForm] = useState<Form>(() => formFrom(endpoint, initialType, initialUrl));
   const [testing, setTesting] = useState(false);
   const [result, setResult] = useState<EndpointTestResult | null>(null);
-  const [planLimits, setPlanLimits] = useState<PlanLimitsTable | null>(null);
+  const [fetchedLimits, setFetchedLimits] = useState<PlanLimitsTable | null>(null);
+  const planLimits = externalPlanLimits ?? fetchedLimits;
   const panelRef = useRef<HTMLDivElement>(null);
   const openerRef = useRef<HTMLElement | null>(null);
 
@@ -126,9 +129,9 @@ export function ProviderSheet({
       .then((r) => r.json())
       .then((body) => {
         const data = body?.data ?? body;
-        setPlanLimits(data && typeof data === 'object' && 'providers' in data ? (data as PlanLimitsTable) : null);
+        setFetchedLimits(data && typeof data === 'object' && 'providers' in data ? (data as PlanLimitsTable) : null);
       })
-      .catch(() => setPlanLimits(null));
+      .catch(() => setFetchedLimits(null));
   }, [open, planLimits, baseUrl]);
 
   if (!open) return null;
@@ -159,10 +162,13 @@ export function ProviderSheet({
     });
   };
 
-  const ollamaCloud = form.provider === 'ollama' && isOllamaCloudUrl(form.url);
-  const local = isLocalProviderType(form.provider) && !ollamaCloud;
-  const showCapacity = ollamaCloud || local;
-  const keyNeeded = needsApiKey(form.provider, form.url);
+  const isCloud = planLimits
+    ? providerNeedsCloudPlan(planLimits, form.provider, form.url)
+    : usesCloudPlan(form.provider, form.url);
+  const ollamaCloud = form.provider === 'ollama' && isCloud;
+  const local = !isCloud;
+  const showCapacity = isCloud || isLocalProviderType(form.provider) || local;
+  const keyNeeded = needsApiKey(form.provider, form.url, planLimits ?? undefined);
   const name = form.name.trim() || suggestName(form);
   const canSubmit = !!form.url.trim();
 
@@ -171,9 +177,11 @@ export function ProviderSheet({
     provider: form.provider,
     url: form.url.trim(),
     api_key: form.apiKey.trim() || undefined,
-    local_concurrency: showCapacity ? form.localConcurrency : 1,
-    cloud_concurrency: form.provider === 'ollama' ? form.cloudConcurrency : 0,
-    plan_tier: showCapacity ? (ollamaCloud ? form.planTier : undefined) : 'auto',
+    local_concurrency: local ? form.localConcurrency : 1,
+    cloud_concurrency: (isCloud || form.provider === 'ollama') ? form.cloudConcurrency : 0,
+    plan_tier: isCloud
+      ? (form.planTier ?? (!ollamaCloud && form.cloudConcurrency === 0 ? 'auto' : undefined))
+      : undefined,
     compute_node_id: form.computeNodeId || null,
   });
 
@@ -303,16 +311,16 @@ export function ProviderSheet({
           {showCapacity && (
             <section className="space-y-3 border-t border-border-subtle pt-5">
               <h3 className="text-sm font-medium text-text">Capacity</h3>
-              {ollamaCloud ? (
+              {isCloud ? (
                 planLimits ? (
                   <PlanDropdown
-                    providerKey={planTableKey(form.provider, form.url)}
+                    providerKey={mapProviderToTableKey(planLimits, form.provider, form.url)}
                     value={form.planTier}
                     customConcurrent={form.cloudConcurrency}
                     limits={planLimits}
                     onChange={({ plan_tier, cloud_concurrency }) => set({ planTier: plan_tier || undefined, cloudConcurrency: cloud_concurrency })}
                   />
-                ) : (
+                ) : ollamaCloud ? (
                   <Field id={`${uid}-par`} label="Ollama Cloud concurrency" hint={`Ollama Cloud plan: ${ollamaCloudTier(form.cloudConcurrency || 1)}`}>
                     <Select
                       id={`${uid}-par`}
@@ -333,6 +341,8 @@ export function ProviderSheet({
                       ]}
                     />
                   </Field>
+                ) : (
+                  <p className="text-xs text-text-muted">Auto-managed adaptive concurrency (ceiling: {form.cloudConcurrency > 0 ? form.cloudConcurrency : 'Auto'}).</p>
                 )
               ) : (
                 <div className="grid grid-cols-2 gap-3">
