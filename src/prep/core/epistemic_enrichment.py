@@ -942,24 +942,48 @@ class EpistemicEnricher(HoldAwareMixin, Worker):
                 endpoint_url=ep_url,
             )
 
-            # Phase 127: respect soft-holds.  If this (project, endpoint)
-            # is held (exclusive on another project, or swarm window
-            # draining ours), raise HoldPausedError.  In-flight calls
-            # finish naturally; ``run()`` catches the exception, logs
-            # once, and breaks the loop so the caller can checkpoint
-            # and resume on the next run.  Raising (not returning None)
-            # disambiguates transient pause from permanent failure so
-            # held workers do NOT trip circuit breakers.
-            if self._hold_paused():
-                self._raise_hold_paused()
+            from .llm_client import answer_was_cut
 
-            text, tokens = self.llm.generate(
-                prompt, system=EPISTEMIC_SYSTEM, num_predict=num_predict, num_ctx=num_ctx,
-                json_mode=False, think=False,
-                max_chars=TASK_MAX_CHARS["epistemic"],
-            )
-            _call_elapsed = _time.monotonic() - _call_start
-            logger.info("[Epistemic] LLM responded for %s in %.1fs (%d tokens)", file_path, _call_elapsed, tokens)
+            max_chars = TASK_MAX_CHARS["epistemic"]
+            for attempt in (1, 2):
+                # Phase 127: respect soft-holds.  If this (project, endpoint)
+                # is held (exclusive on another project, or swarm window
+                # draining ours), raise HoldPausedError.  In-flight calls
+                # finish naturally; ``run()`` catches the exception, logs
+                # once, and breaks the loop so the caller can checkpoint
+                # and resume on the next run.  Raising (not returning None)
+                # disambiguates transient pause from permanent failure so
+                # held workers do NOT trip circuit breakers.
+                if self._hold_paused():
+                    self._raise_hold_paused()
+
+                text, tokens = self.llm.generate(
+                    prompt, system=EPISTEMIC_SYSTEM, num_predict=num_predict, num_ctx=num_ctx,
+                    json_mode=False, think=False,
+                    max_chars=max_chars,
+                )
+                _call_elapsed = _time.monotonic() - _call_start
+                logger.info("[Epistemic] LLM responded for %s in %.1fs (%d tokens)", file_path, _call_elapsed, tokens)
+                meta = getattr(self.llm, "last_response_meta", None)
+                if not (isinstance(meta, dict) and answer_was_cut(meta)):
+                    break
+                # The parser closes a cut answer by hand. The row that makes has no tech_debt,
+                # no staleness_risk and the default confidence, and it would replace the
+                # fuller row the file has. So ask once more with twice the room.
+                if attempt == 2:
+                    logger.warning(
+                        "Deep reasoning answer for %s was cut again after %d characters; saving no row",
+                        file_path, len(text),
+                    )
+                    return None
+                if num_ctx:
+                    num_ctx += num_predict
+                num_predict, max_chars = 2 * num_predict, 2 * max_chars
+                logger.warning(
+                    "Deep reasoning answer for %s was cut after %d characters; asking again with an "
+                    "output limit of %d tokens and %d characters",
+                    file_path, len(text), num_predict, max_chars,
+                )
         except HoldPausedError:
             # Phase 127: pause is not a failure — bubble up to ``run()``.
             raise

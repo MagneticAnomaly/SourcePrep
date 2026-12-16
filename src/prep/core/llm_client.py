@@ -221,7 +221,10 @@ STREAM_WHITESPACE_RUN_LIMIT = 1_000
 # How a response says its answer stopped before the model was done: the output token limit
 # as OpenAI-compatible servers, Anthropic and Gemini name it, and the client's own stop on
 # a run of whitespace.
-_CUT_FINISH_REASONS = frozenset({"length", "max_tokens", "MAX_TOKENS", "whitespace_run"})
+# "max_chars" and "repetition" are the client's own: the output monitor ended the answer.
+_CUT_FINISH_REASONS = frozenset({
+    "length", "max_tokens", "MAX_TOKENS", "whitespace_run", "max_chars", "repetition",
+})
 
 
 def _connection_was_dropped(exc: BaseException) -> bool:
@@ -276,6 +279,8 @@ class OutputMonitor:
     def __init__(self, max_chars: int = 0):
         self.max_chars = max_chars  # 0 = unlimited
         self.buffer = ""
+        # Why feed() said to stop: "max_chars" or "repetition". Empty while it has not.
+        self.stopped_for = ""
         self._check_interval = 500  # chars between repetition checks
         self._last_check_len = 0
 
@@ -290,6 +295,7 @@ class OutputMonitor:
 
         # Guard 1: Absolute length limit
         if self.max_chars and buf_len > self.max_chars:
+            self.stopped_for = "max_chars"
             return True, f"Output exceeded max_chars ({self.max_chars})"
 
         # Guard 2: Repetition detection (check every _check_interval chars)
@@ -297,6 +303,7 @@ class OutputMonitor:
             self._last_check_len = buf_len
             abort, reason = self._check_repetition()
             if abort:
+                self.stopped_for = "repetition"
                 return True, reason
 
         return False, ""
@@ -336,8 +343,9 @@ TASK_MAX_CHARS = {
     "audit": 15_000,
     "group_reasoning": 8_000,
     "augmentation": 2_000,
-    # One file's enrichment answer. The 80 answers in the 2026-12-15 Labor Ethics baseline
-    # run from 1,234 to 9,423 characters; a cap below that cuts complete answers.
+    # One file's enrichment answer. deepseek-v4-pro's answers for Labor Ethics stop near
+    # 9,400 characters only because 2,048 output tokens end there; the SubQ model's answer
+    # for one long document passes 12,000. The enricher asks again with twice this cap.
     "epistemic": 12_000,
 }
 
@@ -1671,6 +1679,18 @@ class LLMClient:
             
             text = "".join(text_parts)
             thinking = "".join(thinking_parts)
+            if done_reason == "length" and text.strip():
+                # Ollama counts thinking and answer together and does not say how many were thinking.
+                _log_answer_cut_at_limit(self.model, int(effective_num_predict or 0), output_tokens, 0, text)
+            # If aborted due to repetition, truncate to the good content
+            if aborted and monitor:
+                whole = len(text)
+                text = monitor.truncate_to_good_content()
+                logger.info("Truncated output from %d to %d chars (%s)",
+                            len(monitor.buffer), len(text), abort_reason)
+                if len(text) < whole:
+                    # The answer came whole, so passing the character cap alone cuts nothing.
+                    done_reason = monitor.stopped_for
             self._thread_local.last_response_meta = {
                 "finish_reason": done_reason,
                 "completion_tokens": output_tokens,
@@ -1678,14 +1698,6 @@ class LLMClient:
                 "provider": self.provider,
                 "endpoint_id": self.endpoint_id,
             }
-            if done_reason == "length" and text.strip():
-                # Ollama counts thinking and answer together and does not say how many were thinking.
-                _log_answer_cut_at_limit(self.model, int(effective_num_predict or 0), output_tokens, 0, text)
-            # If aborted due to repetition, truncate to the good content
-            if aborted and monitor:
-                text = monitor.truncate_to_good_content()
-                logger.info("Truncated output from %d to %d chars (%s)",
-                            len(monitor.buffer), len(text), abort_reason)
             # Ollama's new engine (Sept 2025+) puts thinking model output
             # in a separate "thinking" field.  For qwen3.5, deepseek-r1,
             # and other reasoning models, the JSON answer may land in
@@ -1944,7 +1956,9 @@ class LLMClient:
                         self.model, whitespace_run, len(text),
                     )
                 elif aborted_loop and monitor:
+                    # The stream was left before its finish reason and its usage chunk.
                     text = monitor.truncate_to_good_content()
+                    finish_reason = monitor.stopped_for
                     logger.info("Truncated streamed output (%s)", abort_reason)
             else:
                 data = resp.json()
