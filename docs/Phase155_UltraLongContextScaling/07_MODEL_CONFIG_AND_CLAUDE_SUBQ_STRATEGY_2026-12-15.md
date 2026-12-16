@@ -2,6 +2,7 @@
 
 Date: 2026-12-15, 20:16 EST
 Follows: [`06_BENCHMARK_SETUP_AND_DEFERRED_2026-12-15.md`](06_BENCHMARK_SETUP_AND_DEFERRED_2026-12-15.md)
+Reviewed: [`08_RUN_CAPTURE_AND_COMPARE_2026-12-15.md`](08_RUN_CAPTURE_AND_COMPARE_2026-12-15.md) lists what in this document was checked against the code and Anthropic's API reference. The claim in section 5 that Claude runs in `coordinator_model` with no code changes does not hold, and the coordinator cost in section 3 is about ten times the measured volume.
 
 This document records the December 2026 model research, slot-by-slot cost math for adding a direct Anthropic API key alongside Ollama Cloud and Subquadratic, Anthropic prompt caching findings from the codebase, the small-slot comparison between `glm-5.3-flash:cloud` and Claude Haiku 5.5, and the output-bound swarm analysis comparing SubQ Savant against Claude Opus on 1M to 4M codebases.
 

@@ -1,6 +1,6 @@
 # Run capture and comparison tools
 
-Date: 2026-12-15, 20:40 EST
+Date: 2026-12-15, 20:32 EST, with the check of 07 added at 20:37 EST
 Follows: [`06_BENCHMARK_SETUP_AND_DEFERRED_2026-12-15.md`](06_BENCHMARK_SETUP_AND_DEFERRED_2026-12-15.md) and [`07_MODEL_CONFIG_AND_CLAUDE_SUBQ_STRATEGY_2026-12-15.md`](07_MODEL_CONFIG_AND_CLAUDE_SUBQ_STRATEGY_2026-12-15.md)
 
 Two commands measure a pipeline run and compare two runs. They were built for the Labor Ethics run on `subq-savant-1.4`, and the later runs in 07 (Claude on the coordinator slot, a larger repo) use them unchanged with another label. No pipeline code changed, so the daemon does not need a restart.
@@ -82,12 +82,30 @@ All four are read by the pipeline today. The budget figures were computed the sa
 
 Not settings today: the reasoning effort per slot or stage, and the constants in `src/prep/core/prompt_budget.py` (the 0.85 input fraction, the 16,000-token reasoning floor, the 0.8 fill factor on output).
 
-## 07 read against this
+## 07 checked against the code and the API reference
 
-* 07's first next step is the same run, with the same slots. Nothing in it blocks the run.
-* 07 section 6 says an always-reasoning model has 39K to 49K usable output tokens per call. The computed figure is 49,536 (65,536 less the 16,000 floor), which gives the 66 to 113 items above.
-* 07's model prices, context sizes and benchmark scores were not checked here. They do not affect this run. Check them when a Claude endpoint is added.
-* 07's proposed `cacheable_prefix` change and the Test and Production presets are not needed for this run and were not built.
+Checked on 2026-12-15 at 20:37 EST. The Claude facts are from Anthropic's API reference as bundled with Claude Code (its model table is dated 2026-11-03). No request was sent to Anthropic, and no Anthropic endpoint is saved in the settings.
+
+What holds:
+
+* Every code citation in 07 points at what it says: the slot timeouts (`server.py:646`), the frontier slots (`server.py:562`), mapped mode (`server.py:762`), the catalogue's window thresholds (`augmenter.py:1815`, `:1866`, `:1900`), the swarm triggers, the output-bounded batch sizes, and the Anthropic request path (`llm_client.py:1764`, `:1781`, `:1790`). One detail 07 leaves out: with a window between 200K and 1M tokens the catalogue reads 600 lines per file, not 4,000.
+* The Claude model ids, the 1M window, the 128K output cap and the prices match the reference, including Haiku 5.5's step above 100K input tokens and the cache-read prices.
+* The cost arithmetic for the code and large slots matches the baseline counts: $0.19 and $0.01 for inferred edges on Sonnet and Haiku, $18 and $36 for the large slot on Sonnet and Opus, uncached and before thinking tokens.
+* The three Ollama Cloud models it names are in the Default Ollama endpoint's model list.
+* Section 6's 39K to 49K usable output tokens per call on Savant: the computed figure is 49,536.
+
+What does not hold:
+
+* "No code changes are required to run Claude in `coordinator_model`." The Anthropic branch (`src/prep/core/llm_client.py:1753-1792`) sends `temperature` on every request. The default is 0.1 and the coordinator passes 0.4 and 0.5. The reference says Claude Opus 5.5 answers any sampling parameter with a 400, and Claude Sonnet 5.5 and Haiku 5.5 answer any non-default value with a 400. The branch does not strip the parameter and does not tolerate that 400.
+* "`swarm_orchestrator.py:374-380` forces `think=False` ... so structured JSON returns quickly." The Anthropic branch reads neither `think` nor `reasoning_effort`. It sends no `thinking` and no `output_config.effort`, so the model thinks at its default effort (high on Sonnet 5.5, medium on Opus 5.5), and neither model accepts `thinking: disabled`. Thinking tokens count against `max_tokens` and bill as output, and the branch records `reasoning_tokens` as 0.
+* The capability catalog has no entry for any Claude 5 model. `resolve_caps` returns no window, no output cap and reasoning `unknown` for `claude-sonnet-5-5` and `claude-opus-5-5`, and the cost estimator finds no price, so the comparison report would show "not recorded" for a Claude run's cost. The endpoint's context-window override that 07 recommends covers the window only. The listing parser does not read `max_input_tokens`, the field Anthropic's Models API returns. The catalog's entries for Claude 4.6 and 4.7 say 200K where the reference says 1M.
+* The caching minimums. 07 gives 1,024 tokens for Sonnet and Opus and 2,048 for Haiku. The reference gives 512 for the Claude 5 models, and says to check the caching documentation before relying on that. 07's conclusion stands either way, because the batched system prompts are 57 to 328 tokens.
+* The coordinator's cost. 07 estimates $1 to $2 on Sonnet and $2 to $4 on Opus for a repo of this size. In the baseline the coordinator's model made 4 calls outside the catalogue stage, 2 in group reasoning and 2 in clustering, with 29,966 input and 5,763 output tokens. That is $0.12 at Sonnet 5.5 prices and $0.24 at Opus 5.5 prices, before thinking tokens. The small and coordinator slots held the same model in that run, so reading those 4 calls as the coordinator's is an inference from the stages they ran in. Atlas was skipped, and the concepts stage made no call on that model.
+* 07's large-slot input total is 8,225,813. The captured calls sum to 8,226,212.
+
+Not checked: the benchmark scores, the time-to-first-token figures, and the prices of the non-Claude pay-per-token models.
+
+None of this affects the Savant run. The first three items under "What does not hold" have to be fixed before the run in 07's second next step, Claude on the coordinator slot. The `cacheable_prefix` change and the Test and Production presets that 07 proposes are not needed for either run and were not built.
 
 ## Limits of the tools
 
@@ -101,5 +119,6 @@ Not settings today: the reasoning effort per slot or stage, and the constants in
 * A command or dashboard control that sets `model_overrides`.
 * A reasoning effort setting per slot or stage.
 * Reading the 429 body's code in `llm_client.py`.
+* Making the Anthropic request path work with the Claude 5 models: no `temperature`, an effort chosen from the slot and from `think`, catalog entries with prices, and recorded reasoning tokens. Needed before any Claude run.
 * Sending the blind sheet to a judge model and scoring the answers.
 * A second baseline of PowerMateReborn on the current slots, if that project is used.
