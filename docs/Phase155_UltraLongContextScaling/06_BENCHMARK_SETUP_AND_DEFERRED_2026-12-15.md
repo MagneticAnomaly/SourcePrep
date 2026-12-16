@@ -78,3 +78,37 @@ The PowerMateReborn baseline predates Wave 3. A comparison that isolates the mod
 * `af9dfdde` and `833f3469` were not read line by line by the external reviewer beyond the R5 change, and the full suite was not re-run at the tip.
 * `main` is not pushed.
 * The Archeology pipeline: see the 04 handoff.
+
+## Comparison plan: deepseek and Savant on the Deep reasoning slot
+
+Baseline, Labor Ethics on the current slots (2026-12-15, 13.2 minutes). The repo is about 0.8M tokens of tracked text. Token counts are from `GET /projects/{id}/token-usage`, saved as `token_usage.json` beside each snapshot. The route's numbers may be cumulative per project, so the SubQ run's figures are the difference from this file.
+
+| Stage | Slot | Input tokens | Output tokens |
+| :--- | :--- | ---: | ---: |
+| catalogue | small | 864,666 | 20,347 |
+| inferred_edges | code | 84,008 | 2,512 |
+| enrichment | large | 892,955 | 42,920 |
+| group_reasoning | large | 42,566 | 12,398 |
+| clustering | large | 3,602,596 | 17,167 |
+| deepening | large | 396,567 | 13,816 |
+| concepts | large | 997,963 | 43,816 |
+| audit | large | 2,293,565 | 27,842 |
+
+The stages on the large slot sent 8.2M input tokens and received 158K. Swarm stages include the coordinator's tokens.
+
+What to capture from the SubQ run: the `.sourceprep/` snapshot, `token_usage.json`, the scheduler status (limit reached, held ceiling), and the daemon log for the run.
+
+What to compare:
+
+1. Mechanics. Calls per stage, the largest prompt per stage, cached tokens, reasoning tokens against visible output, wall time per stage, cost, the count and code of each 429. No failed stage and no stage with zero output.
+2. Noise. Catalogue and inferred edges keep their models, so their outputs should match the baseline closely. How much they differ is the run-to-run noise to read the rest against.
+3. Output per large-slot stage, file by file against the baseline: coverage, length, how many cross-file references resolve to a real file or symbol, module count and membership, concept count after dedup and anchor verification rate, audit findings that cite a real file and line.
+4. A blind pairwise read of a sample (20 files, plus the concepts and the audit) by a model that is in neither run, and by Eric.
+
+Limit of this test: deepseek's 1M window already holds nearly all of Labor Ethics, so it compares the models at about equal visibility. A repo between 1M and 3.5M tokens is needed to test the window. DebateHaus is about 2.8M tokens of tracked text (raw bytes divided by 3.5, before index exclusions). LinuxBrain is about 6M, which needs two passes on Savant.
+
+Not confirmed in Subquadratic's documentation:
+
+* The catalog caps Savant's output at 65,536 tokens. The Chat Completions and Models pages state only that input plus `max_tokens` must fit the 4M window. The cap decides how many calls a per-file stage needs.
+* Whether cached input counts against the 5M input limits. Nothing read says it is exempt.
+* The Models page, in its Markdown form, shows Savant's prices as Free. The catalog has $0.10 input, $0.01 cached and $0.50 output per million tokens.
