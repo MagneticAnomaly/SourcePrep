@@ -11,7 +11,7 @@ import Payloads from './portfolio/Payloads';
 import { mockupReveal } from './portfolio/mockups';
 import { panels } from './portfolio/panels-data';
 import { EffectComposer, Bloom } from '@react-three/postprocessing';
-import { Terminal, Smartphone, Lock, Activity, Shield, ArrowRight, XSquare, ExternalLink } from 'lucide-react'; // MessageSquare parks with the FAQ block (CommLink)
+import { Terminal, Smartphone, Lock, Activity, Shield, ArrowRight, XSquare, ExternalLink, Mail } from 'lucide-react'; // MessageSquare parks with the FAQ block (CommLink)
 import { useGSAP } from '@gsap/react';
 import { ScrollHUD } from './ScrollHUD';
 import { STOPS, ceresPoseAtProgress } from './stops';
@@ -463,6 +463,38 @@ function Manifesto() {
   );
 }
 
+// Contact buttons, in display order. Each is an app-icon-shaped tile holding
+// one glyph. To add a network, add an entry here (and its mark to BRAND_PATHS
+// if it is a brand).
+//
+// The email address is deliberately not shown as text: it lives only in the
+// href. TODO(Eric): questions@magneticanomaly.llc must be CREATED in the
+// hosting panel before it can receive mail, tracked in
+// docs/email-strategy/MASTER_EMAIL_AUDIT.md
+const CONTACT_LINKS = [
+  { label: 'Email', href: 'mailto:questions@magneticanomaly.llc', icon: 'mail' },
+  { label: 'LinkedIn', href: 'https://www.linkedin.com/in/ericbintner/', icon: 'linkedin' },
+  { label: 'GitHub', href: 'https://github.com/EricBintner', icon: 'github' },
+];
+
+// Brand marks as filled 24x24 paths, drawn in currentColor. lucide's own
+// brand icons are deprecated outlines, so these are the marks themselves.
+const BRAND_PATHS = {
+  linkedin:
+    'M20.447 20.452h-3.554v-5.569c0-1.328-.027-3.037-1.852-3.037-1.853 0-2.136 1.445-2.136 2.939v5.667H9.351V9h3.414v1.561h.046c.477-.9 1.637-1.85 3.37-1.85 3.601 0 4.267 2.37 4.267 5.455v6.286zM5.337 7.433c-1.144 0-2.063-.926-2.063-2.065 0-1.138.92-2.063 2.063-2.063 1.14 0 2.064.925 2.064 2.063 0 1.139-.925 2.065-2.064 2.065zm1.782 13.019H3.555V9h3.564v11.452z',
+  github:
+    'M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12',
+};
+
+function ContactGlyph({ icon }) {
+  if (icon === 'mail') return <Mail aria-hidden="true" className="w-6 h-6" strokeWidth={1.75} />;
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className="w-6 h-6">
+      <path d={BRAND_PATHS[icon]} />
+    </svg>
+  );
+}
+
 function CommLink() {
   // PARKED (2026-09-21): Formspree contact form + FAQ hidden until the
   // questions@magneticanomaly.llc mailbox exists (recorded in
@@ -501,26 +533,38 @@ function CommLink() {
   return (
     <>
       <div id="gap-to-commlink" className="h-[150vh] pointer-events-none" />
-      <section id="commlink" className="w-full py-12 sm:py-16 px-4 sm:pl-6 sm:pr-36 lg:px-36 xl:px-6 relative z-10">
-        <div className="max-w-3xl mx-auto rounded-2xl border border-white/10 bg-[#030305]/80 backdrop-blur-[8px] px-6 py-5 sm:px-8 sm:py-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-5 transition-colors duration-300 hover:border-white/15">
-          <div className="min-w-0 text-left">
-            <h2 className="font-sans font-bold text-xl sm:text-2xl text-ice tracking-wide leading-tight">
-              Contact
-            </h2>
-            <p className="font-mono text-xs sm:text-sm text-telemetry/90 mt-1.5 leading-relaxed">
-              Questions or collaborations.
-            </p>
-          </div>
-          {/* Email intentionally HIDDEN behind the button — it lives only in
-              the href. TODO(Eric): questions@magneticanomaly.llc must be
-              CREATED in the hosting panel before it can receive mail —
-              tracked in docs/email-strategy/MASTER_EMAIL_AUDIT.md */}
-          <a
-            href="mailto:questions@magneticanomaly.llc"
-            className="group inline-flex items-center justify-center w-full sm:w-auto px-6 py-3 rounded-xl bg-white/5 hover:bg-titan border border-white/10 hover:border-titan text-titan hover:text-void font-mono text-xs font-bold uppercase tracking-widest transition-colors duration-200 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-titan focus-visible:ring-offset-2 focus-visible:ring-offset-void"
-          >
-            Email <ArrowRight className="w-4 h-4 ml-2 group-hover:translate-x-0.5 transition-transform" />
-          </a>
+      <section id="commlink" className="w-full py-12 sm:py-16 px-4 sm:pl-6 sm:pr-36 lg:px-36 xl:px-6 relative z-10 overflow-x-clip">
+        <div className="relative mx-auto w-fit flex flex-col sm:flex-row items-center gap-5 sm:gap-8">
+          {/* Legibility scrim: the same feathered pool the portfolio copy sits
+              on (Payloads.jsx), in place of a boxed card. Two crossed linear
+              masks hold it at full strength behind the heading and buttons
+              and fade it to nothing well before its own edge, so it draws no
+              shape over the planet. */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none -z-10 absolute -inset-x-[45%] -inset-y-[60%] sm:-inset-y-[110%] bg-[rgba(3,3,5,0.72)] [mask-image:linear-gradient(to_right,transparent,black_23%,black_77%,transparent),linear-gradient(to_bottom,transparent,black_23%,black_77%,transparent)] [mask-composite:intersect] [-webkit-mask-composite:source-in]"
+          />
+          <h2 className="font-sans font-bold text-xl sm:text-2xl text-ice tracking-wide leading-tight">
+            Contact
+          </h2>
+          <ul className="flex items-center gap-3">
+            {CONTACT_LINKS.map((link) => {
+              const external = !link.href.startsWith('mailto:');
+              return (
+                <li key={link.label}>
+                  <a
+                    href={link.href}
+                    aria-label={link.label}
+                    title={link.label}
+                    {...(external ? { target: '_blank', rel: 'noreferrer' } : {})}
+                    className="flex items-center justify-center w-14 h-14 rounded-[22%] border border-white/10 bg-[#030305]/85 text-titan transition-colors duration-200 hover:bg-titan hover:border-titan hover:text-void focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-titan focus-visible:ring-offset-2 focus-visible:ring-offset-void"
+                  >
+                    <ContactGlyph icon={link.icon} />
+                  </a>
+                </li>
+              );
+            })}
+          </ul>
         </div>
 
         {/* PARKED (2026-09-21): FAQ + secure contact form. Uncomment the
