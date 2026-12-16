@@ -574,7 +574,7 @@ function CommLink() {
         <h2 className="sr-only">Contact</h2>
         {/* The section is pinned at the centre of the window (st-commlink),
             but the row does not sit there: st-contact-links in App's useGSAP
-            shifts it to rest near the bottom edge, then scrolls it away. */}
+            holds it near the bottom edge, then plays it out in place. */}
         <ContactButtons id="contact-links" size="lg" className="mx-auto w-fit" />
 
         {/* PARKED (2026-09-21): FAQ + secure contact form. Uncomment the
@@ -1400,24 +1400,31 @@ export default function App() {
 
     // --- 7b. CONTACT BUTTONS (their own stop inside the Contact pin) ---
     // The pin above is the Contact stop's timeline and is left alone: 1500px
-    // with #commlink held at the centre of the window. The buttons are in
-    // view for less of it. They ride in with the page, stop near the bottom
-    // edge once they are fully in view, hold, then scroll up and off the top
-    // at page speed, leaving as the Directory's top edge comes in at the
-    // bottom. (Held to the end of the pin, they left with the app tiles right
-    // under them.)
-    //
-    // The row is moved inside the section by a y offset: where the row should
-    // be on screen, minus where the section is. Both come from the scroll
-    // position and the pin's measured start and end, so the offset is exact
-    // at any scroll position, in either direction, and after a nav jump.
+    // with #commlink held at the centre of the window. The buttons do not
+    // sit at the centre and are not there for all of it. They ride in with
+    // the page, stop near the bottom edge once they are fully in view, and
+    // stay put. Shortly before the Directory comes in under them they play
+    // out where they stand, left to right, and they play back in if the
+    // page is scrolled back up. (Held to the end of the pin, they scrolled
+    // off with the app tiles right under them.)
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const contactLinksY = gsap.quickSetter("#contact-links", "y", "px");
-    let contactLinksAt = null; // scroll position -> y offset; rebuilt on refresh
+    const contactLinksOut = gsap.timeline({ paused: true }).to("#contact-links li", {
+      autoAlpha: 0,
+      x: reduceMotion ? 0 : 16,
+      duration: 0.3,
+      ease: "power2.in",
+      stagger: 0.07
+    });
+    let contactLinks = null; // measured on refresh
+    let contactLinksGone = false;
     const measureContactLinks = () => {
       const pin = ScrollTrigger.getById("st-commlink");
       const section = document.getElementById("commlink");
       const row = document.getElementById("contact-links");
-      if (!pin || !section || !row) { contactLinksAt = null; return; }
+      const directory = document.getElementById("gap-to-footer");
+      const firstTile = document.querySelector("#system-index a");
+      if (!pin || !section || !row || !directory || !firstTile) { contactLinks = null; return; }
       const vh = window.innerHeight;
       const rowH = row.offsetHeight;
       const sectionH = section.offsetHeight;
@@ -1425,31 +1432,47 @@ export default function App() {
       const rowInSection = row.offsetTop + rowH / 2 - sectionH / 2;
       // Resting place: the row's bottom edge this far above the window's.
       const restGap = Math.min(88, Math.max(40, Math.round(vh * 0.09)));
-      const restCenter = vh - restGap - rowH / 2;
-      // Where the section's centre is on screen: rising with the page, held
-      // at the middle for the pin, then rising again.
-      const sectionCenter = (scroll) =>
-        vh / 2 + Math.max(0, pin.start - scroll) - Math.max(0, scroll - pin.end);
-      // Scroll position at which the row, riding in, reaches its resting place.
-      const stopAt = pin.start - (restCenter - vh / 2 - rowInSection);
-      // The Directory's top edge reaches the bottom of the window here. The
-      // row should be clear of the top edge by then, and it needs `travel`
-      // px of scroll to get there from rest. It always holds until a little
-      // past the pin's start, where a nav click to Contact lands; in a very
-      // tall window that makes it leave a little after the Directory enters.
+      // How far below its own place that is while the section is pinned.
+      const drop = vh - restGap - rowH / 2 - (vh / 2 + rowInSection);
+      // The Directory's top edge reaches the bottom of the window here, and
+      // its first tile this much later.
       const directoryEnters = pin.end - (vh - sectionH) / 2;
-      const travel = restCenter + rowH / 2 + 8;
-      const leaveAt = Math.max(directoryEnters - travel, pin.start + 120);
-      contactLinksAt = (scroll) => {
-        const natural = sectionCenter(scroll) + rowInSection;
-        const wanted = scroll <= stopAt ? natural
-          : scroll <= leaveAt ? restCenter
-            : restCenter - (scroll - leaveAt);
-        return wanted - natural;
+      const tileEnters = directoryEnters
+        + firstTile.getBoundingClientRect().top - directory.getBoundingClientRect().top;
+      // Play out early enough to finish before that at an ordinary scroll
+      // speed, but never before a little past the pin's start, where a nav
+      // click to Contact lands.
+      const lead = Math.min(360, Math.max(200, vh * 0.3));
+      contactLinks = {
+        // Scroll position at which the row, riding in, reaches its resting place.
+        stopAt: pin.start - drop,
+        drop,
+        outAt: Math.max(directoryEnters - lead, pin.start + 120),
+        tileEnters
       };
     };
     const placeContactLinks = (self) => {
-      if (contactLinksAt) contactLinksY(contactLinksAt(self.scroll()));
+      if (!contactLinks) return;
+      const scroll = self.scroll();
+      // Position. Up to stopAt the row rides with the section (offset 0).
+      // From there the section keeps rising to its pin while the row is
+      // pushed down by the same amount, so it stands still; once the section
+      // is pinned the offset stays at `drop`.
+      contactLinksY(Math.min(contactLinks.drop, Math.max(0, scroll - contactLinks.stopAt)));
+      // Presence. During a nav flight the content is faded out, so set the
+      // state outright rather than play it unseen into the fade-in.
+      const gone = scroll >= contactLinks.outAt;
+      if (gone !== contactLinksGone) {
+        contactLinksGone = gone;
+        if (isNavigatingRef.current) contactLinksOut.pause().progress(gone ? 1 : 0);
+        else if (gone) contactLinksOut.timeScale(1).play();
+        else contactLinksOut.timeScale(1).reverse();
+      }
+      // A fast scroll can bring the first tile in before the play-out ends:
+      // finish it then, so the two are never on screen together.
+      if (gone && scroll >= contactLinks.tileEnters && contactLinksOut.progress() < 1) {
+        contactLinksOut.pause().progress(1);
+      }
     };
     ScrollTrigger.create({
       id: "st-contact-links",
@@ -1481,7 +1504,6 @@ export default function App() {
     // syncFooterLinks reads the reveal tween's own progress: that is where
     // the footer is drawn, and the raw scroll position runs up to a second
     // ahead of it (scrub: 1).
-    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     gsap.set("#footer-links li", { autoAlpha: 0, x: reduceMotion ? 0 : 16 });
     const footerLinksIn = gsap.timeline({ paused: true }).to("#footer-links li", {
       autoAlpha: 1,
