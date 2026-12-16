@@ -1,4 +1,4 @@
-import type { CliScript } from '@prep/ui';
+import type { CliScript } from '../../components/console/cli-types';
 
 export type DemoTool =
   | 'prep'
