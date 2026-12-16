@@ -9,13 +9,12 @@ export default function sitemap(): MetadataRoute.Sitemap {
   const routes = [
     '',
     '/download',
-    '/setup',
     '/pricing',
+    '/compare',
     '/faq',
+    '/research',
     '/security',
     '/changelog',
-    '/blog',
-    '/research',
     '/terms',
   ].map((route) => ({
     url: `${baseUrl}${route}`,

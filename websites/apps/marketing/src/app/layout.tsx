@@ -23,7 +23,7 @@ const productSchema = {
   "name": "SourcePrep",
   "operatingSystem": "macOS, Windows",
   "applicationCategory": "DeveloperApplication",
-  "description": "Epistemic codebase intelligence engine designed for autonomous agents and AI-assisted development. It creates a structural code graph using Rust to map imports, call chains, and symbol hierarchies for sophisticated context.",
+  "description": "Structural codebase context MCP server for Claude Code, Codex, Cursor, Windsurf, and any MCP client. Maps imports, call chains, and symbol hierarchies into a local code index that runs with local/private LLMs (Ollama) or cloud BYOK.",
   "offers": {
     "@type": "Offer",
     "price": "0",
@@ -33,13 +33,13 @@ const productSchema = {
 export const metadata: Metadata = {
   metadataBase: new URL('https://sourceprep.io'),
   title: {
-    default: 'SourcePrep - Epistemic Code Context',
+    default: 'SourcePrep - Structural Codebase Context MCP Server',
     template: '%s | SourcePrep'
   },
-  description: 'Deep structural codebase tracing and epistemic context for autonomous agents and intelligent workflows.',
+  description: 'Structural codebase context MCP server for Claude Code, Codex, Cursor, Windsurf, and any MCP client. Keeps your code index local and runs with local/private LLMs or cloud BYOK.',
   openGraph: {
-    title: 'SourcePrep - Epistemic Code Context',
-    description: 'Deep structural codebase tracing and epistemic context for autonomous agents and intelligent workflows.',
+    title: 'SourcePrep - Structural Codebase Context MCP Server',
+    description: 'Structural codebase context MCP server for Claude Code, Codex, Cursor, Windsurf, and any MCP client. Keeps your code index local and runs with local/private LLMs or cloud BYOK.',
     url: 'https://sourceprep.io',
     siteName: 'SourcePrep',
     images: [
@@ -55,8 +55,8 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'SourcePrep - Epistemic Code Context',
-    description: 'Deep structural codebase tracing and epistemic context for autonomous agents and intelligent workflows.',
+    title: 'SourcePrep - Structural Codebase Context MCP Server',
+    description: 'Structural codebase context MCP server for Claude Code, Codex, Cursor, Windsurf, and any MCP client. Keeps your code index local and runs with local/private LLMs or cloud BYOK.',
     images: ['/images/og-image.png'],
   },
   icons: {

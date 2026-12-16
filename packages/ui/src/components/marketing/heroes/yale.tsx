@@ -34,7 +34,7 @@ export function YaleHero({ isBetaMode }: { isBetaMode: boolean }) {
             <p className="font-sans text-base text-text leading-relaxed mb-6" >
               An MCP server that maps your entire codebase — imports, call chains, symbol hierarchies — and delivers deep structural intelligence to Claude Code, Antigravity, Cursor, Paperclip and any MCP-compatible tool.
             </p>
-            <a href="#" className="font-sans font-medium text-primary hover:underline underline-offset-4 decoration-2 flex items-center gap-1">
+            <a href="https://docs.sourceprep.io" className="font-sans font-medium text-primary hover:underline underline-offset-4 decoration-2 flex items-center gap-1">
               Documentation <ArrowRight className="w-3 h-3" />
             </a>
           </div>
@@ -92,7 +92,7 @@ export function YaleHero({ isBetaMode }: { isBetaMode: boolean }) {
                   </Button>
                 )}
                 <Button className="hidden md:flex md:justify-start md:px-0 md:bg-transparent md:text-text md:hover:bg-transparent md:hover:text-primary md:shadow-none md:border-none md:h-auto md:py-2" variant="outline" asChild>
-                  <a href="/docs">
+                  <a href="https://docs.sourceprep.io">
                     <Code className="w-4 h-4 mr-2" />
                     Documentation
                   </a>
