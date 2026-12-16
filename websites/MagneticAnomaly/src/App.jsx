@@ -1326,6 +1326,35 @@ export default function App() {
       }
     });
 
+    // --- 9. WORDMARK HAND-OFF ---
+    // The footer carries the same MAGNETIC ANOMALY wordmark, so the fixed one
+    // at the top slides off the top edge while the footer rises into view, and
+    // comes back when the footer leaves. The footer only clears the bottom
+    // edge at the very end of st-footer-reveal: for a section s tall and a
+    // footer f tall, over the last s*f/(s+f) px of scroll.
+    // It has its own trigger, not a second tween on st-footer-reveal, because
+    // a Directory nav click hard-syncs that one to its end. The wordmark sits
+    // outside #content-layer and stays visible during the flight, so a
+    // hard-sync would make it vanish in one frame; here it eases out instead.
+    gsap.to("#wordmark", {
+      yPercent: -100,
+      ease: "none",
+      scrollTrigger: {
+        id: "st-wordmark-exit",
+        trigger: "#gap-to-footer",
+        start: () => {
+          const section = document.getElementById("gap-to-footer");
+          const footer = section && section.querySelector("footer");
+          if (!footer) return "bottom bottom+=100";
+          const s = section.offsetHeight;
+          const f = footer.offsetHeight;
+          return `bottom bottom+=${Math.round((s * f) / (s + f))}`;
+        },
+        end: "bottom bottom",
+        scrub: 1
+      }
+    });
+
     return () => smoother.kill(); // gsap.context revert tears down triggers on its own
   }, { scope: appContainer });
 

@@ -32,15 +32,21 @@ function Wordmark() {
 
   return (
     <div
-      className={`fixed top-0 z-50 whitespace-nowrap pt-[max(1.5rem,env(safe-area-inset-top))] transition-all duration-500 ${
+      className={`fixed top-0 z-50 whitespace-nowrap transition-all duration-500 ${
         scrolled
           ? 'left-6' // docked left — the same 24px the px-6 padding used to give
           : 'left-1/2 -translate-x-1/2' // centered on load, slides left on scroll
       }`}
     >
-      <h1 className="font-sans font-bold text-sm sm:text-lg tracking-widest text-ice">
-        MAGNETIC ANOMALY
-      </h1>
+      {/* The top padding lives on this inner element so the scroll-driven exit
+          (st-wordmark-exit in App.jsx) can slide it off the top edge by its own
+          height. GSAP writes its transform here, never on the outer element,
+          whose transform and transition belong to the docking above. */}
+      <div id="wordmark" className="pt-[max(1.5rem,env(safe-area-inset-top))]">
+        <h1 className="font-sans font-bold text-sm sm:text-lg tracking-widest text-ice">
+          MAGNETIC ANOMALY
+        </h1>
+      </div>
     </div>
   );
 }
