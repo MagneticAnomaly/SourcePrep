@@ -27,14 +27,19 @@ from typing import Any
 import pytest
 
 from prep.core.epistemic_enrichment import EpistemicEnricher, EpistemicEntry
-from prep.core.llm_client import TASK_MAX_CHARS, LLMClient, answer_was_cut
+from prep.core.llm_client import TASK_MAX_CHARS, LLMClient, answer_was_cut, batched_max_chars
 from tests.test_p155h_cut_batch_answers import (
     CLIENT_LOG,
     ENRICH_LOG,
+    _answer,
+    _complete,
     _doc_nodes,
+    _doc_tier,
+    _files_asked,
     _messages,
     _pieces,
     _Resp,
+    _rows_for,
     _Stream,
     _subq_client,
     _wire,
@@ -327,3 +332,29 @@ class TestOneFileAnswerStoppedAtTheCharacterCap:
 
         assert len(one.sent) == 2
         assert one.row is None
+
+
+# ── A batch of documents, stream stopped at the batch's character cap ───────────────────
+
+
+class TestBatchedAnswerStoppedAtTheCharacterCap:
+    def test_the_half_written_entry_is_asked_for_again(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+        tier = _doc_tier(tmp_path, monkeypatch, 3)
+        rows = _rows_for(tier, [1, 2, 3])
+        for row in rows:
+            row["cross_references"] = [{"target": "README.md", "relationship": "references", "context": _words(1_500)}]
+        cap = batched_max_chars("epistemic", 3)
+        # The cap falls inside the third entry.
+        assert len(_answer(rows[:2])) < cap < len(_answer(rows))
+        tier.answer_with([
+            _Stream(_pieces(_answer(rows))),
+            _complete(_rows_for(tier, [3], note="second answer", renumber=True)),
+        ])
+
+        tier.run()
+
+        assert len(tier.sent) == 2
+        assert _files_asked(tier.sent[1]) == [tier.paths[2]]
+        assert tier.summary(3) == f"Summary of {tier.paths[2]} from the second answer."
+        assert (tier.done, tier.failed) == (3, 0)
+
