@@ -48,7 +48,14 @@ export default {
     //          desktop-width window, and also a tablet-width one that is
     //          short — there, stacking would leave the device a sliver.
     //          Below `split` the portfolio stacks copy over device.
+    //   tiles  the Directory shows its apps as a grid of tiles, not a list
+    //          of rows: from sm up, and on an upright phone that is wide
+    //          and tall enough for two columns of three (the Max and Plus
+    //          sizes; a regular phone is not). Used bare, since nothing
+    //          screen-prefixed sets the same properties; `md:short:` still
+    //          sorts after it.
     plugin(({ addVariant }) => {
+      addVariant('tiles', '@media (min-width: 640px), (min-width: 410px) and (min-height: 700px)');
       addVariant('short', '@media (max-height: 760px)');
       addVariant('split', '@media (min-width: 1024px), (min-width: 768px) and (max-height: 760px)');
     }),

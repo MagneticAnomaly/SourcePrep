@@ -656,11 +656,14 @@ function DirectoryFooter() {
     .filter((p) => p.status === 'live')
     .map((p) => ({ name: p.name, icon: p.icon, url: p.url, tagline: p.tagline }));
 
-  // From sm (640px) up the apps are a grid of near-square tiles filled DOWN
-  // each column in turn. Normally that is two columns: 5 apps sit 3 + 2 with
-  // the sixth cell empty, and 6 sit 3 + 3. Below sm, a phone held upright,
-  // two columns leave too little width for a tile, so it is a single list of
-  // rows: icon, then name and tagline beside it.
+  // Where the `tiles` variant matches (tailwind.config.js) the apps are a
+  // grid of near-square tiles filled DOWN each column in turn. Normally that
+  // is two columns: 5 apps sit 3 + 2 with the sixth cell empty, and 6 sit
+  // 3 + 3. `tiles` is every window from sm (640px) up, and an upright phone
+  // at least 410px wide and 700px tall: the Max and Plus sizes. On a smaller
+  // phone two columns of three do not fit above the footer (narrower, the
+  // taglines run to four lines; lower, there is no height for three rows),
+  // so there it is a single list of rows: icon, then name and tagline.
   //
   // Neither has a button: the whole tile or row is the link. A tile is the
   // app icon with the name and tagline under it. Three rows of tiles need a
@@ -674,12 +677,18 @@ function DirectoryFooter() {
   // room, down to 3rem. 14rem is the footer plus the section's padding and
   // some slack; 7.1875rem is everything else in one row: the tile's padding
   // and border, the name, a two-line tagline, and the gap to the next row.
+  // (On a phone the taglines take three lines, and the shorter footer there
+  // makes up the difference.)
+  //
+  // The height is dvh where the browser has it. On a phone vh is the height
+  // with the browser's bars tucked away, about 85px more than is on screen
+  // while they show, and tiles sized from it would run under the footer.
   // Up to 6 apps fit one screen in any window 560px tall or more. A seventh
   // adds a row, which fits only from about 780px tall (and not at all between
   // 560 and 700): raise the column counts before adding one.
   const gridRows = Math.ceil(apps.length / 2);
   const gridRowsShort = Math.ceil(apps.length / 3);
-  const gridIcon = 'clamp(3rem, calc((100vh - 14rem) / var(--dir-rows) - 7.1875rem), 5.5rem)';
+  const gridIcon = (height) => `clamp(3rem, calc((${height} - 14rem) / var(--dir-rows) - 7.1875rem), 5.5rem)`;
 
   return (
     // Single full-viewport final screen ("fake full-screen" container) holding
@@ -688,7 +697,12 @@ function DirectoryFooter() {
     // and mobile without pushing the top apps off-screen.
     <section
       id="gap-to-footer"
-      className="relative z-10 w-full min-h-screen min-h-[100dvh] flex flex-col justify-between overflow-clip"
+      // The section is one visible screen tall. `supports-[…]:` is what makes
+      // dvh win: written as two plain classes, Tailwind emitted min-h-screen
+      // after min-h-[100dvh], so the section was 100vh. On a phone that is the
+      // height with the browser's bars tucked away, about 40px more than is
+      // on screen in Safari, and the footer's last line sat below the fold.
+      className="relative z-10 w-full min-h-screen supports-[height:100dvh]:min-h-[100dvh] flex flex-col justify-between overflow-clip"
     >
       {/* pr-36 keeps the list clear of the stop rail on the right. The grid is
           wide enough to reach it at every desktop width, so the old xl:px-6
@@ -696,10 +710,10 @@ function DirectoryFooter() {
           symmetric so the grid sits centered. */}
       <div className="flex-1 flex flex-col items-center justify-center w-full px-4 sm:pl-6 sm:pr-36 xl:px-36 pt-14 sm:pt-16 pb-4 sm:pb-5">
         {/* Tiles are up to 15rem wide: two columns and a gap, or three in a low window. */}
-        <div id="system-index" className="max-w-3xl sm:max-w-[30.75rem] md:short:max-w-[46.5rem] w-full relative z-20">
+        <div id="system-index" className="max-w-3xl tiles:max-w-[30.75rem] md:short:max-w-[46.5rem] w-full relative z-20">
           <div
-            style={{ '--dir-rows-tall': gridRows, '--dir-rows-short': gridRowsShort, '--dir-icon': gridIcon }}
-            className="grid grid-cols-1 gap-2 [--dir-rows:var(--dir-rows-tall)] md:short:[--dir-rows:var(--dir-rows-short)] sm:grid-flow-col sm:grid-cols-2 md:short:grid-cols-3 sm:grid-rows-[repeat(var(--dir-rows),minmax(0,1fr))] sm:gap-3"
+            style={{ '--dir-rows-tall': gridRows, '--dir-rows-short': gridRowsShort, '--dir-icon-vh': gridIcon('100vh'), '--dir-icon-dvh': gridIcon('100dvh') }}
+            className="grid grid-cols-1 gap-2 [--dir-rows:var(--dir-rows-tall)] md:short:[--dir-rows:var(--dir-rows-short)] [--dir-icon:var(--dir-icon-vh)] supports-[height:100dvh]:[--dir-icon:var(--dir-icon-dvh)] tiles:grid-flow-col tiles:grid-cols-2 md:short:grid-cols-3 tiles:grid-rows-[repeat(var(--dir-rows),minmax(0,1fr))] tiles:gap-3"
           >
             {apps.map((app) => (
               <a
@@ -707,16 +721,16 @@ function DirectoryFooter() {
                 href={app.url}
                 target="_blank"
                 rel="noreferrer"
-                className="flex items-center gap-3 px-3 py-2.5 sm:flex-col sm:items-start sm:p-4 rounded-2xl border border-white/5 bg-[#030305]/80 backdrop-blur-[7px] transition-colors duration-300 hover:border-white/15 hover:bg-[#030305]/90"
+                className="flex items-center gap-3 px-3 py-2.5 tiles:flex-col tiles:items-start tiles:p-4 rounded-2xl border border-white/5 bg-[#030305]/80 backdrop-blur-[7px] transition-colors duration-300 hover:border-white/15 hover:bg-[#030305]/90"
               >
-                <div className="w-10 h-10 sm:w-[var(--dir-icon)] sm:h-[var(--dir-icon)] aspect-square rounded-xl sm:rounded-[22%] overflow-hidden bg-void border border-white/10 shrink-0">
+                <div className="w-10 h-10 tiles:w-[var(--dir-icon)] tiles:h-[var(--dir-icon)] aspect-square rounded-xl tiles:rounded-[22%] overflow-hidden bg-void border border-white/10 shrink-0">
                   <img src={app.icon} alt={app.name} className="block w-full h-full object-cover" />
                 </div>
                 <div className="min-w-0">
-                  <h4 className="text-ice font-bold text-sm sm:text-base font-sans tracking-wide leading-tight mb-0.5 sm:mb-1">
+                  <h4 className="text-ice font-bold text-sm tiles:text-base font-sans tracking-wide leading-tight mb-0.5 tiles:mb-1">
                     {app.name}
                   </h4>
-                  <p className="text-telemetry/85 font-mono text-[11px] sm:text-xs leading-snug">
+                  <p className="text-telemetry/85 font-mono text-[11px] tiles:text-xs leading-snug">
                     {app.tagline}
                   </p>
                 </div>
