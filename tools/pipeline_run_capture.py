@@ -42,6 +42,7 @@ import sys
 import time
 import urllib.request
 from collections.abc import Iterable
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -184,17 +185,41 @@ def summarize_calls(calls: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
-def rate_limit_log_lines(snapshot_dir: Path) -> dict[str, Any]:
-    """Count the snapshot's log lines that report a rate limit, with samples."""
+def _log_line_epoch(line: str) -> float | None:
+    """Epoch seconds of a log line's leading ``YYYY-MM-DD HH:MM:SS`` stamp.
+
+    The daemon writes these stamps in the machine's local time.
+    """
+    try:
+        return datetime.strptime(line[:19], "%Y-%m-%d %H:%M:%S").timestamp()
+    except ValueError:
+        return None
+
+
+def rate_limit_log_lines(
+    snapshot_dir: Path, *, since: float | None = None, until: float | None = None,
+) -> dict[str, Any]:
+    """Count the snapshot's log lines that report a rate limit, with samples.
+
+    The index folder keeps the logs of earlier runs. With ``since`` and
+    ``until`` (epoch seconds) only lines stamped inside that window, padded
+    by ``WINDOW_PAD_SEC``, are counted.
+    """
     count = 0
     samples: list[str] = []
     logs = snapshot_dir / "logs"
+    lo = None if since is None or until is None else since - WINDOW_PAD_SEC
+    hi = None if since is None or until is None else until + WINDOW_PAD_SEC
     if logs.is_dir():
         for log in sorted(logs.glob("*.log")):
             try:
                 with log.open("r", errors="replace") as fh:
                     for line in fh:
                         if RATE_LIMIT_LINE.match(line):
+                            if lo is not None and hi is not None:
+                                stamp = _log_line_epoch(line)
+                                if stamp is None or not (lo <= stamp <= hi):
+                                    continue
                             count += 1
                             if len(samples) < RATE_LIMIT_SAMPLES:
                                 samples.append(line.strip()[:240])
@@ -309,7 +334,7 @@ def capture(args: argparse.Namespace) -> Path:
         "project": {k: project.get(k) for k in ("id", "name", "path", "mode")},
         "window": {"since": since, "until": until, "minutes": round((until - since) / 60, 1)},
         "llm_calls": len(calls),
-        "rate_limit_log": rate_limit_log_lines(snapshot),
+        "rate_limit_log": rate_limit_log_lines(snapshot, since=since, until=until),
         "stage_results": {
             name: (status.get(name) or {}).get("stage_results")
             for name in GROUPS if isinstance(status.get(name), dict)

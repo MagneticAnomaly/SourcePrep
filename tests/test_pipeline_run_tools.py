@@ -10,6 +10,7 @@ import argparse
 import json
 import sqlite3
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -243,6 +244,35 @@ def test_rate_limit_log_lines_ignores_prompt_text(tmp_path: Path) -> None:
     found = run_capture.rate_limit_log_lines(index)
     assert found["count"] == 1
     assert "rate-limit retry cap exhausted (429)" in found["samples"][0]
+
+
+def test_rate_limit_log_lines_counts_only_the_run_window(tmp_path: Path) -> None:
+    """The index keeps the logs of earlier runs; their lines are not this run's."""
+    logs = tmp_path / "idx" / "logs"
+    logs.mkdir(parents=True)
+    line = "{stamp} WARNING [prep.core.llm_client] Cloud request rate-limited HTTP 429; waiting 5.38s\n"
+    (logs / "pipeline_earlier.log").write_text(line.format(stamp="2026-12-15 21:15:24"))
+    (logs / "pipeline_this_run.log").write_text(
+        line.format(stamp="2026-12-15 23:30:00") + line.format(stamp="2026-12-16 00:30:00")
+    )
+    since = datetime(2026, 12, 15, 23, 18, 42).timestamp()
+    until = datetime(2026, 12, 16, 0, 20, 38).timestamp()
+
+    found = run_capture.rate_limit_log_lines(tmp_path / "idx", since=since, until=until)
+
+    assert found["count"] == 1
+    assert found["samples"][0].startswith("2026-12-15 23:30:00")
+
+
+def test_rate_limit_log_lines_without_a_window_counts_every_line(tmp_path: Path) -> None:
+    logs = tmp_path / "idx" / "logs"
+    logs.mkdir(parents=True)
+    line = "{stamp} WARNING [prep.core.llm_client] Cloud request rate-limited HTTP 429; waiting 5.38s\n"
+    (logs / "pipeline_a.log").write_text(
+        line.format(stamp="2026-12-15 21:15:24") + line.format(stamp="2026-12-15 23:30:00")
+    )
+
+    assert run_capture.rate_limit_log_lines(tmp_path / "idx")["count"] == 2
 
 
 def test_safe_config_drops_credentials() -> None:
