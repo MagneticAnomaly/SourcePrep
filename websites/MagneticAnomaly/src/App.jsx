@@ -651,20 +651,23 @@ function DirectoryFooter() {
   // panels appear in the directory. All 5 apps are live (Halbert, Applivation,
   // SourcePrep, HomeColab, DebateHaus — DinnerVision is parked in a comment in
   // panels-data.js), so the directory lists 5. If a panel is ever marked
-  // 'placeholder', it is excluded here (no dead "Visit Website" link).
+  // 'placeholder', it is excluded here (no dead link).
   const apps = panels
     .filter((p) => p.status === 'live')
     .map((p) => ({ name: p.name, icon: p.icon, url: p.url, tagline: p.tagline }));
 
-  // Desktop (lg and up) shows the apps as a grid of near-square tiles filled
-  // DOWN each column in turn. Normally that is two columns: 5 apps sit 3 + 2
-  // with the sixth cell empty, and 6 sit 3 + 3. Below lg it stays the
-  // single-column list.
+  // From sm (640px) up the apps are a grid of near-square tiles filled DOWN
+  // each column in turn. Normally that is two columns: 5 apps sit 3 + 2 with
+  // the sixth cell empty, and 6 sit 3 + 3. Below sm, a phone held upright,
+  // two columns leave too little width for a tile, so it is a single list of
+  // rows: icon, then name and tagline beside it.
   //
-  // A tile is the app icon with the name and tagline under it, and no button:
-  // the whole tile is the link. Three rows of tiles need a window about 760px
-  // tall, so in a lower one (`short`) the same tiles sit in three columns
-  // instead: 5 apps as 2 + 2 + 1.
+  // Neither has a button: the whole tile or row is the link. A tile is the
+  // app icon with the name and tagline under it. Three rows of tiles need a
+  // window about 760px tall, so in a lower one (`short`) that is also at
+  // least md wide, the same tiles sit in three columns instead: 5 apps as
+  // 2 + 2 + 1. (Narrower than md, three columns do not fit; a low window
+  // there scrolls, as the list did.)
   //
   // The icon is sized from the window's height and the row count, so the rows
   // fit between the top of the screen and the footer: 5.5rem when there is
@@ -692,11 +695,11 @@ function DirectoryFooter() {
           (safe for a centered 768px list) is gone; from xl the padding is
           symmetric so the grid sits centered. */}
       <div className="flex-1 flex flex-col items-center justify-center w-full px-4 sm:pl-6 sm:pr-36 xl:px-36 pt-14 sm:pt-16 pb-4 sm:pb-5">
-        {/* Tiles are 15rem wide: two columns and a gap, or three in a low window. */}
-        <div id="system-index" className="max-w-3xl lg:max-w-[30.75rem] lg:short:max-w-[46.5rem] w-full relative z-20">
+        {/* Tiles are up to 15rem wide: two columns and a gap, or three in a low window. */}
+        <div id="system-index" className="max-w-3xl sm:max-w-[30.75rem] md:short:max-w-[46.5rem] w-full relative z-20">
           <div
             style={{ '--dir-rows-tall': gridRows, '--dir-rows-short': gridRowsShort, '--dir-icon': gridIcon }}
-            className="grid grid-cols-1 gap-2 sm:gap-2.5 [--dir-rows:var(--dir-rows-tall)] lg:short:[--dir-rows:var(--dir-rows-short)] lg:grid-flow-col lg:grid-cols-2 lg:short:grid-cols-3 lg:grid-rows-[repeat(var(--dir-rows),minmax(0,1fr))] lg:gap-3"
+            className="grid grid-cols-1 gap-2 [--dir-rows:var(--dir-rows-tall)] md:short:[--dir-rows:var(--dir-rows-short)] sm:grid-flow-col sm:grid-cols-2 md:short:grid-cols-3 sm:grid-rows-[repeat(var(--dir-rows),minmax(0,1fr))] sm:gap-3"
           >
             {apps.map((app) => (
               <a
@@ -704,26 +707,19 @@ function DirectoryFooter() {
                 href={app.url}
                 target="_blank"
                 rel="noreferrer"
-                className="group flex items-center justify-between gap-3 sm:gap-4 px-3 py-2.5 sm:px-5 sm:py-3 md:px-6 md:py-3.5 lg:items-start lg:p-4 rounded-2xl border border-white/5 bg-[#030305]/80 backdrop-blur-[7px] transition-colors duration-300 hover:border-white/15 hover:bg-[#030305]/90"
+                className="flex items-center gap-3 px-3 py-2.5 sm:flex-col sm:items-start sm:p-4 rounded-2xl border border-white/5 bg-[#030305]/80 backdrop-blur-[7px] transition-colors duration-300 hover:border-white/15 hover:bg-[#030305]/90"
               >
-                <div className="flex items-center gap-3 sm:gap-4 md:gap-5 lg:flex-col lg:items-start lg:gap-3 min-w-0">
-                  <div className="w-10 h-10 sm:w-11 sm:h-11 md:w-12 md:h-12 lg:w-[var(--dir-icon)] lg:h-[var(--dir-icon)] aspect-square rounded-xl lg:rounded-[22%] overflow-hidden bg-void border border-white/10 shrink-0">
-                    <img src={app.icon} alt={app.name} className="block w-full h-full object-cover" />
-                  </div>
-                  <div className="min-w-0">
-                    <h4 className="text-ice font-bold text-sm sm:text-base md:text-lg lg:text-base font-sans tracking-wide leading-tight mb-0.5 lg:mb-1">
-                      {app.name}
-                    </h4>
-                    <p className="text-telemetry/85 font-mono text-[11px] sm:text-xs md:text-sm lg:text-xs leading-snug">
-                      {app.tagline}
-                    </p>
-                  </div>
+                <div className="w-10 h-10 sm:w-[var(--dir-icon)] sm:h-[var(--dir-icon)] aspect-square rounded-xl sm:rounded-[22%] overflow-hidden bg-void border border-white/10 shrink-0">
+                  <img src={app.icon} alt={app.name} className="block w-full h-full object-cover" />
                 </div>
-                {/* The button belongs to the list only; a grid tile has none. */}
-                <span className="inline-flex lg:hidden items-center justify-center shrink-0 w-9 h-9 sm:w-auto sm:h-auto sm:px-4 sm:py-2 md:px-5 md:py-2.5 rounded-xl bg-white/5 group-hover:bg-white/10 border border-white/10 text-titan font-mono text-[11px] md:text-xs tracking-widest uppercase transition-colors">
-                  <span className="hidden sm:inline">Visit Website</span>
-                  <ArrowRight className="w-4 h-4 sm:ml-2 group-hover:translate-x-0.5 transition-transform" />
-                </span>
+                <div className="min-w-0">
+                  <h4 className="text-ice font-bold text-sm sm:text-base font-sans tracking-wide leading-tight mb-0.5 sm:mb-1">
+                    {app.name}
+                  </h4>
+                  <p className="text-telemetry/85 font-mono text-[11px] sm:text-xs leading-snug">
+                    {app.tagline}
+                  </p>
+                </div>
               </a>
             ))}
           </div>
