@@ -609,12 +609,12 @@ function DirectoryFooter() {
   // A tile is a large app icon beside the name and tagline, with no button:
   // the whole tile is the link. The icon is sized from the window's height
   // and the row count, so the rows fit between the top of the screen and the
-  // footer: 9rem (three times the list's icon) when there is room, down to
-  // 5rem in a low window. 14rem is the footer plus the section's padding and
-  // some slack; 3.625rem is one row's padding, border and gap. Three rows fit
-  // in any window 640px tall or more, four rows from 740px.
+  // footer: 7rem (a little over twice the list's icon) when there is room,
+  // down to 4.5rem in a low window. 14rem is the footer plus the section's
+  // padding and some slack; 3.625rem is one row's padding, border and gap.
+  // Three rows fit in any window 580px tall or more, four rows from 710px.
   const gridRows = Math.ceil(apps.length / 2);
-  const gridIcon = 'clamp(5rem, calc((100vh - 14rem) / var(--dir-rows) - 3.625rem), 9rem)';
+  const gridIcon = 'clamp(4.5rem, calc((100vh - 14rem) / var(--dir-rows) - 3.625rem), 7rem)';
 
   return (
     // Single full-viewport final screen ("fake full-screen" container) holding
@@ -630,7 +630,7 @@ function DirectoryFooter() {
           (safe for a centered 768px list) is gone; from xl the padding is
           symmetric so the grid sits centered. */}
       <div className="flex-1 flex flex-col items-center justify-center w-full px-4 sm:pl-6 sm:pr-36 xl:px-36 pt-14 sm:pt-16 pb-4 sm:pb-5">
-        <div id="system-index" className="max-w-3xl lg:max-w-[56rem] w-full relative z-20">
+        <div id="system-index" className="max-w-3xl lg:max-w-[51rem] w-full relative z-20">
           <div
             style={{ '--dir-rows': gridRows, '--dir-icon': gridIcon }}
             className="grid grid-cols-1 gap-2 sm:gap-2.5 lg:grid-flow-col lg:grid-cols-2 lg:grid-rows-[repeat(var(--dir-rows),minmax(0,1fr))] lg:gap-4"
@@ -643,15 +643,15 @@ function DirectoryFooter() {
                 rel="noreferrer"
                 className="group flex items-center justify-between gap-3 sm:gap-4 px-3 py-2.5 sm:px-5 sm:py-3 md:px-6 md:py-3.5 lg:p-5 rounded-2xl lg:rounded-3xl border border-white/5 bg-[#030305]/80 backdrop-blur-[7px] transition-colors duration-300 hover:border-white/15 hover:bg-[#030305]/90"
               >
-                <div className="flex items-center gap-3 sm:gap-4 md:gap-5 lg:gap-6 min-w-0">
+                <div className="flex items-center gap-3 sm:gap-4 md:gap-5 min-w-0">
                   <div className="w-10 h-10 sm:w-11 sm:h-11 md:w-12 md:h-12 lg:w-[var(--dir-icon)] lg:h-[var(--dir-icon)] aspect-square rounded-xl lg:rounded-[22%] overflow-hidden bg-void border border-white/10 shrink-0">
                     <img src={app.icon} alt={app.name} className="block w-full h-full object-cover" />
                   </div>
                   <div className="min-w-0">
-                    <h4 className="text-ice font-bold text-sm sm:text-base md:text-lg lg:text-2xl font-sans tracking-wide leading-tight mb-0.5 lg:mb-1.5">
+                    <h4 className="text-ice font-bold text-sm sm:text-base md:text-lg lg:text-xl font-sans tracking-wide leading-tight mb-0.5 lg:mb-1">
                       {app.name}
                     </h4>
-                    <p className="text-telemetry/85 font-mono text-[11px] sm:text-xs md:text-sm leading-snug">
+                    <p className="text-telemetry/85 font-mono text-[11px] sm:text-xs md:text-sm lg:text-[13px] leading-snug">
                       {app.tagline}
                     </p>
                   </div>
