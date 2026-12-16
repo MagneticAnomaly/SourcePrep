@@ -1,5 +1,7 @@
 # Marketing Site Audit — Issue Tracking
 
+> **Superseded by:** [MARKETING_SITE_AUDIT_2026-12.md](./MARKETING_SITE_AUDIT_2026-12.md) (2026-12-16 comprehensive audit & `/swarm` cleanup plan). Retained below for historical context from May 2026.
+
 > **First audited:** 2026-05-03
 > **Last updated:** 2026-05-06
 > **Status:** Open issues requiring follow-up
