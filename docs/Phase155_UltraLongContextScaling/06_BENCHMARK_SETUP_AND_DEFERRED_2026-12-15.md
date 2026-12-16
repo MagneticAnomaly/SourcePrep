@@ -7,7 +7,9 @@ Follows: [`05_REVIEW_OF_03_HANDOFF_2026-12-15.md`](05_REVIEW_OF_03_HANDOFF_2026-
 
 The daemon on `:8400` was started at 18:10 EST and reports no source change since.
 
-The Subquadratic endpoint is saved as Auto (`plan_tier: "auto"`, `cloud_concurrency: 0`). It had a saved value of 20. After the save the scheduler slot reads `max_concurrent: 0`, `current_limit: 5`, mode `jumpstart`. The first Savant request should seed it to 10 (`seed_adaptive_initial_limit`); that has not been observed live.
+The Subquadratic endpoint is saved with a custom limit of 10 (`plan_tier: "custom"`, `cloud_concurrency: 10`), the documented default for `subq-savant-1.4` (Eric, 2026-12-15, after reading the provider's documentation below). It had a saved value of 20, and was on Auto for about an hour in between. If the console's Organization page shows another number for this organization, save that number.
+
+After the save the scheduler slot reads `max_concurrent: 10`, `current_limit: 5`, mode `jumpstart`. Capacity is the smaller of the two, so the slot starts 5 wide, doubles to 10 once requests queue and succeed, and cannot pass 10. A daemon restart starts it at 10. Neither has been observed live.
 
 Slots are unchanged, all on the Default Ollama endpoint:
 
