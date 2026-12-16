@@ -8,11 +8,7 @@ export default function Page() {
       <div className="mx-auto max-w-7xl px-6 py-12">
 
         {/* Top Bar */}
-        <div className="flex items-center justify-between border-b border-border pb-6 mb-12">
-          <div className="flex items-center gap-4">
-             <div className="w-3 h-3 bg-error rounded-full animate-pulse"></div>
-             <span className="font-mono text-sm uppercase tracking-widest text-text-subtle">System_Policy: Security_v3.1</span>
-          </div>
+        <div className="flex items-center justify-end border-b border-border pb-6 mb-12">
           <a href="/" className="text-sm font-medium text-text-muted hover:text-primary transition-colors">
             ← Return Home
           </a>
@@ -25,7 +21,7 @@ export default function Page() {
             <div className="sticky top-20 space-y-8">
               <div>
                 <h1 className="text-4xl font-bold tracking-tight text-text mb-2">Security &amp;<br/>Privacy</h1>
-                <p className="text-xs font-mono text-text-subtle">LAST_AUDIT: 2026-07-17</p>
+                <p className="text-xs text-text-subtle">Last updated: December 2026</p>
               </div>
 
               <nav className="space-y-1 border-l border-border-subtle">
@@ -37,11 +33,11 @@ export default function Page() {
               </nav>
 
               <div className="pt-8 border-t border-border-subtle">
-                <Button asChild variant="outline" className="w-full justify-start text-xs font-mono mb-2">
-                  <a href="/terms">VIEW_TERMS_OF_SERVICE</a>
+                <Button asChild variant="outline" className="w-full justify-start text-xs mb-2">
+                  <a href="/terms">Terms of Service</a>
                 </Button>
-                <Button asChild variant="outline" className="w-full justify-start text-xs font-mono">
-                  <a href="mailto:security@sourceprep.io">CONTACT_SEC_TEAM</a>
+                <Button asChild variant="outline" className="w-full justify-start text-xs">
+                  <a href="mailto:security@sourceprep.io">Contact Security Team</a>
                 </Button>
               </div>
             </div>
@@ -50,15 +46,6 @@ export default function Page() {
           {/* Main Content */}
           <div className="lg:col-span-9">
             <div className="bg-surface border border-border shadow-sm rounded-sm overflow-hidden">
-
-              {/* Header */}
-              <div className="bg-surface-raised border-b border-border px-8 py-4 flex justify-between items-center">
-                 <span className="font-mono text-xs font-bold text-primary uppercase">Architecture_Viewer</span>
-                 <div className="flex gap-2">
-                   <div className="w-2 h-2 rounded-full bg-border-subtle"></div>
-                   <div className="w-2 h-2 rounded-full bg-border-subtle"></div>
-                 </div>
-              </div>
 
               <div className="p-8 md:p-12 space-y-16">
 
@@ -75,11 +62,11 @@ export default function Page() {
                     <p className="mt-4 text-sm text-text-muted">
                       SourcePrep runs entirely on localhost. Indexes, embeddings, and configuration are
                       stored locally in <code className="text-xs bg-background border border-border rounded px-1 py-0.5 font-mono">~/.local/share/sourceprep</code> (or
-                      in-project via embedded mode). The OSS daemon and CLI make no network calls — the only
-                      way code context ever leaves your machine is a cloud LLM you explicitly configure
-                      (BYOK). Pro and Teams licenses activated via Lemon Squeezy re-validate the license
-                      key with api.lemonsqueezy.com every 7 days (30-day offline grace before downgrade);
-                      no source code, index data, or usage stats are ever sent.
+                      in-project via embedded mode). The OSS daemon and CLI make no license or telemetry
+                      calls; code context only leaves your machine when you configure a cloud LLM (BYOK).
+                      Pro and Teams licenses activated via Lemon Squeezy re-validate the license key with
+                      api.lemonsqueezy.com every 7 days (30-day offline grace before downgrade); no source
+                      code, index data, or usage stats are ever sent.
                     </p>
                   </div>
                 </section>
@@ -104,7 +91,7 @@ export default function Page() {
                      </div>
                   </div>
                   <p className="text-xs text-text-subtle mt-3">
-                    These guarantees describe the SourcePrep desktop app and the local <code className="text-xs bg-background border border-border rounded px-1 py-0.5 font-mono">prep</code> daemon, which ship no telemetry, crash reporting, or behavioral tracking. This marketing website uses <a href="https://plausible.io/data-policy" className="text-primary underline">Plausible</a> &mdash; a cookieless, EU-hosted, privacy-friendly analytics service that records only anonymous, aggregate page views. No cookies, no cross-site tracking, no personal profiles, and no consent banner required.
+                    These guarantees describe the SourcePrep desktop app and the local <code className="text-xs bg-background border border-border rounded px-1 py-0.5 font-mono">prep</code> daemon, which ship no telemetry, crash reporting, or behavioral tracking. This marketing website uses <a href="https://plausible.io/data-policy" className="text-primary underline">Plausible</a>, a cookieless, EU-hosted, privacy-friendly analytics service that records only anonymous, aggregate page views. No cookies, no cross-site tracking, no personal profiles, and no consent banner required.
                   </p>
                 </section>
 
@@ -118,41 +105,43 @@ export default function Page() {
                   </p>
                   <div className="bg-background text-text-muted p-6 font-mono text-sm rounded-sm overflow-x-auto border border-border">
                     <div className="mb-2 text-text-subtle"># Allowed Outbound Connections</div>
-                    <div className="grid grid-cols-[120px_1fr] gap-4">
+                    <div className="grid grid-cols-[150px_1fr] gap-4">
                        <span className="text-success">api.lemonsqueezy.com</span>
-                       <span>HTTPS / POST /licenses/validate — Pro/Teams revalidation, every 7 days (30-day offline grace)</span>
+                       <span>HTTPS / POST /licenses/validate: Pro/Teams revalidation, every 7 days (30-day offline grace)</span>
 
                        <span className="text-warning">localhost:*</span>
-                       <span>Ollama API (User Controlled / Optional)</span>
+                       <span>Local Ollama API (User Controlled)</span>
 
-                       <span className="text-warning">api.openai...</span>
-                       <span>Cloud LLM (User Controlled / BYOK Only)</span>
+                       <span className="text-warning">Cloud BYOK APIs</span>
+                       <span>Ollama Cloud, Anthropic, OpenAI, or Google (User Controlled / BYOK)</span>
                     </div>
-                    <div className="mt-4 text-text-subtle"># Open-source builds make no license calls — nothing to activate, nothing to verify.</div>
+                    <div className="mt-4 text-text-subtle"># Open-source builds make zero license calls.</div>
                   </div>
                 </section>
 
                 <section id="embedding">
                   <h2 className="text-xl font-bold text-text mb-4 flex items-center gap-3">
-                    <span className="font-mono text-primary text-sm bg-primary/10 px-2 py-1 rounded">04.</span> LLM & Embedding Usage
+                    <span className="font-mono text-primary text-sm bg-primary/10 px-2 py-1 rounded">04.</span> LLM &amp; Embedding Usage
                   </h2>
                   <p className="text-sm text-text-muted leading-relaxed">
-                    SourcePrep&apos;s structural code graph (imports, calls, symbol graphs) and semantic search (via built-in ONNX embeddings) work entirely locally without any external LLM. For deep reasoning and trace enrichment, you may bring your own cloud API keys (BYOK) or connect Ollama locally. We never proxy calls, never store keys, and never mark up
-                    token costs.
+                    SourcePrep pairs built-in local ONNX embeddings and structural code graphs with your
+                    choice of local/private LLMs (Ollama) or cloud/BYOK APIs (Ollama Cloud, Anthropic,
+                    OpenAI, Google), while your code and index stay local on your machine. Your API keys
+                    remain on your device: we never proxy model calls, store keys, or mark up token costs.
                   </p>
                 </section>
 
                 <section id="licensing">
                    <h2 className="text-xl font-bold text-text mb-4 flex items-center gap-3">
-                    <span className="font-mono text-primary text-sm bg-primary/10 px-2 py-1 rounded">05.</span> Offline Verification
+                    <span className="font-mono text-primary text-sm bg-primary/10 px-2 py-1 rounded">05.</span> Licensing &amp; Verification
                   </h2>
                   <p className="text-sm text-text-muted leading-relaxed">
-                    License infrastructure will exist only in the Pro installer. The open-source version
-                    ships with none — no keys, no activation, nothing that could phone home. Pro
-                    activation will be a single online key exchange; after that, SourcePrep will store a
-                    signed Ed25519 license file locally and verify it offline — no periodic phone-home,
-                    no subscription heartbeat. (Pro is coming soon; the current license crypto is being
-                    replaced before launch.)
+                    Open-source builds ship without licensing infrastructure and make zero license calls.
+                    Current Pro and Teams licenses activated via Lemon Squeezy re-validate with{' '}
+                    <code className="text-xs bg-background border border-border rounded px-1 py-0.5 font-mono">api.lemonsqueezy.com</code>{' '}
+                    every 7 days with a 30-day offline grace period, and never send source code, index
+                    data, or usage stats. Fully offline license verification using signed Ed25519 files is
+                    planned for Enterprise and future builds.
                   </p>
                 </section>
 
@@ -162,8 +151,8 @@ export default function Page() {
                   </h2>
                   <p className="text-sm text-text-muted leading-relaxed mb-4">
                     Pro installers will be code-signed and notarized, with SHA-256 checksums accompanying
-                    every release. The open-source version will be built from public source under
-                    Apache 2.0 — you can audit exactly what runs.
+                    every release. The open-source version is built from public source under
+                    Apache 2.0, so you can audit exactly what runs.
                   </p>
                   <div className="p-4 bg-background border border-border rounded-sm font-mono text-xs text-text-muted">
                     $ shasum -a 256 SourcePrep-&lt;version&gt;-mac.dmg<br/>
@@ -189,7 +178,7 @@ export default function Page() {
                   </h2>
                   <p className="text-sm text-text-muted leading-relaxed mb-4">
                     SourcePrep includes a one-click bug report feature (accessible from the dashboard log console).
-                    When you submit a report, here&apos;s exactly what&apos;s included — and what&apos;s not:
+                    When you submit a report, here is what is included and what stays on your machine:
                   </p>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
                     <div className="border border-border bg-surface p-6 rounded-sm">
@@ -218,7 +207,7 @@ export default function Page() {
                     </div>
                   </div>
                   <p className="text-sm text-text-muted leading-relaxed">
-                    Bug reports are previewed before submission — you can review every field. If you&apos;re offline
+                    Bug reports are previewed before submission so you can review every field. If you&apos;re offline
                     or prefer not to send data, the report is saved as a local JSON file you can inspect and
                     email manually to <a href="mailto:support@sourceprep.io" className="text-primary hover:underline">support@sourceprep.io</a>.
                   </p>
@@ -228,7 +217,7 @@ export default function Page() {
 
                 <div className="border-t-4 border-primary pt-12">
                   <h2 className="text-2xl font-bold text-text mb-2">Privacy Policy</h2>
-                  <p className="text-xs font-mono text-text-subtle mb-12">LAST_UPDATED: 2026-07-17</p>
+                  <p className="text-xs text-text-subtle mb-12">Last updated: December 2026</p>
 
                   <div className="space-y-16">
                     <section id="data-collection">
@@ -237,9 +226,8 @@ export default function Page() {
                       </h2>
                       <p className="text-lg leading-relaxed border-l-4 border-primary pl-6 bg-primary/10 py-4 pr-4 text-text mb-6">
                         <strong>Executive Summary:</strong> SourcePrep is a local-first desktop application. Your source code never leaves
-                        your machine unless you explicitly connect a cloud LLM (BYOK). The open-source version collects nothing — unless you choose to
-                        send a bug report or support request. Pro adds one thing: a one-time
-                        license activation. Future hosted tiers (Teams, Enterprise) will have
+                        your machine unless you explicitly connect a cloud LLM (BYOK). The open-source version collects nothing unless you choose to
+                        send a bug report or support request. Pro adds license activation and 7-day validation via Lemon Squeezy. Future hosted tiers (Teams, Enterprise) will have
                         service-specific data terms.
                       </p>
 
@@ -268,10 +256,10 @@ export default function Page() {
                         </div>
                       </div>
                       <p className="mt-3 text-xs text-text-subtle">
-                        * Future hosted Teams sync will store embeddings + graph metadata — never source.
+                        * Future hosted Teams sync stores your shared code index and today includes source content by default. A strip-source-content mode is wired for the client path and planned for the headless CI uploader.
                       </p>
                       <p className="mt-4 text-sm text-text-muted">
-                        The license key and machine ID are Pro only — the open-source version collects
+                        The license key and machine ID apply to Pro and Teams only. The open-source version collects
                         nothing unless you choose to send a bug report or support request. Bug reports and
                         support emails you submit are delivered through <strong className="text-text">Resend</strong>,
                         a US-based email subprocessor, under a data-processing agreement with Standard

@@ -27,9 +27,9 @@ export default function Page() {
           </h1>
           <p className="mt-6 text-xl text-text-muted leading-relaxed">
             The full product is free and open source under Apache 2.0. Paid tiers add
-            convenience — signed installers, hosted team infrastructure, support — never
-            capabilities. Indexing runs locally — your source code never leaves your
-            machine unless you connect a cloud model.
+            convenience such as signed installers, hosted team infrastructure, and support,
+            while keeping every core capability open source. Indexing runs locally, so your
+            source code never leaves your machine unless you connect a cloud model.
           </p>
         </div>
 
@@ -52,11 +52,11 @@ export default function Page() {
               </li>
               <li className="flex items-start gap-2">
                 <span className="text-success mt-0.5">&#10003;</span>
-                <span>Unlimited projects — every capability and prompt ships open source</span>
+                <span>Unlimited projects with full open-source capabilities</span>
               </li>
               <li className="flex items-start gap-2">
                 <span className="text-success mt-0.5">&#10003;</span>
-                <span>Local-first — your code never leaves your machine unless you connect a cloud model</span>
+                <span>Local-first indexing with local Ollama or BYOK cloud APIs</span>
               </li>
               <li className="flex items-start gap-2">
                 <span className="text-success mt-0.5">&#10003;</span>
@@ -203,8 +203,8 @@ export default function Page() {
         <div className="mt-16 text-center space-y-4">
           <h2 className="text-xl font-semibold">Every plan includes</h2>
           <div className="flex flex-wrap justify-center gap-x-8 gap-y-2 text-sm text-text-muted">
-            <span>Private by Design — your context index is yours to control</span>
-            <span>Built-in embeddings — connect to Ollama Cloud or frontier cloud APIs for advanced reasoning</span>
+            <span>Private by Design: your context index stays under your control</span>
+            <span>Runs on local/private LLMs (Ollama) or cloud/BYOK APIs (Ollama Cloud, Anthropic, OpenAI, Google)</span>
             <span>macOS &amp; Windows (Linux planned)</span>
             <span>MCP integration</span>
           </div>

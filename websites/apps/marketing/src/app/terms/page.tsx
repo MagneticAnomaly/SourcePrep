@@ -8,11 +8,7 @@ export default function Page() {
       <div className="mx-auto max-w-7xl px-6 py-12">
 
         {/* Top Bar */}
-        <div className="flex items-center justify-between border-b border-border pb-6 mb-8">
-          <div className="flex items-center gap-4">
-             <div className="w-3 h-3 bg-primary rounded-full"></div>
-             <span className="font-mono text-sm uppercase tracking-widest text-text-subtle">System_Policy: Terms_v2.0_DRAFT</span>
-          </div>
+        <div className="flex items-center justify-end border-b border-border pb-6 mb-8">
           <a href="/" className="text-sm font-medium text-text-muted hover:text-primary transition-colors">
             ← Return Home
           </a>
@@ -24,7 +20,7 @@ export default function Page() {
             Draft
           </span>
           <p className="text-base font-semibold text-text">
-            This revision is pending legal review (Phase 144) and is not yet in effect.
+            This revision is pending legal review and is not yet in effect.
           </p>
         </div>
 
@@ -35,8 +31,8 @@ export default function Page() {
             <div className="sticky top-20 space-y-8">
               <div>
                 <h1 className="text-4xl font-bold tracking-tight text-text mb-2">Terms of<br/>Service</h1>
-                <p className="text-xs font-mono text-text-subtle">DRAFT_UPDATED: 2026-07-17</p>
-                <p className="text-xs font-mono text-warning">STATUS: PENDING_LEGAL_REVIEW</p>
+                <p className="text-xs text-text-subtle">Draft updated: December 2026</p>
+                <p className="text-xs text-warning font-medium mt-1">Status: Pending legal review</p>
               </div>
 
               <nav className="space-y-1 border-l border-border-subtle">
@@ -48,11 +44,11 @@ export default function Page() {
               </nav>
 
               <div className="pt-8 border-t border-border-subtle">
-                <Button asChild variant="outline" className="w-full justify-start text-xs font-mono mb-2">
-                  <a href="/security">VIEW_SECURITY_&amp;_PRIVACY</a>
+                <Button asChild variant="outline" className="w-full justify-start text-xs mb-2">
+                  <a href="/security">Security &amp; Privacy</a>
                 </Button>
-                <Button asChild variant="outline" className="w-full justify-start text-xs font-mono">
-                  <a href="mailto:legal@sourceprep.io">CONTACT_LEGAL</a>
+                <Button asChild variant="outline" className="w-full justify-start text-xs">
+                  <a href="mailto:legal@sourceprep.io">Contact Legal</a>
                 </Button>
               </div>
             </div>
@@ -61,15 +57,6 @@ export default function Page() {
           {/* Main Content */}
           <div className="lg:col-span-9">
             <div className="bg-surface border border-border shadow-sm rounded-sm overflow-hidden">
-
-              {/* Header */}
-              <div className="bg-surface-raised border-b border-border px-8 py-4 flex justify-between items-center">
-                 <span className="font-mono text-xs font-bold text-primary uppercase">Document_Viewer</span>
-                 <div className="flex gap-2">
-                   <div className="w-2 h-2 rounded-full bg-border-subtle"></div>
-                   <div className="w-2 h-2 rounded-full bg-border-subtle"></div>
-                 </div>
-              </div>
 
               <div className="p-8 md:p-12 space-y-16">
 

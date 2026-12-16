@@ -1,8 +1,11 @@
 import { constructMetadata } from '../metadata-helper';
+import { IS_BETA_MODE } from '@/lib/beta';
 
 export const metadata = constructMetadata({
   title: 'Download',
-  description: 'Get SourcePrep for macOS and Windows — free and open source under Apache 2.0. Install with pip or brew, and plug into Cursor, Windsurf, or Claude Code via MCP.',
+  description: IS_BETA_MODE
+    ? 'Get SourcePrep for macOS and Windows, free and open source under Apache 2.0. Request beta access or build from source, and connect Cursor, Windsurf, or Claude Code via MCP.'
+    : 'Get SourcePrep for macOS and Windows, free and open source under Apache 2.0. Install with pip or brew, and plug into Cursor, Windsurf, or Claude Code via MCP.',
   path: '/download',
 });
 
