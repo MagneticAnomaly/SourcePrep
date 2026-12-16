@@ -111,6 +111,46 @@ class LLMOutputTruncatedError(RuntimeError):
         self.provider = provider
 
 
+_LOW_EFFORT_SLOTS = ("small", "code")
+_HIGH_EFFORT_SLOTS = ("large", "coordinator", "frontier_archeology", "frontier_archeology_coordinator")
+
+
+def _reasoning_effort_for(
+    caps: Any,
+    *,
+    think: bool | None,
+    slot: str | None,
+    explicit: str | None,
+) -> str | None:
+    """The reasoning effort to request for one call, or None for the provider's default.
+
+    An explicit effort wins. Otherwise ``think`` decides, then the model slot: the small
+    and code slots ask for low effort, the large, coordinator and frontier slots for high.
+    ``think=False`` asks for "none"; for a model that cannot stop reasoning the clamp
+    turns that into the lowest effort it supports.
+    """
+    from prep.core.model_capabilities import clamp_reasoning_effort
+
+    desired = explicit.strip().lower() if explicit else None
+    supported = caps.reasoning.supported_efforts
+    if desired is None and caps.reasoning.mode in ("always", "optional") and supported:
+        if think is False:
+            desired = "none"
+        elif think is True:
+            desired = "high"
+        elif slot in _LOW_EFFORT_SLOTS:
+            desired = "low"
+        elif slot in _HIGH_EFFORT_SLOTS:
+            desired = "high"
+    if not desired:
+        return None
+    if supported:
+        return clamp_reasoning_effort(desired, supported)
+    if explicit and desired != "none":
+        return desired
+    return None
+
+
 def _normalize_openai_v1_base(endpoint_url: str) -> str:
     """Ensure ``endpoint_url`` ends with ``/v1`` without duplicating ``/v1/v1``."""
     base = (endpoint_url or "").strip().rstrip("/")
@@ -1450,7 +1490,6 @@ class LLMClient:
 
         elif effective_provider in ("openai", "openai-compatible"):
             from prep.core.model_capabilities import (
-                clamp_reasoning_effort,
                 is_parameter_unsupported,
                 parse_context_limit_from_error,
                 parse_unsupported_param_from_error,
@@ -1475,8 +1514,9 @@ class LLMClient:
             payload: Dict[str, Any] = {
                 "model": self.model,
                 "messages": messages,
-                "temperature": temperature,
             }
+            if caps.accepts_temperature and not is_parameter_unsupported(ep_key, self.model, "temperature"):
+                payload["temperature"] = temperature
 
             effective_max_tokens = int(num_predict or 0)
             if caps.reasoning.mode == "always" and effective_max_tokens > 0:
@@ -1503,24 +1543,11 @@ class LLMClient:
                 payload["response_format"] = {"type": "json_object"}
 
             if not is_parameter_unsupported(ep_key, self.model, "reasoning_effort"):
-                desired_effort = reasoning_effort.strip().lower() if reasoning_effort else None
-                if desired_effort is None and caps.reasoning.mode in ("always", "optional") and caps.reasoning.supported_efforts:
-                    slot_tag = getattr(self, "_model_slot", None)
-                    if think is False:
-                        desired_effort = "none"
-                    elif think is True:
-                        desired_effort = "high"
-                    elif slot_tag in ("small", "code"):
-                        desired_effort = "low"
-                    elif slot_tag in ("large", "coordinator", "frontier_archeology", "frontier_archeology_coordinator"):
-                        desired_effort = "high"
-                if desired_effort:
-                    if caps.reasoning.supported_efforts:
-                        clamped = clamp_reasoning_effort(desired_effort, caps.reasoning.supported_efforts)
-                        if clamped:
-                            payload["reasoning_effort"] = clamped
-                    elif reasoning_effort and desired_effort != "none":
-                        payload["reasoning_effort"] = desired_effort
+                effort = _reasoning_effort_for(
+                    caps, think=think, slot=getattr(self, "_model_slot", None), explicit=reasoning_effort,
+                )
+                if effort:
+                    payload["reasoning_effort"] = effort
 
             headers: Dict[str, str] = {
                 "Content-Type": "application/json",
@@ -1751,16 +1778,47 @@ class LLMClient:
             return text, tokens
         
         elif effective_provider == "anthropic":
+            from prep.core.model_capabilities import (
+                is_parameter_unsupported,
+                parse_unsupported_param_from_error,
+                record_unsupported_parameter,
+                resolve_caps,
+            )
+            from prep.core.prompt_budget import ALWAYS_REASONING_MIN_OUTPUT
+
             self._thread_local.last_response_meta = {}
+            caps = resolve_caps(
+                self.endpoint_id, self.model,
+                provider=self.provider, endpoint_url=self.endpoint_url,
+            )
+            ep_key = self.endpoint_id or self.endpoint_url
             messages = []
             messages.append({"role": "user", "content": prompt})
+
+            # Thinking tokens count against max_tokens, and this branch never switches
+            # thinking off: Claude Opus 5.5 and Sonnet 5.5 reject ``thinking: disabled``.
+            max_tokens = int(num_predict or 0)
+            if caps.reasoning.mode == "always":
+                max_tokens = max(max_tokens, ALWAYS_REASONING_MIN_OUTPUT)
+            if caps.max_output:
+                max_tokens = min(max_tokens, caps.max_output)
 
             payload: Dict[str, Any] = {
                 "model": self.model,
                 "messages": messages,
-                "max_tokens": num_predict,
-                "temperature": temperature,
+                "max_tokens": max_tokens,
             }
+            # The Claude 5 models answer a sampling parameter with a 400.
+            if caps.accepts_temperature and not is_parameter_unsupported(ep_key, self.model, "temperature"):
+                payload["temperature"] = temperature
+            # ``output_config.effort`` is an error on Claude Sonnet 4.5 and Haiku 4.5, so it
+            # goes only to the models catalogued as always reasoning.
+            if caps.reasoning.mode == "always":
+                effort = _reasoning_effort_for(
+                    caps, think=think, slot=getattr(self, "_model_slot", None), explicit=reasoning_effort,
+                )
+                if effort:
+                    payload["output_config"] = {"effort": effort}
             if system:
                 if prompt_cache_key:
                     payload["system"] = [{
@@ -1782,11 +1840,31 @@ class LLMClient:
             t0 = time.monotonic()
             _resp = None
             rate_limit_remaining = None
-            resp, retried = self._cloud_request_with_retries(
-                lambda: self._session.post(
+
+            def _send_anthropic() -> Any:
+                return self._session.post(
                     url, json=payload, headers=headers, timeout=self.timeout,
                 )
-            )
+
+            resp, retried = self._cloud_request_with_retries(_send_anthropic, allow_400=True)
+            if resp.status_code == 400:
+                raw_text = getattr(resp, "text", None)
+                rejected = parse_unsupported_param_from_error(
+                    raw_text if isinstance(raw_text, str) else "",
+                    [name for name in payload if name == "temperature"],
+                )
+                if rejected is None:
+                    resp.raise_for_status()
+                else:
+                    record_unsupported_parameter(ep_key, self.model, rejected)
+                    payload.pop(rejected, None)
+                    if hasattr(resp, "close"):
+                        try:
+                            resp.close()
+                        except Exception:
+                            pass
+                    resp, retry_again = self._cloud_request_with_retries(_send_anthropic)
+                    retried = retried or retry_again
             srem = resp.headers.get("anthropic-ratelimit-requests-remaining")
             if srem and srem.isdigit():
                 rate_limit_remaining = int(srem)
@@ -1806,19 +1884,28 @@ class LLMClient:
             text = "".join(b.get("text", "") for b in content_blocks if b.get("type") == "text")
             stop_reason = data.get("stop_reason")
             usage = data.get("usage", {})
-            input_toks = int(usage.get("input_tokens", 0) or 0)
-            output_toks = int(usage.get("output_tokens", 0) or 0)
             cached_toks = int(usage.get("cache_read_input_tokens", 0) or 0)
+            cache_write_toks = int(usage.get("cache_creation_input_tokens", 0) or 0)
+            # ``input_tokens`` counts only the input after the last cache breakpoint.
+            input_toks = int(usage.get("input_tokens", 0) or 0) + cached_toks + cache_write_toks
+            # ``output_tokens`` includes thinking; the details field breaks it out.
+            output_toks = int(usage.get("output_tokens", 0) or 0)
+            output_details = usage.get("output_tokens_details")
+            reasoning_toks = (
+                int(output_details.get("thinking_tokens", 0) or 0)
+                if isinstance(output_details, dict) else 0
+            )
             tokens = input_toks + output_toks
             cost_usd = self._record_telemetry(
-                input_toks, output_toks, tokens, cached_tokens=cached_toks,
+                input_toks, output_toks, tokens,
+                cached_tokens=cached_toks, reasoning_tokens=reasoning_toks,
             )
             self._thread_local.last_response_meta = {
                 "finish_reason": stop_reason,
                 "prompt_tokens": input_toks,
                 "completion_tokens": output_toks,
                 "cached_tokens": cached_toks,
-                "reasoning_tokens": 0,
+                "reasoning_tokens": reasoning_toks,
                 "total_tokens": tokens,
                 "model": self.model,
                 "provider": self.provider,
@@ -1829,9 +1916,9 @@ class LLMClient:
             if stop_reason == "max_tokens" and not text.strip():
                 raise LLMOutputTruncatedError(
                     f"Model {self.model} hit stop_reason='max_tokens' with empty content "
-                    f"(output_reserve={num_predict}). Increase output reserve.",
+                    f"(output_reserve={max_tokens}). Increase output reserve.",
                     finish_reason=str(stop_reason),
-                    output_reserve=num_predict,
+                    output_reserve=max_tokens,
                     completion_tokens=output_toks,
                     model=self.model,
                     provider=self.provider,

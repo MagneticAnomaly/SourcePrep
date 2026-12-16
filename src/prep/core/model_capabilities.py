@@ -90,6 +90,7 @@ class ModelCapabilities:
     reasoning: ReasoningCapability = field(default_factory=ReasoningCapability)
     structured_output: bool | None = None
     is_chat_model: bool = True
+    accepts_temperature: bool = True
     price_in: float | None = None
     price_cached_in: float | None = None
     price_out: float | None = None
@@ -353,6 +354,13 @@ _UNSUPPORTED_PARAM_HINTS = (
 )
 
 
+# A 400 that names one of these is answered by leaving the parameter out, whatever the
+# wording of the error: the provider's own default applies. Providers reject a value
+# ("may only be set to 1") as often as the parameter itself, so the hint words above are
+# not required for these.
+_DROPPED_WHEN_NAMED = frozenset({"temperature"})
+
+
 def parse_unsupported_param_from_error(
     body_text: str,
     sent_params: Iterable[str],
@@ -361,10 +369,9 @@ def parse_unsupported_param_from_error(
     if not body_text:
         return None
     lower = body_text.lower()
-    if not any(hint in lower for hint in _UNSUPPORTED_PARAM_HINTS):
-        # Also allow JSON {"error": {"param": "..."}} when unsupported_value / invalid_request_error
-        if "param" not in lower:
-            return None
+    # Hint words, or a JSON {"error": {"param": "..."}} field (unsupported_value,
+    # invalid_request_error).
+    hinted = any(hint in lower for hint in _UNSUPPORTED_PARAM_HINTS) or "param" in lower
 
     candidates = [str(p) for p in sent_params if str(p) in (
         "reasoning_effort",
@@ -373,7 +380,10 @@ def parse_unsupported_param_from_error(
         "response_format",
         "max_tokens",
         "max_completion_tokens",
+        "temperature",
     )]
+    if not hinted:
+        candidates = [p for p in candidates if p in _DROPPED_WHEN_NAMED]
     if not candidates:
         return None
 
@@ -661,6 +671,12 @@ def resolve_caps(
     elif "is_chat_model" in cat:
         is_chat_model = bool(cat["is_chat_model"])
 
+    accepts_temperature = True
+    for known in (override_entry, listed, cat):
+        if "accepts_temperature" in known:
+            accepts_temperature = bool(known["accepts_temperature"])
+            break
+
     # 6) pricing
     explicit_local = (
         is_local
@@ -726,6 +742,7 @@ def resolve_caps(
         reasoning=reasoning,
         structured_output=structured_output,
         is_chat_model=is_chat_model,
+        accepts_temperature=accepts_temperature,
         price_in=price_in,
         price_cached_in=price_cached_in,
         price_out=price_out,
