@@ -3,6 +3,8 @@
 Date: 2026-12-15, 20:32 EST, with the check of 07 added at 20:37 EST and the request fixes at 20:56 EST
 Follows: [`06_BENCHMARK_SETUP_AND_DEFERRED_2026-12-15.md`](06_BENCHMARK_SETUP_AND_DEFERRED_2026-12-15.md) and [`07_MODEL_CONFIG_AND_CLAUDE_SUBQ_STRATEGY_2026-12-15.md`](07_MODEL_CONFIG_AND_CLAUDE_SUBQ_STRATEGY_2026-12-15.md)
 
+Results of the first SubQ run, and the three faults it found: [`09_FIRST_SUBQ_RUN_RESULTS_2026-12-15.md`](09_FIRST_SUBQ_RUN_RESULTS_2026-12-15.md)
+
 Two commands measure a pipeline run and compare two runs. They were built for the Labor Ethics run on `subq-savant-1.4`, and the later runs in 07 (Claude on the coordinator slot, a larger repo) use them unchanged with another label. No pipeline code changed, so the daemon does not need a restart.
 
 ## What was built
