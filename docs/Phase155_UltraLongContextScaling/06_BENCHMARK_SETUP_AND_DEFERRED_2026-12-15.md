@@ -105,7 +105,7 @@ What to compare:
 3. Output per large-slot stage, file by file against the baseline: coverage, length, how many cross-file references resolve to a real file or symbol, module count and membership, concept count after dedup and anchor verification rate, audit findings that cite a real file and line.
 4. A blind pairwise read of a sample (20 files, plus the concepts and the audit) by a model that is in neither run, and by Eric.
 
-Limit of this test: deepseek's 1M window already holds nearly all of Labor Ethics, so it compares the models at about equal visibility. A repo between 1M and 3.5M tokens is needed to test the window. DebateHaus is about 2.8M tokens of tracked text (raw bytes divided by 3.5, before index exclusions). LinuxBrain is about 6M, which needs two passes on Savant.
+Limit of this test: deepseek's 1M window already holds nearly all of Labor Ethics, so it compares the models at about equal visibility. A repo between 1M and 3.5M tokens is needed to test the window. DebateHaus is about 2.8M tokens of tracked text (raw bytes divided by 3.5, before index exclusions). LinuxBrain is about 6M, which needs two passes on Savant. Eric's decision on 2026-12-15: this benchmark runs on Labor Ethics only; the window test on a larger repo is deferred.
 
 Not confirmed in Subquadratic's documentation:
 
