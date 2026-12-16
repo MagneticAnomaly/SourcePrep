@@ -50,6 +50,46 @@ _ANSWER_FIELDS = frozenset({
     "design_patterns", "cross_references", "tech_debt", "staleness_risk",
 })
 
+
+
+def _ends_inside_an_entry(text: str) -> bool:
+    """True when a batched answer stops part way through one of its entries.
+
+    The entries are the members of a top-level array, or of the array an outer object
+    holds. An answer that stops between two entries, or after its last one, ends outside.
+    """
+    starts = [i for i in (text.find("{"), text.find("[")) if i >= 0]
+    if not starts:
+        return False
+    start = min(starts)
+    depth = 0
+    in_string = False
+    escape = False
+    for ch in text[start:]:
+        if in_string:
+            if escape:
+                escape = False
+            elif ch == "\\":
+                escape = True
+            elif ch == '"':
+                in_string = False
+        elif ch == '"':
+            in_string = True
+        elif ch in "{[":
+            depth += 1
+        elif ch in "}]":
+            depth -= 1
+    return in_string or depth > (1 if text[start] == "[" else 2)
+
+
+def _name_files(items: list[dict[str, Any]], positions: list[int], limit: int = 20) -> str:
+    """The paths of ``items`` at ``positions``, the first ``limit`` of them spelled out."""
+    names = [str(items[i].get("file_path", "?")) for i in positions]
+    if len(names) <= limit:
+        return ", ".join(names)
+    return ", ".join(names[:limit]) + f" and {len(names) - limit} more"
+
+
 # ── Prompt templates ─────────────────────────────────────────────────
 
 EPISTEMIC_SYSTEM = """You are an expert software architect performing deep analysis of a codebase.
@@ -970,6 +1010,64 @@ class EpistemicEnricher(HoldAwareMixin, Worker):
 
         return entry
 
+    def _batch_answer_rows(
+        self, items: list[dict[str, Any]], text: str,
+    ) -> tuple[list[dict[str, Any] | None], bool, str]:
+        """Match one batched answer to ``items``: ``(rows, cut, text)``.
+
+        ``rows`` has ``None`` for a file the answer has no usable entry for. ``cut`` says
+        the answer stopped before the model was done. It is read from the client's last
+        response, so this runs on the thread that made the request, before another one.
+        """
+        from .batch_strategy import BatchedResponseParser
+        from .llm_client import answer_was_cut
+        from .prompt_budget import match_batch_results_by_id
+
+        meta = getattr(self.llm, "last_response_meta", None)
+        cut = isinstance(meta, dict) and answer_was_cut(meta)
+        parsed = BatchedResponseParser.parse(text, expected_count=len(items))
+        if cut and parsed and _ends_inside_an_entry(text):
+            # Closing the JSON by hand keeps whatever part of the last entry was written.
+            parsed = parsed[:-1]
+        rows = match_batch_results_by_id(items, parsed, path_key="file")
+        usable = [r if isinstance(r, dict) and (_ANSWER_FIELDS & r.keys()) else None for r in rows]
+        return usable, cut, text
+
+    def _rows_asking_again(
+        self,
+        kind: str,
+        items: list[dict[str, Any]],
+        ask: Callable[..., tuple[list[dict[str, Any] | None], bool, str]],
+    ) -> list[dict[str, Any] | None]:
+        """Rows for ``items`` from one batched request, and from one more for the files left out.
+
+        The second request names only the files with no row. When the first answer was cut
+        it may use the model's whole output limit. A file with no row after it stays
+        ``None`` and is counted as failed by the caller.
+        """
+        rows, cut, text = ask(items)
+        missing = [i for i, row in enumerate(rows) if row is None]
+        if not missing:
+            return rows
+        logger.warning(
+            "Batched epistemic %s answer has rows for %d of %d files%s; asking again for %d: %s. "
+            "The answer is %d characters and ends: %r",
+            kind, len(items) - len(missing), len(items),
+            " (the answer was cut)" if cut else "",
+            len(missing), _name_files(items, missing),
+            len(text), text.rstrip()[-160:],
+        )
+        again, _cut, _text = ask([items[i] for i in missing], whole_output=cut)
+        for slot, row in zip(missing, again, strict=True):
+            rows[slot] = row
+        still = [i for i in missing if rows[i] is None]
+        if still:
+            logger.warning(
+                "Batched epistemic %s: no row after asking again for %d of %d files: %s",
+                kind, len(still), len(items), _name_files(items, still),
+            )
+        return rows
+
     def _enrich_tier_batched(
         self,
         tier_nodes: List[Dict[str, Any]],
@@ -999,8 +1097,6 @@ class EpistemicEnricher(HoldAwareMixin, Worker):
             build_batched_epistemic_doc_prompt,
             get_structured_schema,
         )
-        from .batch_strategy import BatchedResponseParser
-
         done = 0
         failed = 0
 
@@ -1026,9 +1122,9 @@ class EpistemicEnricher(HoldAwareMixin, Worker):
         from .batch_profiles import get_batch_concurrency
         from .model_capabilities import resolve_caps
         from .prompt_budget import (
+            batch_output_ceiling,
             budget_for_client,
             clamp_batch_num_predict,
-            match_batch_results_by_id,
             output_bounded_max_items,
             pack_batches_by_budget,
         )
@@ -1130,7 +1226,7 @@ class EpistemicEnricher(HoldAwareMixin, Worker):
             max_items=eff_code_max_items,
         )
 
-        def _dispatch_code_call(items):
+        def _ask_code(items, whole_output=False):
             prompt = build_batched_epistemic_code_prompt(items, shared_prefix=shared_tree_prefix)
             prompt_tokens = max(1, int(len(prompt) / max(1.0, budget.chars_per_token)))
             num_predict, _num_ctx, warnings = compute_optimal_settings(
@@ -1142,8 +1238,10 @@ class EpistemicEnricher(HoldAwareMixin, Worker):
                 provider=self.llm.provider,
                 endpoint_url=ep_url,
             )
-            num_predict = clamp_batch_num_predict(
-                num_predict, caps, per_item_tokens=600, item_count=len(items),
+            num_predict = (
+                batch_output_ceiling(num_predict, caps)
+                if whole_output
+                else clamp_batch_num_predict(num_predict, caps, per_item_tokens=600, item_count=len(items))
             )
             from prep.core.context_config import compute_num_ctx
             num_ctx = compute_num_ctx(
@@ -1178,8 +1276,10 @@ class EpistemicEnricher(HoldAwareMixin, Worker):
             finally:
                 if ep_gate is not None and is_leader:
                     ep_gate.mark_warm()
-            raw_parsed = BatchedResponseParser.parse(text, expected_count=len(items))
-            return match_batch_results_by_id(items, raw_parsed, path_key="file")
+            return self._batch_answer_rows(items, text)
+
+        def _dispatch_code_call(items: list[dict[str, Any]]) -> list[dict[str, Any] | None]:
+            return self._rows_asking_again("code", items, _ask_code)
 
         def _call_code_batch(items):
             from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
@@ -1380,7 +1480,7 @@ class EpistemicEnricher(HoldAwareMixin, Worker):
             max_items=eff_doc_max_items,
         )
 
-        def _dispatch_doc_call(items):
+        def _ask_doc(items, whole_output=False):
             prompt = build_batched_epistemic_doc_prompt(items, shared_prefix=shared_tree_prefix)
             prompt_tokens = max(1, int(len(prompt) / max(1.0, budget.chars_per_token)))
             num_predict, _num_ctx, warnings = compute_optimal_settings(
@@ -1392,8 +1492,10 @@ class EpistemicEnricher(HoldAwareMixin, Worker):
                 provider=self.llm.provider,
                 endpoint_url=ep_url,
             )
-            num_predict = clamp_batch_num_predict(
-                num_predict, caps, per_item_tokens=600, item_count=len(items),
+            num_predict = (
+                batch_output_ceiling(num_predict, caps)
+                if whole_output
+                else clamp_batch_num_predict(num_predict, caps, per_item_tokens=600, item_count=len(items))
             )
             from prep.core.context_config import compute_num_ctx
             num_ctx = compute_num_ctx(
@@ -1428,8 +1530,10 @@ class EpistemicEnricher(HoldAwareMixin, Worker):
             finally:
                 if ep_gate is not None and is_leader:
                     ep_gate.mark_warm()
-            raw_parsed = BatchedResponseParser.parse(text, expected_count=len(items))
-            return match_batch_results_by_id(items, raw_parsed, path_key="file")
+            return self._batch_answer_rows(items, text)
+
+        def _dispatch_doc_call(items: list[dict[str, Any]]) -> list[dict[str, Any] | None]:
+            return self._rows_asking_again("doc", items, _ask_doc)
 
         def _call_doc_batch(items):
             from prep.services.cancellation import PipelineCancelledError, PipelinePausedError

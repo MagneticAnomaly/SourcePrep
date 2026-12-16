@@ -16,7 +16,7 @@ import logging
 import re
 import time
 from collections import Counter, deque
-from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -211,6 +211,36 @@ class _GateLease:
 
 
 # ── Output safety guards ──────────────────────────────────────────────
+
+# A streamed answer is left once it holds this many whitespace characters in a row.
+# A model writing JSON may put any amount of whitespace between two tokens, and one that
+# starts doing so goes on to its output token limit. The deepest indentation in an answer
+# this pipeline asks for is tens of characters.
+STREAM_WHITESPACE_RUN_LIMIT = 1_000
+
+# How a response says its answer stopped before the model was done: the output token limit
+# as OpenAI-compatible servers, Anthropic and Gemini name it, and the client's own stop on
+# a run of whitespace.
+_CUT_FINISH_REASONS = frozenset({"length", "max_tokens", "MAX_TOKENS", "whitespace_run"})
+
+
+def answer_was_cut(meta: Mapping[str, Any]) -> bool:
+    """True when ``LLMClient.last_response_meta`` describes an answer that was cut short."""
+    return str(meta.get("finish_reason") or "") in _CUT_FINISH_REASONS
+
+
+def _log_answer_cut_at_limit(model: str, limit: int, output_tokens: int, reasoning_tokens: int, text: str) -> None:
+    """Say that an answer with text stopped at the output token limit.
+
+    The trailing whitespace count tells a run of whitespace from an answer that was only
+    longer than the limit.
+    """
+    logger.warning(
+        "Answer from %s was cut at the output limit of %d tokens (%d output tokens, %d of them "
+        "reasoning; %d characters of answer, the last %d of them whitespace)",
+        model, limit, output_tokens, reasoning_tokens, len(text), len(text) - len(text.rstrip()),
+    )
+
 
 class OutputMonitor:
     """Monitors streaming LLM output for degenerate patterns.
@@ -1794,6 +1824,7 @@ class LLMClient:
                 aborted_loop = False
                 abort_reason = ""
                 chunk_hook_fired = False
+                whitespace_run = 0
                 try:
                     for raw_line in resp.iter_lines(decode_unicode=True):
                         if self._abort_requested():
@@ -1830,9 +1861,14 @@ class LLMClient:
                                         except Exception:
                                             logger.debug("on_first_chunk failed", exc_info=True)
                                 if piece:
-                                    text_parts.append(str(piece))
+                                    piece = str(piece)
+                                    text_parts.append(piece)
+                                    tail = len(piece) - len(piece.rstrip())
+                                    whitespace_run = whitespace_run + tail if tail == len(piece) else tail
+                                    if whitespace_run >= STREAM_WHITESPACE_RUN_LIMIT:
+                                        break
                                     if monitor:
-                                        should_abort, reason = monitor.feed(str(piece))
+                                        should_abort, reason = monitor.feed(piece)
                                         if should_abort:
                                             aborted_loop = True
                                             abort_reason = reason
@@ -1845,7 +1881,16 @@ class LLMClient:
                         except Exception:
                             pass
                 text = "".join(text_parts)
-                if aborted_loop and monitor:
+                if whitespace_run >= STREAM_WHITESPACE_RUN_LIMIT:
+                    # The stream was left before its finish reason and its usage chunk.
+                    text = text.rstrip()
+                    finish_reason = "whitespace_run"
+                    logger.warning(
+                        "Left the stream from %s after %d whitespace characters in a row; "
+                        "%d characters of answer came before them",
+                        self.model, whitespace_run, len(text),
+                    )
+                elif aborted_loop and monitor:
                     text = monitor.truncate_to_good_content()
                     logger.info("Truncated streamed output (%s)", abort_reason)
             else:
@@ -1914,6 +1959,11 @@ class LLMClient:
                     "Stream from %s ended with no answer text, no finish reason and no usage",
                     self.model,
                 )
+            elif finish_reason == "whitespace_run" and not text:
+                self._thread_local.answerless_turn = True
+
+            if finish_reason == "length" and text.strip():
+                _log_answer_cut_at_limit(self.model, effective_max_tokens, comp_toks, reasoning_toks, text)
 
             if finish_reason == "length" and not text.strip():
                 raise LLMOutputTruncatedError(
@@ -2072,6 +2122,8 @@ class LLMClient:
                 "streamed": False,
                 "cost_usd": cost_usd,
             }
+            if stop_reason == "max_tokens" and text.strip():
+                _log_answer_cut_at_limit(self.model, max_tokens, output_toks, reasoning_toks, text)
             if stop_reason == "max_tokens" and not text.strip():
                 raise LLMOutputTruncatedError(
                     f"Model {self.model} hit stop_reason='max_tokens' with empty content "
@@ -2212,6 +2264,8 @@ class LLMClient:
                 "streamed": False,
                 "cost_usd": cost_usd,
             }
+            if finish_reason == "MAX_TOKENS" and text.strip():
+                _log_answer_cut_at_limit(self.model, int(num_predict or 0), comp_toks, reasoning_toks, text)
             if finish_reason == "MAX_TOKENS" and not text.strip():
                 raise LLMOutputTruncatedError(
                     f"Model {self.model} hit finishReason='MAX_TOKENS' with empty content "
