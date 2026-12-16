@@ -602,19 +602,27 @@ function DirectoryFooter() {
     .filter((p) => p.status === 'live')
     .map((p) => ({ name: p.name, icon: p.icon, url: p.url, tagline: p.tagline }));
 
-  // Desktop (lg and up) shows the apps as a two-column grid of tiles filled
-  // DOWN the left column first: 5 apps sit 3 + 2 with the sixth cell empty,
-  // 6 sit 3 + 3, 7 sit 4 + 3. Below lg it stays the single-column list.
+  // Desktop (lg and up) shows the apps as a grid of near-square tiles filled
+  // DOWN each column in turn. Normally that is two columns: 5 apps sit 3 + 2
+  // with the sixth cell empty, and 6 sit 3 + 3. Below lg it stays the
+  // single-column list.
   //
-  // A tile is a large app icon beside the name and tagline, with no button:
-  // the whole tile is the link. The icon is sized from the window's height
-  // and the row count, so the rows fit between the top of the screen and the
-  // footer: 7rem (a little over twice the list's icon) when there is room,
-  // down to 4.5rem in a low window. 14rem is the footer plus the section's
-  // padding and some slack; 3.625rem is one row's padding, border and gap.
-  // Three rows fit in any window 580px tall or more, four rows from 710px.
+  // A tile is the app icon with the name and tagline under it, and no button:
+  // the whole tile is the link. Three rows of tiles need a window about 760px
+  // tall, so in a lower one (`short`) the same tiles sit in three columns
+  // instead: 5 apps as 2 + 2 + 1.
+  //
+  // The icon is sized from the window's height and the row count, so the rows
+  // fit between the top of the screen and the footer: 5.5rem when there is
+  // room, down to 3rem. 14rem is the footer plus the section's padding and
+  // some slack; 7.1875rem is everything else in one row: the tile's padding
+  // and border, the name, a two-line tagline, and the gap to the next row.
+  // Up to 6 apps fit one screen in any window 560px tall or more. A seventh
+  // adds a row, which fits only from about 780px tall (and not at all between
+  // 560 and 700): raise the column counts before adding one.
   const gridRows = Math.ceil(apps.length / 2);
-  const gridIcon = 'clamp(4.5rem, calc((100vh - 14rem) / var(--dir-rows) - 3.625rem), 7rem)';
+  const gridRowsShort = Math.ceil(apps.length / 3);
+  const gridIcon = 'clamp(3rem, calc((100vh - 14rem) / var(--dir-rows) - 7.1875rem), 5.5rem)';
 
   return (
     // Single full-viewport final screen ("fake full-screen" container) holding
@@ -630,10 +638,11 @@ function DirectoryFooter() {
           (safe for a centered 768px list) is gone; from xl the padding is
           symmetric so the grid sits centered. */}
       <div className="flex-1 flex flex-col items-center justify-center w-full px-4 sm:pl-6 sm:pr-36 xl:px-36 pt-14 sm:pt-16 pb-4 sm:pb-5">
-        <div id="system-index" className="max-w-3xl lg:max-w-[51rem] w-full relative z-20">
+        {/* Tiles are 15rem wide: two columns and a gap, or three in a low window. */}
+        <div id="system-index" className="max-w-3xl lg:max-w-[30.75rem] lg:short:max-w-[46.5rem] w-full relative z-20">
           <div
-            style={{ '--dir-rows': gridRows, '--dir-icon': gridIcon }}
-            className="grid grid-cols-1 gap-2 sm:gap-2.5 lg:grid-flow-col lg:grid-cols-2 lg:grid-rows-[repeat(var(--dir-rows),minmax(0,1fr))] lg:gap-4"
+            style={{ '--dir-rows-tall': gridRows, '--dir-rows-short': gridRowsShort, '--dir-icon': gridIcon }}
+            className="grid grid-cols-1 gap-2 sm:gap-2.5 [--dir-rows:var(--dir-rows-tall)] lg:short:[--dir-rows:var(--dir-rows-short)] lg:grid-flow-col lg:grid-cols-2 lg:short:grid-cols-3 lg:grid-rows-[repeat(var(--dir-rows),minmax(0,1fr))] lg:gap-3"
           >
             {apps.map((app) => (
               <a
@@ -641,17 +650,17 @@ function DirectoryFooter() {
                 href={app.url}
                 target="_blank"
                 rel="noreferrer"
-                className="group flex items-center justify-between gap-3 sm:gap-4 px-3 py-2.5 sm:px-5 sm:py-3 md:px-6 md:py-3.5 lg:p-5 rounded-2xl lg:rounded-3xl border border-white/5 bg-[#030305]/80 backdrop-blur-[7px] transition-colors duration-300 hover:border-white/15 hover:bg-[#030305]/90"
+                className="group flex items-center justify-between gap-3 sm:gap-4 px-3 py-2.5 sm:px-5 sm:py-3 md:px-6 md:py-3.5 lg:items-start lg:p-4 rounded-2xl border border-white/5 bg-[#030305]/80 backdrop-blur-[7px] transition-colors duration-300 hover:border-white/15 hover:bg-[#030305]/90"
               >
-                <div className="flex items-center gap-3 sm:gap-4 md:gap-5 min-w-0">
+                <div className="flex items-center gap-3 sm:gap-4 md:gap-5 lg:flex-col lg:items-start lg:gap-3 min-w-0">
                   <div className="w-10 h-10 sm:w-11 sm:h-11 md:w-12 md:h-12 lg:w-[var(--dir-icon)] lg:h-[var(--dir-icon)] aspect-square rounded-xl lg:rounded-[22%] overflow-hidden bg-void border border-white/10 shrink-0">
                     <img src={app.icon} alt={app.name} className="block w-full h-full object-cover" />
                   </div>
                   <div className="min-w-0">
-                    <h4 className="text-ice font-bold text-sm sm:text-base md:text-lg lg:text-xl font-sans tracking-wide leading-tight mb-0.5 lg:mb-1">
+                    <h4 className="text-ice font-bold text-sm sm:text-base md:text-lg lg:text-base font-sans tracking-wide leading-tight mb-0.5 lg:mb-1">
                       {app.name}
                     </h4>
-                    <p className="text-telemetry/85 font-mono text-[11px] sm:text-xs md:text-sm lg:text-[13px] leading-snug">
+                    <p className="text-telemetry/85 font-mono text-[11px] sm:text-xs md:text-sm lg:text-xs leading-snug">
                       {app.tagline}
                     </p>
                   </div>
