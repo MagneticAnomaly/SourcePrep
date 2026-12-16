@@ -293,7 +293,8 @@ files, score 0.870, 0.104, 0.962 and 0.219.
   figures cannot, because two runs of one model differ as much as two models
   do. `LaborEthicsFrozen_subq-large_2026-12-16/blind_pairs.md` has 22 items
   from the two frozen runs side by side with the model names removed, and the
-  key is in `blind_pairs_key.json`. Nobody has judged it.
+  key is in `blind_pairs_key.json`. It was judged after this note was written:
+  see `14_BLIND_PAIR_JUDGMENT_2026-12-16.md`.
 
 ## Open items
 
