@@ -473,3 +473,93 @@ def test_blind_pairs_hide_the_models_and_keep_a_key(two_captures: tuple[Path, Pa
 def test_capture_is_recent_enough_to_be_this_test() -> None:
     """Guard against the fixture window drifting onto real time."""
     assert RUN_END < time.time()
+
+
+# ── which code a run was made on ─────────────────────────
+
+
+def _git(repo: Path, *args: str) -> str:
+    import subprocess
+
+    out = subprocess.run(
+        ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+         "-c", "commit.gpgsign=false", *args],
+        capture_output=True, text=True, check=True,
+    )
+    return out.stdout.strip()
+
+
+@pytest.fixture()
+def source_repo(tmp_path: Path) -> tuple[Path, str]:
+    """A repository whose newest commit does not touch the daemon's source."""
+    repo = tmp_path / "repo"
+    (repo / "src" / "prep").mkdir(parents=True)
+    (repo / "websites").mkdir()
+    _git(repo, "init", "-q")
+    (repo / "src" / "prep" / "client.py").write_text("LIMIT = 1\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "source")
+    source_commit = _git(repo, "rev-parse", "HEAD")
+    (repo / "websites" / "page.html").write_text("<p>hello</p>\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "website")
+    return repo, source_commit
+
+
+def test_source_revision_is_the_last_commit_that_changed_the_source(source_repo: tuple[Path, str]) -> None:
+    repo, source_commit = source_repo
+
+    revision = run_capture.source_revision(repo)
+
+    assert revision == {"commit": source_commit, "uncommitted_changes": False}
+    assert run_capture.git_head(repo) != source_commit
+
+
+def test_source_revision_says_when_the_source_has_uncommitted_changes(source_repo: tuple[Path, str]) -> None:
+    repo, source_commit = source_repo
+    (repo / "src" / "prep" / "client.py").write_text("LIMIT = 2\n")
+
+    assert run_capture.source_revision(repo) == {"commit": source_commit, "uncommitted_changes": True}
+
+
+def test_an_uncommitted_change_outside_the_source_does_not_count(source_repo: tuple[Path, str]) -> None:
+    repo, source_commit = source_repo
+    (repo / "websites" / "page.html").write_text("<p>changed</p>\n")
+
+    assert run_capture.source_revision(repo) == {"commit": source_commit, "uncommitted_changes": False}
+
+
+def test_source_revision_outside_a_repository_is_unknown(tmp_path: Path) -> None:
+    assert run_capture.source_revision(tmp_path) == {"commit": None, "uncommitted_changes": False}
+
+
+def _report_for(two_captures: tuple[Path, Path], first_meta: dict[str, Any]) -> str:
+    first, second = two_captures
+    meta = json.loads((first / "capture.json").read_text())
+    meta.update(first_meta)
+    (first / "capture.json").write_text(json.dumps(meta))
+    result = run_compare.compare(run_compare.load_run(first), run_compare.load_run(second))
+    return run_compare.render(result)
+
+
+def test_report_names_the_source_commit_of_a_run(two_captures: tuple[Path, Path]) -> None:
+    report = _report_for(two_captures, {
+        "code_revision": "ffffffff00", "source_revision": {"commit": "1234567890ab", "uncommitted_changes": False},
+    })
+
+    assert "source `12345678`" in report
+    assert "ffffffff" not in report
+
+
+def test_report_says_when_the_source_had_uncommitted_changes(two_captures: tuple[Path, Path]) -> None:
+    report = _report_for(two_captures, {
+        "source_revision": {"commit": "1234567890ab", "uncommitted_changes": True},
+    })
+
+    assert "source `12345678` with uncommitted changes" in report
+
+
+def test_report_on_an_older_capture_says_its_revision_is_head_at_capture(two_captures: tuple[Path, Path]) -> None:
+    report = _report_for(two_captures, {"code_revision": "abcdef1234"})
+
+    assert "`abcdef12` was HEAD when the capture was written" in report

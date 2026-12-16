@@ -265,6 +265,30 @@ def git_head(repo_root: Path) -> str | None:
     return out.stdout.strip() or None
 
 
+def source_revision(repo_root: Path, source: str = "src/prep") -> dict[str, Any]:
+    """The last commit that changed the daemon's source, and whether the tree differs from it.
+
+    ``HEAD`` moves with every commit to the repository, a website commit by another
+    session included. A daemon that is not stale runs this commit's source, plus the
+    uncommitted changes when there are any.
+    """
+    def _git(*args: str) -> str | None:
+        try:
+            out = subprocess.run(
+                ["git", "-C", str(repo_root), *args],
+                capture_output=True, text=True, timeout=10, check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return out.stdout.strip() if out.returncode == 0 else None
+
+    commit = _git("log", "-1", "--format=%H", "--", source)
+    return {
+        "commit": commit or None,
+        "uncommitted_changes": bool(commit and _git("status", "--porcelain", "--", source)),
+    }
+
+
 def _write_json(path: Path, payload: Any) -> None:
     path.write_text(json.dumps(payload, indent=2, default=str) + "\n")
 
@@ -343,6 +367,7 @@ def capture(args: argparse.Namespace) -> Path:
         "config": safe_config(config if isinstance(config, dict) else {}),
         "daemon_health": _try(lambda: _health(base)),
         "code_revision": git_head(Path(__file__).resolve().parents[1]),
+        "source_revision": source_revision(Path(__file__).resolve().parents[1]),
     }
     _write_json(dest / "capture.json", meta)
     return dest

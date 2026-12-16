@@ -436,6 +436,7 @@ def _run_header(run: Run) -> dict[str, Any]:
         "minutes": (meta.get("window") or {}).get("minutes"),
         "llm_calls": meta.get("llm_calls"),
         "code_revision": meta.get("code_revision"),
+        "source_revision": meta.get("source_revision"),
         "slots": {k: (v or {}).get("model") for k, v in slots.items()},
         "stage_results": meta.get("stage_results"),
         "zero_output_stages": meta.get("zero_output_stages"),
@@ -568,6 +569,18 @@ def _limit_lines(changes: dict[str, list[dict[str, Any]]]) -> list[str]:
     return out
 
 
+def _code_of(run: dict[str, Any]) -> str:
+    """Which code a run was made on, as far as its capture knows."""
+    source = run.get("source_revision") or {}
+    if source.get("commit"):
+        dirty = " with uncommitted changes" if source.get("uncommitted_changes") else ""
+        return f"source `{str(source['commit'])[:8]}`{dirty}"
+    head = run.get("code_revision")
+    if head:
+        return f"source not recorded (`{str(head)[:8]}` was HEAD when the capture was written)"
+    return "source not recorded"
+
+
 def render(result: dict[str, Any]) -> str:
     first, second = result["runs"]
     mech_a, mech_b = result["mechanics"]
@@ -578,7 +591,7 @@ def render(result: dict[str, Any]) -> str:
         lines.append(
             f"{tag} run: `{run['label']}`, project {run['project']}, "
             f"{_num(run['minutes'])} minutes, {_num(run['llm_calls'])} LLM calls, "
-            f"code {str(run['code_revision'] or 'unknown')[:8]}. Slots: {slots or 'not recorded'}."
+            f"{_code_of(run)}. Slots: {slots or 'not recorded'}."
             + (f" Note: {run['note']}" if run["note"] else "")
         )
         lines.append("")
