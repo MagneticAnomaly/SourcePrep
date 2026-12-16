@@ -15,13 +15,14 @@
 * A file with no row in a batched answer was counted as failed. It was not named in the
   log and not asked for again.
 
-Runs 3, 4 and 5 each had one request fail the instant it was sent, with
-``RemoteDisconnected('Remote end closed connection without response')``: the first request
-a thread sends after minutes of silence goes out on a kept-alive connection the provider
-has closed. The client did not send it again. A batch was halved for it in runs 3 and 5,
-and in run 4 the editorial curator fell back to its rule-based pass.
+Runs 3, 4 and 5 had four requests fail the instant they were sent, with
+``RemoteDisconnected('Remote end closed connection without response')``. That fits a
+request sent on a kept-alive connection the provider had closed. The client did not send
+it again. A batch was halved for it in runs 3 and 5, and in runs 4 and 5 the editorial
+curator fell back to its rule-based pass.
 
-No request leaves the machine: every test replaces the client's HTTP session.
+No request leaves the machine. Every test replaces the client's HTTP session, except one
+that talks to a server it starts on 127.0.0.1.
 """
 
 from __future__ import annotations
@@ -30,6 +31,8 @@ import http.client
 import json
 import logging
 import re
+import socket
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -257,6 +260,78 @@ class TestConnectionClosedBeforeAnyResponse:
 
         assert self._ask(client) == self.ANSWER
         assert events.count("post") == 2
+
+
+class _HangsUpOnce:
+    """A server on 127.0.0.1 that closes its first connection unanswered and answers the rest."""
+
+    def __init__(self, answer: str) -> None:
+        self.connections = 0
+        self._answer = answer
+        self._listener = socket.create_server(("127.0.0.1", 0))
+        self._listener.settimeout(10)
+        self.port = self._listener.getsockname()[1]
+        self._thread = threading.Thread(target=self._serve, daemon=True)
+        self._thread.start()
+
+    def _read_request(self, conn: socket.socket) -> None:
+        data = b""
+        while b"\r\n\r\n" not in data:
+            piece = conn.recv(65_536)
+            if not piece:
+                return
+            data += piece
+        head, _, body = data.partition(b"\r\n\r\n")
+        length = int(re.search(rb"(?i)content-length: *(\d+)", head).group(1))  # type: ignore[union-attr]
+        while len(body) < length:
+            body += conn.recv(65_536)
+
+    def _serve(self) -> None:
+        try:
+            while True:
+                conn, _addr = self._listener.accept()
+                self.connections += 1
+                with conn:
+                    conn.settimeout(10)
+                    self._read_request(conn)
+                    if self.connections == 1:
+                        continue
+                    events = [
+                        {"choices": [{"delta": {"content": self._answer}}]},
+                        {"choices": [{"delta": {}, "finish_reason": "stop"}]},
+                        {"choices": [], "usage": {"prompt_tokens": 9, "completion_tokens": 7}},
+                    ]
+                    body = "".join(f"data: {json.dumps(e)}\n\n" for e in events) + "data: [DONE]\n\n"
+                    conn.sendall(
+                        b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
+                        + body.encode()
+                    )
+        except OSError:
+            return
+
+    def close(self) -> None:
+        self._listener.close()
+        self._thread.join(timeout=5)
+
+
+class TestConnectionClosedOverARealSocket:
+    """The other tests raise a hand-built exception. This one gets it from the HTTP stack."""
+
+    def test_a_request_the_server_hangs_up_on_is_answered_on_a_second_connection(self, caplog):
+        server = _HangsUpOnce('{"verdict":"keep"}')
+        try:
+            client = LLMClient(
+                f"http://127.0.0.1:{server.port}/v1", "subq-savant-1.4",
+                provider="openai-compatible", api_key="not-a-real-key",
+            )
+            with caplog.at_level(logging.WARNING, logger=CLIENT_LOG):
+                text, _tokens = client.generate("p", json_mode=False, think=False, num_predict=64, max_chars=2_000)
+        finally:
+            server.close()
+
+        assert text == '{"verdict":"keep"}'
+        assert server.connections == 2
+        assert sum("closed the connection" in m for m in _messages(caplog)) == 1
 
 
 # ── The client: an answer cut at the output token limit ─────────────────────────────────
