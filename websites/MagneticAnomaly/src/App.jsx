@@ -463,9 +463,9 @@ function Manifesto() {
   );
 }
 
-// Contact buttons, in display order. Each is an app-icon-shaped tile holding
-// one glyph. To add a network, add an entry here (and its mark to BRAND_PATHS
-// if it is a brand).
+// Contact buttons, in display order. Each is a pill in the portfolio's
+// "Visit Website" style: a label, then one glyph. To add a network, add an
+// entry here (and its mark to BRAND_PATHS if it is a brand).
 //
 // The email address is deliberately not shown as text: it lives only in the
 // href. TODO(Eric): questions@magneticanomaly.llc must be CREATED in the
@@ -473,8 +473,8 @@ function Manifesto() {
 // docs/email-strategy/MASTER_EMAIL_AUDIT.md
 const CONTACT_LINKS = [
   { label: 'Email', href: 'mailto:questions@magneticanomaly.llc', icon: 'mail' },
-  { label: 'LinkedIn', href: 'https://www.linkedin.com/in/ericbintner/', icon: 'linkedin' },
-  { label: 'GitHub', href: 'https://github.com/EricBintner', icon: 'github' },
+  { label: 'LinkedIn', href: 'https://www.linkedin.com/company/magneticanomaly/', icon: 'linkedin' },
+  { label: 'GitHub', href: 'https://github.com/MagneticAnomaly', icon: 'github' },
 ];
 
 // Brand marks as filled 24x24 paths, drawn in currentColor. lucide's own
@@ -487,9 +487,9 @@ const BRAND_PATHS = {
 };
 
 function ContactGlyph({ icon }) {
-  if (icon === 'mail') return <Mail aria-hidden="true" className="w-6 h-6" strokeWidth={1.75} />;
+  if (icon === 'mail') return <Mail aria-hidden="true" className="w-3.5 h-3.5" />;
   return (
-    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className="w-6 h-6">
+    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className="w-3.5 h-3.5">
       <path d={BRAND_PATHS[icon]} />
     </svg>
   );
@@ -534,31 +534,34 @@ function CommLink() {
     <>
       <div id="gap-to-commlink" className="h-[150vh] pointer-events-none" />
       <section id="commlink" className="w-full py-12 sm:py-16 px-4 sm:pl-6 sm:pr-36 lg:px-36 xl:px-6 relative z-10 overflow-x-clip">
-        <div className="relative mx-auto w-fit flex flex-col sm:flex-row items-center gap-5 sm:gap-8">
+        {/* No visible heading: the stop rail and the menu already name this
+            stop. The h2 stays for the document outline and screen readers. */}
+        <h2 className="sr-only">Contact</h2>
+        <div className="relative mx-auto w-fit">
           {/* Legibility scrim: the same feathered pool the portfolio copy sits
               on (Payloads.jsx), in place of a boxed card. Two crossed linear
-              masks hold it at full strength behind the heading and buttons
-              and fade it to nothing well before its own edge, so it draws no
-              shape over the planet. */}
+              masks hold it at full strength behind the buttons and fade it to
+              nothing well before its own edge, so it draws no shape over the
+              planet. */}
           <div
             aria-hidden="true"
-            className="pointer-events-none -z-10 absolute -inset-x-[45%] -inset-y-[60%] sm:-inset-y-[110%] bg-[rgba(3,3,5,0.72)] [mask-image:linear-gradient(to_right,transparent,black_23%,black_77%,transparent),linear-gradient(to_bottom,transparent,black_23%,black_77%,transparent)] [mask-composite:intersect] [-webkit-mask-composite:source-in]"
+            className="pointer-events-none -z-10 absolute -inset-x-[70%] -inset-y-[45%] sm:-inset-x-[40%] sm:-inset-y-[130%] bg-[rgba(3,3,5,0.72)] [mask-image:linear-gradient(to_right,transparent,black_23%,black_77%,transparent),linear-gradient(to_bottom,transparent,black_23%,black_77%,transparent)] [mask-composite:intersect] [-webkit-mask-composite:source-in]"
           />
-          <h2 className="font-sans font-bold text-xl sm:text-2xl text-ice tracking-wide leading-tight">
-            Contact
-          </h2>
-          <ul className="flex items-center gap-3">
+          {/* A row from sm up; on a phone the three pills stack, all as wide
+              as the widest. */}
+          <ul className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
             {CONTACT_LINKS.map((link) => {
               const external = !link.href.startsWith('mailto:');
               return (
                 <li key={link.label}>
                   <a
                     href={link.href}
-                    aria-label={link.label}
-                    title={link.label}
                     {...(external ? { target: '_blank', rel: 'noreferrer' } : {})}
-                    className="flex items-center justify-center w-14 h-14 rounded-[22%] border border-white/10 bg-[#030305]/85 text-titan transition-colors duration-200 hover:bg-titan hover:border-titan hover:text-void focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-titan focus-visible:ring-offset-2 focus-visible:ring-offset-void"
+                    // Same classes as the portfolio's "Visit Website" pill
+                    // (portfolio/Panel.jsx), plus a keyboard focus ring.
+                    className="flex items-center justify-center gap-2.5 font-mono text-xs bg-white/[0.06] hover:bg-titan hover:text-void text-ice border border-white/15 hover:border-titan px-8 py-4 rounded-full transition-colors duration-300 uppercase tracking-wider shadow-[0_12px_32px_rgba(0,0,0,0.45)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-titan focus-visible:ring-offset-2 focus-visible:ring-offset-void"
                   >
+                    <span>{link.label}</span>
                     <ContactGlyph icon={link.icon} />
                   </a>
                 </li>
