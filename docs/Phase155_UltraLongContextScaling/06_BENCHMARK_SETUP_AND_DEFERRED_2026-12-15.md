@@ -23,7 +23,27 @@ It is a value saved in `ui_config` for that endpoint, present since at least 202
 
 The only Subquadratic number in the code is the published limit of 10 concurrent requests, in `model_capabilities_catalog.json`. Since `af9dfdde` it is a starting value and not a ceiling.
 
-No limits API is called. An adaptive endpoint's limit moves on demand, on 429 and 503 rejections, and on rate-limit response headers when the provider sends them (`x-ratelimit-remaining-requests`, `llm_client.py:1600`). The 02 audit records that Subquadratic sends no `Retry-After` or `x-ratelimit-*` headers on a 429 and does not charge for the rejected request. For this provider the limit is therefore learned from rejections alone.
+## What Subquadratic's documentation says
+
+Read on 2026-12-15 from `https://docs.subq.ai/markdown/using-the-api/rate-limits.md`, the FAQ and the Models API page.
+
+* Limits are counted per organization, across all of its API keys.
+* The defaults for `subq-savant-1.4` are 10 concurrent requests, 5,000,000 concurrent input tokens, 250 requests per minute, 5,000,000 input tokens per minute, 500,000 output tokens per minute and 5,500,000 tokens per minute in total. Every limit is checked on each request.
+* An organization's own limits are shown on the Organization page of `console.subq.ai`. Higher limits come from support, case by case.
+* There is no way to read the limits from the API. `GET /v1/models` returns ids and names only, and model requests return no `Retry-After` or `x-ratelimit-*` headers.
+* A request over a limit fails with 429 and is not charged. Per-minute limits reset at the start of each minute.
+* A 429 has one of two codes. `rate_limit_exceeded` means the organization went over a limit, and the message names which one. `model_rejected_request` means the model is busy.
+* Concurrent input tokens is the sum of the estimated input of the requests in flight. Token limits are checked against an estimate on arrival and corrected on completion.
+* Limits attach to the exact model id. An alias such as `subq-savant-latest` does not get the model's own limits; it counts in a shared pool. The slot has to name `subq-savant-1.4`.
+* The FAQ's answer for running several agents at once: keep the number of in-flight requests under the concurrent request limit.
+
+So the number of requests that can run at once is `min(concurrent request limit, 5,000,000 / input tokens per request)`: 10 for prompts up to 500K tokens, 5 at 1M tokens, 1 at 4M tokens.
+
+What the code does with this:
+
+* It gates concurrent requests, concurrent input tokens and input tokens per minute. It does not track requests per minute, output tokens per minute or total tokens per minute; a breach of those arrives as a 429.
+* It does not read the 429 body. Every 429 lowers the learned request limit, including a busy model and a per-minute breach, where the request limit is not what was exceeded.
+* On Auto the slot starts at 10 and tries 11 when work is queued. Subquadratic refuses it, the limit drops below 10 and holds, and the cycle repeats. A saved concurrency equal to the console number keeps the slot at that number with no probing.
 
 ## Saved baselines
 
