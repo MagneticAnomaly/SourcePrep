@@ -5,6 +5,8 @@ Follows: [`06_BENCHMARK_SETUP_AND_DEFERRED_2026-12-15.md`](06_BENCHMARK_SETUP_AN
 
 Results of the first SubQ run, and the three faults it found: [`09_FIRST_SUBQ_RUN_RESULTS_2026-12-15.md`](09_FIRST_SUBQ_RUN_RESULTS_2026-12-15.md)
 
+Results of the three runs after it: [`10_SUBQ_RUNS_2_TO_4_RESULTS_2026-12-16.md`](10_SUBQ_RUNS_2_TO_4_RESULTS_2026-12-16.md)
+
 Two commands measure a pipeline run and compare two runs. They were built for the Labor Ethics run on `subq-savant-1.4`, and the later runs in 07 (Claude on the coordinator slot, a larger repo) use them unchanged with another label. No pipeline code changed, so the daemon does not need a restart.
 
 ## What was built
@@ -38,7 +40,7 @@ The Labor Ethics baseline folder has the full set of records: 173 LLM calls over
 ## What the report contains
 
 * Per stage, for each run: calls, input tokens, the largest prompt, output tokens, reasoning tokens, cached input tokens, wall seconds (from the pipeline log's `stage_end` events) and recorded cost.
-* Stages that did not complete, stages with zero output, the number of log lines that report a rate limit, and every change of a slot's concurrency limit in the run window with its reason. A limit that was lowered is a rate limit the scheduler reacted to.
+* Stages that did not complete, stages with zero output, the number of log lines inside the run window that report a rate limit, and every change of a slot's concurrency limit in the run window with its reason. A limit that was lowered is a rate limit the scheduler reacted to.
 * Counts on each stage's output, and how many of its references name a file, folder or symbol that is in the run's own structural graph: the catalogue's related files, enrichment cross references, group blast radius, concept anchors, and the paths cited in the audit reports.
 * Agreement between the two runs: catalogue roles, related files, inferred edges, architecture layers, and which files share a module. Catalogue and inferred edges keep their models in the Savant run, so their agreement figures are the run-to-run noise to read the rest against.
 
@@ -146,7 +148,7 @@ Four tests fail with and without this change: `tests/test_agent_core.py::TestPre
 ## Limits of the tools
 
 * A reference that resolves names something real. That does not make the sentence around it correct. The blind sheet is for that, and sending it to a judge model is not automated.
-* The client does not read the code in a 429 body, so the report cannot tell `rate_limit_exceeded` from `model_rejected_request`. It shows that a limit was lowered and when.
+* The report does not show the code in a 429 body, so it cannot tell `rate_limit_exceeded` from `model_rejected_request`. It shows that a limit was lowered and when. Since `c60ea975` the daemon's retry log line names the code.
 * A call row has token counts and no latency. Stage seconds come from the pipeline log.
 * `GET /projects/{id}/audit/findings` returned 100 of the baseline's 145 findings. The full list is in the snapshot at `audit/findings.json`. Those findings come from the structural analyzers. The model's audit output is the five reports in `audit/`.
 

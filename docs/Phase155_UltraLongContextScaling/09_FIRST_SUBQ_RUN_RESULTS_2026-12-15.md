@@ -1,6 +1,8 @@
 # First SubQ run on Labor Ethics: results and faults (2026-12-15)
 
-Follows: `08_RUN_CAPTURE_AND_COMPARE_2026-12-15.md`.
+Follows: `08_RUN_CAPTURE_AND_COMPARE_2026-12-15.md`. Continued in
+`10_SUBQ_RUNS_2_TO_4_RESULTS_2026-12-16.md`, which records the runs made after the
+fixes listed at the end of this note.
 
 This is the record of the first full pipeline run with the SubQ model
 (`subq-savant-1.4`) in the Deep reasoning slot, compared with the baseline run on
@@ -147,14 +149,14 @@ The single-file enrichment call passes `max_chars=3000`
 `llm_client.py:283`). A complete answer is longer than that: the deepseek answer
 examined for this note is 4,071 characters.
 
-The cap had a different effect on the two request paths. On the Ollama path the
-answer came through whole: the one examined is complete at 4,071 characters
-although the monitor fired on it, and only its token count was lost. The Ollama
-branch's handling of the cap was not read for this note. On the OpenAI-compatible
-path a cap makes the client stream the response (`llm_client.py:1566`) and stop
-reading at the first piece past the cap, so the text really is cut. The baseline
-logged the warning 55 times and still has 94 full rows. The SubQ run logged it 69
-times and has 32.
+The cap had a different effect on the two request paths. The Ollama request is not
+streamed, and Ollama Cloud returns the answer as one piece, so the monitor fires
+with the whole answer already in hand: the text is kept in full, and the loop
+exits before it records the call's usage. On the OpenAI-compatible path a cap
+makes the client stream the response (`llm_client.py:1566`) and stop reading at
+the first piece past the cap, so the text really is cut. The baseline logged the
+warning 55 times and still has 94 full rows. The SubQ run logged it 69 times and
+has 32.
 
 A cut answer is then misread. `_parse_json_response` tries backward brace
 matching (`llm_client.py:486`) before truncated-JSON repair (`llm_client.py:519`).
@@ -186,13 +188,25 @@ other 40 have 180 to 394. The 14 near-empty calls reported 179 to 388 reasoning
 tokens, about the size of a normal visible answer. The 40 normal calls reported a
 median of 154.
 
-The cause is not established. One reading is that the model wrote its answer
-into the reasoning channel and closed the visible answer empty; the client keeps
-only `delta.content` and discards `delta.reasoning`. These calls pass
-`think=False`, which the client turns into the lowest effort the model accepts
-(`low`). Neither the reasoning text nor the finish reason is logged, so this has
-not been confirmed. It needs one of these calls replayed with the reasoning text
-captured.
+A replay settled the cause. Requests built from the module-synthesis prompt, with
+a shared 47,000-token prefix as in the run, were sent to SubQ with both stream
+channels captured:
+
+| Request setting | Answers with no text |
+|---|---|
+| `reasoning_effort: low`, as the run sent | 5 of 21 |
+| `reasoning_effort: low` with `response_format: json_object` | 4 of 21 |
+| `reasoning_effort: high`, SubQ's default | 0 of 21 |
+
+An empty answer is an HTTP 200 with `finish_reason: stop`, a reasoning blob and no
+content delta at all. The reasoning channel is an opaque encoded string, so the
+answer is not in it. The model ends its turn after reasoning. These calls pass
+`think=False`, which the client clamped to the lowest effort the model accepts,
+`low`. The rate in the replay, 24%, matches the run's 14 of 54.
+
+The replay's 0 of 21 at `high` did not hold in a full run. The second run sent
+every module synthesis at `high` and 9 of 60 still ended this way (see 10).
+Higher effort lowers the rate and does not remove it.
 
 Separately, the swarm coordinator's plan for the 54 clusters did not parse
 (`Coordinator returned unparseable JSON`) and the fan-out ran with default
@@ -202,36 +216,54 @@ not a SubQ fault. It did not happen in the baseline.
 ## Things that qualify the comparison
 
 * Almost every pipeline call site passes `think=False`. For the SubQ model, which
-  always reasons, `_reasoning_effort_for` (`llm_client.py:118`) maps that to
-  `low`. SubQ's own default is `high`. The run therefore measured the model at
-  its lowest effort.
+  always reasons, `_reasoning_effort_for` (`llm_client.py:118`) mapped that to
+  `low`. SubQ's own default is `high`. The first run therefore measured the model
+  at its lowest effort, which is also what caused fault 3.
 * The baseline's atlas is 642 characters and recorded no LLM calls. Why the
   baseline produced so little there was not looked into.
 * The blind sheet (`blind_pairs.md`, 22 items) has not been judged. With faults
   1 to 3 in the data it would mostly be judging empty rows.
 
-## What is needed before a second run
+## First round of fixes
 
-* Concepts: accept an object that wraps the array in `parse_synthesis_response`,
-  or stop sending `json_object` where the prompt asks for an array. A stage that
-  generates nothing from non-empty input should not report `success`.
-* Enrichment: make the cap behave the same on both paths and set it above the
-  length of a complete answer; try truncated-JSON repair on the outer object
-  before returning a nested one; refuse to save a row built from a dict that has
-  none of the row's fields.
-* Clustering: replay one near-empty call with the reasoning text captured, then
-  decide whether to read the answer from the reasoning channel when the visible
-  answer is empty, or to raise the effort for these calls.
-* Telemetry: record usage for a stream the client cuts, so cost and call counts
-  are complete.
-* Log the error code of a 429.
+Commit `c60ea975`, with `tests/test_p155f_first_subq_run_faults.py` (31 tests, 24
+of them failing before the change). The second run (see 10) showed which of them
+held.
 
-None of these is specific to SubQ. They apply to any OpenAI-compatible endpoint
-in the Deep reasoning slot.
+* Enrichment cap: 12,000 characters. The 80 single-file answers in the baseline
+  log run from 1,234 to 9,423 characters, median 3,513. This held: the second run
+  cut 3 streams where the first cut 69.
+* Cut answers: `_parse_json_response` closes an outer object that never closes
+  before it tries backward brace matching, and keeps every complete member.
+* Empty rows: `_call_and_parse` saves no row from an answer that has none of the
+  row's fields. This held: all 99 rows of the second run have a summary.
+* Effort: the catalog has a `reasoning.min_effort` field, set to `high` for
+  `subq-savant-1.4`, and the client never sends an effort below it. A turn that
+  ends with reasoning and no answer text is logged as a warning. This lowered the
+  rate of empty turns from 14 of 54 to 9 of 60 and did not end them.
+* Concepts: `parse_synthesis_response` reads the array from under a `concepts`
+  key, or the only array of objects in the object. This did not fix the stage.
+  It assumed the model wraps the array in an object, and no answer had been
+  looked at. The model does something else (see 10), and the second run again
+  saved no concepts.
+* Usage: the Ollama path records the usage of an answer over the cap.
+* The retry log names the provider's code for a 429.
+
+Not done in this round:
+
+* A stream the client cuts on the OpenAI-compatible path still records no usage.
+  The usage chunk arrives after the content, so the choice is between reading on
+  to the end of a runaway answer and recording an estimate.
+* The concepts stage still reports `success` when it generates nothing.
+
+In the wider test run (91 files that touch the changed modules) 2,173 tests pass
+and five fail. Four fail the same way without this change (listed in 08). The
+fifth, `tests/test_concepts_overhaul.py::test_antibodies_skip_doc_only_concepts_and_validate_catches_phase_meta_and_bypass_refutations`,
+is intermittent: it failed in 2 of 12 runs on the previous commit, because it
+hands fixed answers to concurrent workers in arrival order.
 
 ## State left behind
 
-* Deep reasoning is back on `default_ollama` / `deepseek-v4-pro:cloud`.
-* The Labor Ethics index on disk is the SubQ run's output, with 0 concepts and
-  the thin enrichment rows. A rebuild on the current models restores it.
-* Auto-run is still off for Labor Ethics and Applifier.
+The state after the later runs is in 10. After this first run, Deep reasoning was
+back on `default_ollama` / `deepseek-v4-pro:cloud`, and auto-run was off for Labor
+Ethics and Applifier.
