@@ -568,22 +568,14 @@ function CommLink() {
   return (
     <>
       <div id="gap-to-commlink" className="h-[150vh] pointer-events-none" />
-      <section id="commlink" className="w-full py-12 sm:py-16 px-4 sm:pl-6 sm:pr-36 lg:px-36 xl:px-6 relative z-10 overflow-x-clip">
+      <section id="commlink" className="w-full py-12 sm:py-16 px-4 sm:pl-6 sm:pr-36 lg:px-36 xl:px-6 relative z-10">
         {/* No visible heading: the stop rail and the menu already name this
             stop. The h2 stays for the document outline and screen readers. */}
         <h2 className="sr-only">Contact</h2>
-        <div className="relative mx-auto w-fit">
-          {/* Legibility scrim: the same feathered pool the portfolio copy sits
-              on (Payloads.jsx), in place of a boxed card. Two crossed linear
-              masks hold it at full strength behind the buttons and fade it to
-              nothing well before its own edge, so it draws no shape over the
-              planet. */}
-          <div
-            aria-hidden="true"
-            className="pointer-events-none -z-10 absolute -inset-x-[75%] -inset-y-[200%] bg-[rgba(3,3,5,0.72)] [mask-image:linear-gradient(to_right,transparent,black_23%,black_77%,transparent),linear-gradient(to_bottom,transparent,black_23%,black_77%,transparent)] [mask-composite:intersect] [-webkit-mask-composite:source-in]"
-          />
-          <ContactButtons size="lg" />
-        </div>
+        {/* The section is pinned at the centre of the window (st-commlink),
+            but the row does not sit there: st-contact-links in App's useGSAP
+            shifts it to rest near the bottom edge, then scrolls it away. */}
+        <ContactButtons id="contact-links" size="lg" className="mx-auto w-fit" />
 
         {/* PARKED (2026-09-21): FAQ + secure contact form. Uncomment the
             state/handler above to re-enable.
@@ -1404,6 +1396,67 @@ export default function App() {
         globalCamera.pos.y = makemakeLookAt.y;
         globalCamera.lookAt.copy(makemakeLookAt);
       }
+    });
+
+    // --- 7b. CONTACT BUTTONS (their own stop inside the Contact pin) ---
+    // The pin above is the Contact stop's timeline and is left alone: 1500px
+    // with #commlink held at the centre of the window. The buttons are in
+    // view for less of it. They ride in with the page, stop near the bottom
+    // edge once they are fully in view, hold, then scroll up and off the top
+    // at page speed, leaving as the Directory's top edge comes in at the
+    // bottom. (Held to the end of the pin, they left with the app tiles right
+    // under them.)
+    //
+    // The row is moved inside the section by a y offset: where the row should
+    // be on screen, minus where the section is. Both come from the scroll
+    // position and the pin's measured start and end, so the offset is exact
+    // at any scroll position, in either direction, and after a nav jump.
+    const contactLinksY = gsap.quickSetter("#contact-links", "y", "px");
+    let contactLinksAt = null; // scroll position -> y offset; rebuilt on refresh
+    const measureContactLinks = () => {
+      const pin = ScrollTrigger.getById("st-commlink");
+      const section = document.getElementById("commlink");
+      const row = document.getElementById("contact-links");
+      if (!pin || !section || !row) { contactLinksAt = null; return; }
+      const vh = window.innerHeight;
+      const rowH = row.offsetHeight;
+      const sectionH = section.offsetHeight;
+      // The row's own place in the section, as a distance from its centre.
+      const rowInSection = row.offsetTop + rowH / 2 - sectionH / 2;
+      // Resting place: the row's bottom edge this far above the window's.
+      const restGap = Math.min(88, Math.max(40, Math.round(vh * 0.09)));
+      const restCenter = vh - restGap - rowH / 2;
+      // Where the section's centre is on screen: rising with the page, held
+      // at the middle for the pin, then rising again.
+      const sectionCenter = (scroll) =>
+        vh / 2 + Math.max(0, pin.start - scroll) - Math.max(0, scroll - pin.end);
+      // Scroll position at which the row, riding in, reaches its resting place.
+      const stopAt = pin.start - (restCenter - vh / 2 - rowInSection);
+      // The Directory's top edge reaches the bottom of the window here. The
+      // row should be clear of the top edge by then, and it needs `travel`
+      // px of scroll to get there from rest. It always holds until a little
+      // past the pin's start, where a nav click to Contact lands; in a very
+      // tall window that makes it leave a little after the Directory enters.
+      const directoryEnters = pin.end - (vh - sectionH) / 2;
+      const travel = restCenter + rowH / 2 + 8;
+      const leaveAt = Math.max(directoryEnters - travel, pin.start + 120);
+      contactLinksAt = (scroll) => {
+        const natural = sectionCenter(scroll) + rowInSection;
+        const wanted = scroll <= stopAt ? natural
+          : scroll <= leaveAt ? restCenter
+            : restCenter - (scroll - leaveAt);
+        return wanted - natural;
+      };
+    };
+    const placeContactLinks = (self) => {
+      if (contactLinksAt) contactLinksY(contactLinksAt(self.scroll()));
+    };
+    ScrollTrigger.create({
+      id: "st-contact-links",
+      start: 0,
+      end: "max",
+      onRefresh: (self) => { measureContactLinks(); placeContactLinks(self); },
+      onUpdate: placeContactLinks
     });
 
     // --- HUD STOP MARKER: DIRECTORY (unpinned) ---
