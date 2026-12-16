@@ -563,3 +563,109 @@ def test_report_on_an_older_capture_says_its_revision_is_head_at_capture(two_cap
     report = _report_for(two_captures, {"code_revision": "abcdef1234"})
 
     assert "`abcdef12` was HEAD when the capture was written" in report
+
+
+# ── which state of the project a run read ────────────────
+
+
+def test_project_revision_is_head_and_lists_what_differs_from_it(source_repo: tuple[Path, str]) -> None:
+    repo, _source_commit = source_repo
+    head = _git(repo, "rev-parse", "HEAD")
+    (repo / "websites" / "page.html").write_text("<p>changed</p>\n")
+    (repo / "notes.txt").write_text("new\n")
+
+    assert run_capture.project_revision(repo) == {
+        "commit": head, "changed_count": 2, "changed": ["?? notes.txt", " M websites/page.html"],
+    }
+
+
+def test_project_revision_of_a_clean_tree_lists_nothing(source_repo: tuple[Path, str]) -> None:
+    repo, _source_commit = source_repo
+
+    assert run_capture.project_revision(repo) == {
+        "commit": _git(repo, "rev-parse", "HEAD"), "changed_count": 0, "changed": [],
+    }
+
+
+def test_project_revision_lists_at_most_twenty_paths(source_repo: tuple[Path, str]) -> None:
+    repo, _source_commit = source_repo
+    for n in range(25):
+        (repo / f"new_{n:02d}.txt").write_text("x\n")
+
+    revision = run_capture.project_revision(repo)
+
+    assert revision["changed_count"] == 25
+    assert len(revision["changed"]) == 20
+
+
+def test_project_revision_of_a_folder_that_is_no_repository_is_unknown(tmp_path: Path) -> None:
+    assert run_capture.project_revision(tmp_path) == {"commit": None, "changed_count": 0, "changed": []}
+
+
+def test_capture_records_the_state_of_the_project(
+    tmp_path: Path, audit_db: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo = tmp_path / "repo"
+    _write_index(repo / ".sourceprep", model="model-alpha", summary="s", extra_ref="src/app.py")
+    _git(repo, "init", "-q")
+    (repo / ".gitignore").write_text(".sourceprep/\n")
+    (repo / "app.py").write_text("x = 1\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "first")
+    routes = _fake_daemon(repo)
+    monkeypatch.setattr(run_capture, "http_json", lambda base_url, path, timeout=30.0: routes[path])
+    monkeypatch.setattr(run_capture, "_health", lambda base: {"status": "ok"})
+
+    dest = run_capture.capture(_capture_args(tmp_path, audit_db))
+
+    meta = json.loads((dest / "capture.json").read_text())
+    assert meta["project_revision"] == {
+        "commit": _git(repo, "rev-parse", "HEAD"), "changed_count": 0, "changed": [],
+    }
+
+
+def _report_with_projects(two_captures: tuple[Path, Path], first: Any, second: Any) -> str:
+    for path, revision in zip(two_captures, (first, second), strict=True):
+        meta = json.loads((path / "capture.json").read_text())
+        if revision is not None:
+            meta["project_revision"] = revision
+        (path / "capture.json").write_text(json.dumps(meta))
+    runs = [run_compare.load_run(p) for p in two_captures]
+    return run_compare.render(run_compare.compare(*runs))
+
+
+def test_report_names_the_project_commit_of_each_run(two_captures: tuple[Path, Path]) -> None:
+    same = {"commit": "aaaaaaaa1111", "changed_count": 0, "changed": []}
+
+    report = _report_with_projects(two_captures, same, same)
+
+    assert report.count("project Demo at `aaaaaaaa`") == 2
+    assert "different states of the project" not in report
+
+
+def test_report_says_when_the_runs_read_different_commits_of_the_project(two_captures: tuple[Path, Path]) -> None:
+    report = _report_with_projects(
+        two_captures,
+        {"commit": "aaaaaaaa1111", "changed_count": 0, "changed": []},
+        {"commit": "bbbbbbbb2222", "changed_count": 0, "changed": []},
+    )
+
+    assert "The two runs read different states of the project: `aaaaaaaa` and `bbbbbbbb`." in report
+
+
+def test_report_counts_the_files_that_differed_from_the_commit(two_captures: tuple[Path, Path]) -> None:
+    report = _report_with_projects(
+        two_captures,
+        {"commit": "aaaaaaaa1111", "changed_count": 0, "changed": []},
+        {"commit": "aaaaaaaa1111", "changed_count": 2, "changed": [" M AGENTS.md", "?? notes.txt"]},
+    )
+
+    assert "project Demo at `aaaaaaaa` with 2 files changed (AGENTS.md, notes.txt)" in report
+    assert "The two runs read different states of the project" in report
+
+
+def test_report_on_captures_with_no_project_state_says_so_once(two_captures: tuple[Path, Path]) -> None:
+    report = _report_with_projects(two_captures, None, {"commit": "bbbbbbbb2222", "changed_count": 0, "changed": []})
+
+    assert "project Demo, " in report
+    assert "The first capture does not record the state of the project" in report

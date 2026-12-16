@@ -265,6 +265,18 @@ def git_head(repo_root: Path) -> str | None:
     return out.stdout.strip() or None
 
 
+def _git_out(repo_root: Path, *args: str) -> str | None:
+    """What a git command printed, or ``None`` when it failed or ``repo_root`` is no repository."""
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(repo_root), *args],
+            capture_output=True, text=True, timeout=10, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return out.stdout if out.returncode == 0 else None
+
+
 def source_revision(repo_root: Path, source: str = "src/prep") -> dict[str, Any]:
     """The last commit that changed the daemon's source, and whether the tree differs from it.
 
@@ -272,21 +284,22 @@ def source_revision(repo_root: Path, source: str = "src/prep") -> dict[str, Any]
     session included. A daemon that is not stale runs this commit's source, plus the
     uncommitted changes when there are any.
     """
-    def _git(*args: str) -> str | None:
-        try:
-            out = subprocess.run(
-                ["git", "-C", str(repo_root), *args],
-                capture_output=True, text=True, timeout=10, check=False,
-            )
-        except (OSError, subprocess.SubprocessError):
-            return None
-        return out.stdout.strip() if out.returncode == 0 else None
+    commit = (_git_out(repo_root, "log", "-1", "--format=%H", "--", source) or "").strip()
+    status = _git_out(repo_root, "status", "--porcelain", "--", source) if commit else None
+    return {"commit": commit or None, "uncommitted_changes": bool((status or "").strip())}
 
-    commit = _git("log", "-1", "--format=%H", "--", source)
-    return {
-        "commit": commit or None,
-        "uncommitted_changes": bool(commit and _git("status", "--porcelain", "--", source)),
-    }
+
+def project_revision(project_root: Path, limit: int = 20) -> dict[str, Any]:
+    """The project's commit and the paths that differ from it, read when the capture is written.
+
+    Two runs compare like for like only when they read the same files. The capture is
+    written after the run ends, so a change made to the project during the run shows
+    here as if the whole run had read it.
+    """
+    commit = (_git_out(project_root, "rev-parse", "HEAD") or "").strip()
+    status = _git_out(project_root, "status", "--porcelain") if commit else None
+    changed = sorted((line for line in (status or "").splitlines() if line.strip()), key=lambda line: line[3:])
+    return {"commit": commit or None, "changed_count": len(changed), "changed": changed[:limit]}
 
 
 def _write_json(path: Path, payload: Any) -> None:
@@ -368,6 +381,7 @@ def capture(args: argparse.Namespace) -> Path:
         "daemon_health": _try(lambda: _health(base)),
         "code_revision": git_head(Path(__file__).resolve().parents[1]),
         "source_revision": source_revision(Path(__file__).resolve().parents[1]),
+        "project_revision": project_revision(Path(str(project.get("path") or ""))),
     }
     _write_json(dest / "capture.json", meta)
     return dest

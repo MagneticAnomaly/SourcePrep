@@ -437,6 +437,7 @@ def _run_header(run: Run) -> dict[str, Any]:
         "llm_calls": meta.get("llm_calls"),
         "code_revision": meta.get("code_revision"),
         "source_revision": meta.get("source_revision"),
+        "project_revision": meta.get("project_revision"),
         "slots": {k: (v or {}).get("model") for k, v in slots.items()},
         "stage_results": meta.get("stage_results"),
         "zero_output_stages": meta.get("zero_output_stages"),
@@ -581,6 +582,35 @@ def _code_of(run: dict[str, Any]) -> str:
     return "source not recorded"
 
 
+def _project_state(run: dict[str, Any]) -> str:
+    """The project commit a run's capture recorded and what differed from it, or ``""``."""
+    revision = run.get("project_revision") or {}
+    if not revision.get("commit"):
+        return ""
+    state = f"`{str(revision['commit'])[:8]}`"
+    count = int(revision.get("changed_count") or 0)
+    if count:
+        names = [str(line)[3:] for line in (revision.get("changed") or [])[:5]]
+        more = f" and {count - len(names)} more" if count > len(names) else ""
+        state += f" with {count} file{'s' if count != 1 else ''} changed ({', '.join(names)}{more})"
+    return state
+
+
+def _project_states_line(first: dict[str, Any], second: dict[str, Any]) -> str | None:
+    """A sentence for the report when the two runs did not read the same project files."""
+    states = [_project_state(first), _project_state(second)]
+    if all(states):
+        same = first["project_revision"] == second["project_revision"]
+        return None if same else (
+            f"The two runs read different states of the project: {states[0]} and {states[1]}. "
+            "Their inputs differ, so their outputs are not like for like."
+        )
+    which = "Neither capture records" if not any(states) else (
+        f"The {'first' if not states[0] else 'second'} capture does not record"
+    )
+    return f"{which} the state of the project, so the captures do not show whether the two runs read the same files."
+
+
 def render(result: dict[str, Any]) -> str:
     first, second = result["runs"]
     mech_a, mech_b = result["mechanics"]
@@ -589,12 +619,16 @@ def render(result: dict[str, Any]) -> str:
     for tag, run in (("First", first), ("Second", second)):
         slots = ", ".join(f"{k.removesuffix('_model')} {v}" for k, v in run["slots"].items())
         lines.append(
-            f"{tag} run: `{run['label']}`, project {run['project']}, "
+            f"{tag} run: `{run['label']}`, project {run['project']}"
+            f"{' at ' + _project_state(run) if _project_state(run) else ''}, "
             f"{_num(run['minutes'])} minutes, {_num(run['llm_calls'])} LLM calls, "
             f"{_code_of(run)}. Slots: {slots or 'not recorded'}."
             + (f" Note: {run['note']}" if run["note"] else "")
         )
         lines.append("")
+    project_states = _project_states_line(first, second)
+    if project_states:
+        lines.extend([project_states, ""])
 
     stages = _ordered_stages(mech_a, mech_b)
     lines.extend(["## Calls and prompts", ""])
