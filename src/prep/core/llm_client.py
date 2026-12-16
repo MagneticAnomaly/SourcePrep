@@ -1905,6 +1905,15 @@ class LLMClient:
                     "(reasoning_effort=%s)",
                     self.model, reasoning_toks, payload.get("reasoning_effort"),
                 )
+            elif streamed_actual and finish_reason is None and not usage and not text.strip():
+                # The server closed the stream before any answer. A stream the
+                # client cut at its cap also has no finish reason and no usage,
+                # but it has text.
+                self._thread_local.answerless_turn = True
+                logger.warning(
+                    "Stream from %s ended with no answer text, no finish reason and no usage",
+                    self.model,
+                )
 
             if finish_reason == "length" and not text.strip():
                 raise LLMOutputTruncatedError(

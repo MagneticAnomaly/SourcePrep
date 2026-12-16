@@ -131,7 +131,11 @@ logger = logging.getLogger(__name__)
 
 # Wall-time guardrails per Phase 123 follow-up — generous to fit
 # planning-doc-rich prompts on long-context cloud models.
-DEFAULT_PER_WORKER_TIMEOUT_S = 240.0
+# How long one ask of one worker may take before it is stopped and asked
+# again. Two asks and the 90 s a follower waits for the first worker fit
+# inside DEFAULT_TOTAL_TIMEOUT_S. The slowest healthy worker measured on
+# subq-savant-1.4 at high effort took 207 s.
+DEFAULT_PER_WORKER_TIMEOUT_S = 600.0
 DEFAULT_TOTAL_TIMEOUT_S = 1500.0
 
 
@@ -508,7 +512,7 @@ def _run_one_worker(
     system: str,
     user: str,
     scope: WorkerScope,
-    timeout_s: float,  # noqa: ARG001 — caller-side timeout via as_completed
+    timeout_s: float,
     gave_up: threading.Event | None = None,
     num_predict: int = 5000,
     cache_key: Optional[str] = None,
@@ -523,6 +527,12 @@ def _run_one_worker(
 
     ``gave_up`` is set when the swarm stops waiting for stragglers. A
     worker that has not sent its request by then does not send it.
+
+    An ask that has no answer after ``timeout_s`` seconds is stopped and
+    sent once more. The client's read timeout counts silence, and a
+    provider that writes keepalive lines while the model works is never
+    silent, so a stream that never finishes would otherwise hold the
+    worker until the swarm gives up.
     """
     from .llm_client import LLMRequestAborted, thread_abort_scope
     from .prefix_gate import call_llm_with_cache
@@ -537,8 +547,16 @@ def _run_one_worker(
     if prefix_gate is not None and not is_leader:
         prefix_gate.wait_for_warm()
 
-    try:
-        with thread_abort_scope(llm, gave_up.is_set if gave_up is not None else bool):
+    def _swarm_stopped() -> bool:
+        return (gave_up is not None and gave_up.is_set()) or (
+            callable(abort_fn) and abort_fn() is True
+        )
+
+    def _ask() -> str:
+        deadline = time.monotonic() + timeout_s
+        with thread_abort_scope(
+            llm, lambda: _swarm_stopped() or time.monotonic() >= deadline,
+        ):
             text, _tokens = call_llm_with_cache(
                 llm,
                 prompt=user,
@@ -550,9 +568,22 @@ def _run_one_worker(
                 prompt_cache_key=cache_key,
                 on_first_chunk=prefix_gate.mark_warm if (prefix_gate is not None and is_leader) else None,
             )
+        return text or ""
+
+    try:
+        try:
+            text = _ask()
+        except LLMRequestAborted:
+            if _swarm_stopped():
+                raise
+            logger.warning(
+                "[GenSwarm/%s] no answer after %.0fs; asking again",
+                scope.label, timeout_s,
+            )
+            text = _ask()
     finally:
         if prefix_gate is not None and is_leader:
             prefix_gate.mark_warm()
-    parsed = parse_synthesis_response(text or "")
+    parsed = parse_synthesis_response(text)
     allowed = set(scope.categories)
     return [c for c in parsed if c.category in allowed]
