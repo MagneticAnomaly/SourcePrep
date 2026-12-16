@@ -172,11 +172,14 @@ F2_SITES: list[tuple[object, int]] = [
     # full_budget_for_swarm in _run_swarm (one added line), shifting the
     # last site by +1.
     # Re-anchored Phase 155B, 155C & 155E after prompt budget / caching / ultra-long-context edits.
+    # Re-anchored Phase 155I: synthesize_cluster_with_angle sends its reduced-context
+    # request for an answer with no JSON object (four added lines), shifting the last
+    # three sites by +4.
     (cluster_mod, 1412),
     (cluster_mod, 1591),
-    (cluster_mod, 1635),
-    (cluster_mod, 1678),
-    (cluster_mod, 2183),
+    (cluster_mod, 1639),
+    (cluster_mod, 1682),
+    (cluster_mod, 2187),
     # atlas/generator.py — CodebaseAtlas.  Four direct/cached dispatch sites.
     (atlas_generator_mod, 494),
     (atlas_generator_mod, 1069),

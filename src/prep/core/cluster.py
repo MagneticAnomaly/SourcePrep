@@ -1601,6 +1601,10 @@ class ClusterSynthesizer(Worker):
                 on_first_chunk=gate.mark_warm if (gate is not None and is_leader) else None,
             )
             parsed = _parse_json_response(text)
+            if parsed is None:
+                # The reduced-context request below is a different prompt. The client has
+                # already repeated this one when the turn ended with no answer text.
+                raise ValueError(f"the answer of {len(text or '')} characters has no JSON object")
         except HoldPausedError:
             raise
         except (PipelinePausedError, PipelineCancelledError, LLMRequestAborted):
