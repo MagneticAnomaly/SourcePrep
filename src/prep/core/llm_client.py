@@ -1061,7 +1061,7 @@ class LLMClient:
         if node_id is None:
             self._track_active("start")
             try:
-                return self._generate_internal(
+                return self._generate_asking_again(
                     prompt=prompt, system=system, num_predict=num_predict,
                     json_mode=json_mode, temperature=temperature,
                     response_schema=response_schema, think=think,
@@ -1150,7 +1150,7 @@ class LLMClient:
             self._thread_local.gate_lease = lease
             self._track_active("start")
             try:
-                return self._generate_internal(
+                return self._generate_asking_again(
                     prompt=prompt, system=system, num_predict=num_predict,
                     json_mode=json_mode, temperature=temperature,
                     response_schema=response_schema, think=think,
@@ -1262,6 +1262,22 @@ class LLMClient:
                     estimated_input_tokens=lease.estimated_input_tokens,
                     model=lease.model,
                 )
+
+    def _generate_asking_again(self, **request: Any) -> tuple[str, int]:
+        """Send the request, and once more when the model's turn ended with no answer text.
+
+        ``subq-savant-1.4`` ended 9 of 60 module-synthesis turns that way at ``high`` effort:
+        HTTP 200, ``finish_reason: stop``, reasoning tokens and no content. The answer is
+        sampled, so the same request goes out again. Each request records its own usage.
+        """
+        self._thread_local.answerless_turn = False
+        text, tokens = self._generate_internal(**request)
+        if not getattr(self._thread_local, "answerless_turn", False):
+            return text, tokens
+        self._thread_local.answerless_turn = False
+        logger.warning("Asking %s again after a turn with no answer text", self.model)
+        again_text, again_tokens = self._generate_internal(**request)
+        return again_text, tokens + again_tokens
 
     def _generate_internal(
         self,
@@ -1883,6 +1899,7 @@ class LLMClient:
             }
 
             if finish_reason == "stop" and reasoning_toks > 0 and not text.strip():
+                self._thread_local.answerless_turn = True
                 logger.warning(
                     "Model %s ended its turn with no answer text after %d reasoning tokens "
                     "(reasoning_effort=%s)",

@@ -234,7 +234,7 @@ def test_empty_grounding_does_not_crash():
     )
     sys_prompt, user_prompt = build_worker_prompt(payload)
     assert "PROJECT: empty" in user_prompt
-    assert "EMIT JSON ARRAY ONLY" in user_prompt
+    assert 'EMIT ONE JSON OBJECT ONLY: {"concepts": [' in user_prompt
 
 
 def test_swarm_size_3_produces_three_distinct_prompts():

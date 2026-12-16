@@ -10,6 +10,15 @@
 * ``subq-savant-1.4`` at ``reasoning_effort: low`` ended its turn with no answer text on
   5 of 21 replayed module-synthesis requests, and on 0 of 21 at ``high``.
 
+The second run (same day) found two of those fixes short:
+
+* Reading an array out of an object did not help the concepts stage. With
+  ``json_object`` and a prompt that asks for an array, the model writes one object whose
+  keys repeat, concept after concept. With the prompt asking for an object, as the
+  request format does, 3 workers returned 37 candidates.
+* At ``high`` the model still ended 9 of 60 module-synthesis turns with no answer text.
+  The client asks again once.
+
 No request leaves the machine: every test replaces the client's HTTP session.
 """
 
@@ -23,7 +32,15 @@ from typing import Any
 import pytest
 import requests
 
-from prep.core.concept_synthesizer import parse_synthesis_response
+from prep.core.concept_generate_grounding import build_worker_scopes
+from prep.core.concept_generate_prompt import build_worker_payload, build_worker_prompt
+from prep.core.concept_synthesizer import (
+    SYNTH_SYSTEM_PROMPT,
+    Grounding,
+    build_synthesis_prompt,
+    parse_synthesis_response,
+)
+from prep.core.docs_grounding import DocsGrounding
 from prep.core.epistemic_enrichment import EpistemicEnricher
 from prep.core.llm_client import TASK_MAX_CHARS, LLMClient, _parse_json_response
 from prep.core.model_capabilities import clear_runtime_overrides, resolve_caps
@@ -317,17 +334,22 @@ class TestReasoningEffortFloor:
         assert sent[0]["output_config"] == {"effort": "low"}
 
 
+def _no_answer(reasoning_tokens: int = 219) -> _Resp:
+    """HTTP 200, ``finish_reason: stop``, reasoning spent and no content: what SubQ sent."""
+    return _Resp(200, {
+        "choices": [{"message": {"content": ""}, "finish_reason": "stop"}],
+        "usage": {
+            "prompt_tokens": 48_147,
+            "completion_tokens": reasoning_tokens + 1,
+            "completion_tokens_details": {"reasoning_tokens": reasoning_tokens},
+        },
+    })
+
+
 class TestTurnThatEndsWithNoAnswer:
     def test_it_is_logged_with_the_model_and_the_reasoning_spend(self, monkeypatch: pytest.MonkeyPatch, caplog):
         client = _subq_client("large")
-        _wire(monkeypatch, client, [_Resp(200, {
-            "choices": [{"message": {"content": ""}, "finish_reason": "stop"}],
-            "usage": {
-                "prompt_tokens": 48_147,
-                "completion_tokens": 310,
-                "completion_tokens_details": {"reasoning_tokens": 309},
-            },
-        })])
+        _wire(monkeypatch, client, [_no_answer(309), _no_answer(309)])
 
         with caplog.at_level(logging.WARNING, logger="prep.core.llm_client"):
             text, _ = client.generate("p", json_mode=False)
@@ -344,6 +366,101 @@ class TestTurnThatEndsWithNoAnswer:
             client.generate("p", json_mode=False)
 
         assert not any("no answer text" in r.getMessage() for r in caplog.records)
+
+
+class TestTurnThatEndsWithNoAnswerIsAskedAgain:
+    def test_the_second_answer_is_returned(self, monkeypatch: pytest.MonkeyPatch):
+        client = _subq_client("large")
+        sent = _wire(monkeypatch, client, [_no_answer(), _openai_ok()])
+
+        text, tokens = client.generate("p", json_mode=False)
+
+        assert text == "ok"
+        assert len(sent) == 2
+        assert sent[0] == sent[1]
+        assert tokens == (48_147 + 220) + (10 + 5)
+
+    def test_it_is_asked_again_once_only(self, monkeypatch: pytest.MonkeyPatch):
+        client = _subq_client("large")
+        sent = _wire(monkeypatch, client, [_no_answer(), _no_answer(108), _openai_ok()])
+
+        text, _ = client.generate("p", json_mode=False)
+
+        assert text == ""
+        assert len(sent) == 2
+
+    def test_both_requests_have_their_usage_recorded(self, monkeypatch: pytest.MonkeyPatch):
+        client = _subq_client("large")
+        _wire(monkeypatch, client, [_no_answer(), _openai_ok()])
+        recorded: list[tuple[int, int]] = []
+        monkeypatch.setattr(
+            client, "_record_telemetry",
+            lambda prompt, completion, total, **kw: recorded.append((prompt, completion)),
+        )
+
+        client.generate("p", json_mode=False)
+
+        assert recorded == [(48_147, 220), (10, 5)]
+
+    def test_an_ordinary_answer_is_sent_once(self, monkeypatch: pytest.MonkeyPatch):
+        client = _subq_client("large")
+        sent = _wire(monkeypatch, client, [_openai_ok(), _openai_ok()])
+
+        client.generate("p", json_mode=False)
+
+        assert len(sent) == 1
+
+    def test_an_empty_answer_from_a_model_that_did_not_reason_is_not_asked_again(self, monkeypatch: pytest.MonkeyPatch):
+        client = _subq_client("large")
+        sent = _wire(monkeypatch, client, [_no_answer(0), _openai_ok()])
+
+        text, _ = client.generate("p", json_mode=False)
+
+        assert text == ""
+        assert len(sent) == 1
+
+    def test_the_flag_from_one_call_does_not_reach_the_next(self, monkeypatch: pytest.MonkeyPatch):
+        client = _subq_client("large")
+        sent = _wire(monkeypatch, client, [_no_answer(), _no_answer(), _openai_ok()])
+
+        client.generate("p", json_mode=False)
+        client.generate("q", json_mode=False)
+
+        assert len(sent) == 3
+
+
+class TestConceptPromptsAskForAnObject:
+    """``json_object`` and a prompt that asks for an array disagree; the model flattens the array."""
+
+    def test_the_system_prompt_asks_for_an_object_holding_a_concepts_list(self):
+        assert '{"concepts": [' in SYNTH_SYSTEM_PROMPT
+        assert "JSON ARRAY" not in SYNTH_SYSTEM_PROMPT
+
+    def test_the_worker_prompt_asks_for_the_same_object(self):
+        scope = build_worker_scopes(1)[0]
+        payload = build_worker_payload(scope, grounding=Grounding(project_name="empty"), docs=DocsGrounding())
+
+        _system, user = build_worker_prompt(payload)
+
+        assert '{"concepts": [' in user
+        assert "JSON ARRAY" not in user
+
+    def test_the_single_call_prompt_asks_for_the_same_object(self):
+        _system, user = build_synthesis_prompt(Grounding(project_name="empty"))
+
+        assert '{"concepts": [' in user
+        assert "JSON array" not in user
+
+    def test_a_cut_object_keeps_the_concepts_that_were_complete(self):
+        whole = json.dumps({"concepts": [_concept("First claim"), _concept("Second claim"), _concept("Third claim")]})
+        cut = whole[: whole.index("Third claim") + 3]
+
+        assert [c.title for c in parse_synthesis_response(cut)] == ["First claim", "Second claim"]
+
+    def test_an_array_with_no_object_around_it_is_still_read(self):
+        answer = json.dumps([_concept("First claim"), _concept("Second claim")])
+
+        assert [c.title for c in parse_synthesis_response(answer)] == ["First claim", "Second claim"]
 
 
 class TestRateLimitCode:

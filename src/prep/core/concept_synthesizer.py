@@ -1154,8 +1154,9 @@ OUTPUT SCHEMA — fields in this EXACT order. Tier is LAST.
   tier_pairwise:       "closer_to_lower" | "closer_to_higher" — commit BEFORE tier
   tier:                "T1" | "T2" | "T3" — computed from prior fields
 
-Output JSON ARRAY ONLY. No prose. No markdown fences. Empty array []
-is acceptable when nothing meets the bar.
+Output ONE JSON OBJECT ONLY: {"concepts": [ ... ]}, one entry per concept, each
+with the fields above. No prose. No markdown fences. {"concepts": []} is
+acceptable when nothing meets the bar.
 """
 
 
@@ -1220,7 +1221,7 @@ def build_synthesis_prompt(grounding: Grounding) -> tuple[str, str]:
         parts.append("")
 
     parts.append(
-        "TASK: emit cross-cutting concepts as a JSON array per the system "
+        'TASK: emit cross-cutting concepts as {"concepts": [...]} per the system '
         "prompt's schema. Target 5-30 concepts; emit 0 if grounding is "
         "mediocre. Anchor each concept to specific files/docs from the "
         "inputs above. Do NOT echo per-module rationale verbatim — LIFT "
@@ -1283,8 +1284,9 @@ def _salvage_truncated_json_array(raw: str) -> Optional[list]:
 def _array_inside_object(data: dict[str, Any]) -> Any:
     """Return the array an object wraps, or the object when it wraps none or several.
 
-    ``response_format: json_object`` obliges an OpenAI-compatible model to answer with an
-    object, so the array the prompt asks for comes back under a key the model chose.
+    The prompt asks for ``{"concepts": [...]}`` because ``response_format: json_object``
+    obliges an OpenAI-compatible model to answer with an object. Asked for a bare array
+    under that format, ``subq-savant-1.4`` wrote one object whose keys repeated.
     """
     named = data.get("concepts")
     if isinstance(named, list):
@@ -1297,7 +1299,7 @@ def _array_inside_object(data: dict[str, Any]) -> Any:
 
 
 def parse_synthesis_response(text: str) -> list[SynthesizedConcept]:
-    """Parse the JSON array of concepts from the LLM response.
+    """Parse the concepts from the LLM response: an object with a ``concepts`` list, or an array.
 
     Robust to truncated output (LLM hit num_predict mid-array): falls
     back to ``_salvage_truncated_json_array`` to recover whatever

@@ -350,9 +350,9 @@ def build_generate_user_prompt(
         parts.append("")
 
     parts.append(
-        "EMIT JSON ARRAY ONLY. 0-15 concepts. Each MUST have category in "
-        f"your scope ({', '.join(payload.scope.categories)}). Empty "
-        "array [] is acceptable — padding is failure."
+        'EMIT ONE JSON OBJECT ONLY: {"concepts": [...]}. 0-15 concepts. Each MUST have '
+        f"category in your scope ({', '.join(payload.scope.categories)}). An empty "
+        "list is acceptable — padding is failure."
     )
     return "\n".join(parts)
 
