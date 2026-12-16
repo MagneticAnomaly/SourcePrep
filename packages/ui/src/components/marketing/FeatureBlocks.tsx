@@ -2,7 +2,7 @@ import { Badge, Card, Text } from '@tremor/react';
 import {
   Search, GitBranch, RefreshCw, Plug,
   AlertTriangle, Lightbulb, TrendingUp, SlidersHorizontal, Shrink, Brain, Shield, Waypoints, Users, Activity,
-  BookOpen, MessageSquare
+  BookOpen, MessageSquare, Crosshair, LayoutDashboard
 } from 'lucide-react';
 
 export interface Feature {
@@ -18,34 +18,37 @@ export interface Feature {
 export interface FeatureBlocksProps {
   features: Feature[];
   variant?: 'cards' | 'list' | 'bento';
+  columns?: 2 | 3;
 }
 
-export function FeatureBlocks({ features, variant = 'cards' }: FeatureBlocksProps) {
+export function FeatureBlocks({ features, variant = 'cards', columns = 3 }: FeatureBlocksProps) {
   if (variant === 'bento') {
     return <BentoGrid features={features} />;
   }
   if (variant === 'list') {
     return <FeatureList features={features} />;
   }
-  return <FeatureCards features={features} />;
+  return <FeatureCards features={features} columns={columns} />;
 }
 
-function FeatureCards({ features }: { features: Feature[] }) {
+function FeatureCards({ features, columns = 3 }: { features: Feature[]; columns?: 2 | 3 }) {
+  const gridCols = columns === 2 ? 'grid-cols-1 md:grid-cols-2' : 'grid-cols-1 md:grid-cols-2 lg:grid-cols-3';
   return (
-    <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6">
+    <div className={`grid ${gridCols} gap-6`}>
       {features.map((feature) => {
         const CardContent = (
           <>
             <div className="flex items-start justify-between">
               <span className="text-primary">{feature.icon}</span>
+              {feature.badge && <Badge color="blue">{feature.badge}</Badge>}
             </div>
             <h3 className="mt-4 text-lg font-mono font-medium text-text">{feature.title}</h3>
-            <Text className="mt-2 text-text-muted">{feature.description}</Text>
+            <Text className="mt-2 text-text-muted leading-relaxed">{feature.description}</Text>
           </>
         );
 
-        const className = `border bg-surface transition-all hover:shadow-lg hover:-translate-y-1 block h-full p-6 rounded-lg text-left ${feature.highlight
-          ? 'border-primary/50 bg-gradient-to-br from-primary/5 to-transparent'
+        const baseClassName = `border bg-surface transition-colors block h-full p-6 rounded-xl text-left ${feature.highlight
+          ? 'border-primary/40 bg-gradient-to-br from-primary/5 to-transparent'
           : 'border-border'
           }`;
 
@@ -56,7 +59,7 @@ function FeatureCards({ features }: { features: Feature[] }) {
               href={feature.href}
               target={feature.external ? "_blank" : undefined}
               rel={feature.external ? "noopener noreferrer" : undefined}
-              className={`${className} cursor-pointer no-underline`}
+              className={`${baseClassName} cursor-pointer no-underline hover:border-primary/50 hover:shadow-md`}
             >
               {CardContent}
             </a>
@@ -66,7 +69,7 @@ function FeatureCards({ features }: { features: Feature[] }) {
         return (
           <Card
             key={feature.title}
-            className={className}
+            className={baseClassName}
           >
             {CardContent}
           </Card>
@@ -79,15 +82,15 @@ function FeatureCards({ features }: { features: Feature[] }) {
 function FeatureList({ features }: { features: Feature[] }) {
   return (
     <div
-      className="rounded-2xl border border-primary/30 bg-surface p-2 sm:p-6"
+      className="rounded-2xl border border-primary/30 bg-surface p-2 sm:p-6 divide-y divide-border-subtle"
       style={{ boxShadow: '0 0 70px -10px color-mix(in srgb, var(--primary) 20%, transparent)' }}
     >
       {features.map((feature) => (
         <div
           key={feature.title}
-          className="flex flex-col sm:flex-row gap-4 sm:gap-6 items-start px-4 py-6 sm:px-10 sm:py-8"
+          className="flex flex-col sm:flex-row gap-4 sm:gap-6 items-start px-4 py-6 sm:px-8 sm:py-7"
         >
-          <div className="flex-shrink-0 w-14 h-14 sm:w-16 sm:h-16 rounded-xl bg-surface-raised border border-border-subtle flex items-center justify-center text-primary [&>svg]:w-6 [&>svg]:h-6 sm:[&>svg]:w-8 sm:[&>svg]:h-8">
+          <div className="flex-shrink-0 w-12 h-12 sm:w-14 sm:h-14 rounded-xl bg-surface-raised border border-border-subtle flex items-center justify-center text-primary [&>svg]:w-6 sm:[&>svg]:w-7 [&>svg]:h-6 sm:[&>svg]:h-7">
             {feature.icon}
           </div>
           <div className="flex-1 w-full">
@@ -142,21 +145,28 @@ export const prepFeatures: Feature[] = [
   {
     icon: <GitBranch className="w-8 h-8" />,
     title: 'Structural Code Graph',
-    description: 'Goes beyond vector search. A Rust engine traces your codebase to map imports, call graphs, and symbol hierarchies — giving agents the what, why, when, and how.',
+    description: 'A Rust and tree-sitter engine parses your codebase offline to map imports, call chains, class inheritance, and symbol hierarchies into a persistent local graph.',
+    badge: 'Built-in',
+    highlight: true,
+  },
+  {
+    icon: <Crosshair className="w-8 h-8" />,
+    title: 'Blast Radius & Impact Analysis',
+    description: 'Trace callers, re-exports, and downstream consumers across modules before you rename, refactor, or delete a shared symbol.',
     badge: 'Built-in',
     highlight: true,
   },
   {
     icon: <Brain className="w-8 h-8" />,
     title: 'Graph Enrichment Pipeline',
-    description: 'A multi-stage pipeline deepens understanding over time — from Rust parsing to deep LLM reasoning to architectural synthesis. Supports swarm mode for parallel LLM processing.',
+    description: 'Runs a staged local pipeline from AST parsing and embeddings to LLM-driven symbol summaries, subsystem mapping, and parallel worker throughput.',
     badge: 'Built-in',
     href: 'https://docs.sourceprep.io/how-it-works/graph-enrichment',
   },
   {
     icon: <Activity className="w-8 h-8" />,
     title: 'Audit Enrichment',
-    description: 'Supercharge your existing linters. Feed findings from ruff, semgrep, or CodeQL into SourcePrep and get them back enriched with structural context — dependent count, hub status, risk score, and related concepts. Outputs SARIF for CI integration.',
+    description: 'Feed findings from ruff, semgrep, or CodeQL into SourcePrep to attach dependent counts, hub status, risk scores, and related concepts. Outputs SARIF for CI workflows.',
     highlight: true,
   },
 
@@ -164,80 +174,85 @@ export const prepFeatures: Feature[] = [
   {
     icon: <Users className="w-8 h-8" />,
     title: 'Role-Aware Context',
-    description: 'Different agents need different slices. A security reviewer sees auth boundaries; a UI agent sees design tokens. SourcePrep shapes context delivery around the role of the agent asking.',
+    description: 'Different agents need different slices. A security reviewer sees auth boundaries, while a UI agent sees design tokens. SourcePrep shapes context delivery around the caller role.',
     highlight: true,
   },
   {
     icon: <Waypoints className="w-8 h-8" />,
     title: 'Atlas Routing',
-    description: 'Your codebase is mapped into subsystem segments at build time. When an agent asks for context, the Atlas routes the query to the correct architectural neighborhood before search begins.',
+    description: 'Your codebase is mapped into subsystem segments at build time. When an agent asks for context, the Atlas routes the query to the relevant architectural neighborhood first.',
     highlight: true,
   },
   {
     icon: <SlidersHorizontal className="w-8 h-8" />,
     title: 'Path Weights',
-    description: 'Fine-grained signal control. Boost your style-guide to 1.5× or suppress vendor directories to 0.5×. You steer what your agents prioritize.',
+    description: 'Boost key directories like docs or core modules and down-weight vendor or generated folders so retrieval prioritizes the files you care about.',
   },
   {
     icon: <Search className="w-8 h-8" />,
     title: 'Instant Context Assembly',
-    description: 'One call assembles citation-rich, graph-backed context for any LLM. Budget-aware chunking fits the right code into your prompt window — even for sprawling repositories.',
+    description: 'One query assembles source-cited, graph-backed context under a strict token ceiling so relevant code fits cleanly inside your model window.',
   },
 
   // Tier 3: The Enablers
   {
     icon: <Shrink className="w-8 h-8" />,
     title: 'Smart Context Compression',
-    description: 'Intelligently shrinks the payload without losing structural integrity. Full source for top results, signatures for mid-relevance — delivering 3–20× more signal per token.',
+    description: 'Includes full source for top matches and compact signatures for supporting callers so your agent sees the dependency chain within a tight token budget.',
     badge: 'Built-in',
   },
   {
     icon: <Shield className="w-8 h-8" />,
-    title: 'Any LLM, Your Choice',
-    description: 'Works with Ollama Kimi2.6 (recommended), local models via Ollama, or frontier APIs like Claude and GPT. Swarm mode runs multiple LLM workers in parallel for faster enrichment.',
+    title: 'Local or Cloud/BYOK LLMs',
+    description: 'Run privately on local Ollama models or bring your own key for Ollama Cloud, Anthropic, OpenAI, or Google. Your code index stays on your machine.',
   },
   {
     icon: <RefreshCw className="w-8 h-8" />,
     title: 'Always-Fresh Index',
-    description: 'A real-time file watcher detects edits and rebuilds incrementally in Rust — so search results and AI context are never stale.',
+    description: 'A file watcher tracks edits and re-indexes changed symbols incrementally in Rust so search results stay current as you code.',
   },
   {
     icon: <Plug className="w-8 h-8" />,
     title: 'Native MCP Server',
-    description: 'SourcePrep is an MCP server. Connect it to Claude Code, Antigravity, Cursor, VS Code, or any tool that supports the Model Context Protocol.',
+    description: 'Connect one local MCP server to Claude Code, OpenAI Codex, Cursor, Windsurf, VS Code with Copilot, or any MCP-compatible client.',
     badge: 'MCP',
   },
 
-  // Tier 4: Knowledge Persistence
+  // Tier 4: Knowledge Persistence & Supervision
   {
     icon: <MessageSquare className="w-8 h-8" />,
     title: 'Persistent Agent Memory',
-    description: 'Observations about decisions, bugs, and patterns persist across sessions — linked to specific files. When those files change, linked observations are flagged [STALE] so your AI knows to re-evaluate.',
+    description: 'Observations about decisions, bugs, and constraints persist across sessions and link to specific files. When those files change, linked notes flag [STALE] so the agent re-checks them.',
     highlight: true,
   },
   {
     icon: <BookOpen className="w-8 h-8" />,
     title: 'Concept System',
-    description: 'Record the "why" behind your architecture — business rationale, design decisions, constraints. Concepts have testable assertions that auto-generate immune system rules, catching violations before they ship.',
+    description: 'Record architectural rationale, invariants, and constraints in your repository. Concepts turn into pre-edit guardrails that warn agents before changes violate settled rules.',
     highlight: true,
+  },
+  {
+    icon: <LayoutDashboard className="w-8 h-8" />,
+    title: 'Local Dashboard',
+    description: 'Inspect index freshness, file coverage, path weights, pipeline state, and the exact context served to your agents from localhost.',
   },
 ];
 
 export const marketingFeatures: Feature[] = [
   {
     icon: <AlertTriangle className="w-8 h-8" />,
-    title: 'The Problem: Naive search finds "Where" and has to figure out the rest',
-    description: 'Large repos with 100k files with thousands or many large markdown docs can be challenge. Basic vector search grabs random files without understanding how code connects, flooding your agent\'s context window with noise and causing hallucinations.',
+    title: 'The Problem: Grep and vector search miss how code connects',
+    description: 'Your coding agent finds matching keywords or isolated chunks, then spends turns opening file after file to piece together callers, imports, and constraints. Unrelated snippets fill the context window while key dependencies stay hidden.',
     highlight: true,
   },
   {
     icon: <Lightbulb className="w-8 h-8" />,
-    title: 'The Fix: Structural Tracing + Enrichment',
-    description: 'SourcePrep\'s Rust engine traces your entire codebase — mapping imports, call graphs, symbols, and hierarchies. Then it iterates though enriching it\'s understanding. It delivers structurally-aware context precisely scoped an agent\'s request or for each agent\'s role.',
+    title: 'The Fix: Local code graph plus LLM enrichment',
+    description: 'SourcePrep parses your repository in Rust with tree-sitter to map imports, call chains, and symbol hierarchies, then enriches subsystems with your local Ollama model or BYOK cloud API. Queries return source-cited dependency slices scoped to the task.',
   },
   {
     icon: <TrendingUp className="w-8 h-8" />,
-    title: 'The Result: Agents That Understand Architecture and Concepts',
-    description: 'Connect the SourcePrep MCP server to Claude Code, Antigravity, or Cursor and watch your AI instantly understand the codebase. By providing the "what, why, when, and how", agents get the structural awareness they need to make grep more stategic, your audit infomed or design more structually aware.',
+    title: 'The Result: Accurate edits from the first prompt',
+    description: 'Connect one local MCP server to Claude Code, Codex, Cursor, or Windsurf. Your agent starts each task with callers, blast radius, architectural rules, and file-linked memory already resolved.',
   },
 ];

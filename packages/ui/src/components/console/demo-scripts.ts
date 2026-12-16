@@ -3,58 +3,57 @@ import type { CliScript } from './cli-types';
 // ============================================================================
 // The canonical SourcePrep demo — one typical Claude Desktop interaction.
 //
-// A user asks Claude to fix a bug whose symptom is in the UI (spinner spins
-// forever) and whose cause is in the backend (missing PUT route). Claude
-// consults SourcePrep's MCP tools — which Claude Desktop renders as nothing
-// more than a subtle activity pill — and answers grounded in structural
-// facts: exact files, exact symbols, the one-line fix.
+// A user asks if a symbol with zero grep hits is safe to delete. Claude
+// consults SourcePrep's impact graph (finding an alias re-export and two
+// background callers) and persistent memory (surfacing a [STALE] rotation
+// note explaining why it existed), then gives a concrete safe refactor plan.
 // ============================================================================
 
 export const claudeDesktopDemo: CliScript = {
   title: 'claude — desktop',
   loop: true,
-  loopDelayMs: 7000,
+  loopDelayMs: 4000,
   events: [
-    { type: 'pause', durationMs: 2000 },
+    { type: 'pause', durationMs: 1500 },
     {
       type: 'user_input',
-      text: 'The Save button on the settings page spins forever — nothing ever persists. Find the bug and fix it.',
-      typingDelayMs: 26,
+      text: 'Grep shows zero callers for verify_webhook_token — safe to delete?',
+      typingDelayMs: 24,
     },
-    { type: 'agent_thinking', durationMs: 1100 },
+    { type: 'agent_thinking', durationMs: 900 },
     {
       type: 'tool_call',
-      tool: 'prep',
-      args: '',
-      durationMs: 1500,
-      statusText: 'mapping the codebase',
+      tool: 'prep_impact',
+      args: 'symbol: "verify_webhook_token"',
+      durationMs: 2200,
+      statusText: 'tracing callers across modules',
     },
     {
       type: 'tool_result',
-      text: 'read api/settings_router.py · services/settings_service.py',
+      text: '2 indirect callers · webhooks/compat.py (alias verify_sig) -> workers/webhook_retry.py, billing/sync.py',
+      status: 'success',
+    },
+    { type: 'pause', durationMs: 300 },
+    {
+      type: 'tool_call',
+      tool: 'prep_observe',
+      args: 'action: "get", query: "verify_webhook_token"',
+      durationMs: 2100,
+      statusText: 'checking recorded observations',
+    },
+    {
+      type: 'tool_result',
+      text: '1 observation [STALE] · Keep for 72h webhook retry window (webhooks/compat.py edited since)',
       status: 'success',
     },
     { type: 'pause', durationMs: 400 },
     {
-      type: 'tool_call',
-      tool: 'prep_search',
-      args: 'query: "settings save flow"',
-      durationMs: 1600,
-      statusText: 'tracing the save flow',
-    },
-    {
-      type: 'tool_result',
-      text: 'read components/settings/save_button.tsx',
-      status: 'success',
-    },
-    { type: 'pause', durationMs: 500 },
-    {
       type: 'agent_output',
-      text: "Found it. The settings page calls `PUT /api/settings`, but `settings_router.py` only registers a `POST` route — the save dies with a silent 405, so the spinner never hears back.\n\nI added the `PUT` handler next to the existing one and pointed `saveSettings()` at it. Saving now returns a clean 200 and the spinner closes.",
-      typewriterDelayMs: 12,
+      text: "Not safe yet. Grep misses the alias: `webhooks/compat.py` re-exports `verify_webhook_token` as `verify_sig`, and two background jobs still call it — `workers/webhook_retry.py` and `billing/sync.py`.\n\nA recorded note also guards this path: \"Keep legacy verifier during key rotation for queued 72h retries.\" It's flagged [STALE] because `webhooks/compat.py` changed since it was saved.\n\nSafe plan: point both jobs at `verify_v2_signature` with a fallback window, let the retry queue drain, then delete `verify_webhook_token`.",
+      typewriterDelayMs: 11,
     },
     { type: 'turn_end', duration: '9s' },
-    { type: 'pause', durationMs: 5000 },
+    { type: 'pause', durationMs: 3000 },
   ],
 };
 
