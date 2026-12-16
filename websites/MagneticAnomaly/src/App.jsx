@@ -602,10 +602,19 @@ function DirectoryFooter() {
     .filter((p) => p.status === 'live')
     .map((p) => ({ name: p.name, icon: p.icon, url: p.url, tagline: p.tagline }));
 
-  // Desktop (lg and up) shows the apps as a two-column grid filled DOWN the
-  // left column first: 5 apps sit 3 + 2 with the sixth cell empty, 6 sit
-  // 3 + 3, 7 sit 4 + 3. Below lg it stays the single-column list.
+  // Desktop (lg and up) shows the apps as a two-column grid of tiles filled
+  // DOWN the left column first: 5 apps sit 3 + 2 with the sixth cell empty,
+  // 6 sit 3 + 3, 7 sit 4 + 3. Below lg it stays the single-column list.
+  //
+  // A tile is a large app icon beside the name and tagline, with no button:
+  // the whole tile is the link. The icon is sized from the window's height
+  // and the row count, so the rows fit between the top of the screen and the
+  // footer: 9rem (three times the list's icon) when there is room, down to
+  // 5rem in a low window. 14rem is the footer plus the section's padding and
+  // some slack; 3.625rem is one row's padding, border and gap. Three rows fit
+  // in any window 640px tall or more, four rows from 740px.
   const gridRows = Math.ceil(apps.length / 2);
+  const gridIcon = 'clamp(5rem, calc((100vh - 14rem) / var(--dir-rows) - 3.625rem), 9rem)';
 
   return (
     // Single full-viewport final screen ("fake full-screen" container) holding
@@ -621,10 +630,10 @@ function DirectoryFooter() {
           (safe for a centered 768px list) is gone; from xl the padding is
           symmetric so the grid sits centered. */}
       <div className="flex-1 flex flex-col items-center justify-center w-full px-4 sm:pl-6 sm:pr-36 xl:px-36 pt-14 sm:pt-16 pb-4 sm:pb-5">
-        <div id="system-index" className="max-w-3xl lg:max-w-6xl w-full relative z-20">
+        <div id="system-index" className="max-w-3xl lg:max-w-[56rem] w-full relative z-20">
           <div
-            style={{ '--dir-rows': gridRows }}
-            className="grid grid-cols-1 gap-2 sm:gap-2.5 lg:grid-flow-col lg:grid-cols-2 lg:grid-rows-[repeat(var(--dir-rows),minmax(0,1fr))] lg:gap-3"
+            style={{ '--dir-rows': gridRows, '--dir-icon': gridIcon }}
+            className="grid grid-cols-1 gap-2 sm:gap-2.5 lg:grid-flow-col lg:grid-cols-2 lg:grid-rows-[repeat(var(--dir-rows),minmax(0,1fr))] lg:gap-4"
           >
             {apps.map((app) => (
               <a
@@ -632,14 +641,14 @@ function DirectoryFooter() {
                 href={app.url}
                 target="_blank"
                 rel="noreferrer"
-                className="group flex items-center justify-between gap-3 sm:gap-4 px-3 py-2.5 sm:px-5 sm:py-3 md:px-6 md:py-3.5 rounded-2xl border border-white/5 bg-[#030305]/80 backdrop-blur-[7px] transition-colors duration-300 hover:border-white/15 hover:bg-[#030305]/90"
+                className="group flex items-center justify-between gap-3 sm:gap-4 px-3 py-2.5 sm:px-5 sm:py-3 md:px-6 md:py-3.5 lg:p-5 rounded-2xl lg:rounded-3xl border border-white/5 bg-[#030305]/80 backdrop-blur-[7px] transition-colors duration-300 hover:border-white/15 hover:bg-[#030305]/90"
               >
-                <div className="flex items-center gap-3 sm:gap-4 md:gap-5 min-w-0">
-                  <div className="w-10 h-10 sm:w-11 sm:h-11 md:w-12 md:h-12 aspect-square rounded-xl overflow-hidden bg-void border border-white/10 shrink-0">
+                <div className="flex items-center gap-3 sm:gap-4 md:gap-5 lg:gap-6 min-w-0">
+                  <div className="w-10 h-10 sm:w-11 sm:h-11 md:w-12 md:h-12 lg:w-[var(--dir-icon)] lg:h-[var(--dir-icon)] aspect-square rounded-xl lg:rounded-[22%] overflow-hidden bg-void border border-white/10 shrink-0">
                     <img src={app.icon} alt={app.name} className="block w-full h-full object-cover" />
                   </div>
                   <div className="min-w-0">
-                    <h4 className="text-ice font-bold text-sm sm:text-base md:text-lg font-sans tracking-wide leading-tight mb-0.5">
+                    <h4 className="text-ice font-bold text-sm sm:text-base md:text-lg lg:text-2xl font-sans tracking-wide leading-tight mb-0.5 lg:mb-1.5">
                       {app.name}
                     </h4>
                     <p className="text-telemetry/85 font-mono text-[11px] sm:text-xs md:text-sm leading-snug">
@@ -647,13 +656,10 @@ function DirectoryFooter() {
                     </p>
                   </div>
                 </div>
-                {/* A grid card is about half as wide as a list row, so from lg
-                    the button is the arrow alone (as on a phone) until the
-                    card is wide enough, at 1440px, to hold the label and a
-                    two-line tagline. */}
-                <span className="inline-flex items-center justify-center shrink-0 w-9 h-9 sm:w-auto sm:h-auto sm:px-4 sm:py-2 md:px-5 md:py-2.5 lg:w-9 lg:h-9 lg:px-0 lg:py-0 min-[1440px]:w-auto min-[1440px]:h-auto min-[1440px]:px-5 min-[1440px]:py-2.5 rounded-xl bg-white/5 group-hover:bg-white/10 border border-white/10 text-titan font-mono text-[11px] md:text-xs tracking-widest uppercase transition-colors">
-                  <span className="hidden sm:inline lg:hidden min-[1440px]:inline">Visit Website</span>
-                  <ArrowRight className="w-4 h-4 sm:ml-2 lg:ml-0 min-[1440px]:ml-2 group-hover:translate-x-0.5 transition-transform" />
+                {/* The button belongs to the list only; a grid tile has none. */}
+                <span className="inline-flex lg:hidden items-center justify-center shrink-0 w-9 h-9 sm:w-auto sm:h-auto sm:px-4 sm:py-2 md:px-5 md:py-2.5 rounded-xl bg-white/5 group-hover:bg-white/10 border border-white/10 text-titan font-mono text-[11px] md:text-xs tracking-widest uppercase transition-colors">
+                  <span className="hidden sm:inline">Visit Website</span>
+                  <ArrowRight className="w-4 h-4 sm:ml-2 group-hover:translate-x-0.5 transition-transform" />
                 </span>
               </a>
             ))}
