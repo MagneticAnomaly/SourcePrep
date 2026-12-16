@@ -13,7 +13,8 @@
       "reasoning": {
         "mode": "always",
         "supported_efforts": ["low", "high", "max"],
-        "default_effort": "high"
+        "default_effort": "high",
+        "min_effort": "high"
       },
       "structured_output": true,
       "is_chat_model": true,

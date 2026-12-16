@@ -15,7 +15,7 @@ import contextlib
 import logging
 import re
 import time
-from collections import Counter
+from collections import Counter, deque
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
@@ -127,9 +127,12 @@ def _reasoning_effort_for(
     An explicit effort wins. Otherwise ``think`` decides, then the model slot: the small
     and code slots ask for low effort, the large, coordinator and frontier slots for high.
     ``think=False`` asks for "none"; for a model that cannot stop reasoning the clamp
-    turns that into the lowest effort it supports.
+    turns that into the lowest effort it supports. The result is never below the model's
+    ``min_effort``.
     """
-    from prep.core.model_capabilities import clamp_reasoning_effort
+    from prep.core.model_capabilities import clamp_reasoning_effort, raise_to_min_effort
+
+    floor = getattr(caps.reasoning, "min_effort", None)
 
     desired = explicit.strip().lower() if explicit else None
     supported = caps.reasoning.supported_efforts
@@ -145,9 +148,9 @@ def _reasoning_effort_for(
     if not desired:
         return None
     if supported:
-        return clamp_reasoning_effort(desired, supported)
+        return raise_to_min_effort(clamp_reasoning_effort(desired, supported), floor)
     if explicit and desired != "none":
-        return desired
+        return raise_to_min_effort(desired, floor)
     return None
 
 
@@ -280,7 +283,9 @@ TASK_MAX_CHARS = {
     "audit": 15_000,
     "group_reasoning": 8_000,
     "augmentation": 2_000,
-    "epistemic": 3_000,
+    # One file's enrichment answer. The 80 answers in the 2026-12-15 Labor Ethics baseline
+    # run from 1,234 to 9,423 characters; a cap below that cuts complete answers.
+    "epistemic": 12_000,
 }
 
 
@@ -439,6 +444,111 @@ def _repair_truncated_json(fragment: str) -> Optional[Dict[str, Any]]:
     return None
 
 
+def _provider_error_code(response: Any) -> str:
+    """The provider's own code for an error response, such as ``rate_limit_exceeded``."""
+    try:
+        body = json.loads(getattr(response, "text", "") or "")
+    except (TypeError, ValueError):
+        return ""
+    error = body.get("error") if isinstance(body, dict) else None
+    if not isinstance(error, dict):
+        return ""
+    return str(error.get("code") or error.get("type") or "")
+
+
+def _closing_ollama_line(lines: list[str]) -> dict[str, Any]:
+    """The ``done`` line of an Ollama NDJSON body, which carries the token counts; {} if absent."""
+    for raw in reversed(lines):
+        if not raw.strip():
+            continue
+        try:
+            chunk = json.loads(raw)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(chunk, dict) and chunk.get("done"):
+            return chunk
+    return {}
+
+
+def _close_truncated_json(fragment: str) -> dict[str, Any] | None:
+    """Close a JSON object that was cut part way through, keeping its complete members.
+
+    Walks the fragment once, tracking strings and open brackets, and notes each comma
+    that separates two members. Three closings are tried, the one that keeps most first:
+
+    1. The fragment as it stands, when it ends outside a string (only the closing
+       brackets are missing).
+    2. A string value of the outer object that was still being written, kept as far as
+       it got. A half-written string inside a nested entry is not kept.
+    3. The fragment up to its last separating comma. Cutting there and closing the
+       brackets open at that point gives valid JSON, so an entry that was not finished
+       is dropped and every earlier one stays.
+    """
+    stack: list[str] = []
+    cuts: deque[tuple[int, str]] = deque(maxlen=40)
+    in_string = False
+    escape = False
+    for pos, ch in enumerate(fragment):
+        if in_string:
+            if escape:
+                escape = False
+            elif ch == "\\":
+                escape = True
+            elif ch == '"':
+                in_string = False
+            continue
+        if ch == '"':
+            in_string = True
+        elif ch == "{":
+            stack.append("}")
+        elif ch == "[":
+            stack.append("]")
+        elif ch in "}]":
+            if stack:
+                stack.pop()
+        elif ch == "," and stack:
+            cuts.append((pos, "".join(reversed(stack))))
+    closers_at_end = "".join(reversed(stack))
+    candidates: list[str] = []
+    if not in_string:
+        candidates.append(fragment + closers_at_end)
+    elif len(stack) == 1 and not escape:
+        candidates.append(fragment + '"' + closers_at_end)
+    candidates.extend(fragment[:pos] + closers for pos, closers in reversed(cuts))
+    for candidate in candidates:
+        try:
+            parsed = json.loads(candidate)
+        except json.JSONDecodeError:
+            continue
+        return parsed if isinstance(parsed, dict) else None
+    return None
+
+
+def _is_unclosed_json(fragment: str) -> bool:
+    """True when the bracket that opens ``fragment`` is never closed."""
+    depth = 0
+    in_string = False
+    escape = False
+    for ch in fragment:
+        if in_string:
+            if escape:
+                escape = False
+            elif ch == "\\":
+                escape = True
+            elif ch == '"':
+                in_string = False
+            continue
+        if ch == '"':
+            in_string = True
+        elif ch in "{[":
+            depth += 1
+        elif ch in "}]":
+            depth -= 1
+            if depth <= 0:
+                return False
+    return depth > 0 or in_string
+
+
 def _parse_json_response(text: str) -> Optional[Dict[str, Any]]:
     """Best-effort JSON extraction from LLM response.
 
@@ -482,6 +592,14 @@ def _parse_json_response(text: str) -> Optional[Dict[str, Any]]:
             return json.loads(text[start : end + 1])
         except json.JSONDecodeError:
             pass
+
+    # An answer that opens with an object and never closes it was cut off, by an output
+    # cap or the token limit. Backward brace-matching below would return its last complete
+    # nested object, which has none of the answer's fields, so close the outer object first.
+    if start >= 0 and text[:start].strip().lower() in ("", "```", "```json") and _is_unclosed_json(text[start:]):
+        closed = _close_truncated_json(text[start:]) or _repair_truncated_json(text[start:])
+        if closed is not None:
+            return closed
 
     # Step 5: Backward brace-matching — for thinking models (kimi-k2.5)
     # that emit natural language containing { before the actual JSON.
@@ -1110,8 +1228,10 @@ class LLMClient:
                 response.raise_for_status()
                 return response, policy.attempted_retries > 0
 
+            code = _provider_error_code(response)
             logger.info(
-                "Cloud request %s; waiting %.2fs", decision.reason, decision.delay,
+                "Cloud request %s%s; waiting %.2fs",
+                decision.reason, f" (code {code})" if code else "", decision.delay,
             )
             if hasattr(response, "close"):
                 try:
@@ -1412,7 +1532,8 @@ class LLMClient:
             server_total_ms = 0.0
             aborted = False
             abort_reason = ""
-            for raw_line in resp.text.splitlines():
+            body_lines = resp.text.splitlines()
+            for line_no, raw_line in enumerate(body_lines):
                 if not raw_line.strip():
                     continue
                 try:
@@ -1428,7 +1549,12 @@ class LLMClient:
                         aborted = True
                         abort_reason = reason
                         logger.warning("OutputMonitor aborted: %s", reason)
-                        break
+                        # The whole body is in hand, so the call's usage still gets
+                        # recorded: it is in the closing line, which may be this one.
+                        if not chunk.get("done"):
+                            chunk = _closing_ollama_line(body_lines[line_no + 1:])
+                        if not chunk.get("done"):
+                            break
                 if chunk.get("done"):
                     eval_count = chunk.get("eval_count", 0)
                     prompt_eval_count = chunk.get("prompt_eval_count", 0)
@@ -1755,6 +1881,13 @@ class LLMClient:
                 "streamed": streamed_actual,
                 "cost_usd": cost_usd,
             }
+
+            if finish_reason == "stop" and reasoning_toks > 0 and not text.strip():
+                logger.warning(
+                    "Model %s ended its turn with no answer text after %d reasoning tokens "
+                    "(reasoning_effort=%s)",
+                    self.model, reasoning_toks, payload.get("reasoning_effort"),
+                )
 
             if finish_reason == "length" and not text.strip():
                 raise LLMOutputTruncatedError(

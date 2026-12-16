@@ -1280,6 +1280,22 @@ def _salvage_truncated_json_array(raw: str) -> Optional[list]:
         return None
 
 
+def _array_inside_object(data: dict[str, Any]) -> Any:
+    """Return the array an object wraps, or the object when it wraps none or several.
+
+    ``response_format: json_object`` obliges an OpenAI-compatible model to answer with an
+    object, so the array the prompt asks for comes back under a key the model chose.
+    """
+    named = data.get("concepts")
+    if isinstance(named, list):
+        return named
+    arrays = [
+        value for value in data.values()
+        if isinstance(value, list) and all(isinstance(item, dict) for item in value)
+    ]
+    return arrays[0] if len(arrays) == 1 else data
+
+
 def parse_synthesis_response(text: str) -> list[SynthesizedConcept]:
     """Parse the JSON array of concepts from the LLM response.
 
@@ -1306,6 +1322,8 @@ def parse_synthesis_response(text: str) -> list[SynthesizedConcept]:
             len(salvaged), e,
         )
         data = salvaged
+    if isinstance(data, dict):
+        data = _array_inside_object(data)
     if not isinstance(data, list):
         logger.warning("synthesis response not a JSON array (got %s)", type(data).__name__)
         return []

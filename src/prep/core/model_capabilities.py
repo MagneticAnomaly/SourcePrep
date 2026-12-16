@@ -62,6 +62,9 @@ class ReasoningCapability:
     mode: ReasoningMode = "unknown"
     supported_efforts: tuple[str, ...] = ()
     default_effort: str | None = None
+    # The lowest effort to send. Set where the API accepts a lower one that does not work:
+    # subq-savant-1.4 at ``low`` ends about one turn in four with no answer text.
+    min_effort: str | None = None
 
 
 @dataclass(frozen=True)
@@ -223,6 +226,19 @@ def normalize_price_per_1m(raw: Any) -> float | None:
     if 0 < val < 0.001:
         return round(val * 1_000_000.0, 6)
     return round(val, 6)
+
+
+def raise_to_min_effort(effort: str | None, min_effort: str | None) -> str | None:
+    """Return ``effort``, or ``min_effort`` when ``effort`` ranks below it.
+
+    An effort this module cannot rank (``xhigh``) is returned unchanged.
+    """
+    if not effort or not min_effort:
+        return effort
+    rank, floor = _EFFORT_RANK.get(effort), _EFFORT_RANK.get(min_effort)
+    if rank is None or floor is None:
+        return effort
+    return min_effort if rank < floor else effort
 
 
 def clamp_reasoning_effort(desired: str, supported: Sequence[str]) -> str | None:
@@ -642,7 +658,13 @@ def resolve_caps(
             mode = "unknown"
         efforts = tuple(str(e).lower() for e in (raw_r.get("supported_efforts") or ()) if str(e).strip())
         default_eff = str(raw_r.get("default_effort")).lower() if raw_r.get("default_effort") else None
-        reasoning = ReasoningCapability(mode=mode, supported_efforts=efforts, default_effort=default_eff)  # type: ignore[arg-type]
+        min_eff = str(raw_r.get("min_effort")).lower() if raw_r.get("min_effort") else None
+        reasoning = ReasoningCapability(
+            mode=mode,  # type: ignore[arg-type]
+            supported_efforts=efforts,
+            default_effort=default_eff,
+            min_effort=min_eff,
+        )
     sources["reasoning"] = r_source
 
     # 5) structured_output + is_chat_model

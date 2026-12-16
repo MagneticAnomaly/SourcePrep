@@ -320,7 +320,7 @@ class TestLLMClientSubQTransport:
             system="Sys",
             num_predict=2048,
             json_mode=True,
-            think=False,  # clamped to "low" for Savant, NEVER "none"
+            think=False,  # never "none" for Savant; raised to its min_effort, "high"
             prompt_cache_key="proj1:concepts",
         )
         assert text == '{"ok": true}'
@@ -328,7 +328,9 @@ class TestLLMClientSubQTransport:
         assert captured["url"] == "https://api.subq.ai/v1/chat/completions"
         assert captured["payload"]["max_tokens"] == 16_000  # Savant always-reasoning floor
         assert captured["payload"]["response_format"] == {"type": "json_object"}
-        assert captured["payload"]["reasoning_effort"] == "low"
+        # "low" is accepted by the API but ends about one turn in four with no answer text
+        # (tests/test_p155f_first_subq_run_faults.py), so the catalog sets min_effort "high".
+        assert captured["payload"]["reasoning_effort"] == "high"
         assert captured["payload"]["prompt_cache_key"] == "proj1:concepts"
         assert captured["headers"]["x-session-id"] == "proj1:concepts"
         assert client.last_response_meta["cached_tokens"] == 800

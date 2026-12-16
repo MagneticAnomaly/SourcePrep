@@ -44,6 +44,12 @@ VALID_ARCHITECTURE_LAYERS = frozenset({
 
 VALID_DOMAIN_TAGS = None  # free-form, validated by LLM
 
+# A single-file answer with none of these is not an enrichment answer.
+_ANSWER_FIELDS = frozenset({
+    "extended_summary", "domain_tags", "architecture_layer", "subsystem",
+    "design_patterns", "cross_references", "tech_debt", "staleness_risk",
+})
+
 # ── Prompt templates ─────────────────────────────────────────────────
 
 EPISTEMIC_SYSTEM = """You are an expert software architect performing deep analysis of a codebase.
@@ -923,6 +929,15 @@ class EpistemicEnricher(HoldAwareMixin, Worker):
         parsed = _parse_json_response(text)
         if parsed is None:
             logger.warning("Failed to parse deep reasoning response for %s — raw: %.200s", file_path, text)
+            return None
+        if not isinstance(parsed, dict) or not (_ANSWER_FIELDS & parsed.keys()):
+            # Usually a nested object recovered from a cut answer. A row built from it would
+            # be empty and would replace a fuller one.
+            found = sorted(parsed)[:6] if isinstance(parsed, dict) else type(parsed).__name__
+            logger.warning(
+                "Deep reasoning answer for %s has none of the row's fields (got %s); saving no row",
+                file_path, found,
+            )
             return None
 
         # Validate architecture_layer
