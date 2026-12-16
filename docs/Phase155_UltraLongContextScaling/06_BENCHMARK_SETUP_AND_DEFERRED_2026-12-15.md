@@ -23,7 +23,7 @@ It is a value saved in `ui_config` for that endpoint, present since at least 202
 
 The only Subquadratic number in the code is the published limit of 10 concurrent requests, in `model_capabilities_catalog.json`. Since `af9dfdde` it is a starting value and not a ceiling.
 
-No limits API is called. An adaptive endpoint's limit moves on demand, on 429 and 503 rejections, and on rate-limit response headers when the provider sends them (`x-ratelimit-remaining-requests`, `llm_client.py:1600`). Whether Subquadratic sends those headers will show in the first run, as `saw_predictive_headers` in the scheduler status.
+No limits API is called. An adaptive endpoint's limit moves on demand, on 429 and 503 rejections, and on rate-limit response headers when the provider sends them (`x-ratelimit-remaining-requests`, `llm_client.py:1600`). The 02 audit records that Subquadratic sends no `Retry-After` or `x-ratelimit-*` headers on a 429 and does not charge for the rejected request. For this provider the limit is therefore learned from rejections alone.
 
 ## Saved baselines
 
@@ -47,7 +47,7 @@ The PowerMateReborn baseline predates Wave 3. A comparison that isolates the mod
 
 * The OpenRouter endpoint has a saved concurrency of 1, the same kind of saved value. Deferred by Eric.
 * A saved ceiling on an adaptive endpoint still takes precedence over discovery (`max_concurrent > 0`). Installs keep whatever the form saved. Decide whether to migrate those values to Auto or ignore them.
-* The coordinator slot on Savant, as a second SubQ run. Which calls the coordinator makes on a repo this size has not been traced.
+* The coordinator slot on Savant, as a second SubQ run. The coordinator plans and merges in the swarm stages (`group_reasoning.py:668`, `cluster.py:1772`, `concept_seeder.py:809`) and ran in the Labor Ethics baseline: 4 groups, 65 clusters, 3 concept workers. It is saved with `inherit_from_large: false`, so it does not follow the large slot.
 * The small and code slots have a 120-second timeout (`server.py:646`). Savant reasons on every call, so those slots stay on their models until that changes.
 * The embedding source stays `endpoint` (Ollama `nomic-embed-text`) for both runs. The 01 handoff asked for the built-in ONNX embedder. It is constant across the runs.
 * The comparison scripts in the 03 handoff's runbook have not been checked against these repos. Labor Ethics has no gold queries.
