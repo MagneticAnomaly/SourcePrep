@@ -76,6 +76,25 @@ const ICON_PATHS = {
   arrowUp: 'M12 19V5M5 12l7-7 7 7',
 };
 
+/** Render paired inline `code` spans while leaving unpaired streaming backticks as plain text. */
+function renderInlineCode(text: string) {
+  const parts = text.split(/`([^`\n]+)`/g);
+  if (parts.length === 1) return text;
+  return parts.map((part, idx) =>
+    idx % 2 === 1 ? (
+      <code
+        key={idx}
+        className="font-mono text-[12.5px] px-1 py-0.5 rounded"
+        style={{ backgroundColor: '#EFECE3', color: C.text }}
+      >
+        {part}
+      </code>
+    ) : (
+      part
+    )
+  );
+}
+
 /**
  * AnimatedDesktop — the Claude Desktop-style playback engine.
  *
@@ -317,7 +336,13 @@ export function AnimatedDesktop({
             <Icon d={ICON_PATHS.search} size={13} style={{ color: C.textMuted }} />
             <span className="text-[11px] font-medium" style={{ color: C.textMuted }}>Today</span>
           </div>
-          {['Save button spins forever', 'Payment retry question', 'Onboarding email'].map((t, i) => (
+          {[
+            currentScript.title && currentScript.title !== 'claude — desktop'
+              ? currentScript.title
+              : 'Delete verify_webhook_token?',
+            'Payment retry question',
+            'Onboarding email',
+          ].map((t, i) => (
             <div
               key={t}
               className="rounded-lg px-3 py-1.5 text-[12.5px] truncate"
@@ -380,7 +405,7 @@ export function AnimatedDesktop({
                 className="text-[13.5px] leading-[1.75] whitespace-pre-wrap"
                 style={{ color: C.text, fontFamily: 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif' }}
               >
-                {item.text}
+                {renderInlineCode(item.text)}
               </div>
             );
           })}
@@ -391,7 +416,7 @@ export function AnimatedDesktop({
               className="text-[13.5px] leading-[1.75] whitespace-pre-wrap"
               style={{ color: C.text, fontFamily: 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif' }}
             >
-              {streamText}
+              {renderInlineCode(streamText)}
             </div>
           )}
 
