@@ -1041,9 +1041,10 @@ class EpistemicEnricher(HoldAwareMixin, Worker):
     ) -> list[dict[str, Any] | None]:
         """Rows for ``items`` from one batched request, and from one more for the files left out.
 
-        The second request names only the files with no row. When the first answer was cut
-        it may use the model's whole output limit. A file with no row after it stays
-        ``None`` and is counted as failed by the caller.
+        The second request names only the files with no row and gets the allowance for
+        that many files. It does not get more after a cut: the cut answer of SubQ run 4
+        was a runaway, and a larger limit would have let it run further. A file with no
+        row after the second request stays ``None`` and is counted as failed by the caller.
         """
         rows, cut, text = ask(items)
         missing = [i for i, row in enumerate(rows) if row is None]
@@ -1057,7 +1058,7 @@ class EpistemicEnricher(HoldAwareMixin, Worker):
             len(missing), _name_files(items, missing),
             len(text), text.rstrip()[-160:],
         )
-        again, _cut, _text = ask([items[i] for i in missing], whole_output=cut)
+        again, _cut, _text = ask([items[i] for i in missing])
         for slot, row in zip(missing, again, strict=True):
             rows[slot] = row
         still = [i for i in missing if rows[i] is None]
@@ -1122,7 +1123,6 @@ class EpistemicEnricher(HoldAwareMixin, Worker):
         from .batch_profiles import get_batch_concurrency
         from .model_capabilities import resolve_caps
         from .prompt_budget import (
-            batch_output_ceiling,
             budget_for_client,
             clamp_batch_num_predict,
             output_bounded_max_items,
@@ -1226,7 +1226,7 @@ class EpistemicEnricher(HoldAwareMixin, Worker):
             max_items=eff_code_max_items,
         )
 
-        def _ask_code(items, whole_output=False):
+        def _ask_code(items):
             prompt = build_batched_epistemic_code_prompt(items, shared_prefix=shared_tree_prefix)
             prompt_tokens = max(1, int(len(prompt) / max(1.0, budget.chars_per_token)))
             num_predict, _num_ctx, warnings = compute_optimal_settings(
@@ -1238,10 +1238,8 @@ class EpistemicEnricher(HoldAwareMixin, Worker):
                 provider=self.llm.provider,
                 endpoint_url=ep_url,
             )
-            num_predict = (
-                batch_output_ceiling(num_predict, caps)
-                if whole_output
-                else clamp_batch_num_predict(num_predict, caps, per_item_tokens=600, item_count=len(items))
+            num_predict = clamp_batch_num_predict(
+                num_predict, caps, per_item_tokens=600, item_count=len(items),
             )
             from prep.core.context_config import compute_num_ctx
             num_ctx = compute_num_ctx(
@@ -1480,7 +1478,7 @@ class EpistemicEnricher(HoldAwareMixin, Worker):
             max_items=eff_doc_max_items,
         )
 
-        def _ask_doc(items, whole_output=False):
+        def _ask_doc(items):
             prompt = build_batched_epistemic_doc_prompt(items, shared_prefix=shared_tree_prefix)
             prompt_tokens = max(1, int(len(prompt) / max(1.0, budget.chars_per_token)))
             num_predict, _num_ctx, warnings = compute_optimal_settings(
@@ -1492,10 +1490,8 @@ class EpistemicEnricher(HoldAwareMixin, Worker):
                 provider=self.llm.provider,
                 endpoint_url=ep_url,
             )
-            num_predict = (
-                batch_output_ceiling(num_predict, caps)
-                if whole_output
-                else clamp_batch_num_predict(num_predict, caps, per_item_tokens=600, item_count=len(items))
+            num_predict = clamp_batch_num_predict(
+                num_predict, caps, per_item_tokens=600, item_count=len(items),
             )
             from prep.core.context_config import compute_num_ctx
             num_ctx = compute_num_ctx(

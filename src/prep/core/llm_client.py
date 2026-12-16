@@ -224,6 +224,29 @@ STREAM_WHITESPACE_RUN_LIMIT = 1_000
 _CUT_FINISH_REASONS = frozenset({"length", "max_tokens", "MAX_TOKENS", "whitespace_run"})
 
 
+def _connection_was_dropped(exc: BaseException) -> bool:
+    """True when ``exc`` says an open connection was closed under a request.
+
+    That is what a request sent on a kept-alive connection gets when the server closed
+    the connection while it sat idle. Failing to open a connection (a refused connect, a
+    name that does not resolve) is not this.
+    """
+    import http.client
+
+    seen: set[int] = set()
+    stack: list[Any] = [exc]
+    while stack:
+        item = stack.pop()
+        if not isinstance(item, BaseException) or id(item) in seen:
+            continue
+        seen.add(id(item))
+        if isinstance(item, (http.client.RemoteDisconnected, ConnectionResetError, BrokenPipeError)):
+            return True
+        stack.extend(item.args)
+        stack.extend((item.__cause__, item.__context__, getattr(item, "reason", None)))
+    return False
+
+
 def answer_was_cut(meta: Mapping[str, Any]) -> bool:
     """True when ``LLMClient.last_response_meta`` describes an answer that was cut short."""
     return str(meta.get("finish_reason") or "") in _CUT_FINISH_REASONS
@@ -1223,12 +1246,26 @@ class LLMClient:
         )
 
         policy = CloudRetryPolicy(max_retries=self._MAX_429_RETRIES)
+        sent_again_after_drop = False
         while True:
+            sent_at = time.monotonic()
             try:
                 response = request()
             except requests.exceptions.Timeout:
                 self._record_throughput(is_429_or_timeout=True, outcome=TRANSIENT)
                 raise
+            except requests.exceptions.ConnectionError as exc:
+                if sent_again_after_drop or not _connection_was_dropped(exc) or self._abort_requested():
+                    raise
+                sent_again_after_drop = True
+                logger.warning(
+                    "%s closed the connection %.1fs after a request was sent, without a "
+                    "response (%s); sending it once more on a new connection",
+                    self.model, time.monotonic() - sent_at, type(exc).__name__,
+                )
+                # The other idle connections of this thread's pool are as old as the one that failed.
+                self._session.close()
+                continue
             decision = policy.after_response(response)
             lease = getattr(self._thread_local, "gate_lease", None)
             if response.status_code >= 400:

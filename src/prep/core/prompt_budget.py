@@ -185,20 +185,13 @@ def clamp_batch_num_predict(
         desired = max(int(base_num_predict), int(per_item_tokens) * int(item_count) + 500)
     if caps.reasoning.mode == "always":
         desired = desired + ALWAYS_REASONING_MIN_OUTPUT
-    return max(512, min(desired, batch_output_ceiling(base_num_predict, caps)))
-
-
-def batch_output_ceiling(base_num_predict: int, caps: ModelCapabilities) -> int:
-    """Largest ``num_predict`` a batched call may ask of this model.
-
-    For a request whose first answer was cut at the estimate
-    ``clamp_batch_num_predict`` gives: the second ask is not cut at an estimate again.
-    """
     if caps.max_output and caps.max_output > 0:
-        return int(caps.max_output)
-    if not caps.is_local:
-        return DEFAULT_CLOUD_BATCH_MAX_OUTPUT
-    return max(32_768, int(base_num_predict))
+        ceiling = int(caps.max_output)
+    elif not caps.is_local:
+        ceiling = DEFAULT_CLOUD_BATCH_MAX_OUTPUT
+    else:
+        ceiling = max(32_768, int(base_num_predict))
+    return max(512, min(desired, ceiling))
 
 
 def pack_batches_by_budget(

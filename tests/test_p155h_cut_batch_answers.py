@@ -1,24 +1,32 @@
-"""The fault the fourth SubQ run on Labor Ethics found (2026-12-16).
+"""Faults the fourth and fifth SubQ runs on Labor Ethics found (2026-12-16).
 
-``docs/Phase155_UltraLongContextScaling/10_SUBQ_RUNS_2_TO_4_RESULTS_2026-12-16.md`` has the
-run. One batched enrichment request for 17 documents came back with rows for 3 of them.
+``docs/Phase155_UltraLongContextScaling/10_SUBQ_RUNS_2_TO_4_RESULTS_2026-12-16.md`` has run
+4. One batched enrichment request for 17 documents came back with rows for 3 of them.
 
 * The request's recorded output is 26,700 tokens, which is the limit it was sent with
   (600 a file, 500, and 16,000 for reasoning). The client hands on an answer that was cut
   at the limit without a log line.
 * The same request needs about 10,500 answer tokens when it goes well (10,515 in a replay
   the next morning, 11,732 and 11,894 in runs 2 and 3). The cut answer had 17,179 and
-  only three entries that parse, so more than 15,000 tokens went on something that is not
-  an entry. The body was not kept. A run of whitespace between two JSON tokens is the one
-  shape found that fits, and nothing in the client stops one.
+  three rows. A fourth entry with so much as its ``id`` written would have made a fourth
+  row, so about 15,000 tokens went either between the third entry and the fourth (a run
+  of whitespace) or into a member of the third that never ended. The body was not kept,
+  so which of the two is not known. Nothing in the client stops a run of whitespace.
 * A file with no row in a batched answer was counted as failed. It was not named in the
   log and not asked for again.
+
+Runs 3, 4 and 5 each had one request fail the instant it was sent, with
+``RemoteDisconnected('Remote end closed connection without response')``: the first request
+a thread sends after minutes of silence goes out on a kept-alive connection the provider
+has closed. The client did not send it again. A batch was halved for it in runs 3 and 5,
+and in run 4 the editorial curator fell back to its rule-based pass.
 
 No request leaves the machine: every test replaces the client's HTTP session.
 """
 
 from __future__ import annotations
 
+import http.client
 import json
 import logging
 import re
@@ -27,6 +35,7 @@ from typing import Any
 
 import pytest
 import requests
+import urllib3
 
 from prep.core.epistemic_enrichment import EpistemicEnricher, EpistemicEntry, _ends_inside_an_entry
 from prep.core.llm_client import (
@@ -126,6 +135,128 @@ def _subq_client() -> LLMClient:
 
 def _messages(caplog: pytest.LogCaptureFixture) -> list[str]:
     return [r.getMessage() for r in caplog.records]
+
+
+# ── The client: a connection the provider closed before it answered ─────────────────────
+
+
+def _dropped(inner: BaseException | None = None) -> requests.exceptions.ConnectionError:
+    """What ``requests`` raises when a reused connection turns out to be closed."""
+    inner = inner or http.client.RemoteDisconnected("Remote end closed connection without response")
+    return requests.exceptions.ConnectionError(urllib3.exceptions.ProtocolError("Connection aborted.", inner))
+
+
+def _unreachable() -> requests.exceptions.ConnectionError:
+    """What ``requests`` raises when no connection to the host can be opened."""
+    refused = urllib3.exceptions.NewConnectionError(
+        None, "Failed to establish a new connection: [Errno 61] Connection refused",  # type: ignore[arg-type]
+    )
+    return requests.exceptions.ConnectionError(
+        urllib3.exceptions.MaxRetryError(None, "/v1/chat/completions", refused),  # type: ignore[arg-type]
+    )
+
+
+class TestConnectionClosedBeforeAnyResponse:
+    ANSWER = '{"verdict":"keep"}'
+
+    def _wire(self, monkeypatch: pytest.MonkeyPatch, client: LLMClient, outcomes: list[Any]) -> list[str]:
+        """Play ``outcomes`` in order, raising the exceptions, and record what the session did."""
+        events: list[str] = []
+        queue = list(outcomes)
+
+        def _post(url: str, json: Any = None, headers: Any = None, timeout: Any = None, **kw: Any) -> Any:
+            events.append("post")
+            outcome = queue.pop(0)
+            if isinstance(outcome, BaseException):
+                raise outcome
+            return outcome
+
+        monkeypatch.setattr(client._session, "post", _post)
+        monkeypatch.setattr(client._session, "close", lambda: events.append("close"))
+        return events
+
+    def _ask(self, client: LLMClient) -> str:
+        text, _tokens = client.generate("p", json_mode=False, think=False, num_predict=2_048, max_chars=204_500)
+        return text
+
+    def test_the_request_is_sent_once_more(self, monkeypatch: pytest.MonkeyPatch):
+        client = _subq_client()
+        events = self._wire(monkeypatch, client, [_dropped(), _Stream(_pieces(self.ANSWER))])
+
+        assert self._ask(client) == self.ANSWER
+        assert events.count("post") == 2
+
+    def test_the_second_send_does_not_reuse_a_pooled_connection(self, monkeypatch: pytest.MonkeyPatch):
+        client = _subq_client()
+        events = self._wire(monkeypatch, client, [_dropped(), _Stream(_pieces(self.ANSWER))])
+
+        self._ask(client)
+
+        assert events == ["post", "close", "post"]
+
+    def test_it_is_logged_with_the_model(self, monkeypatch: pytest.MonkeyPatch, caplog):
+        client = _subq_client()
+        self._wire(monkeypatch, client, [_dropped(), _Stream(_pieces(self.ANSWER))])
+
+        with caplog.at_level(logging.WARNING, logger=CLIENT_LOG):
+            self._ask(client)
+
+        dropped = [m for m in _messages(caplog) if "closed the connection" in m]
+        assert len(dropped) == 1
+        assert "subq-savant-1.4" in dropped[0]
+        assert "sending it once more" in dropped[0]
+
+    def test_a_request_dropped_twice_fails(self, monkeypatch: pytest.MonkeyPatch):
+        client = _subq_client()
+        events = self._wire(monkeypatch, client, [_dropped(), _dropped(), _Stream(_pieces(self.ANSWER))])
+
+        with pytest.raises(requests.exceptions.ConnectionError):
+            self._ask(client)
+        assert events.count("post") == 2
+
+    def test_a_reset_connection_is_sent_once_more_too(self, monkeypatch: pytest.MonkeyPatch):
+        client = _subq_client()
+        reset = _dropped(ConnectionResetError(54, "Connection reset by peer"))
+        events = self._wire(monkeypatch, client, [reset, _Stream(_pieces(self.ANSWER))])
+
+        assert self._ask(client) == self.ANSWER
+        assert events.count("post") == 2
+
+    def test_a_host_that_cannot_be_reached_is_not_tried_again(self, monkeypatch: pytest.MonkeyPatch):
+        client = _subq_client()
+        events = self._wire(monkeypatch, client, [_unreachable(), _Stream(_pieces(self.ANSWER))])
+
+        with pytest.raises(requests.exceptions.ConnectionError):
+            self._ask(client)
+        assert events == ["post"]
+
+    def test_a_request_that_timed_out_is_not_sent_again(self, monkeypatch: pytest.MonkeyPatch):
+        client = _subq_client()
+        events = self._wire(monkeypatch, client, [requests.exceptions.ReadTimeout("read timed out"), _Stream(_pieces(self.ANSWER))])
+
+        with pytest.raises(requests.exceptions.Timeout):
+            self._ask(client)
+        assert events == ["post"]
+
+    def test_a_stage_that_was_told_to_stop_does_not_send_again(self, monkeypatch: pytest.MonkeyPatch):
+        client = _subq_client()
+        events = self._wire(monkeypatch, client, [_dropped(), _Stream(_pieces(self.ANSWER))])
+        client.abort_check = lambda: events.count("post") >= 1
+
+        with pytest.raises(requests.exceptions.ConnectionError):
+            self._ask(client)
+        assert events == ["post"]
+
+    def test_an_anthropic_request_is_sent_once_more_too(self, monkeypatch: pytest.MonkeyPatch):
+        client = LLMClient(ANTHROPIC_URL, "claude-opus-5-5", provider="anthropic", api_key="not-a-real-key")
+        answer = _Resp(200, {
+            "content": [{"type": "text", "text": self.ANSWER}], "stop_reason": "end_turn",
+            "usage": {"input_tokens": 900, "output_tokens": 12},
+        })
+        events = self._wire(monkeypatch, client, [_dropped(), answer])
+
+        assert self._ask(client) == self.ANSWER
+        assert events.count("post") == 2
 
 
 # ── The client: an answer cut at the output token limit ─────────────────────────────────
@@ -479,7 +610,9 @@ class TestFilesABatchedAnswerLeftOut:
         assert (tier.done, tier.failed) == (4, 0)
         assert len(tier.sent) == 1
 
-    def test_after_a_cut_the_second_request_may_use_the_models_whole_output(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    def test_after_a_cut_the_second_request_gets_the_allowance_for_its_own_files(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+        # Run 4's cut answer was a runaway, not an answer the limit was too small for. A
+        # second request with the model's whole output limit would let it run 2.5 times as far.
         tier = _doc_tier(tmp_path, monkeypatch, 8)
         tier.answer_with([
             _cut_after(_rows_for(tier, [1, 2, 3])),
@@ -489,7 +622,7 @@ class TestFilesABatchedAnswerLeftOut:
         tier.run()
 
         assert tier.sent[0]["max_tokens"] == PER_FILE * 8 + WRAPPER + REASONING
-        assert tier.sent[1]["max_tokens"] == 65_536
+        assert tier.sent[1]["max_tokens"] == PER_FILE * 5 + WRAPPER + REASONING
 
     def test_files_a_complete_answer_left_out_are_asked_for_again_at_the_usual_limit(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         tier = _doc_tier(tmp_path, monkeypatch, 8)
@@ -596,7 +729,7 @@ class TestFilesABatchedAnswerLeftOut:
 
         assert (tier.done, tier.failed) == (6, 0)
         assert _files_asked(tier.sent[1]) == tier.paths[2:]
-        assert tier.sent[1]["max_tokens"] == 65_536
+        assert tier.sent[1]["max_tokens"] == PER_FILE * 4 + WRAPPER + REASONING
         assert tier.summary(6) == "Summary of src/part_06.py from the second answer."
 
     def test_files_after_a_run_of_whitespace_are_asked_for_again(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
