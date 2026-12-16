@@ -1,0 +1,105 @@
+# Run capture and comparison tools
+
+Date: 2026-12-15, 20:40 EST
+Follows: [`06_BENCHMARK_SETUP_AND_DEFERRED_2026-12-15.md`](06_BENCHMARK_SETUP_AND_DEFERRED_2026-12-15.md) and [`07_MODEL_CONFIG_AND_CLAUDE_SUBQ_STRATEGY_2026-12-15.md`](07_MODEL_CONFIG_AND_CLAUDE_SUBQ_STRATEGY_2026-12-15.md)
+
+Two commands measure a pipeline run and compare two runs. They were built for the Labor Ethics run on `subq-savant-1.4`, and the later runs in 07 (Claude on the coordinator slot, a larger repo) use them unchanged with another label. No pipeline code changed, so the daemon does not need a restart.
+
+## What was built
+
+* `tools/pipeline_run_capture.py` saves one finished run of a registered project into a folder: a copy of `.sourceprep/`, one row per LLM call from the audit log (`llm_calls.jsonl`), those rows grouped by stage and model (`stage_summary.json`), the concepts and audit findings from the daemon, the pipeline status, the scheduler's limit-change history, and the model slots and endpoint concurrency settings with no credentials (`capture.json`). It refuses to run while a pipeline group is active, queued or paused, unless the run window is passed with `--since` and `--until`.
+* `tools/pipeline_run_compare.py` reads two capture folders and writes `comparison.md` and `comparison.json`. With `--pairs N` it also writes `blind_pairs.md`, the two runs' output for N files, the concepts and the audit summary, labelled X and Y in random order with model names removed, and `blind_pairs_key.json`.
+* `tests/test_pipeline_run_tools.py` has 16 tests. The audit rows in them are written by the daemon's own `AuditLog`, and one test runs a capture end to end against a stubbed daemon and loads the result with the comparison tool.
+
+Captures go under `tests/eval/results/`, which is git-ignored, so they stay on this machine.
+
+The Labor Ethics baseline folder has the full set of records: 173 LLM calls over 13.2 minutes. The PowerMateReborn baseline has its snapshot and concepts only. The audit log holds no call rows for that project and its run window is unknown.
+
+## Running the Savant test
+
+1. In the dashboard, set Deep reasoning to the Subquadratic endpoint with the model id `subq-savant-1.4`. Leave the other three slots.
+2. Rebuild Labor Ethics from scratch and wait for all three groups to finish.
+3. Capture it before anything else runs, and before restarting the daemon (the limit-change history is kept in memory):
+
+   ```bash
+   .venv/bin/python -m tools.pipeline_run_capture --project "Labor Ethics" --label LaborEthics_savant-large_2026-12-15 --out tests/eval/results/p155_subq_benchmark
+   ```
+
+4. Compare it with the baseline:
+
+   ```bash
+   .venv/bin/python -m tools.pipeline_run_compare tests/eval/results/p155_subq_benchmark/LaborEthics_current-models_2026-12-15 tests/eval/results/p155_subq_benchmark/LaborEthics_savant-large_2026-12-15 --pairs 20
+   ```
+
+5. Set Deep reasoning back to `deepseek-v4-pro:cloud`. Switch auto-run back on for Labor Ethics and Applifier when the benchmark is over.
+
+## What the report contains
+
+* Per stage, for each run: calls, input tokens, the largest prompt, output tokens, reasoning tokens, cached input tokens, wall seconds (from the pipeline log's `stage_end` events) and recorded cost.
+* Stages that did not complete, stages with zero output, the number of log lines that report a rate limit, and every change of a slot's concurrency limit in the run window with its reason. A limit that was lowered is a rate limit the scheduler reacted to.
+* Counts on each stage's output, and how many of its references name a file, folder or symbol that is in the run's own structural graph: the catalogue's related files, enrichment cross references, group blast radius, concept anchors, and the paths cited in the audit reports.
+* Agreement between the two runs: catalogue roles, related files, inferred edges, architecture layers, and which files share a module. Catalogue and inferred edges keep their models in the Savant run, so their agreement figures are the run-to-run noise to read the rest against.
+
+## The baseline, as the report shows it
+
+| Stage | Calls | Input tokens | Largest prompt | Seconds |
+| :--- | ---: | ---: | ---: | ---: |
+| inferred_edges | 1 | 84,008 | 84,008 | 14.2 |
+| catalogue | 39 | 864,666 | 418,765 | 65.2 |
+| enrichment | 7 | 892,955 | 351,533 | 144.4 |
+| group_reasoning | 5 | 42,566 | 16,401 | 46.1 |
+| clustering | 68 | 3,602,596 | 86,315 | 51.3 |
+| deepening | 25 | 396,567 | 210,920 | 123.8 |
+| concepts | 24 | 997,963 | 149,372 | 172.9 |
+| audit | 4 | 2,293,565 | 573,421 | 127.4 |
+
+Reference checks on the baseline: 96.3% of 327 catalogue related files resolve, 92.8% of 542 enrichment cross references, 86.0% of 57 concept anchors, 92.3% of 702 paths cited in the audit reports, and 68.9% of 45 group blast-radius entries (of the 14 misses, 8 are font files and 3 are SVG assets, which are not in the graph, 2 are Firebase rules files, and 1 is a sentence where a path belongs). The run has 65 modules, 52 of them with one file, and 14 concepts, 12 active. No limit was lowered and no log line reports a rate limit. Cost is not recorded for Ollama Cloud models, which are on a flat plan.
+
+## What the code will do on Savant
+
+These figures were computed with `resolve_caps` and `compute_prompt_budget` on the saved config. They are not observed.
+
+| | `deepseek-v4-pro:cloud` | `subq-savant-1.4` |
+| :--- | ---: | ---: |
+| Input budget per call, tokens | 891,289 | 3,565,158 |
+| Output cap, tokens | 16,384 | 65,536 |
+| Items per call at 350 to 600 output tokens each | 21 to 37 | 66 to 113 |
+
+The largest baseline prompt is 573,421 tokens, below both budgets, so Labor Ethics does not test the larger input budget. The output cap is what changes on this repo: stages that batch per file or per cluster fit about three times as many items in a call, so enrichment's 99 files should take one or two calls where the baseline took seven. Whether clustering's 68 calls and concepts' 24 drop depends on how those stages batch, which the run will show.
+
+Savant's calls are priced from the catalog: the estimator returns $0.105 for 1M input and 10K output tokens. The reasoning effort is chosen by slot in `src/prep/core/llm_client.py:1505`: `high` for the large and coordinator slots, `low` for small and code, and the lowest effort the model supports (`low` on Savant) for a call that asks for no thinking.
+
+## Settings that change this without a code change
+
+All four are read by the pipeline today. The budget figures were computed the same way as the table above.
+
+* The endpoint's concurrency (Custom N or Auto), in the dashboard. Saved at 10 for Subquadratic.
+* `model_overrides["subq-savant-1.4"].effective_context` on the endpoint caps the window used for budgeting. At 1,048,576 the input budget is 891,289, the same as deepseek's, and at 2,000,000 it is 1,700,000. This is the setting for comparing many 1M calls against a few 4M calls on a large repo.
+* `model_overrides[...].max_output` changes how many items fit in a call: 26 at 32,768 against 79 at 65,536, for items of 500 output tokens.
+* `model_overrides[...].context_window` replaces the window itself.
+
+`PUT /global/config` keeps `model_overrides` when an endpoint is saved (`_PRESERVED_EP_META` in `src/prep/api/routers/system.py`). No dashboard control edits them, so setting one means writing the endpoint list through the API. 07 section 3 names `assignment_mode: "mapped"` as the way to put a model on single stages; that was not checked here.
+
+Not settings today: the reasoning effort per slot or stage, and the constants in `src/prep/core/prompt_budget.py` (the 0.85 input fraction, the 16,000-token reasoning floor, the 0.8 fill factor on output).
+
+## 07 read against this
+
+* 07's first next step is the same run, with the same slots. Nothing in it blocks the run.
+* 07 section 6 says an always-reasoning model has 39K to 49K usable output tokens per call. The computed figure is 49,536 (65,536 less the 16,000 floor), which gives the 66 to 113 items above.
+* 07's model prices, context sizes and benchmark scores were not checked here. They do not affect this run. Check them when a Claude endpoint is added.
+* 07's proposed `cacheable_prefix` change and the Test and Production presets are not needed for this run and were not built.
+
+## Limits of the tools
+
+* A reference that resolves names something real. That does not make the sentence around it correct. The blind sheet is for that, and sending it to a judge model is not automated.
+* The client does not read the code in a 429 body, so the report cannot tell `rate_limit_exceeded` from `model_rejected_request`. It shows that a limit was lowered and when.
+* A call row has token counts and no latency. Stage seconds come from the pipeline log.
+* `GET /projects/{id}/audit/findings` returned 100 of the baseline's 145 findings. The full list is in the snapshot at `audit/findings.json`. Those findings come from the structural analyzers. The model's audit output is the five reports in `audit/`.
+
+## Deferred
+
+* A command or dashboard control that sets `model_overrides`.
+* A reasoning effort setting per slot or stage.
+* Reading the 429 body's code in `llm_client.py`.
+* Sending the blind sheet to a judge model and scoring the answers.
+* A second baseline of PowerMateReborn on the current slots, if that project is used.

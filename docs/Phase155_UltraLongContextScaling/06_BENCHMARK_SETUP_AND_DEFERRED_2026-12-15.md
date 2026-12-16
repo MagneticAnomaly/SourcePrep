@@ -58,7 +58,7 @@ Under `tests/eval/results/p155_subq_benchmark/` (git-ignored, on this machine on
 
 1. Set the large slot to the Subquadratic endpoint and `subq-savant-1.4`. Leave the other slots.
 2. Rebuild the test project from scratch.
-3. Copy its `.sourceprep/` next to the baseline before anything else runs.
+3. Capture it next to the baseline before anything else runs, with `tools/pipeline_run_capture.py`. The commands are in [`08_RUN_CAPTURE_AND_COMPARE_2026-12-15.md`](08_RUN_CAPTURE_AND_COMPARE_2026-12-15.md).
 4. Set the large slot back to `deepseek-v4-pro:cloud`.
 
 The slot is global, so any project that runs while it is switched uses the Subquadratic key. Labor Ethics and Applifier had auto-run on; it was switched off on both at 18:37 EST on 2026-12-15, and no project has it on. Switch it back on for those two when the benchmark is over.
