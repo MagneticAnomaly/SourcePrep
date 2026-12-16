@@ -416,9 +416,36 @@ def agreement(a: Run, b: Run) -> dict[str, Any]:
     }
 
 
+def _file_hashes(run: Run) -> dict[str, str]:
+    manifest = read_json(run.path / "sourceprep_snapshot" / "trace_manifest.json", {})
+    hashes = manifest.get("file_hashes") if isinstance(manifest, dict) else None
+    return {str(k): str(v) for k, v in hashes.items()} if isinstance(hashes, dict) else {}
+
+
+def input_difference(a: Run, b: Run) -> dict[str, Any] | None:
+    """How the files the two runs started from differ, or ``None`` when a capture cannot say.
+
+    The structural stage writes a content hash per file into ``trace_manifest.json`` when a
+    run starts. ``project_revision`` in ``capture.json`` is read after the run, so in a
+    project edited during a run it lists changes the run never read.
+    """
+    first, second = _file_hashes(a), _file_hashes(b)
+    if not first or not second:
+        return None
+    shared = first.keys() & second.keys()
+    return {
+        "files": [len(first), len(second)],
+        "same": sum(1 for name in shared if first[name] == second[name]),
+        "changed": sorted(name for name in shared if first[name] != second[name]),
+        "only_first": sorted(first.keys() - second.keys()),
+        "only_second": sorted(second.keys() - first.keys()),
+    }
+
+
 def compare(a: Run, b: Run) -> dict[str, Any]:
     return {
         "runs": [_run_header(a), _run_header(b)],
+        "inputs": input_difference(a, b),
         "mechanics": [stage_mechanics(a), stage_mechanics(b)],
         "limit_changes": [a.limit_changes, b.limit_changes],
         "outputs": [output_measures(a), output_measures(b)],
@@ -611,6 +638,37 @@ def _project_states_line(first: dict[str, Any], second: dict[str, Any]) -> str |
     return f"{which} the state of the project, so the captures do not show whether the two runs read the same files."
 
 
+def _named(names: list[str], limit: int = 5) -> str:
+    shown = ", ".join(names[:limit])
+    return f"{shown} and {len(names) - limit} more" if len(names) > limit else shown
+
+
+def _inputs_line(inputs: dict[str, Any]) -> str:
+    """A sentence on whether the two runs started from the same files, by content hash."""
+    changed, only_first, only_second = inputs["changed"], inputs["only_first"], inputs["only_second"]
+    if not (changed or only_first or only_second):
+        count = inputs["files"][0]
+        return (
+            f"Both runs started from the same {count} file{'s' if count != 1 else ''}: "
+            "the content hashes their structural stages recorded match."
+        )
+    parts = []
+    if changed:
+        shared = inputs["same"] + len(changed)
+        parts.append(
+            f"{len(changed)} of the {shared} files in both runs "
+            f"{'has' if len(changed) == 1 else 'have'} different content ({_named(changed)})"
+        )
+    for names, which in ((only_first, "first"), (only_second, "second")):
+        if names:
+            parts.append(f"{len(names)} {'is' if len(names) == 1 else 'are'} only in the {which} run ({_named(names)})")
+    return (
+        "The two runs did not start from the same files, by the content hashes their "
+        f"structural stages recorded: {'; '.join(parts)}. "
+        "Their inputs differ, so their outputs are not like for like."
+    )
+
+
 def render(result: dict[str, Any]) -> str:
     first, second = result["runs"]
     mech_a, mech_b = result["mechanics"]
@@ -620,13 +678,14 @@ def render(result: dict[str, Any]) -> str:
         slots = ", ".join(f"{k.removesuffix('_model')} {v}" for k, v in run["slots"].items())
         lines.append(
             f"{tag} run: `{run['label']}`, project {run['project']}"
-            f"{' at ' + _project_state(run) if _project_state(run) else ''}, "
+            f"{' at ' + _project_state(run) + ' when the capture was written' if _project_state(run) else ''}, "
             f"{_num(run['minutes'])} minutes, {_num(run['llm_calls'])} LLM calls, "
             f"{_code_of(run)}. Slots: {slots or 'not recorded'}."
             + (f" Note: {run['note']}" if run["note"] else "")
         )
         lines.append("")
-    project_states = _project_states_line(first, second)
+    inputs = result.get("inputs")
+    project_states = _inputs_line(inputs) if inputs else _project_states_line(first, second)
     if project_states:
         lines.extend([project_states, ""])
 

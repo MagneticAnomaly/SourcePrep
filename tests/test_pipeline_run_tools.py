@@ -669,3 +669,79 @@ def test_report_on_captures_with_no_project_state_says_so_once(two_captures: tup
 
     assert "project Demo, " in report
     assert "The first capture does not record the state of the project" in report
+
+
+# ── the files each run started from ──────────────────────────────
+
+
+def _report_with_hashes(
+    two_captures: tuple[Path, Path], first: dict[str, str] | None, second: dict[str, str] | None,
+) -> tuple[str, dict[str, Any]]:
+    """Give each capture the file hashes its structural stage would have written, then compare."""
+    for path, hashes in zip(two_captures, (first, second), strict=True):
+        if hashes is not None:
+            (path / "sourceprep_snapshot" / "trace_manifest.json").write_text(
+                json.dumps({"hash_algo": "blake3-128", "file_hashes": hashes}),
+            )
+    result = run_compare.compare(*[run_compare.load_run(p) for p in two_captures])
+    return run_compare.render(result), result
+
+
+def test_report_says_when_both_runs_started_from_the_same_files(two_captures: tuple[Path, Path]) -> None:
+    hashes = {"src/app.py": "a1", "src/db.py": "b2", "README.md": "c3"}
+
+    report, result = _report_with_hashes(two_captures, hashes, dict(hashes))
+
+    assert "Both runs started from the same 3 files" in report
+    assert "not like for like" not in report
+    assert result["inputs"] == {"files": [3, 3], "same": 3, "changed": [], "only_first": [], "only_second": []}
+
+
+def test_report_counts_the_files_whose_content_differs(two_captures: tuple[Path, Path]) -> None:
+    report, result = _report_with_hashes(
+        two_captures,
+        {"src/app.py": "a1", "src/db.py": "b2", "README.md": "c3", "old.py": "d4"},
+        {"src/app.py": "a1", "src/db.py": "XX", "README.md": "YY", "new.py": "e5", "newer.py": "f6"},
+    )
+
+    assert result["inputs"] == {
+        "files": [4, 5], "same": 1, "changed": ["README.md", "src/db.py"],
+        "only_first": ["old.py"], "only_second": ["new.py", "newer.py"],
+    }
+    assert "The two runs did not start from the same files" in report
+    assert "2 of the 3 files in both runs have different content (README.md, src/db.py)" in report
+    assert "1 is only in the first run (old.py)" in report
+    assert "2 are only in the second run (new.py, newer.py)" in report
+    assert "Their inputs differ, so their outputs are not like for like." in report
+
+
+def test_report_names_five_changed_files_and_counts_the_rest(two_captures: tuple[Path, Path]) -> None:
+    first = {f"src/f{i}.py": "same" for i in range(9)}
+    second = dict.fromkeys(first, "other")
+
+    report, _result = _report_with_hashes(two_captures, first, second)
+
+    assert "9 of the 9 files in both runs have different content (src/f0.py, src/f1.py, src/f2.py, src/f3.py, src/f4.py and 4 more)" in report
+
+
+def test_the_file_hashes_overrule_the_project_state_read_after_the_run(two_captures: tuple[Path, Path]) -> None:
+    # project_revision is read when the capture is written. A project edited while a run
+    # was in flight shows changed paths there that the run never read.
+    for path, count in zip(two_captures, (0, 30), strict=True):
+        meta = json.loads((path / "capture.json").read_text())
+        meta["project_revision"] = {"commit": "aaaaaaaa1111", "changed_count": count, "changed": [" M x.py"] * min(count, 20)}
+        (path / "capture.json").write_text(json.dumps(meta))
+    hashes = {"src/app.py": "a1"}
+
+    report, _result = _report_with_hashes(two_captures, hashes, dict(hashes))
+
+    assert "Both runs started from the same 1 file:" in report
+    assert "read different states of the project" not in report
+    assert "with 30 files changed (x.py, x.py, x.py, x.py, x.py and 25 more) when the capture was written" in report
+
+
+def test_without_file_hashes_the_report_falls_back_to_the_project_state(two_captures: tuple[Path, Path]) -> None:
+    report, result = _report_with_hashes(two_captures, {"src/app.py": "a1"}, None)
+
+    assert result["inputs"] is None
+    assert "Neither capture records the state of the project" in report
