@@ -463,9 +463,10 @@ function Manifesto() {
   );
 }
 
-// Contact buttons, in display order. Each is a pill in the portfolio's
-// "Visit Website" style: a label, then one glyph. To add a network, add an
-// entry here (and its mark to BRAND_PATHS if it is a brand).
+// Contact buttons, in display order: icon-only round buttons drawn by
+// ContactButtons below, once on the Contact stop and once in the footer. To
+// add a network, add an entry here (and its mark to BRAND_PATHS if it is a
+// brand).
 //
 // The email address is deliberately not shown as text: it lives only in the
 // href. TODO(Eric): questions@magneticanomaly.llc must be CREATED in the
@@ -486,12 +487,46 @@ const BRAND_PATHS = {
     'M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12',
 };
 
-function ContactGlyph({ icon }) {
-  if (icon === 'mail') return <Mail aria-hidden="true" className="w-3.5 h-3.5" />;
+function ContactGlyph({ icon, className }) {
+  if (icon === 'mail') return <Mail aria-hidden="true" className={className} />;
   return (
-    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className="w-3.5 h-3.5">
+    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className={className}>
       <path d={BRAND_PATHS[icon]} />
     </svg>
+  );
+}
+
+// 'lg' on the Contact stop, 'sm' in the footer.
+const CONTACT_BUTTON_SIZE = {
+  lg: { row: 'gap-4', button: 'w-14 h-14', glyph: 'w-5 h-5' },
+  sm: { row: 'gap-2', button: 'w-10 h-10', glyph: 'w-4 h-4' },
+};
+
+// The row of contact buttons. Each is icon-only, so the link's name comes
+// from aria-label (and title, for a hover tooltip). The surface is the
+// portfolio's "Visit Website" pill (portfolio/Panel.jsx) closed into a
+// circle: the same fill, border, shadow and hover, plus a keyboard focus ring.
+function ContactButtons({ size = 'lg', className = '', ...rest }) {
+  const s = CONTACT_BUTTON_SIZE[size];
+  return (
+    <ul className={`flex items-center ${s.row} ${className}`} {...rest}>
+      {CONTACT_LINKS.map((link) => {
+        const external = !link.href.startsWith('mailto:');
+        return (
+          <li key={link.label}>
+            <a
+              href={link.href}
+              aria-label={link.label}
+              title={link.label}
+              {...(external ? { target: '_blank', rel: 'noreferrer' } : {})}
+              className={`flex items-center justify-center ${s.button} rounded-full bg-white/[0.06] hover:bg-titan hover:text-void text-ice border border-white/15 hover:border-titan transition-colors duration-300 shadow-[0_12px_32px_rgba(0,0,0,0.45)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-titan focus-visible:ring-offset-2 focus-visible:ring-offset-void`}
+            >
+              <ContactGlyph icon={link.icon} className={s.glyph} />
+            </a>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
@@ -545,29 +580,9 @@ function CommLink() {
               planet. */}
           <div
             aria-hidden="true"
-            className="pointer-events-none -z-10 absolute -inset-x-[70%] -inset-y-[45%] sm:-inset-x-[40%] sm:-inset-y-[130%] bg-[rgba(3,3,5,0.72)] [mask-image:linear-gradient(to_right,transparent,black_23%,black_77%,transparent),linear-gradient(to_bottom,transparent,black_23%,black_77%,transparent)] [mask-composite:intersect] [-webkit-mask-composite:source-in]"
+            className="pointer-events-none -z-10 absolute -inset-x-[75%] -inset-y-[200%] bg-[rgba(3,3,5,0.72)] [mask-image:linear-gradient(to_right,transparent,black_23%,black_77%,transparent),linear-gradient(to_bottom,transparent,black_23%,black_77%,transparent)] [mask-composite:intersect] [-webkit-mask-composite:source-in]"
           />
-          {/* A row from sm up; on a phone the three pills stack, all as wide
-              as the widest. */}
-          <ul className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
-            {CONTACT_LINKS.map((link) => {
-              const external = !link.href.startsWith('mailto:');
-              return (
-                <li key={link.label}>
-                  <a
-                    href={link.href}
-                    {...(external ? { target: '_blank', rel: 'noreferrer' } : {})}
-                    // Same classes as the portfolio's "Visit Website" pill
-                    // (portfolio/Panel.jsx), plus a keyboard focus ring.
-                    className="flex items-center justify-center gap-2.5 font-mono text-xs bg-white/[0.06] hover:bg-titan hover:text-void text-ice border border-white/15 hover:border-titan px-8 py-4 rounded-full transition-colors duration-300 uppercase tracking-wider shadow-[0_12px_32px_rgba(0,0,0,0.45)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-titan focus-visible:ring-offset-2 focus-visible:ring-offset-void"
-                  >
-                    <span>{link.label}</span>
-                    <ContactGlyph icon={link.icon} />
-                  </a>
-                </li>
-              );
-            })}
-          </ul>
+          <ContactButtons size="lg" />
         </div>
 
         {/* PARKED (2026-09-21): FAQ + secure contact form. Uncomment the
@@ -737,6 +752,12 @@ function DirectoryFooter() {
             &copy; {new Date().getFullYear()} Magnetic Anomaly LLC. All rights reserved.
           </p>
         </div>
+        {/* The Contact stop's three buttons again, in the footer's bottom
+            right corner. They start hidden and play in after the footer has
+            risen (syncFooterLinks in App's useGSAP). On a phone the copyright
+            line needs the whole bottom row, so they sit beside the wordmark
+            at the top right instead. */}
+        <ContactButtons id="footer-links" size="sm" className="absolute right-6 top-4 sm:top-auto sm:bottom-5" />
       </footer>
     </section>
   );
@@ -913,6 +934,9 @@ export default function App() {
   // While a point-to-point flight runs, every ScrollTrigger camera callback is
   // locked out so the instant scroll snap can't corrupt the flight.
   const isNavigatingRef = useRef(false);
+  // Set by the main useGSAP: plays or hides the footer's contact buttons to
+  // match the footer reveal. Called here when a nav flight lands on Directory.
+  const footerLinksSyncRef = useRef(null);
 
   // After an invisible instant snap, force the target pin's scrubbed
   // timeline to its exact progress — otherwise the scrub:1 smoothing tween
@@ -1028,7 +1052,12 @@ export default function App() {
           : stopIndex === 4
             ? { id: 'st-footer-reveal', progress: 1 }
             : null,
-      onArrive: () => { if (stopIndex === 1) setActivePanel(0); },
+      onArrive: () => {
+        if (stopIndex === 1) setActivePanel(0);
+        // The footer's buttons hold back during the flight; play them in
+        // once the content has faded back up.
+        if (stopIndex === 4) gsap.delayedCall(0.3, () => footerLinksSyncRef.current && footerLinksSyncRef.current());
+      },
     });
   }, [activeStop, flyCameraAndSnap]);
 
@@ -1392,9 +1421,43 @@ export default function App() {
     });
 
     // --- 8. FOOTER SLOW REVEAL ---
-    gsap.from("footer", {
+    // The footer's contact buttons are not part of the scrubbed rise. They
+    // start hidden, play in once the footer has settled (rightmost first, so
+    // the row fills in right to left), and play back out when the footer
+    // starts to leave, so the entrance runs again on the next visit.
+    // syncFooterLinks reads the reveal tween's own progress: that is where
+    // the footer is drawn, and the raw scroll position runs up to a second
+    // ahead of it (scrub: 1).
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    gsap.set("#footer-links li", { autoAlpha: 0, x: reduceMotion ? 0 : 16 });
+    const footerLinksIn = gsap.timeline({ paused: true }).to("#footer-links li", {
+      autoAlpha: 1,
+      x: 0,
+      duration: 0.45,
+      ease: "power3.out",
+      stagger: { each: 0.1, from: "end" }
+    }, 0.1);
+    let footerReveal = null;
+    let footerLinksShown = false;
+    const syncFooterLinks = () => {
+      if (!footerReveal) return;
+      const progress = footerReveal.progress();
+      // Not during a nav flight: the Directory click hard-syncs the reveal
+      // to its end while the content is faded out, and the entrance would
+      // play unseen. pointToPointNavigate calls this again on arrival.
+      if (!footerLinksShown && progress >= 0.985 && !isNavigatingRef.current) {
+        footerLinksShown = true;
+        footerLinksIn.timeScale(1).play();
+      } else if (footerLinksShown && progress < 0.95) {
+        footerLinksShown = false;
+        footerLinksIn.timeScale(2.5).reverse();
+      }
+    };
+    footerLinksSyncRef.current = syncFooterLinks;
+    footerReveal = gsap.from("footer", {
       yPercent: 100,
       ease: "none",
+      onUpdate: syncFooterLinks,
       scrollTrigger: {
         id: "st-footer-reveal",
         trigger: "#gap-to-footer",
