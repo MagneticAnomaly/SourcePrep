@@ -52,6 +52,12 @@ _ANSWER_FIELDS = frozenset({
 
 
 
+# Output tokens a batched request reserves for each document. The document entries
+# deepseek-v4-pro wrote for Labor Ethics average 713 tokens and the SubQ model's 620 to
+# 700; at 600 a file both baselines' answers for 17 documents stopped at the limit.
+DOC_ENTRY_OUTPUT_TOKENS = 1_200
+
+
 def _ends_inside_an_entry(text: str) -> bool:
     """True when a batched answer stops part way through one of its entries.
 
@@ -1491,7 +1497,7 @@ class EpistemicEnricher(HoldAwareMixin, Worker):
                 endpoint_url=ep_url,
             )
             num_predict = clamp_batch_num_predict(
-                num_predict, caps, per_item_tokens=600, item_count=len(items),
+                num_predict, caps, per_item_tokens=DOC_ENTRY_OUTPUT_TOKENS, item_count=len(items),
             )
             from prep.core.context_config import compute_num_ctx
             num_ctx = compute_num_ctx(

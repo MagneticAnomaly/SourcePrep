@@ -53,9 +53,9 @@ ANTHROPIC_URL = "https://api.anthropic.com"
 CLIENT_LOG = "prep.core.llm_client"
 ENRICH_LOG = "prep.core.epistemic_enrichment"
 
-# What a batched request reserves: 600 tokens a file, 500 for the wrapper, 16,000 for reasoning.
-# A batch too small to reach the single-file allowance of 2,048 gets that instead.
-PER_FILE, WRAPPER, REASONING, ONE_FILE = 600, 500, 16_000, 2_048
+# What a batched request reserves: 600 tokens a code file or 1,200 a document, 500 for the
+# wrapper, 16,000 for reasoning.
+PER_FILE, PER_DOCUMENT, WRAPPER, REASONING = 600, 1_200, 500, 16_000
 
 
 @pytest.fixture(autouse=True)
@@ -631,7 +631,7 @@ class TestFilesABatchedAnswerLeftOut:
 
         assert (tier.done, tier.failed) == (8, 0)
         assert len(tier.sent) == 1
-        assert tier.sent[0]["max_tokens"] == PER_FILE * 8 + WRAPPER + REASONING
+        assert tier.sent[0]["max_tokens"] == PER_DOCUMENT * 8 + WRAPPER + REASONING
 
     def test_files_left_out_of_a_cut_answer_are_asked_for_again(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         tier = _doc_tier(tmp_path, monkeypatch, 8)
@@ -696,8 +696,8 @@ class TestFilesABatchedAnswerLeftOut:
 
         tier.run()
 
-        assert tier.sent[0]["max_tokens"] == PER_FILE * 8 + WRAPPER + REASONING
-        assert tier.sent[1]["max_tokens"] == PER_FILE * 5 + WRAPPER + REASONING
+        assert tier.sent[0]["max_tokens"] == PER_DOCUMENT * 8 + WRAPPER + REASONING
+        assert tier.sent[1]["max_tokens"] == PER_DOCUMENT * 5 + WRAPPER + REASONING
 
     def test_files_a_complete_answer_left_out_are_asked_for_again_at_the_usual_limit(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         tier = _doc_tier(tmp_path, monkeypatch, 8)
@@ -710,7 +710,7 @@ class TestFilesABatchedAnswerLeftOut:
 
         assert (tier.done, tier.failed) == (8, 0)
         assert _files_asked(tier.sent[1]) == [tier.paths[2], tier.paths[5]]
-        assert tier.sent[1]["max_tokens"] == ONE_FILE + REASONING
+        assert tier.sent[1]["max_tokens"] == PER_DOCUMENT * 2 + WRAPPER + REASONING
         assert tier.summary(6) == "Summary of docs/GUIDE_06.md from the second answer."
         assert tier.summary(7) == "Summary of docs/GUIDE_07.md from the first answer."
 

@@ -1484,6 +1484,7 @@ class LLMClient:
         effective_provider = self.provider
 
         if effective_provider == "ollama":
+            self._thread_local.last_response_meta = {}
             # When thinking is enabled, Ollama counts thinking tokens AND
             # response tokens against num_predict.  Scale the budget so the
             # model has room for both the reasoning trace and the answer.
@@ -1615,6 +1616,8 @@ class LLMClient:
             server_total_ms = 0.0
             aborted = False
             abort_reason = ""
+            done_reason = ""
+            output_tokens = 0
             body_lines = resp.text.splitlines()
             for line_no, raw_line in enumerate(body_lines):
                 if not raw_line.strip():
@@ -1639,7 +1642,10 @@ class LLMClient:
                         if not chunk.get("done"):
                             break
                 if chunk.get("done"):
+                    # "length" when the answer stopped at num_predict, "stop" when the model ended it.
+                    done_reason = str(chunk.get("done_reason") or "")
                     eval_count = chunk.get("eval_count", 0)
+                    output_tokens = int(eval_count or 0)
                     prompt_eval_count = chunk.get("prompt_eval_count", 0)
                     eval_duration_ns = chunk.get("eval_duration", 0)
                     prompt_eval_duration_ns = chunk.get("prompt_eval_duration", 0)
@@ -1665,6 +1671,16 @@ class LLMClient:
             
             text = "".join(text_parts)
             thinking = "".join(thinking_parts)
+            self._thread_local.last_response_meta = {
+                "finish_reason": done_reason,
+                "completion_tokens": output_tokens,
+                "model": self.model,
+                "provider": self.provider,
+                "endpoint_id": self.endpoint_id,
+            }
+            if done_reason == "length" and text.strip():
+                # Ollama counts thinking and answer together and does not say how many were thinking.
+                _log_answer_cut_at_limit(self.model, int(effective_num_predict or 0), output_tokens, 0, text)
             # If aborted due to repetition, truncate to the good content
             if aborted and monitor:
                 text = monitor.truncate_to_good_content()
