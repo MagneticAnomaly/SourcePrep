@@ -8,9 +8,11 @@
 //     name, tag, icon, url,                  // url:null for placeholder (excluded from footer)
 //     tagMobile?,                            // bracket tag shown below md only (falls back to tag)
 //     tagline (short — footer + panel <strong> lead),
-//     blurb (long — panel body only),
-//     blurbCompact? (~2/3 trim of blurb — mobile body; omit to reuse blurb
-//                   on mobile, e.g. SourcePrep where the full copy fits),
+//     blurb (panel body only; two or three plain sentences, under about
+//            240 characters, so the same words fit a phone and a desktop),
+//     blurbCompact? (optional shorter body for phones and short windows; no
+//                   live panel sets one — reach for it only if a blurb has
+//                   to run long),
 //     bullets: [..],
 //     cardOverlay?: boolean,                 // optional hover-gradient overlay (SourcePrep only)
 //     mockup: { type, ...variantProps }
@@ -34,17 +36,16 @@ export const panels = [
     id: 'halbert',
     status: 'live',
     name: 'Halbert',
-    tag: '[ MAC • LINUX • HOME ASSISTANT ]',
-    tagMobile: '[ MAC • LINUX • H.A. ]',
+    tag: '[ Mac • Linux • Home Assistant ]',
+    tagMobile: '[ Mac • Linux • H.A. ]',
     icon: '/Halbert-logo.svg',
     url: 'https://halbert.computer',
     tagline: 'The mind in your computer and the smart in your home.',
-    blurb: 'Halbert bridges host management and home automation into one local intelligence. It speaks in first person as the machine itself — reading its own sensors, logs, and drives, saying what’s off before it becomes your problem, turning out the lights when you ask, and giving your AI tools MCP access to your systems, their configs, and their hardware.',
-    blurbCompact: 'Halbert bridges host management and home automation into one local intelligence. It speaks as the machine itself — flagging what’s off before it’s your problem, turning out the lights when you ask, and giving your AI tools MCP access to its systems.',
+    blurb: 'Halbert runs locally and speaks in the first person, as the machine itself. It reads its own sensors, logs and drives and says what\'s off before it becomes your problem. Ask, and it turns out the lights.',
     bullets: [
-      'Proactive Triage Before It Becomes Your Problem',
-      'Host Management + Home Automation, Bridged',
-      'Native MCP Server for AI Tools',
+      'Controls Home Assistant by voice or text',
+      'Built-in MCP server for AI tools',
+      'Can run fully offline on local models',
     ],
     // Mockup: hybrid — the kiosk tablet lifted from halbert.computer's intro
     // stop (complete with the Voice Mode mark's looping SVG animation) as
@@ -70,16 +71,15 @@ export const panels = [
     id: 'applivation',
     status: 'live',
     name: 'Applivation',
-    tag: '[ iCloud / iOS / MacOS ]',
+    tag: '[ iPhone • iPad • Mac ]',
     icon: '/Applivation-logo.png',
     url: 'https://applivation.app',
-    tagline: 'Job applications made easy.',
-    blurb: 'Applivation is an autofill for job applications. It maps your saved career history onto grueling ATS forms in seconds, syncs invisibly through iCloud, and never auto-submits — you review and confirm every field. Privacy-first across iPhone, iPad, and Mac, with no third-party accounts and zero data mining.',
-    blurbCompact: 'Applivation is an autofill for job applications powered by iCloud much like your Passwords app. Your saved career history maps onto ATS forms in seconds. Data is synced across all your Apple devices via iCloud and never leaves your devices.',
+    tagline: 'Private autofill for job applications.',
+    blurb: 'Save your career history once and Applivation fills job application forms from it. You check every answer before it goes in, and nothing is submitted for you. Your details sync through iCloud, like your Passwords app.',
     bullets: [
-      'Autofill ATS Forms in Seconds',
-      'iCloud Sync, Zero Data Mining',
-      'Review & Confirm — Never Auto-Submits',
+      'No account to create, no data collected',
+      'Form fields detected on-device',
+      'One purchase for iPhone, iPad and Mac',
     ],
     // Mockup: hybrid — COMPOSES the two existing templates as the two states
     // of one yPercent reveal. State 1 = a set of 2 phones (the dual-phone
@@ -114,16 +114,15 @@ export const panels = [
     id: 'sourceprep',
     status: 'live',
     name: 'SourcePrep',
-    tag: '[ Mac / Win / Linux ]',
+    tag: '[ Mac • Win • Linux ]',
     icon: '/SourcePrep-Logo2.png',
     url: 'https://sourceprep.io',
-    tagline: 'The Context Engine for AI-Assisted Software Engineering.',
-    blurb: 'SourcePrep bridges the gap between massive, complex codebases and LLMs by providing precise, graph-augmented context. It uses advanced AST parsing to trace dependencies, effectively fighting Context Bloat and reducing token costs.',
-    // No blurbCompact — the full copy fits mobile, so both sizes share it.
+    tagline: 'Gives AI coding tools a map of your codebase.',
+    blurb: 'SourcePrep indexes your code on your own machine, tracing imports and call chains into a graph. AI coding tools query it over MCP and get the parts a task needs instead of whole files.',
     bullets: [
-      'Native Semantic Search (Local ONNX)',
-      'Code Graph & Trace Expansion',
-      'Smart Token Compression (20:1 ratio)',
+      'Semantic search on local ONNX embeddings',
+      'Open source under Apache 2.0',
+      'Compresses code context 3–20×',
     ],
     cardOverlay: true,
     mockup: {
@@ -146,12 +145,11 @@ export const panels = [
     icon: '/HomeColab-logo.png',
     url: 'https://homecolab.app',
     tagline: 'Find a Home... Together.',
-    blurb: 'HomeColab is the ultimate shared workspace for homebuyers and a silent intelligence engine for real estate agents. It replaces messy group texts and notification noise with a structured, intent-driven experience.',
-    blurbCompact: 'HomeColab is a shared workspace for homebuyers and a silent intelligence engine for agents — no more messy group texts.',
+    blurb: 'Paste a listing from Zillow, Redfin or Realtor.com and HomeColab turns it into a card you both vote on. Your agent gets one daily summary instead of a stream of texts.',
     bullets: [
-      'Universal Link Unfurling',
-      'Partner Alignment & Heat Scores',
-      'Smart Agent Briefings',
+      'Alignment score for homes you both like',
+      'Private notes and boards for favorites',
+      'Tag @realtor to bring in your agent',
     ],
     mockup: {
       type: 'dual-phone-image',
@@ -219,13 +217,12 @@ export const panels = [
     tag: '[ Web App ]',
     icon: '/DebateHaus_LogoColor.png',
     url: 'https://debate.haus',
-    tagline: 'Elevating the Digital Public Square.',
-    blurb: 'A video-first platform engineered to elevate the quality of online conversation. Moving beyond toxic comment threads, DebateHaus offers a structured, purpose-built format for civil, good-faith debate between creators, intellectuals, and institutions.',
-    blurbCompact: 'A video-first platform built to elevate online conversation — a structured format for civil, good-faith debate between creators, intellectuals, and institutions.',
+    tagline: 'Video debates with rules both sides agree on first.',
+    blurb: 'Two people settle the topic and the format, then record in a private studio with on-screen timers. DebateHaus publishes the debate to both of their profiles.',
     bullets: [
-      'Structured Pre-Debate Negotiation',
-      'Private Video Recording Environment',
-      'Co-Creator Publishing & Engagement',
+      'Timed opening statements and rebuttals',
+      'Built-in scheduling for both sides',
+      'Viewers vote on each argument',
     ],
     mockup: {
       type: 'dual-phone-placeholder',

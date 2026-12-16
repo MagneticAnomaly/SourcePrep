@@ -1,13 +1,18 @@
 """Mobile parity test for the portfolio panels' desktop mockup state.
 
 INVARIANT (derived from SourcePrep, the template that renders correctly):
-  On mobile (<768px), once a panel's inner-anim has fully revealed its
-  desktop state, the DesktopFrame must be
-    - the FULL width of the mockup column, and
-    - TOP-FLUSH with the mockup column.
-  SourcePrep satisfies this by construction (its DesktopFrame is a direct
-  child of a `max-md:items-start` column). The two hybrids (Halbert =
-  tablet->desktop, Applivation = phones->desktop) must match it.
+  On mobile (<768px), once a panel has fully revealed its desktop state, the
+  DesktopFrame must be
+    - TOP-FLUSH with the panel's device slot (`.panel-device-N`), and
+    - the width DESKTOP_WIDTH (src/portfolio/mockups/sizing.js) asks for:
+      the FULL width of the slot, shrinking only to fit the slot's height
+      and never below 72% of its width, and
+    - fully visible (not cut by a clipping ancestor).
+  SourcePrep's frame is the only thing in its slot. The two hybrids
+  (Halbert = tablet->desktop, Applivation = phones->desktop) stack their
+  desktop state on the same slot and must land on the same rule.
+
+Run against the dev server:  python .mockup-parity-check.py
 """
 import json, sys
 from playwright.sync_api import sync_playwright
@@ -27,13 +32,15 @@ MEASURE = r"""
   const r = (el) => { const b = el.getBoundingClientRect();
     return {x:+b.x.toFixed(1), y:+b.y.toFixed(1), w:+b.width.toFixed(1),
             h:+b.height.toFixed(1), bottom:+b.bottom.toFixed(1)}; };
-  const card = panel.querySelector('.payload-card');
-  const row  = card.querySelector(':scope > div.relative.z-10');
-  const mockCol = row.children[1];
+  const slot = document.querySelector('.panel-device-' + N);
+  if (!slot) return {error: 'no device slot ' + N};
   // the one DesktopFrame that is actually rendered on this breakpoint
-  const dk = Array.from(panel.querySelectorAll('div[class*="aspect-[1078/799]"]'))
-                  .filter(el => el.getBoundingClientRect().width > 0);
-  if (dk.length !== 1) return {error: 'expected 1 rendered desktop, got ' + dk.length};
+  const shown = (el) => { for (let n = el; n && n !== document.body; n = n.parentElement) {
+      const cs = getComputedStyle(n);
+      if (cs.display === 'none' || cs.visibility === 'hidden' || +cs.opacity < 0.99) return false; }
+    return el.getBoundingClientRect().width > 0; };
+  const dk = Array.from(slot.querySelectorAll('div[class*="aspect-[1078/799]"]')).filter(shown);
+  if (dk.length !== 1) return {error: 'expected 1 fully shown desktop, got ' + dk.length};
   // VISIBLE fraction: intersect the desktop's rect with every clipping ancestor.
   const el = dk[0]; let box = el.getBoundingClientRect();
   let t = box.top, b = box.bottom, l = box.left, rt = box.right;
@@ -47,7 +54,7 @@ MEASURE = r"""
   }
   const visArea = Math.max(0, b - t) * Math.max(0, rt - l);
   const fullArea = box.width * box.height;
-  return {col: r(mockCol), desktop: r(el), card: r(card),
+  return {col: r(slot), desktop: r(el),
           visible: fullArea ? +(visArea / fullArea).toFixed(4) : 0};
 }
 """
@@ -62,24 +69,28 @@ def run():
             st = pg.evaluate("() => { const t = window.__ST.getById('st-payloads');"
                              "return {start: t.start, end: t.end}; }")
             for i, nm in PANELS.items():
-                y = st["start"] + ((i * 4 + 2.0) / TOTAL_UNITS) * (st["end"] - st["start"])
+                # unit +2.5: the desktop state is fully in and the panel is at rest
+                # before the hand-over to the next project starts at +3.0
+                y = st["start"] + ((i * 4 + 2.5) / TOTAL_UNITS) * (st["end"] - st["start"])
                 pg.evaluate("(y) => { const sm = window.ScrollSmoother?.get?.();"
                             "sm ? sm.scrollTop(y, true) : window.scrollTo(0, y); }", y)
-                pg.wait_for_timeout(900)
+                pg.wait_for_timeout(1600)  # scrub:1 smoothing tail
                 m = pg.evaluate(MEASURE, i)
                 if m.get("error"):
                     failures.append(f"[{W}px] {nm}: {m['error']}"); continue
-                col, dkr, card = m["col"], m["desktop"], m["card"]
-                dw, dy = dkr["w"] - col["w"], dkr["y"] - col["y"]
+                col, dkr = m["col"], m["desktop"]
+                # DESKTOP_WIDTH below md: clamp(72cqw, 134.9cqh - 16px, 100cqw)
+                want = min(max(0.72 * col["w"], 1.349 * col["h"] - 16), col["w"])
+                dw, dy = dkr["w"] - want, dkr["y"] - col["y"]
                 vis = m["visible"]
-                rows.append(f"  {W}px {nm:<12} col w={col['w']:>6.1f} y={col['y']:>6.1f} | "
+                rows.append(f"  {W}px {nm:<12} slot w={col['w']:>6.1f} h={col['h']:>6.1f} y={col['y']:>6.1f} | "
                             f"desktop w={dkr['w']:>6.1f} y={dkr['y']:>6.1f} | "
                             f"Δw={dw:>+7.1f} Δy={dy:>+7.1f} vis={vis*100:>5.1f}%")
                 if abs(dw) > TOL:
-                    failures.append(f"[{W}px] {nm}: desktop width {dkr['w']:.1f} != column width "
-                                    f"{col['w']:.1f} (Δ{dw:+.1f})")
+                    failures.append(f"[{W}px] {nm}: desktop width {dkr['w']:.1f} != expected "
+                                    f"{want:.1f} for a {col['w']:.0f}x{col['h']:.0f} slot (Δ{dw:+.1f})")
                 if abs(dy) > TOL:
-                    failures.append(f"[{W}px] {nm}: desktop top {dkr['y']:.1f} != column top "
+                    failures.append(f"[{W}px] {nm}: desktop top {dkr['y']:.1f} != slot top "
                                     f"{col['y']:.1f} (Δ{dy:+.1f} — sits low)")
                 if vis < 0.995:
                     failures.append(f"[{W}px] {nm}: only {vis*100:.1f}% of the desktop is visible "

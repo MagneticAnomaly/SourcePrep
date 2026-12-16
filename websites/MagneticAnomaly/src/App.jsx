@@ -8,6 +8,7 @@ import { ScrollSmoother } from 'gsap/ScrollSmoother';
 import { MagneticParticles, EnceladusParticles, CeresParticles, MakemakeParticles, SaturnParticles } from './particles';
 import { PlanetMaterial } from './planets';
 import Payloads from './portfolio/Payloads';
+import { mockupReveal } from './portfolio/mockups';
 import { panels } from './portfolio/panels-data';
 import { EffectComposer, Bloom } from '@react-three/postprocessing';
 import { Terminal, Smartphone, Lock, Activity, Shield, ArrowRight, XSquare, ExternalLink } from 'lucide-react'; // MessageSquare parks with the FAQ block (CommLink)
@@ -57,6 +58,18 @@ const currentScrollY = () => ScrollSmoother.get()?.scrollTop() ?? window.scrollY
 const NOGL = import.meta.env.DEV
   ? new Set(
       (new URLSearchParams(window.location.search).get('nogl') || '')
+        .split(',')
+        .filter(Boolean)
+    )
+  : new Set();
+
+// DEV-ONLY Safari performance bisection harness. Visit with ?perf=<flag>[,<flag>...]
+// Flags: baseline, msaa, dpr1, nobloom, noblur, noshadow, nomask,
+//        noparticles, noasteroids, novoice, noplanets, nocanvas, nodom
+// Dead code in production builds.
+const PERF = import.meta.env.DEV
+  ? new Set(
+      (new URLSearchParams(window.location.search).get('perf') || '')
         .split(',')
         .filter(Boolean)
     )
@@ -185,17 +198,21 @@ function SaturnScene() {
         <group rotation={[Math.PI / 12, 0, Math.PI / 12]}>
           <group ref={saturnRef}>
             <Sphere args={[16, 64, 64]}>
-              <PlanetMaterial
-                map={saturnMap}
-                bumpScale={NOGL.has('bump') ? 0 : 0.004}
-                roughness={0.8}
-                metalness={0.0}
-                atmosphereColor="#F6D186"
-                atmospherePower={4.0}
-                atmosphereIntensity={NOGL.has('atmosphere') ? 0 : 0.3}
-              />
+              {PERF.has('noplanets') ? (
+                <meshStandardMaterial map={saturnMap} roughness={0.8} metalness={0.0} />
+              ) : (
+                <PlanetMaterial
+                  map={saturnMap}
+                  bumpScale={NOGL.has('bump') ? 0 : 0.004}
+                  roughness={0.8}
+                  metalness={0.0}
+                  atmosphereColor="#F6D186"
+                  atmospherePower={4.0}
+                  atmosphereIntensity={NOGL.has('atmosphere') ? 0 : 0.3}
+                />
+              )}
             </Sphere>
-            <SaturnParticles />
+            {!PERF.has('noparticles') && <SaturnParticles />}
           </group>
 
           <SaturnRings ringMap={ringMap} />
@@ -205,21 +222,25 @@ function SaturnScene() {
       {/* Hero Moon (Enceladus) */}
       <group ref={enceladusRef} position={[-40, -5, 405]}>
         <Sphere args={[2.5, 64, 64]}>
-          <PlanetMaterial
-            map={ceresMap}
-            color="#ECECEC"
-            {...(NOGL.has('moon-normal')
-              ? {}
-              : { generateNormalMap: true, normalScale: 1.5, normalStrength: 3.5 })}
-            roughness={0.6}
-            metalness={0.0}
-            roughnessModulation={NOGL.has('roughmod') ? 0 : 0.45}
-            atmosphereColor="#9AD0F5"
-            atmospherePower={4.5}
-            atmosphereIntensity={NOGL.has('atmosphere') ? 0 : 0.15}
-          />
+          {PERF.has('noplanets') ? (
+            <meshStandardMaterial map={ceresMap} color="#ECECEC" roughness={0.6} metalness={0.0} />
+          ) : (
+            <PlanetMaterial
+              map={ceresMap}
+              color="#ECECEC"
+              {...(NOGL.has('moon-normal')
+                ? {}
+                : { generateNormalMap: true, normalScale: 1.5, normalStrength: 3.5 })}
+              roughness={0.6}
+              metalness={0.0}
+              roughnessModulation={NOGL.has('roughmod') ? 0 : 0.45}
+              atmosphereColor="#9AD0F5"
+              atmospherePower={4.5}
+              atmosphereIntensity={NOGL.has('atmosphere') ? 0 : 0.15}
+            />
+          )}
         </Sphere>
-        <EnceladusParticles />
+        {!PERF.has('noparticles') && <EnceladusParticles />}
       </group>
 
       {/* Ceres — only planet with a normal map (pre-baked; PlanetMaterial
@@ -229,39 +250,47 @@ function SaturnScene() {
           visible crater relief (measured; 1x reads as a smooth sphere). */}
       <group ref={ceresRef} position={[150, 20, -100]}>
         <Sphere args={[3.5, 32, 32]}>
-          <PlanetMaterial
-            map={ceresMap}
-            {...(NOGL.has('ceres-normal')
-              ? {}
-              : { normalMap: ceresNormalMap, normalScale: 8 })}
-            color="#D8D8D8"
-            roughness={0.88}
-            metalness={0.0}
-            roughnessModulation={NOGL.has('roughmod') ? 0 : 0.3}
-            atmosphereIntensity={0.0}
-          />
+          {PERF.has('noplanets') ? (
+            <meshStandardMaterial map={ceresMap} color="#D8D8D8" roughness={0.88} metalness={0.0} />
+          ) : (
+            <PlanetMaterial
+              map={ceresMap}
+              {...(NOGL.has('ceres-normal')
+                ? {}
+                : { normalMap: ceresNormalMap, normalScale: 8 })}
+              color="#D8D8D8"
+              roughness={0.88}
+              metalness={0.0}
+              roughnessModulation={NOGL.has('roughmod') ? 0 : 0.3}
+              atmosphereIntensity={0.0}
+            />
+          )}
         </Sphere>
-        <CeresParticles />
+        {!PERF.has('noparticles') && <CeresParticles />}
       </group>
 
       {/* Makemake */}
       <group ref={makemakeRef} position={[-150, -30, 50]}>
         <Sphere args={[5.5, 32, 32]}>
-          <PlanetMaterial
-            map={makemakeMap}
-            bumpScale={NOGL.has('bump') ? 0 : 0.25}
-            roughness={0.85}
-            metalness={0.0}
-            roughnessModulation={NOGL.has('roughmod') ? 0 : 0.3}
-            atmosphereColor="#FFD2A8"
-            atmospherePower={5.0}
-            atmosphereIntensity={NOGL.has('atmosphere') ? 0 : 0.1}
-          />
+          {PERF.has('noplanets') ? (
+            <meshStandardMaterial map={makemakeMap} roughness={0.85} metalness={0.0} />
+          ) : (
+            <PlanetMaterial
+              map={makemakeMap}
+              bumpScale={NOGL.has('bump') ? 0 : 0.25}
+              roughness={0.85}
+              metalness={0.0}
+              roughnessModulation={NOGL.has('roughmod') ? 0 : 0.3}
+              atmosphereColor="#FFD2A8"
+              atmospherePower={5.0}
+              atmosphereIntensity={NOGL.has('atmosphere') ? 0 : 0.1}
+            />
+          )}
         </Sphere>
-        <MakemakeParticles />
+        {!PERF.has('noparticles') && <MakemakeParticles />}
       </group>
 
-      <AsteroidField count={1500} />
+      {!PERF.has('noasteroids') && <AsteroidField count={1500} />}
 
       {/* Milky Way Skybox */}
       <Sphere args={[2500, 64, 64]}>
@@ -363,7 +392,7 @@ function Hero({ ready }) {
           <div className="subtitle-mask-hero absolute w-screen h-full bg-[#030305]/95 backdrop-blur-sm border-y border-white/5 flex items-center justify-center translate-z-0"
             style={{ clipPath: 'polygon(0% 0%, 0% 0%, 0% 100%, 0% 100%)' }}>
             <p className="absolute w-screen text-center font-mono text-[#8B949E] max-md:text-[3.2vw] md:text-xl" style={{ textShadow: '0 0 10px rgba(255,255,255,0.1)' }}>
-              App Design for Humans made by Humans & Computers
+              So far, mostly apps.
             </p>
           </div>
         </div>
@@ -397,26 +426,36 @@ function Manifesto() {
     <>
       <div id="gap-to-manifesto" className="h-[150vh] pointer-events-none" />
       <section id="manifesto" ref={container} className="w-full h-[100dvh] relative z-10 flex flex-col items-center justify-center px-6 pointer-events-none">
-        <div className="text-center w-full max-w-6xl mx-auto">
-          {/* Subtitle mask strip: OUT OF FLOW so the visible headline centers
-              as a unit in flow. top-anchored (no CSS transform — GSAP's
-              entrance/scrub tweens animate this element's y). The bar sits
-              BELOW the headline: near edge +100px from section center, the
-              same clearance it kept above (−140px top, 40px tall → −100px
-              bottom edge), mirrored. The citation block that used to own
-              this slot is gone. */}
-          <div className="manifesto-neutral absolute left-0 top-[calc(50%+100px)] w-screen flex items-center justify-center" style={{ height: '2.5rem' }}>
+        <div className="relative text-center w-full max-w-6xl mx-auto">
+          {/* Citation bar: OUT OF FLOW so the quote centers as a unit in
+              flow. Anchored to the quote's bottom edge (top: 100% of this
+              wrapper, whose only in-flow child is the h2) plus 2.5rem, so
+              the gap holds however many lines the quote wraps to. Full
+              bleed via left: calc(50% − 50vw), with no CSS transform:
+              GSAP's entrance/scrub tweens animate this element's y. */}
+          <div className="manifesto-neutral absolute left-[calc(50%-50vw)] top-[calc(100%+2.5rem)] w-screen flex items-center justify-center" style={{ height: '2.5rem' }}>
             <div className="subtitle-mask-manifesto absolute w-screen h-full bg-[#030305]/95 backdrop-blur-sm border-y border-white/5 flex items-center justify-center translate-z-0"
               style={{ clipPath: 'polygon(0% 0%, 0% 0%, 0% 100%, 0% 100%)' }}>
               <p className="absolute w-screen text-center font-mono text-[#8B949E] max-md:text-[3.2vw] md:text-base tracking-widest uppercase" style={{ textShadow: '0 0 10px rgba(255,255,255,0.1)' }}>
                 {/* We don't make games but we game design */}
-                So have fun arriving&nbsp;there.
+                {/* So have fun arriving there. */}
+                Seneca • Rome, circa 54&nbsp;AD
               </p>
             </div>
           </div>
-          <h2 className="manifesto-drama font-serif text-5xl md:text-7xl xl:text-8xl italic text-white leading-tight max-md:text-[3.5em] max-md:leading-[1.1] max-sm:px-0 max-md:px-[0.25em] drop-shadow-[1px_2px_10px_rgba(0,0,0,0.8)] md:drop-shadow-[1px_2px_30px_rgba(0,0,0,0.4)]">
+          {/* Seneca, Hercules Furens 437 (Megara): "Non est ad astra mollis
+              e terris via." The play is dated to shortly before 54 AD.
+              Lines break at the phrases: two lines from md up, three on
+              wide phones, four below 430px ("There is no / easy way").
+              The 13vw cap keeps "from the earth" on one line at 320px. */}
+          <h2 className="manifesto-drama font-serif text-4xl md:text-6xl/[1.15] xl:text-7xl/[1.15] italic text-white leading-tight max-md:text-[length:min(2.75em,13vw)] max-md:leading-[1.1] max-sm:px-0 max-md:px-[0.25em] drop-shadow-[1px_2px_10px_rgba(0,0,0,0.8)] md:drop-shadow-[1px_2px_30px_rgba(0,0,0,0.4)]">
             {/* App Design is a Puzzle & Strategy Game. */}
-            It is what it could&nbsp;be.
+            {/* It is what it could be. */}
+            There is no easy&nbsp;way{' '}
+            <br />
+            from the earth{' '}
+            <br className="md:hidden" />
+            to the&nbsp;stars.
           </h2>
         </div>
       </section>
@@ -670,8 +709,8 @@ const SceneContents = memo(function SceneContents({ onReady }) {
       {/* ?nogl=bloom renders the scene without the post-processing chain —
           the flicker's persistence without bloom separates a scene-side
           cause from a bloom-threshold interaction. */}
-      {!NOGL.has('bloom') ? (
-        <EffectComposer disableNormalPass>
+      {!NOGL.has('bloom') && !PERF.has('nobloom') ? (
+        <EffectComposer disableNormalPass {...(PERF.has('msaa') ? { multisampling: 0 } : {})}>
           <Bloom
             luminanceThreshold={0.2}
             mipmapBlur={true}
@@ -741,9 +780,51 @@ function ScrollDebugHUD() {
   );
 }
 
+function PerfFPSHud() {
+  const ref = useRef();
+  const active = import.meta.env.DEV && PERF.size > 0;
+  useEffect(() => {
+    if (!active) return;
+    let raf = 0;
+    let frames = 0;
+    let lastSample = performance.now();
+    let prevFrame = lastSample;
+    let maxDt = 0;
+    const flags = Array.from(PERF).join(',');
+    const tick = (now) => {
+      raf = requestAnimationFrame(tick);
+      const dt = now - prevFrame;
+      prevFrame = now;
+      if (dt > maxDt) maxDt = dt;
+      frames++;
+      const elapsed = now - lastSample;
+      if (elapsed >= 250) {
+        const fps = Math.round((frames * 1000) / elapsed);
+        if (ref.current) {
+          ref.current.textContent = `${fps} fps (worst ${Math.round(maxDt)}ms) | perf=${flags}`;
+        }
+        frames = 0;
+        maxDt = 0;
+        lastSample = now;
+      }
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [active]);
+  if (!active) return null;
+  return (
+    <div
+      ref={ref}
+      className="fixed bottom-2 left-2 z-[9999] pointer-events-none font-mono text-[11px] text-signal bg-black/80 border border-white/15 px-2.5 py-1 rounded"
+    >
+      … fps | perf={Array.from(PERF).join(',')}
+    </div>
+  );
+}
+
 export default function App() {
   const appContainer = useRef();
-  const [sceneReady, setSceneReady] = useState(false);
+  const [sceneReady, setSceneReady] = useState(() => import.meta.env.DEV && PERF.has('nocanvas'));
   const handleReady = useCallback(() => setSceneReady(true), []);
 
   // --- ScrollHUD stop navigation state ---
@@ -757,7 +838,7 @@ export default function App() {
 
   // After an invisible instant snap, force the target pin's scrubbed
   // timeline to its exact progress — otherwise the scrub:1 smoothing tween
-  // keeps easing toward it for ~1s and the landed cards sit mid-swipe.
+  // keeps easing toward it for ~1s and the landed project sits mid-fade.
   // Deferred one tick so the scroll event has spawned the scrub tween, then
   // COMPLETED (not killed — a killed scrubber never regenerates and the
   // carousel stops tracking wheel input entirely).
@@ -807,7 +888,7 @@ export default function App() {
         // keeps the carousel DOM and orbit angle settling for ~1s after the
         // snap. Hold the release until the settle completes so the unlocked
         // onUpdate can't drag the camera back to a mid-settle pose and no
-        // card motion is visible during fade-in.
+        // carousel motion is visible during fade-in.
         if (settlePad > 0) gsap.delayedCall(settlePad, release); else release();
       },
     });
@@ -837,7 +918,7 @@ export default function App() {
     if (targetScrollY === null) {
       const targetTrigger = ScrollTrigger.getById('st-' + stop.triggerId);
       if (targetTrigger) {
-        // Stops with landingProgress (Origin, Manifesto) land mid-pin so the
+        // Stops with landingProgress (Origin, Interlude) land mid-pin so the
         // section's top bar has finished revealing on arrival — the bar's
         // clip-path open completes at 0.4 of the pin. Their STOPS poses are
         // the scrub poses at that progress, so landing == scroll-resume still
@@ -861,7 +942,7 @@ export default function App() {
       pos: stop.pos,
       lookAt: stop.lookAt,
       // Landing in the payloads pin: hard-sync the carousel timeline to its
-      // first-panel resting state so no swipe motion tail survives the fade-in.
+      // first-panel resting state so no hand-over tail survives the fade-in.
       // Landing on Directory: hard-sync the footer reveal to its settled state.
       sync:
         stopIndex === 1
@@ -875,10 +956,10 @@ export default function App() {
 
   // Panel-level point-to-point navigation inside the portfolio carousel:
   // same fade/snap/fly choreography against the payloads pin instead of a
-  // smooth scroll, so intermediate panels never visibly swipe past.
+  // smooth scroll, so intermediate panels never visibly play through.
   // Each panel owns 4 timeline units of the N*4-unit carousel; +0.25 lands
   // in the resting dwell BEFORE the inner mockup pan (starts at +0.5) and
-  // clear of the incoming swipe (completes at the block boundary).
+  // clear of the incoming hand-over (completes at the block boundary).
   const navigateToPanel = useCallback((panelIndex) => {
     if (isNavigatingRef.current) return;
     if (activeStop === 1 && panelIndex === activePanel) return;
@@ -893,7 +974,7 @@ export default function App() {
       pos: pose.pos,
       lookAt: pose.lookAt,
       duration: 0.85, // shorter hop — chord flight across part of the Ceres arc
-      sync: { id: 'st-payloads', progress: panelProgress }, // land on an exact, settled card — no smoothing tail
+      sync: { id: 'st-payloads', progress: panelProgress }, // land on an exact, settled project — no smoothing tail
     });
   }, [activeStop, activePanel, flyCameraAndSnap]);
 
@@ -1008,7 +1089,7 @@ export default function App() {
       }
     });
 
-    // --- 3. PAYLOADS (ORBIT CERES) & HORIZONTAL SCROLL & INNER SCROLL ---
+    // --- 3. PAYLOADS (ORBIT CERES) & PROJECT HAND-OVERS & INNER SCROLL ---
     // The camera no longer reads a smoothed orbit object — with scrub:1 the
     // onUpdate body fires on raw scroll events while the smoothed timeline
     // value still lags ~1s behind, so a single discrete scroll left the
@@ -1018,11 +1099,15 @@ export default function App() {
 
     const payloadTl = gsap.timeline();
     // Data-driven timeline: scales linearly with panel count N.
-    // 4 virtual units/slide, 750 px/unit. Each slide = 3000 px + a 1.5-unit
-    // inner anim + a 1.5-unit swipe. The 180-degree camera arc (PI -> 0) is
-    // spread over N*4 units, so angular speed changes with N but per-slide
-    // wall-clock does not. `panels` (./portfolio/panels-data) is the single
-    // source of truth for both the carousel and the footer SystemIndex.
+    // 4 virtual units/project, 750 px/unit, so each project owns 3000 px:
+    //   0.0 - 0.5   rest (panel hops land at +0.25)
+    //   0.5 - 2.0   the device shows its second screen
+    //   2.0 - 3.0   rest on the second screen
+    //   3.0 - 4.0   hand-over to the next project
+    // The 180-degree camera arc (PI -> 0) is spread over N*4 units, so
+    // angular speed changes with N but per-project scroll distance does not.
+    // `panels` (./portfolio/panels-data) is the single source of truth for
+    // both the carousel and the footer SystemIndex.
     // GUARDRAIL: `panels` is a module-level const. If it ever becomes dynamic
     // (state/fetch), ScrollTrigger.refresh() must run after the post-update
     // commit -- pin start/end are measured from the DOM at creation time.
@@ -1035,25 +1120,68 @@ export default function App() {
     // Content tweens only reach unit (N-1)*4 + 2 = 18 for N=5; without this
     // ghost the timeline measures 18 units long and ScrollTrigger's scrub
     // maps the 15000px pin over a 20-unit grid AS IF it were 18 — every
-    // panel nav snap and progress computation lands 10% early, mid-swipe.
+    // panel nav snap and progress computation lands 10% early, mid-fade.
     payloadTl.set({}, {}, totalUnits);
 
-    // Initial State: hide off-screen panels to prevent backdrop-filter blur compositing
-    const hideSelector = panels.slice(1).map((_, i) => `.app-panel-${i + 2}`).join(", ");
-    gsap.set(hideSelector, { x: "105vw", visibility: "hidden" });
+    // Every project sits on the same spot (see Payloads.jsx) and they trade
+    // places by fading, with a short sideways drift for direction. Nothing
+    // is ever parked off-screen, so nothing can cross the ScrollHUD rail.
+    //
+    // The hand-over is staggered by column: the outgoing copy leaves line by
+    // line, the incoming copy arrives in its place, and the device follows a
+    // beat behind. Copy and device never share a column, so the two halves
+    // can overlap in time without two projects being readable at once.
+    //
+    // Out-tweens are fromTo with immediateRender:false so their start state
+    // is pinned rather than read from the DOM — a panel hop sets the
+    // playhead to an arbitrary time and every tween must resolve the same
+    // way it would have by scrubbing there. In-tweens keep the default
+    // immediateRender, which is what hides projects 2..N before first paint.
+    // autoAlpha (not opacity) so a hidden project's links leave hit-testing.
+    const drift = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 1;
+    const TEXT_DRIFT = 28 * drift;
+    const DEVICE_DRIFT = 44 * drift;
 
     panels.forEach((p, i) => {
       const t0 = i * 4;
       const N = i + 1;
-      const axis = p.mockup.type === 'desktop-browser' ? 'xPercent' : 'yPercent';
-      // Inner mockup scroll (horizontal pan for desktop, vertical for phones)
-      payloadTl.to(`.mockup-inner-${N}`, { [axis]: -50, ease: "power2.inOut", duration: 1.5 }, t0 + 0.5);
+
+      // The device's second screen.
+      if (mockupReveal[p.mockup.type] === 'swap') {
+        // Two different devices trade places: a vertical drift here, so it
+        // reads as "more of this project", not as the next project arriving.
+        payloadTl.fromTo(`.mockup-state-a-${N}`,
+          { autoAlpha: 1, yPercent: 0, scale: 1 },
+          { autoAlpha: 0, yPercent: -5 * drift, scale: 0.97, ease: "power2.in", duration: 0.65, immediateRender: false },
+          t0 + 0.5);
+        payloadTl.fromTo(`.mockup-state-b-${N}`,
+          { autoAlpha: 0, yPercent: 5 * drift, scale: 0.97 },
+          { autoAlpha: 1, yPercent: 0, scale: 1, ease: "power2.out", duration: 0.8 },
+          t0 + 1.2);
+      } else {
+        // One device, panning to its second screen inside the frame.
+        const axis = mockupReveal[p.mockup.type] === 'pan-x' ? 'xPercent' : 'yPercent';
+        payloadTl.to(`.mockup-inner-${N}`, { [axis]: -50, ease: "power2.inOut", duration: 1.5 }, t0 + 0.5);
+      }
+
       if (i < N_PANELS - 1) {
-        // Swipe to the next panel
-        payloadTl.set(`.app-panel-${N + 1}`, { visibility: "visible" }, t0 + 2.4);
-        payloadTl.to(`.app-panel-${N}`, { x: "-105vw", ease: "power2.inOut", duration: 1.5 }, t0 + 2.5);
-        payloadTl.to(`.app-panel-${N + 1}`, { x: 0, ease: "power2.inOut", duration: 1.5 }, t0 + 2.5);
-        payloadTl.set(`.app-panel-${N}`, { visibility: "hidden" }, t0 + 4.0);
+        const next = N + 1;
+        payloadTl.fromTo(`.panel-text-${N} .panel-stagger`,
+          { autoAlpha: 1, x: 0 },
+          { autoAlpha: 0, x: -TEXT_DRIFT, ease: "power2.in", duration: 0.3, stagger: 0.04, immediateRender: false },
+          t0 + 3.0);
+        payloadTl.fromTo(`.panel-device-${N}`,
+          { autoAlpha: 1, x: 0 },
+          { autoAlpha: 0, x: -DEVICE_DRIFT, ease: "power2.in", duration: 0.4, immediateRender: false },
+          t0 + 3.12);
+        payloadTl.fromTo(`.panel-text-${next} .panel-stagger`,
+          { autoAlpha: 0, x: TEXT_DRIFT },
+          { autoAlpha: 1, x: 0, ease: "power2.out", duration: 0.34, stagger: 0.04 },
+          t0 + 3.5);
+        payloadTl.fromTo(`.panel-device-${next}`,
+          { autoAlpha: 0, x: DEVICE_DRIFT },
+          { autoAlpha: 1, x: 0, ease: "power2.out", duration: 0.42 },
+          t0 + 3.58);
       }
     });
 
@@ -1077,16 +1205,14 @@ export default function App() {
         globalCamera.pos.copy(pose.pos);
         globalCamera.lookAt.copy(pose.lookAt);
         // Track the active portfolio panel for the ScrollHUD sub-dots. The
-        // functional form dedupes — state only changes at panel boundaries,
-        // not every scroll frame.
-        const panelIdx = Math.min(Math.floor(self.progress * N_PANELS), N_PANELS - 1);
+        // dot moves at the midpoint of a hand-over (unit 3.5 of a project's
+        // 4) — the moment the incoming copy starts to appear — rather than
+        // after the new project has fully arrived. The functional form
+        // dedupes: state only changes at that point, not every scroll frame.
+        const panelIdx = Math.min(Math.floor((self.progress * totalUnits + 0.5) / 4), N_PANELS - 1);
         setActivePanel((prev) => (prev === panelIdx ? prev : panelIdx));
       }
     });
-
-    // Independent entrace for payload cards (No Scrub, just entrance stagger)
-    // Removed to fix a bug where cards get stuck at opacity: 0
-    // gs ap.from(".payload-card", { ... });
 
     // --- 4. TRAVEL (CERES TO SATURN HIGH VIEW) ---
     const travel2Pos = { x: ceresLookAt.x, y: ceresLookAt.y, z: ceresLookAt.z + ceresRadius };
@@ -1203,17 +1329,29 @@ export default function App() {
     return () => smoother.kill(); // gsap.context revert tears down triggers on its own
   }, { scope: appContainer });
 
+  const perfCss = import.meta.env.DEV
+    ? [
+        PERF.has('noblur') && '* { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }',
+        PERF.has('noshadow') && '* { box-shadow: none !important; text-shadow: none !important; filter: none !important; }',
+        PERF.has('nomask') && '* { mask-image: none !important; -webkit-mask-image: none !important; clip-path: none !important; -webkit-clip-path: none !important; }',
+        PERF.has('nodom') && '#content-layer { visibility: hidden !important; pointer-events: none !important; }',
+      ].filter(Boolean).join('\n')
+    : '';
+
   return (
     <div ref={appContainer} className="relative w-full overflow-x-hidden selection:bg-titan/30 selection:text-titan">
+      {perfCss && <style>{perfCss}</style>}
       {/* WebGL Canvas sits behind everything */}
       <div className="fixed inset-0 z-0 bg-void pointer-events-none">
-        <Canvas
-          camera={{ position: [0, 0, 15], fov: 45, far: 5000 }}
-          gl={{ antialias: false, powerPreference: "high-performance" }}
-          dpr={[1, 1.5]}
-        >
-          <SceneContents onReady={handleReady} />
-        </Canvas>
+        {!PERF.has('nocanvas') && (
+          <Canvas
+            camera={{ position: [0, 0, 15], fov: 45, far: 5000 }}
+            gl={{ antialias: false, powerPreference: "high-performance" }}
+            dpr={PERF.has('dpr1') ? 1 : [1, 1.5]}
+          >
+            <SceneContents onReady={handleReady} />
+          </Canvas>
+        )}
       </div>
 
       <LoadingVeil ready={sceneReady} />
@@ -1242,6 +1380,7 @@ export default function App() {
       </div>
 
       <ScrollDebugHUD />
+      <PerfFPSHud />
     </div>
   );
 }
