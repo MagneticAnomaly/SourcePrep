@@ -602,18 +602,30 @@ function DirectoryFooter() {
     .filter((p) => p.status === 'live')
     .map((p) => ({ name: p.name, icon: p.icon, url: p.url, tagline: p.tagline }));
 
+  // Desktop (lg and up) shows the apps as a two-column grid filled DOWN the
+  // left column first: 5 apps sit 3 + 2 with the sixth cell empty, 6 sit
+  // 3 + 3, 7 sit 4 + 3. Below lg it stays the single-column list.
+  const gridRows = Math.ceil(apps.length / 2);
+
   return (
     // Single full-viewport final screen ("fake full-screen" container) holding
-    // both the app directory and the bottom footer stripe so all 5 apps and the
+    // both the app directory and the bottom footer stripe so every app and the
     // footer fit together cleanly on the final screen across desktop, tablet,
     // and mobile without pushing the top apps off-screen.
     <section
       id="gap-to-footer"
       className="relative z-10 w-full min-h-screen min-h-[100dvh] flex flex-col justify-between overflow-clip"
     >
-      <div className="flex-1 flex flex-col items-center justify-center w-full px-4 sm:pl-6 sm:pr-36 lg:px-36 xl:px-6 pt-14 sm:pt-16 pb-4 sm:pb-5">
-        <div id="system-index" className="max-w-3xl w-full relative z-20">
-          <div className="flex flex-col gap-2 sm:gap-2.5">
+      {/* pr-36 keeps the list clear of the stop rail on the right. The grid is
+          wide enough to reach it at every desktop width, so the old xl:px-6
+          (safe for a centered 768px list) is gone; from xl the padding is
+          symmetric so the grid sits centered. */}
+      <div className="flex-1 flex flex-col items-center justify-center w-full px-4 sm:pl-6 sm:pr-36 xl:px-36 pt-14 sm:pt-16 pb-4 sm:pb-5">
+        <div id="system-index" className="max-w-3xl lg:max-w-6xl w-full relative z-20">
+          <div
+            style={{ '--dir-rows': gridRows }}
+            className="grid grid-cols-1 gap-2 sm:gap-2.5 lg:grid-flow-col lg:grid-cols-2 lg:grid-rows-[repeat(var(--dir-rows),minmax(0,1fr))] lg:gap-3"
+          >
             {apps.map((app) => (
               <a
                 key={app.name}
@@ -635,9 +647,13 @@ function DirectoryFooter() {
                     </p>
                   </div>
                 </div>
-                <span className="inline-flex items-center justify-center shrink-0 w-9 h-9 sm:w-auto sm:h-auto sm:px-4 sm:py-2 md:px-5 md:py-2.5 rounded-xl bg-white/5 group-hover:bg-white/10 border border-white/10 text-titan font-mono text-[11px] md:text-xs tracking-widest uppercase transition-colors">
-                  <span className="hidden sm:inline">Visit Website</span>
-                  <ArrowRight className="w-4 h-4 sm:ml-2 group-hover:translate-x-0.5 transition-transform" />
+                {/* A grid card is about half as wide as a list row, so from lg
+                    the button is the arrow alone (as on a phone) until the
+                    card is wide enough, at 1440px, to hold the label and a
+                    two-line tagline. */}
+                <span className="inline-flex items-center justify-center shrink-0 w-9 h-9 sm:w-auto sm:h-auto sm:px-4 sm:py-2 md:px-5 md:py-2.5 lg:w-9 lg:h-9 lg:px-0 lg:py-0 min-[1440px]:w-auto min-[1440px]:h-auto min-[1440px]:px-5 min-[1440px]:py-2.5 rounded-xl bg-white/5 group-hover:bg-white/10 border border-white/10 text-titan font-mono text-[11px] md:text-xs tracking-widest uppercase transition-colors">
+                  <span className="hidden sm:inline lg:hidden min-[1440px]:inline">Visit Website</span>
+                  <ArrowRight className="w-4 h-4 sm:ml-2 lg:ml-0 min-[1440px]:ml-2 group-hover:translate-x-0.5 transition-transform" />
                 </span>
               </a>
             ))}
