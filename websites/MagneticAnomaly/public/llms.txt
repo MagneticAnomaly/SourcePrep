@@ -34,4 +34,6 @@ Magnetic Anomaly is founded and run by Eric Bintner.
 
 ## Contact
 
-- Email: questions@magneticanomaly.llc (via the contact button at https://magneticanomaly.llc/#commlink)
+- Email: questions@magneticanomaly.llc (via the Email button at https://magneticanomaly.llc/#commlink)
+- [Magnetic Anomaly on LinkedIn](https://www.linkedin.com/company/magneticanomaly/)
+- [Magnetic Anomaly on GitHub](https://github.com/MagneticAnomaly)
