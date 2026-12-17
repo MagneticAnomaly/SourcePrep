@@ -24,7 +24,8 @@ The short version:
   model sees it.
 * Every non-ASCII character in the SubQ model's rows, modules and audit
   reports was saved garbled, in both SubQ captures checked. A streamed answer
-  that names no character set is decoded as Latin-1.
+  that names no character set is decoded as Latin-1. Fixed after the judgment in
+  `0c75e0c1`.
 * The pair does not show that the SubQ model writes better rows than deepseek.
   It shows that a rewritten row is preferred to one that was not rewritten, and
   that the SubQ run had 40 more of them.
@@ -229,6 +230,20 @@ sequence. The Ollama path reads a JSON body and is not affected. The LM Studio p
 `resp.text` of an event stream (`llm_client.py:2440`), which uses the same
 default; no LM Studio run has been captured. The tests did not catch it because
 their stream stand-ins hand the client text, not bytes.
+
+Commit `0c75e0c1` fixes both paths. Writing its test showed a second effect of the
+same line: text could be lost, not only garbled. The stream was split into lines
+after decoding, and Python's text splitter also breaks at U+0085, U+2028 and
+U+2029. A check mark is the bytes `E2 9C 85`, so read as Latin-1 it contains
+U+0085. Its chunk was cut in two, neither half parsed, and the client skipped
+both without a log line. U+2028 did the same even when the header named UTF-8.
+The body is split as bytes and each line is decoded as UTF-8, so the fix does not
+depend on what the header says.
+
+A lost chunk leaves no trace in a capture. It is unlikely in these runs: the rows,
+modules and group reasoning of the baseline captures contain none of the characters that
+cause it, and the source has one, a star, in four files. The captures judged here keep
+their garbled text, and no run has been made with the fix.
 
 ### The input sanitizer changes source text
 
