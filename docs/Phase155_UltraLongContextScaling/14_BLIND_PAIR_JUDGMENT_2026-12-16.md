@@ -21,7 +21,7 @@ The short version:
   summary reports a high-severity bug in `public/receipt-checks.js` that is not
   in the source. The pipeline put it there: its input sanitizer rewrites the
   ellipsis character in that file's regular expression to three dots before a
-  model sees it.
+  model sees it. Fixed after the judgment in `6dc3be6e`.
 * Every non-ASCII character in the SubQ model's rows, modules and audit
   reports was saved garbled, in both SubQ captures checked. A streamed answer
   that names no character set is decoded as Latin-1. Fixed after the judgment in
@@ -263,6 +263,21 @@ all text", with high severity. That is a correct reading of the text the model
 was given. The finding then travelled into the SubQ run's module summary,
 atlas and audit reports. NFKC also rewrites ligatures, superscripts, fractions
 and full-width characters, in code and in prose.
+
+Commit `6dc3be6e` removes the folding from prompts. Visible characters go out as
+written, and invisible ones are stripped as before. The folding had been the whole
+of the look-alike defence, and nothing examined or logged its result, so it turned
+disguised text into plain text for the model. In its place the sanitizer logs a
+security event for three or more words in a row in full-width or mathematical
+letters, and for a known injection phrase that is readable only after folding. It
+flags none of 19,691 text files in three local projects. Letters of other scripts,
+such as Cyrillic, are not covered, and the folding did not cover them either. The
+redaction patterns an administrator can set still match through full-width letters.
+
+Answers already stored are not redone. The live Labor Ethics index still lists the
+redundant pattern as a low-severity finding. A later run sends different text for the
+18 Labor Ethics files that NFKC changed, so its rows for them are not comparable
+with the captures made before this commit.
 
 ### The single-file prompt has no label for a test or an import
 
