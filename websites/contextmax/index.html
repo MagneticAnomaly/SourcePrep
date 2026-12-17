@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SourcePrep x SubQ Savant | Contextmaxxing Competition Showcase</title>
+  <meta name="description" content="Compile 3.5M tokens of codebase once in SubQ Savant's 4M sparse-attention window, then query a persistent epistemic graph in milliseconds over MCP.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Serif:ital,wght@0,400;0,500;0,600;1,400&family=JetBrains+Mono:wght@400;500;600;700&family=Public+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <header class="masthead">
+    <div class="container masthead-inner">
+      <div class="brand-lockup">
+        <span class="brand-mark" aria-hidden="true">SP</span>
+        <div>
+          <span class="brand-name">SourcePrep</span>
+          <span class="brand-sub">Apache-2.0 Epistemic Compiler &middot; #BuiltWithSavant</span>
+        </div>
+      </div>
+      <nav aria-label="Page sections" class="masthead-nav">
+        <a href="#window-ladder">Window Ladder</a>
+        <a href="#telemetry">2D Pacing &amp; Cache</a>
+        <a href="#artifacts">Compiled Artifacts</a>
+        <a href="#blind-eval">Blind Audit</a>
+        <a href="#reproduce">Reproduce</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main-content" class="container">
+    <!-- Hero: Persuade surface, thesis in first viewport -->
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="hero-grid">
+        <div class="hero-lead">
+          <h1 id="hero-title">Compile 3.5M tokens once in SubQ Savant. Query forever over MCP.</h1>
+          <p class="hero-copy">
+            Most long-context coding tools stuff raw files into a fresh 3M-token chat turn on every question. SourcePrep runs one 15-stage compilation pass across Rust tree-sitter structure, local ONNX embeddings, and <code>subq-savant-1.4</code>, then serves grounded answers, blast radius, and verified design concepts to Claude Code, Cursor, and Codex in milliseconds.
+          </p>
+          <div class="hero-actions">
+            <a class="btn-primary" href="#artifacts">Inspect Compiled Output</a>
+            <a class="btn-secondary" href="#reproduce">Run With SubQ API</a>
+          </div>
+          <p class="contest-meta" id="contest-meta">
+            Subquadratic Contextmaxxing Competition entry &middot; Engine: <code>subq-savant-1.4</code> (4,194,304 context)
+          </p>
+        </div>
+
+        <aside class="hero-ledger" aria-label="Verified frozen benchmark ledger">
+          <h2 class="ledger-heading">Verified Capture Ledger</h2>
+          <p class="ledger-caption" id="hero-ledger-caption">Loading benchmark capture...</p>
+          <dl class="ledger-rows" id="hero-ledger-rows">
+            <div class="ledger-row">
+              <dt>Savant context ceiling</dt>
+              <dd>4,194,304 tok</dd>
+            </div>
+            <div class="ledger-row">
+              <dt>Full 15-stage SubQ cost (0.8M frozen)</dt>
+              <dd>$0.77</dd>
+            </div>
+            <div class="ledger-row">
+              <dt>Prefix cache reuse (clustering / overall)</dt>
+              <dd>76.2% / 49.6%</dd>
+            </div>
+            <div class="ledger-row">
+              <dt>Audit cited-path existence</dt>
+              <dd>97.8% (vs 92.1%)</dd>
+            </div>
+          </dl>
+        </aside>
+      </div>
+    </section>
+
+    <!-- Flagship Status Banner -->
+    <section class="flagship-banner" aria-labelledby="flagship-heading">
+      <div class="section-grid">
+        <div class="rail-col">
+          <h2 id="flagship-heading" class="rail-title">Flagship 3.5M Self-Index</h2>
+          <p class="rail-copy" id="flagship-status-note">
+            Measuring SourcePrep's own live repository against <code>prompt_budget.py</code>.
+          </p>
+        </div>
+        <div class="stage-col">
+          <div id="flagship-panel" class="flagship-panel">
+            <!-- Hydrated by app.js -->
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Window Ladder Plate -->
+    <section id="window-ladder" class="plate-section" aria-labelledby="ladder-heading">
+      <div class="section-grid">
+        <div class="rail-col">
+          <h2 id="ladder-heading" class="rail-title">Why 4M Changes Compilation</h2>
+          <p class="rail-copy">
+            SourcePrep derives every stage's input budget, file-read depth, and batch packing continuously from the resolved context window in <code>prompt_budget.py</code>.
+          </p>
+          <p class="rail-note" id="scope-summary-note"></p>
+        </div>
+        <div class="stage-col">
+          <div class="tabs-shell">
+            <div class="tablist" role="tablist" aria-label="Context window comparison" data-tabgroup="ladder">
+              <button type="button" role="tab" id="tab-ladder-4m" aria-selected="true" data-target="panel-ladder-4m">4M SubQ Savant</button>
+              <button type="button" role="tab" id="tab-ladder-1m" aria-selected="false" data-target="panel-ladder-1m">1M Frontier</button>
+              <button type="button" role="tab" id="tab-ladder-128k" aria-selected="false" data-target="panel-ladder-128k">128K Standard</button>
+            </div>
+            <div id="ladder-panels"></div>
+          </div>
+
+          <div class="ladder-bars" id="ladder-bars" aria-label="Passes required to cover SourcePrep core codebase"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Stage-by-Stage Telemetry & 2D Scheduler Plate -->
+    <section id="telemetry" class="plate-section" aria-labelledby="telemetry-heading">
+      <div class="section-grid">
+        <div class="rail-col">
+          <h2 id="telemetry-heading" class="rail-title">2D Pacing &amp; Prefix Cache Telemetry</h2>
+          <p class="rail-copy">
+            Per-stage token usage recorded on the frozen 108-file Labor Ethics build with <code>subq-savant-1.4</code> in the Deep reasoning slot.
+          </p>
+          <div class="scheduler-spec" aria-label="SubQ API rate limits enforced by scheduler">
+            <h3>SubQ 2D Scheduler Envelope</h3>
+            <dl class="spec-list">
+              <div><dt>Concurrent requests</dt><dd>10 max</dd></div>
+              <div><dt>Concurrent input</dt><dd>5,000,000 tok</dd></div>
+              <div><dt>60s input TPM</dt><dd>5,000,000 tok</dd></div>
+              <div><dt>Leader cache gate</dt><dd>PrefixCacheGate</dd></div>
+            </dl>
+          </div>
+        </div>
+
+        <div class="stage-col">
+          <div class="table-wrap">
+            <table class="telemetry-table">
+              <thead>
+                <tr>
+                  <th scope="col">Stage</th>
+                  <th scope="col">Model</th>
+                  <th scope="col" class="num">Calls</th>
+                  <th scope="col" class="num">Input tok</th>
+                  <th scope="col" class="num">Cached</th>
+                  <th scope="col" class="num">Output (Reason)</th>
+                  <th scope="col" class="num">Cost</th>
+                </tr>
+              </thead>
+              <tbody id="telemetry-tbody"></tbody>
+            </table>
+          </div>
+          <p class="table-footnote" id="telemetry-footnote"></p>
+          <div class="cache-chart" id="cache-chart" aria-label="Cached vs uncached input tokens on SubQ stages"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Interactive Artifact Explorer -->
+    <section id="artifacts" class="plate-section" aria-labelledby="artifacts-heading">
+      <div class="section-grid">
+        <div class="rail-col">
+          <h2 id="artifacts-heading" class="rail-title">Compiled Output Explorer</h2>
+          <p class="rail-copy" id="artifacts-note">
+            Real artifacts compiled by SubQ Savant on the frozen Labor Ethics snapshot and served locally over MCP.
+          </p>
+        </div>
+
+        <div class="stage-col">
+          <div class="tabs-shell">
+            <div class="tablist" role="tablist" aria-label="Compiled artifact views" data-tabgroup="artifacts">
+              <button type="button" role="tab" id="tab-art-atlas" aria-selected="true" data-target="panel-art-atlas">Codebase Atlas</button>
+              <button type="button" role="tab" id="tab-art-concepts" aria-selected="false" data-target="panel-art-concepts">Verified Concepts</button>
+              <button type="button" role="tab" id="tab-art-audit" aria-selected="false" data-target="panel-art-audit">Audit Findings</button>
+              <button type="button" role="tab" id="tab-art-mcp" aria-selected="false" data-target="panel-art-mcp">MCP Tool Payloads</button>
+            </div>
+
+            <div role="tabpanel" id="panel-art-atlas" aria-labelledby="tab-art-atlas" tabindex="0">
+              <div class="panel-inner" id="art-atlas-body"></div>
+            </div>
+            <div role="tabpanel" id="panel-art-concepts" aria-labelledby="tab-art-concepts" hidden>
+              <div class="panel-inner" id="art-concepts-body"></div>
+            </div>
+            <div role="tabpanel" id="panel-art-audit" aria-labelledby="tab-art-audit" hidden>
+              <div class="panel-inner" id="art-audit-body"></div>
+            </div>
+            <div role="tabpanel" id="panel-art-mcp" aria-labelledby="tab-art-mcp" hidden>
+              <div class="panel-inner" id="art-mcp-body"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Engineering Honesty & Blind Evaluation -->
+    <section id="blind-eval" class="plate-section" aria-labelledby="blind-heading">
+      <div class="section-grid">
+        <div class="rail-col">
+          <h2 id="blind-heading" class="rail-title">Blind Audit &amp; Bugs Fixed</h2>
+          <p class="rail-copy">
+            Two blinded frontier reviewers checked 1,478 statements directly against frozen source files with X/Y labels swapped and model names stripped.
+          </p>
+        </div>
+
+        <div class="stage-col">
+          <div class="blind-grid" id="blind-metrics"></div>
+          <div class="confound-box" id="blind-confound"></div>
+          <h3 class="subhead">Five pipeline defects caught by the SubQ comparison and fixed</h3>
+          <ol class="fixes-list" id="fixes-list"></ol>
+        </div>
+      </div>
+    </section>
+
+    <!-- Reproducible SubQ Setup & Submission Checklist -->
+    <section id="reproduce" class="plate-section plate-last" aria-labelledby="repro-heading">
+      <div class="section-grid">
+        <div class="rail-col">
+          <h2 id="repro-heading" class="rail-title">Run SourcePrep With SubQ Savant</h2>
+          <p class="rail-copy">
+            Configure the OpenAI-compatible Subquadratic endpoint once and let SourcePrep's scheduler and prompt budgeter handle 4M pacing automatically.
+          </p>
+        </div>
+        <div class="stage-col">
+          <div class="repro-columns">
+            <div class="repro-block">
+              <h3>Endpoint Configuration</h3>
+              <pre class="code-block"><code>Endpoint URL : https://api.subq.ai/v1
+Provider     : openai-compatible
+Model ID     : subq-savant-1.4
+Deep Slot    : large_model
+Concurrency  : Auto (or 10 org ceiling)</code></pre>
+            </div>
+            <div class="repro-block">
+              <h3>Regenerate Showcase Data</h3>
+              <pre class="code-block"><code>python3 tools/p155_contextmax_export.py \
+  --sourceprep-scope-report \
+  --flagship-subq &lt;subq-capture-dir&gt; \
+  --flagship-capped &lt;128k-capture-dir&gt;</code></pre>
+            </div>
+          </div>
+          <p class="submission-links">
+            Public repository link, demo video, and <code>subq.ai/contextmax</code> entry links will be linked here after the flagship 3.5M benchmark run and public push.
+          </p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span>SourcePrep &middot; Magnetic Anomaly LLC &middot; Apache-2.0</span>
+      <span>Data exported verbatim from Phase 155 captures</span>
+    </div>
+  </footer>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

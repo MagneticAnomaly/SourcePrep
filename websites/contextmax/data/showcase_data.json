@@ -1,0 +1,1321 @@
+{
+  "meta": {
+    "competition": "Subquadratic Contextmaxxing Competition",
+    "competition_url": "https://subq.ai/contextmax",
+    "model_id": "subq-savant-1.4",
+    "context_window": 4194304,
+    "max_output": 65536,
+    "rate_limits": {
+      "concurrent_requests": 10,
+      "concurrent_input_tokens": 5000000,
+      "input_tpm": 5000000,
+      "output_tpm": 500000,
+      "rpm": 250
+    },
+    "pricing_per_1m": {
+      "input": 0.1,
+      "cached_input": 0.01,
+      "output": 0.5
+    }
+  },
+  "sourceprep_scope": {
+    "core_scope": {
+      "description": "src/, packages/, docs/ (excluding historical Phase/superpowers logs), tools/, public/, root manifests",
+      "files": 1210,
+      "bytes": 13214636,
+      "megabytes": 13.21,
+      "est_tokens": 3477536,
+      "est_millions": 3.48
+    },
+    "full_live_scope": {
+      "description": "Core scope plus websites/ (marketing, docs, support, payments)",
+      "files": 1364,
+      "bytes": 14021183,
+      "megabytes": 14.02,
+      "est_tokens": 3689785,
+      "est_millions": 3.69
+    },
+    "buckets": [
+      {
+        "bucket": "src",
+        "files": 466,
+        "bytes": 7212598,
+        "megabytes": 7.21,
+        "est_tokens": 1898052,
+        "est_millions": 1.9,
+        "included_in_core": true
+      },
+      {
+        "bucket": "packages",
+        "files": 550,
+        "bytes": 3577814,
+        "megabytes": 3.58,
+        "est_tokens": 941530,
+        "est_millions": 0.94,
+        "included_in_core": true
+      },
+      {
+        "bucket": "docs_core",
+        "files": 62,
+        "bytes": 833652,
+        "megabytes": 0.83,
+        "est_tokens": 219382,
+        "est_millions": 0.22,
+        "included_in_core": true
+      },
+      {
+        "bucket": "websites",
+        "files": 154,
+        "bytes": 806547,
+        "megabytes": 0.81,
+        "est_tokens": 212249,
+        "est_millions": 0.21,
+        "included_in_core": false
+      },
+      {
+        "bucket": "engine",
+        "files": 26,
+        "bytes": 424491,
+        "megabytes": 0.42,
+        "est_tokens": 111708,
+        "est_millions": 0.11,
+        "included_in_core": true
+      },
+      {
+        "bucket": "tools",
+        "files": 19,
+        "bytes": 413634,
+        "megabytes": 0.41,
+        "est_tokens": 108851,
+        "est_millions": 0.11,
+        "included_in_core": true
+      },
+      {
+        "bucket": ".handoff",
+        "files": 9,
+        "bytes": 270604,
+        "megabytes": 0.27,
+        "est_tokens": 71212,
+        "est_millions": 0.07,
+        "included_in_core": true
+      },
+      {
+        "bucket": "scripts",
+        "files": 22,
+        "bytes": 147400,
+        "megabytes": 0.15,
+        "est_tokens": 38789,
+        "est_millions": 0.04,
+        "included_in_core": true
+      },
+      {
+        "bucket": "tmp",
+        "files": 7,
+        "bytes": 124758,
+        "megabytes": 0.12,
+        "est_tokens": 32831,
+        "est_millions": 0.03,
+        "included_in_core": true
+      },
+      {
+        "bucket": "_root",
+        "files": 17,
+        "bytes": 103714,
+        "megabytes": 0.1,
+        "est_tokens": 27293,
+        "est_millions": 0.03,
+        "included_in_core": true
+      },
+      {
+        "bucket": "public",
+        "files": 18,
+        "bytes": 59559,
+        "megabytes": 0.06,
+        "est_tokens": 15673,
+        "est_millions": 0.02,
+        "included_in_core": true
+      },
+      {
+        "bucket": ".github",
+        "files": 13,
+        "bytes": 45806,
+        "megabytes": 0.05,
+        "est_tokens": 12054,
+        "est_millions": 0.01,
+        "included_in_core": true
+      },
+      {
+        "bucket": ".opencode",
+        "files": 1,
+        "bytes": 606,
+        "megabytes": 0.0,
+        "est_tokens": 159,
+        "est_millions": 0.0,
+        "included_in_core": true
+      }
+    ],
+    "window_ladder": [
+      {
+        "label": "128K Standard",
+        "model_note": "Typical RAG / small-window ceiling",
+        "context_window": 131072,
+        "input_budget": 109880,
+        "output_reserve": 8192,
+        "core_passes_needed": 32,
+        "full_live_passes_needed": 34,
+        "fits_single_pass_core": false,
+        "fits_single_pass_full": false,
+        "augmenter_visibility": "Truncated (first 30 + last 20 lines, no repo tree)",
+        "group_max_size": 15,
+        "group_summary_chars": 200
+      },
+      {
+        "label": "1M Frontier",
+        "model_note": "Dense 1M transformer window",
+        "context_window": 1048576,
+        "input_budget": 891289,
+        "output_reserve": 52428,
+        "core_passes_needed": 4,
+        "full_live_passes_needed": 5,
+        "fits_single_pass_core": false,
+        "fits_single_pass_full": false,
+        "augmenter_visibility": "Full files (4,000 lines) + 64K shared repo tree",
+        "group_max_size": 60,
+        "group_summary_chars": 1500
+      },
+      {
+        "label": "4M SubQ Savant",
+        "model_note": "SubQ Savant 1.4 sparse attention",
+        "context_window": 4194304,
+        "input_budget": 3565158,
+        "output_reserve": 65536,
+        "core_passes_needed": 1,
+        "full_live_passes_needed": 2,
+        "fits_single_pass_core": true,
+        "fits_single_pass_full": false,
+        "augmenter_visibility": "Full files (4,000 lines) + 64K shared repo tree",
+        "group_max_size": 120,
+        "group_summary_chars": 1500
+      }
+    ]
+  },
+  "frozen_benchmark": {
+    "repo_label": "Labor Ethics (frozen 108-file snapshot, ~0.8M tokens)",
+    "files": 108,
+    "subq_run": {
+      "label": "LaborEthicsFrozen_subq-large_2026-12-16",
+      "project_name": "Labor Ethics (frozen 2026-12-16)",
+      "wall_minutes": 81.7,
+      "rate_limit_429_count": 0,
+      "zero_output_stages": [],
+      "slots": {
+        "small_model": {
+          "endpoint_id": "default_ollama",
+          "model": "glm-5.3-flash:cloud",
+          "enabled": true
+        },
+        "large_model": {
+          "endpoint_id": "ep_1797009144765_dc9946c5ef9a9",
+          "model": "subq-savant-1.4",
+          "enabled": true
+        },
+        "code_model": {
+          "endpoint_id": "default_ollama",
+          "model": "kimi-k2.7-code:cloud",
+          "enabled": true
+        },
+        "coordinator_model": {
+          "endpoint_id": "default_ollama",
+          "model": "glm-5.3-flash:cloud",
+          "enabled": true
+        }
+      },
+      "subq_totals": {
+        "calls": 148,
+        "prompt_tokens": 9726281,
+        "cached_tokens": 4823808,
+        "completion_tokens": 453362,
+        "reasoning_tokens": 287645,
+        "cost_usd": 0.7652,
+        "cache_hit_pct": 49.6
+      },
+      "all_totals": {
+        "calls": 200,
+        "prompt_tokens": 10810175,
+        "cached_tokens": 4823808,
+        "completion_tokens": 487905,
+        "reasoning_tokens": 287645,
+        "cost_usd": 0.7652
+      },
+      "stages": [
+        {
+          "stage": "inferred_edges",
+          "model": "kimi-k2.7-code:cloud",
+          "is_subq": false,
+          "calls": 1,
+          "prompt_tokens": 95474,
+          "cached_tokens": 0,
+          "uncached_tokens": 95474,
+          "cache_hit_pct": 0.0,
+          "completion_tokens": 5196,
+          "reasoning_tokens": 0,
+          "visible_output_tokens": 5196,
+          "max_prompt_tokens": 95474,
+          "cost_usd": 0.0,
+          "span_seconds": 0.0
+        },
+        {
+          "stage": "catalogue",
+          "model": "glm-5.3-flash:cloud",
+          "is_subq": false,
+          "calls": 45,
+          "prompt_tokens": 954236,
+          "cached_tokens": 0,
+          "uncached_tokens": 954236,
+          "cache_hit_pct": 0.0,
+          "completion_tokens": 23232,
+          "reasoning_tokens": 0,
+          "visible_output_tokens": 23232,
+          "max_prompt_tokens": 378125,
+          "cost_usd": 0.0,
+          "span_seconds": 42.9
+        },
+        {
+          "stage": "enrichment",
+          "model": "subq-savant-1.4",
+          "is_subq": true,
+          "calls": 6,
+          "prompt_tokens": 1224367,
+          "cached_tokens": 3072,
+          "uncached_tokens": 1221295,
+          "cache_hit_pct": 0.3,
+          "completion_tokens": 70563,
+          "reasoning_tokens": 34350,
+          "visible_output_tokens": 36213,
+          "max_prompt_tokens": 486511,
+          "cost_usd": 0.1574,
+          "span_seconds": 1155.7
+        },
+        {
+          "stage": "group_reasoning",
+          "model": "glm-5.3-flash:cloud",
+          "is_subq": false,
+          "calls": 2,
+          "prompt_tokens": 3165,
+          "cached_tokens": 0,
+          "uncached_tokens": 3165,
+          "cache_hit_pct": 0.0,
+          "completion_tokens": 859,
+          "reasoning_tokens": 0,
+          "visible_output_tokens": 859,
+          "max_prompt_tokens": 2988,
+          "cost_usd": 0.0,
+          "span_seconds": 95.6
+        },
+        {
+          "stage": "clustering",
+          "model": "glm-5.3-flash:cloud",
+          "is_subq": false,
+          "calls": 2,
+          "prompt_tokens": 26706,
+          "cached_tokens": 0,
+          "uncached_tokens": 26706,
+          "cache_hit_pct": 0.0,
+          "completion_tokens": 4208,
+          "reasoning_tokens": 0,
+          "visible_output_tokens": 4208,
+          "max_prompt_tokens": 24993,
+          "cost_usd": 0.0,
+          "span_seconds": 188.6
+        },
+        {
+          "stage": "clustering",
+          "model": "subq-savant-1.4",
+          "is_subq": true,
+          "calls": 54,
+          "prompt_tokens": 3070819,
+          "cached_tokens": 2359424,
+          "uncached_tokens": 711395,
+          "cache_hit_pct": 76.8,
+          "completion_tokens": 48306,
+          "reasoning_tokens": 33795,
+          "visible_output_tokens": 14511,
+          "max_prompt_tokens": 101394,
+          "cost_usd": 0.1189,
+          "span_seconds": 164.2
+        },
+        {
+          "stage": "deepening",
+          "model": "subq-savant-1.4",
+          "is_subq": true,
+          "calls": 58,
+          "prompt_tokens": 804551,
+          "cached_tokens": 0,
+          "uncached_tokens": 804551,
+          "cache_hit_pct": 0.0,
+          "completion_tokens": 169978,
+          "reasoning_tokens": 110185,
+          "visible_output_tokens": 59793,
+          "max_prompt_tokens": 67588,
+          "cost_usd": 0.1654,
+          "span_seconds": 771.7
+        },
+        {
+          "stage": "atlas",
+          "model": "subq-savant-1.4",
+          "is_subq": true,
+          "calls": 5,
+          "prompt_tokens": 975021,
+          "cached_tokens": 188544,
+          "uncached_tokens": 786477,
+          "cache_hit_pct": 19.3,
+          "completion_tokens": 10068,
+          "reasoning_tokens": 4278,
+          "visible_output_tokens": 5790,
+          "max_prompt_tokens": 388655,
+          "cost_usd": 0.0856,
+          "span_seconds": 80.4
+        },
+        {
+          "stage": "atlas",
+          "model": "glm-5.3-flash:cloud",
+          "is_subq": false,
+          "calls": 2,
+          "prompt_tokens": 4313,
+          "cached_tokens": 0,
+          "uncached_tokens": 4313,
+          "cache_hit_pct": 0.0,
+          "completion_tokens": 1048,
+          "reasoning_tokens": 0,
+          "visible_output_tokens": 1048,
+          "max_prompt_tokens": 4099,
+          "cost_usd": 0.0,
+          "span_seconds": 82.4
+        },
+        {
+          "stage": "concepts",
+          "model": "subq-savant-1.4",
+          "is_subq": true,
+          "calls": 21,
+          "prompt_tokens": 1039510,
+          "cached_tokens": 314368,
+          "uncached_tokens": 725142,
+          "cache_hit_pct": 30.2,
+          "completion_tokens": 107750,
+          "reasoning_tokens": 79864,
+          "visible_output_tokens": 27886,
+          "max_prompt_tokens": 166598,
+          "cost_usd": 0.1295,
+          "span_seconds": 1691.8
+        },
+        {
+          "stage": "audit",
+          "model": "subq-savant-1.4",
+          "is_subq": true,
+          "calls": 4,
+          "prompt_tokens": 2612013,
+          "cached_tokens": 1958400,
+          "uncached_tokens": 653613,
+          "cache_hit_pct": 75.0,
+          "completion_tokens": 46697,
+          "reasoning_tokens": 25173,
+          "visible_output_tokens": 21524,
+          "max_prompt_tokens": 653033,
+          "cost_usd": 0.1083,
+          "span_seconds": 145.4
+        }
+      ]
+    },
+    "baseline_run": {
+      "label": "LaborEthicsFrozen_current-models_2026-12-16",
+      "project_name": "Labor Ethics (frozen 2026-12-16)",
+      "wall_minutes": 14.2,
+      "rate_limit_429_count": 0,
+      "zero_output_stages": [],
+      "slots": {
+        "small_model": {
+          "endpoint_id": "default_ollama",
+          "model": "glm-5.3-flash:cloud",
+          "enabled": true
+        },
+        "large_model": {
+          "endpoint_id": "default_ollama",
+          "model": "deepseek-v4-pro:cloud",
+          "enabled": true
+        },
+        "code_model": {
+          "endpoint_id": "default_ollama",
+          "model": "kimi-k2.7-code:cloud",
+          "enabled": true
+        },
+        "coordinator_model": {
+          "endpoint_id": "default_ollama",
+          "model": "glm-5.3-flash:cloud",
+          "enabled": true
+        }
+      },
+      "subq_totals": {
+        "calls": 0,
+        "prompt_tokens": 0,
+        "cached_tokens": 0,
+        "completion_tokens": 0,
+        "reasoning_tokens": 0,
+        "cost_usd": 0.0,
+        "cache_hit_pct": 0.0
+      },
+      "all_totals": {
+        "calls": 173,
+        "prompt_tokens": 9937963,
+        "cached_tokens": 0,
+        "completion_tokens": 208063,
+        "reasoning_tokens": 0,
+        "cost_usd": 0.0
+      },
+      "stages": [
+        {
+          "stage": "inferred_edges",
+          "model": "kimi-k2.7-code:cloud",
+          "is_subq": false,
+          "calls": 1,
+          "prompt_tokens": 95474,
+          "cached_tokens": 0,
+          "uncached_tokens": 95474,
+          "cache_hit_pct": 0.0,
+          "completion_tokens": 4071,
+          "reasoning_tokens": 0,
+          "visible_output_tokens": 4071,
+          "max_prompt_tokens": 95474,
+          "cost_usd": 0.0,
+          "span_seconds": 0.0
+        },
+        {
+          "stage": "catalogue",
+          "model": "glm-5.3-flash:cloud",
+          "is_subq": false,
+          "calls": 45,
+          "prompt_tokens": 954236,
+          "cached_tokens": 0,
+          "uncached_tokens": 954236,
+          "cache_hit_pct": 0.0,
+          "completion_tokens": 23665,
+          "reasoning_tokens": 0,
+          "visible_output_tokens": 23665,
+          "max_prompt_tokens": 378125,
+          "cost_usd": 0.0,
+          "span_seconds": 52.4
+        },
+        {
+          "stage": "enrichment",
+          "model": "deepseek-v4-pro:cloud",
+          "is_subq": false,
+          "calls": 7,
+          "prompt_tokens": 983595,
+          "cached_tokens": 0,
+          "uncached_tokens": 983595,
+          "cache_hit_pct": 0.0,
+          "completion_tokens": 44413,
+          "reasoning_tokens": 0,
+          "visible_output_tokens": 44413,
+          "max_prompt_tokens": 341351,
+          "cost_usd": 0.0,
+          "span_seconds": 109.9
+        },
+        {
+          "stage": "group_reasoning",
+          "model": "glm-5.3-flash:cloud",
+          "is_subq": false,
+          "calls": 2,
+          "prompt_tokens": 5355,
+          "cached_tokens": 0,
+          "uncached_tokens": 5355,
+          "cache_hit_pct": 0.0,
+          "completion_tokens": 1286,
+          "reasoning_tokens": 0,
+          "visible_output_tokens": 1286,
+          "max_prompt_tokens": 5026,
+          "cost_usd": 0.0,
+          "span_seconds": 74.2
+        },
+        {
+          "stage": "group_reasoning",
+          "model": "deepseek-v4-pro:cloud",
+          "is_subq": false,
+          "calls": 4,
+          "prompt_tokens": 148545,
+          "cached_tokens": 0,
+          "uncached_tokens": 148545,
+          "cache_hit_pct": 0.0,
+          "completion_tokens": 18906,
+          "reasoning_tokens": 0,
+          "visible_output_tokens": 18906,
+          "max_prompt_tokens": 79822,
+          "cost_usd": 0.0,
+          "span_seconds": 37.8
+        },
+        {
+          "stage": "clustering",
+          "model": "glm-5.3-flash:cloud",
+          "is_subq": false,
+          "calls": 2,
+          "prompt_tokens": 21711,
+          "cached_tokens": 0,
+          "uncached_tokens": 21711,
+          "cache_hit_pct": 0.0,
+          "completion_tokens": 5100,
+          "reasoning_tokens": 0,
+          "visible_output_tokens": 5100,
+          "max_prompt_tokens": 19907,
+          "cost_usd": 0.0,
+          "span_seconds": 49.0
+        },
+        {
+          "stage": "clustering",
+          "model": "deepseek-v4-pro:cloud",
+          "is_subq": false,
+          "calls": 58,
+          "prompt_tokens": 3272738,
+          "cached_tokens": 0,
+          "uncached_tokens": 3272738,
+          "cache_hit_pct": 0.0,
+          "completion_tokens": 10841,
+          "reasoning_tokens": 0,
+          "visible_output_tokens": 10841,
+          "max_prompt_tokens": 105709,
+          "cost_usd": 0.0,
+          "span_seconds": 39.7
+        },
+        {
+          "stage": "deepening",
+          "model": "deepseek-v4-pro:cloud",
+          "is_subq": false,
+          "calls": 20,
+          "prompt_tokens": 255414,
+          "cached_tokens": 0,
+          "uncached_tokens": 255414,
+          "cache_hit_pct": 0.0,
+          "completion_tokens": 20871,
+          "reasoning_tokens": 0,
+          "visible_output_tokens": 20871,
+          "max_prompt_tokens": 27536,
+          "cost_usd": 0.0,
+          "span_seconds": 19.7
+        },
+        {
+          "stage": "atlas",
+          "model": "deepseek-v4-pro:cloud",
+          "is_subq": false,
+          "calls": 5,
+          "prompt_tokens": 972829,
+          "cached_tokens": 0,
+          "uncached_tokens": 972829,
+          "cache_hit_pct": 0.0,
+          "completion_tokens": 5240,
+          "reasoning_tokens": 0,
+          "visible_output_tokens": 5240,
+          "max_prompt_tokens": 324697,
+          "cost_usd": 0.0,
+          "span_seconds": 52.0
+        },
+        {
+          "stage": "atlas",
+          "model": "glm-5.3-flash:cloud",
+          "is_subq": false,
+          "calls": 2,
+          "prompt_tokens": 3131,
+          "cached_tokens": 0,
+          "uncached_tokens": 3131,
+          "cache_hit_pct": 0.0,
+          "completion_tokens": 920,
+          "reasoning_tokens": 0,
+          "visible_output_tokens": 920,
+          "max_prompt_tokens": 2922,
+          "cost_usd": 0.0,
+          "span_seconds": 53.5
+        },
+        {
+          "stage": "concepts",
+          "model": "deepseek-v4-pro:cloud",
+          "is_subq": false,
+          "calls": 23,
+          "prompt_tokens": 965818,
+          "cached_tokens": 0,
+          "uncached_tokens": 965818,
+          "cache_hit_pct": 0.0,
+          "completion_tokens": 50778,
+          "reasoning_tokens": 0,
+          "visible_output_tokens": 50778,
+          "max_prompt_tokens": 147444,
+          "cost_usd": 0.0,
+          "span_seconds": 160.6
+        },
+        {
+          "stage": "audit",
+          "model": "deepseek-v4-pro:cloud",
+          "is_subq": false,
+          "calls": 4,
+          "prompt_tokens": 2259117,
+          "cached_tokens": 0,
+          "uncached_tokens": 2259117,
+          "cache_hit_pct": 0.0,
+          "completion_tokens": 21972,
+          "reasoning_tokens": 0,
+          "visible_output_tokens": 21972,
+          "max_prompt_tokens": 564809,
+          "cost_usd": 0.0,
+          "span_seconds": 65.2
+        }
+      ]
+    },
+    "grounding_comparison": {
+      "enrichment_rows": "108 / 108",
+      "enrichment_summary_chars_subq": 639.0,
+      "enrichment_summary_chars_baseline": 433.1,
+      "enrichment_cross_refs_subq": 599,
+      "enrichment_cross_refs_baseline": 456,
+      "modules_subq": 52,
+      "modules_baseline": 56,
+      "audit_cited_path_accuracy_subq_pct": 97.8,
+      "audit_cited_path_accuracy_baseline_pct": 92.1,
+      "concept_anchor_resolved_pct_subq": 95.0,
+      "concept_anchor_resolved_pct_baseline": 95.2,
+      "antibodies_subq": 36,
+      "antibodies_baseline": 28
+    }
+  },
+  "flagship": {
+    "status": "pending_run",
+    "target_repo": "MagneticAnomaly/SourcePrep (frozen live code + core docs)",
+    "target_est_tokens": 3477536,
+    "target_files": 1210,
+    "note": "Pending live 3.0M SourcePrep self-index run and 128K-capped control. Re-run tools/p155_contextmax_export.py with --flagship-subq and --flagship-capped once captured."
+  },
+  "artifacts": {
+    "note": "Artifacts below were compiled by SubQ Savant 1.4 on the frozen 108-file Labor Ethics snapshot (display mojibake from the pre-0c75e0c1 stream capture normalized for readability).",
+    "atlas": {
+      "file_count": 108,
+      "module_count": 52,
+      "char_count": 4383,
+      "segments": [
+        "public",
+        "tests",
+        "tools",
+        "docs"
+      ],
+      "content": "IDENTITY: Labor Ethics campaigns is the static, forkable campaign site for the nonprofit Labor Ethics: a visitor enters a US postal code on a campaign page, the page validates its region pack and shows the state and district offices that cover that code, then helps them compose and send a letter to those lawmakers, while sibling pages run the laborethics.org chapter hub, the volunteer coverage board and per-proposal brief dossiers under /drafts/<slug>/.\n\nSTACK: Vanilla browser ES modules with no framework (.mjs 29, .js 17); JSON data packs and registries (.json 22); HTML pages (.html 14); CSS (.css 5); Markdown documentation (.md 17); Python build and data scripts (.py 4), with scripts/build_us_bounds.py as the single declared entry point; Firebase 11.1.0 (firebase-app, firebase-firestore, firebase-storage from the gstatic CDN) as an optional intake backend configured through public/firebase-config.js; Node for running the tests in tests/.\n\nWORKSPACE MAP:\npublic (public, 54 files): the shipped site, covering ui, configuration, accessibility, privacy and firebase; holds the browser controllers (app.js, dossier.js, drafts.js), the pure shared modules (region.js, chapters.js, coverage.js), the region packs (public/regions/us-ny.json), public/chapters.json, public/coverage.json, public/firebase-config.js, the style-guide zone and index.html.\ntests (tests, 23 files): the test suite, covering testing, privacy, region-pack, new-york and validation; runs in Node against the pure modules and packs.\ntools (tools, 16 files): local maintainer and organizer tooling, covering privacy, organizer-tools, redaction, css and design-system; includes tools/manage-volunteers.mjs, the volunteer desk that shares public/coverage.js with public/volunteer.js.\ndocs (docs, 15 files): written guidance, covering privacy, ai-assistant, deployment, security and testing; includes docs/CHAPTERS.md, docs/FIREBASE_SETUP.md and the deployment and security notes.\n\nCROSS-CUTTING: The graph holds 108 files, 643 nodes and 2200 edges. Edge types are references (1105), contains (516), links_to (341), calls (126) and implements (46). Directory dependencies run public -> tools, tests, scripts and scripts -> public, regions, tests, so the site code is the shared center: tools and tests read it, and the scripts both read it and write region data back into it. public/chapters.js is the most widely imported pure module (its ZIP-prefix routing, chapter registry checks and resolveFirebaseConfigSpec/resolveHubLinkHref helpers are used by public/app.js, public/dossier.js, public/drafts.js and public/coverage.js), so any change there reaches the campaign page, the brief dossiers, the drafts ledger and the coverage validator at once. public/coverage.js is imported by public/volunteer.js, tools/manage-volunteers.mjs, tests/test_coverage.mjs and public/drafts.js, and it cross-checks public/coverage.json against public/chapters.json through checkCoverageAgainstChapters. Every page reads its place facts from a validated pack rather than hardcoding them: public/app.js holds no facts about a place and refuses a pack that fails checkPack in public/region.js or whose region.code does not match the page's meta tags, and public/region.js names no place at all. Privacy and testing are the two domains shared across segments, so screenshots, stored PII, Firebase rules and URL validation appear in public, tests, tools and docs alike. Public JS builds DOM with textContent and validated https URLs, and checks like safeHttpsUrl, isAllowedChapterUrl and storableHttpsUrl gate every link. There are 20 import cycles, so module boundaries are not layered cleanly and changes should be checked with the tests/ suite rather than by reasoning about import direction. Active zones are docs/, public/, tests/, public/style-guide/ and scripts/. Hub files are public/chapters.js, public/coverage.js, public/regions/us-ny.json (stable), public/app.js and public/drafts.js (evolving); the first three are the ones to read before touching data or routing, the last two change most often. Region data is currently New York only: public/chapters.json lists US-NY as the sole active chapter with campaign video-gates at /ny/human-review-first/, and public/coverage.json carries US-NY as the only region with status active (chapterUrl /ny/human-review-first/), every other region being open with zero leads."
+    },
+    "concepts": [
+      {
+        "title": "Pages read every place fact from a validated, generated region pack",
+        "category": "architecture",
+        "confidence": 0.92,
+        "content": "The campaign controller knows nothing about any place: it fetches the pack named in the page meta, validates it with the pure region module, and refuses it when the pack's region code disagrees with the page. Packs themselves are build output: a short hand-written config holds names, postal patterns and chamber sources, and the builders join public rosters and boundary data into the region and bounds packs, refusing ",
+        "anchors": [
+          {
+            "file": "public/app.js",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "public/region.js",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "public/regions/us-ny.json",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "tests/test_region_pack.mjs",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "regions/us-ny.config.json",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "scripts/build_us_region.py",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          }
+        ],
+        "anchor_count": 6
+      },
+      {
+        "title": "ZIP routing only guesses a state; chapter and coverage registries decide",
+        "category": "architecture",
+        "confidence": 0.92,
+        "content": "ZIP-prefix routing narrows a five-digit code to a likely state, D.C., territory or military mail so the hub can send a visitor somewhere useful; it is a guess, never a lawmaker lookup. The chapter registry is the authority for which state chapters are hosted, and the coverage pack must agree with it for active regions while marking the rest open. Hosting configuration and chapter URLs are generated from that same reg",
+        "anchors": [
+          {
+            "file": "public/chapters.js",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "public/chapters.json",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "public/coverage.js",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "public/hub.js",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "scripts/build_hosting_config.mjs",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "public/region.js",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          }
+        ],
+        "anchor_count": 6
+      },
+      {
+        "title": "Supporter intake is write-only; only organizers with an admin claim can read it",
+        "category": "security",
+        "confidence": 0.92,
+        "content": "Submissions, volunteer signups and brief signals are accepted as public creates with strict field, region, campaign, size and type checks, but the public can never read them back; only a signed-in organizer carrying the admin claim may read or delete. The brief signal form is deliberately minimal, writing exactly campaign, region, kind, sourceUrl, note and createdAt with no name, email or file field, and its default ",
+        "anchors": [
+          {
+            "file": "firebase/firestore.rules",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "firebase/storage.rules",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "scripts/set_admin_claim.mjs",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "public/firebase-config.js",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "public/app.js",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "tests/test_firestore_rules.mjs",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          }
+        ],
+        "anchor_count": 6
+      },
+      {
+        "title": "Untrusted text reaches the page as text nodes, and links must pass an https allowlist",
+        "category": "architecture",
+        "confidence": 0.65,
+        "content": "Visitor notes, campaign text and links from strangers are treated as hostile: controllers create elements and set their text with textContent, and any dynamic link must pass an https-only check before it becomes an href. A single innerHTML assignment on untrusted text would turn a data-validation problem into script execution. Duplicated validators are a maintenance risk because two copies can drift, so the shared ch",
+        "anchors": [
+          {
+            "file": "public/dossier.js",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "public/drafts.js",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "public/campaign.js",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "public/receipt-checks.js",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "public/state-ribbon.js",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          }
+        ],
+        "anchor_count": 5
+      },
+      {
+        "title": "Each page points at its own same-origin Firebase config for chapter isolation",
+        "category": "security",
+        "confidence": 0.92,
+        "content": "A chapter hosted centrally can still write only to the Firebase project it owns, because each page names its own same-origin config module and the resolver refuses cross-origin or absolute config URLs. Declaring a config also suppresses the host-provided init fallback. If that fallback stayed active, or the path were not constrained, a chapter petition could land in the wrong project or load someone else's backend.",
+        "anchors": [
+          {
+            "file": "public/chapters.js",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "public/ny/human-review-first/firebase-config.js",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "public/volunteer/firebase-config.js",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "docs/CHAPTERS.md",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          }
+        ],
+        "anchor_count": 4
+      },
+      {
+        "title": "Campaign policy is data-only JSON with stages and per-state targeting",
+        "category": "architecture",
+        "confidence": 0.92,
+        "content": "Campaign packs carry demands, evidence rows, state overlays, letter templates and targeting as JSON, with stage values separating scoping, draft and ready work. Validators refuse executable markup, unsafe URLs, doxxing profile links and non-https sources before a page can render a pack. Keeping policy in data lets it travel between repositories and regions without running untrusted code, and the template is part of t",
+        "anchors": [
+          {
+            "file": "public/campaign.js",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "public/campaigns/human-review-first.json",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "public/catalog.json",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "tests/test_campaign_pack.mjs",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          }
+        ],
+        "anchor_count": 4
+      },
+      {
+        "title": "One JSON file is the only source of visual tokens, and CI rejects raw hex",
+        "category": "architecture",
+        "confidence": 0.92,
+        "content": "There is no bundler or preprocessor to hide values, so a plain JSON file is the single source for colors, type, spacing, borders and contrast pairs. A Node CLI writes the token blocks into shared CSS and checks documentation and style-guide swatches against that source. Editing a raw hex value in CSS is therefore a CI failure rather than a shortcut; duplicated CSS blocks are generated output, and the component regist",
+        "anchors": [
+          {
+            "file": "public/style-guide/tokens.json",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "public/styles.css",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "scripts/sync_design_tokens.mjs",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "tests/test_design_system.mjs",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "tools/district-evidence/district-evidence.css",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          }
+        ],
+        "anchor_count": 5
+      },
+      {
+        "title": "District matching reports uncertainty instead of forcing a district",
+        "category": "epistemic",
+        "confidence": 0.92,
+        "content": "The browser matcher ray-casts delta-encoded boundary rings, but treats a coordinate as evidence with uncertainty: it checks ZIP candidate offices, bounding boxes and border distance before applying a district. A confident wrong district would misaddress a constituent's letter, so an honest ambiguous result is preferred. The shipped bounds pack is checked by the same Node suite that verifies polygon holes and landmark",
+        "anchors": [
+          {
+            "file": "public/district-locate.js",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "tests/test_district_locate.mjs",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "public/regions/us-ny.bounds.json",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "scripts/build_us_bounds.py",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          }
+        ],
+        "anchor_count": 4
+      }
+    ],
+    "audit": {
+      "severity_counts": {
+        "info": 104,
+        "warning": 41
+      },
+      "total_finding_count": 145,
+      "findings": [
+        {
+          "severity": "warning",
+          "analyzer": "hub_bottlenecks",
+          "category": "architecture",
+          "title": "Hub bottleneck: docs/CHAPTERS.md (in-degree 38)",
+          "description": "docs/CHAPTERS.md is imported by 38 other files (mean=8.5, z-score=3.9). Role: documentation. Records the architecture and phased plan for US state chapters on <state>.laborethics.org, including decisions, hosting, DNS, routing, and risks; Phase 1 built, Phases 2\u20133 pending. Changes to this file have a large blast radius",
+          "file_paths": [
+            "docs/CHAPTERS.md"
+          ]
+        },
+        {
+          "severity": "warning",
+          "analyzer": "hub_bottlenecks",
+          "category": "architecture",
+          "title": "Hub bottleneck: docs/FORKING.md (in-degree 35)",
+          "description": "docs/FORKING.md is imported by 35 other files (mean=8.5, z-score=3.5). Role: documentation. Five-question customization workflow and guardrails for independent forks of the platform, including adaptation surfaces, verification checklist, and brand scrub rules. Changes to this file have a large blast radius.",
+          "file_paths": [
+            "docs/FORKING.md"
+          ]
+        },
+        {
+          "severity": "warning",
+          "analyzer": "tech_debt",
+          "category": "quality",
+          "title": "Tech debt in module 'Receipt Validation & Supporter-Privacy Governance': 56 items across 10 files",
+          "description": "Module 'Receipt Validation & Supporter-Privacy Governance' has 56 tech debt items identified during deep enrichment:\n  - {'context': 'The Data Retention section states that rules do not enforce the age limit; it is an organizer duty with a named owner, flagged only in tools/manage-signals.html.', 'item': '12-month sign",
+          "file_paths": [
+            "SECURITY.md",
+            "docs/CHAPTER_AGREEMENT.md",
+            "public/receipt-checks.js",
+            "tests/test_receipt_checks.mjs",
+            "tests/test_repo_hygiene.mjs"
+          ]
+        },
+        {
+          "severity": "warning",
+          "analyzer": "tech_debt",
+          "category": "quality",
+          "title": "Tech debt in module 'Placard Design System & Token Registry': 22 items across 9 files",
+          "description": "Module 'Placard Design System & Token Registry' has 22 tech debt items identified during deep enrichment:\n  - {'context': \"public/style-guide/index.html is described as 'hand-maintained alongside components.json, tokens.json and the stylesheet'; parity is only caught after the fact by sync --check and the registry cont",
+          "file_paths": [
+            "docs/DESIGN_SYSTEM.md",
+            "public/fonts.css",
+            "public/style-guide/components.json",
+            "public/style-guide/style-guide.js",
+            "public/style-guide/tokens.json"
+          ]
+        },
+        {
+          "severity": "warning",
+          "analyzer": "tech_debt",
+          "category": "quality",
+          "title": "Tech debt in module 'Local Organizer Admin Desk Shells': 29 items across 5 files",
+          "description": "Module 'Local Organizer Admin Desk Shells' has 29 tech debt items identified during deep enrichment:\n  - {'context': 'The inline CAMPAIGN_SCHEMA_VERSION, checkCampaignPack, and checkScopingPack code mirrors public/campaign.js but has no shared import or drift test.', 'item': 'Duplicated validation logic', 'severity': '",
+          "file_paths": [
+            "tools/browse-campaigns.html",
+            "tools/index.html",
+            "tools/manage-signals.html",
+            "tools/manage-submissions.css",
+            "tools/manage-submissions.html"
+          ]
+        },
+        {
+          "severity": "warning",
+          "analyzer": "tech_debt",
+          "category": "quality",
+          "title": "Tech debt in module 'Shared Client Pack Validation Runtime': 21 items across 4 files",
+          "description": "Module 'Shared Client Pack Validation Runtime' has 21 tech debt items identified during deep enrichment:\n  - {'context': 'MAX_PROBLEMS in createValidatorContext drops later errors, so a badly malformed pack can report fewer problems than it actually has.', 'item': 'Problem list silently capped at 25', 'severity': 'medi",
+          "file_paths": [
+            "public/campaign.js",
+            "public/coverage.js",
+            "public/region.js",
+            "tests/fixtures/receipt_check_cases.json"
+          ]
+        },
+        {
+          "severity": "warning",
+          "analyzer": "tech_debt",
+          "category": "quality",
+          "title": "Tech debt in module 'Dossier & Drafts State-Ribbon Views': 18 items across 4 files",
+          "description": "Module 'Dossier & Drafts State-Ribbon Views' has 18 tech debt items identified during deep enrichment:\n  - {'context': 'SIGNAL_KINDS comment instructs keeping values equal to allowedKinds in firebase/firestore.rules.', 'item': 'Client kind list must be kept in sync with Firestore rules by hand', 'severity': 'medium'}\n ",
+          "file_paths": [
+            "public/dossier.js",
+            "public/drafts.js",
+            "public/drafts/human-review-first/index.html",
+            "public/state-ribbon.js"
+          ]
+        },
+        {
+          "severity": "warning",
+          "analyzer": "tech_debt",
+          "category": "quality",
+          "title": "Tech debt in module 'Region Pack Source Config & Validation Suite': 12 items across 4 files",
+          "description": "Module 'Region Pack Source Config & Validation Suite' has 12 tech debt items identified during deep enrichment:\n  - {'context': 'The entire pack is one minified JSON line, making diffs and review of hundreds of office changes impractical.', 'item': 'Large generated file is difficult to review.', 'severity': 'medium'}\n ",
+          "file_paths": [
+            "public/regions/us-ny.json",
+            "regions/us-ny.config.json",
+            "tests/fixtures/district-evidence/example-nonus.region.json",
+            "tests/test_region_pack.mjs"
+          ]
+        },
+        {
+          "severity": "warning",
+          "analyzer": "tech_debt",
+          "category": "quality",
+          "title": "Tech debt in module 'District Evidence Test Fixtures': 13 items across 4 files",
+          "description": "Module 'District Evidence Test Fixtures' has 13 tech debt items identified during deep enrichment:\n  - {'context': 'createdAt values alternate between ISO strings, {seconds,nanoseconds}, and {_seconds,_nanoseconds}; this is intentional normalization coverage but increases fixture maintenance complexity.', 'item': 'Mixe",
+          "file_paths": [
+            "tests/fixtures/district-evidence/example-export.json",
+            "tests/fixtures/district-evidence/example-ny-local-export.json",
+            "tests/fixtures/district-evidence/example.region.json",
+            "tests/fixtures/hard-cases.region.json"
+          ]
+        },
+        {
+          "severity": "warning",
+          "analyzer": "tech_debt",
+          "category": "quality",
+          "title": "Tech debt in module 'Firebase Client Configuration & Setup Runbook': 5 items across 3 files",
+          "description": "Module 'Firebase Client Configuration & Setup Runbook' has 5 tech debt items identified during deep enrichment:\n  - {'context': 'The Abuse and Cost section says rules accept scripted valid-looking writes and there is no spending cap.', 'item': 'No App Check or rate limiting on public intake', 'severity': 'high'}\n  - {'",
+          "file_paths": [
+            "docs/FIREBASE_SETUP.md",
+            "public/firebase-config.js",
+            "public/volunteer/firebase-config.js"
+          ]
+        },
+        {
+          "severity": "warning",
+          "analyzer": "tech_debt",
+          "category": "quality",
+          "title": "Tech debt in module 'District-Evidence Firestore Export Pipeline': 10 items across 3 files",
+          "description": "Module 'District-Evidence Firestore Export Pipeline' has 10 tech debt items identified during deep enrichment:\n  - {'context': 'Indexes must be extended whenever a new compound query is added in client code.', 'item': 'Index definitions are manually coupled to query shapes.', 'severity': 'low'}\n  - {'context': 'The --h",
+          "file_paths": [
+            "firebase/firestore.indexes.json",
+            "tools/district-evidence/fetch-firestore.mjs",
+            "tools/district-evidence/firestore-export.mjs"
+          ]
+        },
+        {
+          "severity": "warning",
+          "analyzer": "tech_debt",
+          "category": "quality",
+          "title": "Tech debt in module 'Visitor Hub Shell & Campaign Intake Controller': 14 items across 3 files",
+          "description": "Module 'Visitor Hub Shell & Campaign Intake Controller' has 14 tech debt items identified during deep enrichment:\n  - {'context': \"openDraftBtn feedback says 'Enter a 5-digit New York ZIP code first' although the file header says it holds no facts about a place.\", 'item': \"Region-neutral claim contradicted by literal '",
+          "file_paths": [
+            "public/app.js",
+            "public/hub.js",
+            "public/index.html"
+          ]
+        }
+      ]
+    }
+  },
+  "blind_eval": {
+    "total_items": 22,
+    "total_statements_checked": 1478,
+    "agreement_overall": "21 of 22",
+    "reviewer_1": {
+      "model": "claude-fable-5-2",
+      "overall_subq": 15,
+      "overall_baseline": 5,
+      "overall_equal": 2,
+      "subq_wrong_rate_pct": 5.4,
+      "baseline_wrong_rate_pct": 9.9,
+      "subq_checked": 483,
+      "baseline_checked": 365
+    },
+    "reviewer_2": {
+      "model": "claude-opus-5-5",
+      "overall_subq": 16,
+      "overall_baseline": 5,
+      "overall_equal": 1,
+      "subq_wrong_rate_pct": 4.1,
+      "baseline_wrong_rate_pct": 8.4,
+      "subq_checked": 367,
+      "baseline_checked": 263
+    },
+    "confound_disclosure": "Deepening rewrote 60 of 108 rows in the SubQ capture vs 20 of 108 in the baseline capture. Where both rows came from the same stage (8 of 20 sampled files), reviewers split closely (baseline 3, SubQ 3-4, equal 1-2). Controlled same-stage and >1M window runs isolate model effect.",
+    "fixes_triggered": [
+      {
+        "commit": "0c75e0c1",
+        "title": "Byte-level UTF-8 SSE stream decoding",
+        "detail": "Split OpenAI-compatible SSE bodies on byte lines before UTF-8 decoding, eliminating Latin-1 mojibake and dropped U+0085/U+2028 chunks."
+      },
+      {
+        "commit": "6dc3be6e",
+        "title": "Source-faithful input sanitizer",
+        "detail": "Removed NFKC folding on code/doc prompts that silently rewrote ellipsis regexes into `...` while keeping invisible-character stripping and anomaly alerts."
+      },
+      {
+        "commit": "d29af7b9",
+        "title": "Test and import relation labels",
+        "detail": "Added directional `imports`, `tests`, and `tested_by` labels to both single-file and batched code enrichment prompts."
+      },
+      {
+        "commit": "543e7a9a",
+        "title": "Single-file cut-answer retry",
+        "detail": "Tracked `max_chars` and `repetition` stream cuts and retried once with doubled token and character headroom instead of saving truncated rows."
+      },
+      {
+        "commit": "a7607336",
+        "title": "Window-scaled group reasoning cap",
+        "detail": "Scaled `group_reasoning` character caps up to 96K chars for >=250K windows and added cut-answer retry without altering 32K/local behavior."
+      }
+    ]
+  },
+  "mcp_previews": [
+    {
+      "tool": "prep()",
+      "latency_note": "Local index read (<10 ms, zero Savant tokens burned)",
+      "description": "Returns workspace map, module boundaries, hub files, and active alerts compiled during the 4M pass.",
+      "payload": {
+        "file_count": 108,
+        "module_count": 52,
+        "segments": [
+          "public",
+          "tests",
+          "tools",
+          "docs"
+        ],
+        "atlas_excerpt": "IDENTITY: Labor Ethics campaigns is the static, forkable campaign site for the nonprofit Labor Ethics: a visitor enters a US postal code on a campaign page, the page validates its region pack and shows the state and district offices that cover that code, then helps them compose and send a letter to those lawmakers, while sibling pages run the laborethics.org chapter hub, the volunteer coverage board and per-proposal brief dossiers under /drafts/<slug>/.\n\nSTACK: Vanilla browse..."
+      }
+    },
+    {
+      "tool": "prep_concepts(query='region pack validation')",
+      "latency_note": "Local FTS5 + vector lookup (95.0% verified file anchors)",
+      "description": "Returns architectural rules and design rationale anchored to exact lines in the repository.",
+      "payload": {
+        "title": "Pages read every place fact from a validated, generated region pack",
+        "category": "architecture",
+        "confidence": 0.92,
+        "anchors": [
+          {
+            "file": "public/app.js",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "public/region.js",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "public/regions/us-ny.json",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "tests/test_region_pack.mjs",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "regions/us-ny.config.json",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "scripts/build_us_region.py",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          }
+        ],
+        "rationale": "The campaign controller knows nothing about any place: it fetches the pack named in the page meta, validates it with the pure region module, and refuses it when the pack's region code disagrees with the page. Packs themselves are build output: a short hand-written config holds names, postal patterns and chamber sources, and the builders join public rosters and boundary data into the region and bounds packs, refusing "
+      }
+    },
+    {
+      "tool": "prep_audit(severity='warning')",
+      "latency_note": "Local SQLite + graph query (97.8% cited-path existence)",
+      "description": "Surfaces structural hotspots, coupling bottlenecks, and tech-debt clusters ready for immediate fixes.",
+      "payload": {
+        "severity_counts": {
+          "info": 104,
+          "warning": 41
+        },
+        "top_finding": {
+          "severity": "warning",
+          "analyzer": "hub_bottlenecks",
+          "category": "architecture",
+          "title": "Hub bottleneck: docs/CHAPTERS.md (in-degree 38)",
+          "description": "docs/CHAPTERS.md is imported by 38 other files (mean=8.5, z-score=3.9). Role: documentation. Records the architecture and phased plan for US state chapters on <state>.laborethics.org, including decisions, hosting, DNS, routing, and risks; Phase 1 built, Phases 2\u20133 pending. Changes to this file have a large blast radius",
+          "file_paths": [
+            "docs/CHAPTERS.md"
+          ]
+        }
+      }
+    }
+  ]
+}
