@@ -98,12 +98,12 @@ export const MCP_TOOLS: McpToolConfig[] = [
   },
   {
     id: 'windsurf',
-    name: 'Windsurf',
+    name: 'Devin Desktop (Windsurf)',
     category: 'ide',
     file: '.windsurf/mcp.json',
     fileHint: 'Project root',
     serverKey: 'mcpServers',
-    notes: null,
+    notes: 'Devin Desktop (formerly Windsurf) continues to read .windsurf/mcp.json.',
     config: {
       mcpServers: {
         prep: { command: 'prep', args: ['mcp'], disabled: false },

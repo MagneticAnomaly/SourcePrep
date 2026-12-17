@@ -36,8 +36,8 @@ export default function Page() {
             <div className="opacity-80 text-lg mb-8">
               The full product: engine, daemon, CLI, MCP server, dashboard, and VS Code extension.{' '}
               {IS_BETA_MODE
-                ? 'During closed beta, request access below or build from a source checkout.'
-                : 'Install with pip or Homebrew, grab a release from GitHub, or build from source.'}
+                ? 'During closed beta, request access below or clone from GitHub and build from source.'
+                : 'Clone from GitHub and build from source, or grab a release from GitHub.'}
             </div>
             {IS_BETA_MODE ? (
               <a
@@ -85,28 +85,28 @@ export default function Page() {
             <div className="flex flex-col md:flex-row gap-6 md:items-center">
               <div className="flex-shrink-0 w-12 h-12 bg-primary text-background rounded-full flex items-center justify-center text-xl font-bold">1</div>
               <div className="flex-1">
-                <div className="text-xl font-semibold mb-2">Install &amp; start the daemon</div>
+                <div className="text-xl font-semibold mb-2">Launch SourcePrep</div>
                 {IS_BETA_MODE ? (
                   <p className="text-text-muted">
-                    Wheels are not published to PyPI during closed beta.{' '}
+                    Open the SourcePrep desktop app, or{' '}
                     <a
                       href="mailto:support@sourceprep.io?subject=SourcePrep%20Beta%20Access%20Request%20-%20Open%20Source"
                       className="text-primary hover:underline"
                     >
-                      Request beta access
+                      request beta access
                     </a>{' '}
-                    or build from a checkout using the{' '}
+                    and build from source using the{' '}
                     <a
                       href="https://docs.sourceprep.io/getting-started/installation"
                       className="text-primary hover:underline"
                     >
                       installation guide
-                    </a>
-                    , then run <code className="bg-background border border-border rounded px-2 py-0.5 text-sm font-mono">prep serve</code>.
+                    </a>{' '}
+                    before running <code className="bg-background border border-border rounded px-2 py-0.5 text-sm font-mono">prep serve</code>.
                   </p>
                 ) : (
                   <p className="text-text-muted">
-                    Install with <code className="bg-background border border-border rounded px-2 py-0.5 text-sm font-mono">pip install prep</code> (or <code className="bg-background border border-border rounded px-2 py-0.5 text-sm font-mono">pipx install prep</code>), then run <code className="bg-background border border-border rounded px-2 py-0.5 text-sm font-mono">prep serve</code>. Homebrew, GitHub Releases, and build-from-source instructions are in the <a href={GITHUB_REPO_URL} className="text-primary hover:underline">GitHub README</a>.
+                    Open the SourcePrep desktop app, or build from source and run <code className="bg-background border border-border rounded px-2 py-0.5 text-sm font-mono">prep serve</code>. Build-from-source instructions are in the <a href={GITHUB_REPO_URL} className="text-primary hover:underline">GitHub README</a>.
                   </p>
                 )}
               </div>
