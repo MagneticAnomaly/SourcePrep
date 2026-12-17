@@ -257,7 +257,7 @@ export function CompetitorMatrix({
             <tr>
               <th
                 scope="col"
-                className="sticky left-0 z-30 w-[195px] min-w-[195px] bg-background border-b border-r border-border py-4 pr-4 align-bottom"
+                className="sticky left-0 z-30 w-[165px] min-w-[160px] bg-background border-b border-r border-border py-4 pr-3 align-bottom"
               >
                 <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-text-muted">
                   Dimension
@@ -265,7 +265,7 @@ export function CompetitorMatrix({
               </th>
               <th
                 scope="col"
-                className="w-[215px] min-w-[205px] bg-primary/[0.04] border-b border-x border-primary/25 p-4 align-bottom"
+                className="w-[190px] min-w-[180px] bg-primary/[0.04] border-b border-x border-primary/25 p-3 align-bottom"
               >
                 <div className="font-heading text-base font-medium text-text">SourcePrep</div>
                 <div className="font-mono text-[10px] uppercase tracking-wider text-primary mt-0.5">
@@ -276,7 +276,7 @@ export function CompetitorMatrix({
                 <th
                   key={comp.id}
                   scope="col"
-                  className="min-w-[148px] bg-background border-b border-r border-border/60 last:border-r-0 p-4 align-bottom"
+                  className="min-w-[130px] bg-background border-b border-r border-border/60 last:border-r-0 p-3 align-bottom"
                 >
                   <div className="font-heading text-sm font-medium text-text whitespace-nowrap">
                     {comp.name}
@@ -293,7 +293,7 @@ export function CompetitorMatrix({
               <tr key={row.id} className="group">
                 <th
                   scope="row"
-                  className="sticky left-0 z-10 bg-background border-b border-r border-border py-4 pr-4 align-top font-normal"
+                  className="sticky left-0 z-10 bg-background border-b border-r border-border py-4 pr-3 align-top font-normal"
                 >
                   <div className="font-sans text-sm font-medium text-text">{row.dimension}</div>
                   <div className="font-sans text-xs text-text-muted mt-1 leading-snug">
@@ -301,7 +301,7 @@ export function CompetitorMatrix({
                   </div>
                 </th>
 
-                <td className="bg-primary/[0.04] border-b border-x border-primary/25 p-4 align-top">
+                <td className="bg-primary/[0.04] border-b border-x border-primary/25 p-3 align-top">
                   <div className="flex items-start gap-2">
                     <StatusIcon status={row.prep.status} className="mt-0.5" />
                     <div className="min-w-0">
@@ -322,7 +322,7 @@ export function CompetitorMatrix({
                   return (
                     <td
                       key={comp.id}
-                      className="bg-background border-b border-r border-border/60 last:border-r-0 p-4 align-top"
+                      className="bg-background border-b border-r border-border/60 last:border-r-0 p-3 align-top"
                     >
                       <div className="flex items-start gap-2">
                         <StatusIcon status={cell.status} className="mt-0.5" />
