@@ -1,6 +1,13 @@
+import type { Metadata } from 'next';
 import { AnchorHeading } from '../../../components/AnchorHeading';
 import { ConceptPageShell } from '../../../components/ConceptPageShell';
 import { DemoAdvancedLLMSettings } from '../../../components/demos';
+
+export const metadata: Metadata = {
+  title: 'Dynamic Model Loading — SourcePrep Docs',
+  description:
+    'How SourcePrep loads, swaps, and manages local LLM slots across Ollama and LM Studio without overflowing VRAM.',
+};
 
 const SECTIONS = [
   { id: 'should-you',         label: 'Should You Run Local?' },

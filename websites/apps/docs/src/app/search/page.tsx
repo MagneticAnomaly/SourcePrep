@@ -2,7 +2,6 @@
 
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useMemo, useState } from 'react';
-import { Button } from '@prep/ui';
 import { docsSidebar } from '../../config/docs';
 import { FileText, ArrowRight } from 'lucide-react';
 import { AnchorHeading } from '../../components/AnchorHeading';
@@ -49,16 +48,20 @@ function SearchResults() {
     <div className="space-y-8">
       <div>
         <h1 className="text-3xl font-bold tracking-tight mb-4">Search Results</h1>
-        <div className="flex gap-2">
+        <search className="flex gap-2">
+          <label htmlFor="docs-search" className="sr-only">Filter documentation pages</label>
           <input
+            id="docs-search"
             type="text"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
-            placeholder="Search documentation..."
+            placeholder="Filter documentation pages..."
+            autoCorrect="off"
+            autoCapitalize="none"
+            spellCheck={false}
             className="flex-1 px-4 py-2 rounded-lg border border-border bg-surface text-text focus:outline-none focus:ring-2 focus:ring-primary/50"
-            autoFocus
           />
-        </div>
+        </search>
       </div>
 
       <div className="space-y-4">
@@ -121,12 +124,12 @@ function SearchResults() {
 
 export default function Page() {
   return (
-    <main className="min-h-screen bg-background text-text">
+    <div className="min-h-screen bg-background text-text">
       <div className="mx-auto max-w-3xl px-6 pb-16 pt-0">
         <Suspense fallback={<div>Loading...</div>}>
           <SearchResults />
         </Suspense>
       </div>
-    </main>
+    </div>
   );
 }

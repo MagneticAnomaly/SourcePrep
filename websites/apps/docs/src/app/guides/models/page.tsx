@@ -1,10 +1,9 @@
-import { Image as ImageIcon } from 'lucide-react';
 import { AnchorHeading } from '../../../components/AnchorHeading';
 import { DemoAIModelsSettings } from '../../../components/demos';
 
 export default function Page() {
   return (
-    <main className="min-h-screen bg-background text-text">
+    <div className="min-h-screen bg-background text-text">
       <div className="mx-auto max-w-3xl px-6 pb-16 pt-0">
         <a href="/" className="text-sm text-text-muted">
           ← Back to Docs
@@ -273,6 +272,6 @@ export default function Page() {
           </div>
         </div>
       </div>
-    </main>
+    </div>
   );
 }

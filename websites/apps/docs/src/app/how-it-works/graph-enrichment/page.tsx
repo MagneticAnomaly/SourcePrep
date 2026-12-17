@@ -185,7 +185,7 @@ export default function Page() {
         </div>
       </section>
 
-      <section id="understanding">
+      <section>
         <AnchorHeading id="understanding" level="h2">The Understanding Score</AnchorHeading>
         <p className="mt-3 text-text-muted leading-relaxed">
           Every node in the graph gets an <span className="font-semibold text-text">understanding score</span> (0.0–1.0)
@@ -226,7 +226,7 @@ export default function Page() {
         </div>
       </section>
 
-      <section id="decay">
+      <section>
         <AnchorHeading id="decay" level="h2">Score Decay — Knowledge Has a Half-Life</AnchorHeading>
         <p className="mt-3 text-text-muted leading-relaxed">
           Understanding scores aren&apos;t static. They <span className="font-semibold text-text">decay</span> when the world
@@ -265,7 +265,7 @@ export default function Page() {
         </p>
       </section>
 
-      <section id="doc-mining">
+      <section>
         <AnchorHeading id="doc-mining" level="h2">Documentation Mining</AnchorHeading>
         <p className="mt-3 text-text-muted leading-relaxed">
           Most indexing tools treat <code>.md</code> files as flat text blobs. SourcePrep extracts structure
@@ -279,7 +279,7 @@ export default function Page() {
         </ul>
       </section>
 
-      <section id="why-it-matters">
+      <section>
         <AnchorHeading id="why-it-matters" level="h2">Why This Matters in Practice</AnchorHeading>
         <p className="mt-4 text-sm text-text-muted bg-info/10 border-l-4 border-info p-4 rounded-r">
           <span className="font-semibold text-text">Without enrichment:</span> asking your AI &quot;how does the ad framework work?&quot;
@@ -298,7 +298,7 @@ export default function Page() {
         </p>
       </section>
 
-      <section id="research">
+      <section>
         <AnchorHeading id="research" level="h2">Research Foundation</AnchorHeading>
         <p className="mt-3 text-text-muted leading-relaxed">
           The pipeline draws on peer-reviewed research in knowledge graph construction, code intelligence,

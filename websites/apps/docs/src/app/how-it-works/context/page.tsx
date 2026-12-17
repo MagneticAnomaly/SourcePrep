@@ -93,7 +93,7 @@ export default function Page() {
         </p>
       </section>
 
-      <section id="retrieval">
+      <section>
         <h2 className="text-2xl font-semibold text-text mb-2">The Assembly Pipeline</h2>
         <p className="text-text-muted leading-relaxed mb-6">
           Five steps run in sequence. Each step has knobs in the dashboard&apos;s Context Assembler panel.
@@ -121,7 +121,7 @@ export default function Page() {
         </div>
       </section>
 
-      <section id="ui-controls">
+      <section>
         <AnchorHeading id="ui-controls" level="h2">Panel Controls</AnchorHeading>
         <p className="mt-3 text-text-muted leading-relaxed mb-6">
           The <span className="font-semibold text-text">Context Assembler</span> panel in the dashboard lets you

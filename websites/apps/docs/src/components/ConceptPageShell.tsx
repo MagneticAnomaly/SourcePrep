@@ -1,6 +1,8 @@
 "use client";
 
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, ArrowRight } from 'lucide-react';
+import { usePathname } from 'next/navigation';
+import { docsSidebar } from '../config/docs';
 
 export interface ConceptSection {
   id: string;
@@ -63,8 +65,14 @@ export function ConceptPageShell({
   sections,
   children,
 }: ConceptPageShellProps) {
+  const pathname = usePathname();
+  const howItWorksItems = docsSidebar.find((section) => section.title === 'How It Works')?.children ?? [];
+  const currentIndex = howItWorksItems.findIndex((item) => item.href === pathname);
+  const prevItem = currentIndex > 0 ? howItWorksItems[currentIndex - 1] : null;
+  const nextItem = currentIndex >= 0 && currentIndex < howItWorksItems.length - 1 ? howItWorksItems[currentIndex + 1] : null;
+
   return (
-    <main className="min-h-screen bg-background text-text">
+    <div className="min-h-screen bg-background text-text">
       <div className="mx-auto max-w-7xl px-6 pb-16">
 
         {/* Strip is 50px tall to align with the border above "GETTING STARTED"
@@ -85,7 +93,7 @@ export function ConceptPageShell({
               </div>
 
               {sections.length > 0 && (
-                <nav className="space-y-1 border-l border-border-subtle">
+                <nav aria-label="On this page" className="space-y-1 border-l border-border-subtle">
                   {sections.map((section) => (
                     <a
                       key={section.id}
@@ -103,10 +111,44 @@ export function ConceptPageShell({
           {/* Main content */}
           <div className="lg:col-span-9 space-y-16">
             {children}
+
+            {(prevItem || nextItem) && (
+              <nav
+                aria-label="How It Works pagination"
+                className="pt-8 mt-12 border-t border-border flex items-center justify-between gap-4"
+              >
+                {prevItem ? (
+                  <a
+                    href={prevItem.href}
+                    className="group flex flex-col gap-1 text-sm text-text-muted hover:text-primary transition-colors"
+                  >
+                    <span className="text-xs uppercase tracking-wider text-text-subtle inline-flex items-center gap-1">
+                      <ArrowLeft className="w-3 h-3" /> Previous
+                    </span>
+                    <span className="font-medium text-text group-hover:text-primary">{prevItem.title}</span>
+                  </a>
+                ) : (
+                  <div />
+                )}
+                {nextItem ? (
+                  <a
+                    href={nextItem.href}
+                    className="group flex flex-col items-end gap-1 text-sm text-text-muted hover:text-primary transition-colors text-right"
+                  >
+                    <span className="text-xs uppercase tracking-wider text-text-subtle inline-flex items-center gap-1">
+                      Next <ArrowRight className="w-3 h-3" />
+                    </span>
+                    <span className="font-medium text-text group-hover:text-primary">{nextItem.title}</span>
+                  </a>
+                ) : (
+                  <div />
+                )}
+              </nav>
+            )}
           </div>
 
         </div>
       </div>
-    </main>
+    </div>
   );
 }

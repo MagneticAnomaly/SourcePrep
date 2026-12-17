@@ -8,7 +8,7 @@ export default function TerminalIntegrationsPage() {
   const terminalTools = MCP_TOOLS.filter((t) => t.category === 'cli');
 
   return (
-    <main className="min-h-screen bg-background text-text">
+    <div className="min-h-screen bg-background text-text">
       <div className="mx-auto max-w-3xl px-6 pb-16 pt-0">
         <a href="/mcp" className="text-sm text-text-muted hover:text-primary transition-colors">
           ← Back to Integrations
@@ -70,6 +70,6 @@ export default function TerminalIntegrationsPage() {
           ))}
         </div>
       </div>
-    </main>
+    </div>
   );
 }

@@ -126,7 +126,7 @@ export default function Page() {
         </p>
       </section>
 
-      <section id="beyond">
+      <section>
         <AnchorHeading id="beyond" level="h2">Beyond the Graph</AnchorHeading>
         <p className="mt-3 text-text-muted leading-relaxed">
           The Code Graph is not a static artifact. It&apos;s the structural foundation for a 15-stage{' '}

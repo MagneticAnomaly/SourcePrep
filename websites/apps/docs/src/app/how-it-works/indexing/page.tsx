@@ -174,7 +174,7 @@ export default function Page() {
         </div>
       </section>
 
-      <section id="under-hood">
+      <section>
         <AnchorHeading id="under-hood" level="h2">Under the hood</AnchorHeading>
         <p className="mt-3 text-text-muted leading-relaxed">
           Files in scope are parsed with Tree-sitter, chunked at function/class boundaries (or by
@@ -199,7 +199,7 @@ export default function Page() {
         </p>
       </section>
 
-      <section id="initialize">
+      <section>
         <AnchorHeading id="initialize" level="h2">Initialising a project</AnchorHeading>
         <p className="mt-3 text-text-muted leading-relaxed">
           Add a project via the dashboard <span className="font-semibold text-text">+</span> button

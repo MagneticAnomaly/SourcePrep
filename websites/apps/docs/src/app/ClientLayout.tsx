@@ -9,7 +9,7 @@ const isDev = process.env.NODE_ENV !== 'production';
 
 const HOME_URL = isDev ? 'http://localhost:3000' : 'https://sourceprep.io';
 const DOWNLOAD_URL = isDev ? 'http://localhost:3000/download' : 'https://sourceprep.io/download';
-const SUPPORT_URL = isDev ? 'http://localhost:3002' : 'https://support.sourceprep.io';
+const SUPPORT_URL = `${HOME_URL}/support`;
 
 // Canonical nav order across all sites: Home · Docs · Pricing · Download · FAQ
 // (current-site item omitted; "Docs" omitted here since we are docs).

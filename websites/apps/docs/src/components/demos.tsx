@@ -98,14 +98,14 @@ function DemoFrame({
   bordered?: boolean;
 }) {
   const heightStyle = height
-    ? { height: typeof height === 'number' ? `${height}px` : height }
+    ? { minHeight: typeof height === 'number' ? `${height}px` : height }
     : undefined;
   const chrome = bordered
     ? 'p-4 rounded-md border border-border bg-surface'
     : 'p-0';
   return (
     <div
-      className={`prep-panel-body flex flex-col ${chrome} min-h-0 overflow-hidden my-6`}
+      className={`prep-panel-body flex flex-col ${chrome} min-h-0 overflow-x-auto my-6`}
       style={heightStyle}
     >
       {children}
@@ -355,15 +355,15 @@ const LLM_BASE_CONFIG: LLMConfig = {
     hf_downloaded: false,
     hf_download_progress: undefined,
   },
-  small_model: { enabled: true, endpoint_id: 'local-ollama', model: 'qwen3:4b-instruct' },
-  large_model: { enabled: true, endpoint_id: 'gpu-ollama', model: 'qwen3:8b' },
-  code_model: { enabled: false },
+  small_model: { enabled: true, endpoint_id: 'local-ollama', model: 'gemma3:12b' },
+  large_model: { enabled: true, endpoint_id: 'gpu-ollama', model: 'gemma3:27b' },
+  code_model: { enabled: true, endpoint_id: 'gpu-ollama', model: 'qwen3-coder:30b' },
   saved_endpoints: LLM_ENDPOINTS,
 };
 
 const AVAILABLE_MODELS: Record<string, string[]> = {
-  'local-ollama': ['nomic-embed-text', 'qwen3:4b', 'qwen3:1.7b', 'gemma3:4b'],
-  'gpu-ollama': ['qwen3:8b', 'qwen3:14b', 'qwen3:30b', 'qwen3-coder:30b'],
+  'local-ollama': ['nomic-embed-text', 'gemma3:12b', 'gemma3:27b'],
+  'gpu-ollama': ['gemma3:12b', 'gemma3:27b', 'qwen3-coder:30b', 'kimi-k2.5:cloud'],
   openai: ['gpt-4.1-mini', 'gpt-4.1-nano', 'gpt-4.1'],
 };
 
@@ -495,8 +495,8 @@ export function DemoLLMStatusWidget() {
       <LLMStatusWidget
         bare
         services={[
-          { name: 'Embedding', status: 'connected', type: 'other', url: 'nomic-embed-text' },
-          { name: 'Small Model', status: 'connected', type: 'ollama', url: 'qwen2.5:3b' },
+          { name: 'Embedding', status: 'connected', type: 'other', url: 'nomic-embed-text-v1.5' },
+          { name: 'Small Model', status: 'connected', type: 'ollama', url: 'gemini-3-flash-preview:cloud' },
           { name: 'Large Model', status: 'disabled', type: 'ollama' },
         ]}
       />
@@ -524,8 +524,8 @@ export function DemoModelCardConnected() {
         icon={DEFAULT_MODELCARD_ICON}
         endpoints={LLM_ENDPOINTS}
         endpoint="local-ollama"
-        model="mistral"
-        availableModels={['mistral', 'qwen3:30b-instruct', 'deepseek-coder-v2']}
+        model="kimi-k2.5:cloud"
+        availableModels={['kimi-k2.5:cloud', 'gemma3:27b', 'qwen3-coder-next:cloud']}
         status="connected"
         onTest={noop}
         testResult={{ success: true, message: 'Connected. 3 models available.' }}
@@ -570,7 +570,7 @@ export function DemoSearchPanelFullDemo() {
   const [minScore, setMinScore] = useState(0.15);
   const [loading, setLoading] = useState(false);
   const [contextK, setContextK] = useState(5);
-  const [maxChars, setMaxChars] = useState(6000);
+  const [maxChars, setMaxChars] = useState(12000);
   const [includeSources, setIncludeSources] = useState(true);
   const [includeScores, setIncludeScores] = useState(false);
   const [structured, setStructured] = useState(false);
@@ -644,6 +644,8 @@ export function DemoContextOutput() {
             source_path: 'src/prep/core/indexer.py',
             span: { start_line: 45, end_line: 78 },
             score: 0.92,
+            lod: 2,
+            compression_ratio: 2.6,
             truncated: false,
           },
           {
@@ -651,6 +653,8 @@ export function DemoContextOutput() {
             source_path: 'src/prep/api/routes.py',
             span: { start_line: 120, end_line: 145 },
             score: 0.85,
+            lod: 4,
+            compression_ratio: 8.5,
             truncated: false,
           },
         ]}
@@ -811,7 +815,7 @@ const AUG_FULL: AugmentationStatus = {
   avg_confidence: 0.85,
   low_confidence_count: 45,
   last_augment_at: new Date(Date.now() - 7_200_000).toISOString(),
-  model: 'llama3.2:3b',
+  model: 'gemini-3-flash-preview:cloud',
 };
 
 const DEEP_RAN: DeepAnalysisRunStatus = {
@@ -855,7 +859,7 @@ const AUDIT_FINDINGS: AuditFinding[] = [
     severity: 'critical',
     category: 'size',
     title: 'GraphEnrichmentPipeline.tsx exceeds 58KB — extract stage components',
-    description: 'This file has grown to 1,247 lines and handles all 9 pipeline stages inline.',
+    description: 'This file has grown to 1,247 lines and handles all 15 pipeline stages inline.',
     file_paths: ['packages/ui/src/components/trace/GraphEnrichmentPipeline.tsx'],
     evidence: { lines: 1247, bytes: 58301, module: 'trace' },
     suggested_action: 'Extract each pipeline stage into its own component.',
@@ -975,7 +979,7 @@ export function DemoOpportunitiesWithItems() {
     {
       id: 'OPP-001',
       title: 'Extract pipeline stage components from GraphEnrichmentPipeline',
-      description: 'The 58KB monolith file handles all 9 stages inline. Splitting into individual stage components would improve maintainability and reduce coupling.',
+      description: 'The 58KB monolith file handles all 15 stages inline. Splitting into individual stage components would improve maintainability and reduce coupling.',
       category: 'architecture',
       priority: 'P0',
       severity: 'critical',
@@ -1029,7 +1033,7 @@ export function DemoOpportunitiesWithItems() {
     {
       id: 'OPP-004',
       title: 'Add integration tests for FolderTreePanel scope dropdown',
-      description: 'The Phase 120 named-scopes dropdown has zero test coverage.',
+      description: 'The named-scopes dropdown has zero test coverage.',
       category: 'coverage',
       priority: 'P2',
       severity: 'info',
@@ -1146,7 +1150,7 @@ const ROADMAP_NODES: RoadmapNode[] = [
   },
   {
     id: 'rm-2', title: 'Extract pipeline stages into individual components',
-    description: 'GraphEnrichmentPipeline.tsx is 58KB. Split into 9 stage components.',
+    description: 'GraphEnrichmentPipeline.tsx is 58KB. Split into 15 stage components.',
     tier: 'planned', position: 1, source: 'ai_proposed', source_ref: null, category: 'architecture', priority: 'P1',
     tasks: [{ description: 'Create trace/stages/ directory', file_paths: ['packages/ui/src/components/trace/'], effort: 'small' }],
     state: 'accepted', parent_id: null, fork_label: null,
@@ -1201,7 +1205,7 @@ export function DemoRoadmapPanel() {
         nodes={ROADMAP_NODES}
         questions={ROADMAP_QUESTIONS}
         northStar={{ id: 'rm-1', title: 'Implement MCP streaming responses', priority: 'P0' }}
-        appEthos="SourcePrep is an epistemic intelligence engine for autonomous agents."
+        appEthos="SourcePrep is a local-first code intelligence engine for AI coding agents."
         generating={false} scanning={false} error={null} ready={true}
         lastGeneratedAt={ROADMAP_WEEK_AGO} modelUsed="claude-sonnet-4-20250514"
         velocityData={ROADMAP_VELOCITY} sprintSuggestion={ROADMAP_SPRINT} loadingSprint={false}
@@ -1221,7 +1225,7 @@ export function DemoRoadmapPanel() {
 export function DemoLogConsolePipeline() {
   const baseTime = Date.now() / 1000;
   const logs: LogEntry[] = [
-    { timestamp: baseTime - 120, level: 'INFO', logger: 'prep.server', message: 'Prep daemon started on http://0.0.0.0:8400', created: baseTime - 120 },
+    { timestamp: baseTime - 120, level: 'INFO', logger: 'prep.server', message: 'Prep daemon started on http://127.0.0.1:8400', created: baseTime - 120 },
     { timestamp: baseTime - 100, level: 'INFO', logger: 'prep.services.pipeline', message: '[Prep] Fast Sync starting: structural → inferred_edges → catalogue → validation → knowledge', created: baseTime - 100 },
     { timestamp: baseTime - 95, level: 'INFO', logger: 'prep.services.pipeline', message: '[Prep] Stage 1/5: structural — scanning 1143 files', created: baseTime - 95 },
     { timestamp: baseTime - 80, level: 'INFO', logger: 'prep.services.pipeline', message: '[Prep] Stage 1/5: structural — traced 847 files, 5085 nodes, 21767 edges (12.4s)', created: baseTime - 80 },
@@ -1361,12 +1365,3 @@ export function DemoPanelPicker() {
     </DemoFrame>
   );
 }
-
-// ────────────────────────────────────────────────────────────────────────────
-// Full Dashboard
-// ────────────────────────────────────────────────────────────────────────────
-//
-// The dashboard page's hero (a full integrated ModularDashboard with ~15
-// panels and complex state) is too heavy to inline into every docs route.
-// The /dashboard page lazy-loads it via next/dynamic from its own file.
-// See websites/apps/docs/src/components/DemoFullDashboard.tsx.

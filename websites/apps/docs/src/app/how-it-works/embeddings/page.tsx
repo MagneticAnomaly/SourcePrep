@@ -20,7 +20,7 @@ export default function Page() {
       description="Three embedding tiers — from a zero-dependency CPU fallback to a GPU-accelerated code-specialized model. Pick the one that fits your hardware."
       sections={SECTIONS}
     >
-        <section id="tiers">
+        <section>
           <AnchorHeading id="tiers" level="h2">Three tiers at a glance</AnchorHeading>
 
           <div className="mt-6 space-y-4">
@@ -153,7 +153,7 @@ export default function Page() {
         </section>
 
         {/* Why CPU is fine */}
-        <section id="cpu-is-fine">
+        <section>
           <AnchorHeading id="cpu-is-fine" level="h2">Why CPU inference is fine for the built-in model</AnchorHeading>
           <p className="mt-3 text-text-muted leading-relaxed">
             The built-in ONNX model runs on CPU using ONNX Runtime — and that is intentional.
@@ -175,7 +175,7 @@ export default function Page() {
         </section>
 
         {/* Configuring the tier */}
-        <section id="configuring">
+        <section>
           <AnchorHeading id="configuring" level="h2">Configuring your embedding tier</AnchorHeading>
 
           <div className="not-prose mt-6">
@@ -228,7 +228,7 @@ export default function Page() {
         </section>
 
         {/* Pre-download */}
-        <section id="pre-download">
+        <section>
           <AnchorHeading id="pre-download" level="h2">Pre-downloading the built-in model</AnchorHeading>
           <p className="mt-3 text-text-muted leading-relaxed">
             Useful for restricted networks or air-gapped environments.
@@ -249,7 +249,7 @@ export default function Page() {
         </section>
 
         {/* API Reference */}
-        <section id="api-reference">
+        <section>
           <AnchorHeading id="api-reference" level="h2">API reference</AnchorHeading>
           <div className="mt-4 space-y-4">
             <div className="rounded-lg border border-border bg-surface p-4">

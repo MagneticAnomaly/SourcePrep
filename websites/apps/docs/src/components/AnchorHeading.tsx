@@ -33,7 +33,7 @@ export function AnchorHeading({ id, level = 'h2', children, className = '' }: An
       <a
         href={`#${id}`}
         onClick={copyToClipboard}
-        className="opacity-0 group-hover:opacity-100 transition-opacity text-text-muted hover:text-primary"
+        className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 group-focus-within:opacity-100 transition-opacity text-text-muted hover:text-primary"
         aria-label={`Link to ${id}`}
       >
         <LinkIcon className="w-5 h-5" />
