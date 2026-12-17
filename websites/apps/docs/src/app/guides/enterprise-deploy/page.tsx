@@ -1,7 +1,7 @@
 import { AnchorHeading } from '../../../components/AnchorHeading';
 
 export const metadata = {
-  title: 'Enterprise Deployment Guide — SourcePrep Docs',
+  title: 'Enterprise Deployment Guide',
   description: 'Deploy SourcePrep headless indexing inside your own infrastructure: air-gapped, VPC, serverless GPU.',
 };
 

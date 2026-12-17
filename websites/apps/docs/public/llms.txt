@@ -1,0 +1,56 @@
+# SourcePrep Documentation
+
+> Technical documentation for SourcePrep, an Apache-2.0 local codebase intelligence MCP server built with Rust + Tree-sitter, local ONNX embeddings, and SQLite.
+
+See [sourceprep.io/llms.txt](https://sourceprep.io/llms.txt) for product overview, pricing, and supported clients.
+
+## Getting Started
+
+- [Getting Started](https://docs.sourceprep.io/getting-started): Overview of installing SourcePrep, indexing a repository, and connecting an AI client.
+- [Installation](https://docs.sourceprep.io/getting-started/installation): Install SourcePrep on macOS or Windows, or build from source.
+- [Quick Start](https://docs.sourceprep.io/getting-started/quick-start): Add a project, build the structural index, and run your first MCP search.
+
+## How It Works
+
+- [Knowledge & Indexing](https://docs.sourceprep.io/how-it-works/indexing): How SourcePrep walks repositories, extracts symbols, and maintains incremental updates.
+- [Code Graph](https://docs.sourceprep.io/how-it-works/code-graph): Deterministic Rust + Tree-sitter call, import, and dependency graph across 8 languages and Markdown.
+- [Graph Enrichment](https://docs.sourceprep.io/how-it-works/graph-enrichment): Multi-stage background enrichment producing architectural summaries, concepts, and audits.
+- [Context Assembly](https://docs.sourceprep.io/how-it-works/context): Token-budgeted packing of direct hits, neighbors, and observations for coding agents.
+- [Built-in Embeddings](https://docs.sourceprep.io/how-it-works/embeddings): Local ONNX embedding models for semantic code and documentation search on CPU or GPU.
+- [Context Compression](https://docs.sourceprep.io/how-it-works/compression): Structural LOD 3–20x compression that keeps direct hits full and summarizes callers to signatures.
+- [Smart Search](https://docs.sourceprep.io/how-it-works/smart-search): Intent routing across symbol lookup, semantic search, design concepts, and trace graphs.
+- [Local LLM Setup](https://docs.sourceprep.io/how-it-works/dynamic-model-loading): Dynamic model loading and private/offline inference with Ollama.
+
+## MCP Integrations
+
+- [MCP Server](https://docs.sourceprep.io/mcp): Available MCP tools (`prep`, `prep_search`, `prep_impact`, `prep_audit`, `prep_observe`, `prep_concepts`) and transport options.
+- [IDEs (Cursor, Windsurf, VS Code)](https://docs.sourceprep.io/mcp/ides): Connect GUI editors and IDE agents to the local SourcePrep MCP daemon.
+- [Terminal Agents (Claude Code, Codex, Gemini)](https://docs.sourceprep.io/mcp/terminal): Configure terminal-based coding agents to query SourcePrep over MCP.
+- [Paperclip Plugin](https://docs.sourceprep.io/mcp/paperclip): Integrate SourcePrep with Paperclip agent workflows.
+
+## CLI Reference
+
+- [CLI Overview](https://docs.sourceprep.io/cli): Command-line workflow for managing projects, indexes, and the daemon.
+- [CLI Commands](https://docs.sourceprep.io/cli/commands): Full reference for `prep` commands and flags.
+- [CLI Configuration](https://docs.sourceprep.io/cli/config): Configuration files, environment variables, and project settings.
+
+## Dashboard
+
+- [Dashboard Overview](https://docs.sourceprep.io/dashboard): Local web and desktop workspace for monitoring pipeline stages, search, and AI gateway status.
+- [Projects](https://docs.sourceprep.io/dashboard/projects): Managing multiple repositories, index state, and file watcher updates.
+
+## Guides & Deployment
+
+- [AI Gateway (Models)](https://docs.sourceprep.io/guides/models): Configure local Ollama models and cloud BYOK providers across pipeline roles.
+- [Knowledge Scope](https://docs.sourceprep.io/guides/knowledge-scope): Control which directories and files are indexed vs. excluded.
+- [Path Weights](https://docs.sourceprep.io/guides/path-weights): Tune retrieval priority across source, docs, and test folders.
+- [Codebase Audit](https://docs.sourceprep.io/guides/codebase-audit): Run structural health checks for coupling, cycles, and concept violations.
+- [Audit Enrichment](https://docs.sourceprep.io/guides/audit-enrichment): Pipe ruff, semgrep, or CodeQL findings through `prep_audit` for blast-radius risk and SARIF output.
+- [BYOK Batch Processing](https://docs.sourceprep.io/guides/byok-batching): Batching and rate-limit management for cloud BYOK enrichment.
+- [Cloud Concurrency Discovery](https://docs.sourceprep.io/guides/concurrency-discovery): Automatic AIMD parallelism discovery and ceiling reset behavior.
+- [Team Sync (CI/CD)](https://docs.sourceprep.io/guides/team-sync): Headless CI/CD indexing so teams share a pre-built trace graph.
+- [Enterprise Deploy](https://docs.sourceprep.io/guides/enterprise-deploy): Air-gapped, VPC, and serverless GPU deployment options.
+
+## Troubleshooting
+
+- [Troubleshooting](https://docs.sourceprep.io/troubleshooting): Diagnose common installation, daemon, embedding, and MCP connection issues.

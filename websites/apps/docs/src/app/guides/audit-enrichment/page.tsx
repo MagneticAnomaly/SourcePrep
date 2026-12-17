@@ -1,7 +1,7 @@
 import { AnchorHeading } from '../../../components/AnchorHeading';
 
 export const metadata = {
-  title: 'Audit Enrichment — SourcePrep Docs',
+  title: 'Audit Enrichment',
   description:
     'Pipe lint and static-analysis findings through prep_audit to get structural context — dependent count, hub status, related concepts, and risk score — attached to each result.',
 };

@@ -2,7 +2,7 @@ import { AnchorHeading } from '../../../components/AnchorHeading';
 import { DemoSyncStatusUpToDate } from '../../../components/demos';
 
 export const metadata = {
-  title: 'Team Sync Guide — SourcePrep Docs',
+  title: 'Team Sync Guide',
   description: 'Set up headless CI/CD indexing so your team shares a single, pre-built trace graph.',
 };
 

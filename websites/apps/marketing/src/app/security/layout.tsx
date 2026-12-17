@@ -2,7 +2,7 @@ import { constructMetadata } from '../metadata-helper';
 
 export const metadata = constructMetadata({
   title: 'Security & Privacy',
-  description: 'SourcePrep is Private by Design. Sovereign Context ensures your codebase stays on your machine. Learn about our zero-telemetry architecture.',
+  description: 'SourcePrep is local-first by design: your code index, embeddings, and SQLite memory stay on your machine with zero telemetry.',
   path: '/security',
 });
 

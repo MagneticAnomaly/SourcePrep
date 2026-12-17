@@ -1,0 +1,53 @@
+# SourcePrep
+
+> SourcePrep is an Apache-2.0 local codebase intelligence MCP server for AI coding agents. It builds a structural code graph in Rust with Tree-sitter and local ONNX embeddings, persists architectural memory in local SQLite, and serves token-budgeted context over MCP to Claude Code, Codex, Cursor, and any MCP-compatible client.
+
+SourcePrep is developed by [Magnetic Anomaly LLC](https://magneticanomaly.llc/) and published under the Apache 2.0 license at [github.com/MagneticAnomaly/SourcePrep](https://github.com/MagneticAnomaly/SourcePrep).
+
+## Core Architecture
+
+- **Structural Code Graph**: Rust + Tree-sitter AST parsing across Python, TypeScript/TSX, JavaScript, Go, Rust, Java, C, and C++, plus Markdown documentation indexing.
+- **Local ONNX Embeddings & Smart Search**: Semantic, symbol, concept, and call-graph routing on local CPUs with no GPU required for indexing, search, or compression.
+- **Structural LOD Compression (3–20x)**: Packs direct hits in full source and compresses neighbor callers/dependents into signatures sized to the client token budget (~1,500 tokens per `prep_search` lookup; 5K–12.5K tokens for full context assembly).
+- **Persistent Agent Memory (`[STALE]` drift detection)**: Architectural observations and file-linked notes persist in local SQLite and are flagged `[STALE]` automatically when linked files change.
+- **Testable Concepts & Audit Enrichment**: Attach architectural rules to code anchors and enrich ruff, semgrep, or CodeQL findings with blast-radius risk and SARIF output.
+- **Read-Only MCP Tools**: `prep`, `prep_search`, `prep_impact`, `prep_audit`, `prep_observe`, and `prep_concepts` over local stdio or SSE MCP.
+
+## Privacy & Models
+
+- Your code index, AST graph, embeddings, and SQLite memory stay on your machine.
+- The Apache-2.0 build makes zero license or telemetry calls.
+- LLM enrichment supports local/private models via Ollama (fully offline) or cloud BYOK APIs (Ollama Cloud, Anthropic, OpenAI, Google) directly under your own key with no SourcePrep proxy.
+
+## Supported Clients & Platforms
+
+- **Platforms**: macOS and Windows (Linux planned).
+- **MCP Clients**: Claude Code, OpenAI Codex, Gemini CLI, Cursor, Devin Desktop (Windsurf), Antigravity, VS Code + GitHub Copilot, Zed, Cline, Roo, Paperclip, and any standard stdio/SSE MCP client.
+
+## Licensing & Pricing
+
+- **Open Source ($0 forever, Apache 2.0)**: Full engine, daemon, CLI, MCP server, local dashboard, and VS Code extension with zero capability paywalls.
+- **Pro ($29 one-time, coming soon)**: Convenience packaging — signed, notarized macOS/Windows installers, 12 months of automatic updates, and email support.
+- **Teams ($9/seat/month, 3-seat minimum, coming soon)**: Shared hosted index, SSO, role-based access, audit logs, and priority support.
+- **Enterprise ($24/seat/month, 15-seat minimum, coming soon)**: Everything in Teams plus air-gapped deployment and dedicated onboarding.
+
+## Key Pages
+
+- [Home](https://sourceprep.io/): Product overview, code graph vs. grep comparison, MCP workflow, and local dashboard preview.
+- [Download](https://sourceprep.io/download): Installation options, source build, and beta/release access.
+- [Pricing](https://sourceprep.io/pricing): Open Source, Pro, Teams, and Enterprise plan details.
+- [Compare](https://sourceprep.io/compare): Capability comparison against IDE indexing, CLI grep workflows, and cloud search tools.
+- [FAQ](https://sourceprep.io/faq): Answers on token budgets, LSP comparison, privacy, and supported languages/editors.
+- [Research](https://sourceprep.io/research): Bibliography of papers, repositories, and standards behind SourcePrep.
+- [Security & Privacy](https://sourceprep.io/security): Local-first architecture, zero telemetry, and license verification details.
+- [Changelog](https://sourceprep.io/changelog): Release notes and engine updates.
+- [Support](https://sourceprep.io/support): Community discussions, issue reporting, and support channels.
+- [Terms of Service](https://sourceprep.io/terms): Licensing and service terms.
+
+## Documentation & Ecosystem
+
+- [Documentation Index (llms.txt)](https://docs.sourceprep.io/llms.txt): Complete structured guide index for AI agents.
+- [Documentation Site](https://docs.sourceprep.io/): Guides, CLI reference, MCP setup, and architecture docs.
+- [Support Center](https://support.sourceprep.io/): GitHub Discussions, bug reports, and security reporting (`security@sourceprep.io`).
+- [Payments & Licensing](https://payments.sourceprep.io/): License recovery and plan management.
+- [GitHub Repository](https://github.com/MagneticAnomaly/SourcePrep): Source code, releases, and issue tracker.

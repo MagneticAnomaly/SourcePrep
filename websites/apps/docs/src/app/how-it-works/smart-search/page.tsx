@@ -3,7 +3,7 @@ import { AnchorHeading } from '../../../components/AnchorHeading';
 import { ConceptPageShell } from '../../../components/ConceptPageShell';
 
 export const metadata = {
-  title: 'Smart Search — SourcePrep Docs',
+  title: 'Smart Search',
   description:
     'How prep_search routes your query to the right backend — symbol lookup, semantic search, concepts, or trace graph — based on what you actually asked.',
 };

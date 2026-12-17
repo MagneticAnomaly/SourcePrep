@@ -15,8 +15,41 @@ const ibmPlexSerif = IBM_Plex_Serif({ weight: ['400', '600'], subsets: ['latin']
 
 export const metadata: Metadata = {
   metadataBase: new URL('https://payments.sourceprep.io'),
-  title: 'SourcePrep Payments',
-  description: 'Purchase and manage SourcePrep licenses.',
+  title: {
+    default: 'SourcePrep Licensing & Payments',
+    template: '%s | SourcePrep Payments',
+  },
+  description:
+    'Manage SourcePrep Pro and Teams licenses, recover existing keys, and review open-source vs. paid convenience plans.',
+  alternates: {
+    canonical: '/',
+  },
+  openGraph: {
+    title: 'SourcePrep Licensing & Payments',
+    description:
+      'Manage SourcePrep Pro and Teams licenses, recover existing keys, and review open-source vs. paid convenience plans.',
+    url: 'https://payments.sourceprep.io',
+    siteName: 'SourcePrep Payments',
+    images: [
+      {
+        url: '/images/og-image.png',
+        width: 1200,
+        height: 630,
+        alt: 'SourcePrep Licensing',
+      },
+    ],
+    locale: 'en_US',
+    type: 'website',
+  },
+  twitter: {
+    card: 'summary_large_image',
+    site: '@SourcePrep',
+    creator: '@SourcePrep',
+    title: 'SourcePrep Licensing & Payments',
+    description:
+      'Manage SourcePrep Pro and Teams licenses, recover existing keys, and review open-source vs. paid convenience plans.',
+    images: ['/images/og-image.png'],
+  },
   manifest: '/site.webmanifest',
   icons: {
     icon: [

@@ -4,23 +4,28 @@ type MetaProps = {
   title: string;
   description: string;
   path: string;
+  ogAlt?: string;
 };
 
-export function constructMetadata({ title, description, path }: MetaProps): Metadata {
+export function constructMetadata({ title, description, path, ogAlt }: MetaProps): Metadata {
+  const fullTitle = `${title} | SourcePrep`;
   return {
     title,
     description,
+    alternates: {
+      canonical: path,
+    },
     openGraph: {
-      title,
+      title: fullTitle,
       description,
       url: `https://sourceprep.io${path}`,
       siteName: 'SourcePrep',
       images: [
         {
-          url: 'https://sourceprep.io/images/og-image.png',
-          width: 1245,
-          height: 779,
-          alt: title,
+          url: '/images/og-image.png',
+          width: 1200,
+          height: 630,
+          alt: ogAlt ?? `${title} — SourcePrep`,
         },
       ],
       locale: 'en_US',
@@ -28,9 +33,11 @@ export function constructMetadata({ title, description, path }: MetaProps): Meta
     },
     twitter: {
       card: 'summary_large_image',
-      title,
+      site: '@SourcePrep',
+      creator: '@SourcePrep',
+      title: fullTitle,
       description,
-      images: ['https://sourceprep.io/images/og-image.png'],
+      images: ['/images/og-image.png'],
     },
   };
 }
