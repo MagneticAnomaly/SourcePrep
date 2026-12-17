@@ -50,6 +50,20 @@ From [`13_FROZEN_COPY_PAIR_RESULTS_2026-12-16.md`](13_FROZEN_COPY_PAIR_RESULTS_2
 2. Two targeted SubQ pipeline fixes before the flagship run: scale `TASK_MAX_CHARS["group_reasoning"]` (currently 8,000, which cut off single-pass whole-repo group reasoning on SubQ) and retry on cut answers; tighten batched `cross_references` field discipline (where 19 of 48 enrichment-pass SubQ rows emitted no cross-references).
 3. Public repository readiness (deferred until code and showcase are complete): `main` is currently 127 commits ahead of `origin/main` (`MagneticAnomaly/SourcePrep`) and has not been audited or pushed yet. Pushing publicly and updating `README.md` with SubQ Savant setup instructions happen only after the code fixes and showcase data are complete.
 
+### Status of gap 2 (2026-12-17)
+
+Both fixes are in the code and unit-tested. Neither has been run against a live model, so the flagship run is their first.
+
+Group reasoning (`src/prep/core/group_reasoning.py`, `tests/test_p155o_group_reasoning_max_chars.py`):
+
+* From a 250K window up, a group's request gets the window's output reserve and a cap of 96,000 characters, in place of 8,192 tokens and 8,000 characters. On `subq-savant-1.4` that is 65,536 tokens. A smaller window, or one that is not known, keeps the old limits (commit `a7607336`).
+* An answer that was cut is asked for once more with twice the tokens and characters, inside the model's output limit and the 96,000 ceiling. On SubQ the first request is already at both, so the second is the same request again. A stored row keeps about 18,000 characters at most, so an answer cut at 96,000 ran away, and more room would let it run further.
+* The first answer is kept when the second request fails, comes back empty, or is cut at a shorter length. A cut answer still parses to a row, which is what the stage saved before.
+* The swarm fan-out waits 600 seconds for the next group on a large window, where it waited 180. It aborts when no group completes inside that wait, and group reasoning then raises and the stage fails. A SubQ group request took 38 to 94 seconds to reach the old character cap, so one group asked twice could pass 180 by itself.
+* The fan-out's total budget is unchanged: 900 seconds at least, and more from 76 groups up at the swarm's 10 concurrent requests. If the flagship run fails with "Group reasoning swarm incomplete", that budget (`compute_swarm_wall_budget`) is the next thing to look at.
+
+Cross references in batched enrichment: the cause was not the prompt wording. Two answers of the frozen SubQ run left `cross_references` and other optional fields out of every row, which the answer schema allowed. The schema now requires every field, and a batched answer that comes back without cross references is asked for once more. [`14_BLIND_PAIR_JUDGMENT_2026-12-16.md`](14_BLIND_PAIR_JUDGMENT_2026-12-16.md) has the evidence under "A batched answer can leave fields out of every row".
+
 ## 5. Flagship >1M benchmark design (SourcePrep self-index)
 
 SourcePrep's own live codebase provides an ideal public, multi-language >1M test target because every judge can inspect cited files and line numbers directly on GitHub once pushed.

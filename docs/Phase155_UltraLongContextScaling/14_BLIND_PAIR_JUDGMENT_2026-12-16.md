@@ -328,6 +328,66 @@ target. The single-file doc prompt had no guidance on cross references before.
 The prompts for the reference corpus and for system configuration keep their own
 labels. No run has used the added labels.
 
+### A batched answer can leave fields out of every row
+
+Added 2026-12-17. The 19 SubQ rows with no cross references come from two
+requests of the run, and every row of those two answers lacks them. A row
+carries the time its batch was saved, which tells the requests apart. The
+counts are of rows that deepening did not rewrite afterwards.
+
+| Request of the frozen SubQ run | Rows left | With `cross_references` | With `design_patterns` | With `decision_chains` | With `doc_status` |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| 33 code files, answered with one row | 1 | 1 | 1 | | |
+| The other 32 code files, asked again | 12 | 0 | 0 | | |
+| 50 code files | 21 | 21 | 21 | | |
+| 3 code files | 3 | 3 | 3 | | |
+| 5 code files | 4 | 4 | 4 | | |
+| 17 documents | 7 | 0 | | 0 | 0 |
+
+The same rows have a summary, tags, a layer, a subsystem and a staleness risk,
+and most have tech debt. `doc_status` is a single word that the prompt asks to
+be kept from the first pass, so its absence from all seven is a key left out,
+not an empty list. The two answers are also short: 220 answer tokens a file
+for the 32 and 248 a document for the 17, against 378 a file for the 50.
+
+The prompt is not what differs. A replay of run 4's request for the same 17
+documents, with the prompt of that day, came back with 17 of 17 rows carrying
+cross references and decision chains, at 619 answer tokens a document
+(`probes/doc_batch_replay/answer_a_1.txt`). The ten other captures have 448
+rows as enrichment wrote them. One has no cross reference, a document row of
+run 6. 7 of the 376 code rows have no design patterns, and all 72 document rows
+have decision chains and a `doc_status`.
+
+What allowed it is the answer schema. `get_structured_schema` in
+`src/prep/core/batch_prompts.py` required six fields of an entry (`id`, `file`,
+`extended_summary`, `domain_tags`, `architecture_layer`,
+`epistemic_confidence`) and left the rest optional, and the request is sent
+with that schema. `EpistemicEntry.to_dict` writes no key for an empty field, so
+a row saved from such an answer looks like any other, and nothing counted them.
+Why the model writes a short answer for one request and a full one for the
+next is not known.
+
+Two changes, neither run live:
+
+* Both schemas require every field their prompt asks for
+  (`EPISTEMIC_CODE_REQUIRED_FIELDS`, `EPISTEMIC_DOC_REQUIRED_FIELDS`). Whether
+  the SubQ service holds an answer to the schema has not been tested.
+* `_rows_with_cross_references` in `src/prep/core/epistemic_enrichment.py`
+  looks at each batched answer. When it has rows for 8 files or more and fewer
+  than a quarter of them carry a cross reference, the files without are asked
+  for once more, and a row from that answer replaces the earlier one only if it
+  has a cross reference. No file loses its row, and a request that fails leaves
+  the rows as they were. In this run it would have sent two more requests, of
+  about 230,000 and 200,000 input tokens. Batches of the profiles that send
+  fewer than 8 files are not checked.
+
+Commit `a7607336` had reworded the cross reference guidance of both batched
+prompts for this. That wording stays, but the replay shows the earlier wording
+gets full answers too.
+
+`tests/test_p155o_batch_cross_references.py` covers both, including the run's
+own sequence of one row, then 32 rows with none, then a third request.
+
 ### Not established
 
 * Why both audit summaries report 0% test coverage for tested modules. The
@@ -335,8 +395,9 @@ labels. No run has used the added labels.
   (`await import(pathToFileURL(join(ROOT, 'public', 'campaign.js')).href)`),
   which a parser that reads import statements would not follow. This was not
   traced.
-* Why 19 of the SubQ run's 48 rows as enrichment wrote them have no cross
-  references, when none of the baseline's 88 lacks them.
+* Why the SubQ model answers one batched request with short entries that leave
+  fields out and the next with full ones. Which requests did is in the section
+  above.
 
 ## Limits of this judgment
 
