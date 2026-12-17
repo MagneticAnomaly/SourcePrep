@@ -18,3 +18,37 @@ h3 {
 h4 {
   @apply text-xl lg:text-2xl;
 }
+
+:root {
+  --site-header-h: 57px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
+}
+
+@media (min-width: 1024px) and (min-height: 700px) {
+  .broadsheet-hero-plate {
+    min-height: clamp(640px, calc(100svh - var(--site-header-h)), 1440px);
+  }
+
+  .broadsheet-exhibit-plate {
+    min-height: clamp(720px, calc(94svh - var(--site-header-h)), 1040px);
+  }
+
+  .broadsheet-beat-plate {
+    min-height: clamp(620px, calc(82svh - var(--site-header-h)), 900px);
+  }
+}
+
+@media (min-width: 1024px) and (max-height: 860px) {
+  .broadsheet-hero-slot > div {
+    min-height: 0;
+  }
+
+  .broadsheet-hero-slot > div > div {
+    padding-block: 1.75rem;
+  }
+}

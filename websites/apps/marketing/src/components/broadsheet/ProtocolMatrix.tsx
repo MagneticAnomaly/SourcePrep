@@ -10,9 +10,9 @@ export function ProtocolMatrix() {
   const { ecosystem } = broadsheetContent;
 
   return (
-    <section className="pb-16 md:pb-24">
+    <section id="llms-mcp-install" className="scroll-mt-14 pt-20 md:pt-24 pb-16 md:pb-24">
       {/* 12-Column Architectural Header */}
-      <div className="grid grid-cols-12 gap-x-8 lg:gap-x-12 pb-12">
+      <div className="grid grid-cols-12 gap-x-0 md:gap-x-8 lg:gap-x-12 pb-12">
         <div className="col-span-12 md:col-span-3">
           <span className="font-mono text-xs font-semibold tracking-widest uppercase text-primary flex items-center gap-2">
             {ecosystem.kicker}
@@ -51,7 +51,7 @@ export function ProtocolMatrix() {
 
       {/* Open Architectural Columns: LLM Choice & MCP Clients (No Card Boxes) */}
       <div className="mt-8 pt-10 border-t border-border">
-        <div className="grid grid-cols-12 gap-x-8 lg:gap-x-12 gap-y-12">
+        <div className="grid grid-cols-12 gap-x-0 md:gap-x-8 lg:gap-x-12 gap-y-12">
           {/* Column 1: Editorial Rail (cols 1–3) */}
           <div className="col-span-12 md:col-span-3">
             <span className="font-mono text-xs text-text-muted uppercase tracking-wider block mb-3 font-semibold">
@@ -101,7 +101,7 @@ export function ProtocolMatrix() {
       </div>
 
       {/* Combined Get Started Strip — 12-Column Yale Footer Band */}
-      <div className="mt-14 pt-12 border-t border-border grid grid-cols-12 gap-x-8 lg:gap-x-12 gap-y-8 items-start">
+      <div className="mt-14 pt-12 border-t border-border grid grid-cols-12 gap-x-0 md:gap-x-8 lg:gap-x-12 gap-y-8 items-start">
         <div className="col-span-12 md:col-span-3">
           <span className="font-mono text-xs font-semibold tracking-widest uppercase text-primary block mb-2">
             {ecosystem.dispatchLabel}

@@ -209,9 +209,10 @@ export function EnrichmentScalingLedger() {
 
   return (
     <div
-      className="mt-16 md:mt-24 pt-14 md:pt-16 border-t border-border grid grid-cols-12 gap-x-0 md:gap-x-8 lg:gap-x-12 gap-y-10 items-start"
+      className="border-t border-border broadsheet-beat-plate min-w-0 flex flex-col justify-center py-20 md:py-24"
       aria-label="Context scaling across 1M and 4M models with Swarm"
     >
+      <div className="w-full min-w-0 grid grid-cols-12 gap-x-0 md:gap-x-8 lg:gap-x-12 gap-y-10 items-start">
       {/* Left Rail (cols 1–3): Kicker, Context, and Model Slots */}
       <div className="col-span-12 md:col-span-3 min-w-0 flex flex-col gap-8">
         <div>
@@ -457,6 +458,7 @@ export function EnrichmentScalingLedger() {
           )}
         />
         </div>
+      </div>
       </div>
     </div>
   );

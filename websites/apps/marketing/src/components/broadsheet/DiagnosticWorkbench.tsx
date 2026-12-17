@@ -8,9 +8,9 @@ export function DiagnosticWorkbench() {
   const { diagnosticSuite } = broadsheetContent;
 
   return (
-    <section className="border-b border-border pb-16 md:pb-20">
+    <section id="background-mcp" className="scroll-mt-14 broadsheet-exhibit-plate flex flex-col justify-center border-b border-border py-12 md:py-16">
       {/* 12-Column Architectural Header */}
-      <div className="grid grid-cols-12 gap-x-8 lg:gap-x-12 pb-12">
+      <div className="w-full min-w-0 grid grid-cols-12 gap-x-0 md:gap-x-8 lg:gap-x-12 pb-12">
         <div className="col-span-12 md:col-span-3">
           <span className="font-mono text-xs font-semibold tracking-widest uppercase text-primary flex items-center gap-2">
             {diagnosticSuite.kicker}
@@ -48,7 +48,7 @@ export function DiagnosticWorkbench() {
       </div>
 
       {/* The 12-Column Workbench: Tight 3-Step Rail + Live Claude Desktop Stage */}
-      <div className="mt-8 pt-10 border-t border-border grid grid-cols-12 gap-x-10 lg:gap-x-14 gap-y-12 items-start">
+      <div className="w-full min-w-0 mt-8 pt-10 border-t border-border grid grid-cols-12 gap-x-0 lg:gap-x-14 gap-y-12 items-start">
         {/* Left Column (cols 1–4) */}
         <div className="col-span-12 lg:col-span-4 flex flex-col">
           <div className="pb-4 border-b border-border text-xs font-mono text-text-muted">

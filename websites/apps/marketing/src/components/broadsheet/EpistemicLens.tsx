@@ -9,9 +9,9 @@ export function EpistemicLens() {
   const { comparison } = mechanism;
 
   return (
-    <section className="border-b border-border pb-20 md:pb-28">
+    <section id="code-graph" className="scroll-mt-14 border-b border-border pt-16 md:pt-24 pb-20 md:pb-28">
       {/* 12-Column Architectural Header */}
-      <div className="grid grid-cols-12 gap-x-8 lg:gap-x-12 pb-12">
+      <div className="grid grid-cols-12 gap-x-0 md:gap-x-8 lg:gap-x-12 pb-12">
         <div className="col-span-12 md:col-span-3">
           <span className="font-mono text-xs font-semibold tracking-widest uppercase text-primary flex items-center gap-2">
             {mechanism.kicker}
@@ -50,7 +50,7 @@ export function EpistemicLens() {
 
       {/* The Epistemic Contrast: Open Architectural Columns (No Card Boxes, No Bullet Walls) */}
       <div className="mt-8 pt-10 border-t border-border">
-        <div className="grid grid-cols-12 gap-x-8 lg:gap-x-12 gap-y-12">
+        <div className="grid grid-cols-12 gap-x-0 md:gap-x-8 lg:gap-x-12 gap-y-12">
           {/* Column 1: Editorial Context (cols 1–3) */}
           <div className="col-span-12 md:col-span-3">
             <span className="font-mono text-xs text-text-muted uppercase tracking-wider block mb-3 font-semibold">

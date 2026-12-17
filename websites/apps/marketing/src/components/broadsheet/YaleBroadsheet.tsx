@@ -7,7 +7,7 @@ import { ProtocolMatrix } from './ProtocolMatrix';
 
 export function YaleBroadsheet() {
   return (
-    <div className="space-y-20 md:space-y-28 pt-6">
+    <div className="flex flex-col">
       {/* 1. Structural Code Graph vs. raw text search */}
       <EpistemicLens />
 

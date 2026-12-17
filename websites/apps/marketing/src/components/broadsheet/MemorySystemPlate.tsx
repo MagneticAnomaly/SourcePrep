@@ -8,9 +8,10 @@ export function MemorySystemPlate() {
   const { immuneSystem } = broadsheetContent;
 
   return (
-    <section className="border-b border-border pb-20 md:pb-28">
-      {/* 12-Column Architectural Header */}
-      <div className="grid grid-cols-12 gap-x-8 lg:gap-x-12 pb-12">
+    <section id="dashboard-memory" className="scroll-mt-14 border-b border-border">
+      <div className="broadsheet-beat-plate min-w-0 flex flex-col justify-center py-20 md:py-24">
+        {/* 12-Column Architectural Header */}
+      <div className="w-full min-w-0 grid grid-cols-12 gap-x-0 md:gap-x-8 lg:gap-x-12 pb-12">
         <div className="col-span-12 md:col-span-3">
           <span className="font-mono text-xs font-semibold tracking-widest uppercase text-primary flex items-center gap-2">
             {immuneSystem.kicker}
@@ -48,7 +49,7 @@ export function MemorySystemPlate() {
       </div>
 
       {/* Two-Column Deep-Dive: Open Architecture Narrative & Unboxed Dashboard UI */}
-      <div className="mt-8 pt-10 border-t border-border grid grid-cols-12 gap-x-0 lg:gap-x-16 gap-y-12 items-start">
+      <div className="w-full min-w-0 mt-8 pt-10 border-t border-border grid grid-cols-12 gap-x-0 lg:gap-x-16 gap-y-12 items-start">
         {/* Left Column (cols 1–6) */}
         <div className="col-span-12 lg:col-span-6 min-w-0 flex flex-col gap-7">
           <div className="space-y-2.5">
@@ -116,6 +117,7 @@ export function MemorySystemPlate() {
             <span>{immuneSystem.dashboardCaption}</span>
           </div>
         </div>
+      </div>
       </div>
 
       {/* Context Scaling (1M vs. 4M) & Swarm Partitioning */}
