@@ -430,7 +430,8 @@ def build_batched_epistemic_code_prompt(
     )
     parts.append(
         '\nFIELD DISCIPLINE:\n'
-        '- cross_references: targets may be docs OR source files. Empty list if no meaningful refs. '
+        '- cross_references: include concrete imports, tests, configs, or docs shown in the source excerpt or '
+        'neighbor context (targets may be docs OR source files; emit [] only if no meaningful refs appear). '
         + CODE_RELATIONSHIP_GUIDANCE + '\n'
         '- tech_debt: include explicit markers AND substantive architectural concerns. '
         'Do not invent issues. Emit [] only when truly clean.'
@@ -498,6 +499,9 @@ def build_batched_epistemic_doc_prompt(
         'it (e.g., Pass 1 said "active" but the doc is empty / a stub / marked deprecated). '
         'If you change it, explain why in extended_summary.\n'
         '- decision_chains: each entry anchored in the doc body. Do not invent decisions; emit [] when none observed.\n'
+        '- cross_references: emit concrete cross-references to code files, configs, or sibling docs named in the '
+        'document, file references, link targets, or neighbor context. Emit [] only when the document references '
+        'no other repository files.\n'
         '- tech_debt: include explicit issues found in text (broken refs, contradictions, stale content). '
         'Do not hallucinate. Emit [] when none observed.'
     )

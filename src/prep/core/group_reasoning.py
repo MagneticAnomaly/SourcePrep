@@ -507,6 +507,125 @@ class GroupReasoningEngine(Worker):
         except Exception:
             return 500
 
+    def _group_output_limits(
+        self,
+        num_predict: int,
+        num_ctx: int,
+    ) -> tuple[int, int, int, int | None, int]:
+        """Scale output limits with the resolved context window.
+
+        Preserves the 8,000-char cap for unknown or small (<250K) windows so
+        local/32K runs stay invariant, while scaling up to 96,000 chars and
+        ``budget.output_reserve`` for 250K-4M models.
+        """
+        from prep.core.llm_client import TASK_MAX_CHARS
+
+        base_cap = TASK_MAX_CHARS["group_reasoning"]
+        win = 0
+        out_reserve = num_predict
+        max_out: int | None = None
+        try:
+            from .prompt_budget import budget_for_client
+
+            budget = budget_for_client(self.llm, 8192)
+            win = getattr(budget, "window_tokens", None) or 0
+            out_reserve = getattr(budget, "output_reserve", None) or num_predict
+            max_out = getattr(budget, "max_output", None)
+        except Exception:
+            pass
+
+        if win < 250_000:
+            return num_predict, num_ctx, base_cap, max_out, win
+
+        eff_predict = max(num_predict, out_reserve)
+        if isinstance(max_out, int) and max_out > 0:
+            eff_predict = min(eff_predict, max_out)
+        max_chars = max(base_cap, min(96_000, max(eff_predict, out_reserve) * 4))
+        return eff_predict, num_ctx, max_chars, max_out, win
+
+    def _call_group_llm(
+        self,
+        prompt: str,
+        *,
+        group_id: str,
+        angled: bool = False,
+    ) -> tuple[str, int] | None:
+        """Invoke the LLM for group reasoning with window-scaled cap and cut retry."""
+        import time as _time
+        from prep.core.llm_client import LLMRequestAborted, answer_was_cut
+        from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
+
+        _start = _time.monotonic()
+        tag = " (angled)" if angled else ""
+        try:
+            prompt_tokens = len(prompt) // 4
+            num_predict, num_ctx, _warnings = compute_optimal_settings(
+                task=PipelineTask.GROUP_REASONING,
+                prompt_tokens=prompt_tokens,
+                model=self.llm.model,
+                think=True,
+                endpoint_id=getattr(self.llm, "endpoint_id", None),
+                provider=self.llm.provider,
+                endpoint_url=str(getattr(self.llm, "endpoint_url", "") or ""),
+            )
+            num_predict, num_ctx, max_chars, max_out, win = self._group_output_limits(
+                num_predict, num_ctx,
+            )
+
+            text = ""
+            tokens = 0
+            for attempt in (1, 2):
+                if hold_paused_for_llm(self.llm, self.project_id, logger):
+                    raise_hold_paused_for_llm(self.llm, self.project_id)
+                text, tokens = self.llm.generate(
+                    prompt,
+                    system=GROUP_REASONING_SYSTEM,
+                    num_predict=num_predict,
+                    num_ctx=num_ctx,
+                    json_mode=True,
+                    temperature=0.6,
+                    think=True,
+                    max_chars=max_chars,
+                )
+                elapsed = _time.monotonic() - _start
+                logger.info(
+                    "[GroupReasoning] Group %s%s responded in %.1fs (%d tokens)",
+                    group_id, tag, elapsed, tokens,
+                )
+                meta = getattr(self.llm, "last_response_meta", None)
+                if not (isinstance(meta, dict) and answer_was_cut(meta)):
+                    break
+                if attempt == 2:
+                    logger.warning(
+                        "[GroupReasoning] Group %s%s answer was still cut after %d chars (attempt 2); parsing best-effort",
+                        group_id, tag, len(text or ""),
+                    )
+                    break
+                if num_ctx:
+                    num_ctx += num_predict
+                    if win > 0:
+                        num_ctx = min(win, num_ctx)
+                num_predict = num_predict * 2
+                if isinstance(max_out, int) and max_out > 0:
+                    num_predict = min(num_predict, max_out)
+                max_chars = max_chars * 2
+                logger.warning(
+                    "[GroupReasoning] Group %s%s answer was cut after %d chars; retrying with %d tokens and %d chars",
+                    group_id, tag, len(text or ""), num_predict, max_chars,
+                )
+            return text, tokens
+        except HoldPausedError:
+            raise
+        except (PipelinePausedError, PipelineCancelledError, LLMRequestAborted):
+            raise
+        except Exception as e:
+            elapsed = _time.monotonic() - _start
+            logger.warning(
+                "[GroupReasoning] LLM call failed for group %s%s after %.1fs: %s",
+                group_id, tag, elapsed, e,
+            )
+            return None
+
     def analyze_group_with_angle(
         self,
         group_id: str,
@@ -537,54 +656,14 @@ class GroupReasoningEngine(Worker):
             f"Priority concerns:\n{concerns_text}"
         )
 
-        import time as _time
-        _start = _time.monotonic()
         logger.info(
             "[GroupReasoning] Analyzing group %s with angle (%d files, prompt=%d chars)",
             group_id, len(member_ids), len(prompt),
         )
-
-        from prep.core.llm_client import LLMRequestAborted
-        from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
-
-        try:
-            prompt_tokens = len(prompt) // 4
-            num_predict, num_ctx, warnings = compute_optimal_settings(
-                task=PipelineTask.GROUP_REASONING,
-                prompt_tokens=prompt_tokens,
-                model=self.llm.model,
-                think=True, endpoint_id=getattr(self.llm, "endpoint_id", None), provider=self.llm.provider, endpoint_url=str(getattr(self.llm, "endpoint_url", "") or ""),
-            )
-
-            from prep.core.llm_client import TASK_MAX_CHARS
-            if hold_paused_for_llm(self.llm, self.project_id, logger):
-                raise_hold_paused_for_llm(self.llm, self.project_id)
-            text, tokens = self.llm.generate(
-                prompt,
-                system=GROUP_REASONING_SYSTEM,
-                num_predict=num_predict,
-                num_ctx=num_ctx,
-                json_mode=True,
-                temperature=0.6,
-                think=True,
-                max_chars=TASK_MAX_CHARS["group_reasoning"],
-            )
-            elapsed = _time.monotonic() - _start
-            logger.info(
-                "[GroupReasoning] Group %s (angled) responded in %.1fs (%d tokens)",
-                group_id, elapsed, tokens,
-            )
-        except HoldPausedError:
-            raise
-        except (PipelinePausedError, PipelineCancelledError, LLMRequestAborted):
-            raise
-        except Exception as e:
-            elapsed = _time.monotonic() - _start
-            logger.warning(
-                "[GroupReasoning] LLM call failed for group %s (angled) after %.1fs: %s",
-                group_id, elapsed, e,
-            )
+        res = self._call_group_llm(prompt, group_id=group_id, angled=True)
+        if res is None:
             return None
+        text, _tokens = res
 
         parsed = _parse_json_response(text)
         if parsed is None:
@@ -1017,57 +1096,14 @@ class GroupReasoningEngine(Worker):
         if src_bundle:
             prompt += f"\n\nMember source implementations (line-numbered):\n{src_bundle}"
 
-        import time as _time
-        _start = _time.monotonic()
         logger.info(
             "[GroupReasoning] Analyzing group %s (%d files, prompt=%d chars)",
             group_id, len(member_ids), len(prompt),
         )
-
-        from prep.core.llm_client import LLMRequestAborted
-        from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
-
-        try:
-            # think=True: This is where deep reasoning adds genuine value.
-            # The model reasons about relationships BETWEEN files, not just
-            # individual file descriptions.
-            prompt_tokens = len(prompt) // 4
-            num_predict, num_ctx, warnings = compute_optimal_settings(
-                task=PipelineTask.GROUP_REASONING,
-                prompt_tokens=prompt_tokens,
-                model=self.llm.model,
-                think=True, endpoint_id=getattr(self.llm, "endpoint_id", None), provider=self.llm.provider, endpoint_url=str(getattr(self.llm, "endpoint_url", "") or ""),
-            )
-
-            from prep.core.llm_client import TASK_MAX_CHARS
-            if hold_paused_for_llm(self.llm, self.project_id, logger):
-                raise_hold_paused_for_llm(self.llm, self.project_id)
-            text, tokens = self.llm.generate(
-                prompt,
-                system=GROUP_REASONING_SYSTEM,
-                num_predict=num_predict,
-                num_ctx=num_ctx,
-                json_mode=True,
-                temperature=0.6,
-                think=True,
-                max_chars=TASK_MAX_CHARS["group_reasoning"],
-            )
-            elapsed = _time.monotonic() - _start
-            logger.info(
-                "[GroupReasoning] Group %s responded in %.1fs (%d tokens)",
-                group_id, elapsed, tokens,
-            )
-        except HoldPausedError:
-            raise
-        except (PipelinePausedError, PipelineCancelledError, LLMRequestAborted):
-            raise
-        except Exception as e:
-            elapsed = _time.monotonic() - _start
-            logger.warning(
-                "[GroupReasoning] LLM call failed for group %s after %.1fs: %s",
-                group_id, elapsed, e,
-            )
+        res = self._call_group_llm(prompt, group_id=group_id, angled=False)
+        if res is None:
             return None
+        text, _tokens = res
 
         parsed = _parse_json_response(text)
         if parsed is None:
