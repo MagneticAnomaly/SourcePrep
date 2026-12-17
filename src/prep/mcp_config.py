@@ -80,9 +80,13 @@ def generate_mcp_configs(
 
     if ide in ("all", "claude-code"):
         configs["claude-code"] = {
-            "file": ".claude/mcp.json",
-            "path_hint": "Project root (project-scoped) or ~/.claude/ (global)",
-            "config": {"servers": {"prep": base_config}},
+            "file": ".mcp.json",
+            "path_hint": "Project root (project-scoped) or run: claude mcp add --scope user prep -- prep mcp",
+            "config": {"mcpServers": {"prep": {"command": "prep", "args": args}}},
+            "commands": {
+                "user": f"claude mcp add --scope user prep -- {prep_path} {' '.join(args)}".strip(),
+                "local": f"claude mcp add prep -- {prep_path} {' '.join(args)}".strip(),
+            },
         }
 
     if ide in ("all", "claude", "claude-desktop"):
@@ -121,10 +125,24 @@ def generate_mcp_configs(
             },
         }
 
+    if ide in ("all", "codex"):
+        import json as _json
+
+        codex_args = ["mcp"] if norm_mode == "auto" else args
+        configs["codex"] = {
+            "file": "config.toml",
+            "path_hint": "~/.codex/config.toml (global) or .codex/config.toml (project)",
+            "format": "toml",
+            "snippet": f'[mcp_servers.prep]\ncommand = "prep"\nargs = {_json.dumps(codex_args)}',
+            "commands": {
+                "user": f"codex mcp add prep -- {prep_path} {' '.join(args)}".strip(),
+            },
+        }
+
     if ide in ("all", "windsurf"):
         configs["windsurf"] = {
-            "file": ".windsurf/mcp.json",
-            "path_hint": "Project root",
+            "file": "mcp_config.json",
+            "path_hint": r"~/.codeium/windsurf/ (macOS/Linux) or %USERPROFILE%\.codeium\windsurf\ (Windows)",
             "config": {"mcpServers": {"prep": base_config}},
         }
 

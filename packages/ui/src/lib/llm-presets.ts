@@ -16,15 +16,13 @@ import type { LLMConfig, LLMSlotConfig } from '../types';
 import { isLocalProvider } from '../components/llm/provider-utils';
 
 // Recommended models per slot.
-// Phase 112: quality-first cloud-centric stack.
-// Small + Coordinator share gemini-3-flash-preview:cloud (JSON-reliable,
-// 1M ctx, no thinking overhead). Large = kimi-k2.5:cloud for deep reasoning.
-// qwen3 base family removed (8b/14b/30b) in favor of the cloud stack or
-// gemma3 for air-gapped fallback. qwen3-coder retained for code slot.
-// Archeology slots prefer the same frontier/1M-class models — workers send
+// Quality-first cloud-centric stack: Small + Coordinator share
+// gemini-3-flash-preview:cloud (JSON-reliable, 1M ctx, no thinking overhead);
+// Large uses kimi-k2.5:cloud for deep reasoning.
+// gemma3 serves as the air-gapped fallback; qwen3-coder handles the code slot.
+// Archeology slots prefer the same frontier/1M-class models since workers send
 // whole subsystems per call.
-// See docs/Phase112_Gemini/SWARM_UI_PLAN_v2.md §4.
-const RECOMMENDED_MODELS: Record<string, string[]> = {
+export const RECOMMENDED_MODELS: Record<string, string[]> = {
   embedding: ['nomic-embed-text', 'nomic-embed-code'],
   small: ['gemini-3-flash-preview:cloud', 'gemma3:12b'],
   large: ['kimi-k2.5:cloud', 'gemma3:27b'],

@@ -55,7 +55,7 @@ function HeaderHarness({
 
 const BASE_META: ProjectHeaderMetadata = {
   projectName: 'SourcePrep',
-  projectPath: '/Volumes/4TB-BAD/HumanAI/CoDRAG',
+  projectPath: '/Users/dev/projects/my-app',
   branch: 'main',
   served: true,
   autoRun: false,

@@ -28,20 +28,19 @@ const stackComponents: StackComponent[] = [
       'Semantic + keyword + structural search in one engine',
       'Context assembly with source citations and budget control',
       'Path weights — boost core modules, suppress vendor and generated code',
-      'MCP server for Cursor, Windsurf, VS Code, Claude Desktop',
+      'MCP server for Cursor, Devin Desktop (Windsurf), VS Code, Claude Desktop',
       'Real-time file watcher with incremental rebuild',
     ],
   },
   {
-    name: 'Smart Context Compression',
+    name: 'Structural LOD Compression',
     required: false,
-    tag: 'Built-in — dual-engine compression for code & docs',
+    tag: 'Built-in — structural code compression',
     accent: 'success',
     icon: <Shrink className="w-6 h-6" />,
-    description: 'Two compression engines, each optimized for what it compresses. Code files are structurally compressed — the engine understands functions, classes, and imports, so it keeps what matters and summarizes the rest (3–20×). Documentation and markdown are compressed with a lightweight language model that removes filler while preserving meaning. Both run on CPU, no GPU needed. Tier-adaptive: the compression level adjusts to your AI tool\'s context window.',
+    description: 'Code files are structurally compressed — the engine understands functions, classes, and imports, so it keeps full source for direct hits and compresses related callers to signatures (3–20×) on CPU with zero GPU needed. Documentation chunks pass through verbatim.',
     provides: [
       '3–20× structural compression for code (understands your code\'s shape)',
-      'Language-aware compression for docs and markdown (LLMLingua-2, ~2.4× at standard)',
       'Tier-adaptive — adjusts compression per client (Opus gets more detail, local models get tighter compression)',
       'Score-aware — high-relevance stays full, low-relevance compresses more',
       'Built-in — no GPU, no cloud, works via API, MCP, and dashboard',
@@ -179,8 +178,7 @@ export function TechStackMatrix({ className = '' }: TechStackMatrixProps) {
         <span className="w-1.5 h-1.5 rounded-full bg-primary mt-1.5 flex-shrink-0" />
         <span>
           <strong>Recommended:</strong> Install SourcePrep — embeddings, search, and context assembly work immediately.
-          The built-in model (~130 MB) downloads automatically on first build. Smart compression is built in —
-          structural compression for code (3–20×), language-aware compression for docs (~2.4×).
+          The built-in model (~130 MB) downloads automatically on first build. Structural LOD compression for code (3–20×) is built in.
         </span>
       </div>
     </div>

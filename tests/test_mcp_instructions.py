@@ -17,9 +17,11 @@ def test_instructions_short_for_claude():
     """Claude Code clients should get compact instructions."""
     server = _make_server("claude-code")
     instructions = server._build_instructions()
-    assert len(instructions) < 300
+    verbose = _make_server("unknown")._build_instructions()
+    assert len(instructions) < 400
+    assert len(instructions) < len(verbose)
     assert "prep" in instructions.lower()
-    assert "read-only" in instructions.lower() or "auto-approve" in instructions.lower()
+    assert "never edits your source files" in instructions.lower()
 
 
 def test_instructions_verbose_for_unknown():
@@ -42,4 +44,4 @@ def test_instructions_short_for_gemini():
     """Gemini CLI gets compact instructions (it reads GEMINI.md)."""
     server = _make_server("gemini")
     instructions = server._build_instructions()
-    assert len(instructions) < 300
+    assert len(instructions) < 400

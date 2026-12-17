@@ -24,7 +24,7 @@ SARIF_SCHEMA = (
     "main/sarif-2.1/schema/sarif-schema-2.1.0.json"
 )
 SARIF_VERSION = "2.1.0"
-PREP_INFO_URI = "https://prep.dev"
+PREP_INFO_URI = "https://sourceprep.io"
 
 
 # ── Rule catalog ─────────────────────────────────────────────────────

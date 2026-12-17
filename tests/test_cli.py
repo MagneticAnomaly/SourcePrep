@@ -269,6 +269,26 @@ def test_mcp_config_all_ides(mock_gen):
     assert "VSCODE" in result.output
 
 
+@patch("prep.mcp_config.generate_mcp_configs")
+def test_mcp_config_codex_toml_output(mock_gen):
+    mock_gen.return_value = {
+        "codex": {
+            "file": "config.toml",
+            "format": "toml",
+            "snippet": '[mcp_servers.prep]\ncommand = "prep"\nargs = ["mcp"]',
+            "commands": {"user": "codex mcp add prep -- prep mcp --auto"},
+        }
+    }
+    result = runner.invoke(app, ["mcp-config", "--ide", "codex"])
+    assert result.exit_code == 0
+    assert "[mcp_servers.prep]" in result.output
+
+    result_all = runner.invoke(app, ["mcp-config", "--ide", "all"])
+    assert result_all.exit_code == 0
+    assert "CODEX Config (config.toml)" in result_all.output
+    assert "codex mcp add prep" in result_all.output
+
+
 # ── ui ───────────────────────────────────────────────────────────
 
 @patch("webbrowser.open")

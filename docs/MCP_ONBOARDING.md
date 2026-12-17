@@ -37,20 +37,7 @@ Pick your tool below. All configs assume `prep` is on your PATH — if not, use 
 
 #### Claude Code (CLI)
 
-**Project-scoped** — add `.claude/mcp.json` to your project root:
-
-```json
-{
-  "servers": {
-    "prep": {
-      "command": "prep",
-      "args": ["mcp"]
-    }
-  }
-}
-```
-
-**Global** — add to `~/.claude/settings.json`:
+**Project-scoped** — add `.mcp.json` to your project root:
 
 ```json
 {
@@ -59,14 +46,27 @@ Pick your tool below. All configs assume `prep` is on your PATH — if not, use 
       "command": "prep",
       "args": ["mcp"]
     }
-  },
+  }
+}
+```
+
+**User-scoped (CLI)** — register globally across projects:
+
+```bash
+claude mcp add --scope user prep -- prep mcp
+```
+
+**Auto-approve permissions** — add to `~/.claude/settings.json` (or `.claude/settings.json`):
+
+```json
+{
   "permissions": {
     "allow": ["mcp__prep"]
   }
 }
 ```
 
-The `permissions.allow` line auto-approves all Prep tools (they are read-only and safe). You can also add via CLI: `claude mcp add prep -- prep mcp`
+SourcePrep never edits your source files or runs shell commands; `prep_observe` and `prep_concepts` save notes to SourcePrep's own local store. For local project scope via CLI, run `claude mcp add prep -- prep mcp`.
 
 Prep also generates a `CLAUDE.md` file for your project that tells Claude Code about the available MCP tools, how to call them, and when to prefer them over grep/file reads.
 

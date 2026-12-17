@@ -804,7 +804,7 @@ def mcp_config(
         "all",
         "--ide",
         "-i",
-        help="Target IDE: claude, cursor, windsurf, vscode, jetbrains, all",
+        help="Target IDE: claude, claude-code, codex, cursor, windsurf, vscode, jetbrains, gemini, antigravity, zed, all",
     ),
     mode: str = typer.Option("auto", "--mode", "-m", help="Mode: auto | project | direct"),
     daemon_url: str = typer.Option("http://127.0.0.1:8400", "--daemon", "-d", help="Prep daemon URL"),
@@ -832,17 +832,27 @@ def mcp_config(
         console.print(f"[red]Error generating config: {e}[/red]")
         raise typer.Exit(1)
 
+    def _format_entry(cfg: Dict[str, Any]) -> str:
+        if cfg.get("format") == "toml" or ("snippet" in cfg and "config" not in cfg):
+            return str(cfg.get("snippet", ""))
+        return json.dumps(cfg["config"], indent=2)
+
     if ide == "all":
         for name, cfg in configs.items():
+            body = _format_entry(cfg)
+            cmds = cfg.get("commands")
+            if isinstance(cmds, dict) and cmds:
+                cmd_lines = "\n".join(f"#   {k}: {v}" for k, v in cmds.items())
+                body = f"{body}\n\n# CLI:\n{cmd_lines}"
             console.print(Panel(
-                json.dumps(cfg["config"], indent=2),
+                body,
                 title=f"{name.upper()} Config ({cfg['file']})",
                 expand=False
             ))
     else:
         # Single IDE
         cfg = next(iter(configs.values()))
-        print(json.dumps(cfg["config"], indent=2))
+        print(_format_entry(cfg))
 
 
 _RULES_TARGET_PATHS = {
@@ -1440,7 +1450,7 @@ def sync_headless(
         console.print(
             f"[red]Error: sync-headless requires a Team or Enterprise license "
             f"(current: {License._display_tier(lic.tier)}). "
-            f"Upgrade at https://prep.io/pricing[/red]"
+            f"Upgrade at https://sourceprep.io/pricing[/red]"
         )
         raise typer.Exit(1)
 

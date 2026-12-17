@@ -76,3 +76,38 @@ def test_mcp_config_all_returns_configs_object(client: TestClient) -> None:
     assert "configs" in data
     assert "cursor" in data["configs"]
     assert "vscode" in data["configs"]
+    assert "codex" in data["configs"]
+
+
+def test_mcp_config_claude_code_uses_dot_mcp_json(client: TestClient) -> None:
+    res = client.get(
+        "/mcp/config?ide=claude-code&mode=auto&daemon_url=http://127.0.0.1:8400"
+    )
+    assert res.status_code == 200
+    data = res.json()["data"]
+    assert data["file"] == ".mcp.json"
+    assert data["config"]["mcpServers"]["prep"]["command"] == "prep"
+    assert "claude mcp add --scope user" in data["commands"]["user"]
+
+
+def test_mcp_config_codex_returns_toml_snippet(client: TestClient) -> None:
+    res = client.get(
+        "/mcp/config?ide=codex&mode=auto&daemon_url=http://127.0.0.1:8400"
+    )
+    assert res.status_code == 200
+    data = res.json()["data"]
+    assert data["file"] == "config.toml"
+    assert data["format"] == "toml"
+    assert "[mcp_servers.prep]" in data["snippet"]
+    assert "codex mcp add prep" in data["commands"]["user"]
+
+
+def test_mcp_config_windsurf_uses_codeium_path(client: TestClient) -> None:
+    res = client.get(
+        "/mcp/config?ide=windsurf&mode=auto&daemon_url=http://127.0.0.1:8400"
+    )
+    assert res.status_code == 200
+    data = res.json()["data"]
+    assert data["file"] == "mcp_config.json"
+    assert ".codeium/windsurf" in data["path_hint"]
+    assert "mcpServers" in data["config"]

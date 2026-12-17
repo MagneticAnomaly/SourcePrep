@@ -623,7 +623,10 @@ def _build_managed_content(
         parts.append("| `prep_projects` | List every registered project with its Serve-over-MCP status — find this repo's id, or another repo's |")
         parts.append("")
         parts.append("Call `prep` before modifying code you don't fully understand. Call `prep_impact` before modifying hub files.")
-        parts.append("All read-only tools are safe to auto-approve.")
+        parts.append(
+            "SourcePrep never edits your source files or runs shell commands; "
+            "prep_observe and prep_concepts save notes to SourcePrep's own local store."
+        )
         parts.append("")
         parts.append("### Audit Enrichment")
         parts.append("Enrich external lint/analysis findings with structural context:")
@@ -715,12 +718,15 @@ def _build_managed_content(
         parts.append(
             "For codebase health and tech debt, use `prep_audit`.\n"
             "For cross-session memory, use `prep_observe` to save/retrieve notes.\n"
-            "All SourcePrep tools are read-only and safe to auto-approve."
+            "SourcePrep never edits your source files or runs shell commands; "
+            "prep_observe and prep_concepts save notes to SourcePrep's own local store."
         )
         parts.append("")
         parts.append(
             "### Auto-Approve Configuration\n"
-            "To skip approval prompts for SourcePrep's read-only tools, add to your settings:\n"
+            "SourcePrep never edits your source files or runs shell commands; "
+            "prep_observe and prep_concepts save notes to SourcePrep's own local store. "
+            "To skip approval prompts, add to your settings:\n"
             '```json\n'
             '{ "permissions": { "allow": ["mcp__prep"] } }\n'
             '```\n'
@@ -884,8 +890,9 @@ def _build_managed_pointer() -> str:
     return (
         "Structural code intelligence for this repo, over MCP. `prep` for\n"
         "orientation, `prep_search` to find code by meaning, `prep_impact`\n"
-        "before editing a file others depend on. All SourcePrep tools are\n"
-        "read-only and safe to auto-approve.\n"
+        "before editing a file others depend on. SourcePrep never edits your\n"
+        "source files or runs shell commands; prep_observe and prep_concepts\n"
+        "save notes to SourcePrep's own local store (safe to auto-approve).\n"
         "\n"
         f"Read `{_REFERENCE_FILE_REL}` for the full tool reference and this\n"
         "project's live context — module map, hub files, project id, focus\n"

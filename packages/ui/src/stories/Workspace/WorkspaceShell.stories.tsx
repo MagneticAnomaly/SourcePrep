@@ -38,7 +38,7 @@ const SAMPLE_PROJECTS: ProjectSummary[] = [
   {
     id: 'p-sourceprep',
     name: 'SourcePrep',
-    path: '/Volumes/4TB-BAD/HumanAI/CoDRAG',
+    path: '/Users/dev/projects/my-app',
     mode: 'standalone',
     status: 'fresh',
     activity_status: 'active',

@@ -28,6 +28,7 @@ export interface FooterSection {
 
 export interface SiteFooterProps {
   productName?: string;
+  homeUrl?: string;
   logo?: React.ReactNode;
   sections?: FooterSection[];
   socials?: {
@@ -40,8 +41,22 @@ export interface SiteFooterProps {
   className?: string;
 }
 
+function resolveHomeHref(sections: FooterSection[], homeUrl?: string): string {
+  if (homeUrl) return homeUrl;
+  for (const section of sections) {
+    for (const link of section.links) {
+      if (link.label === 'Download' && link.href.endsWith('/download')) {
+        const base = link.href.slice(0, -'/download'.length);
+        return base || '/';
+      }
+    }
+  }
+  return '/';
+}
+
 export function SiteFooter({
   productName = 'SourcePrep',
+  homeUrl,
   logo = <Box className="w-5 h-5 text-primary" />,
   sections = defaultSections,
   socials,
@@ -49,6 +64,8 @@ export function SiteFooter({
   className = '',
 }: SiteFooterProps) {
   const currentYear = new Date().getFullYear();
+  const homeHref = resolveHomeHref(sections, homeUrl);
+  const gridColsClass = sections.length <= 2 ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-3';
 
   return (
     <footer className={`border-t border-border bg-surface ${className}`}>
@@ -57,39 +74,39 @@ export function SiteFooter({
           
           {/* Brand Column */}
           <div className="md:col-span-1 space-y-4">
-            <a href="/" className="flex items-center font-mono font-bold text-lg tracking-tight text-text hover:text-primary transition-colors">
+            <a href={homeHref} className="flex items-center font-mono font-bold text-lg tracking-tight text-text hover:text-primary transition-colors">
               {logo}
               {productName}
             </a>
             <Text className="text-sm text-text-muted leading-relaxed">
-              Give your AI access to the epistemic context it needs to understand your codebase.
+              Local code graph, semantic search, and project memory for AI coding tools.
             </Text>
             <div className="flex gap-4 pt-2">
               {socials?.twitter && (
-                <a href={socials.twitter} className="text-text-subtle hover:text-text transition-colors">
-                  <XIcon className="w-5 h-5" />
+                <a href={socials.twitter} aria-label="X" className="text-text-subtle hover:text-text transition-colors">
+                  <XIcon aria-hidden="true" className="w-5 h-5" />
                 </a>
               )}
               {socials?.github && (
-                <a href={socials.github} className="text-text-subtle hover:text-text transition-colors">
-                  <Github className="w-5 h-5" />
+                <a href={socials.github} aria-label="GitHub" className="text-text-subtle hover:text-text transition-colors">
+                  <Github aria-hidden="true" className="w-5 h-5" />
                 </a>
               )}
               {socials?.linkedin && (
-                <a href={socials.linkedin} className="text-text-subtle hover:text-text transition-colors">
-                  <Linkedin className="w-5 h-5" />
+                <a href={socials.linkedin} aria-label="LinkedIn" className="text-text-subtle hover:text-text transition-colors">
+                  <Linkedin aria-hidden="true" className="w-5 h-5" />
                 </a>
               )}
               {socials?.email && (
-                <a href={`mailto:${socials.email}`} className="text-text-subtle hover:text-text transition-colors">
-                  <Mail className="w-5 h-5" />
+                <a href={`mailto:${socials.email}`} aria-label="Email" className="text-text-subtle hover:text-text transition-colors">
+                  <Mail aria-hidden="true" className="w-5 h-5" />
                 </a>
               )}
             </div>
           </div>
 
           {/* Links Columns */}
-          <div className="md:col-span-3 grid grid-cols-2 sm:grid-cols-3 gap-8">
+          <div className={`md:col-span-3 grid ${gridColsClass} gap-8`}>
             {sections.map((section) => (
               <div key={section.title}>
                 <h3 className="text-sm font-semibold text-text mb-4">{section.title}</h3>
@@ -160,5 +177,5 @@ export function buildFooterSections(urls: {
 const defaultSections: FooterSection[] = buildFooterSections({
   home: 'https://sourceprep.io',
   docs: 'https://docs.sourceprep.io',
-  support: 'https://support.sourceprep.io',
+  support: 'https://sourceprep.io/support',
 });

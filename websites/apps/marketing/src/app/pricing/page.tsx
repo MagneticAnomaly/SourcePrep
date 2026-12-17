@@ -138,14 +138,6 @@ export default function Page() {
               </li>
               <li className="flex items-start gap-2">
                 <span className="text-success mt-0.5">&#10003;</span>
-                <span>SSO (Google, Okta, Microsoft Entra)</span>
-              </li>
-              <li className="flex items-start gap-2">
-                <span className="text-success mt-0.5">&#10003;</span>
-                <span>Role-based access and audit logs</span>
-              </li>
-              <li className="flex items-start gap-2">
-                <span className="text-success mt-0.5">&#10003;</span>
                 <span>Priority support channel</span>
               </li>
               <li className="flex items-start gap-2">
@@ -173,6 +165,14 @@ export default function Page() {
               <li className="flex items-start gap-2">
                 <span className="text-success mt-0.5">&#10003;</span>
                 <span><strong>Everything in Teams</strong></span>
+              </li>
+              <li className="flex items-start gap-2">
+                <span className="text-success mt-0.5">&#10003;</span>
+                <span>SSO (Google, Okta, Microsoft Entra)</span>
+              </li>
+              <li className="flex items-start gap-2">
+                <span className="text-success mt-0.5">&#10003;</span>
+                <span>Role-based access and audit logs</span>
               </li>
               <li className="flex items-start gap-2">
                 <span className="text-success mt-0.5">&#10003;</span>

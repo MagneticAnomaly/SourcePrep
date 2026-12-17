@@ -2,7 +2,7 @@
 
 import { Badge } from '@tremor/react';
 import { Box, Menu, Search, X } from 'lucide-react';
-import { useState, useEffect, type ReactNode } from 'react';
+import { useState, useEffect, useId, useRef, type ReactNode } from 'react';
 import { Button } from '../primitives/Button';
 
 export interface NavLink {
@@ -18,6 +18,7 @@ export interface SiteHeaderProps {
   links: NavLink[];
   actions?: ReactNode;
   searchPlaceholder?: string;
+  docsUrl?: string;
   onSearch?: (query: string) => void;
   className?: string;
   /**
@@ -47,13 +48,22 @@ export function SiteHeader({
   links,
   actions,
   searchPlaceholder = 'Search docs...',
+  docsUrl = 'https://docs.sourceprep.io',
   onSearch,
   className = '',
   mobileMenuContent,
   mobileBreakpoint = 'md',
 }: SiteHeaderProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const close = () => setMobileMenuOpen(false);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const desktopSearchId = useId();
+  const mobileSearchId = useId();
+  const close = (restoreFocus = false) => {
+    setMobileMenuOpen(false);
+    if (restoreFocus) {
+      requestAnimationFrame(() => menuButtonRef.current?.focus());
+    }
+  };
 
   // Body scroll lock while menu open
   useEffect(() => {
@@ -67,11 +77,11 @@ export function SiteHeader({
     };
   }, [mobileMenuOpen]);
 
-  // Esc to close
+  // Esc to close and return focus to trigger button
   useEffect(() => {
     if (!mobileMenuOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') close();
+      if (e.key === 'Escape') close(true);
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
@@ -93,7 +103,8 @@ export function SiteHeader({
     if (onSearch) {
       onSearch(query);
     } else {
-      window.location.href = `https://docs.sourceprep.io?q=${encodeURIComponent(query)}`;
+      const base = docsUrl.replace(/\/$/, '');
+      window.location.href = `${base}/search?q=${encodeURIComponent(query)}`;
     }
   };
 
@@ -103,7 +114,7 @@ export function SiteHeader({
   const desktopActionsClass = mobileBreakpoint === 'lg' ? 'hidden lg:flex' : 'hidden md:flex';
 
   const renderedSlot =
-    typeof mobileMenuContent === 'function' ? mobileMenuContent(close) : mobileMenuContent;
+    typeof mobileMenuContent === 'function' ? mobileMenuContent(() => close(true)) : mobileMenuContent;
 
   return (
     <header className={`sticky top-0 z-50 w-full border-b border-border bg-background/80 backdrop-blur-md ${className}`}>
@@ -120,7 +131,7 @@ export function SiteHeader({
             )}
           </a>
 
-          <nav className={`${desktopNavClass} items-center gap-6`}>
+          <nav aria-label="Primary" className={`${desktopNavClass} items-center gap-6`}>
             {links.map((link) => (
               <a
                 key={link.href}
@@ -137,19 +148,21 @@ export function SiteHeader({
 
         {/* Right: Actions & Mobile Toggle */}
         <div className="flex items-center gap-4">
-          <div className="hidden sm:block relative">
-            <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-text-subtle" />
+          <div role="search" className="hidden sm:block relative">
+            <label htmlFor={desktopSearchId} className="sr-only">
+              {searchPlaceholder}
+            </label>
+            <Search aria-hidden="true" className="absolute left-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-text-subtle" />
             <input
+              id={desktopSearchId}
               type="text"
               placeholder={searchPlaceholder}
+              autoCorrect="off"
+              autoCapitalize="none"
+              spellCheck={false}
               className="h-9 w-64 rounded-md border border-border bg-surface-raised pl-9 pr-4 text-sm text-text placeholder:text-text-subtle focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary transition-all"
               onKeyDown={(e) => e.key === 'Enter' && handleSearch(e.currentTarget.value)}
             />
-            <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
-              <kbd className="hidden rounded border border-border bg-surface px-1.5 font-mono text-[10px] font-medium text-text-subtle sm:inline-block">
-                ⌘K
-              </kbd>
-            </div>
           </div>
 
           <div className={`${desktopActionsClass} items-center gap-3`}>
@@ -157,6 +170,7 @@ export function SiteHeader({
           </div>
 
           <Button
+            ref={menuButtonRef}
             variant="ghost"
             size="icon"
             className={hamburgerClass}
@@ -180,17 +194,24 @@ export function SiteHeader({
             className={`absolute top-full left-0 w-full ${hamburgerClass} border-b border-border bg-background p-4 space-y-4 shadow-lg overflow-y-auto`}
             style={{ maxHeight: 'calc(100vh - 3.5rem)' }}
           >
-            <div className="relative mb-4">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-text-subtle" />
+            <div role="search" className="relative mb-4">
+              <label htmlFor={mobileSearchId} className="sr-only">
+                {searchPlaceholder}
+              </label>
+              <Search aria-hidden="true" className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-text-subtle" />
               <input
+                id={mobileSearchId}
                 type="text"
                 placeholder={searchPlaceholder}
+                autoCorrect="off"
+                autoCapitalize="none"
+                spellCheck={false}
                 className="h-10 w-full rounded-md border border-border bg-surface-raised pl-10 pr-4 text-sm text-text placeholder:text-text-subtle focus:border-primary focus:outline-none"
                 onKeyDown={(e) => e.key === 'Enter' && handleSearch(e.currentTarget.value)}
               />
             </div>
 
-            <nav className="flex flex-col space-y-3">
+            <nav aria-label="Primary" className="flex flex-col space-y-3">
               {links.map((link) => (
                 <a
                   key={link.href}

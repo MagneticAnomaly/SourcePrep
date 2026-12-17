@@ -91,10 +91,10 @@ const faqs: FAQItem[] = [
           signatures via Structural LOD. For tuning parameters (<code className="font-mono text-xs">k</code>,{' '}
           <code className="font-mono text-xs">max_chars</code>, path weights), see the{' '}
           <a
-            href={`${DOCS_URL}/how-it-works/compression`}
+            href={`${DOCS_URL}/how-it-works/context`}
             className="text-primary hover:underline underline-offset-4"
           >
-            compression and budget docs
+            context assembly and budget docs
           </a>
           .
         </p>
@@ -234,8 +234,9 @@ const faqs: FAQItem[] = [
         <p>
           Paid plans exist for packaging convenience and hosted team infrastructure: Pro ($29
           one-time, coming soon) adds signed installers, 12 months of automatic updates, and email
-          support; Teams ($9/seat/month, coming soon) adds a hosted shared repository index, SSO,
-          audit logs, and a priority support channel. See{' '}
+          support; Teams ($9/seat/month, coming soon) adds a hosted shared repository index and a
+          priority support channel; Enterprise ($24/seat/month, coming soon) adds SSO, role-based
+          access, audit logs, and air-gapped deployment. See{' '}
           <Link href="/pricing" className="text-primary hover:underline underline-offset-4">
             Pricing
           </Link>{' '}

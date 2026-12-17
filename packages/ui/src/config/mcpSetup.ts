@@ -5,7 +5,7 @@
  *
  * Ordering reflects the proposed integration taxonomy:
  *   CLIs — Claude Code primary, then Codex, then Gemini CLI
- *   IDEs — Cursor primary, then Windsurf, Antigravity, GitHub Copilot, Zed, Cline
+ *   IDEs — Cursor primary, then Devin Desktop (Windsurf), Antigravity, GitHub Copilot, Zed, Cline
  *
  * If you're adding a new integration, this is the only place to edit.
  */
@@ -19,17 +19,21 @@ export interface McpToolConfig {
   name: string;
   /** CLI agent vs IDE — drives which list/tab a tool appears in. */
   category: McpCategory;
-  /** Where the user puts the JSON. */
+  /** Where the user puts the JSON or TOML. */
   file: string;
   /** Extra hint about what `file` actually means (project root vs global, etc.). */
   fileHint: string;
-  /** Top-level key inside the JSON file (mcpServers / servers / context_servers). */
+  /** Top-level key inside the config file (mcpServers / servers / context_servers / mcp_servers). */
   serverKey: string;
   /** Optional caveat or permission/auto-approve note shown next to the config. */
   notes: string | null;
   /** True if this is the primary target for its category — drives "Primary" badge. */
   primary?: boolean;
-  /** The actual JSON snippet, as a real object so callers can JSON.stringify with their preferred indent. */
+  /** Optional non-JSON snippet (e.g. TOML) rendered instead of stringifying `config`. */
+  snippet?: string;
+  /** Optional one-line CLI registration command (e.g. `claude mcp add ...`). */
+  cliCommand?: string;
+  /** The actual config object, so JSON callers can JSON.stringify with their preferred indent. */
   config: object;
 }
 
@@ -40,13 +44,14 @@ export const MCP_TOOLS: McpToolConfig[] = [
     name: 'Claude Code',
     category: 'cli',
     primary: true,
-    file: '.claude/mcp.json',
-    fileHint: 'Project root (project-scoped) or ~/.claude/settings.json (global)',
-    serverKey: 'servers',
+    file: '.mcp.json',
+    fileHint: 'Project root (project-scoped) or run: claude mcp add --scope user prep -- prep mcp',
+    serverKey: 'mcpServers',
+    cliCommand: 'claude mcp add --scope user prep -- prep mcp',
     notes:
-      'Add "permissions": { "allow": ["mcp__prep"] } to settings.json to auto-approve all SourcePrep tools. Or run: claude mcp add prep -- prep mcp. Same JSON works for Claude Desktop — drop it into ~/Library/Application Support/Claude/claude_desktop_config.json (macOS) or %APPDATA%/Claude/ (Windows) under "mcpServers" instead of "servers".',
+      'Add "permissions": { "allow": ["mcp__prep"] } to .claude/settings.json to auto-approve SourcePrep tools, or run: claude mcp add --scope user prep -- prep mcp. Same "mcpServers" block works for Claude Desktop in ~/Library/Application Support/Claude/claude_desktop_config.json (macOS) or %APPDATA%/Claude/claude_desktop_config.json (Windows).',
     config: {
-      servers: {
+      mcpServers: {
         prep: { command: 'prep', args: ['mcp'] },
       },
     },
@@ -55,10 +60,12 @@ export const MCP_TOOLS: McpToolConfig[] = [
     id: 'openai-codex',
     name: 'OpenAI Codex',
     category: 'cli',
-    file: 'MCP config or AGENTS.md',
-    fileHint: 'Codex reads AGENTS.md natively',
-    serverKey: 'mcpServers',
-    notes: 'Codex also reads AGENTS.md — SourcePrep can auto-generate this file.',
+    file: '~/.codex/config.toml',
+    fileHint: 'Global ~/.codex/config.toml or project .codex/config.toml',
+    serverKey: 'mcp_servers',
+    cliCommand: 'codex mcp add prep -- prep mcp',
+    snippet: '[mcp_servers.prep]\ncommand = "prep"\nargs = ["mcp"]',
+    notes: 'AGENTS.md holds project instructions (SourcePrep can auto-generate it), while MCP servers register in config.toml or via codex mcp add.',
     config: {
       mcpServers: {
         prep: { command: 'prep', args: ['mcp'] },
@@ -72,7 +79,7 @@ export const MCP_TOOLS: McpToolConfig[] = [
     file: '~/.gemini/settings.json',
     fileHint: 'Global config',
     serverKey: 'mcpServers',
-    notes: '"trust": true auto-approves tool calls. Safe for SourcePrep (read-only tools).',
+    notes: '"trust": true auto-approves tool calls. SourcePrep never edits your source files or runs shell commands; prep_observe and prep_concepts save notes to SourcePrep\'s own local store.',
     config: {
       mcpServers: {
         prep: { command: 'prep', args: ['mcp'], trust: true },
@@ -100,10 +107,10 @@ export const MCP_TOOLS: McpToolConfig[] = [
     id: 'windsurf',
     name: 'Devin Desktop (Windsurf)',
     category: 'ide',
-    file: '.windsurf/mcp.json',
-    fileHint: 'Project root',
+    file: '~/.codeium/windsurf/mcp_config.json',
+    fileHint: 'Global Windsurf MCP config (%USERPROFILE%\\.codeium\\windsurf\\mcp_config.json on Windows)',
     serverKey: 'mcpServers',
-    notes: 'Devin Desktop (formerly Windsurf) continues to read .windsurf/mcp.json.',
+    notes: 'Devin Desktop (formerly Windsurf) reads ~/.codeium/windsurf/mcp_config.json.',
     config: {
       mcpServers: {
         prep: { command: 'prep', args: ['mcp'], disabled: false },
@@ -177,7 +184,7 @@ export function getMcpTool(id: string): McpToolConfig | undefined {
   return MCP_TOOLS.find((t) => t.id === id);
 }
 
-/** Format a tool's `config` object as a pretty-printed JSON string for display. */
+/** Format a tool's config snippet (TOML when provided, otherwise pretty-printed JSON). */
 export function mcpConfigAsString(tool: McpToolConfig, indent = 2): string {
-  return JSON.stringify(tool.config, null, indent);
+  return tool.snippet ?? JSON.stringify(tool.config, null, indent);
 }

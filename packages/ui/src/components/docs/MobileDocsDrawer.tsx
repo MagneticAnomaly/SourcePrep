@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useId, useRef } from 'react';
 import { Search } from 'lucide-react';
 import { DocsSidebarNav, type DocNode } from './DocsSidebarNav';
 import type { NavLink } from '../site/SiteHeader';
@@ -26,11 +26,19 @@ export function MobileDocsDrawer({
   searchPlaceholder = 'Search documentation...',
 }: MobileDocsDrawerProps) {
   const searchRef = useRef<HTMLInputElement>(null);
+  const searchId = useId();
 
-  // Autofocus search on open
+  // Autofocus search on open and handle Esc to close
   useEffect(() => {
     searchRef.current?.focus();
-  }, []);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
 
   const handleSearchKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key !== 'Enter') return;
@@ -57,13 +65,20 @@ export function MobileDocsDrawer({
         aria-label="Documentation navigation"
       >
         {/* Search */}
-        <div className="border-b border-border bg-background p-4">
+        <div role="search" className="border-b border-border bg-background p-4">
           <div className="relative">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-text-subtle" />
+            <label htmlFor={searchId} className="sr-only">
+              {searchPlaceholder}
+            </label>
+            <Search aria-hidden="true" className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-text-subtle" />
             <input
+              id={searchId}
               ref={searchRef}
               type="text"
               placeholder={searchPlaceholder}
+              autoCorrect="off"
+              autoCapitalize="none"
+              spellCheck={false}
               className="h-10 w-full rounded-md border border-border bg-surface-raised pl-10 pr-4 text-sm text-text placeholder:text-text-subtle focus:border-primary focus:outline-none"
               onKeyDown={handleSearchKey}
             />
@@ -71,7 +86,7 @@ export function MobileDocsDrawer({
         </div>
 
         {/* Scrollable tree */}
-        <nav className="flex-1 overflow-y-auto p-4">
+        <nav aria-label="Documentation" className="flex-1 overflow-y-auto p-4">
           <DocsSidebarNav items={items} className="w-full" onLinkClick={onClose} />
         </nav>
 

@@ -324,7 +324,7 @@ export const PANEL_REGISTRY: PanelDefinition[] = [
     category: 'status',
     closeable: true,
     resizable: true,
-    docsUrl: 'https://docs.sourceprep.io/guides/model-advisor',
+    docsUrl: undefined,
     devOnly: true,
   },
   {

@@ -220,7 +220,7 @@ export function registerCommands(
           'Manage Licenses'
         );
         if (action === 'Manage Licenses') {
-          vscode.env.openExternal(vscode.Uri.parse('https://sourceprep.io/account'));
+          vscode.env.openExternal(vscode.Uri.parse('https://sourceprep.io/pricing'));
         }
       } else {
         vscode.window.showErrorMessage(`Activation failed: ${err instanceof Error ? err.message : String(err)}`);

@@ -18,14 +18,14 @@ export const docsSidebar: DocNode[] = [
     title: 'How It Works',
     href: '',
     children: [
-      { title: 'Knowledge', href: '/how-it-works/indexing' },
+      { title: 'Knowledge & Indexing', href: '/how-it-works/indexing' },
       { title: 'Code Graph', href: '/how-it-works/code-graph' },
       { title: 'Graph Enrichment', href: '/how-it-works/graph-enrichment' },
       { title: 'Context Assembly', href: '/how-it-works/context' },
       { title: 'Built-in Embeddings', href: '/how-it-works/embeddings' },
       { title: 'Context Compression', href: '/how-it-works/compression' },
       { title: 'Smart Search', href: '/how-it-works/smart-search' },
-      { title: 'Local LLM Setup', href: '/how-it-works/dynamic-model-loading' },
+      { title: 'Dynamic Model Loading', href: '/how-it-works/dynamic-model-loading' },
     ],
   },
   {
@@ -57,15 +57,6 @@ export const docsSidebar: DocNode[] = [
       { title: 'Audit Enrichment', href: '/guides/audit-enrichment' },
       { title: 'BYOK Batch Processing', href: '/guides/byok-batching' },
       { title: 'Cloud Concurrency Discovery', href: '/guides/concurrency-discovery' },
-      { title: 'Team Sync', href: '/guides/team-sync' },
-    ],
-  },
-  {
-    title: 'Deployment',
-    href: '/guides/team-sync',
-    children: [
-      { title: 'Team Sync (CI/CD)', href: '/guides/team-sync' },
-      { title: 'Enterprise Deploy', href: '/guides/enterprise-deploy' },
     ],
   },
   {
@@ -73,9 +64,9 @@ export const docsSidebar: DocNode[] = [
     href: '/mcp',
     children: [
       { title: 'MCP Server', href: '/mcp' },
-      { title: 'IDEs (Cursor, Windsurf, VS Code)', href: '/mcp/ides' },
+      { title: 'IDEs (Cursor, Devin Desktop (Windsurf), VS Code)', href: '/mcp/ides' },
       { title: 'Terminal (Claude Code, Codex, Gemini)', href: '/mcp/terminal' },
-      { title: 'Paperclip Plugin', href: '/mcp/paperclip' },
+      { title: 'Paperclip Plugin (Alpha)', href: '/mcp/paperclip' },
     ],
   },
   {

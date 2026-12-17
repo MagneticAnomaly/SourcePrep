@@ -31,6 +31,7 @@ interface ResolvedSnippet {
   file: string;
   pathHint: string;
   json: string;
+  cliCommand?: string;
 }
 
 function buildStaticSnippet(tool: McpToolConfig): ResolvedSnippet {
@@ -38,6 +39,7 @@ function buildStaticSnippet(tool: McpToolConfig): ResolvedSnippet {
     file: tool.file,
     pathHint: tool.fileHint,
     json: mcpConfigAsString(tool),
+    cliCommand: tool.cliCommand,
   };
 }
 
@@ -73,7 +75,8 @@ export function McpSnippetCard({
       setSnippet({
         file: res.file,
         pathHint: res.path_hint ?? tool.fileHint,
-        json: JSON.stringify(res.config, null, 2),
+        json: tool.snippet ?? JSON.stringify(res.config, null, 2),
+        cliCommand: tool.cliCommand,
       });
     });
     return () => {
@@ -125,14 +128,25 @@ export function McpSnippetCard({
         <div className="text-text-muted/70 italic">{snippet.pathHint}</div>
       </div>
 
+      {snippet.cliCommand && (
+        <div className="text-xs space-y-1">
+          <div className="text-text-muted">CLI command:</div>
+          <pre className="font-mono bg-muted/50 rounded-md px-3 py-2 overflow-x-auto border border-border/50">
+            {snippet.cliCommand}
+          </pre>
+        </div>
+      )}
+
       <div className="relative">
         <pre className="text-xs font-mono bg-muted/50 rounded-md p-3 overflow-x-auto border border-border/50 max-h-64">
           {snippet.json}
         </pre>
         <button
+          type="button"
           onClick={handleCopy}
           className="absolute top-2 right-2 p-1.5 rounded bg-background/80 hover:bg-background border border-border/50 transition-colors"
           title="Copy to clipboard"
+          aria-label="Copy configuration snippet"
         >
           {copied ? (
             <Check size={12} className="text-green-500" />

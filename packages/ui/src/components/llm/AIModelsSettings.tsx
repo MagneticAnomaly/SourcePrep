@@ -1224,19 +1224,19 @@ export function AIModelsSettings({
         <Info className="w-5 h-5 text-info shrink-0 mt-0.5" />
         <div>
           <div className="flex items-center justify-between mb-2">
-            <h4 className="text-sm font-semibold font-mono text-text">Model Recommendations (Ollama)</h4>
-            <a href="https://docs.sourceprep.io/guides/model-advisor" target="_blank" rel="noreferrer" className="text-xs text-primary hover:underline">Setup Advisor →</a>
+            <h4 className="text-sm font-semibold font-mono text-text">Model Recommendations</h4>
+            <a href="https://docs.sourceprep.io/guides/models" target="_blank" rel="noreferrer" className="text-xs text-primary hover:underline">Model Guide →</a>
           </div>
           <ul className="text-xs text-text-muted space-y-1.5 list-disc pl-4">
             <li><strong>Embedding:</strong> nomic-embed-text-v1.5 (Built-in ONNX — no Ollama needed)</li>
             <li>
-              <strong>Fast:</strong> <a href="https://ollama.com/library/qwen3" target="_blank" rel="noreferrer" className="text-primary hover:underline">qwen3:8b</a> (5.2GB) — strong quality for fast tasks. Alt: qwen3:14b (9.3GB) for better output
+              <strong>Fast:</strong> <code className="font-mono">gemini-3-flash-preview:cloud</code> (cloud) or <code className="font-mono">gemma3:12b</code> (local air-gapped)
             </li>
             <li>
-              <strong>Thinking:</strong> <a href="https://ollama.com/library/qwen3" target="_blank" rel="noreferrer" className="text-primary hover:underline">qwen3:8b</a> (5.2GB) — strong reasoning. Alt: qwen3:14b (9.3GB) or qwen3:30b MoE (19GB) for better quality
+              <strong>Thinking:</strong> <code className="font-mono">kimi-k2.5:cloud</code> (cloud) or <code className="font-mono">gemma3:27b</code> (local air-gapped)
             </li>
-            <li><strong>Code:</strong> <a href="https://ollama.com/library/qwen3-coder" target="_blank" rel="noreferrer" className="text-primary hover:underline">qwen3-coder:30b</a> MoE (19GB, 3.3B active) — best code model. Alt: qwen2.5-coder:7b (optional — falls back to Fast model)</li>
-            <li><strong>Swarm Coordinator:</strong> Gemini 3 Flash or any fast, JSON-reliable cloud model. Used to plan clusters and synthesize domain modules during Deep Enrichment. Optional — falls back to Thinking Model.</li>
+            <li><strong>Code:</strong> <code className="font-mono">qwen3-coder-next:cloud</code> (cloud) or <code className="font-mono">qwen3-coder:30b</code> (local — optional, falls back to Fast model)</li>
+            <li><strong>Swarm Coordinator:</strong> <code className="font-mono">gemini-3-flash-preview:cloud</code> or <code className="font-mono">gemma3:27b</code>. Plans clusters and synthesizes domain modules during Deep Enrichment. Optional — falls back to Thinking model.</li>
             <li><strong>Compression:</strong> LOD extracts code at configurable detail levels (no model needed)</li>
           </ul>
         </div>

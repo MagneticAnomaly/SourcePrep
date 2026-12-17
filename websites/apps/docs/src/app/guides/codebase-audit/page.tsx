@@ -1,12 +1,15 @@
-'use client';
-
 import { AnimatedCLI, auditPrSanityCheckDemo } from '../../../components/cli-demos';
 import { AnchorHeading } from '../../../components/AnchorHeading';
 import { DemoAuditPanelWithFindings, DemoOpportunitiesWithItems } from '../../../components/demos';
 
+export const metadata = {
+  title: 'Codebase Audit — SourcePrep Docs',
+  description: 'Run deterministic structural scans, 11 trace-graph analyzers, and optional LLM markdown synthesis via prep_audit and the audit pipeline stage.',
+};
+
 export default function Page() {
   return (
-    <main className="min-h-screen bg-background text-text">
+    <div className="min-h-screen bg-background text-text">
       <div className="mx-auto max-w-3xl px-6 pb-16 pt-0">
         <a href="/" className="text-sm text-text-muted">
           ← Back to Docs
@@ -16,31 +19,22 @@ export default function Page() {
           Codebase Audit
         </h1>
         <p className="mt-4 text-xl text-text-muted">
-          Autonomous codebase health analysis powered by the trace graph.
-          Get architecture reports, gap analysis, tech debt summaries, and
-          actionable recommendations — all generated from your existing
-          enrichment data.
+          Structural codebase health checks powered by the trace graph — dependency cycles, hub bottlenecks, architecture findings, and prioritized opportunities built from existing index data.
         </p>
 
         <div className="mt-12 prose max-w-none">
           <AnchorHeading id="overview" level="h2">Overview</AnchorHeading>
           <p>
-            AutoAudit analyzes your trace graph (nodes, edges, augmentations,
-            epistemic enrichment, modules, and atlas) to produce structured
-            findings and optional LLM-generated reports. It is a finalize pipeline
-            stage (stage 14 of 15, running in finalize wave 2 after deep enrichment),
-            so it runs automatically when the project&apos;s finalize group is set to
-            auto &mdash; and you can also re-trigger it on demand via the dashboard Audit
-            panel, the MCP <code>prep_audit</code> tool, or the REST stage-run endpoint.
+            Codebase Audit inspects your trace graph (nodes, edges, enrichments, module clusters, and atlas) to produce structured findings and optional LLM-written reports. The full audit runs as finalize pipeline stage <code>audit</code> (stage 14 of 15, after deep enrichment). When project auto-run is enabled (<code>config.auto_rebuild.enabled</code>) alongside <code>audit_config.auto_run_after_deep</code>, the audit stage runs automatically after deep enrichment completes. You can also run audits on demand through the dashboard Audit tab, the MCP <code>prep_audit</code> tool, or the REST stage-run endpoint.
           </p>
           <p className="mt-4">
-            <strong>AutoAudit V2</strong> transforms SourcePrep from a "passive observer" into an "active taskmaster". Findings are categorized into flat tabs (Architecture, Quality, Coverage, Tech Debt), prioritized, and include concrete actionable items. You can select findings and click <strong>"Copy AI Command"</strong> to instantly hand off the context assembly to your AI via MCP.
+            Findings are grouped into category tabs (Architecture, Quality, Coverage, Tech Debt), prioritized, and paired with concrete next actions so you can inspect issues or copy an MCP handoff command for your coding agent.
           </p>
 
           <div className="not-prose">
             <DemoAuditPanelWithFindings />
             <p className="text-xs text-text-subtle italic -mt-4">
-              Live preview: AutoAudit findings organized by severity and category with AI handoff.
+              Live preview: Codebase Audit findings organized by severity and category.
             </p>
           </div>
 
@@ -48,17 +42,15 @@ export default function Page() {
             <h3 className="text-lg font-semibold">Two Tiers</h3>
             <div className="mt-4 grid gap-4 sm:grid-cols-2">
               <div className="rounded-lg border border-border p-4">
-                <div className="font-mono text-sm text-primary">Tier 1 — Analyzers</div>
+                <div className="font-mono text-sm text-primary">Tier 1 — Structural Scan &amp; Analyzers</div>
                 <p className="mt-2 text-sm text-text-muted">
-                  Pure graph queries. No LLM needed. Runs in &lt;2 seconds.
-                  Produces structured findings (JSON).
+                  Deterministic graph queries with no LLM call required for this step. <code>prep_audit</code> (<code>action=&quot;scan&quot;</code>) checks 4 structural categories, and the 11 built-in analyzers run via <code>action=&quot;verify&quot;</code>, pipeline stage <code>audit</code>, or <code>prep opportunities</code>.
                 </p>
               </div>
               <div className="rounded-lg border border-border p-4">
                 <div className="font-mono text-sm text-primary">Tier 2 — Synthesis</div>
                 <p className="mt-2 text-sm text-text-muted">
-                  LLM-generated markdown reports. Uses your configured large
-                  model. Produces 5 documents.
+                  LLM-generated markdown reports produced during pipeline stage <code>audit</code> using your configured large model. Produces 5 summary and architecture documents.
                 </p>
               </div>
             </div>
@@ -68,11 +60,9 @@ export default function Page() {
 
           <AnchorHeading id="cli" level="h3">CLI</AnchorHeading>
           <p>
-            Audits are triggered via the MCP <code>prep_audit</code> tool, the REST API,
-            or the dashboard&apos;s Audit panel — not a direct CLI command. To read findings
-            from the most recent run from a terminal, use <code>prep opportunities</code>:
+            Audits run via the MCP <code>prep_audit</code> tool, the REST API, or the dashboard&apos;s Audit view — not a standalone CLI scan subcommand. To read or export findings from the latest audit in your terminal, use <code>prep opportunities</code>:
           </p>
-          <pre className="rounded-lg bg-surface-raised p-4"><code>{`# List actionable findings from the latest audit
+          <pre className="rounded-lg bg-surface-raised border border-border p-4"><code>{`# List actionable findings from the latest audit
 prep opportunities
 
 # Filter by minimum priority
@@ -88,50 +78,55 @@ prep opportunities --priority P0 --format ai_prompt`}</code></pre>
             <AnimatedCLI script={auditPrSanityCheckDemo} />
           </div>
           <p className="text-xs text-text-muted text-center italic mt-2">
-            What a PR-sanity audit looks like when an agent calls <code>prep_audit</code> mid-review.
+            Preview of an agent session using SourcePrep MCP tools alongside a <code>prep_audit</code> check.
           </p>
 
           <AnchorHeading id="mcp" level="h3">MCP Tool</AnchorHeading>
           <p>
-            One MCP tool, <code className="text-primary">prep_audit</code>, exposes all audit functionality
-            across Cursor, Windsurf, Claude Code, and any MCP-compatible editor. The behavior is
-            selected via the <code>action</code> parameter:
+            <code className="text-primary">prep_audit</code> exposes structural scanning, verification, lint enrichment, and audit report access across Cursor, Devin Desktop (Windsurf), Claude Code, and any MCP-compatible client. Select the operation with <code>action</code>:
           </p>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-border">
-                  <th className="py-2 pr-4 text-left font-semibold">Action</th>
-                  <th className="py-2 text-left font-semibold">What it does</th>
+                  <th scope="col" className="py-2 pr-4 text-left font-semibold">Action</th>
+                  <th scope="col" className="py-2 text-left font-semibold">What it does</th>
                 </tr>
               </thead>
               <tbody className="text-text-muted">
                 <tr className="border-b border-border/50">
                   <td className="py-2 pr-4 font-mono text-xs">scan (default)</td>
-                  <td className="py-2 text-xs">Run analyzers and return structured findings. Set <code>synthesize: true</code> to also generate LLM reports.</td>
-                </tr>
-                <tr className="border-b border-border/50">
-                  <td className="py-2 pr-4 font-mono text-xs">report</td>
-                  <td className="py-2 text-xs">Read a specific generated report by name (<code>AUDIT_SUMMARY</code>, <code>ARCHITECTURE_ANALYSIS</code>, <code>GAP_ANALYSIS</code>, <code>COMPONENT_INVENTORY</code>, <code>TECH_DEBT_REPORT</code>).</td>
-                </tr>
-                <tr className="border-b border-border/50">
-                  <td className="py-2 pr-4 font-mono text-xs">refactor</td>
-                  <td className="py-2 text-xs">Context-assembly handoff. Pass <code>finding_ids</code> (e.g. <code>["ARCH-1", "QUAL-2"]</code>) and get back the structural trace graph for all affected files, priming the AI for an immediate refactor.</td>
+                  <td className="py-2 text-xs">Runs structural graph checks across 4 categories (<code>coupling</code>, <code>cycles</code>, <code>hub_concentration</code>, <code>concept_violation</code>), with optional <code>scope</code> and <code>category</code> filters.</td>
                 </tr>
                 <tr className="border-b border-border/50">
                   <td className="py-2 pr-4 font-mono text-xs">verify</td>
-                  <td className="py-2 text-xs">Re-run a named subset of <code>analyzers</code> to confirm recent edits actually resolved the finding.</td>
+                  <td className="py-2 text-xs">Runs a named subset of the 11 deterministic <code>analyzers</code> (such as <code>large_files</code> or <code>circular_deps</code>) to confirm whether edits resolved findings.</td>
+                </tr>
+                <tr className="border-b border-border/50">
+                  <td className="py-2 pr-4 font-mono text-xs">report</td>
+                  <td className="py-2 text-xs">Reads a generated report by name (<code>AUDIT_SUMMARY</code>, <code>ARCHITECTURE_ANALYSIS</code>, <code>GAP_ANALYSIS</code>, <code>COMPONENT_INVENTORY</code>, <code>TECH_DEBT_REPORT</code>).</td>
+                </tr>
+                <tr className="border-b border-border/50">
+                  <td className="py-2 pr-4 font-mono text-xs">refactor</td>
+                  <td className="py-2 text-xs">Assembles structural trace context for specified <code>finding_ids</code> (for example <code>[&quot;ARCH-1&quot;, &quot;QUAL-2&quot;]</code>) before modifying code.</td>
+                </tr>
+                <tr className="border-b border-border/50">
+                  <td className="py-2 pr-4 font-mono text-xs">advise</td>
+                  <td className="py-2 text-xs">Returns model and pipeline recommendations tailored to the indexed repository.</td>
+                </tr>
+                <tr className="border-b border-border/50">
+                  <td className="py-2 pr-4 font-mono text-xs">roadmap</td>
+                  <td className="py-2 text-xs">Builds a staged remediation plan from audit findings (supports optional <code>tier</code> filter).</td>
                 </tr>
                 <tr>
                   <td className="py-2 pr-4 font-mono text-xs">antibodies</td>
-                  <td className="py-2 text-xs">List immune-system defenses derived from concept assertions.</td>
+                  <td className="py-2 text-xs">Lists constraint checks derived from recorded concept assertions.</td>
                 </tr>
               </tbody>
             </table>
           </div>
           <p className="mt-4">
-            Findings can also be passed in via the <code>findings</code> parameter to enrich
-            external lint output (ruff, eslint, semgrep, SARIF) with structural context — see the{' '}
+            You can also pass external linter findings via the <code>findings</code> parameter to enrich ruff, eslint, semgrep, or SARIF output with structural context — see the{' '}
             <a href="/guides/audit-enrichment" className="text-primary hover:underline">Audit Enrichment guide</a>.
           </p>
 
@@ -140,36 +135,36 @@ prep opportunities --priority P0 --format ai_prompt`}</code></pre>
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-border">
-                  <th className="py-2 pr-4 text-left font-semibold">Method</th>
-                  <th className="py-2 pr-4 text-left font-semibold">Endpoint</th>
-                  <th className="py-2 text-left font-semibold">Purpose</th>
+                  <th scope="col" className="py-2 pr-4 text-left font-semibold">Method</th>
+                  <th scope="col" className="py-2 pr-4 text-left font-semibold">Endpoint</th>
+                  <th scope="col" className="py-2 text-left font-semibold">Purpose</th>
                 </tr>
               </thead>
               <tbody className="text-text-muted">
                 <tr className="border-b border-border/50">
                   <td className="py-2 pr-4 font-mono text-xs">POST</td>
                   <td className="py-2 pr-4 font-mono text-xs">/projects/&#123;id&#125;/pipeline/stages/audit/run</td>
-                  <td className="py-2 text-xs">Trigger audit as a finalize stage through the orchestrator (runs Tier 1, then attempts Tier 2 synthesis; Tier 2 is skipped only on synthesis failure)</td>
+                  <td className="py-2 text-xs">Triggers the <code>audit</code> finalize stage through the orchestrator (runs all 11 deterministic analyzers, then attempts LLM synthesis if configured)</td>
                 </tr>
                 <tr className="border-b border-border/50">
                   <td className="py-2 pr-4 font-mono text-xs">GET</td>
                   <td className="py-2 pr-4 font-mono text-xs">/projects/&#123;id&#125;/audit/status</td>
-                  <td className="py-2 text-xs">Check progress and last run metadata</td>
+                  <td className="py-2 text-xs">Checks progress and last run metadata</td>
                 </tr>
                 <tr className="border-b border-border/50">
                   <td className="py-2 pr-4 font-mono text-xs">GET</td>
                   <td className="py-2 pr-4 font-mono text-xs">/projects/&#123;id&#125;/audit/findings</td>
-                  <td className="py-2 text-xs">Raw structured findings (filterable)</td>
+                  <td className="py-2 text-xs">Returns raw structured findings (filterable)</td>
                 </tr>
                 <tr className="border-b border-border/50">
                   <td className="py-2 pr-4 font-mono text-xs">GET</td>
                   <td className="py-2 pr-4 font-mono text-xs">/projects/&#123;id&#125;/audit/reports</td>
-                  <td className="py-2 text-xs">List generated report documents</td>
+                  <td className="py-2 text-xs">Lists generated report documents</td>
                 </tr>
                 <tr>
                   <td className="py-2 pr-4 font-mono text-xs">GET</td>
                   <td className="py-2 pr-4 font-mono text-xs">/projects/&#123;id&#125;/audit/report/&#123;name&#125;</td>
-                  <td className="py-2 text-xs">Read a specific report</td>
+                  <td className="py-2 text-xs">Reads a specific report</td>
                 </tr>
               </tbody>
             </table>
@@ -177,23 +172,22 @@ prep opportunities --priority P0 --format ai_prompt`}</code></pre>
 
           <AnchorHeading id="analyzers" level="h2">Built-in Analyzers</AnchorHeading>
           <p>
-            AutoAudit ships with 11 analyzers. Each reads the trace graph and
-            produces structured findings — no LLM, no side effects.
+            The audit pipeline includes 11 deterministic analyzers. Each queries the trace graph and emits structured findings without calling an LLM:
           </p>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-border">
-                  <th className="py-2 pr-4 text-left font-semibold">Analyzer</th>
-                  <th className="py-2 pr-4 text-left font-semibold">Category</th>
-                  <th className="py-2 text-left font-semibold">What It Finds</th>
+                  <th scope="col" className="py-2 pr-4 text-left font-semibold">Analyzer</th>
+                  <th scope="col" className="py-2 pr-4 text-left font-semibold">Category</th>
+                  <th scope="col" className="py-2 text-left font-semibold">What it checks</th>
                 </tr>
               </thead>
               <tbody className="text-text-muted">
                 <tr className="border-b border-border/50">
                   <td className="py-2 pr-4 font-mono text-xs">large_files</td>
                   <td className="py-2 pr-4 text-xs">size</td>
-                  <td className="py-2 text-xs">Files over configurable line thresholds</td>
+                  <td className="py-2 text-xs">Files over configurable byte thresholds</td>
                 </tr>
                 <tr className="border-b border-border/50">
                   <td className="py-2 pr-4 font-mono text-xs">circular_deps</td>
@@ -213,17 +207,17 @@ prep opportunities --priority P0 --format ai_prompt`}</code></pre>
                 <tr className="border-b border-border/50">
                   <td className="py-2 pr-4 font-mono text-xs">dead_code</td>
                   <td className="py-2 pr-4 text-xs">quality</td>
-                  <td className="py-2 text-xs">Files with zero importers that aren&apos;t entry points</td>
+                  <td className="py-2 text-xs">Files with zero importers that are not entry points</td>
                 </tr>
                 <tr className="border-b border-border/50">
                   <td className="py-2 pr-4 font-mono text-xs">duplicate_logic</td>
                   <td className="py-2 pr-4 text-xs">quality</td>
-                  <td className="py-2 text-xs">Files with suspiciously similar summaries (Jaccard)</td>
+                  <td className="py-2 text-xs">Files with high summary similarity (Jaccard)</td>
                 </tr>
                 <tr className="border-b border-border/50">
                   <td className="py-2 pr-4 font-mono text-xs">tech_debt</td>
                   <td className="py-2 pr-4 text-xs">quality</td>
-                  <td className="py-2 text-xs">Aggregated tech debt from epistemic enrichment</td>
+                  <td className="py-2 text-xs">Aggregated tech debt from file enrichment</td>
                 </tr>
                 <tr className="border-b border-border/50">
                   <td className="py-2 pr-4 font-mono text-xs">staleness</td>
@@ -251,9 +245,7 @@ prep opportunities --priority P0 --format ai_prompt`}</code></pre>
 
           <AnchorHeading id="reports" level="h2">Generated Reports</AnchorHeading>
           <p>
-            When you run an audit with <code>synthesize: true</code> (via the MCP
-            <code>prep_audit</code> tool or the REST API), an LLM generates 5 markdown
-            documents from the findings:
+            When pipeline stage <code>audit</code> runs with synthesis enabled (via the dashboard Audit panel, <code>POST /projects/&#123;id&#125;/pipeline/stages/audit/run</code>, or <code>audit_config.auto_synthesize</code>), an LLM generates 5 markdown documents from the findings:
           </p>
           <ul className="list-disc pl-6 space-y-2">
             <li><strong>AUDIT_SUMMARY</strong> — Health grade (A–F), critical findings, top recommendations</li>
@@ -265,7 +257,7 @@ prep opportunities --priority P0 --format ai_prompt`}</code></pre>
 
           <AnchorHeading id="output-location" level="h2">Output Location</AnchorHeading>
           <p>All audit output is stored inside the project&apos;s index directory:</p>
-          <pre className="rounded-lg bg-surface-raised p-4"><code>{`# Standalone mode (default):
+          <pre className="rounded-lg bg-surface-raised border border-border p-4"><code>{`# Standalone mode (default):
 ~/.local/share/sourceprep/projects/{project-id}/audit/
   ├── findings.json            # Raw structured findings
   ├── audit_manifest.json      # Run metadata (timestamps, counts)
@@ -279,29 +271,35 @@ prep opportunities --priority P0 --format ai_prompt`}</code></pre>
 /path/to/project/.sourceprep/audit/
   └── (same files)`}</code></pre>
           <p>
-            These files are served via the audit REST API (GET <code>/projects/&#123;id&#125;/audit/reports</code>,
-            GET <code>/projects/&#123;id&#125;/audit/report/&#123;name&#125;</code>) and through the MCP
-            <code>prep_audit</code> tool with action <code>report</code>, so your AI tools can
-            retrieve them by name. (In embedded mode the <code>.sourceprep/audit/</code> directory
-            is excluded from the walker, so reports are not surfaced via <code>prep_search</code>.)
+            These files are served via the audit REST API (<code>GET /projects/&#123;id&#125;/audit/reports</code>,{' '}
+            <code>GET /projects/&#123;id&#125;/audit/report/&#123;name&#125;</code>) and through the MCP{' '}
+            <code>prep_audit</code> tool with <code>action=&quot;report&quot;</code>, so your AI tools can retrieve them by name. (In embedded mode the <code>.sourceprep/audit/</code> directory is excluded from the walker, so reports are not surfaced via <code>prep_search</code>.)
           </p>
 
           <AnchorHeading id="settings" level="h2">Settings</AnchorHeading>
           <p>
-            Audit behavior is configurable via the <code>audit_config</code> section in
-            <code>ui_config.json</code> (edit the file directly; thresholds are read at
-            audit-run time):
+            Audit behavior is configured in the <code>audit_config</code> block of <code>ui_config.json</code> (read at audit-run time):
           </p>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-border">
-                  <th className="py-2 pr-4 text-left font-semibold">Setting</th>
-                  <th className="py-2 pr-4 text-left font-semibold">Default</th>
-                  <th className="py-2 text-left font-semibold">Description</th>
+                  <th scope="col" className="py-2 pr-4 text-left font-semibold">Setting</th>
+                  <th scope="col" className="py-2 pr-4 text-left font-semibold">Default</th>
+                  <th scope="col" className="py-2 text-left font-semibold">Description</th>
                 </tr>
               </thead>
               <tbody className="text-text-muted">
+                <tr className="border-b border-border/50">
+                  <td className="py-2 pr-4 font-mono text-xs">auto_run_after_deep</td>
+                  <td className="py-2 pr-4 text-xs">false</td>
+                  <td className="py-2 text-xs">Run the 11 Tier 1 analyzers automatically after deep enrichment completes when <code>config.auto_rebuild.enabled</code> is true</td>
+                </tr>
+                <tr className="border-b border-border/50">
+                  <td className="py-2 pr-4 font-mono text-xs">auto_synthesize</td>
+                  <td className="py-2 pr-4 text-xs">false</td>
+                  <td className="py-2 text-xs">Also generate the 5 LLM markdown reports during automated audit runs</td>
+                </tr>
                 <tr className="border-b border-border/50">
                   <td className="py-2 pr-4 font-mono text-xs">large_file_threshold_bytes</td>
                   <td className="py-2 pr-4 text-xs">80,000</td>
@@ -329,22 +327,22 @@ prep opportunities --priority P0 --format ai_prompt`}</code></pre>
           <div className="not-prose">
             <DemoOpportunitiesWithItems />
             <p className="text-xs text-text-subtle italic -mt-4">
-              Live preview: Opportunities panel consolidating all improvement items with filters and Pi Agent status.
+              Live preview: Opportunities panel consolidating audit findings with severity and category filters.
             </p>
           </div>
 
           <AnchorHeading id="pipeline-connection" level="h2">Pipeline Connection</AnchorHeading>
           <p>
-            AutoAudit is a finalize pipeline stage. The connection:
+            Codebase Audit connects to the enrichment pipeline in four steps:
           </p>
           <ol className="list-decimal pl-6 space-y-2">
-            <li>The enrichment pipeline runs to completion and produces trace_nodes, trace_augmented, trace_epistemic, trace_modules, and atlas.json.</li>
-            <li>You trigger an audit (via the MCP <code>prep_audit</code> tool, the REST stage-run endpoint, or the dashboard Audit panel) when you want insights. The audit reads all that data and produces findings + reports.</li>
-            <li>If the per-project <code>auto_config.finalize</code> is set to <code>auto</code>, the audit stage runs automatically (Tier 1 + Tier 2) when deep enrichment completes, as part of the finalize group.</li>
-            <li>Audit reports are served via the audit REST API (GET <code>/projects/&#123;id&#125;/audit/reports</code>, GET <code>/projects/&#123;id&#125;/audit/report/&#123;name&#125;</code>) and through the MCP <code>prep_audit</code> tool with action <code>report</code>, so your AI tools can retrieve them by name.</li>
+            <li>The enrichment pipeline runs to completion and writes the trace graph, enrichment data, module clusters, and <code>atlas.json</code>.</li>
+            <li>You trigger an audit on demand (via <code>prep_audit</code>, the REST stage-run endpoint, or the dashboard Audit view) to compute findings and optional reports.</li>
+            <li>When project auto-run is enabled (<code>config.auto_rebuild.enabled</code>) and <code>audit_config.auto_run_after_deep</code> is true, Tier 1 analyzers run automatically after deep enrichment completes (adding Tier 2 synthesis when <code>audit_config.auto_synthesize</code> is also true).</li>
+            <li>Reports and findings are served over the REST API (<code>GET /projects/&#123;id&#125;/audit/reports</code>, <code>GET /projects/&#123;id&#125;/audit/report/&#123;name&#125;</code>) and via <code>prep_audit</code> (<code>action=&quot;report&quot;</code>).</li>
           </ol>
         </div>
       </div>
-    </main>
+    </div>
   );
 }

@@ -1,9 +1,7 @@
 import { MetadataRoute } from 'next';
 
-// Source of truth: every route below maps to a page.tsx under src/app/.
-// If you add or remove a page, update this list. Per Phase 130, we no
-// longer list deleted hubs (/how-it-works, /guides) or routes that don't
-// exist (/mcp/cursor, /mcp/windsurf, etc.).
+// Source of truth: every live route listed in docsSidebar under src/app/.
+// Update this list whenever a route is added, removed, or moved.
 export default function sitemap(): MetadataRoute.Sitemap {
   const baseUrl = 'https://docs.sourceprep.io';
 
@@ -25,19 +23,17 @@ export default function sitemap(): MetadataRoute.Sitemap {
     '/cli',
     '/cli/commands',
     '/cli/config',
+    '/guides/models',
+    '/guides/knowledge-scope',
+    '/guides/path-weights',
+    '/guides/codebase-audit',
+    '/guides/audit-enrichment',
+    '/guides/byok-batching',
+    '/guides/concurrency-discovery',
     '/mcp',
     '/mcp/ides',
     '/mcp/terminal',
     '/mcp/paperclip',
-    '/guides/models',
-    '/guides/byok-batching',
-    '/guides/concurrency-discovery',
-    '/guides/path-weights',
-    '/guides/knowledge-scope',
-    '/guides/codebase-audit',
-    '/guides/audit-enrichment',
-    '/guides/team-sync',
-    '/guides/enterprise-deploy',
     '/troubleshooting',
   ].map((route) => ({
     url: `${baseUrl}${route}`,

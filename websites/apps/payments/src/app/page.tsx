@@ -14,7 +14,7 @@ export default function Page() {
           <h1 className="text-4xl font-bold tracking-tight mb-4">Payments &amp; Licensing</h1>
           <p className="text-xl text-text-muted max-w-2xl mx-auto">
             Purchase a SourcePrep license, manage your subscription, or recover an existing key.
-            Open-source builds verify offline. Pro and Teams licenses activated via Lemon Squeezy re-validate with api.lemonsqueezy.com every 7 days, with a 30-day offline grace period before downgrade to Free.
+            Open-source builds make zero license calls. Pro and Teams licenses activated via Lemon Squeezy re-validate with api.lemonsqueezy.com every 7 days, with a 30-day offline grace period before downgrade to Free.
           </p>
         </div>
 
@@ -33,8 +33,8 @@ export default function Page() {
 
           <div className="rounded-xl border border-border bg-surface p-6 flex flex-col items-center text-center">
             <Users className="w-8 h-8 text-primary mb-3" />
-            <h2 className="text-lg font-semibold">Team</h2>
-            <p className="mt-1 text-sm text-text-muted">$9/seat/mo (3-seat minimum) &middot; $97/seat/yr annual. Shared index, SSO, RBAC, audit logs.</p>
+            <h2 className="text-lg font-semibold">Team (Coming Soon)</h2>
+            <p className="mt-1 text-sm text-text-muted">$9/seat/mo (3-seat minimum) &middot; $97/seat/yr annual. Shared repository index and priority support. SSO, RBAC, and audit logs are on Enterprise ($24/seat/mo).</p>
             <Button asChild variant="outline" className="mt-4 w-full">
               <a href={CHECKOUT_TEAM || 'https://sourceprep.io/pricing'}>
                 {CHECKOUT_TEAM ? 'Start Team' : 'View Pricing'}

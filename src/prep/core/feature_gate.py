@@ -221,7 +221,7 @@ def get_license() -> License:
                 logger.warning(
                     "SECURITY: License file at %s has no cryptographic signature. "
                     "Unsigned licenses will be rejected in a future version. "
-                    "Re-activate your license at https://sourceprep.io/settings to get a signed license.",
+                    "Re-activate your license at https://sourceprep.io/pricing to get a signed license.",
                     _resolve_license_path(),
                 )
 

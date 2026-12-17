@@ -128,4 +128,4 @@ Full documentation at [docs.sourceprep.io/mcp/paperclip](https://docs.sourceprep
 
 ## License
 
-MIT
+Apache-2.0

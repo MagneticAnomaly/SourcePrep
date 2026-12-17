@@ -251,14 +251,17 @@ class MCPServer:
         if has_rules_file:
             return (
                 "Prep provides structural codebase intelligence. "
-                "All tools are read-only and safe to auto-approve. "
+                "SourcePrep never edits your source files or runs shell commands; "
+                "prep_observe and prep_concepts save notes to SourcePrep's own local store. "
                 "Call `prep` at the start of every task for orientation. "
                 "Every response starts with `[project: name]`; if that is not your "
                 "repo, call `prep_projects` and pass `project_id`."
             )
         return (
             "Prep maps how your codebase is connected -- modules, dependencies, "
-            "hub files, and architectural patterns. All tools are read-only. "
+            "hub files, and architectural patterns. "
+            "SourcePrep never edits your source files or runs shell commands; "
+            "prep_observe and prep_concepts save notes to SourcePrep's own local store. "
             "Call `prep` at the start of every task for structural overview. "
             "Use `prep_search` for code queries with dependency expansion. "
             "Use `prep_impact` before changes to see what breaks. "

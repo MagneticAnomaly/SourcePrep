@@ -214,7 +214,7 @@ export const prepFeatures: Feature[] = [
   {
     icon: <Plug className="w-8 h-8" />,
     title: 'Native MCP Server',
-    description: 'Connect one local MCP server to Claude Code, OpenAI Codex, Cursor, Windsurf, VS Code with Copilot, or any MCP-compatible client.',
+    description: 'Connect one local MCP server to Claude Code, OpenAI Codex, Cursor, Devin Desktop (Windsurf), VS Code with Copilot, or any MCP-compatible client.',
     badge: 'MCP',
   },
 
@@ -253,6 +253,6 @@ export const marketingFeatures: Feature[] = [
   {
     icon: <TrendingUp className="w-8 h-8" />,
     title: 'The Result: Accurate edits from the first prompt',
-    description: 'Connect one local MCP server to Claude Code, Codex, Cursor, or Windsurf. Your agent starts each task with callers, blast radius, architectural rules, and file-linked memory already resolved.',
+    description: 'Connect one local MCP server to Claude Code, Codex, Cursor, or Devin Desktop (Windsurf). Your agent starts each task with callers, blast radius, architectural rules, and file-linked memory already resolved.',
   },
 ];

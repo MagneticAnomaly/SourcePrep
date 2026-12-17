@@ -27,7 +27,7 @@ export function SyncStatusCard({
   if (status.is_syncing) {
     icon = <RefreshCw className="w-5 h-5 animate-spin text-primary" />;
     title = 'Syncing...';
-    description = 'Downloading latest index from team S3 bucket.';
+    description = 'Downloading latest index from team remote storage.';
     stateColor = 'text-primary bg-primary/10';
   } else if (status.error) {
     icon = <CloudOff className="w-5 h-5 text-error" />;
@@ -64,7 +64,7 @@ export function SyncStatusCard({
           <div>
             <h3 className="text-sm font-medium text-text flex items-center gap-2">
               {title}
-              <InfoTooltip content="Team Sync automatically downloads pre-built trace graphs from your team's S3 bucket, saving local compute time." />
+              <InfoTooltip content="Team Sync downloads pre-built trace graphs from team remote storage, saving local compute time." />
             </h3>
             <p className="text-xs text-text-muted mt-1">{description}</p>
           </div>

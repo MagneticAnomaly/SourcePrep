@@ -262,7 +262,7 @@ export function OverviewCanvas({
             </h2>
             <p className="text-sm text-text-muted leading-relaxed max-w-2xl">
               Build a local structural graph and semantic index once, then connect Claude Code,
-              Cursor, Windsurf, or Antigravity over MCP so your agent starts from the whole codebase.
+              Cursor, Devin Desktop (Windsurf), or Antigravity over MCP so your agent starts from the whole codebase.
             </p>
           </div>
 

@@ -5,6 +5,14 @@
 export { cn } from './lib/utils';
 export { getTaskTokenEstimate, estimateTaskTokens, getTaskTokenDescription, getTaskTokenVolume } from './lib/token-estimates';
 export type { TaskTokenEstimate, TokenVolume } from './lib/token-estimates';
+export {
+  RECOMMENDED_MODELS,
+  STACK_PRESETS,
+  applyStackPreset,
+  findRecommended,
+  modelInList,
+} from './lib/llm-presets';
+export type { StackPresetId, StackPresetResult } from './lib/llm-presets';
 
 // Types
 export type { 
