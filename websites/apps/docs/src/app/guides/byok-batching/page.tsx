@@ -2,8 +2,8 @@ import { AnchorHeading } from '../../../components/AnchorHeading';
 import { DemoEndpointManager } from '../../../components/demos';
 
 export const metadata = {
-  title: 'BYOK Cloud Batch Processing',
-  description: 'How SourcePrep selects batch profiles, bounds excerpts per stage, and sends direct BYOK requests with structured output and retries.',
+  title: 'BYOK Batch Processing',
+  description: 'How SourcePrep batches cloud BYOK API calls by output token budget, scales per-file slice caps, and retries failed batches.',
 };
 
 export default function Page() {
@@ -18,139 +18,181 @@ export default function Page() {
           BYOK Cloud Batch Processing
         </h1>
         <p className="mt-4 text-lg text-text-muted">
-          How SourcePrep packs multiple files into each API call when you configure your own cloud LLM endpoint.
+          How SourcePrep optimizes API usage when you bring your own cloud model.
         </p>
 
         <div className="mt-8 prose max-w-none">
-          <AnchorHeading id="privacy-notice" level="h2">Direct-to-provider data flow</AnchorHeading>
-          <div className="rounded-lg bg-surface border border-border p-4 mb-6">
-            <p className="m-0 text-sm text-text-muted">
-              SourcePrep never routes BYOK data through SourcePrep servers. When you configure an external provider key and run enrichment, all code excerpts and prompts travel directly from your machine to the LLM provider you configured (for example OpenAI, Anthropic, Google, or Ollama Cloud). By default, indexing and graph builds stay local. See{' '}
+          <div className="rounded-lg bg-surface border border-border p-4 mb-8">
+            <h4 className="font-semibold flex items-center gap-2">
+              <span className="text-xl">🔒</span>
+              Privacy Notice
+            </h4>
+            <p className="mt-2 text-sm">
+              SourcePrep only sends data to external LLM providers when <span className="font-semibold text-text">you</span> configure
+              a BYOK (Bring Your Own Key) endpoint and explicitly trigger a build.
+              By default, all processing is local. See our{' '}
               <a href="https://sourceprep.io/security" className="text-primary hover:underline">
-                sourceprep.io/security
+                Privacy &amp; Security page
               </a>{' '}
-              for details.
+              for full details.
             </p>
           </div>
 
-          <AnchorHeading id="what-is-batching" level="h2">What batch processing does</AnchorHeading>
+          <AnchorHeading id="what-is-batching" level="h2">What Is Batch Processing?</AnchorHeading>
           <p>
-            SourcePrep&apos;s enrichment pipeline runs multiple stages — cataloguing files, inferring cross-file edges, enriching individual files, and clustering subsystem modules.
+            SourcePrep&apos;s pipeline analyzes your codebase in multiple stages &mdash; cataloguing files,
+            detecting cross-file relationships, enriching each file with deeper analysis, and
+            grouping files into subsystem clusters. Each stage needs to process every relevant
+            file in your project.
           </p>
           <p>
-            Against a <span className="font-semibold text-text">local model</span> (Ollama or LM Studio), SourcePrep sends one item per call. Against a <span className="font-semibold text-text">cloud BYOK model</span>, sending files one by one adds network round-trips and repeated system-prompt tokens, so SourcePrep packs multiple files into a single request per stage.
+            When using a <span className="font-semibold text-text">local model</span> (e.g., via Ollama), SourcePrep sends one file at
+            a time to the model. This is fast locally and costs nothing.
+          </p>
+          <p>
+            When using a <span className="font-semibold text-text">cloud model</span> (BYOK), sending files one at a time would mean
+            hundreds of individual API calls &mdash; each with network latency and repeated overhead.
+            Instead, SourcePrep <span className="font-semibold text-text">batches multiple files into a single API call</span>, getting
+            results for many files at once.
           </p>
 
-          <AnchorHeading id="what-is-sent" level="h2">What data each stage sends</AnchorHeading>
+          <AnchorHeading id="what-is-sent" level="h2">What Data Is Sent?</AnchorHeading>
           <p>
-            Each batched request carries the same inputs used in single-item calls, scaled to your model&apos;s context window:
+            Each batch contains the same data that would be sent in individual calls:
           </p>
           <ul className="list-disc pl-6 space-y-2">
             <li>
-              <span className="font-semibold text-text">Catalogue stage:</span> File paths, symbol signatures, imports, and the opening ~30 lines per file.
+              <span className="font-semibold text-text">Catalogue stage:</span> File names, symbol names, imports, and the first
+              ~30 lines of each file.
             </li>
             <li>
-              <span className="font-semibold text-text">Inferred edges stage:</span> Source code for the target file plus known project file paths for call/import resolution.
+              <span className="font-semibold text-text">Inferred edges stage:</span> Source code for each file, plus a list of
+              known file paths in the project (for relationship detection).
             </li>
             <li>
-              <span className="font-semibold text-text">Deep file enrichment:</span> Source excerpts capped dynamically by model context window (<code>150</code> lines below 200K context, <code>600</code> lines at 200K+, and <code>4000</code> lines at 1M+ context for code; <code>500</code> or <code>2000</code> lines for narrative documentation), plus neighbor file summaries.
+              <span className="font-semibold text-text">Deep enrichment:</span> Dynamic source excerpts scaled by your configured model&apos;s context window (<code>150</code>, <code>600</code>, or <code>4000</code> lines for code; <code>500</code> or <code>2000</code> lines for narrative docs), plus summaries of neighboring files.
             </li>
             <li>
-              <span className="font-semibold text-text">Clustering stage:</span> File summaries for each cluster rather than full source text.
+              <span className="font-semibold text-text">Clustering:</span> Previously-generated summaries of files in each cluster
+              (not raw source code).
             </li>
           </ul>
+          <p className="text-sm text-text-muted mt-4">
+            No data is sent to SourcePrep servers. All API calls go directly from your machine
+            to the LLM provider you configured (e.g., OpenAI, Anthropic, Google).
+          </p>
 
-          <AnchorHeading id="how-batching-works" level="h2">Batch profiles and item limits</AnchorHeading>
+          <AnchorHeading id="how-batching-works" level="h2">How Batching Works</AnchorHeading>
           <p>
-            SourcePrep picks a <span className="font-semibold text-text">batch profile</span> from the configured model&apos;s output token budget and sets stage-specific caps (for example, documentation enrichment batches fewer items per call than cataloguing):
+            SourcePrep automatically selects a <span className="font-semibold text-text">batch profile</span> based on the model you
+            configure. The profile determines how many files are processed per API call at
+            each pipeline stage.
           </p>
 
           <div className="my-6 overflow-x-auto">
             <table className="w-full text-sm border border-border">
               <thead>
                 <tr className="bg-surface">
-                  <th scope="col" className="p-3 text-left border-b border-border text-text">Profile</th>
-                  <th scope="col" className="p-3 text-left border-b border-border text-text">Output class / models</th>
-                  <th scope="col" className="p-3 text-left border-b border-border text-text">Items per call (by stage)</th>
+                  <th className="p-3 text-left border-b border-border text-text">Profile</th>
+                  <th className="p-3 text-left border-b border-border text-text">Models</th>
+                  <th className="p-3 text-left border-b border-border text-text">Typical items/call</th>
                 </tr>
               </thead>
-              <tbody className="text-text-muted">
+              <tbody>
                 <tr>
                   <td className="p-3 border-b border-border font-medium text-text">Large</td>
-                  <td className="p-3 border-b border-border">64K output (Claude Sonnet 4+, Gemini 2.5 Pro)</td>
-                  <td className="p-3 border-b border-border text-xs">100 catalogue · 50 edges/code · 30 cluster · 15 docs</td>
+                  <td className="p-3 border-b border-border text-text-muted">Claude Sonnet 4.6+, Gemini 2.5 Pro</td>
+                  <td className="p-3 border-b border-border">50&ndash;100</td>
                 </tr>
                 <tr>
                   <td className="p-3 border-b border-border font-medium text-text">Standard</td>
-                  <td className="p-3 border-b border-border">32K output (GPT-4.1, Claude Opus 4)</td>
-                  <td className="p-3 border-b border-border text-xs">50 catalogue · 30 edges · 25 code · 20 cluster · 10 docs</td>
+                  <td className="p-3 border-b border-border text-text-muted">GPT-4.1, GPT-5, Claude 3</td>
+                  <td className="p-3 border-b border-border">25&ndash;50</td>
                 </tr>
                 <tr>
                   <td className="p-3 border-b border-border font-medium text-text">Compact</td>
-                  <td className="p-3 border-b border-border">16K output (GPT-4o, DeepSeek, Gemini Flash)</td>
-                  <td className="p-3 border-b border-border text-xs">20 catalogue · 15 edges · 10 code/cluster · 5 docs</td>
+                  <td className="p-3 border-b border-border text-text-muted">DeepSeek, GPT-4o, Gemini Flash, Haiku 4.5</td>
+                  <td className="p-3 border-b border-border">10&ndash;20</td>
                 </tr>
                 <tr>
                   <td className="p-3 border-b border-border font-medium text-text">Cloud Small</td>
-                  <td className="p-3 border-b border-border">16K hard cap (Ollama Cloud: <code>kimi</code>, <code>qwen</code>, <code>gemini</code>)</td>
-                  <td className="p-3 border-b border-border text-xs">8 edges · 5 catalogue/code/cluster · 3 docs</td>
+                  <td className="p-3 border-b border-border text-text-muted">Ollama Cloud (16K hard cap: kimi, qwen, gemini)</td>
+                  <td className="p-3 border-b border-border">3&ndash;8</td>
                 </tr>
                 <tr>
-                  <td className="p-3 font-medium text-text">Off (Local)</td>
-                  <td className="p-3">Local endpoints (Ollama, LM Studio)</td>
-                  <td className="p-3 text-xs">1 item/call across all stages</td>
+                  <td className="p-3 border-b border-border font-medium text-text">Local</td>
+                  <td className="p-3 border-b border-border text-text-muted">Ollama, LM Studio</td>
+                  <td className="p-3 border-b border-border">1 (no batching)</td>
                 </tr>
               </tbody>
             </table>
           </div>
 
           <p>
-            Batch profiles are selected automatically per model and can be overridden in <span className="font-semibold text-text">Settings → AI Models</span>.
+            The profile is selected automatically when you configure a model. You can override
+            it in <span className="font-semibold text-text">Settings &gt; AI Models</span> if needed.
           </p>
 
           <div className="not-prose">
             <DemoEndpointManager />
             <p className="text-xs text-text-subtle italic -mt-4">
-              Live preview: Configure BYOK endpoints for OpenAI, Anthropic, Google, Ollama Cloud, and custom providers.
+              Live preview: Configure BYOK endpoints for OpenAI, Anthropic, Google, and custom providers.
             </p>
           </div>
 
           <AnchorHeading id="benefits" level="h2">Benefits</AnchorHeading>
           <ul className="list-disc pl-6 space-y-2">
             <li>
-              <span className="font-semibold text-text">Fewer round-trips:</span> Grouping files reduces hundreds of sequential HTTP requests to a fraction as many calls.
+              <span className="font-semibold text-text">Faster builds:</span> A 200-file project completes in ~8 API calls
+              instead of ~200, finishing in under a minute instead of 10&ndash;15 minutes.
             </li>
             <li>
-              <span className="font-semibold text-text">Lower token overhead:</span> System instructions and schema definitions are amortized across every item in the batch.
+              <span className="font-semibold text-text">Lower cost:</span> Batching amortizes per-call overhead (system prompts,
+              instructions) across many items, saving ~25&ndash;33% on token costs.
             </li>
             <li>
-              <span className="font-semibold text-text">Consistent schema:</span> Batched items use the same prompt instructions and JSON schema as single-item calls.
+              <span className="font-semibold text-text">Same results:</span> Each file receives the same analysis whether
+              processed individually or in a batch. The prompts and expected outputs are identical.
             </li>
           </ul>
 
-          <AnchorHeading id="structured-output" level="h2">Structured output and reliability</AnchorHeading>
+          <AnchorHeading id="structured-output" level="h2">Structured Output &amp; Reliability</AnchorHeading>
           <p>
-            When the configured provider supports schema-constrained JSON (OpenAI, Google, and supported Ollama models), SourcePrep enforces a JSON schema so responses parse cleanly across every item in the batch.
+            When supported by the provider (OpenAI, Google, and Ollama for supported models), SourcePrep uses{' '}
+            <span className="font-semibold text-text">structured output mode</span> &mdash; a JSON schema that guarantees the model
+            returns valid, correctly-formatted results. This eliminates parse errors and ensures
+            every item in the batch produces a usable result.
           </p>
           <p>
-            For providers without schema enforcement, SourcePrep extracts JSON payloads with truncation repair and retries any individual items that fail to parse.
+            For providers without structured output support (such as Anthropic), SourcePrep falls back to JSON
+            extraction with truncation repair and automatic retry for any items that fail to parse.
           </p>
 
-          <AnchorHeading id="error-handling" level="h2">Error handling</AnchorHeading>
+          <AnchorHeading id="error-handling" level="h2">Error Handling</AnchorHeading>
           <p>
-            If a batched request hits a timeout or rate limit, SourcePrep handles recovery in two steps:
+            If a batched call fails (timeout, rate limit, etc.), SourcePrep:
           </p>
           <ol className="list-decimal pl-6 space-y-2">
-            <li>Retries automatically with backoff on HTTP 429 rate-limit responses.</li>
-            <li>Falls back directly to single-item calls in production so partial progress is preserved without wasting retries on large batches.</li>
+            <li>Retries automatically on rate-limit (HTTP 429).</li>
+            <li>In production, a failed batch falls back directly to processing items individually (no subdivision) to minimize latency and cost. A test-only exploratory mode subdivides the batch to locate exact failure boundaries.</li>
           </ol>
+          <p>
+            No data is lost &mdash; failed items are always retried, and partial progress is saved.
+          </p>
 
           <hr className="my-12 border-border" />
 
-          <AnchorHeading id="cost-estimation" level="h2">Cost estimation</AnchorHeading>
-          <p className="text-sm text-text-muted">
-            Before starting a build, the dashboard estimates API call count and token cost for your configured models and batch profile so you can review spend before launching cloud enrichment.
-          </p>
+          <div className="rounded-lg bg-surface border border-border p-4">
+            <h4 className="font-semibold flex items-center gap-2">
+              <span className="text-xl">💡</span>
+              Cost Estimation
+            </h4>
+            <p className="mt-2 text-sm">
+              Before starting a build, the dashboard shows an estimated number of API calls
+              and approximate cost based on your configured model. For example, a 200-file
+              project with GPT-4.1 mini typically costs under $0.50.
+            </p>
+          </div>
         </div>
       </div>
     </div>

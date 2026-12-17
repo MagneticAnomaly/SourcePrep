@@ -30,6 +30,8 @@ export default function sitemap(): MetadataRoute.Sitemap {
     '/guides/audit-enrichment',
     '/guides/byok-batching',
     '/guides/concurrency-discovery',
+    '/guides/team-sync',
+    '/guides/enterprise-deploy',
     '/mcp',
     '/mcp/ides',
     '/mcp/terminal',

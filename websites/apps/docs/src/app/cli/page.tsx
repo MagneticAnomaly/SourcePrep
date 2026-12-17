@@ -1,9 +1,11 @@
 import type { Metadata } from 'next';
+import { AnimatedCLI, prepSearchDemo } from '../../components/cli-demos';
 import { AnchorHeading } from '../../components/AnchorHeading';
 
 export const metadata: Metadata = {
   title: 'CLI Reference',
-  description: 'Command-line interface reference for managing the SourcePrep daemon, indexes, MCP config, and project settings.',
+  description:
+    'Command-line reference for managing the SourcePrep daemon, building indexes, configuring MCP clients, and querying code from the terminal.',
 };
 
 export default function Page() {
@@ -16,7 +18,7 @@ export default function Page() {
 
         <h1 className="mt-6 text-3xl font-bold tracking-tight">CLI Reference</h1>
         <p className="mt-4 text-xl text-text-muted">
-          Manage the SourcePrep daemon, project indexes, and MCP configuration from your terminal.
+          Automate your workflow with the SourcePrep command-line interface.
         </p>
 
         <div className="mt-12 grid gap-6 sm:grid-cols-2">
@@ -26,7 +28,7 @@ export default function Page() {
           >
             <h2 className="text-xl font-semibold">Commands</h2>
             <p className="mt-2 text-sm text-text-muted">
-              Reference for <code>prep serve</code>, <code>prep add</code>, <code>prep build</code>, <code>prep search</code>, and all subcommands.
+              Complete reference for <code>prep serve</code>, <code>build</code>, <code>search</code>, and more.
             </p>
           </a>
 
@@ -36,40 +38,34 @@ export default function Page() {
           >
             <h2 className="text-xl font-semibold">Configuration</h2>
             <p className="mt-2 text-sm text-text-muted">
-              Daemon state in <code>registry.db</code>, per-project <code>repo_policy.json</code>, and environment variables.
+              Global storage (<code>registry.db</code>, <code>repo_policy.json</code>), project config (<code>.sourceprep/project.json</code>), and environment variables.
             </p>
           </a>
         </div>
 
-        <div className="mt-12 prose max-w-none">
+        <div className="mt-12 prose  max-w-none">
           <AnchorHeading id="overview" level="h2">Overview</AnchorHeading>
           <p>
-            The <code>prep</code> CLI ships with the desktop app and source wheel installs. It
-            communicates with the local daemon on <code>http://127.0.0.1:8400</code> by default.
+            The SourcePrep CLI is included with the desktop app and provides a command-line interface
+            for managing the daemon and interacting with your local index.
           </p>
-
+          
           <AnchorHeading id="common-workflows" level="h3">Common Workflows</AnchorHeading>
           <ul className="list-disc pl-5">
             <li>
-              <span className="font-semibold text-text">Start the daemon:</span> <code>prep serve</code>
+              <span className="font-semibold text-text">Running the Server:</span> <code>prep serve</code> (Required for Dashboard & MCP)
             </li>
             <li>
-              <span className="font-semibold text-text">Register and index a repo:</span>{' '}
-              <code>prep add .</code> then <code>prep build</code>
+              <span className="font-semibold text-text">Adding &amp; Indexing Projects:</span> <code>prep add .</code> followed by <code>prep build</code>
             </li>
             <li>
-              <span className="font-semibold text-text">Inspect status and query:</span>{' '}
-              <code>prep status</code>, <code>prep search &quot;query&quot;</code>, and <code>prep context &quot;query&quot;</code>
+              <span className="font-semibold text-text">Querying &amp; Debugging:</span> <code>prep status</code>, <code>prep search &quot;query&quot;</code>, and <code>prep context &quot;query&quot;</code>
             </li>
           </ul>
 
-          <pre className="overflow-x-auto text-sm mt-6"><code>{`$ prep status
-Project Status: a1b2c3d4
-● Embeddings Index: Ready (4,521 chunks)
-● Code Graph: Ready (892 nodes, 2,341 edges)
-
-$ prep search "authentication middleware" --limit 5
-$ prep context "explain token validation" --max-chars 8000 --raw`}</code></pre>
+          <div className="not-prose my-8">
+            <AnimatedCLI script={prepSearchDemo} />
+          </div>
         </div>
       </div>
     </div>

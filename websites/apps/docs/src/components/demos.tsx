@@ -116,6 +116,9 @@ function DemoFrame({
 const noop = () => {};
 const asyncNoop = async () => {};
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+const DEMO_NOW_MS = new Date('2026-12-17T16:00:00Z').getTime();
+const DEMO_NOW_ISO = new Date(DEMO_NOW_MS).toISOString();
+const DEMO_NOW_SEC = Math.floor(DEMO_NOW_MS / 1000);
 
 // ────────────────────────────────────────────────────────────────────────────
 // Dashboard / Index Status
@@ -125,7 +128,7 @@ const INDEX_STATUS_LOADED: IndexStats = {
   loaded: true,
   index_dir: '~/code/sourceprep',
   model: 'nomic-embed-text',
-  built_at: new Date(Date.now() - 1000 * 60 * 5).toISOString(),
+  built_at: new Date(DEMO_NOW_MS - 1000 * 60 * 5).toISOString(),
   embedding_dim: 768,
   total_documents: 22,
   build: {
@@ -519,16 +522,16 @@ export function DemoModelCardConnected() {
   return (
     <DemoFrame bordered={false}>
       <ModelCard
-        title="Large Model"
-        description="Complex reasoning & summaries"
+        title="Embedding Model"
+        description="Vector search embeddings"
         icon={DEFAULT_MODELCARD_ICON}
         endpoints={LLM_ENDPOINTS}
         endpoint="local-ollama"
-        model="kimi-k2.5:cloud"
-        availableModels={['kimi-k2.5:cloud', 'gemma3:27b', 'qwen3-coder-next:cloud']}
+        model="manutic/nomic-embed-code"
+        availableModels={['manutic/nomic-embed-code', 'nomic-embed-text']}
         status="connected"
         onTest={noop}
-        testResult={{ success: true, message: 'Connected. 3 models available.' }}
+        testResult={{ success: true, message: 'Connected. 2 embedding models available.' }}
       />
     </DemoFrame>
   );
@@ -678,22 +681,22 @@ const COVERAGE_SUMMARY: TraceCoverageSummary = {
   stale: 2,
   excluded: 3,
   coverage_pct: 83.3,
-  last_build_at: new Date(Date.now() - 3_600_000).toISOString(),
+  last_build_at: new Date(DEMO_NOW_MS - 3_600_000).toISOString(),
 };
 
 const COVERAGE_UNTRACED: TraceCoverageFile[] = [
-  { path: 'src/api/handlers.ts', language: 'typescript', size: 4200, modified: new Date(Date.now() - 3_600_000).toISOString(), created: new Date(Date.now() - 86_400_000).toISOString() },
-  { path: 'src/utils/logger.ts', language: 'typescript', size: 1800, modified: new Date(Date.now() - 86_400_000).toISOString(), created: new Date(Date.now() - 604_800_000).toISOString() },
-  { path: 'src/core/scheduler.py', language: 'python', size: 6100, modified: new Date(Date.now() - 3_600_000).toISOString(), created: new Date(Date.now() - 86_400_000).toISOString() },
+  { path: 'src/api/handlers.ts', language: 'typescript', size: 4200, modified: new Date(DEMO_NOW_MS - 3_600_000).toISOString(), created: new Date(DEMO_NOW_MS - 86_400_000).toISOString() },
+  { path: 'src/utils/logger.ts', language: 'typescript', size: 1800, modified: new Date(DEMO_NOW_MS - 86_400_000).toISOString(), created: new Date(DEMO_NOW_MS - 604_800_000).toISOString() },
+  { path: 'src/core/scheduler.py', language: 'python', size: 6100, modified: new Date(DEMO_NOW_MS - 3_600_000).toISOString(), created: new Date(DEMO_NOW_MS - 86_400_000).toISOString() },
 ];
 
 const COVERAGE_STALE: TraceCoverageFile[] = [
-  { path: 'src/core/index.py', language: 'python', size: 8900, modified: new Date(Date.now() - 3_600_000).toISOString(), created: new Date(Date.now() - 604_800_000).toISOString() },
+  { path: 'src/core/index.py', language: 'python', size: 8900, modified: new Date(DEMO_NOW_MS - 3_600_000).toISOString(), created: new Date(DEMO_NOW_MS - 604_800_000).toISOString() },
 ];
 
 const COVERAGE_EXCLUDED: TraceCoverageFile[] = [
-  { path: 'tests/test_api.py', language: 'python', size: 3200, modified: new Date(Date.now() - 86_400_000).toISOString(), created: new Date(Date.now() - 604_800_000).toISOString() },
-  { path: 'scripts/deploy.sh', language: null, size: 800, modified: new Date(Date.now() - 86_400_000).toISOString(), created: new Date(Date.now() - 604_800_000).toISOString() },
+  { path: 'tests/test_api.py', language: 'python', size: 3200, modified: new Date(DEMO_NOW_MS - 86_400_000).toISOString(), created: new Date(DEMO_NOW_MS - 604_800_000).toISOString() },
+  { path: 'scripts/deploy.sh', language: null, size: 800, modified: new Date(DEMO_NOW_MS - 86_400_000).toISOString(), created: new Date(DEMO_NOW_MS - 604_800_000).toISOString() },
 ];
 
 export function DemoTraceCoverage() {
@@ -814,12 +817,12 @@ const AUG_FULL: AugmentationStatus = {
   validated_nodes: 450,
   avg_confidence: 0.85,
   low_confidence_count: 45,
-  last_augment_at: new Date(Date.now() - 7_200_000).toISOString(),
+  last_augment_at: new Date(DEMO_NOW_MS - 7_200_000).toISOString(),
   model: 'gemini-3-flash-preview:cloud',
 };
 
 const DEEP_RAN: DeepAnalysisRunStatus = {
-  last_run_at: new Date(Date.now() - 604_800_000).toISOString(),
+  last_run_at: new Date(DEMO_NOW_MS - 604_800_000).toISOString(),
   last_run_items: 47,
   last_run_tokens: 23_450,
   queue_size: 133,
@@ -836,7 +839,7 @@ export function DemoGraphEnrichmentPipelineRunning() {
           exists: true,
           building: false,
           counts: { nodes: 1245, edges: 3890 },
-          last_build_at: new Date(Date.now() - 3_600_000).toISOString(),
+          last_build_at: new Date(DEMO_NOW_MS - 3_600_000).toISOString(),
         }}
         augmentation={AUG_FULL}
         deepAnalysis={DEEP_RAN}
@@ -951,7 +954,7 @@ export function DemoAuditPanelWithFindings() {
           finding_count: AUDIT_FINDINGS.length,
           severity_counts: { critical: 1, warning: 2, info: 2, suggestion: 1 },
           last_run: {
-            generated_at: new Date(Date.now() - 7_200_000).toISOString(),
+            generated_at: new Date(DEMO_NOW_MS - 7_200_000).toISOString(),
             graph_node_count: 5085,
             graph_edge_count: 21767,
             finding_count: AUDIT_FINDINGS.length,
@@ -974,7 +977,7 @@ export function DemoOpportunitiesWithItems() {
   const [priorityFilter, setPriorityFilter] = useState<string | null>(null);
   const [sourceFilter, setSourceFilter] = useState<string | null>(null);
   const [showDismissed, setShowDismissed] = useState(false);
-  const now = new Date().toISOString();
+  const now = DEMO_NOW_ISO;
   const items = [
     {
       id: 'OPP-001',
@@ -1131,9 +1134,9 @@ export function DemoOpportunitiesWithItems() {
   );
 }
 
-const ROADMAP_NOW = new Date().toISOString();
-const ROADMAP_WEEK_AGO = new Date(Date.now() - 7 * 86400000).toISOString();
-const ROADMAP_TWO_WEEKS = new Date(Date.now() - 14 * 86400000).toISOString();
+const ROADMAP_NOW = DEMO_NOW_ISO;
+const ROADMAP_WEEK_AGO = new Date(DEMO_NOW_MS - 7 * 86400000).toISOString();
+const ROADMAP_TWO_WEEKS = new Date(DEMO_NOW_MS - 14 * 86400000).toISOString();
 
 const ROADMAP_NODES: RoadmapNode[] = [
   {
@@ -1223,7 +1226,7 @@ export function DemoRoadmapPanel() {
 // ────────────────────────────────────────────────────────────────────────────
 
 export function DemoLogConsolePipeline() {
-  const baseTime = Date.now() / 1000;
+  const baseTime = DEMO_NOW_SEC;
   const logs: LogEntry[] = [
     { timestamp: baseTime - 120, level: 'INFO', logger: 'prep.server', message: 'Prep daemon started on http://127.0.0.1:8400', created: baseTime - 120 },
     { timestamp: baseTime - 100, level: 'INFO', logger: 'prep.services.pipeline', message: '[Prep] Fast Sync starting: structural → inferred_edges → catalogue → validation → knowledge', created: baseTime - 100 },
@@ -1300,7 +1303,7 @@ export function DemoAgentOpsActive() {
 }
 
 export function DemoSyncStatusUpToDate() {
-  const now = Date.now() / 1000;
+  const now = DEMO_NOW_SEC;
   return (
     <DemoFrame bordered={false}>
       <SyncStatusCard

@@ -1,11 +1,20 @@
 import type { Metadata } from 'next';
+import { AnimatedIDE, ideLoadingSkeletonDemo } from '../../components/cli-demos';
 import { AnchorHeading } from '../../components/AnchorHeading';
-import { DemoGraphEnrichmentPipelineRunning } from '../../components/demos';
+import {
+  DemoIndexStatusLoaded,
+  DemoTraceCoverage,
+  DemoGraphEnrichmentPipelineRunning,
+  DemoSearchPanelFullDemo,
+  DemoAgentOpsActive,
+  DemoRoadmapPanel,
+  DemoActivityHeatmapMixed,
+} from '../../components/demos';
 
 export const metadata: Metadata = {
   title: 'Dashboard',
   description:
-    'Architecture of the SourcePrep desktop dashboard: project rail, project header, 15-stage pipeline dock, stage views, auxiliary inspector, and settings.',
+    'Tour of the SourcePrep WorkspaceShell dashboard: project rail, ProjectHeader, 15-stage PipelineDock, stage views, auxiliary inspector, and settings.',
 };
 
 export default function Page() {
@@ -16,211 +25,177 @@ export default function Page() {
           ← Back to Docs
         </a>
 
-        <h1 className="mt-6 text-4xl font-bold tracking-tight">Dashboard</h1>
+        <h1 className="mt-6 text-4xl font-bold tracking-tight">Dashboard Guide</h1>
         <p className="mt-4 text-xl text-text-muted">
-          How the SourcePrep workspace surfaces index freshness, pipeline progress, scope control,
-          and agent activity alongside your editor.
+          A tour of the SourcePrep desktop dashboard — project rail, ProjectHeader,
+          15-stage PipelineDock, stage views, and auxiliary inspector for monitoring
+          your index, searching code, and tuning the engine.
         </p>
 
-        <div className="mt-12 prose max-w-none">
-          <AnchorHeading id="workspace-model" level="h2">Workspace model</AnchorHeading>
+        <div className="mt-12 prose  max-w-none">
+
+          <AnchorHeading id="overview" level="h2">Overview</AnchorHeading>
           <p>
-            The dashboard opens as a secondary window beside your IDE or terminal, whether in a
-            browser tab (<code>prep ui</code> at <code>http://localhost:8400/ui</code>) or inside
-            the desktop app. Rather than an arrangeable grid of widgets, every project shares a
-            fixed three-zone layout designed to answer three questions at a glance: whether the
-            index is fresh, whether the pipeline is running or stuck, and what connected MCP agents
-            are receiving.
+            The dashboard runs inside <span className="font-semibold text-text">WorkspaceShell</span>:
+            a collapsible left Project Rail with <span className="font-semibold text-text">+ Add</span>,
+            a sticky <span className="font-semibold text-text">ProjectHeader</span> with{' '}
+            <span className="font-semibold text-text">Serve over MCP</span>,{' '}
+            <span className="font-semibold text-text">Process Logs</span>, and view tabs
+            (<span className="font-semibold text-text">Overview</span>,{' '}
+            <span className="font-semibold text-text">Knowledge Scope</span>,{' '}
+            <span className="font-semibold text-text">Explore</span>,{' '}
+            <span className="font-semibold text-text">Knowledge Health</span>),
+            and a collapsible <span className="font-semibold text-text">PipelineDock</span> with{' '}
+            <span className="font-semibold text-text">Auto-run</span>,{' '}
+            <span className="font-semibold text-text">Run / Pause</span>, and 15 stages
+            across <span className="font-semibold text-text">Sync</span>,{' '}
+            <span className="font-semibold text-text">Enrich</span>, and{' '}
+            <span className="font-semibold text-text">Finalize</span>.
           </p>
 
-          <AnchorHeading id="left-rail" level="h2">Left project rail</AnchorHeading>
-          <p>
-            The left rail lists every registered repository, its local path, and an activity dot
-            indicating whether it is served over MCP. Above the list sits the{' '}
-            <span className="font-semibold text-text">Add</span> button for registering a new
-            repository.
-          </p>
-          <p>
-            The rail footer holds three global controls: the{' '}
-            <span className="font-semibold text-text">AI Gateway</span> status pill (showing active
-            model workers and opening the gateway inspector), the{' '}
-            <span className="font-semibold text-text">Settings</span> trigger (<code>g s</code> in
-            the browser or <code>⌘,</code> in the desktop app), and a three-way theme switch (Dark,
-            Light, System).
+          <p className="text-sm text-text-muted italic">
+            See the live SourcePrep dashboard for the full integrated workspace. The component
+            previews below use the same UI components the desktop dashboard renders.
           </p>
 
-          <AnchorHeading id="header-and-pipeline" level="h2">
-            Project header and pipeline dock
-          </AnchorHeading>
+          <AnchorHeading id="panel-categories" level="h2">Workspace areas</AnchorHeading>
           <p>
-            Selecting a repository anchors a sticky{' '}
-            <span className="font-semibold text-text">Project Header</span> at the top of the
-            workspace. It houses navigation between the four stage views alongside the three daily
-            per-project controls:
+            Views and controls are organized into four functional areas across{' '}
+            <code>WorkspaceShell</code>:
           </p>
           <ul className="list-disc pl-6 space-y-2">
-            <li>
-              <span className="font-semibold text-text">Serve over MCP:</span> toggles whether
-              connected AI clients can query this repository.
-            </li>
-            <li>
-              <span className="font-semibold text-text">Process Logs:</span> opens or closes the
-              right auxiliary pane on live daemon logs and shows the active alert count.
-            </li>
-            <li>
-              <span className="font-semibold text-text">Overflow menu (⋯):</span> holds infrequent
-              lifecycle actions including scheduling priority, pipeline mode, codebase archeology,
-              archiving, and deletion.
-            </li>
+            <li><span className="font-semibold text-text">Overview &amp; Health:</span> Knowledge Status, PipelineDock progress, Knowledge Activity, Roadmap, and Audit.</li>
+            <li><span className="font-semibold text-text">Knowledge Scope:</span> Directory tree, active scope selection, Path Weights, and scope rebuilds.</li>
+            <li><span className="font-semibold text-text">Explore:</span> Semantic Search, Search Results, Context Output, Code-Graph Coverage, Concepts, and Architecture.</li>
+            <li><span className="font-semibold text-text">Auxiliary &amp; Ops:</span> Process Logs, Agent Operations, AI Gateway status, and Project / Global Settings.</li>
           </ul>
-          <p>
-            Directly below the header sits the collapsible{' '}
-            <span className="font-semibold text-text">Pipeline Dock</span> (toggle with{' '}
-            <code>g p</code>). Its minified bar shows the{' '}
-            <span className="font-semibold text-text">Run / Pause</span> control, the{' '}
-            <span className="font-semibold text-text">Auto-run</span> toggle for background
-            rebuilds, completion counts across the three stage groups (
-            <code>Fast Sync → Deep Enrichment → Finalize</code>), and the current freshness badge.
-            Expanding the dock reveals all 15 pipeline stages and their provenance. For what each
-            stage computes, see{' '}
-            <a href="/how-it-works/graph-enrichment" className="text-primary hover:underline">
-              How It Works → Graph Enrichment
-            </a>
-            .
+
+          <AnchorHeading id="key-panels" level="h2">Key views</AnchorHeading>
+          <p className="text-sm text-text-muted">
+            Switch between these views from the <code>ProjectHeader</code> tabs and right-hand auxiliary pane.
           </p>
 
+          <AnchorHeading id="index-status" level="h3" className="text-xl font-semibold mt-8 mb-2">Knowledge Status</AnchorHeading>
+          <p className="text-sm">
+            Shown on the <span className="font-semibold text-text">Overview</span> tab — file counts, coverage,
+            last build, and stale-file count so you can see whether the index reflects your latest edits.
+          </p>
           <div className="not-prose">
-            <DemoGraphEnrichmentPipelineRunning />
+            <DemoIndexStatusLoaded />
             <p className="text-xs text-text-subtle italic -mt-4">
-              Expanded Pipeline Dock: 15 stages organized across Sync, Enrich, and Finalize.
+              Knowledge Status — chunks indexed, embedding model, last build, and freshness at a glance.
             </p>
           </div>
 
-          <AnchorHeading id="stage-views" level="h2">Primary stage views</AnchorHeading>
-          <p>
-            The header switches the main stage across four views (or press <code>g</code> followed
-            by <code>o</code>, <code>f</code>, <code>e</code>, or <code>h</code>):
+          <AnchorHeading id="code-graph-coverage" level="h3" className="text-xl font-semibold mt-8 mb-2">Code-Graph Coverage</AnchorHeading>
+          <p className="text-sm">
+            Accessible under <span className="font-semibold text-text">Overview</span> and{' '}
+            <span className="font-semibold text-text">Explore</span> — inventory of which files made it into the
+            structural code graph, which are queued or excluded, and which need re-tracing via the Untraced and Stale tabs.
           </p>
-
-          <div className="not-prose overflow-x-auto my-6">
-            <table className="w-full text-sm border-collapse">
-              <thead>
-                <tr className="border-b border-border text-left">
-                  <th scope="col" className="py-2 pr-4 font-semibold text-text">View</th>
-                  <th scope="col" className="py-2 pr-4 font-semibold text-text">Sub-views</th>
-                  <th scope="col" className="py-2 font-semibold text-text">Purpose</th>
-                </tr>
-              </thead>
-              <tbody className="text-text-muted divide-y divide-border/50">
-                <tr>
-                  <td className="py-2.5 pr-4 font-medium text-text align-top">Overview</td>
-                  <td className="py-2.5 pr-4 align-top">None</td>
-                  <td className="py-2.5 align-top">
-                    Freshness and enrichment progress bars, pending file queue, active Knowledge
-                    Scope summary, Agent Operations metrics, quick search jump bar, and recent MCP
-                    calls.
-                  </td>
-                </tr>
-                <tr>
-                  <td className="py-2.5 pr-4 font-medium text-text align-top">Knowledge Scope</td>
-                  <td className="py-2.5 pr-4 align-top">Folder tree, Graph Scope, Pinned Files</td>
-                  <td className="py-2.5 align-top">
-                    Named scope switcher, folder inclusion checkboxes, retrieval path weights,
-                    queued/excluded file inspection, and pinned context files.
-                  </td>
-                </tr>
-                <tr>
-                  <td className="py-2.5 pr-4 font-medium text-text align-top">Explore</td>
-                  <td className="py-2.5 pr-4 align-top">
-                    Search, Code Graph Explorer, Codebase Atlas, Architecture, Subsystem Blueprints
-                    (when archeology is enabled)
-                  </td>
-                  <td className="py-2.5 align-top">
-                    Run semantic queries with assembled context previews, inspect caller/callee
-                    graphs, read module summaries, and view architecture diagrams.
-                  </td>
-                </tr>
-                <tr>
-                  <td className="py-2.5 pr-4 font-medium text-text align-top">Knowledge Health</td>
-                  <td className="py-2.5 pr-4 align-top">Codebase Audit, Opportunities, Concepts</td>
-                  <td className="py-2.5 align-top">
-                    Inspect architectural findings, ranked improvement opportunities, and recorded
-                    design constraints or immune-system rules.
-                  </td>
-                </tr>
-              </tbody>
-            </table>
+          <div className="not-prose">
+            <DemoTraceCoverage />
+            <p className="text-xs text-text-subtle italic -mt-4">
+              Code-Graph Coverage — manage the inventory of indexed files.
+            </p>
           </div>
 
-          <AnchorHeading id="auxiliary-pane" level="h2">Right auxiliary pane</AnchorHeading>
-          <p>
-            The right auxiliary pane slides in beside the main stage (or as an overlay on narrow
-            viewports) so diagnostics stay one click away without leaving your current view. It
-            contains four tabs:
+          <AnchorHeading id="pipeline" level="h3" className="text-xl font-semibold mt-8 mb-2">PipelineDock</AnchorHeading>
+          <p className="text-sm">
+            Lives in the collapsible <span className="font-semibold text-text">PipelineDock</span> and{' '}
+            <span className="font-semibold text-text">Overview</span> tab — visualizes the 15-stage enrichment pipeline
+            (Sync → Enrich → Finalize) with <span className="font-semibold text-text">Auto-run</span> and{' '}
+            <span className="font-semibold text-text">Run / Pause</span> controls. For a full breakdown of what
+            each stage does and why,
+            see <a href="/how-it-works/graph-enrichment" className="text-primary hover:underline">How It Works → Graph Enrichment</a>.
           </p>
-          <ul className="list-disc pl-6 space-y-2">
-            <li>
-              <span className="font-semibold text-text">Process Logs:</span> live stream of daemon,
-              indexing, and LLM stage output (shortcut: <code>g l</code>).
-            </li>
-            <li>
-              <span className="font-semibold text-text">AI Gateway:</span> active model slots,
-              worker load, and token budget usage.
-            </li>
-            <li>
-              <span className="font-semibold text-text">Inspector:</span> details for the currently
-              selected Concept or Pinned Files list.
-            </li>
-            <li>
-              <span className="font-semibold text-text">MCP Setup:</span> copy-ready configuration
-              snippets for Claude Code, OpenAI Codex, Gemini CLI, Cursor, Devin Desktop (Windsurf),
-              Antigravity, VS Code + GitHub Copilot, Zed, and Cline.
-            </li>
-          </ul>
+          <div className="not-prose">
+            <DemoGraphEnrichmentPipelineRunning />
+            <p className="text-xs text-text-subtle italic -mt-4">
+              Pipeline progress — every stage visible with live progress and provenance.
+            </p>
+          </div>
+
+          <AnchorHeading id="search-context" level="h3" className="text-xl font-semibold mt-8 mb-2">Search &amp; Context</AnchorHeading>
+          <p className="text-sm">
+            Available in the <span className="font-semibold text-text">Explore</span> tab and Search modal — runs queries
+            against the index, streams matching chunks, and previews assembled context alongside budget and trace expansion options.
+          </p>
+          <div className="not-prose">
+            <DemoSearchPanelFullDemo />
+            <p className="text-xs text-text-subtle italic -mt-4">
+              Search panel — find code by meaning, with the assembled context preview alongside.
+            </p>
+          </div>
+
+          <AnchorHeading id="agent-ops" level="h3" className="text-xl font-semibold mt-8 mb-2">Agent Operations</AnchorHeading>
+          <p className="text-sm">
+            Opened from the <span className="font-semibold text-text">Serve over MCP</span> / Agent Ops view — tracks connected
+            MCP editors, active project bindings, and tool-call activity when multiple agents run concurrently.
+          </p>
+          <div className="not-prose">
+            <DemoAgentOpsActive />
+            <p className="text-xs text-text-subtle italic -mt-4">
+              Agent Operations — live connections, scope, and throughput per agent.
+            </p>
+          </div>
+
+          <AnchorHeading id="roadmap" level="h3" className="text-xl font-semibold mt-8 mb-2">Roadmap</AnchorHeading>
+          <p className="text-sm">
+            Found under <span className="font-semibold text-text">Knowledge Health</span> — LLM-synthesized roadmap derived from
+            your codebase, open tickets, and recent commits with bi-directional GitHub sync.
+          </p>
+          <div className="not-prose">
+            <DemoRoadmapPanel />
+            <p className="text-xs text-text-subtle italic -mt-4">
+              Roadmap — synthesized milestones, sprint suggestions, and burndown.
+            </p>
+          </div>
+
+          <AnchorHeading id="activity" level="h3" className="text-xl font-semibold mt-8 mb-2">Activity Heatmap</AnchorHeading>
+          <p className="text-sm">
+            Displayed on the <span className="font-semibold text-text">Overview</span> tab — year-view of indexing and enrichment
+            activity per day to spot dormant areas and incremental-rebuild spikes.
+          </p>
+          <div className="not-prose">
+            <DemoActivityHeatmapMixed />
+            <p className="text-xs text-text-subtle italic -mt-4">
+              Activity Heatmap — daily indexing + enrichment volume across the year.
+            </p>
+          </div>
 
           <AnchorHeading id="settings" level="h2">Settings</AnchorHeading>
           <p>
-            Settings opens as a full-screen overlay divided into project-scoped configuration (for
-            the currently selected repository) and daemon-wide global configuration. Most fields
-            autosave as you edit them.
+            Settings is split into <span className="font-semibold text-text">Project Settings</span>{' '}
+            (<span className="font-semibold text-text">Sources &amp; Scope</span> and{' '}
+            <span className="font-semibold text-text">Rules &amp; Export</span>) and{' '}
+            <span className="font-semibold text-text">Global Settings</span>{' '}
+            (<span className="font-semibold text-text">AI Models</span>,{' '}
+            <span className="font-semibold text-text">License</span>,{' '}
+            <span className="font-semibold text-text">System</span>, and{' '}
+            <span className="font-semibold text-text">Appearance</span>).
           </p>
+
+          <AnchorHeading id="agent-live" level="h2">What it looks like with an agent attached</AnchorHeading>
+          <p className="text-sm">
+            With the dashboard running and an MCP-aware editor connected, your agent operates
+            against the same panels you see — using SourcePrep&apos;s context to navigate the
+            codebase while you watch progress in real time.
+          </p>
+          <div className="not-prose my-6">
+            <AnimatedIDE script={ideLoadingSkeletonDemo} />
+          </div>
+          <p className="text-xs text-text-muted text-center italic -mt-2">
+            An agent live-editing UI code with SourcePrep&apos;s structural context loaded alongside the IDE.
+          </p>
+
+          <AnchorHeading id="learn-more" level="h2">Learn more</AnchorHeading>
           <ul className="list-disc pl-6 space-y-2">
-            <li>
-              <span className="font-semibold text-text">Project pages:</span>{' '}
-              <code>Sources &amp; Scope</code> (include/exclude globs, stack auto-detection,{' '}
-              <code>.gitignore</code> handling, file size limits), <code>Trace &amp; Indexing</code>
-              , <code>Deep Analysis</code>, and <code>Danger Zone</code> (scoped rebuilds and index
-              resets).
-            </li>
-            <li>
-              <span className="font-semibold text-text">Global pages:</span> <code>AI Models</code>{' '}
-              (endpoints, presets, and slot assignments), <code>Appearance</code>,{' '}
-              <code>Chunking &amp; Embeddings</code>, <code>Pipeline Defaults</code>,{' '}
-              <code>License</code>, and <code>Integrations</code>.
-            </li>
+            <li><a href="/dashboard/projects" className="text-primary hover:underline">Managing projects</a> — adding repos, scope control, per-project settings.</li>
+            <li><a href="/how-it-works/graph-enrichment" className="text-primary hover:underline">Graph Enrichment</a> — what the 15 pipeline stages do.</li>
+            <li><a href="/how-it-works/code-graph" className="text-primary hover:underline">Code Graph</a> — the structural backbone the dashboard surfaces.</li>
           </ul>
 
-          <AnchorHeading id="learn-more" level="h2">Related pages</AnchorHeading>
-          <ul className="list-disc pl-6 space-y-2">
-            <li>
-              <a href="/dashboard/projects" className="text-primary hover:underline">
-                Managing Projects
-              </a>
-              : adding repositories, adjusting scope, and tuning file size limits.
-            </li>
-            <li>
-              <a href="/how-it-works/graph-enrichment" className="text-primary hover:underline">
-                Graph Enrichment
-              </a>
-              : details on the 15 pipeline stages.
-            </li>
-            <li>
-              <a href="/guides/knowledge-scope" className="text-primary hover:underline">
-                Knowledge Scope Guide
-              </a>
-              : creating named scopes and assigning them to roles.
-            </li>
-          </ul>
         </div>
       </div>
     </div>

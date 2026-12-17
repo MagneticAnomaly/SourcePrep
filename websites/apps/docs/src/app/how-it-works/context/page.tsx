@@ -1,6 +1,7 @@
 "use client";
 
 import { Search, Scale, Ruler, Minimize2, FileCode } from 'lucide-react';
+import { AnimatedCLI, prepTldrOverviewDemo } from '../../../components/cli-demos';
 import { AnchorHeading } from '../../../components/AnchorHeading';
 import { ConceptPageShell } from '../../../components/ConceptPageShell';
 import { DemoContextOutput } from '../../../components/demos';
@@ -29,7 +30,7 @@ const STEPS = [
     name: 'SCORING',
     title: 'Scoring & Weighting',
     body: (
-      <>Re-scored on relevance (vector distance), the kind of question being asked (auto-classified — see <a href="/how-it-works/smart-search" className="text-primary hover:underline">Smart Search</a> for the 7-intent taxonomy), file-type weights (docs vs code vs tests), path weights (per-directory multipliers), priming (<code>AGENTS.md</code> and primer files get a global boost), and recency.</>
+      <>Re-scored on relevance (vector distance), the kind of question being asked (auto-classified — see <a href="/how-it-works/smart-search" className="text-primary hover:underline">Smart Search</a> for the full intent taxonomy), file-type weights (docs vs code vs tests), path weights (per-directory multipliers), priming (<code>AGENTS.md</code> and primer files get a global boost), and recency.</>
     ),
   },
   {
@@ -45,7 +46,7 @@ const STEPS = [
     name: 'COMPRESSION',
     title: 'Smart Compression',
     body: (
-      <>Code files are compressed structurally using Level-of-Detail (LOD) extraction based on relevance score and client context tier — see <a href="/how-it-works/compression" className="text-primary hover:underline">Context Compression</a>. Documentation files skip LOD extraction and keep their matched passages verbatim at LOD 0.</>
+      <>One CPU-only engine. Code is structurally compressed at a Level of Detail (LOD) determined by relevance — top results stay full, mid-relevance shows signatures, peripheral files show names only (3–20×, no model). Doc-role chunks pass through at LOD 0 verbatim.</>
     ),
   },
   {
@@ -105,68 +106,62 @@ export default function Page() {
           ))}
         </div>
 
-        <pre className="mt-8 rounded-lg bg-surface border border-border p-4 font-mono text-xs text-text-muted overflow-x-auto">
-{`[src/prep/core/indexer.py | @src/prep/core/indexer.py | lod=2]
-def build_index(project_path: str, config: IndexConfig) -> Index:
-    """Build a semantic index for the given project."""
-    ...
-
----
-
-[@src/prep/api/routes.py | lod=4]
-from fastapi import APIRouter
-@app.post("/projects/{project_id}/search")`}
-        </pre>
+        <div className="mt-8">
+          <AnimatedCLI script={prepTldrOverviewDemo} />
+        </div>
         <p className="text-xs text-text-muted text-center italic mt-2">
-          Example assembled context payload returned to an agent with per-file LOD headers.
+          Example MCP session: tracing callers and project observations before editing a symbol.
         </p>
 
         <div className="not-prose mt-8">
           <DemoContextOutput />
           <p className="text-xs text-text-subtle italic -mt-4">
-            Dashboard preview of an assembled payload — chunks carry source citations and LOD/compression badges.
+            The dashboard view of the same assembled payload — every chunk carries its LOD badge and source citation.
           </p>
         </div>
       </section>
 
       <section>
-        <AnchorHeading id="ui-controls" level="h2">Tuning Assembly Parameters</AnchorHeading>
+        <AnchorHeading id="ui-controls" level="h2">Panel Controls</AnchorHeading>
         <p className="mt-3 text-text-muted leading-relaxed mb-6">
-          Context requests accept retrieval and formatting controls through the{' '}
-          <a href="/dashboard" className="text-primary hover:underline">Dashboard</a> and{' '}
-          <a href="/mcp" className="text-primary hover:underline">MCP tools</a>:
+          The <span className="font-semibold text-text">Context Assembler</span> panel in the dashboard lets you
+          tune the pipeline.
         </p>
 
         <div className="grid gap-6 md:grid-cols-2">
           <div className="rounded-lg border border-border bg-surface p-6">
-            <h3 className="font-semibold text-text mb-3">Budget &amp; Retrieval</h3>
+            <h3 className="font-semibold text-text mb-3">Retrieval Settings</h3>
             <ul className="space-y-3 text-sm text-text-muted">
               <li>
-                <span className="font-semibold text-text">Chunks (k):</span> maximum candidate code
-                blocks pulled before deduplication and compression (default: <code>5</code>).
+                <span className="font-semibold text-text">Chunks (k):</span> how many distinct code blocks to
+                retrieve from the vector database.
+                <br /><span className="text-xs">Default: 5. Increase for broad queries, decrease for precision.</span>
               </li>
               <li>
-                <span className="font-semibold text-text">Max chars:</span> hard character budget
-                for the assembled output (default: <code>12,000</code>, automatically adjusted by
-                MCP client tier when omitted).
+                <span className="font-semibold text-text">Max chars:</span> hard limit for the final output.
+                Chunks stop being added once this budget is hit.
+                <br /><span className="text-xs">Default: 12,000 (auto-adjusted by client context tier in MCP).</span>
               </li>
             </ul>
           </div>
 
           <div className="rounded-lg border border-border bg-surface p-6">
-            <h3 className="font-semibold text-text mb-3">Output Representation</h3>
+            <h3 className="font-semibold text-text mb-3">Output Toggles</h3>
             <ul className="space-y-3 text-sm text-text-muted">
               <li>
-                <span className="font-semibold text-text">Sources:</span> prepends{' '}
-                <code>@path/to/file:line-line</code> citation headers so editors can open matched spans.
+                <span className="font-semibold text-text">Sources:</span> adds the
+                <code> @path/to/file:line-line</code> citation header to each chunk.
+                <br /><span className="text-xs">Essential for AI editors to render clickable links.</span>
               </li>
               <li>
-                <span className="font-semibold text-text">Scores:</span> includes normalized
-                relevance scores (<code>0.0–1.0</code>) for inspecting ranking decisions.
+                <span className="font-semibold text-text">Scores:</span> appends the relevance score (0.0–1.0)
+                to each chunk.
+                <br /><span className="text-xs">Useful when debugging why a chunk was included.</span>
               </li>
               <li>
-                <span className="font-semibold text-text">Structured:</span> returns chunk objects,
-                scores, and compression metadata in JSON for programmatic callers.
+                <span className="font-semibold text-text">Structured:</span> returns a JSON object instead of
+                a text blob.
+                <br /><span className="text-xs">For programmatic integrations.</span>
               </li>
             </ul>
           </div>

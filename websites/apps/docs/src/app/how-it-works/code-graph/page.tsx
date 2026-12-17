@@ -1,6 +1,6 @@
 "use client";
 
-import { Cpu, Network, Eye, Code2, FileSearch } from 'lucide-react';
+import { Cpu, Network, Eye, Zap, Code2, FileSearch } from 'lucide-react';
 import { AnimatedCLI, impactExtractServiceDemo } from '../../../components/cli-demos';
 import { AnchorHeading } from '../../../components/AnchorHeading';
 import { DemoTraceGraph, DemoNodeDetailPanel } from '../../../components/demos';
@@ -136,6 +136,12 @@ export default function Page() {
           pipeline, which adds inferred cross-language edges, module groupings, and architectural
           summaries your AI can reason over.
         </p>
+        <a
+          href="/how-it-works/graph-enrichment"
+          className="inline-flex items-center gap-2 mt-4 text-sm font-medium text-primary hover:underline"
+        >
+          Read the Graph Enrichment guide <Zap className="w-4 h-4" />
+        </a>
       </section>
     </ConceptPageShell>
   );
