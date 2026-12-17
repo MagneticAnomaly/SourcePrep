@@ -23,6 +23,7 @@ from prep.core.epistemic_score import EpistemicEntry
 from prep.core.group_reasoning import (
     GROUP_ANSWER_MAX_CHARS_CEILING,
     LARGE_WINDOW_STALL_TIMEOUT_S,
+    LARGE_WINDOW_WALL_FLOOR_S,
     GroupReasoningEngine,
 )
 from prep.core.llm_client import LLMRequestAborted
@@ -385,12 +386,17 @@ def test_the_swarm_waits_longer_for_a_group_on_a_large_window(tmp_path: Path, is
 
 
 @pytest.mark.parametrize(
-    "llm_kwargs,is_cloud,expected",
-    [(SMALL, False, 300.0), (SMALL, True, 180.0), (SUBQ, True, LARGE_WINDOW_STALL_TIMEOUT_S)],
+    "llm_kwargs,is_cloud,expected,total",
+    [
+        (SMALL, False, 300.0, 1800.0),
+        (SMALL, True, 180.0, 900.0),
+        (SUBQ, True, LARGE_WINDOW_STALL_TIMEOUT_S, LARGE_WINDOW_WALL_FLOOR_S),
+    ],
 )
-def test_the_swarm_is_started_with_that_wait(
-    tmp_path: Path, llm_kwargs: dict[str, str], is_cloud: bool, expected: float,
+def test_the_swarm_is_started_with_that_wait_and_total(
+    tmp_path: Path, llm_kwargs: dict[str, str], is_cloud: bool, expected: float, total: float,
 ) -> None:
+    """One group, so the total is the floor: the usual one, or the large window's."""
     started: list[dict[str, Any]] = []
 
     class _Swarm:
@@ -411,3 +417,12 @@ def test_the_swarm_is_started_with_that_wait(
         assert engine._run_swarm([("g1", members)], epistemic, edges) == {}
 
     assert [s["worker_timeout_s"] for s in started] == [expected]
+    assert [s["max_wall_time_s"] for s in started] == [total]
+
+
+def test_a_large_window_allows_a_group_asked_twice_at_the_measured_rate() -> None:
+    """94 s for 8,000 characters is the slowest request measured; see the constants' comment."""
+    one_request = GROUP_ANSWER_MAX_CHARS_CEILING / 8_000 * 94
+
+    assert LARGE_WINDOW_STALL_TIMEOUT_S >= 2 * one_request
+    assert LARGE_WINDOW_WALL_FLOOR_S > LARGE_WINDOW_STALL_TIMEOUT_S

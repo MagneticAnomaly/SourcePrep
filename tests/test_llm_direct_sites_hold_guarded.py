@@ -192,8 +192,8 @@ F2_SITES: list[tuple[object, int]] = [
     # around that request is in _ask_group's caller, _call_group_llm, where
     # check (b) below cannot see it:
     # tests/test_p155o_group_reasoning_max_chars.py covers that a hold gets out.
-    (group_reasoning_mod, 627),
-    (group_reasoning_mod, 1103),
+    (group_reasoning_mod, 632),
+    (group_reasoning_mod, 1110),
     # concept_seeder.py — module-level workers + packed batch + free helper.
     (concept_seeder_mod, 402),
     (concept_seeder_mod, 956),

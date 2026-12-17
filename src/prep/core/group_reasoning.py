@@ -148,11 +148,16 @@ LARGE_WINDOW_TOKENS = 250_000
 GROUP_ANSWER_MAX_CHARS_CEILING = 96_000
 
 # Seconds the swarm fan-out waits for the next group on a large window before it calls
-# the endpoint stuck. A group's request there took 38 to 94 s to reach the old character
-# cap, and a worker now asks twice when its answer was cut. The usual 180 s between two
-# completions would then abort the fan-out, which fails the stage. 600 s is the client's
-# own limit for one request.
-LARGE_WINDOW_STALL_TIMEOUT_S = 600.0
+# the endpoint stuck, and the least it allows the whole fan-out. Either one running out
+# aborts the fan-out, which fails the stage. A group's request there took 38 to 94 s to
+# reach the old cap of 8,000 characters. At the slower of those rates an answer that
+# runs to GROUP_ANSWER_MAX_CHARS_CEILING streams for about 19 minutes, and a worker
+# whose answer was cut asks twice with no completion in between: about 38 minutes. A
+# request that stops streaming is ended by the client after 600 s, so a dead endpoint
+# still ends its workers; these limits only give up later on one that answers slowly.
+# How fast the SubQ model writes a long answer has not been measured.
+LARGE_WINDOW_STALL_TIMEOUT_S = 2400.0
+LARGE_WINDOW_WALL_FLOOR_S = 3600.0
 
 
 class _OutputLimits(NamedTuple):
@@ -823,6 +828,8 @@ class GroupReasoningEngine(Worker):
         wall_budget = compute_swarm_wall_budget(
             n_items=len(to_analyze), concurrency=concurrency, is_cloud=is_cloud,
         )
+        if self._window_tokens() >= LARGE_WINDOW_TOKENS:
+            wall_budget = max(wall_budget, LARGE_WINDOW_WALL_FLOOR_S)
         orch = SwarmOrchestrator(
             coordinator_llm=WorkerFactory._get_coordinator_llm_client(),
             worker_llm=self.llm,
