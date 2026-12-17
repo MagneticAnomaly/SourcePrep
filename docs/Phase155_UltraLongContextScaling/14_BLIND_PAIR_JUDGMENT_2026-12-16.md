@@ -26,6 +26,9 @@ The short version:
   reports was saved garbled, in both SubQ captures checked. A streamed answer
   that names no character set is decoded as Latin-1. Fixed after the judgment in
   `0c75e0c1`.
+* The prompt for code rows had no relation label for a test or an import, and
+  the baseline filed 18 links between a test and its module as `documented_by`.
+  Fixed after the judgment in `d29af7b9`.
 * The pair does not show that the SubQ model writes better rows than deepseek.
   It shows that a rewritten row is preferred to one that was not rewritten, and
   that the SubQ run had 40 more of them.
@@ -288,8 +291,28 @@ references in the baseline carry one of the four. 52 are `documented_by`, and
 18 of those join a test and the module it tests. The reviewers marked these as
 wrong. The SubQ run used a label outside the list for 82 of its 599 cross
 references (`validates`, `imports`, `tests`, `consumed_by`, `tested_by`), and
-the reviewers marked those as right. What the code downstream does with a
-label outside the list was not examined.
+the reviewers marked those as right.
+
+The 18 go both ways. Ten are a test's row pointing at what it tests ("The
+module under test"), five are a module's row pointing at its test, two are a
+data file's row pointing at the test that loads it, and one is a module's row
+pointing at a test fixture. So a label for one direction alone would not cover
+them.
+
+Commit `d29af7b9` adds `imports`, `tests` and `tested_by` to both prompts for
+code rows, the single-file one and the batched one, ahead of the four earlier
+labels, with `references` last. Each prompt says that a label reads from the
+file being analysed to the target, so a test takes `tests` and its module takes
+`tested_by`. Both prompts take the list from one constant in
+`src/prep/core/batch_prompts.py`, and deepening rewrites rows through the same
+two prompts. Nothing downstream limits the label: the answer schema leaves it a
+free string and a stored row keeps the label as written, so the SubQ run's
+other labels were kept as they were.
+
+The prompts for doc rows still offer the four earlier labels, and from a
+document's side `documented_by` reads backwards: the baseline has a document
+"documented by" the script it describes. That prompt is unchanged. No run has
+used the added labels.
 
 ### Not established
 
