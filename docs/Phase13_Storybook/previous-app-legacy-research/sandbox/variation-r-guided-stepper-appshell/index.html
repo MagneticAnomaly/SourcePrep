@@ -1,0 +1,711 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Variation R — Halley Reskin (Guided Stepper)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+
+    :root {
+      --bg: #fafafa;
+      --ink: #18181b;
+      --muted: #71717a;
+      --line: rgba(24, 24, 27, 0.08);
+      --line2: rgba(24, 24, 27, 0.16);
+      --surface: #ffffff;
+      --accent: #2563eb;
+      --accent-soft: rgba(37, 99, 235, 0.08);
+      --success: #16a34a;
+      --user-bubble: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
+      --ai-bubble: #f4f4f5;
+      --step-active: #2563eb;
+      --step-done: #16a34a;
+      --step-pending: #d4d4d8;
+    }
+
+    html[data-theme="dark"] {
+      --bg: #09090b;
+      --ink: #fafafa;
+      --muted: #a1a1aa;
+      --line: rgba(250, 250, 250, 0.08);
+      --line2: rgba(250, 250, 250, 0.16);
+      --surface: #18181b;
+      --accent: #3b82f6;
+      --accent-soft: rgba(59, 130, 246, 0.12);
+      --success: #22c55e;
+      --user-bubble: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
+      --ai-bubble: #27272a;
+      --step-active: #3b82f6;
+      --step-done: #22c55e;
+      --step-pending: #52525b;
+    }
+
+    html, body { height: 100%; margin: 0; }
+    body {
+      background: var(--bg);
+      color: var(--ink);
+      font-family: "Inter", system-ui, sans-serif;
+      line-height: 1.5;
+    }
+
+    /* App Shell */
+    .app-shell { height: 100vh; display: flex; flex-direction: column; }
+
+    /* Header */
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 20px;
+      border-bottom: 1px solid var(--line);
+      background: var(--surface);
+    }
+    .header-left, .header-right { display: flex; align-items: center; gap: 12px; }
+
+    .logo {
+      font-weight: 700;
+      font-size: 18px;
+      letter-spacing: -0.02em;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .logo-icon {
+      width: 28px;
+      height: 28px;
+      background: var(--accent);
+      border-radius: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: white;
+      font-size: 14px;
+    }
+
+    .persona-chip {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 14px 8px 10px;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 100px;
+      cursor: pointer;
+      font: inherit;
+      color: var(--ink);
+      transition: all 150ms ease;
+    }
+    .persona-chip:hover { border-color: var(--line2); background: var(--accent-soft); }
+    .persona-avatar { width: 24px; height: 24px; border-radius: 50%; background: var(--accent-soft); display: flex; align-items: center; justify-content: center; font-size: 12px; }
+    .persona-name { font-weight: 500; font-size: 13px; }
+
+    .step-indicator {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      background: var(--accent-soft);
+      border-radius: 100px;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--accent);
+    }
+    .step-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+
+    .icon-btn {
+      width: 36px; height: 36px;
+      border: 1px solid var(--line); background: var(--surface); border-radius: 10px;
+      cursor: pointer; display: flex; align-items: center; justify-content: center;
+      color: var(--ink); transition: all 150ms ease;
+    }
+    .icon-btn:hover { border-color: var(--line2); background: var(--accent-soft); }
+    .icon-btn.active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+    .icon { width: 18px; height: 18px; }
+    .icon-sm { width: 16px; height: 16px; }
+
+    /* Main Layout */
+    .main-layout { flex: 1; display: flex; overflow: hidden; }
+
+    /* Sidebar */
+    .sidebar { width: 280px; border-right: 1px solid var(--line); display: flex; flex-direction: column; background: var(--surface); }
+    .sidebar-header { padding: 20px; border-bottom: 1px solid var(--line); }
+    .sidebar-title { font-weight: 600; font-size: 13px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; margin: 0; }
+    
+    .new-chat-btn {
+      margin: 16px;
+      padding: 12px 16px;
+      border: 1px dashed var(--line2);
+      border-radius: 12px;
+      background: transparent;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      font: inherit;
+      font-size: 14px;
+      font-weight: 500;
+      color: var(--muted);
+      transition: all 150ms ease;
+    }
+    .new-chat-btn:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+
+    .conversation-list { flex: 1; overflow-y: auto; padding: 8px 16px; }
+    .conversation-item {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 12px 14px;
+      border-radius: 12px;
+      cursor: pointer;
+      margin-bottom: 4px;
+      transition: all 150ms ease;
+    }
+    .conversation-item:hover { background: var(--line); }
+    .conversation-item.active { background: var(--accent-soft); }
+    .conversation-item.active .conversation-title { color: var(--accent); }
+    
+    .conversation-number {
+      width: 28px; height: 28px;
+      border-radius: 8px;
+      background: var(--line);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+      flex-shrink: 0;
+    }
+    .conversation-item.active .conversation-number { background: var(--accent); color: white; }
+    
+    .conversation-content { flex: 1; min-width: 0; }
+    .conversation-title { font-weight: 500; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .conversation-meta { font-size: 12px; color: var(--muted); margin-top: 2px; display: flex; align-items: center; gap: 6px; }
+
+    .sidebar-footer { padding: 16px; border-top: 1px solid var(--line); }
+    .personas-link { 
+      display: flex; align-items: center; gap: 10px; 
+      padding: 12px 14px; 
+      border-radius: 12px; 
+      font-size: 14px; 
+      font-weight: 500;
+      cursor: pointer; 
+      transition: all 150ms ease;
+    }
+    .personas-link:hover { background: var(--line); }
+
+    /* Chat Area */
+    .chat-area { flex: 1; display: flex; flex-direction: column; overflow: hidden; background: var(--bg); }
+
+    /* Progress Bar */
+    .chat-progress {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 12px 24px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--line);
+    }
+    .progress-step {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .progress-step.active { color: var(--accent); font-weight: 500; }
+    .progress-step.done { color: var(--success); }
+    .progress-circle {
+      width: 20px; height: 20px;
+      border-radius: 50%;
+      border: 2px solid var(--step-pending);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 10px;
+      font-weight: 600;
+    }
+    .progress-step.active .progress-circle { border-color: var(--step-active); background: var(--step-active); color: white; }
+    .progress-step.done .progress-circle { border-color: var(--step-done); background: var(--step-done); color: white; }
+    .progress-line { flex: 1; height: 2px; background: var(--step-pending); }
+    .progress-line.done { background: var(--step-done); }
+    .progress-line.active { background: linear-gradient(90deg, var(--step-done), var(--step-active)); }
+
+    /* Messages */
+    .messages { flex: 1; overflow-y: auto; padding: 32px 24px; }
+    .messages-inner { max-width: 720px; margin: 0 auto; display: flex; flex-direction: column; gap: 24px; }
+    
+    .message-group { display: flex; flex-direction: column; gap: 8px; }
+    .message-group.user { align-items: flex-end; }
+    .message-group.assistant { align-items: flex-start; }
+    
+    .message-label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); padding: 0 4px; }
+    
+    .message-bubble { 
+      max-width: 85%; 
+      padding: 14px 18px; 
+      border-radius: 20px; 
+      font-size: 15px; 
+      line-height: 1.6;
+    }
+    .message-group.user .message-bubble { 
+      background: var(--user-bubble); 
+      color: white; 
+      border-bottom-right-radius: 6px;
+    }
+    .message-group.assistant .message-bubble { 
+      background: var(--ai-bubble); 
+      border-bottom-left-radius: 6px;
+    }
+
+    .suggestion-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 12px;
+    }
+    .suggestion-chip {
+      padding: 8px 14px;
+      border: 1px solid var(--line2);
+      border-radius: 100px;
+      background: var(--surface);
+      font: inherit;
+      font-size: 13px;
+      cursor: pointer;
+      transition: all 150ms ease;
+    }
+    .suggestion-chip:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+
+    /* Input Area */
+    .input-area { border-top: 1px solid var(--line); background: var(--surface); padding: 20px 24px; }
+    .input-inner { max-width: 720px; margin: 0 auto; display: flex; gap: 12px; align-items: flex-end; }
+    .input-actions { display: flex; gap: 4px; }
+    .input-wrapper { flex: 1; position: relative; }
+    .chat-input {
+      width: 100%; min-height: 52px; max-height: 150px;
+      padding: 14px 18px; 
+      border: 1px solid var(--line); 
+      border-radius: 16px;
+      background: var(--bg); 
+      color: var(--ink); 
+      font: inherit; 
+      font-size: 15px;
+      resize: none; 
+      outline: none;
+      transition: all 150ms ease;
+    }
+    .chat-input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+    .chat-input::placeholder { color: var(--muted); }
+    .send-btn {
+      width: 52px; height: 52px; 
+      border: none; 
+      border-radius: 16px;
+      background: var(--accent); 
+      color: white; 
+      cursor: pointer;
+      display: flex; 
+      align-items: center; 
+      justify-content: center;
+      transition: all 150ms ease;
+    }
+    .send-btn:hover { transform: scale(1.03); filter: brightness(1.1); }
+
+    /* Personas Dialog */
+    .personas-overlay { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.5); z-index: 100; align-items: center; justify-content: center; }
+    .personas-overlay.open { display: flex; }
+    .personas-dialog { 
+      width: 95vw; max-width: 960px; max-height: 90vh; 
+      background: var(--surface); 
+      border-radius: 20px; 
+      overflow: hidden; 
+      display: flex; 
+      box-shadow: 0 25px 50px -12px rgba(0,0,0,0.25);
+    }
+
+    .dialog-nav { 
+      width: 200px; 
+      border-right: 1px solid var(--line); 
+      background: var(--bg); 
+      padding: 20px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .dialog-nav-item { 
+      display: flex; 
+      align-items: center; 
+      gap: 10px;
+      padding: 12px 14px; 
+      border-radius: 10px; 
+      cursor: pointer; 
+      font-size: 14px;
+      font-weight: 500;
+      color: var(--muted);
+      border: none;
+      background: none;
+      text-align: left;
+      transition: all 150ms ease;
+    }
+    .dialog-nav-item:hover { background: var(--line); color: var(--ink); }
+    .dialog-nav-item.active { background: var(--accent-soft); color: var(--accent); }
+    .nav-number {
+      width: 24px; height: 24px;
+      border-radius: 6px;
+      background: var(--line);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 11px;
+      font-weight: 600;
+    }
+    .dialog-nav-item.active .nav-number { background: var(--accent); color: white; }
+
+    .dialog-content { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+    .dialog-header { 
+      padding: 24px 28px; 
+      border-bottom: 1px solid var(--line); 
+      display: flex; 
+      align-items: center; 
+      justify-content: space-between; 
+    }
+    .dialog-title { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -0.02em; }
+    .dialog-subtitle { font-size: 14px; color: var(--muted); margin-top: 4px; }
+    .close-btn { 
+      width: 36px; height: 36px; 
+      border: 1px solid var(--line); 
+      background: transparent; 
+      border-radius: 10px; 
+      cursor: pointer; 
+      display: flex; 
+      align-items: center; 
+      justify-content: center; 
+      color: var(--muted); 
+    }
+    .close-btn:hover { background: var(--line); color: var(--ink); }
+    .dialog-body { flex: 1; overflow-y: auto; display: flex; }
+
+    .persona-grid { 
+      flex: 1; 
+      padding: 24px; 
+      display: grid; 
+      grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); 
+      gap: 16px; 
+      align-content: start;
+    }
+    .persona-card {
+      padding: 20px;
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      cursor: pointer;
+      transition: all 150ms ease;
+    }
+    .persona-card:hover { border-color: var(--line2); background: var(--accent-soft); }
+    .persona-card.active { border-color: var(--accent); background: var(--accent-soft); }
+    .persona-card-avatar { 
+      width: 48px; height: 48px; 
+      border-radius: 12px; 
+      background: var(--line); 
+      display: flex; 
+      align-items: center; 
+      justify-content: center; 
+      font-size: 24px; 
+      margin-bottom: 12px;
+    }
+    .persona-card-name { font-weight: 600; font-size: 15px; }
+    .persona-card-desc { font-size: 13px; color: var(--muted); margin-top: 4px; }
+    
+    .create-card {
+      border-style: dashed;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      color: var(--muted);
+    }
+    .create-card:hover { color: var(--accent); }
+
+    .persona-detail { 
+      width: 320px; 
+      border-left: 1px solid var(--line); 
+      background: var(--bg);
+      padding: 24px;
+      overflow-y: auto;
+    }
+    .detail-section { margin-bottom: 24px; }
+    .detail-label { 
+      font-size: 11px; 
+      font-weight: 600; 
+      text-transform: uppercase; 
+      letter-spacing: 0.05em; 
+      color: var(--muted); 
+      margin-bottom: 8px; 
+    }
+    .detail-input { 
+      width: 100%; 
+      padding: 12px 14px; 
+      border: 1px solid var(--line); 
+      border-radius: 10px; 
+      background: var(--surface); 
+      color: var(--ink); 
+      font: inherit; 
+      font-size: 14px; 
+      outline: none; 
+    }
+    .detail-input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+    .detail-textarea { min-height: 100px; resize: vertical; }
+    .detail-hint { font-size: 12px; color: var(--muted); margin-top: 6px; }
+
+    .btn { 
+      display: inline-flex; 
+      align-items: center; 
+      justify-content: center;
+      gap: 6px; 
+      padding: 12px 20px; 
+      border: 1px solid var(--line); 
+      border-radius: 10px; 
+      background: var(--surface); 
+      cursor: pointer; 
+      font: inherit; 
+      font-size: 14px; 
+      font-weight: 500;
+      color: var(--ink); 
+      transition: all 150ms ease;
+    }
+    .btn:hover { border-color: var(--line2); background: var(--line); }
+    .btn.primary { background: var(--accent); border-color: var(--accent); color: white; }
+    .btn.primary:hover { filter: brightness(1.1); }
+    .detail-actions { display: flex; gap: 8px; margin-top: 24px; }
+
+    /* Theme toggle */
+    .theme-toggle { position: fixed; bottom: 16px; right: 16px; z-index: 200; display: flex; gap: 8px; }
+
+    @media (max-width: 768px) {
+      .sidebar { display: none; }
+      .dialog-nav { display: none; }
+      .persona-detail { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Header -->
+    <header class="header">
+      <div class="header-left">
+        <div class="logo">
+          <div class="logo-icon">H</div>
+          Halley
+        </div>
+        <button class="persona-chip" onclick="openPersonasDialog()">
+          <div class="persona-avatar">💕</div>
+          <span class="persona-name">CLaRa</span>
+          <svg class="icon-sm" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
+        </button>
+      </div>
+      <div class="header-right">
+        <div class="step-indicator"><div class="step-dot"></div> Step 2 of 4</div>
+        <button class="icon-btn active" title="Scene">🎬</button>
+        <button class="icon-btn" title="Identity"><svg class="icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/></svg></button>
+        <button class="icon-btn" title="Settings"><svg class="icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg></button>
+      </div>
+    </header>
+
+    <div class="main-layout">
+      <!-- Sidebar -->
+      <aside class="sidebar">
+        <div class="sidebar-header"><h2 class="sidebar-title">Conversations</h2></div>
+        <button class="new-chat-btn"><svg class="icon-sm" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg> Start New Chat</button>
+        <div class="conversation-list">
+          <div class="conversation-item active">
+            <div class="conversation-number">1</div>
+            <div class="conversation-content"><div class="conversation-title">Design System Chat</div><div class="conversation-meta"><span>Step 2/4</span> · 2m ago</div></div>
+          </div>
+          <div class="conversation-item">
+            <div class="conversation-number">2</div>
+            <div class="conversation-content"><div class="conversation-title">Morning Coffee</div><div class="conversation-meta"><span>Complete</span> · Yesterday</div></div>
+          </div>
+          <div class="conversation-item">
+            <div class="conversation-number">3</div>
+            <div class="conversation-content"><div class="conversation-title">Project Planning</div><div class="conversation-meta"><span>Step 3/5</span> · Jan 20</div></div>
+          </div>
+        </div>
+        <div class="sidebar-footer">
+          <div class="personas-link" onclick="openPersonasDialog()"><svg class="icon-sm" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z"/></svg> Manage Personas</div>
+        </div>
+      </aside>
+
+      <!-- Chat Area -->
+      <main class="chat-area">
+        <!-- Progress Bar -->
+        <div class="chat-progress">
+          <div class="progress-step done"><div class="progress-circle">✓</div> Intro</div>
+          <div class="progress-line done"></div>
+          <div class="progress-step active"><div class="progress-circle">2</div> Design</div>
+          <div class="progress-line active"></div>
+          <div class="progress-step"><div class="progress-circle">3</div> Build</div>
+          <div class="progress-line"></div>
+          <div class="progress-step"><div class="progress-circle">4</div> Review</div>
+        </div>
+
+        <div class="messages">
+          <div class="messages-inner">
+            <div class="message-group assistant">
+              <div class="message-label">CLaRa</div>
+              <div class="message-bubble">Tell me what you want this to feel like — not what it should look like. We can design for the feeling first.</div>
+            </div>
+            <div class="message-group user">
+              <div class="message-label">You</div>
+              <div class="message-bubble">I want it calm and sophisticated, but not generic. Also: fewer cards.</div>
+            </div>
+            <div class="message-group assistant">
+              <div class="message-label">CLaRa</div>
+              <div class="message-bubble">Perfect. The "Guided Stepper" approach works well here — it provides structure and progress indicators while keeping the interface clean. Each step builds on the last.</div>
+              <div class="suggestion-chips">
+                <button class="suggestion-chip">Show me examples</button>
+                <button class="suggestion-chip">Adjust the steps</button>
+                <button class="suggestion-chip">Skip to review</button>
+              </div>
+            </div>
+            <div class="message-group user">
+              <div class="message-label">You</div>
+              <div class="message-bubble">That's exactly what I was thinking. How do we handle state changes?</div>
+            </div>
+            <div class="message-group assistant">
+              <div class="message-label">CLaRa</div>
+              <div class="message-bubble">With the stepper pattern, state is explicit. Progress bars, numbered steps, and completion indicators show exactly where you are. It feels purposeful and guided — perfect for complex flows.</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="input-area">
+          <div class="input-inner">
+            <div class="input-actions">
+              <button class="icon-btn" title="Real Places"><svg class="icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z"/></svg></button>
+              <button class="icon-btn" title="Attach"><svg class="icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13"/></svg></button>
+            </div>
+            <div class="input-wrapper"><textarea class="chat-input" placeholder="Continue the conversation..." rows="1"></textarea></div>
+            <button class="send-btn" title="Send"><svg class="icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"/></svg></button>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- Personas Dialog -->
+  <div class="personas-overlay" id="personasOverlay">
+    <div class="personas-dialog">
+      <div class="dialog-nav">
+        <button class="dialog-nav-item active"><div class="nav-number">1</div> AI Personas</button>
+        <button class="dialog-nav-item"><div class="nav-number">2</div> Your Identity</button>
+        <button class="dialog-nav-item"><div class="nav-number">3</div> Worlds</button>
+      </div>
+      <div class="dialog-content">
+        <div class="dialog-header">
+          <div>
+            <h2 class="dialog-title">AI Personas</h2>
+            <p class="dialog-subtitle">Choose or create your AI companion</p>
+          </div>
+          <button class="close-btn" onclick="closePersonasDialog()"><svg class="icon-sm" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg></button>
+        </div>
+        <div class="dialog-body">
+          <div class="persona-grid">
+            <div class="persona-card active" data-persona="clara">
+              <div class="persona-card-avatar">💕</div>
+              <div class="persona-card-name">CLaRa</div>
+              <div class="persona-card-desc">Reflective · Honest</div>
+            </div>
+            <div class="persona-card" data-persona="samantha">
+              <div class="persona-card-avatar">🌸</div>
+              <div class="persona-card-name">Samantha</div>
+              <div class="persona-card-desc">Warm · Conversational</div>
+            </div>
+            <div class="persona-card" data-persona="atlas">
+              <div class="persona-card-avatar">🔷</div>
+              <div class="persona-card-name">Atlas</div>
+              <div class="persona-card-desc">Direct · Systems-minded</div>
+            </div>
+            <div class="persona-card create-card">
+              <svg class="icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
+              <div class="persona-card-name" style="margin-top:8px">Create New</div>
+            </div>
+          </div>
+          <div class="persona-detail">
+            <div class="detail-section">
+              <div class="detail-label">Name</div>
+              <input type="text" class="detail-input" value="CLaRa" id="detailName">
+            </div>
+            <div class="detail-section">
+              <div class="detail-label">Tagline</div>
+              <input type="text" class="detail-input" value="Reflective, honest companion" id="detailTagline">
+            </div>
+            <div class="detail-section">
+              <div class="detail-label">Bio</div>
+              <textarea class="detail-input detail-textarea" id="detailBio">A careful conversational partner. Defaults to calm pacing and transparent intent. In SFW mode, stays honest and non-fixated.</textarea>
+              <div class="detail-hint">Describe the persona's core personality.</div>
+            </div>
+            <div class="detail-actions">
+              <button class="btn primary">Save Changes</button>
+              <button class="btn">Preview</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Theme toggle -->
+  <div class="theme-toggle">
+    <button class="btn" id="toggleTheme">Light</button>
+    <a class="btn" href="../review2.html">Review 2</a>
+    <a class="btn" href="../index.html">Back</a>
+  </div>
+
+  <script>
+    const html = document.documentElement;
+    const toggleBtn = document.getElementById('toggleTheme');
+    const overlay = document.getElementById('personasOverlay');
+
+    toggleBtn.addEventListener('click', () => {
+      const isDark = html.getAttribute('data-theme') === 'dark';
+      html.setAttribute('data-theme', isDark ? '' : 'dark');
+      toggleBtn.textContent = isDark ? 'Light' : 'Dark';
+    });
+
+    function openPersonasDialog() { overlay.classList.add('open'); }
+    function closePersonasDialog() { overlay.classList.remove('open'); }
+    overlay.addEventListener('click', (e) => { if (e.target === overlay) closePersonasDialog(); });
+
+    // Persona selection
+    const personas = {
+      clara: { name: 'CLaRa', tagline: 'Reflective, honest companion', bio: 'A careful conversational partner. Defaults to calm pacing and transparent intent. In SFW mode, stays honest and non-fixated.' },
+      samantha: { name: 'Samantha', tagline: 'Warm, curious conversationalist', bio: 'A friendly companion for daily thinking. Keeps structure light; focuses on clarity and emotional steadiness.' },
+      atlas: { name: 'Atlas', tagline: 'Direct systems thinker', bio: 'A pragmatic partner for planning, debugging, and decision-making. Prefers explicit options and tradeoffs.' }
+    };
+    document.querySelectorAll('[data-persona]').forEach(el => {
+      el.addEventListener('click', () => {
+        document.querySelectorAll('[data-persona]').forEach(i => i.classList.remove('active'));
+        el.classList.add('active');
+        const p = personas[el.dataset.persona];
+        if (p) {
+          document.getElementById('detailName').value = p.name;
+          document.getElementById('detailTagline').value = p.tagline;
+          document.getElementById('detailBio').value = p.bio;
+        }
+      });
+    });
+
+    // Dialog nav switching
+    document.querySelectorAll('.dialog-nav-item').forEach(item => {
+      item.addEventListener('click', () => {
+        document.querySelectorAll('.dialog-nav-item').forEach(i => i.classList.remove('active'));
+        item.classList.add('active');
+      });
+    });
+  </script>
+</body>
+</html>
