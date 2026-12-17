@@ -29,7 +29,7 @@ These run automatically, require no configuration, and never degrade quality.
 | **Cloud rate limit detection** | `CloudRateLimitError` pauses pipeline on 429 | Protects BYOK users from runaway costs. |
 | **MCP rate limiting** | 120 calls/60s | Protects every MCP user from runaway agents. |
 | **OutputMonitor** | Detects repetition loops in LLM output, aborts | Saves tokens/money for all users. |
-| **Unicode NFKC normalization** | Normalizes homoglyphs before LLM input | Prevents character substitution attacks (EchoLeak-style). |
+| **Look-alike text detection** | Logs a security event when LLM input carries a sentence or a known injection phrase in look-alike letters; the text is sent as written | Reports character substitution attacks (EchoLeak-style). Replaced NFKC normalization of the prompt on 2026-12-16, which changed the source code models were shown. |
 
 **Total: 14 features. Zero configuration needed. Zero quality impact.**
 
@@ -88,10 +88,10 @@ Based on this analysis, here's exactly what should happen in `llm_client.py gene
 def generate(self, prompt, ...):
     # CORE (always, all tiers):
     prompt = strip_invisible_unicode(prompt)        # Zero quality impact
-    prompt = normalize_nfkc(prompt)                 # Zero quality impact
+    detect_lookalike_text(prompt)                   # Reports only; folding the prompt changed source code
     if system:
         system = strip_invisible_unicode(system)
-        system = normalize_nfkc(system)
+        detect_lookalike_text(system)
     
     # TEAM/ENTERPRISE (only when admin_policy exists):
     if admin_policy:

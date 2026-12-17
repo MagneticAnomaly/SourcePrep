@@ -133,7 +133,7 @@ Prep with Ollama on localhost sends **zero data** off the machine. That's the mo
    - Strips invisible Unicode (`sanitize_llm_input`)
    - Applies `redact_patterns` to content (`redact_secrets_in_content`)
    - Runs DLP file-level check (`check_dlp_before_llm_call`)
-   - Applies Unicode NFKC normalization (Finding F)
+   - Reports text in look-alike letters (Finding F). NFKC normalization of the prompt was removed on 2026-12-16: it changed the source code models were shown
    - Returns cleaned content + DLP decision
 
 2. Wire it into `llm_client.py` `generate()` — the single chokepoint where ALL LLM calls go through. This means every pipeline stage gets protection automatically without modifying 8 separate files.

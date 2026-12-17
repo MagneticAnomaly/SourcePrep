@@ -1412,7 +1412,8 @@ class LLMClient:
         # ── CORE security: sanitize input before ANY LLM call ──────
         # These are always-on, zero-quality-impact protections that run
         # for all tiers. They strip invisible Unicode (Rules File Backdoor)
-        # and normalize homoglyphs (EchoLeak CVE-2025-32711).
+        # and report text in look-alike letters (EchoLeak CVE-2025-32711).
+        # Visible characters go out as written: folding them changes code.
         try:
             from prep.core.content_sanitizer import sanitize_llm_input, validate_llm_output
             prompt = sanitize_llm_input(prompt)

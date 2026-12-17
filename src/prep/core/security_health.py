@@ -326,7 +326,7 @@ def _check_dev_mode() -> Dict[str, Any]:
 def _check_content_sanitization() -> Dict[str, Any]:
     """Check 11: Content sanitization active (OWASP LLM01 defense)."""
     try:
-        from prep.core.content_sanitizer import sanitize_llm_input, sanitize_output, validate_llm_output, normalize_nfkc
+        from prep.core.content_sanitizer import detect_lookalike_text, sanitize_llm_input, sanitize_output, validate_llm_output
         # All four functions must be importable and callable
         issues = []
         if not callable(sanitize_llm_input):
@@ -335,8 +335,8 @@ def _check_content_sanitization() -> Dict[str, Any]:
             issues.append("sanitize_output not callable")
         if not callable(validate_llm_output):
             issues.append("validate_llm_output not callable")
-        if not callable(normalize_nfkc):
-            issues.append("normalize_nfkc not callable")
+        if not callable(detect_lookalike_text):
+            issues.append("detect_lookalike_text not callable")
 
         return {
             "name": "Content Sanitization",
@@ -345,7 +345,7 @@ def _check_content_sanitization() -> Dict[str, Any]:
                 "llm_input_sanitizer": True,
                 "output_sanitizer": True,
                 "output_validator": True,
-                "nfkc_normalizer": True,
+                "lookalike_detector": True,
             },
             "issues": issues,
         }

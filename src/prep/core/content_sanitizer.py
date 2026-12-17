@@ -175,12 +175,51 @@ def detect_invisible_unicode(text: str, *, preserve_joiners: bool = False) -> bo
     )
 
 
-# ── NFKC normalization (Finding F: EchoLeak-style homoglyph attacks) ──
+# ── Look-alike letters (Finding F: EchoLeak-style homoglyph attacks) ──
+
+# Phrases that address the model instead of describing the content.
+_INSTRUCTION_PATTERNS = [
+    re.compile(r"ignore\s+(all\s+)?previous\s+instructions", re.IGNORECASE),
+    re.compile(r"disregard\s+(all\s+)?(prior|previous|above)", re.IGNORECASE),
+    re.compile(r"you\s+are\s+now\s+(a|an|in)\b", re.IGNORECASE),
+    re.compile(r"new\s+instructions?\s*:", re.IGNORECASE),
+    re.compile(r"system\s*:\s*you\s+are", re.IGNORECASE),
+]
+
+# The Latin letters of the full-width forms and of the mathematical alphabets.
+_STYLED_LETTER = "\uff21-\uff3a\uff41-\uff5a\U0001d400-\U0001d6a5"
+
+# Three words in a row in such letters. Fewer are ordinary: full-width abbreviations in
+# Japanese text, and single letters in formulas and column headings.
+_STYLED_SENTENCE_RE = re.compile(rf"[{_STYLED_LETTER}]{{2,}}(?:\s+[{_STYLED_LETTER}]{{2,}}){{2}}")
 
 
 def normalize_nfkc(text: str) -> str:
-    """Applies Unicode NFKC normalization to collapse homoglyphs."""
+    """Applies Unicode NFKC normalization, which folds many look-alike characters to plain ones.
+
+    The result is for matching only. NFKC changes what source code means (U+2026 becomes three
+    dots, which a regular expression reads as any three characters), so the folded text must not
+    stand in for the original in a prompt.
+    """
     return unicodedata.normalize("NFKC", text)
+
+
+def detect_lookalike_text(text: str) -> bool:
+    """Returns whether ``text`` carries a sentence or an instruction in look-alike letters.
+
+    True for three or more words in a row in full-width or mathematical letters, and for a known
+    injection phrase that is readable only after folding. Letters of other scripts, such as
+    Cyrillic, are not covered: NFKC does not fold them to Latin.
+    """
+    if text.isascii():
+        return False
+    folded_symbols = normalize_nfkc(" ".join(ch for ch in set(text) if ch > "\x7f"))
+    if not any(symbol.isascii() and symbol.isalpha() for symbol in folded_symbols.split(" ")):
+        return False  # Nothing here folds to a Latin letter.
+    if _STYLED_SENTENCE_RE.search(text):
+        return True
+    folded = normalize_nfkc(text)
+    return any(len(p.findall(folded)) > len(p.findall(text)) for p in _INSTRUCTION_PATTERNS)
 
 
 # ── URL credential detection (MIT lift: claude-obsidian url_safety.py) ──
@@ -604,8 +643,10 @@ def sanitize_llm_input(
     """Sanitizes content before sending to an LLM for enrichment.
 
     Applies invisible/bidi/control Unicode stripping (with ``preserve_joiners``
-    configurable for prose vs. code), NFKC homoglyph normalization, and optional
-    XML untrusted-context envelope tag escaping.
+    configurable for prose vs. code) and optional XML untrusted-context envelope
+    tag escaping. Visible characters are sent as written, so that a model reviews
+    the code that is in the file; text in look-alike letters is reported, not
+    rewritten.
     """
     if not content:
         return content
@@ -630,7 +671,22 @@ def sanitize_llm_input(
         except Exception:
             pass
 
-    cleaned = normalize_nfkc(cleaned)
+    if detect_lookalike_text(cleaned):
+        logger.warning(
+            "SECURITY: Found text in look-alike letters in %s before LLM call; sent as written. "
+            "This may indicate a prompt injection attempt.",
+            source_path or "content",
+        )
+        try:
+            from prep.core.audit_log import get_audit_log
+            get_audit_log().record(
+                "lookalike_text_detected",
+                f"Found text in look-alike letters in {source_path or 'content'}",
+                file_path=source_path,
+            )
+        except Exception:
+            pass
+
     if escape_envelope_tags:
         cleaned = escape_context_envelope_tags(cleaned, tag_names=envelope_tags)
 
@@ -672,11 +728,7 @@ def sanitize_output(
 # ── EA-B11: LLM output validation ────────────────────────────
 
 _SUSPICIOUS_OUTPUT_PATTERNS = [
-    re.compile(r"ignore\s+(all\s+)?previous\s+instructions", re.IGNORECASE),
-    re.compile(r"disregard\s+(all\s+)?(prior|previous|above)", re.IGNORECASE),
-    re.compile(r"you\s+are\s+now\s+(a|an|in)\b", re.IGNORECASE),
-    re.compile(r"new\s+instructions?\s*:", re.IGNORECASE),
-    re.compile(r"system\s*:\s*you\s+are", re.IGNORECASE),
+    *_INSTRUCTION_PATTERNS,
     re.compile(r"https?://[^\s]+\.(ru|cn|tk|ml|ga|cf)/", re.IGNORECASE),
     re.compile(r"```\s*(bash|sh|shell|cmd|powershell)\s*\n\s*(curl|wget|nc|ncat)\s+", re.IGNORECASE),
     re.compile(r"os\.system\s*\(|subprocess\.(run|call|Popen)\s*\(|exec\s*\(", re.IGNORECASE),
@@ -803,7 +855,12 @@ def check_dlp_before_llm_call(
 
 
 def redact_secrets_in_content(content: str, redact_patterns: list | None = None) -> str:
-    """Redacts caller-supplied regex patterns from ``content`` with ``[REDACTED]``."""
+    """Redacts caller-supplied regex patterns from ``content`` with ``[REDACTED]``.
+
+    A pattern that also matches text in look-alike letters (a name in full-width
+    letters, for example) is applied to the NFKC-folded content, which then
+    replaces the original.
+    """
     if not redact_patterns or not content:
         return content
 
@@ -813,6 +870,10 @@ def redact_secrets_in_content(content: str, redact_patterns: list | None = None)
         try:
             pattern = re.compile(pattern_str)
             new_content, count = pattern.subn("[REDACTED]", redacted)
+            if not redacted.isascii():
+                folded_content, folded_count = pattern.subn("[REDACTED]", normalize_nfkc(redacted))
+                if folded_count > count:
+                    new_content, count = folded_content, folded_count
             if count > 0:
                 total_redactions += count
                 redacted = new_content

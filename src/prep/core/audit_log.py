@@ -79,6 +79,7 @@ EVENT_SEVERITIES: Dict[str, str] = {
     "mcp_rate_limit_exceeded": "WARNING",
     "suspicious_llm_output": "WARNING",
     "unicode_injection_detected": "WARNING",
+    "lookalike_text_detected": "WARNING",
     # Sync events
     "s3_endpoint_changed": "WARNING",
     "index_downloaded": "INFO",
@@ -478,7 +479,7 @@ SECURITY_EVENT_TYPES = {
     "dlp_file_blocked", "dlp_provider_blocked", "dlp_secrets_redacted",
     "secrets_in_config", "index_hash_mismatch",
     "ssrf_attempt_blocked", "mcp_rate_limit_exceeded",
-    "suspicious_llm_output", "unicode_injection_detected",
+    "suspicious_llm_output", "unicode_injection_detected", "lookalike_text_detected",
     "s3_endpoint_changed",
     "machine_revoked", "project_quarantined", "endpoint_blocked",
     "budget_threshold_80", "budget_threshold_100", "budget_exceeded",
