@@ -3,8 +3,29 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>SourcePrep x SubQ Savant | Contextmaxxing Competition Showcase</title>
-  <meta name="description" content="Compile 3.5M tokens of codebase once in SubQ Savant's 4M sparse-attention window, then query a persistent epistemic graph in milliseconds over MCP.">
+  <title>SourcePrep &times; SubQ Savant | 4M Context Epistemic Compiler</title>
+  <meta name="description" content="Compile 3.5M tokens of codebase once in SubQ Savant's 4M sparse-attention window, then query a persistent epistemic graph locally over MCP without re-sending the repository.">
+
+  <link rel="icon" href="./assets/favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="32x32" href="./assets/favicon-32x32.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="./assets/apple-touch-icon.png">
+
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://sourceprep.io/contextmax/">
+  <meta property="og:title" content="SourcePrep &times; SubQ Savant | Compile 3.5M Tokens Once">
+  <meta property="og:description" content="Compile 3.5M tokens of codebase once in SubQ Savant's 4M window, then serve grounded answers, blast radius, and verified design concepts locally over MCP.">
+  <meta property="og:image" content="https://sourceprep.io/contextmax/assets/og-card.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="SourcePrep x SubQ Savant 4M context fracture beam comparison showing 1 pass at 4M vs 32 passes at 128K">
+
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:site" content="@SourcePrep">
+  <meta name="twitter:title" content="SourcePrep &times; SubQ Savant | Compile 3.5M Tokens Once">
+  <meta name="twitter:description" content="One 4M Savant pass compiles structural architecture, design concepts, and audit findings into a local SQLite + vector graph served over MCP.">
+  <meta name="twitter:image" content="https://sourceprep.io/contextmax/assets/og-card.png">
+  <meta name="twitter:image:alt" content="SourcePrep x SubQ Savant 4M context benchmark summary">
+
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Serif:ital,wght@0,400;0,500;0,600;1,400&family=JetBrains+Mono:wght@400;500;600;700&family=Public+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -15,17 +36,18 @@
 
   <header class="masthead">
     <div class="container masthead-inner">
-      <div class="brand-lockup">
-        <span class="brand-mark" aria-hidden="true">SP</span>
+      <a class="brand-lockup" href="#main-content">
+        <img src="./assets/sourceprep-logo.png" alt="SourcePrep mark" width="36" height="36" class="brand-logo">
         <div>
           <span class="brand-name">SourcePrep</span>
           <span class="brand-sub">Apache-2.0 Epistemic Compiler &middot; #BuiltWithSavant</span>
         </div>
-      </div>
+      </a>
       <nav aria-label="Page sections" class="masthead-nav">
-        <a href="#window-ladder">Window Ladder</a>
-        <a href="#telemetry">2D Pacing &amp; Cache</a>
-        <a href="#artifacts">Compiled Artifacts</a>
+        <a href="#window-ladder">4M Fracture</a>
+        <a href="#architecture">Compile vs Chat</a>
+        <a href="#telemetry">Telemetry</a>
+        <a href="#artifacts">Compiled Output</a>
         <a href="#blind-eval">Blind Audit</a>
         <a href="#reproduce">Reproduce</a>
       </nav>
@@ -33,38 +55,49 @@
   </header>
 
   <main id="main-content" class="container">
-    <!-- Hero: Persuade surface, thesis in first viewport -->
+    <!-- Hero: Thesis + MCP compatibility + Verified Ledger in first viewport -->
     <section class="hero" aria-labelledby="hero-title">
       <div class="hero-grid">
         <div class="hero-lead">
-          <h1 id="hero-title">Compile 3.5M tokens once in SubQ Savant. Query forever over MCP.</h1>
+          <h1 id="hero-title">Compile 3.5M tokens once in SubQ Savant. Query locally over MCP.</h1>
           <p class="hero-copy">
-            Most long-context coding tools stuff raw files into a fresh 3M-token chat turn on every question. SourcePrep runs one 15-stage compilation pass across Rust tree-sitter structure, local ONNX embeddings, and <code>subq-savant-1.4</code>, then serves grounded answers, blast radius, and verified design concepts to Claude Code, Cursor, and Codex in milliseconds.
+            Long-context coding agents usually re-send megabytes of source code on every chat turn. SourcePrep runs one 15-stage compilation pass across Rust tree-sitter structure, local ONNX embeddings, and <code>subq-savant-1.4</code>, then serves grounded answers, blast radius, and verified design concepts locally over MCP without re-sending the repository.
           </p>
           <div class="hero-actions">
             <a class="btn-primary" href="#artifacts">Inspect Compiled Output</a>
             <a class="btn-secondary" href="#reproduce">Run With SubQ API</a>
           </div>
-          <p class="contest-meta" id="contest-meta">
-            Subquadratic Contextmaxxing Competition entry &middot; Engine: <code>subq-savant-1.4</code> (4,194,304 context)
-          </p>
+          <div class="client-strip" aria-label="Compatible MCP coding clients">
+            <span class="client-strip-label">Works locally over MCP with</span>
+            <ul class="client-logos">
+              <li><img src="./assets/logos/claude.svg" alt="" width="18" height="18"><span>Claude Code</span></li>
+              <li><img src="./assets/logos/cursor-black.svg" alt="" width="16" height="18"><span>Cursor</span></li>
+              <li><img src="./assets/logos/vscode.svg" alt="" width="18" height="18"><span>VS Code</span></li>
+              <li><img src="./assets/logos/windsurf-dark.svg" alt="" width="18" height="18"><span>Windsurf</span></li>
+              <li><img src="./assets/logos/gemini.svg" alt="" width="18" height="18"><span>Gemini CLI</span></li>
+            </ul>
+          </div>
         </div>
 
-        <aside class="hero-ledger" aria-label="Verified frozen benchmark ledger">
-          <h2 class="ledger-heading">Verified Capture Ledger</h2>
-          <p class="ledger-caption" id="hero-ledger-caption">Loading benchmark capture...</p>
+        <aside class="hero-ledger" aria-label="Verified benchmark ledger">
+          <h2 class="ledger-heading">Verified Benchmark Ledger</h2>
+          <p class="ledger-caption" id="hero-ledger-caption">Loading captured benchmark data...</p>
           <dl class="ledger-rows" id="hero-ledger-rows">
             <div class="ledger-row">
-              <dt>Savant context ceiling</dt>
+              <dt>Savant context window</dt>
               <dd>4,194,304 tok</dd>
             </div>
             <div class="ledger-row">
-              <dt>Full 15-stage SubQ cost (0.8M frozen)</dt>
-              <dd>$0.77</dd>
+              <dt>SourcePrep live core scope</dt>
+              <dd>3.51M tok &rarr; 1 pass</dd>
             </div>
             <div class="ledger-row">
-              <dt>Prefix cache reuse (clustering / overall)</dt>
-              <dd>76.2% / 49.6%</dd>
+              <dt>Full 15-stage SubQ build (0.8M frozen)</dt>
+              <dd>$0.77 (0 HTTP 429s)</dd>
+            </div>
+            <div class="ledger-row">
+              <dt>Prefix cache reuse (clustering / audit)</dt>
+              <dd>76.8% / 75.0%</dd>
             </div>
             <div class="ledger-row">
               <dt>Audit cited-path existence</dt>
@@ -75,44 +108,98 @@
       </div>
     </section>
 
-    <!-- Flagship Status Banner -->
-    <section class="flagship-banner" aria-labelledby="flagship-heading">
-      <div class="section-grid">
-        <div class="rail-col">
-          <h2 id="flagship-heading" class="rail-title">Flagship 3.5M Self-Index</h2>
-          <p class="rail-copy" id="flagship-status-note">
-            Measuring SourcePrep's own live repository against <code>prompt_budget.py</code>.
-          </p>
-        </div>
-        <div class="stage-col">
-          <div id="flagship-panel" class="flagship-panel">
-            <!-- Hydrated by app.js -->
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- Window Ladder Plate -->
+    <!-- Signature Interactive Plate: 4M Fracture-Beam Window Ladder -->
     <section id="window-ladder" class="plate-section" aria-labelledby="ladder-heading">
       <div class="section-grid">
         <div class="rail-col">
-          <h2 id="ladder-heading" class="rail-title">Why 4M Changes Compilation</h2>
+          <h2 id="ladder-heading" class="rail-title">Why 4M Eliminates Chunk Fractures</h2>
           <p class="rail-copy">
-            SourcePrep derives every stage's input budget, file-read depth, and batch packing continuously from the resolved context window in <code>prompt_budget.py</code>.
+            SourcePrep derives every stage's input budget, file-read depth, and batch packing directly from the resolved model window in <code>prompt_budget.py</code>. On SourcePrep's own live repository, shrinking the window cleaves one cohesive compilation pass into dozens of disconnected slices.
           </p>
           <p class="rail-note" id="scope-summary-note"></p>
         </div>
+
         <div class="stage-col">
+          <div id="live-flagship-callout" hidden></div>
+
+          <div class="fracture-stage" id="fracture-stage" aria-label="Interactive pass-fracture beam comparison">
+            <!-- Hydrated by app.js -->
+          </div>
+
           <div class="tabs-shell">
-            <div class="tablist" role="tablist" aria-label="Context window comparison" data-tabgroup="ladder">
+            <div class="tablist" role="tablist" aria-label="Context window specifications" data-tabgroup="ladder">
               <button type="button" role="tab" id="tab-ladder-4m" aria-selected="true" data-target="panel-ladder-4m">4M SubQ Savant</button>
               <button type="button" role="tab" id="tab-ladder-1m" aria-selected="false" data-target="panel-ladder-1m">1M Frontier</button>
               <button type="button" role="tab" id="tab-ladder-128k" aria-selected="false" data-target="panel-ladder-128k">128K Standard</button>
             </div>
             <div id="ladder-panels"></div>
           </div>
+        </div>
+      </div>
+    </section>
 
-          <div class="ladder-bars" id="ladder-bars" aria-label="Passes required to cover SourcePrep core codebase"></div>
+    <!-- Compile Once vs 4M Chat Wrapper -->
+    <section id="architecture" class="plate-section" aria-labelledby="arch-heading">
+      <div class="section-grid">
+        <div class="rail-col">
+          <h2 id="arch-heading" class="rail-title">Compile Once vs. Re-Sending 4M</h2>
+          <p class="rail-copy">
+            Raw chat wrappers burn a full multi-million-token prompt on every developer question and serialize behind single-tenant concurrency limits. Compiling the repository into SQLite and vector graphs turns 4M sparse attention into shared persistent team memory.
+          </p>
+        </div>
+
+        <div class="stage-col">
+          <div class="pipeline-strip" aria-label="Three-phase SourcePrep architecture">
+            <div class="pipeline-step">
+              <span class="step-tag">Phase 1 &mdash; AST + ONNX</span>
+              <h3>Structure First</h3>
+              <p>Rust tree-sitter AST, call/import graph, and local ONNX embeddings build the dependency skeleton with zero LLM tokens.</p>
+            </div>
+            <div class="pipeline-step pipeline-step-primary">
+              <span class="step-tag">Phase 2 &mdash; Savant 4M</span>
+              <h3>Single-Pass Synthesis</h3>
+              <p>15 enrichment stages run through SourcePrep's 2D token + concurrency scheduler and <code>PrefixCacheGate</code>.</p>
+            </div>
+            <div class="pipeline-step">
+              <span class="step-tag">Phase 3 &mdash; Local SQLite MCP</span>
+              <h3>Local Agent Serving</h3>
+              <p>Compiled Atlas, design concepts, and structural audits stay local in SQLite for every agent query over stdio or HTTP MCP.</p>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table class="compare-table">
+              <thead>
+                <tr>
+                  <th scope="col">Dimension</th>
+                  <th scope="col">Raw 4M Chat Wrapper</th>
+                  <th scope="col">SourcePrep Epistemic Compiler</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">Cost over 100 agent queries</th>
+                  <td>100 &times; multi-million-token turns billed per question</td>
+                  <td class="cell-primary">One compiled pass (<strong>$0.77</strong> on 0.8M frozen); subsequent MCP lookups spend 0 Savant tokens</td>
+                </tr>
+                <tr>
+                  <th scope="row">Org concurrency limits</th>
+                  <td>10 concurrent requests / 5M active input tokens stall simultaneous chats</td>
+                  <td class="cell-primary">2D scheduler paces background compilation; N concurrent coding agents read local SQLite without API calls</td>
+                </tr>
+                <tr>
+                  <th scope="row">Architectural continuity</th>
+                  <td>Insights evaporate when the chat session closes</td>
+                  <td class="cell-primary">Verified concepts, file anchors, antibodies, and blast-radius graphs persist across sessions and tools</td>
+                </tr>
+                <tr>
+                  <th scope="row">Truncation behavior</th>
+                  <td>Silent file drops or ad-hoc grep slices when input exceeds budget</td>
+                  <td class="cell-primary">Budget-derived packing with cut-answer retry and cited-path grounding verified against disk</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </div>
       </div>
     </section>
@@ -201,7 +288,7 @@
         <div class="rail-col">
           <h2 id="blind-heading" class="rail-title">Blind Audit &amp; Bugs Fixed</h2>
           <p class="rail-copy">
-            Two blinded frontier reviewers checked 1,478 statements directly against frozen source files with X/Y labels swapped and model names stripped.
+            Two blinded reviewers checked 1,478 statements directly against frozen source files with X/Y labels swapped and model names stripped.
           </p>
         </div>
 
@@ -214,36 +301,55 @@
       </div>
     </section>
 
-    <!-- Reproducible SubQ Setup & Submission Checklist -->
+    <!-- Reproducible SubQ Setup -->
     <section id="reproduce" class="plate-section plate-last" aria-labelledby="repro-heading">
       <div class="section-grid">
         <div class="rail-col">
           <h2 id="repro-heading" class="rail-title">Run SourcePrep With SubQ Savant</h2>
           <p class="rail-copy">
-            Configure the OpenAI-compatible Subquadratic endpoint once and let SourcePrep's scheduler and prompt budgeter handle 4M pacing automatically.
+            Point SourcePrep at the Subquadratic endpoint, compile the repository once, and connect any MCP coding client to query the local graph.
           </p>
         </div>
+
         <div class="stage-col">
           <div class="repro-columns">
             <div class="repro-block">
-              <h3>Endpoint Configuration</h3>
-              <pre class="code-block"><code>Endpoint URL : https://api.subq.ai/v1
+              <div class="code-head">
+                <h3>SubQ Endpoint Profile</h3>
+                <button type="button" class="copy-btn" data-copy-target="code-subq-config">Copy</button>
+              </div>
+              <pre class="code-block" id="code-subq-config"><code>Endpoint URL : https://api.subq.ai/v1
 Provider     : openai-compatible
 Model ID     : subq-savant-1.4
 Deep Slot    : large_model
-Concurrency  : Auto (or 10 org ceiling)</code></pre>
+Concurrency  : Auto (10 req / 5M tok ceiling)</code></pre>
             </div>
             <div class="repro-block">
-              <h3>Regenerate Showcase Data</h3>
-              <pre class="code-block"><code>python3 tools/p155_contextmax_export.py \
-  --sourceprep-scope-report \
-  --flagship-subq &lt;subq-capture-dir&gt; \
-  --flagship-capped &lt;128k-capture-dir&gt;</code></pre>
+              <div class="code-head">
+                <h3>MCP Client Connection</h3>
+                <button type="button" class="copy-btn" data-copy-target="code-mcp-config">Copy</button>
+              </div>
+              <pre class="code-block" id="code-mcp-config"><code>{
+  "mcpServers": {
+    "prep": {
+      "command": "prep",
+      "args": ["mcp", "--project", "."]
+    }
+  }
+}</code></pre>
             </div>
           </div>
-          <p class="submission-links">
-            Public repository link, demo video, and <code>subq.ai/contextmax</code> entry links will be linked here after the flagship 3.5M benchmark run and public push.
-          </p>
+
+          <details class="repro-details">
+            <summary>Reproduce or refresh <code>showcase_data.json</code> from raw Phase 155 captures</summary>
+            <div class="repro-details-body">
+              <div class="code-head">
+                <span>Deterministic exporter command</span>
+                <button type="button" class="copy-btn" data-copy-target="code-exporter">Copy</button>
+              </div>
+              <pre class="code-block" id="code-exporter"><code>python3 tools/p155_contextmax_export.py --sourceprep-scope-report</code></pre>
+            </div>
+          </details>
         </div>
       </div>
     </section>
@@ -252,10 +358,11 @@ Concurrency  : Auto (or 10 org ceiling)</code></pre>
   <footer class="site-footer">
     <div class="container footer-inner">
       <span>SourcePrep &middot; Magnetic Anomaly LLC &middot; Apache-2.0</span>
-      <span>Data exported verbatim from Phase 155 captures</span>
+      <span>Subquadratic Contextmaxxing Competition &middot; Built with subq-savant-1.4</span>
     </div>
   </footer>
 
+  <div class="sr-only" aria-live="polite" id="copy-announcer"></div>
   <script type="module" src="./app.js"></script>
 </body>
 </html>

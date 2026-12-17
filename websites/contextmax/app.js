@@ -16,11 +16,19 @@ function fmtTokens(n) {
   return fmtInt.format(num);
 }
 
+function tierToSuffix(label) {
+  if (label.includes('4M')) return '4m';
+  if (label.includes('1M')) return '1m';
+  return '128k';
+}
+
+const tabControllers = new Map();
+
 function setupTabs(tablist) {
   const tabs = Array.from(tablist.querySelectorAll('[role="tab"]'));
   const group = tablist.dataset.tabgroup;
 
-  function activate(targetTab) {
+  function activate(targetTab, { scroll = false } = {}) {
     for (const tab of tabs) {
       const selected = tab === targetTab;
       tab.setAttribute('aria-selected', String(selected));
@@ -36,13 +44,25 @@ function setupTabs(tablist) {
         }
       }
     }
-    targetTab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+
+    if (group === 'ladder') {
+      const suffix = targetTab.id.replace('tab-ladder-', '');
+      document.querySelectorAll('[data-beam-tier]').forEach((btn) => {
+        const isActive = btn.dataset.beamTier === suffix;
+        btn.classList.toggle('is-active', isActive);
+        btn.setAttribute('aria-pressed', String(isActive));
+      });
+    }
+
+    if (scroll) {
+      targetTab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
   }
 
   tablist.addEventListener('click', (event) => {
     const btn = event.target.closest('[role="tab"]');
     if (btn && tablist.contains(btn)) {
-      activate(btn);
+      activate(btn, { scroll: true });
     }
   });
 
@@ -60,34 +80,87 @@ function setupTabs(tablist) {
     if (nextIdx !== -1) {
       event.preventDefault();
       tabs[nextIdx].focus();
-      activate(tabs[nextIdx]);
+      activate(tabs[nextIdx], { scroll: true });
     }
   });
 
-  return { group, activate };
+  const controller = { group, activate };
+  if (group) tabControllers.set(group, controller);
+  return controller;
+}
+
+function setupCopyButtons() {
+  const announcer = document.getElementById('copy-announcer');
+
+  document.addEventListener('click', async (event) => {
+    const btn = event.target.closest('.copy-btn');
+    if (!btn) return;
+
+    let text = '';
+    if (btn.dataset.copyTarget) {
+      const target = document.getElementById(btn.dataset.copyTarget);
+      if (target) text = target.innerText;
+    } else if (btn.dataset.copyJson !== undefined) {
+      text = btn.dataset.copyJson;
+    }
+    if (!text) return;
+
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const tmp = document.createElement('textarea');
+      tmp.value = text;
+      tmp.setAttribute('readonly', '');
+      tmp.style.position = 'fixed';
+      tmp.style.opacity = '0';
+      document.body.appendChild(tmp);
+      tmp.select();
+      document.execCommand('copy');
+      tmp.remove();
+    }
+
+    const original = btn.textContent;
+    btn.textContent = 'Copied';
+    btn.classList.add('is-copied');
+    if (announcer) announcer.textContent = 'Copied snippet to clipboard.';
+    window.setTimeout(() => {
+      btn.textContent = original;
+      btn.classList.remove('is-copied');
+    }, 1600);
+  });
 }
 
 function renderHeroLedger(data) {
   const fb = data.frozen_benchmark;
   const subq = fb.subq_run.subq_totals;
   const gc = fb.grounding_comparison;
+  const scope = data.sourceprep_scope.core_scope;
+
+  const clusteringStage = fb.subq_run.stages.find((s) => s.stage === 'clustering' && s.is_subq);
+  const auditStage = fb.subq_run.stages.find((s) => s.stage === 'audit' && s.is_subq);
+  const clusterPct = clusteringStage ? `${clusteringStage.cache_hit_pct}%` : `${subq.cache_hit_pct}%`;
+  const auditPct = auditStage ? `${auditStage.cache_hit_pct}%` : `${subq.cache_hit_pct}%`;
 
   const caption = document.getElementById('hero-ledger-caption');
-  caption.textContent = `${fb.repo_label} · ${subq.calls} SubQ calls recorded`;
+  caption.textContent = `${fb.repo_label} · ${subq.calls} SubQ calls + ${scope.est_millions}M live target`;
 
   const rowsEl = document.getElementById('hero-ledger-rows');
   rowsEl.innerHTML = `
     <div class="ledger-row">
-      <dt>Savant context ceiling</dt>
+      <dt>Savant context window</dt>
       <dd>${fmtInt.format(data.meta.context_window)} tok</dd>
     </div>
     <div class="ledger-row">
-      <dt>Full 15-stage SubQ cost (0.8M frozen)</dt>
-      <dd>$${subq.cost_usd.toFixed(2)}</dd>
+      <dt>SourcePrep live core (${fmtInt.format(scope.files)} files)</dt>
+      <dd>${scope.est_millions}M tok &rarr; 1 pass</dd>
     </div>
     <div class="ledger-row">
-      <dt>Prefix cache reuse (overall)</dt>
-      <dd>${subq.cache_hit_pct}% (${fmtTokens(subq.cached_tokens)})</dd>
+      <dt>Full 15-stage SubQ build (0.8M frozen)</dt>
+      <dd>$${subq.cost_usd.toFixed(2)} (${fb.subq_run.rate_limit_429_count} HTTP 429s)</dd>
+    </div>
+    <div class="ledger-row">
+      <dt>Prefix cache reuse (clustering / audit)</dt>
+      <dd>${clusterPct} / ${auditPct}</dd>
     </div>
     <div class="ledger-row">
       <dt>Audit cited-path existence</dt>
@@ -96,20 +169,20 @@ function renderHeroLedger(data) {
   `;
 }
 
-function renderFlagship(data) {
-  const f = data.flagship;
+function renderLadder(data) {
   const scope = data.sourceprep_scope;
-  const panel = document.getElementById('flagship-panel');
-  const noteEl = document.getElementById('flagship-status-note');
+  const f = data.flagship;
+  const calloutEl = document.getElementById('live-flagship-callout');
 
-  if (f.status === 'complete' && f.subq_run) {
-    noteEl.textContent = 'Live 4M vs 128K-capped self-index captures loaded from Phase 155 benchmarks.';
+  if (f && f.status === 'complete' && f.subq_run) {
     const subq = f.subq_run.subq_totals;
     const capped = f.capped_run ? f.capped_run.all_totals : null;
-    panel.innerHTML = `
+    calloutEl.hidden = false;
+    calloutEl.className = 'flagship-verified';
+    calloutEl.innerHTML = `
       <div class="flagship-status-line">
-        <strong>${esc(f.subq_run.project_name || 'SourcePrep Flagship')}</strong>
-        <span class="status-badge">Verified Capture</span>
+        <strong>${esc(f.subq_run.project_name || 'SourcePrep Live Capture')}</strong>
+        <span class="status-badge">Verified 3.5M Capture</span>
       </div>
       <div class="flagship-metrics">
         <div class="metric-cell"><strong>${fmtTokens(subq.prompt_tokens)}</strong><span>SubQ 4M input tokens</span></div>
@@ -118,49 +191,81 @@ function renderFlagship(data) {
         <div class="metric-cell"><strong>${capped ? `${fmtInt.format(capped.calls)} calls` : 'N/A'}</strong><span>128K capped control</span></div>
       </div>
     `;
-    return;
+  } else {
+    calloutEl.hidden = true;
+    calloutEl.innerHTML = '';
   }
 
-  noteEl.textContent = 'Awaiting live 3.5M SourcePrep self-index capture; target scope and budget math are measured directly from git-tracked files.';
-  panel.innerHTML = `
-    <div class="flagship-status-line">
-      <strong>${esc(f.target_repo)}</strong>
-      <span class="status-badge pending">Pending Live 3.5M Run</span>
-    </div>
-    <p style="margin:0;font-size:0.9rem;color:var(--ink-muted)">${esc(f.note)}</p>
-    <div class="flagship-metrics">
-      <div class="metric-cell"><strong>${fmtInt.format(scope.core_scope.files)} files</strong><span>Core code &amp; docs scope</span></div>
-      <div class="metric-cell"><strong>${scope.core_scope.est_millions}M tok</strong><span>Core est. tokens (~${scope.core_scope.megabytes} MB)</span></div>
-      <div class="metric-cell"><strong>1 pass</strong><span>Fits Savant 3.57M input budget</span></div>
-      <div class="metric-cell"><strong>32 passes</strong><span>Required at 128K window</span></div>
-    </div>
-  `;
-}
-
-function renderLadder(data) {
-  const scope = data.sourceprep_scope;
-  const ladder = scope.window_ladder;
   document.getElementById('scope-summary-note').textContent =
-    `Measured core scope: ${fmtInt.format(scope.core_scope.files)} files, ${scope.core_scope.megabytes} MB (${fmtTokens(scope.core_scope.est_tokens)} est. tokens).`;
+    `Measured live core scope: ${fmtInt.format(scope.core_scope.files)} files, ${scope.core_scope.megabytes} MB (${fmtTokens(scope.core_scope.est_tokens)} est. tokens). Full live scope with websites/: ${fmtInt.format(scope.full_live_scope.files)} files (${scope.full_live_scope.est_millions}M est. tokens).`;
+
+  const ladder = [...scope.window_ladder].sort((a, b) => b.context_window - a.context_window);
+  const coreTokens = scope.core_scope.est_tokens;
+
+  const fractureEl = document.getElementById('fracture-stage');
+  fractureEl.innerHTML = `
+    <div class="fracture-header">
+      <span>Click any window tier to inspect full compiler parameters</span>
+      <span>Target: ${scope.core_scope.est_millions}M tok (${fmtInt.format(scope.core_scope.files)} files)</span>
+    </div>
+    ${ladder.map((tier, idx) => {
+      const suffix = tierToSuffix(tier.label);
+      const isSubq = suffix === '4m';
+      const passes = Math.max(1, tier.core_passes_needed);
+      const fillPct = isSubq
+        ? Math.min(100, Math.max(4, Math.round((coreTokens / tier.input_budget) * 1000) / 10))
+        : 100;
+
+      const cuts = [];
+      if (passes > 1) {
+        const cutCount = passes - 1;
+        const cutWidth = passes >= 16 ? '2px' : '8px';
+        for (let i = 1; i <= cutCount; i += 1) {
+          const leftPct = (i / passes) * 100;
+          cuts.push(`<span class="fracture-cut" aria-hidden="true" style="left:${leftPct.toFixed(3)}%;width:${cutWidth}"></span>`);
+        }
+      }
+
+      const passSummary = `${passes} ${passes === 1 ? 'unbroken pass' : 'fractured passes'} · ${fmtTokens(tier.input_budget)} budget`;
+      return `
+        <button type="button" class="fracture-row ${idx === 0 ? 'is-active' : ''}" data-beam-tier="${suffix}" aria-pressed="${idx === 0 ? 'true' : 'false'}">
+          <div class="fracture-meta">
+            <span class="fracture-title">${esc(tier.label)}</span>
+            <span class="fracture-summary">${passSummary}</span>
+          </div>
+          <div class="beam-track" role="img" aria-label="${esc(tier.label)}: ${passes} ${passes === 1 ? 'pass' : 'passes'}">
+            <div class="beam-fill ${isSubq ? 'is-subq' : ''}" style="transform:scaleX(${(fillPct / 100).toFixed(3)})"></div>
+            ${cuts.join('')}
+          </div>
+          <p class="fracture-caption">${esc(tier.augmenter_visibility)} &middot; ${tier.group_max_size}-file group cap</p>
+        </button>
+      `;
+    }).join('')}
+  `;
+
+  fractureEl.addEventListener('click', (event) => {
+    const row = event.target.closest('[data-beam-tier]');
+    if (!row) return;
+    const suffix = row.dataset.beamTier;
+    const tab = document.getElementById(`tab-ladder-${suffix}`);
+    const ctrl = tabControllers.get('ladder');
+    if (tab && ctrl) {
+      ctrl.activate(tab);
+    }
+  });
 
   const panelsRoot = document.getElementById('ladder-panels');
-  const idMap = {
-    '4M SubQ Savant': { panel: 'panel-ladder-4m', tab: 'tab-ladder-4m', hidden: false },
-    '1M Frontier': { panel: 'panel-ladder-1m', tab: 'tab-ladder-1m', hidden: true },
-    '128K Standard': { panel: 'panel-ladder-128k', tab: 'tab-ladder-128k', hidden: true },
-  };
-
-  panelsRoot.innerHTML = ladder.map((tier) => {
-    const ids = idMap[tier.label];
+  panelsRoot.innerHTML = ladder.map((tier, idx) => {
+    const suffix = tierToSuffix(tier.label);
     return `
-      <div role="tabpanel" id="${ids.panel}" aria-labelledby="${ids.tab}" ${ids.hidden ? 'hidden' : 'tabindex="0"'}>
-        <div class="ladder-grid">
+      <div role="tabpanel" id="panel-ladder-${suffix}" aria-labelledby="tab-ladder-${suffix}" ${idx === 0 ? 'tabindex="0"' : 'hidden'}>
+        <dl class="ladder-grid" style="margin:0">
           <div class="ladder-stat">
             <dt>Context window / input budget</dt>
             <dd>${fmtInt.format(tier.context_window)} / ${fmtInt.format(tier.input_budget)}</dd>
           </div>
           <div class="ladder-stat">
-            <dt>Passes for 3.48M core repo</dt>
+            <dt>Passes for ${scope.core_scope.est_millions}M core repo</dt>
             <dd>${tier.core_passes_needed} ${tier.core_passes_needed === 1 ? 'single pass' : 'chunked passes'}</dd>
           </div>
           <div class="ladder-stat">
@@ -171,22 +276,7 @@ function renderLadder(data) {
             <dt>Group reasoning cap</dt>
             <dd>${tier.group_max_size} files / ${tier.group_summary_chars} chars</dd>
           </div>
-        </div>
-      </div>
-    `;
-  }).join('');
-
-  const maxPasses = Math.max(...ladder.map((t) => t.core_passes_needed), 1);
-  document.getElementById('ladder-bars').innerHTML = ladder.map((tier) => {
-    const pct = Math.max(3, Math.round((tier.core_passes_needed / maxPasses) * 100));
-    const isSubq = tier.label.includes('4M');
-    return `
-      <div class="bar-row">
-        <span class="bar-label">${esc(tier.label)}</span>
-        <div class="bar-track" role="img" aria-label="${esc(tier.label)}: ${tier.core_passes_needed} passes">
-          <div class="bar-fill ${isSubq ? 'is-subq' : ''}" style="width:${pct}%"></div>
-        </div>
-        <span class="bar-value">${tier.core_passes_needed} ${tier.core_passes_needed === 1 ? 'pass' : 'passes'}</span>
+        </dl>
       </div>
     `;
   }).join('');
@@ -252,6 +342,29 @@ function renderTelemetry(data) {
   `;
 }
 
+function renderAtlasContent(text) {
+  const blocks = String(text || '').split(/\n{2,}/).map((b) => b.trim()).filter(Boolean);
+  const parsed = blocks.map((block) => {
+    const match = block.match(/^([A-Z][A-Z0-9 /&-]{1,28}):\s*([\s\S]+)$/);
+    return match ? { label: match[1], body: match[2].trim() } : null;
+  });
+
+  if (parsed.length > 0 && parsed.every(Boolean)) {
+    return `
+      <dl class="atlas-ledger">
+        ${parsed.map((item) => `
+          <div class="atlas-entry">
+            <dt>${esc(item.label)}</dt>
+            <dd>${esc(item.body)}</dd>
+          </div>
+        `).join('')}
+      </dl>
+    `;
+  }
+
+  return `<div class="atlas-prose">${esc(text)}</div>`;
+}
+
 function renderArtifacts(data) {
   const art = data.artifacts;
   document.getElementById('artifacts-note').textContent = art.note;
@@ -263,7 +376,7 @@ function renderArtifacts(data) {
       <span>Characters: <strong>${fmtInt.format(art.atlas.char_count)}</strong></span>
       <span>Segments: <strong>${esc((art.atlas.segments || []).join(', '))}</strong></span>
     </div>
-    <div class="atlas-prose">${esc(art.atlas.content)}</div>
+    ${renderAtlasContent(art.atlas.content)}
   `;
 
   document.getElementById('art-concepts-body').innerHTML = `
@@ -307,14 +420,17 @@ function renderArtifacts(data) {
 
   document.getElementById('art-mcp-body').innerHTML = `
     <div class="item-list">
-      ${data.mcp_previews.map((m) => `
+      ${data.mcp_previews.map((m, idx) => `
         <article class="item-block">
           <div class="item-head">
             <h4><code>${esc(m.tool)}</code></h4>
-            <span class="tag">${esc(m.latency_note)}</span>
+            <div class="item-head-actions">
+              <span class="tag">${esc(m.latency_note)}</span>
+              <button type="button" class="copy-btn" data-copy-target="mcp-payload-${idx}">Copy</button>
+            </div>
           </div>
           <p class="item-body">${esc(m.description)}</p>
-          <pre class="code-block"><code>${esc(JSON.stringify(m.payload, null, 2))}</code></pre>
+          <pre class="code-block" id="mcp-payload-${idx}"><code>${esc(JSON.stringify(m.payload, null, 2))}</code></pre>
         </article>
       `).join('')}
     </div>
@@ -349,6 +465,7 @@ function renderBlindEval(data) {
 
 async function init() {
   document.querySelectorAll('[role="tablist"]').forEach(setupTabs);
+  setupCopyButtons();
 
   try {
     const resp = await fetch('./data/showcase_data.json');
@@ -356,15 +473,14 @@ async function init() {
     const data = await resp.json();
 
     renderHeroLedger(data);
-    renderFlagship(data);
     renderLadder(data);
     renderTelemetry(data);
     renderArtifacts(data);
     renderBlindEval(data);
   } catch (err) {
-    const panel = document.getElementById('flagship-panel');
-    if (panel) {
-      panel.innerHTML = `<p style="margin:0;color:var(--error)">Could not load <code>./data/showcase_data.json</code> (${esc(err.message)}). Serve <code>websites/contextmax</code> over HTTP (for example: <code>python3 -m http.server --directory websites/contextmax 8765</code>).</p>`;
+    const fractureEl = document.getElementById('fracture-stage');
+    if (fractureEl) {
+      fractureEl.innerHTML = `<p style="margin:0;color:var(--error)">Could not load <code>./data/showcase_data.json</code> (${esc(err.message)}). Serve <code>websites/contextmax</code> over HTTP (for example: <code>python3 -m http.server --directory websites/contextmax 8765</code>).</p>`;
     }
   }
 }

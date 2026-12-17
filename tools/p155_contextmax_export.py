@@ -477,7 +477,7 @@ def _build_mcp_previews(artifacts: dict[str, Any]) -> list[dict[str, Any]]:
     return [
         {
             "tool": "prep()",
-            "latency_note": "Local index read (<10 ms, zero Savant tokens burned)",
+            "latency_note": "Local SQLite index read (zero Savant tokens burned)",
             "description": "Returns workspace map, module boundaries, hub files, and active alerts compiled during the 4M pass.",
             "payload": {
                 "file_count": artifacts["atlas"].get("file_count"),
