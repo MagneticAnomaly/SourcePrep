@@ -23,7 +23,7 @@ from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from prep import __version__
@@ -212,7 +212,7 @@ install_api_exception_handlers(app)
 
 @app.exception_handler(FeatureGateError)
 async def _feature_gate_handler(request, exc: FeatureGateError):
-    from fastapi.responses import JSONResponse
+    from fastapi.responses import FileResponse, JSONResponse
     return JSONResponse(
         status_code=403,
         content={
@@ -1379,6 +1379,16 @@ def configure(
                     logger.debug("Team sync init failed for %s (non-fatal)", proj.name, exc_info=True)
     except Exception:
         logger.debug("Team sync startup failed (non-fatal)", exc_info=True)
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+async def _root_favicon():
+    """Serve the dashboard favicon at /favicon.ico for browser root requests."""
+    dash_root = Path(__file__).parent / "dashboard"
+    for candidate in (dash_root / "dist" / "favicon.ico", dash_root / "public" / "favicon.ico"):
+        if candidate.is_file():
+            return FileResponse(str(candidate), media_type="image/x-icon")
+    return JSONResponse(status_code=404, content={"detail": "Not found"})
 
 
 def mount_dashboard():
