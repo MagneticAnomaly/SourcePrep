@@ -8,7 +8,7 @@ export default function Page() {
   const showDevToolbar = process.env.NODE_ENV !== 'production';
 
   return (
-    <main className="min-h-screen bg-background text-text">
+    <div className="min-h-screen bg-background text-text">
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-12 md:py-16 space-y-16 md:space-y-24">
         {/* Hero */}
         {showDevToolbar ? <DevMarketingHero /> : <MarketingHero variant="yale" />}
@@ -25,6 +25,6 @@ export default function Page() {
 
         <YaleBroadsheet />
       </div>
-    </main>
+    </div>
   );
 }

@@ -76,8 +76,27 @@ const ICON_PATHS = {
   arrowUp: 'M12 19V5M5 12l7-7 7 7',
 };
 
-/** Render paired inline `code` spans while leaving unpaired streaming backticks as plain text. */
-function renderInlineCode(text: string) {
+/** Render paired inline `code` spans; during streaming treat an unclosed trailing tick as an active code pill so backticks never flash. */
+function renderInlineCode(text: string, streaming = false) {
+  if (streaming) {
+    const segments = text.split('`');
+    if (segments.length === 1) return text;
+    return segments.map((part, idx) =>
+      idx % 2 === 1 ? (
+        part ? (
+          <code
+            key={idx}
+            className="font-mono text-[12.5px] px-1 py-0.5 rounded"
+            style={{ backgroundColor: '#EFECE3', color: C.text }}
+          >
+            {part}
+          </code>
+        ) : null
+      ) : (
+        part
+      )
+    );
+  }
   const parts = text.split(/`([^`\n]+)`/g);
   if (parts.length === 1) return text;
   return parts.map((part, idx) =>
@@ -339,7 +358,7 @@ export function AnimatedDesktop({
           {[
             currentScript.title && currentScript.title !== 'claude — desktop'
               ? currentScript.title
-              : 'Delete verify_webhook_token?',
+              : 'Delete legacy verifier?',
             'Payment retry question',
             'Onboarding email',
           ].map((t, i) => (
@@ -416,7 +435,7 @@ export function AnimatedDesktop({
               className="text-[13.5px] leading-[1.75] whitespace-pre-wrap"
               style={{ color: C.text, fontFamily: 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif' }}
             >
-              {renderInlineCode(streamText)}
+              {renderInlineCode(streamText, true)}
             </div>
           )}
 

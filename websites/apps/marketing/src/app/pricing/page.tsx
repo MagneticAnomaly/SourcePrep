@@ -6,7 +6,7 @@ import { IS_BETA_MODE } from '@/lib/beta';
 
 export default function Page() {
   return (
-    <main className="min-h-screen bg-background text-text">
+    <div className="min-h-screen bg-background text-text">
       <div className="mx-auto max-w-7xl px-6 py-16">
         <a href="/" className="text-sm text-text-muted hover:text-text transition-colors">
           ← Home
@@ -223,6 +223,6 @@ export default function Page() {
           All prices in USD.
         </p>
       </div>
-    </main>
+    </div>
   );
 }

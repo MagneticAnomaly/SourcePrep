@@ -1,13 +1,13 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import {
   ENRICHMENT_REPO_PROFILES,
   ENRICHMENT_SCALING_META,
   type EnrichmentRepoProfile,
 } from '@/config/contextVizData';
 
-const STAGE_DWELL_MS = 3600;
+const STAGE_DWELL_MS = 6500;
 const REDUCED_MOTION_DEFAULT_IDX = 2; // Multi-service product (~900 files · 4 vs 1 pass)
 
 const QUARTER_CUTS = [25, 50, 75];
@@ -158,6 +158,8 @@ function AnimatedPassRule({
 export function EnrichmentScalingLedger() {
   const [activeIdx, setActiveIdx] = useState(0);
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
+  const [isPaused, setIsPaused] = useState(false);
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   // Sync prefers-reduced-motion media query
   useEffect(() => {
@@ -167,6 +169,7 @@ export function EnrichmentScalingLedger() {
       setPrefersReducedMotion(reduced);
       if (reduced) {
         setActiveIdx(REDUCED_MOTION_DEFAULT_IDX);
+        setIsPaused(true);
       }
     };
     apply();
@@ -174,14 +177,33 @@ export function EnrichmentScalingLedger() {
     return () => mq.removeEventListener('change', apply);
   }, []);
 
-  // Unconditional interval loop (gated only on prefers-reduced-motion)
+  // Auto-advance interval loop (gated on prefers-reduced-motion and pause state)
   useEffect(() => {
-    if (prefersReducedMotion) return;
+    if (prefersReducedMotion || isPaused) return;
     const timer = window.setInterval(() => {
       setActiveIdx((prev) => (prev + 1) % ENRICHMENT_REPO_PROFILES.length);
     }, STAGE_DWELL_MS);
     return () => window.clearInterval(timer);
-  }, [prefersReducedMotion]);
+  }, [prefersReducedMotion, isPaused]);
+
+  const handleSelectStage = (idx: number) => {
+    setActiveIdx(idx);
+    setIsPaused(true);
+  };
+
+  const handleTabKeyDown = (e: KeyboardEvent<HTMLButtonElement>, idx: number) => {
+    const count = ENRICHMENT_REPO_PROFILES.length;
+    let nextIdx: number | null = null;
+    if (e.key === 'ArrowRight') nextIdx = (idx + 1) % count;
+    else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + count) % count;
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = count - 1;
+    if (nextIdx === null) return;
+    e.preventDefault();
+    setActiveIdx(nextIdx);
+    setIsPaused(true);
+    tabRefs.current[nextIdx]?.focus();
+  };
 
   const active = ENRICHMENT_REPO_PROFILES[activeIdx] ?? ENRICHMENT_REPO_PROFILES[0];
 
@@ -222,17 +244,71 @@ export function EnrichmentScalingLedger() {
               );
             })}
           </dl>
+          <p className="font-sans text-[11px] text-text-muted leading-relaxed pt-2">
+            {ENRICHMENT_SCALING_META.modelStackNote}
+          </p>
         </div>
       </div>
 
-      {/* Right Stage (cols 4–12): Editorial Heading, Example Header & Animated Pass Rules */}
+      {/* Right Stage (cols 4–12): Editorial Heading, Stage Tabs, Example Header & Animated Pass Rules */}
       <div className="col-span-12 md:col-span-9 min-w-0 md:border-l md:border-border md:pl-8 lg:pl-12">
         <h3 className="font-heading text-2xl sm:text-3xl font-medium text-text tracking-tight leading-snug mb-8 max-w-2xl">
           {ENRICHMENT_SCALING_META.heading}
         </h3>
 
+        {/* Single-row Hairline Archetype Tabs + Pause Control */}
+        <div className="flex items-end justify-between gap-4 border-b border-border/50">
+          <div
+            role="tablist"
+            aria-label="Example codebase scale"
+            className="flex items-center gap-5 overflow-x-auto min-w-0"
+          >
+            {ENRICHMENT_REPO_PROFILES.map((p, idx) => {
+              const isSelected = idx === activeIdx;
+              return (
+                <button
+                  key={p.id}
+                  ref={(el) => {
+                    tabRefs.current[idx] = el;
+                  }}
+                  type="button"
+                  role="tab"
+                  id={`scaling-tab-${p.id}`}
+                  aria-selected={isSelected}
+                  tabIndex={isSelected ? 0 : -1}
+                  onClick={() => handleSelectStage(idx)}
+                  onKeyDown={(e) => handleTabKeyDown(e, idx)}
+                  className={`shrink-0 min-h-[32px] pb-2.5 text-xs font-mono whitespace-nowrap border-b-2 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary focus-visible:outline-offset-2 ${
+                    isSelected
+                      ? 'border-primary text-text font-semibold'
+                      : 'border-transparent text-text-muted hover:text-text'
+                  }`}
+                >
+                  {p.archetype}
+                </button>
+              );
+            })}
+          </div>
+          {!prefersReducedMotion && (
+            <button
+              type="button"
+              aria-pressed={isPaused}
+              onClick={() => setIsPaused((prev) => !prev)}
+              className="shrink-0 min-h-[32px] pb-2.5 font-mono text-[11px] uppercase tracking-wider text-text-muted hover:text-text transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary focus-visible:outline-offset-2"
+            >
+              {isPaused ? 'Auto: Off' : 'Auto: On'}
+            </button>
+          )}
+        </div>
+
+        <div
+          role="tabpanel"
+          aria-labelledby={`scaling-tab-${active.id}`}
+          tabIndex={0}
+          className="focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary focus-visible:outline-offset-4"
+        >
         {/* Stationary Example Framing Header (Zero-Jump Opacity Cross-Dissolve) */}
-        <div className="pt-6 pb-6 mb-8 border-y border-border/50">
+        <div className="pt-6 pb-6 mb-8 border-b border-border/50">
           <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 mb-2">
             <span className="font-mono text-[11px] uppercase tracking-wider text-primary font-semibold">
               Example codebase
@@ -380,6 +456,7 @@ export function EnrichmentScalingLedger() {
             </div>
           )}
         />
+        </div>
       </div>
     </div>
   );

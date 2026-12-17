@@ -62,7 +62,7 @@ export function MemorySystemPlate() {
 
           {/* Open Code Specimen (No Card Container) */}
           <div className="border-l-2 border-primary/60 pl-6 py-2 font-mono text-xs">
-            <div className="flex items-center justify-between pb-3 border-b border-border/40 text-[11px] text-text-muted mb-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-border/40 text-[11px] text-text-muted mb-3">
               <span className="flex items-center gap-1.5 text-text font-semibold">
                 <GitCommit className="w-3.5 h-3.5 text-primary" /> Persistent Agent Memory :: Observation
               </span>

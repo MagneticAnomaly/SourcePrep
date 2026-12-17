@@ -23,7 +23,7 @@ const productSchema = {
   "name": "SourcePrep",
   "operatingSystem": "macOS, Windows",
   "applicationCategory": "DeveloperApplication",
-  "description": "Structural codebase context MCP server for Claude Code, Codex, Cursor, Windsurf, and any MCP client. Maps imports, call chains, and symbol hierarchies into a local code index that runs with local/private LLMs (Ollama) or cloud BYOK.",
+  "description": "Structural codebase context MCP server for Claude Code, Codex, Cursor, Devin Desktop, and any MCP client. Maps imports, call chains, and symbol hierarchies into a local code index that runs with local/private LLMs (Ollama) or cloud BYOK.",
   "offers": {
     "@type": "Offer",
     "price": "0",
@@ -36,10 +36,10 @@ export const metadata: Metadata = {
     default: 'SourcePrep - Structural Codebase Context MCP Server',
     template: '%s | SourcePrep'
   },
-  description: 'Structural codebase context MCP server for Claude Code, Codex, Cursor, Windsurf, and any MCP client. Keeps your code index local and runs with local/private LLMs or cloud BYOK.',
+  description: 'Structural codebase context MCP server for Claude Code, Codex, Cursor, Devin Desktop, and any MCP client. Keeps your code index local and runs with local/private LLMs or cloud BYOK.',
   openGraph: {
     title: 'SourcePrep - Structural Codebase Context MCP Server',
-    description: 'Structural codebase context MCP server for Claude Code, Codex, Cursor, Windsurf, and any MCP client. Keeps your code index local and runs with local/private LLMs or cloud BYOK.',
+    description: 'Structural codebase context MCP server for Claude Code, Codex, Cursor, Devin Desktop, and any MCP client. Keeps your code index local and runs with local/private LLMs or cloud BYOK.',
     url: 'https://sourceprep.io',
     siteName: 'SourcePrep',
     images: [
@@ -56,7 +56,7 @@ export const metadata: Metadata = {
   twitter: {
     card: 'summary_large_image',
     title: 'SourcePrep - Structural Codebase Context MCP Server',
-    description: 'Structural codebase context MCP server for Claude Code, Codex, Cursor, Windsurf, and any MCP client. Keeps your code index local and runs with local/private LLMs or cloud BYOK.',
+    description: 'Structural codebase context MCP server for Claude Code, Codex, Cursor, Devin Desktop, and any MCP client. Keeps your code index local and runs with local/private LLMs or cloud BYOK.',
     images: ['/images/og-image.png'],
   },
   icons: {

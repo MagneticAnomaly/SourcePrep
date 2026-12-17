@@ -41,7 +41,7 @@ export const QUERY_CONTEXT_META = {
     'Codebase tokens pulled into a cross-file prompt as repositories grow — isolating only what SourcePrep compresses.',
   legend: {
     naive: 'Whole-file reads & grep',
-    direct: 'Direct hits + Atlas map',
+    direct: 'Direct hits + repo map',
     signatures: 'Caller & neighbor signatures (LOD)',
   },
   footnote:
@@ -118,15 +118,17 @@ export interface EnrichmentRepoProfile {
 
 export const ENRICHMENT_SCALING_META = {
   kicker: 'CONTEXT SCALING & SWARM',
-  heading: 'Large context LMs run a dedicated pipeline to prepare for embeddings',
-  lead: 'Enrichment prompts scale to the model window you connect — cutting blind chunking on 1M–4M models while Swarm parallelizes output limits and massive monorepos.',
-  modelStackTitle: 'BENCHMARKED & SUPPORTED SLOTS',
+  heading: 'Background enrichment scales with your model window',
+  lead: 'Connect local Ollama or cloud BYOK models. Larger context windows map more of your repository per pass, while Swarm runs parallel enrichment workers across large codebases.',
+  modelStackTitle: 'BENCHMARKED EXAMPLES (BYOK / OLLAMA)',
   modelStack: [
     { slot: 'Fast catalogue (1M)', models: 'GLM-5.3-Flash · DeepSeek-V4.1-Flash' },
     { slot: 'Code / edges (262K)', models: 'Kimi-K2.7-Code' },
     { slot: 'Deep 1M tier', models: 'DeepSeek-V4-Pro · GLM-5.3' },
     { slot: 'Deep 4M tier', models: 'SubQ Savant 1.4' },
   ],
+  modelStackNote:
+    'Works with local Ollama or cloud BYOK (Claude, OpenAI, Gemini). Examples above show how window size changes pass count.',
   footerPayoff:
     'Runs once in the background (with incremental file-watcher updates) so daily coding queries stay under ~12K tokens.',
 };
@@ -182,13 +184,13 @@ export const ENRICHMENT_REPO_PROFILES: EnrichmentRepoProfile[] = [
       passes: 1,
       windowFillPct: 19,
       visibilityLabel: '1 pass · 100% repo visibility',
-      callNote: 'Measured: 5 enrichment batches · 5 concept calls · 80% prefix-cache reuse',
+      callNote: 'Measured: 5 enrichment batches · 5 concept calls · high prefix-cache reuse',
     },
     fastAndCode:
-      'Measured: 1 edge pass (84K tok on Kimi-K2.7-Code) + 39 fast catalogue batches (GLM-5.3-Flash).',
+      'Measured: 1 edge pass (84K tok on Kimi-K2.7-Code) + parallel fast file catalogue (GLM-5.3-Flash).',
     swarmMode: 'Cached-prefix parallel writers',
     swarmDetail:
-      'Input fits in one window, while output caps (16K–64K/call) bound how many files one reply can describe. Workers share the cached repo prefix and GLM-5.3-Flash coordinates module clustering.',
+      'The repo fits in one input window, while per-call output caps (16K–64K) limit how many files one reply can describe. Parallel workers reuse the cached repo prefix to write rationales and cluster modules.',
   },
   {
     id: 'multi-service',
@@ -218,7 +220,7 @@ export const ENRICHMENT_REPO_PROFILES: EnrichmentRepoProfile[] = [
       'GLM-5.3-Flash / DeepSeek-V4.1-Flash (1M) + Kimi-K2.7-Code (262K) run batched file catalogue and edge inference first.',
     swarmMode: '4-pass chunk merge (1M) vs. 1-pass writer fan-out (4M)',
     swarmDetail:
-      'Shows why both matter: a 4M window eliminates blind input chunking across ~900 files, while Swarm parallelizes the ~64:1 read-to-write bottleneck and synthesizes Atlas, Concepts, and Audit.',
+      'A 4M window reads ~900 files in one pass without chunking, while parallel Swarm workers split the output write load to synthesize the repository map, concepts, and audit metadata.',
   },
   {
     id: 'massive-monorepo',
@@ -244,9 +246,9 @@ export const ENRICHMENT_REPO_PROFILES: EnrichmentRepoProfile[] = [
       callNote: 'Estimated: 3 domain passes (~2.6M each) — outgrows any single 4M window',
     },
     fastAndCode:
-      'Parallel fast catalogue across 2,400+ files and 66K+ structural graph edges before deep synthesis.',
+      'Parallel fast catalogue across 2,400+ files and structural graph edges runs before deep synthesis.',
     swarmMode: 'Graph-partitioned Swarm + Coordinator synthesis',
     swarmDetail:
-      'Once a monorepo exceeds 4M tokens, no single call holds the codebase. Swarm partitions by code-graph cluster across parallel workers, and a Coordinator (GLM-5.3 or frontier model) merges one unified local index.',
+      'Past 4M tokens, no single call holds the whole codebase. Swarm partitions by code-graph cluster across parallel workers, then a Coordinator (GLM-5.3 or frontier BYOK model) merges one unified local index.',
   },
 ];

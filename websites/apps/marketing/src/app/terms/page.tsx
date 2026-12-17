@@ -4,7 +4,7 @@ import { Button } from '@prep/ui';
 
 export default function Page() {
   return (
-    <main className="min-h-screen bg-background text-text">
+    <div className="min-h-screen bg-background text-text">
       <div className="mx-auto max-w-7xl px-6 py-12">
 
         {/* Top Bar */}
@@ -225,6 +225,6 @@ export default function Page() {
           </div>
         </div>
       </div>
-    </main>
+    </div>
   );
 }

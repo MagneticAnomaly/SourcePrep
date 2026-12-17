@@ -23,9 +23,9 @@ export const broadsheetContent = {
     techLinks: [
       { label: 'Code Graph docs', href: `${DOCS_URL}/how-it-works/code-graph` },
     ] as DocLink[],
-    calloutLabel: 'SMART COMPRESSION',
-    calloutValue: '3–20×',
-    calloutNote: 'Fewer tokens than whole-file reads',
+    calloutLabel: 'CODE PARSER',
+    calloutValue: '8 langs',
+    calloutNote: 'Rust + Tree-sitter AST + Markdown',
     contrastHeading: 'GREP VS. CODE GRAPH',
     contrastNote: 'Text matches miss callers and bloat prompts.',
     comparison: {
@@ -39,9 +39,9 @@ export const broadsheetContent = {
       epistemic: {
         title: 'Structural Code Graph',
         badge: 'Graph + vector search',
-        statA: { label: 'Smart Search', value: '< 100ms' },
-        statB: { label: 'Default cap', value: '~1,500 tokens' },
-        summary: 'Traces callers and dependents via Atlas Routing, returning full code for direct hits and signatures for neighbors.',
+        statA: { label: 'Single lookup', value: '~1.5K tokens' },
+        statB: { label: 'Full assembly', value: '5K–12.5K cap' },
+        summary: 'Traces callers and dependents across the code graph, returning full code for direct hits and compact signatures for neighbors.',
         links: [
           { label: 'Smart Search', href: `${DOCS_URL}/how-it-works/smart-search` },
           { label: 'Smart Compression', href: `${DOCS_URL}/how-it-works/compression` },
@@ -73,8 +73,8 @@ export const broadsheetContent = {
         body: 'Traces indirect callers, re-exports, and file-linked [STALE] observations before editing.',
       },
       {
-        title: 'Role-Aware Context',
-        body: 'Returns connected files and constraints sized to the task and client.',
+        title: 'Budgeted to your client',
+        body: 'Returns connected files, signatures, and constraints sized to the task and model window.',
       },
     ] as WorkflowBeat[],
     railLink: {
