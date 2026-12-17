@@ -1,9 +1,16 @@
-"""Phase 155O: group_reasoning max_chars scaling, cut-answer retry, and batched cross-ref guidance."""
+"""Phase 155O: group_reasoning max_chars scaling, cut-answer retry, and batched cross-ref guidance.
+
+The second half of the file covers what the retry must not cost. A swarm worker that asks
+twice takes twice as long, and the fan-out aborts when no group completes for its stall
+window, which fails the stage. A second request can also fail, or come back worse than the
+first. ``tests/test_p155o_batch_cross_references.py`` has the enrichment side.
+"""
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -13,7 +20,13 @@ from prep.core.batch_prompts import (
     build_batched_epistemic_doc_prompt,
 )
 from prep.core.epistemic_score import EpistemicEntry
-from prep.core.group_reasoning import GroupReasoningEngine
+from prep.core.group_reasoning import (
+    GROUP_ANSWER_MAX_CHARS_CEILING,
+    LARGE_WINDOW_STALL_TIMEOUT_S,
+    GroupReasoningEngine,
+)
+from prep.core.llm_client import LLMRequestAborted
+from prep.services.pipeline.holds import HoldPausedError
 
 
 class _FakeLLM:
@@ -25,7 +38,7 @@ class _FakeLLM:
         model: str = "subq-savant-1.4",
         provider: str = "openai-compatible",
         endpoint_url: str = "https://api.subq.ai/v1",
-        responses: list[tuple[str, dict]] | None = None,
+        responses: list[tuple[str, dict] | BaseException] | None = None,
     ) -> None:
         self.model = model
         self.provider = provider
@@ -38,7 +51,10 @@ class _FakeLLM:
     def generate(self, prompt: str, **kwargs):
         self.calls.append({"prompt": prompt, **kwargs})
         if self._responses:
-            text, meta = self._responses.pop(0)
+            response = self._responses.pop(0)
+            if isinstance(response, BaseException):
+                raise response
+            text, meta = response
         else:
             text, meta = (
                 json.dumps(
@@ -216,3 +232,182 @@ def test_batched_epistemic_prompts_include_cross_reference_discipline() -> None:
         ]
     )
     assert "concrete imports, tests, configs, or docs" in code_prompt
+
+
+# ── What asking twice must not cost ─────────────────────────────────────────────────────
+
+SMALL = {"model": "qwen3:8b-unknown-test", "provider": "ollama", "endpoint_url": "http://localhost:11434"}
+SUBQ = {"model": "subq-savant-1.4", "provider": "openai-compatible", "endpoint_url": "https://api.subq.ai/v1"}
+STOPPED = {"finish_reason": "stop"}
+
+# The shape of the frozen SubQ run's group answer: stopped inside blast_radius, before
+# architectural_insight was written.
+CUT_ANSWER = (
+    '{"pattern": "sync compiler", "data_flow": "packs are compiled to static files", '
+    '"coupling_risks": ["suite counts disagree"], "blast_radius": ["public/region.js'
+)
+
+
+def _whole_answer(insight: str = "whole answer") -> str:
+    return json.dumps({
+        "pattern": "sync compiler",
+        "data_flow": "packs are compiled to static files",
+        "coupling_risks": ["suite counts disagree"],
+        "blast_radius": ["public/region.js", "public/app.js"],
+        "architectural_insight": insight,
+    })
+
+
+def _engine(tmp_path: Path, llm: _FakeLLM) -> GroupReasoningEngine:
+    return GroupReasoningEngine(llm=llm, index_dir=tmp_path)
+
+
+def _analyze(tmp_path: Path, llm: _FakeLLM, angled: bool):
+    with patch("prep.core.group_reasoning.hold_paused_for_llm", return_value=False):
+        return _run_method(_engine(tmp_path, llm), angled)
+
+
+@pytest.mark.parametrize("angled", [False, True])
+def test_a_second_request_that_fails_keeps_the_cut_answer(tmp_path: Path, angled: bool) -> None:
+    llm = _FakeLLM(**SMALL, responses=[(CUT_ANSWER, {"finish_reason": "max_chars"}), RuntimeError("HTTP 500")])
+
+    entry = _analyze(tmp_path, llm, angled)
+
+    assert len(llm.calls) == 2
+    assert entry is not None
+    assert entry.pattern == "sync compiler"
+    assert entry.coupling_risks == ["suite counts disagree"]
+
+
+@pytest.mark.parametrize("angled", [False, True])
+def test_a_stage_told_to_stop_during_the_second_request_stops(tmp_path: Path, angled: bool) -> None:
+    llm = _FakeLLM(
+        **SMALL,
+        responses=[(CUT_ANSWER, {"finish_reason": "max_chars"}), LLMRequestAborted("the stage was stopped")],
+    )
+
+    with pytest.raises(LLMRequestAborted):
+        _analyze(tmp_path, llm, angled)
+
+
+@pytest.mark.parametrize("angled", [False, True])
+@pytest.mark.parametrize("held_at", [1, 2])
+def test_a_hold_stops_the_group_before_the_request_it_precedes(
+    tmp_path: Path, angled: bool, held_at: int,
+) -> None:
+    """The requests are sent inside a ``try`` that catches ``Exception``; a hold is not one
+    of the failures that try turns into "no row" or "keep the cut answer"."""
+    llm = _FakeLLM(**SMALL, responses=[(CUT_ANSWER, {"finish_reason": "max_chars"})])
+    held = [n == held_at for n in (1, 2)]
+
+    with patch("prep.core.group_reasoning.hold_paused_for_llm", side_effect=held):
+        with pytest.raises(HoldPausedError):
+            _run_method(_engine(tmp_path, llm), angled)
+
+    assert len(llm.calls) == held_at - 1
+
+
+def test_a_first_request_that_fails_gives_no_row(tmp_path: Path) -> None:
+    llm = _FakeLLM(**SMALL, responses=[RuntimeError("HTTP 500")])
+
+    assert _analyze(tmp_path, llm, angled=False) is None
+    assert len(llm.calls) == 1
+
+
+def test_an_empty_second_answer_keeps_the_cut_answer(tmp_path: Path) -> None:
+    llm = _FakeLLM(**SMALL, responses=[(CUT_ANSWER, {"finish_reason": "length"}), ("", STOPPED)])
+
+    entry = _analyze(tmp_path, llm, angled=False)
+
+    assert entry is not None
+    assert entry.pattern == "sync compiler"
+
+
+def test_of_two_cut_answers_the_longer_is_kept(tmp_path: Path) -> None:
+    shorter = CUT_ANSWER[: CUT_ANSWER.index(', "coupling_risks"')]
+    llm = _FakeLLM(
+        **SMALL,
+        responses=[(CUT_ANSWER, {"finish_reason": "max_chars"}), (shorter, {"finish_reason": "max_chars"})],
+    )
+
+    entry = _analyze(tmp_path, llm, angled=False)
+
+    assert entry is not None
+    assert entry.coupling_risks == ["suite counts disagree"]
+
+
+def test_a_second_answer_that_is_whole_replaces_a_longer_cut_one(tmp_path: Path) -> None:
+    padded = CUT_ANSWER + "x" * 500
+    llm = _FakeLLM(**SMALL, responses=[(padded, {"finish_reason": "max_chars"}), (_whole_answer(), STOPPED)])
+
+    entry = _analyze(tmp_path, llm, angled=False)
+
+    assert entry is not None
+    assert entry.architectural_insight == "whole answer"
+
+
+@pytest.mark.parametrize("finish_reason", ["max_chars", "length"])
+def test_on_a_large_window_a_cut_answer_gets_no_more_room(tmp_path: Path, finish_reason: str) -> None:
+    # 96,000 characters is five times what a row keeps: an answer cut there ran away.
+    llm = _FakeLLM(**SUBQ, responses=[(CUT_ANSWER, {"finish_reason": finish_reason}), (_whole_answer(), STOPPED)])
+
+    entry = _analyze(tmp_path, llm, angled=True)
+
+    assert entry is not None and entry.architectural_insight == "whole answer"
+    assert [c["max_chars"] for c in llm.calls] == [GROUP_ANSWER_MAX_CHARS_CEILING] * 2
+    assert [c["num_predict"] for c in llm.calls] == [65_536, 65_536]
+
+
+def test_no_window_gets_more_than_the_ceiling_after_a_cut(tmp_path: Path) -> None:
+    engine = _engine(tmp_path, _FakeLLM(**SMALL))
+    limits = engine._group_output_limits(1_000)
+
+    for _ in range(6):
+        limits = limits.after_a_cut()
+
+    assert limits.max_chars == GROUP_ANSWER_MAX_CHARS_CEILING
+
+
+def test_on_a_large_window_the_context_size_covers_the_larger_reserve(tmp_path: Path) -> None:
+    llm = _FakeLLM(**SUBQ)
+
+    _analyze(tmp_path, llm, angled=False)
+
+    call = llm.calls[0]
+    assert call["num_predict"] == 65_536
+    assert call["num_ctx"] >= len(call["prompt"]) // 4 + call["num_predict"]
+
+
+@pytest.mark.parametrize("is_cloud,usual", [(True, 180.0), (False, 300.0)])
+def test_the_swarm_waits_longer_for_a_group_on_a_large_window(tmp_path: Path, is_cloud: bool, usual: float) -> None:
+    assert _engine(tmp_path, _FakeLLM(**SMALL))._swarm_stall_timeout_s(is_cloud) == usual
+    assert _engine(tmp_path, _FakeLLM(**SUBQ))._swarm_stall_timeout_s(is_cloud) == LARGE_WINDOW_STALL_TIMEOUT_S
+
+
+@pytest.mark.parametrize(
+    "llm_kwargs,is_cloud,expected",
+    [(SMALL, False, 300.0), (SMALL, True, 180.0), (SUBQ, True, LARGE_WINDOW_STALL_TIMEOUT_S)],
+)
+def test_the_swarm_is_started_with_that_wait(
+    tmp_path: Path, llm_kwargs: dict[str, str], is_cloud: bool, expected: float,
+) -> None:
+    started: list[dict[str, Any]] = []
+
+    class _Swarm:
+        def __init__(self, **kwargs: Any) -> None:
+            started.append(kwargs)
+
+        def execute(self, **kwargs: Any) -> None:
+            return None
+
+    llm = _FakeLLM(**llm_kwargs)
+    engine = _engine(tmp_path, llm)
+    members, epistemic, edges = _sample_inputs()
+    with (
+        patch("prep.core.group_reasoning.SwarmOrchestrator", _Swarm),
+        patch("prep.core.group_reasoning.WorkerFactory._get_coordinator_llm_client", return_value=llm),
+        patch("prep.core.llm_client._is_cloud_endpoint", return_value=is_cloud),
+    ):
+        assert engine._run_swarm([("g1", members)], epistemic, edges) == {}
+
+    assert [s["worker_timeout_s"] for s in started] == [expected]

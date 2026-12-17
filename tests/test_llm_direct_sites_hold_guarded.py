@@ -185,10 +185,15 @@ F2_SITES: list[tuple[object, int]] = [
     (atlas_generator_mod, 1069),
     (atlas_generator_mod, 1165),
     (atlas_generator_mod, 1277),
-    # group_reasoning.py — GroupReasoningEngine.  Three direct dispatch sites.
-    (group_reasoning_mod, 562),
-    (group_reasoning_mod, 944),
-    (group_reasoning_mod, 1045),
+    # group_reasoning.py — GroupReasoningEngine.  Two direct dispatch sites.
+    # Re-anchored Phase 155O: both per-group requests (plain and angled) are sent
+    # by _ask_group, so the two sites at 562 and 1045 are one, and the pins had
+    # not been moved when a7607336 merged them.  The try that catches Exception
+    # around that request is in _ask_group's caller, _call_group_llm, where
+    # check (b) below cannot see it:
+    # tests/test_p155o_group_reasoning_max_chars.py covers that a hold gets out.
+    (group_reasoning_mod, 627),
+    (group_reasoning_mod, 1103),
     # concept_seeder.py — module-level workers + packed batch + free helper.
     (concept_seeder_mod, 402),
     (concept_seeder_mod, 956),

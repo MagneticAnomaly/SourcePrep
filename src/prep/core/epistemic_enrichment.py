@@ -64,6 +64,17 @@ _ANSWER_FIELDS = frozenset({
 DOC_ENTRY_OUTPUT_TOKENS = 1_200
 
 
+# A batched answer with rows for at least this many files, fewer than a quarter of them
+# with a cross reference, left the field out of the whole answer. The files are asked for
+# once more. In the frozen SubQ run (2026-12-16) two answers came back that way, for 32
+# code files and for 17 documents: none of their 19 rows that deepening left alone has a
+# cross reference. In the ten other captures 1 of 448 such rows lacks one, and a replay
+# of the same document request has them on all 17. A smaller answer is left alone, since
+# a few files with nothing to point at are not evidence of that.
+CROSS_REFERENCE_CHECK_MIN_ROWS = 8
+CROSS_REFERENCE_CHECK_MIN_SHARE = 0.25
+
+
 def _ends_inside_an_entry(text: str) -> bool:
     """True when a batched answer stops part way through one of its entries.
 
@@ -1092,11 +1103,14 @@ class EpistemicEnricher(HoldAwareMixin, Worker):
         that many files. It does not get more after a cut: the cut answer of SubQ run 4
         was a runaway, and a larger limit would have let it run further. A file with no
         row after the second request stays ``None`` and is counted as failed by the caller.
+
+        The rows then go through ``_rows_with_cross_references``, which may make one more
+        request: three for a batch at most.
         """
         rows, cut, text = ask(items)
         missing = [i for i, row in enumerate(rows) if row is None]
         if not missing:
-            return rows
+            return self._rows_with_cross_references(kind, items, rows, ask)
         logger.warning(
             "Batched epistemic %s answer has rows for %d of %d files%s; asking again for %d: %s. "
             "The answer is %d characters and ends: %r",
@@ -1114,6 +1128,58 @@ class EpistemicEnricher(HoldAwareMixin, Worker):
                 "Batched epistemic %s: no row after asking again for %d of %d files: %s",
                 kind, len(still), len(items), _name_files(items, still),
             )
+        return self._rows_with_cross_references(kind, items, rows, ask)
+
+    def _rows_with_cross_references(
+        self,
+        kind: str,
+        items: list[dict[str, Any]],
+        rows: list[dict[str, Any] | None],
+        ask: Callable[..., tuple[list[dict[str, Any] | None], bool, str]],
+    ) -> list[dict[str, Any] | None]:
+        """``rows``, after one more request for the files of an answer that left cross references out.
+
+        The request is made when the rows almost all lack them (see
+        ``CROSS_REFERENCE_CHECK_MIN_ROWS``), and names only the files whose row has none.
+        A row from it replaces the earlier one only when it has a cross reference, so no
+        file loses its row. When the request fails the rows stay as they are: the caller
+        halves a batch on an error, which would ask for every file again.
+        """
+        from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
+
+        answered = [i for i, row in enumerate(rows) if row is not None]
+        bare = [i for i in answered if not (rows[i] or {}).get("cross_references")]
+        with_refs = len(answered) - len(bare)
+        if (
+            len(answered) < CROSS_REFERENCE_CHECK_MIN_ROWS
+            or with_refs >= CROSS_REFERENCE_CHECK_MIN_SHARE * len(answered)
+        ):
+            return rows
+        logger.warning(
+            "Batched epistemic %s answer has a cross reference in %d of %d rows; asking again "
+            "for the %d without: %s",
+            kind, with_refs, len(answered), len(bare), _name_files(items, bare),
+        )
+        try:
+            again, _cut, _text = ask([items[i] for i in bare])
+        except (HoldPausedError, PipelinePausedError, PipelineCancelledError, LLMRequestAborted):
+            raise
+        except Exception as exc:
+            logger.warning(
+                "Batched epistemic %s: the request for cross references failed (%s); keeping "
+                "the %d rows without them",
+                kind, exc, len(bare),
+            )
+            return rows
+        gained = 0
+        for slot, row in zip(bare, again, strict=True):
+            if row is not None and row.get("cross_references"):
+                rows[slot] = row
+                gained += 1
+        logger.info(
+            "Batched epistemic %s: %d of %d rows have a cross reference after asking again",
+            kind, gained, len(bare),
+        )
         return rows
 
     def _enrich_tier_batched(

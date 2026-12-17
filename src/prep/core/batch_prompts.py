@@ -577,6 +577,42 @@ def build_batched_cluster_prompt(items: List[Dict[str, Any]]) -> str:
 # For providers that support structured output (OpenAI json_schema,
 # Anthropic output_config, Google response_schema).
 
+# Every field the two batched epistemic prompts ask for is required in the answer
+# schema. While only six were, an answer could leave the others out of every entry, and
+# two answers of the frozen SubQ run did (2026-12-16): the one for 32 code files has
+# neither design_patterns nor cross_references, the one for 17 documents has no
+# decision_chains, cross_references or doc_status. A replay of the document request
+# carries them on all 17 rows. docs/Phase155_UltraLongContextScaling/14 has the counts.
+EPISTEMIC_CODE_REQUIRED_FIELDS: tuple[str, ...] = (
+    "id",
+    "file",
+    "extended_summary",
+    "domain_tags",
+    "architecture_layer",
+    "subsystem",
+    "design_patterns",
+    "cross_references",
+    "tech_debt",
+    "staleness_risk",
+    "epistemic_confidence",
+)
+EPISTEMIC_DOC_REQUIRED_FIELDS: tuple[str, ...] = (
+    "id",
+    "file",
+    "extended_summary",
+    "domain_tags",
+    "architecture_layer",
+    "subsystem",
+    "doc_type",
+    "doc_status",
+    "decision_chains",
+    "cross_references",
+    "tech_debt",
+    "staleness_risk",
+    "epistemic_confidence",
+)
+
+
 def get_structured_schema(stage: str) -> Dict[str, Any]:
     """Return a JSON schema for structured output for a given stage.
 
@@ -711,8 +747,7 @@ def get_structured_schema(stage: str) -> Dict[str, Any]:
                             "staleness_risk": {"type": "string"},
                             "epistemic_confidence": {"type": "number"},
                         },
-                        "required": ["id", "file", "extended_summary", "domain_tags",
-                                     "architecture_layer", "epistemic_confidence"],
+                        "required": list(EPISTEMIC_CODE_REQUIRED_FIELDS),
                     },
                 },
             },
@@ -799,8 +834,7 @@ def get_structured_schema(stage: str) -> Dict[str, Any]:
                             "staleness_risk": {"type": "string"},
                             "epistemic_confidence": {"type": "number"},
                         },
-                        "required": ["id", "file", "extended_summary", "domain_tags",
-                                     "architecture_layer", "epistemic_confidence"],
+                        "required": list(EPISTEMIC_DOC_REQUIRED_FIELDS),
                     },
                 },
             },

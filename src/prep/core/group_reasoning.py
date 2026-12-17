@@ -106,9 +106,9 @@ def _find_overlapping_entry(
             best_gid = gid
             best_entry = entry
     return best_gid, best_entry
-from typing import Any
+from typing import Any, NamedTuple
 
-from prep.core.context_config import PipelineTask, compute_optimal_settings
+from prep.core.context_config import PipelineTask, compute_num_ctx, compute_optimal_settings
 from prep.services.pipeline.holds import (
     HoldPausedError,
     hold_paused_for_llm,
@@ -135,6 +135,47 @@ logger = logging.getLogger(__name__)
 # coordinator's window is unknown here, so this is a conservative bound that
 # keeps a few hundred groups inside a 128k-token context.
 SYNTHESIS_ENTRIES_MAX_CHARS = 120_000
+
+# From this window up a group is one large part of the project (up to 120 files, with
+# their source from 1M), and its answer no longer fits the 8,000 characters of
+# ``TASK_MAX_CHARS["group_reasoning"]``: the SubQ runs of 2026-12-16 each had their one
+# group answer stopped there, inside ``blast_radius`` and before ``architectural_insight``.
+LARGE_WINDOW_TOKENS = 250_000
+
+# The most characters a group answer may run to on any window. A stored row keeps about
+# 18,000 at most (two texts of 4,000, 10 risks, 20 blast radius entries), so this is a
+# guard against a runaway, and an answer cut here is not given more room.
+GROUP_ANSWER_MAX_CHARS_CEILING = 96_000
+
+# Seconds the swarm fan-out waits for the next group on a large window before it calls
+# the endpoint stuck. A group's request there took 38 to 94 s to reach the old character
+# cap, and a worker now asks twice when its answer was cut. The usual 180 s between two
+# completions would then abort the fan-out, which fails the stage. 600 s is the client's
+# own limit for one request.
+LARGE_WINDOW_STALL_TIMEOUT_S = 600.0
+
+
+class _OutputLimits(NamedTuple):
+    """What one group reasoning request may write, and the bounds a second one stays in."""
+
+    num_predict: int
+    num_ctx: int
+    max_chars: int
+    max_output: int | None
+    window: int
+
+    def after_a_cut(self) -> "_OutputLimits":
+        """Limits for asking once more: twice the tokens and characters, inside the bounds."""
+        num_predict = 2 * self.num_predict
+        if self.max_output:
+            num_predict = min(num_predict, self.max_output)
+        num_ctx = self.num_ctx
+        if num_ctx:
+            num_ctx += self.num_predict
+            if self.window > 0:
+                num_ctx = min(self.window, num_ctx)
+        max_chars = max(self.max_chars, min(2 * self.max_chars, GROUP_ANSWER_MAX_CHARS_CEILING))
+        return self._replace(num_predict=num_predict, num_ctx=num_ctx, max_chars=max_chars)
 
 # ── Data Model ───────────────────────────────────────────────────
 
@@ -496,52 +537,105 @@ class GroupReasoningEngine(Worker):
         except Exception:
             return ""
 
-    def _text_clip_limit(self) -> int:
-        """Scale data_flow / architectural_insight clip beyond 250K while keeping <250K at 500."""
+    def _window_tokens(self) -> int:
+        """The model's context window in tokens, 0 when it is not known."""
         if self.llm is None:
-            return 500
+            return 0
         try:
             from .prompt_budget import budget_for_client
-            win = budget_for_client(self.llm, 8192).window_tokens or 0
-            return 4000 if win >= 250_000 else 500
+            return budget_for_client(self.llm, 8192).window_tokens or 0
         except Exception:
-            return 500
+            return 0
 
-    def _group_output_limits(
-        self,
-        num_predict: int,
-        num_ctx: int,
-    ) -> tuple[int, int, int, int | None, int]:
-        """Scale output limits with the resolved context window.
+    def _text_clip_limit(self) -> int:
+        """Scale data_flow / architectural_insight clip beyond 250K while keeping <250K at 500."""
+        return 4000 if self._window_tokens() >= LARGE_WINDOW_TOKENS else 500
 
-        Preserves the 8,000-char cap for unknown or small (<250K) windows so
-        local/32K runs stay invariant, while scaling up to 96,000 chars and
-        ``budget.output_reserve`` for 250K-4M models.
+    def _swarm_stall_timeout_s(self, is_cloud: bool) -> float:
+        """Seconds the swarm fan-out waits for the next group before it gives up on the rest."""
+        base = 180.0 if is_cloud else 300.0
+        if self._window_tokens() >= LARGE_WINDOW_TOKENS:
+            return max(base, LARGE_WINDOW_STALL_TIMEOUT_S)
+        return base
+
+    def _group_output_limits(self, prompt_tokens: int) -> _OutputLimits:
+        """The output limits of a group's first request.
+
+        Under ``LARGE_WINDOW_TOKENS``, and for a window that is not known, they are the
+        task's own: 8,192 tokens and 8,000 characters. From there up the request gets the
+        window's output reserve and ``GROUP_ANSWER_MAX_CHARS_CEILING`` characters, with
+        the context size worked out again for the larger reserve.
         """
         from prep.core.llm_client import TASK_MAX_CHARS
 
+        endpoint_id = getattr(self.llm, "endpoint_id", None)
+        endpoint_url = str(getattr(self.llm, "endpoint_url", "") or "")
+        num_predict, num_ctx, _warnings = compute_optimal_settings(
+            task=PipelineTask.GROUP_REASONING,
+            prompt_tokens=prompt_tokens,
+            model=self.llm.model,
+            think=True,
+            endpoint_id=endpoint_id,
+            provider=self.llm.provider,
+            endpoint_url=endpoint_url,
+        )
         base_cap = TASK_MAX_CHARS["group_reasoning"]
-        win = 0
-        out_reserve = num_predict
-        max_out: int | None = None
+        window = 0
+        out_reserve = 0
+        max_output: int | None = None
         try:
             from .prompt_budget import budget_for_client
 
-            budget = budget_for_client(self.llm, 8192)
-            win = getattr(budget, "window_tokens", None) or 0
-            out_reserve = getattr(budget, "output_reserve", None) or num_predict
-            max_out = getattr(budget, "max_output", None)
+            budget = budget_for_client(self.llm, num_predict)
+            window = budget.window_tokens or 0
+            out_reserve = budget.output_reserve or 0
+            max_output = budget.max_output if budget.max_output and budget.max_output > 0 else None
         except Exception:
             pass
 
-        if win < 250_000:
-            return num_predict, num_ctx, base_cap, max_out, win
+        if window < LARGE_WINDOW_TOKENS:
+            return _OutputLimits(num_predict, num_ctx, base_cap, max_output, window)
 
-        eff_predict = max(num_predict, out_reserve)
-        if isinstance(max_out, int) and max_out > 0:
-            eff_predict = min(eff_predict, max_out)
-        max_chars = max(base_cap, min(96_000, max(eff_predict, out_reserve) * 4))
-        return eff_predict, num_ctx, max_chars, max_out, win
+        raised = max(num_predict, out_reserve)
+        if max_output:
+            raised = min(raised, max_output)
+        if raised != num_predict:
+            # The client gives a thinking request up to three times num_predict, and
+            # compute_optimal_settings sized num_ctx for that.
+            num_ctx = compute_num_ctx(
+                prompt_tokens,
+                max(raised * 3, raised + 8192),
+                self.llm.model,
+                endpoint_id=endpoint_id,
+                provider=self.llm.provider,
+                endpoint_url=endpoint_url,
+                context_window=window,
+            )
+        max_chars = max(base_cap, min(GROUP_ANSWER_MAX_CHARS_CEILING, raised * 4))
+        return _OutputLimits(raised, num_ctx, max_chars, max_output, window)
+
+    def _ask_group(self, prompt: str, limits: _OutputLimits) -> tuple[str, int, bool]:
+        """One group reasoning request: ``(text, tokens, cut)``.
+
+        ``cut`` is read from the client's last response, which it keeps per thread, so
+        nothing else may use the client between the request and that read.
+        """
+        from prep.core.llm_client import answer_was_cut
+
+        if hold_paused_for_llm(self.llm, self.project_id, logger):
+            raise_hold_paused_for_llm(self.llm, self.project_id)
+        text, tokens = self.llm.generate(
+            prompt,
+            system=GROUP_REASONING_SYSTEM,
+            num_predict=limits.num_predict,
+            num_ctx=limits.num_ctx,
+            json_mode=True,
+            temperature=0.6,
+            think=True,
+            max_chars=limits.max_chars,
+        )
+        meta = getattr(self.llm, "last_response_meta", None)
+        return text or "", tokens, isinstance(meta, dict) and answer_was_cut(meta)
 
     def _call_group_llm(
         self,
@@ -550,81 +644,67 @@ class GroupReasoningEngine(Worker):
         group_id: str,
         angled: bool = False,
     ) -> tuple[str, int] | None:
-        """Invoke the LLM for group reasoning with window-scaled cap and cut retry."""
-        import time as _time
-        from prep.core.llm_client import LLMRequestAborted, answer_was_cut
+        """A group's answer as ``(text, tokens)``, or ``None`` when the request failed.
+
+        An answer that was cut is asked for once more with ``_OutputLimits.after_a_cut``.
+        The first answer is kept when the second request fails, comes back empty, or is
+        cut again at a shorter length: a cut answer still parses to a row, which is what
+        the stage saved before it asked twice.
+        """
+        from prep.core.llm_client import LLMRequestAborted
         from prep.services.cancellation import PipelineCancelledError, PipelinePausedError
 
-        _start = _time.monotonic()
+        stops = (HoldPausedError, PipelinePausedError, PipelineCancelledError, LLMRequestAborted)
+        start = time.monotonic()
         tag = " (angled)" if angled else ""
         try:
-            prompt_tokens = len(prompt) // 4
-            num_predict, num_ctx, _warnings = compute_optimal_settings(
-                task=PipelineTask.GROUP_REASONING,
-                prompt_tokens=prompt_tokens,
-                model=self.llm.model,
-                think=True,
-                endpoint_id=getattr(self.llm, "endpoint_id", None),
-                provider=self.llm.provider,
-                endpoint_url=str(getattr(self.llm, "endpoint_url", "") or ""),
-            )
-            num_predict, num_ctx, max_chars, max_out, win = self._group_output_limits(
-                num_predict, num_ctx,
-            )
-
-            text = ""
-            tokens = 0
-            for attempt in (1, 2):
-                if hold_paused_for_llm(self.llm, self.project_id, logger):
-                    raise_hold_paused_for_llm(self.llm, self.project_id)
-                text, tokens = self.llm.generate(
-                    prompt,
-                    system=GROUP_REASONING_SYSTEM,
-                    num_predict=num_predict,
-                    num_ctx=num_ctx,
-                    json_mode=True,
-                    temperature=0.6,
-                    think=True,
-                    max_chars=max_chars,
-                )
-                elapsed = _time.monotonic() - _start
-                logger.info(
-                    "[GroupReasoning] Group %s%s responded in %.1fs (%d tokens)",
-                    group_id, tag, elapsed, tokens,
-                )
-                meta = getattr(self.llm, "last_response_meta", None)
-                if not (isinstance(meta, dict) and answer_was_cut(meta)):
-                    break
-                if attempt == 2:
-                    logger.warning(
-                        "[GroupReasoning] Group %s%s answer was still cut after %d chars (attempt 2); parsing best-effort",
-                        group_id, tag, len(text or ""),
-                    )
-                    break
-                if num_ctx:
-                    num_ctx += num_predict
-                    if win > 0:
-                        num_ctx = min(win, num_ctx)
-                num_predict = num_predict * 2
-                if isinstance(max_out, int) and max_out > 0:
-                    num_predict = min(num_predict, max_out)
-                max_chars = max_chars * 2
-                logger.warning(
-                    "[GroupReasoning] Group %s%s answer was cut after %d chars; retrying with %d tokens and %d chars",
-                    group_id, tag, len(text or ""), num_predict, max_chars,
-                )
-            return text, tokens
-        except HoldPausedError:
-            raise
-        except (PipelinePausedError, PipelineCancelledError, LLMRequestAborted):
+            limits = self._group_output_limits(len(prompt) // 4)
+            text, tokens, cut = self._ask_group(prompt, limits)
+        except stops:
             raise
         except Exception as e:
-            elapsed = _time.monotonic() - _start
             logger.warning(
                 "[GroupReasoning] LLM call failed for group %s%s after %.1fs: %s",
-                group_id, tag, elapsed, e,
+                group_id, tag, time.monotonic() - start, e,
             )
             return None
+        logger.info(
+            "[GroupReasoning] Group %s%s responded in %.1fs (%d tokens)",
+            group_id, tag, time.monotonic() - start, tokens,
+        )
+        if not cut:
+            return text, tokens
+
+        again = limits.after_a_cut()
+        logger.warning(
+            "[GroupReasoning] Group %s%s answer was cut after %d chars; asking again with %d "
+            "tokens and %d chars",
+            group_id, tag, len(text), again.num_predict, again.max_chars,
+        )
+        try:
+            text2, tokens2, cut2 = self._ask_group(prompt, again)
+        except stops:
+            raise
+        except Exception as e:
+            logger.warning(
+                "[GroupReasoning] Second request for group %s%s failed after %.1fs (%s); "
+                "keeping the cut answer of %d chars",
+                group_id, tag, time.monotonic() - start, e, len(text),
+            )
+            return text, tokens
+        logger.info(
+            "[GroupReasoning] Group %s%s responded again in %.1fs (%d tokens)",
+            group_id, tag, time.monotonic() - start, tokens2,
+        )
+        if cut2:
+            logger.warning(
+                "[GroupReasoning] Group %s%s answer was cut again after %d chars; keeping the "
+                "longer of the two",
+                group_id, tag, len(text2),
+            )
+        if not text2.strip() or (cut2 and len(text2) < len(text)):
+            return text, tokens
+        return text2, tokens2
 
     def analyze_group_with_angle(
         self,
@@ -756,7 +836,7 @@ class GroupReasoningEngine(Worker):
             # while still failing fast on a dead endpoint.
             coordinator_timeout_s=180.0 if is_cloud else 90.0,
             synthesis_timeout_s=240.0 if is_cloud else 180.0,
-            worker_timeout_s=180.0 if is_cloud else 300.0,
+            worker_timeout_s=self._swarm_stall_timeout_s(is_cloud),
             max_wall_time_s=wall_budget,
             # Phase 127: pass project_id so the swarm honors soft-holds
             # at coord→fanout / fanout→synth boundaries.  Empty string
