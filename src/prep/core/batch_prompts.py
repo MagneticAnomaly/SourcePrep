@@ -364,7 +364,7 @@ def build_batched_inferred_edges_prompt(
 # target, so a test and the module it covers take opposite labels. The
 # catch-all comes last. The answer schema leaves the label a free string, so
 # a label outside this list is stored as written.
-CODE_RELATIONSHIP_LABELS: Tuple[str, ...] = (
+CODE_RELATIONSHIP_LABELS: tuple[str, ...] = (
     "imports",
     "tests",
     "tested_by",
@@ -442,6 +442,20 @@ def build_batched_epistemic_code_prompt(
 
 # ── Epistemic: Docs ───────────────────────────────────────────────
 
+# Relation labels a documentation file's cross reference may carry, shared by
+# the single-file prompt (epistemic_enrichment.EPISTEMIC_DOC_PROMPT) and the
+# batched one below. They read from the document to the target. The code-side
+# labels read backwards here: a guide is not "documented_by" the code it
+# describes. built_by is kept for a document that a script generates.
+DOC_RELATIONSHIP_LABELS: tuple[str, ...] = ("documents", "built_by", "references")
+DOC_RELATIONSHIP_CHOICES = "|".join(DOC_RELATIONSHIP_LABELS)
+DOC_RELATIONSHIP_GUIDANCE = (
+    "relationship reads from this document to the target. "
+    "documents: this document describes the target (code, configuration, a script or a test). "
+    "built_by: the target generates this document. "
+    "references: any other link, such as to another document."
+)
+
 BATCHED_EPISTEMIC_DOC_SYSTEM = """You are a senior software architect performing deep epistemic analysis of documentation files.
 You produce structured, accurate analysis grounded in the actual document content shown in each item.
 You MUST respond with a JSON object containing a "results" array. Each element corresponds to one input document, in order.
@@ -488,7 +502,7 @@ def build_batched_epistemic_doc_prompt(
         '"doc_type": "<research|design_spec|plan|guide|reference|changelog|readme|todo|status|analysis|overview>", '
         '"doc_status": "<active|completed|shelved|superseded|draft|stale>", '
         '"decision_chains": [{"decision": "one line", "rationale": "2-3 sentences anchored in doc", "tradeoffs": "acknowledged cost"}], '
-        '"cross_references": [{"target": "path", "relationship": "documented_by|configured_by|built_by|references", "context": "one short sentence"}], '
+        '"cross_references": [{"target": "path", "relationship": "' + DOC_RELATIONSHIP_CHOICES + '", "context": "one short sentence"}], '
         '"tech_debt": [{"item": "concise issue", "severity": "low|medium|high", "context": "specific text location"}], '
         '"staleness_risk": "low|medium|high", '
         '"epistemic_confidence": 0.85}'
@@ -501,7 +515,7 @@ def build_batched_epistemic_doc_prompt(
         '- decision_chains: each entry anchored in the doc body. Do not invent decisions; emit [] when none observed.\n'
         '- cross_references: emit concrete cross-references to code files, configs, or sibling docs named in the '
         'document, file references, link targets, or neighbor context. Emit [] only when the document references '
-        'no other repository files.\n'
+        'no other repository files. ' + DOC_RELATIONSHIP_GUIDANCE + '\n'
         '- tech_debt: include explicit issues found in text (broken refs, contradictions, stale content). '
         'Do not hallucinate. Emit [] when none observed.'
     )

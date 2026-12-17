@@ -27,7 +27,12 @@ from prep.core.context_config import PipelineTask, compute_optimal_settings
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from .augmenter import AugmentationEntry
-from .batch_prompts import CODE_RELATIONSHIP_CHOICES, CODE_RELATIONSHIP_GUIDANCE
+from .batch_prompts import (
+    CODE_RELATIONSHIP_CHOICES,
+    CODE_RELATIONSHIP_GUIDANCE,
+    DOC_RELATIONSHIP_CHOICES,
+    DOC_RELATIONSHIP_GUIDANCE,
+)
 from .llm_client import LLMClient, LLMRequestAborted, _get_llm_concurrency, _parse_confidence, _parse_json_response
 from .epistemic_score import EpistemicEntry, EpistemicScore, compute_epistemic_score
 from prep.core.llm_client import TASK_MAX_CHARS, batched_max_chars
@@ -182,7 +187,7 @@ Respond with this exact JSON format:
   {{"decision": "one-line decision statement", "rationale": "2-3 sentence justification anchored in this doc", "tradeoffs": "acknowledged cost or alternative considered"}}
 ],
 "cross_references": [
-  {{"target": "src/path.py", "relationship": "documented_by|configured_by|built_by|references", "context": "why this reference exists"}}
+  {{"target": "src/path.py", "relationship": "<relationship choices>", "context": "why this reference exists"}}
 ],
 "tech_debt": [
   {{"item": "concise issue name", "severity": "low|medium|high", "context": "specific text location or pattern"}}
@@ -199,10 +204,16 @@ a stub, or explicitly marked deprecated). If you change `doc_status`, explain wh
 
 decision_chains: each entry is an object with decision/rationale/tradeoffs anchored in the doc body.
   Do not invent decisions to fill the list; emit [] when no substantive decisions are documented.
+cross_references: each entry is an object with target (file path), relationship, context (one short sentence).
+  <relationship guidance>
 tech_debt: each entry is an object with item/severity/context. Include both explicit markers and
   substantive issues observed in the doc (broken refs, contradictions, stale content). Do not invent.
 
-JSON response:"""
+JSON response:""".replace(
+    "<relationship choices>", DOC_RELATIONSHIP_CHOICES
+).replace(
+    "<relationship guidance>", DOC_RELATIONSHIP_GUIDANCE
+)
 
 
 # ── Profile-keyed epistemic prompts (T-S2.2) ────────────────────────
