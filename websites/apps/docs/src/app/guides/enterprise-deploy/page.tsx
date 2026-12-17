@@ -62,7 +62,7 @@ export default function Page() {
                 <td className="px-4 py-2 font-mono text-xs">ghcr.io/magneticanomaly/prep-headless:gpu</td>
                 <td className="px-4 py-2">~8-10 GB</td>
                 <td className="px-4 py-2">Yes</td>
-                <td className="px-4 py-2">Air-gapped / VPC with local Ollama + Qwen3</td>
+                <td className="px-4 py-2">Air-gapped / VPC with local Ollama + Gemma 3 / Qwen3-Coder</td>
               </tr>
             </tbody>
           </table>
@@ -74,7 +74,7 @@ export default function Page() {
         <AnchorHeading id="air-gapped" level="h2">Air-Gapped Deployment</AnchorHeading>
 
         <p className="mt-4 text-text-muted">
-          The <code>:gpu</code> image includes Ollama and a pre-baked Qwen3:4b model.
+          The <code>:gpu</code> image includes Ollama and a pre-baked local model preset (such as <code>gemma3:12b</code>).
           No network access is required after the image is pulled. This is suitable for
           regulated environments where source code cannot leave the network.
         </p>
@@ -101,7 +101,7 @@ docker push registry.internal/prep:gpu`}
   sync-headless \\
     --repo-path /workspace \\
     --model-provider local \\
-    --model-name qwen3:4b \\
+    --model-name gemma3:12b \\
     --embedder native`}
             </pre>
           </li>
@@ -115,7 +115,7 @@ docker push registry.internal/prep:gpu`}
         <pre className="mt-3 overflow-x-auto rounded-lg bg-surface-raised p-4 text-xs font-mono text-text border border-border">
 {`# Planned Dockerfile example (image not yet published)
 FROM ghcr.io/magneticanomaly/prep-headless:gpu
-RUN ollama serve & sleep 3 && ollama pull qwen3:8b && kill %1 || true`}
+RUN ollama serve & sleep 3 && ollama pull gemma3:27b && kill %1 || true`}
         </pre>
 
         <hr className="my-8 border-border" />
@@ -211,7 +211,7 @@ docker push my-org/prep-runpod`}
                 <td className="px-4 py-2 border-b border-border">Code sent to OpenAI</td>
               </tr>
               <tr>
-                <td className="px-4 py-2 border-b border-border">GPU + Qwen3 (RunPod A4000)</td>
+                <td className="px-4 py-2 border-b border-border">GPU + Gemma 3 (RunPod L4 / A40)</td>
                 <td className="px-4 py-2 border-b border-border">~$0.60</td>
                 <td className="px-4 py-2 border-b border-border">~$90</td>
                 <td className="px-4 py-2 border-b border-border">Fully private</td>
@@ -379,7 +379,7 @@ docker push my-org/prep-runpod`}
               <tr>
                 <td className="px-4 py-2 border-b border-border font-mono text-xs">sync.enabled</td>
                 <td className="px-4 py-2 border-b border-border">boolean</td>
-                <td className="px-4 py-2 border-b border-border">Enable remote sync from S3 bucket</td>
+                <td className="px-4 py-2 border-b border-border">Enable remote sync from S3-compatible object storage</td>
               </tr>
               <tr>
                 <td className="px-4 py-2 border-b border-border font-mono text-xs">sync.s3_endpoint</td>
@@ -416,21 +416,24 @@ docker push my-org/prep-runpod`}
         <AnchorHeading id="cli-reference" level="h2">CLI Reference</AnchorHeading>
 
         <pre className="mt-4 overflow-x-auto rounded-lg bg-surface-raised p-4 text-xs font-mono text-text border border-border">
-{`prep sync-headless \\
+{`OPENAI_API_KEY=sk-... \\
+PREP_S3_ACCESS_KEY=AKIA... \\
+PREP_S3_SECRET_KEY=... \\
+prep sync-headless \\
   --repo-path .                     # Path to a pre-cloned repository
-  --repo-url https://...            # Or: clone from URL (uses $GIT_TOKEN for auth)
+  --repo-url https://...            # Or: clone from URL (uses \$GIT_TOKEN for auth)
   --branch main                     # Branch to index (default: main)
   --model-provider openai           # local | openai | anthropic | google
   --model-name gpt-4.1-mini         # Model name for enrichment pipeline
-  --api-key sk-...                   # API key (or use env: OPENAI_API_KEY, etc.)
   --embedder native                 # native (ONNX, CPU) | ollama
   --full                            # Force full rebuild (skip incremental)
   --s3-endpoint https://...         # S3 endpoint (or PREP_S3_ENDPOINT env)
-  --s3-bucket my-bucket             # S3 bucket (or PREP_S3_BUCKET env)
-  --s3-prefix my-repo               # S3 prefix (or PREP_S3_PREFIX env)
-  --s3-access-key AKIA...           # S3 access key (or PREP_S3_ACCESS_KEY env)
-  --s3-secret-key ...               # S3 secret key (or PREP_S3_SECRET_KEY env)`}
+  --s3-bucket my-bucket             # S3 bucket name (or PREP_S3_BUCKET env)
+  --s3-prefix my-repo               # S3 prefix (or PREP_S3_PREFIX env)`}
         </pre>
+        <p className="mt-2 text-xs text-text-subtle">
+          Pass secrets via environment variables (<code>OPENAI_API_KEY</code>, <code>PREP_S3_ACCESS_KEY</code>, <code>PREP_S3_SECRET_KEY</code>). The legacy CLI flags <code>--api-key</code>, <code>--s3-access-key</code>, and <code>--s3-secret-key</code> are deprecated.
+        </p>
 
         <hr className="my-8 border-border" />
 

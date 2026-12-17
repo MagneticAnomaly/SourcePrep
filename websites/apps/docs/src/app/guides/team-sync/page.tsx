@@ -178,7 +178,7 @@ jobs:
 
         <p className="mt-4 text-text-muted">
           For teams with large codebases or strict privacy requirements. Runs the enrichment
-          pipeline on a rented GPU using open-source models (Qwen3, DeepSeek). No code leaves
+          pipeline on a rented GPU using open-weight models (Gemma 3, Qwen3-Coder, DeepSeek). No code leaves
           your infrastructure.
         </p>
 
@@ -200,7 +200,7 @@ jobs:
         <AnchorHeading id="runpod" level="h3">Option B: RunPod Serverless</AnchorHeading>
         <p className="mt-2 text-text-muted">
           <a href="https://runpod.io" className="text-primary hover:underline" target="_blank" rel="noopener noreferrer">RunPod</a>{' '}
-          provides cheap A4000/A100 GPUs on demand.
+          provides 24 GB+ L4/A40/A100 GPUs on demand.
         </p>
         <ol className="mt-2 list-decimal list-inside space-y-1 text-text-muted">
           <li>Build and push the RunPod image:
@@ -234,7 +234,7 @@ docker push my-org/prep-runpod`}
                 <td className="px-4 py-2 border-b border-border">~$1,200</td>
               </tr>
               <tr>
-                <td className="px-4 py-2 border-b border-border">GPU + Qwen3 (RunPod A4000)</td>
+                <td className="px-4 py-2 border-b border-border">GPU + Gemma 3 (RunPod L4 / A40)</td>
                 <td className="px-4 py-2 border-b border-border">~$0.60</td>
                 <td className="px-4 py-2 border-b border-border">~$90</td>
               </tr>
@@ -268,7 +268,7 @@ docker run --gpus all \\
   sync-headless \\
     --repo-path /mnt/repo \\
     --model-provider local \\
-    --model-name qwen3:8b`}
+    --model-name gemma3:12b`}
         </pre>
         <ul className="mt-4 list-disc list-inside space-y-1 text-text-muted">
           <li><strong>AWS:</strong> Use ECS with GPU task definitions or SageMaker Processing Jobs. Storage: internal S3 with IAM role auth (no static keys).</li>
@@ -316,21 +316,24 @@ docker run --gpus all \\
         <AnchorHeading id="cli-reference" level="h2">CLI Reference</AnchorHeading>
 
         <pre className="mt-4 overflow-x-auto rounded-lg bg-surface-raised p-4 text-xs font-mono text-text border border-border">
-{`prep sync-headless \\
+{`OPENAI_API_KEY=sk-... \\
+PREP_S3_ACCESS_KEY=AKIA... \\
+PREP_S3_SECRET_KEY=... \\
+prep sync-headless \\
   --repo-path .                     # Path to a pre-cloned repository
-  --repo-url https://...            # Or: clone from URL (uses $GIT_TOKEN for auth)
+  --repo-url https://...            # Or: clone from URL (uses \$GIT_TOKEN for auth)
   --branch main                     # Branch to index (default: main)
   --model-provider openai           # local | openai | anthropic | google
   --model-name gpt-4.1-mini         # Model name for enrichment pipeline
-  --api-key sk-...                   # API key (or use env: OPENAI_API_KEY, etc.)
   --embedder native                 # native (ONNX, CPU) | ollama
   --full                            # Force full rebuild (skip incremental)
   --s3-endpoint https://...         # S3 endpoint (or PREP_S3_ENDPOINT env)
-  --s3-bucket my-bucket             # S3 bucket (or PREP_S3_BUCKET env)
-  --s3-prefix my-repo               # S3 prefix (or PREP_S3_PREFIX env)
-  --s3-access-key AKIA...           # S3 access key (or PREP_S3_ACCESS_KEY env)
-  --s3-secret-key ...               # S3 secret key (or PREP_S3_SECRET_KEY env)`}
+  --s3-bucket my-bucket             # S3 bucket name (or PREP_S3_BUCKET env)
+  --s3-prefix my-repo               # S3 prefix (or PREP_S3_PREFIX env)`}
         </pre>
+        <p className="mt-2 text-xs text-text-subtle">
+          Pass secrets via environment variables (<code>OPENAI_API_KEY</code>, <code>PREP_S3_ACCESS_KEY</code>, <code>PREP_S3_SECRET_KEY</code>). The legacy CLI flags <code>--api-key</code>, <code>--s3-access-key</code>, and <code>--s3-secret-key</code> are deprecated.
+        </p>
 
         <hr className="my-8 border-border" />
 

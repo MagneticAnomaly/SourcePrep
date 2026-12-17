@@ -108,6 +108,7 @@ export const broadsheetContent = {
       },
     ],
     deepDiveLinks: [
+      { label: 'Context Scaling (1M–4M)', href: `${DOCS_URL}/how-it-works/graph-enrichment#context-scaling` },
       { label: 'Concepts & MCP docs', href: `${DOCS_URL}/mcp` },
       { label: 'Audit Enrichment docs', href: `${DOCS_URL}/guides/audit-enrichment` },
     ] as DocLink[],

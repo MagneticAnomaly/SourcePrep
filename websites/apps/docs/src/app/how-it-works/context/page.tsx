@@ -11,7 +11,7 @@ const SECTIONS = [
   { id: 'retrieval',   label: 'Retrieval' },
   { id: 'scoring',     label: 'Scoring & Weighting' },
   { id: 'budgeting',   label: 'Budgeting' },
-  { id: 'compression', label: 'Smart Compression' },
+  { id: 'compression', label: 'Context Compression' },
   { id: 'formatting',  label: 'Formatting' },
   { id: 'ui-controls', label: 'Panel Controls' },
 ];
@@ -44,7 +44,7 @@ const STEPS = [
   {
     icon: <Minimize2 className="w-4 h-4" />,
     name: 'COMPRESSION',
-    title: 'Smart Compression',
+    title: 'Context Compression',
     body: (
       <>One CPU-only engine. Code is structurally compressed at a Level of Detail (LOD) determined by relevance — top results stay full, mid-relevance shows signatures, peripheral files show names only (3–20×, no model). Doc-role chunks pass through at LOD 0 verbatim.</>
     ),

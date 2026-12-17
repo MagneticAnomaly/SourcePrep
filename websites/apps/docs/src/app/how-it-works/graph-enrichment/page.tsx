@@ -7,6 +7,7 @@ import {
 import { AnchorHeading } from '../../../components/AnchorHeading';
 import { ConceptPageShell } from '../../../components/ConceptPageShell';
 import { DemoGraphEnrichmentPipelineRunning, DemoAtlasLensStaleSegments } from '../../../components/demos';
+import { EnrichmentScalingLedger } from '../../../components/EnrichmentScalingLedger';
 
 const SECTIONS = [
   { id: 'journey',          label: 'The Journey' },
@@ -14,6 +15,7 @@ const SECTIONS = [
   { id: 'enrich',           label: 'Enrich (6–10)' },
   { id: 'finalize',         label: 'Finalize (11–15)' },
   { id: 'always-running',   label: 'Always Running' },
+  { id: 'context-scaling',  label: 'Context Scaling' },
   { id: 'understanding',    label: 'Understanding Score' },
   { id: 'decay',            label: 'Score Decay' },
   { id: 'doc-mining',       label: 'Documentation Mining' },
@@ -182,6 +184,13 @@ export default function Page() {
               Hub files and structural relationships update in real time.
             </p>
           </div>
+        </div>
+      </section>
+
+      <section>
+        <AnchorHeading id="context-scaling" level="h2">Background Enrichment Scales With Your Model Window</AnchorHeading>
+        <div className="mt-6 not-prose">
+          <EnrichmentScalingLedger />
         </div>
       </section>
 

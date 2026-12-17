@@ -367,7 +367,7 @@ const LLM_BASE_CONFIG: LLMConfig = {
 const AVAILABLE_MODELS: Record<string, string[]> = {
   'local-ollama': ['nomic-embed-text', 'gemma3:12b', 'gemma3:27b'],
   'gpu-ollama': ['gemma3:12b', 'gemma3:27b', 'qwen3-coder:30b', 'kimi-k2.5:cloud'],
-  openai: ['gpt-4.1-mini', 'gpt-4.1-nano', 'gpt-4.1'],
+  openai: ['gpt-5', 'gpt-4.1', 'gpt-4.1-mini'],
 };
 
 export function DemoAdvancedLLMSettings() {
@@ -480,7 +480,7 @@ export function DemoEndpointManager() {
         onTest={async (ep) => {
           await sleep(350);
           if (ep.provider === 'ollama' && ep.url.includes('localhost')) {
-            return { success: true, message: 'Connected. Models: nomic-embed-text, mistral' };
+            return { success: true, message: 'Connected. Models: nomic-embed-text, gemma3:12b, qwen3-coder:30b' };
           }
           if (ep.provider === 'openai' && !ep.api_key) {
             return { success: false, message: 'Missing API key' };
@@ -1210,7 +1210,7 @@ export function DemoRoadmapPanel() {
         northStar={{ id: 'rm-1', title: 'Implement MCP streaming responses', priority: 'P0' }}
         appEthos="SourcePrep is a local-first code intelligence engine for AI coding agents."
         generating={false} scanning={false} error={null} ready={true}
-        lastGeneratedAt={ROADMAP_WEEK_AGO} modelUsed="claude-sonnet-4-20250514"
+        lastGeneratedAt={ROADMAP_WEEK_AGO} modelUsed="claude-sonnet-4-6"
         velocityData={ROADMAP_VELOCITY} sprintSuggestion={ROADMAP_SPRINT} loadingSprint={false}
         onGenerate={noop} onScanTodos={noop} onUpdateEthos={noop}
         onPromoteNode={noop} onDismissNode={noop} onDeleteNode={noop}

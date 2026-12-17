@@ -62,7 +62,7 @@ const structuredData = {
         'Blast-radius traversal via prep_impact',
         'File-linked SQLite agent memory with automatic [STALE] drift detection',
         'Testable architectural concepts and SARIF audit enrichment',
-        'Local stdio and SSE MCP server for Claude Code, Codex, Cursor, Windsurf, Antigravity, and VS Code',
+        'Local stdio and SSE MCP server for Claude Code, Codex, Cursor, Devin Desktop (Windsurf), Antigravity, and VS Code',
       ],
       offers: {
         '@type': 'Offer',

@@ -2,7 +2,6 @@
 
 import { broadsheetContent } from '@/config/broadsheetContent';
 import { ArrowRight, Bookmark, ShieldAlert, GitCommit } from 'lucide-react';
-import { EnrichmentScalingLedger } from './EnrichmentScalingLedger';
 
 export function MemorySystemPlate() {
   const { immuneSystem } = broadsheetContent;
@@ -119,9 +118,6 @@ export function MemorySystemPlate() {
         </div>
       </div>
       </div>
-
-      {/* Context Scaling (1M vs. 4M) & Swarm Partitioning */}
-      <EnrichmentScalingLedger />
     </section>
   );
 }

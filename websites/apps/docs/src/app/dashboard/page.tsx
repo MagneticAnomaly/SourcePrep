@@ -167,13 +167,17 @@ export default function Page() {
           <AnchorHeading id="settings" level="h2">Settings</AnchorHeading>
           <p>
             Settings is split into <span className="font-semibold text-text">Project Settings</span>{' '}
-            (<span className="font-semibold text-text">Sources &amp; Scope</span> and{' '}
-            <span className="font-semibold text-text">Rules &amp; Export</span>) and{' '}
+            (<span className="font-semibold text-text">Sources &amp; Scope</span>,{' '}
+            <span className="font-semibold text-text">Trace &amp; Indexing</span>,{' '}
+            <span className="font-semibold text-text">Deep Analysis</span>, and{' '}
+            <span className="font-semibold text-text">Danger Zone</span>) and{' '}
             <span className="font-semibold text-text">Global Settings</span>{' '}
             (<span className="font-semibold text-text">AI Models</span>,{' '}
-            <span className="font-semibold text-text">License</span>,{' '}
-            <span className="font-semibold text-text">System</span>, and{' '}
-            <span className="font-semibold text-text">Appearance</span>).
+            <span className="font-semibold text-text">Appearance</span>,{' '}
+            <span className="font-semibold text-text">Chunking &amp; Embeddings</span>,{' '}
+            <span className="font-semibold text-text">Pipeline Defaults</span>,{' '}
+            <span className="font-semibold text-text">License</span>, and{' '}
+            <span className="font-semibold text-text">Integrations</span>).
           </p>
 
           <AnchorHeading id="agent-live" level="h2">What it looks like with an agent attached</AnchorHeading>

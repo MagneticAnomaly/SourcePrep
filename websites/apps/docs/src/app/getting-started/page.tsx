@@ -81,7 +81,7 @@ export default function Page() {
           <div className="grid sm:grid-cols-2 gap-4 not-prose my-6">
             <a href="/mcp/ides" className="block p-4 border border-border rounded-lg hover:border-primary transition-colors">
               <div className="font-bold">Agentic IDEs</div>
-              <div className="text-sm text-text-muted">Cursor, Devin Desktop (Windsurf), Copilot, Zed</div>
+              <div className="text-sm text-text-muted">Cursor, Devin Desktop (Windsurf), Antigravity, VS Code + Copilot, Zed</div>
             </a>
             <a href="/mcp/terminal" className="block p-4 border border-border rounded-lg hover:border-primary transition-colors">
               <div className="font-bold">Terminal CLIs</div>

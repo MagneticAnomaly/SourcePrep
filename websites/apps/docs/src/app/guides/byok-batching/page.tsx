@@ -78,8 +78,8 @@ export default function Page() {
             </li>
           </ul>
           <p className="text-sm text-text-muted mt-4">
-            No data is sent to SourcePrep servers. All API calls go directly from your machine
-            to the LLM provider you configured (e.g., OpenAI, Anthropic, Google).
+            No source code or analysis prompts are sent to SourcePrep servers. All BYOK API calls go directly from your
+            machine to the LLM provider you configured (such as Anthropic, OpenAI, Google, or Ollama Cloud).
           </p>
 
           <AnchorHeading id="how-batching-works" level="h2">How Batching Works</AnchorHeading>
@@ -93,31 +93,31 @@ export default function Page() {
             <table className="w-full text-sm border border-border">
               <thead>
                 <tr className="bg-surface">
-                  <th className="p-3 text-left border-b border-border text-text">Profile</th>
-                  <th className="p-3 text-left border-b border-border text-text">Models</th>
-                  <th className="p-3 text-left border-b border-border text-text">Typical items/call</th>
+                  <th scope="col" className="p-3 text-left border-b border-border text-text">Profile</th>
+                  <th scope="col" className="p-3 text-left border-b border-border text-text">Models</th>
+                  <th scope="col" className="p-3 text-left border-b border-border text-text">Typical items/call</th>
                 </tr>
               </thead>
               <tbody>
                 <tr>
                   <td className="p-3 border-b border-border font-medium text-text">Large</td>
-                  <td className="p-3 border-b border-border text-text-muted">Claude Sonnet 4.6+, Gemini 2.5 Pro</td>
-                  <td className="p-3 border-b border-border">50&ndash;100</td>
+                  <td className="p-3 border-b border-border text-text-muted">Claude Sonnet 4.6 / Opus 4.6, Gemini 3 Pro / 2.5 Pro</td>
+                  <td className="p-3 border-b border-border">15&ndash;100 (by stage)</td>
                 </tr>
                 <tr>
                   <td className="p-3 border-b border-border font-medium text-text">Standard</td>
-                  <td className="p-3 border-b border-border text-text-muted">GPT-4.1, GPT-5, Claude 3</td>
-                  <td className="p-3 border-b border-border">25&ndash;50</td>
+                  <td className="p-3 border-b border-border text-text-muted">GPT-5, GPT-4.1 / 4.1-mini, o3 / o4-mini</td>
+                  <td className="p-3 border-b border-border">10&ndash;50 (by stage)</td>
                 </tr>
                 <tr>
                   <td className="p-3 border-b border-border font-medium text-text">Compact</td>
-                  <td className="p-3 border-b border-border text-text-muted">DeepSeek, GPT-4o, Gemini Flash, Haiku 4.5</td>
-                  <td className="p-3 border-b border-border">10&ndash;20</td>
+                  <td className="p-3 border-b border-border text-text-muted">Claude Haiku 4.5, Gemini 3 Flash / 2.5 Flash, DeepSeek, hosted Qwen</td>
+                  <td className="p-3 border-b border-border">5&ndash;20 (by stage)</td>
                 </tr>
                 <tr>
                   <td className="p-3 border-b border-border font-medium text-text">Cloud Small</td>
                   <td className="p-3 border-b border-border text-text-muted">Ollama Cloud (16K hard cap: kimi, qwen, gemini)</td>
-                  <td className="p-3 border-b border-border">3&ndash;8</td>
+                  <td className="p-3 border-b border-border">3&ndash;8 (by stage)</td>
                 </tr>
                 <tr>
                   <td className="p-3 border-b border-border font-medium text-text">Local</td>
