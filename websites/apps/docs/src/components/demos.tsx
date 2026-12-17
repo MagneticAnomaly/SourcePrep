@@ -838,7 +838,7 @@ export function DemoGraphEnrichmentPipelineRunning() {
         deepAnalysis={DEEP_RAN}
         fastPaused={false}
         onRunFastSync={noop}
-        onRunDeepEnrichment={noop}
+        onRunDeepening={noop}
         onStopRebuild={noop}
       />
     </DemoFrame>
