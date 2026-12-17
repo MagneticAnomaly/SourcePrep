@@ -15,6 +15,7 @@ _CLI_COMMANDS_DOC = (
     _REPO_ROOT / "websites" / "apps" / "docs" / "src" / "app" / "cli" / "commands" / "page.tsx"
 )
 _MCP_DOC = _REPO_ROOT / "websites" / "apps" / "docs" / "src" / "app" / "mcp" / "page.tsx"
+_UI_MCP_TOOLS = _REPO_ROOT / "packages" / "ui" / "src" / "config" / "mcpTools.ts"
 
 
 def _expected_cli_invocations() -> list[str]:
@@ -46,7 +47,7 @@ def test_cli_commands_docs_cover_all_typer_commands() -> None:
 
 
 def test_mcp_docs_cover_all_core_tools() -> None:
-    """Every production MCP tool in _CORE_TOOLS must appear in mcp/page.tsx."""
+    """Every production MCP tool in _CORE_TOOLS must appear in mcp/page.tsx and @prep/ui mcpTools.ts."""
     doc_text = _MCP_DOC.read_text(encoding="utf-8")
     tool_names = [t["name"] for t in _CORE_TOOLS]
     assert len(tool_names) == 7
@@ -56,4 +57,17 @@ def test_mcp_docs_cover_all_core_tools() -> None:
     ]
     assert not missing, (
         f"MCP tool(s) missing from {_MCP_DOC.relative_to(_REPO_ROOT)}: {missing}"
+    )
+
+    ui_text = _UI_MCP_TOOLS.read_text(encoding="utf-8")
+    list_match = re.search(
+        r"export const MCP_TOOL_LIST[^=]*=\s*\[(?P<body>.*?)\n\];",
+        ui_text,
+        re.DOTALL,
+    )
+    assert list_match, f"Could not locate MCP_TOOL_LIST in {_UI_MCP_TOOLS.relative_to(_REPO_ROOT)}"
+    ui_tool_names = re.findall(r"\bname:\s*['\"]([a-z0-9_]+)['\"]", list_match.group("body"))
+    assert set(ui_tool_names) == set(tool_names), (
+        f"packages/ui mcpTools.ts mismatch vs _CORE_TOOLS: "
+        f"ui={sorted(ui_tool_names)} core={sorted(tool_names)}"
     )

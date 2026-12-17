@@ -2,7 +2,7 @@ import { AnchorHeading } from '../../../components/AnchorHeading';
 import { DemoAgentOpsActive } from '../../../components/demos';
 
 export const metadata = {
-  title: 'Paperclip Plugin (Alpha) — SourcePrep Docs',
+  title: 'Paperclip Plugin (Alpha)',
   description: 'Install and configure the experimental SourcePrep Paperclip plugin (0.1.0) to expose 5 codebase intelligence tools inside Paperclip.',
 };
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { FolderTree, Scale, Target, Cpu, FilterX } from 'lucide-react';
+import { Scale, Target, Cpu, FilterX } from 'lucide-react';
 import { AnchorHeading } from '../../../components/AnchorHeading';
 import { ConceptPageShell } from '../../../components/ConceptPageShell';
 import { DemoIndexStatusLoaded, DemoFolderTreeKnowledgeScope } from '../../../components/demos';
@@ -11,23 +11,21 @@ const SECTIONS = [
   { id: 'weights',       label: 'Weighted retrieval' },
   { id: 'best-practice', label: 'Best practices' },
   { id: 'under-hood',    label: 'Under the hood' },
-  { id: 'initialize',    label: 'Initialising a project' },
 ];
 
 export default function Page() {
   return (
     <ConceptPageShell
       subtitle="Targeted RAG"
-      title="Knowledge"
-      description="Pick the files your agent should know about. SourcePrep embeds them, learns their structure, and serves a focused context window — not a dump of your entire repo."
+      title="Knowledge & Indexing"
+      description="Pick the files your agent needs. SourcePrep indexes your selected scope locally, tracks freshness as files change, and builds a focused context window."
       sections={SECTIONS}
     >
       <section id="status">
         <h2 className="text-2xl font-semibold text-text mb-4">Watching your knowledge</h2>
         <p className="text-text-muted leading-relaxed mb-4">
-          The <span className="font-semibold text-text">Knowledge Status</span> panel is where you
-          confirm your knowledge is ready and watch it stay in sync as you work. It&apos;s the first
-          panel to add to your dashboard — without it built, nothing else has anything to serve.
+          The <span className="font-semibold text-text">Knowledge Status</span> readout shows
+          whether your index is ready and in sync with the files on disk.
         </p>
 
         <DemoIndexStatusLoaded />
@@ -40,7 +38,7 @@ export default function Page() {
         </p>
         <ul className="list-disc pl-5 space-y-1 text-text-muted">
           <li><span className="text-emerald-500 font-medium">Fresh</span> — every chunk on disk is in the index.</li>
-          <li><span className="text-amber-500 font-medium">Stale</span> — files changed; the next save reindexes them (usually under a second).</li>
+          <li><span className="text-amber-500 font-medium">Stale</span> — files changed; the file watcher reindexes modified files on save.</li>
           <li><span className="text-blue-500 font-medium">Building</span> — the background worker is processing files now.</li>
         </ul>
       </section>
@@ -48,9 +46,9 @@ export default function Page() {
       <section id="scope">
         <h2 className="text-2xl font-semibold text-text mb-4">Set the scope first</h2>
         <p className="text-text-muted leading-relaxed mb-4">
-          SourcePrep doesn&apos;t need your whole repo. It needs the slice of your repo that&apos;s
-          relevant to what you&apos;re working on right now. The <span className="font-semibold text-text">Knowledge Scope</span> panel
-          (file tree) is where you mark that slice — folders and files toggle in and out with a click.
+          SourcePrep indexes the slice of your repository relevant to your current work rather than
+          forcing the whole tree into search results. The <span className="font-semibold text-text">Knowledge Scope</span> tree
+          tracks which folders and files are included or excluded.
         </p>
 
         <DemoFolderTreeKnowledgeScope />
@@ -106,9 +104,9 @@ export default function Page() {
       <section id="best-practice">
         <h2 className="text-2xl font-semibold text-text mb-4">Best practices</h2>
         <p className="text-text-muted leading-relaxed mb-4">
-          A tighter scope almost always beats a bigger one at the same token budget. The agent
-          isn&apos;t fighting noise to find what matters, and retrieval is faster too. Scope to
-          what you&apos;re actually working on; widen only when you need to.
+          A tighter scope outperforms a broad one at the same token budget. The agent fights less
+          noise to find relevant code, and retrieval stays fast. Scope to what you are working on
+          and widen only when a task spans more of the tree.
         </p>
 
         <h3 className="text-lg font-semibold text-text mt-6 mb-3">How big should your scope be?</h3>
@@ -116,8 +114,8 @@ export default function Page() {
           <table className="w-full text-sm border-collapse">
             <thead>
               <tr className="border-b border-border text-left text-text">
-                <th className="py-2 pr-4 font-medium">Scope</th>
-                <th className="py-2 font-medium">What it gets you</th>
+                <th scope="col" className="py-2 pr-4 font-medium">Scope</th>
+                <th scope="col" className="py-2 font-medium">What it gets you</th>
               </tr>
             </thead>
             <tbody className="text-text-muted">
@@ -150,24 +148,24 @@ export default function Page() {
           <div className="text-primary flex-shrink-0 mt-0.5"><Target className="w-5 h-5" /></div>
           <div className="flex-1 space-y-3">
             <div>
-              <h3 className="font-medium text-sm text-text mb-1">Working on a feature</h3>
+              <h4 className="font-medium text-sm text-text mb-1">Working on a feature</h4>
               <p className="text-sm text-text-muted">
                 Scope to that feature&apos;s folder plus its immediate dependencies. Two or three
                 directories is often enough.
               </p>
             </div>
             <div>
-              <h3 className="font-medium text-sm text-text mb-1">Refactor pass</h3>
+              <h4 className="font-medium text-sm text-text mb-1">Refactor pass</h4>
               <p className="text-sm text-text-muted">
-                Broader scope is fine — but lean on path weights to suppress test fixtures, vendored
+                Broader scope is fine — lean on path weights to suppress test fixtures, vendored
                 code, and anything you don&apos;t want the agent to mirror.
               </p>
             </div>
             <div>
-              <h3 className="font-medium text-sm text-text mb-1">Quick Q&amp;A</h3>
+              <h4 className="font-medium text-sm text-text mb-1">Quick Q&amp;A</h4>
               <p className="text-sm text-text-muted">
                 Narrowest scope wins. If you know which file the answer lives in, scope to just that
-                directory. The agent will be ready in seconds.
+                directory.
               </p>
             </div>
           </div>
@@ -177,41 +175,35 @@ export default function Page() {
       <section>
         <AnchorHeading id="under-hood" level="h2">Under the hood</AnchorHeading>
         <p className="mt-3 text-text-muted leading-relaxed">
-          Files in scope are parsed with Tree-sitter, chunked at function/class boundaries (or by
-          Markdown headers for docs), embedded with the built-in ONNX CPU embedder (or your local
-          Ollama if you prefer), and stored alongside your project metadata. A file watcher catches
-          edits as you save and re-embeds just the changed file — usually under 200 ms.
+          Code files in scope are split into overlapping character-budget chunks (<code>2,000</code>{' '}
+          chars with <code>200</code>-char overlap) and Markdown files are split by heading
+          sections. Each chunk is embedded locally with the built-in ONNX embedder (or your
+          configured Ollama embedding model) and stored alongside your project metadata. In
+          parallel, the Rust Tree-sitter engine parses source structure to build the{' '}
+          <a href="/how-it-works/code-graph" className="text-primary hover:underline">Code Graph</a>.
+          A file watcher detects saves and incrementally re-embeds changed files.
         </p>
         <div className="mt-4 rounded-lg border border-border bg-surface p-5 flex items-start gap-4">
           <div className="text-primary flex-shrink-0 mt-0.5"><Cpu className="w-5 h-5" /></div>
           <div>
-            <h3 className="font-medium text-sm text-text mb-1">15+ languages, CPU-only by default</h3>
+            <h3 className="font-medium text-sm text-text mb-1">8 AST languages + Markdown, CPU-capable</h3>
             <p className="text-sm text-text-muted">
-              Tree-sitter handles parsing for Python, TypeScript, JavaScript, Rust, Go, Java, and a
-              dozen more. ONNX embeddings run on your CPU at acceptable speed; nothing about
-              indexing requires a GPU.
+              The Rust Tree-sitter parser extracts AST symbols and imports for Python, TypeScript/TSX,
+              JavaScript, Go, Rust, Java, C, and C++, plus structural Markdown sections; other
+              supported file extensions register as file-level nodes. ONNX embeddings run on CPU by
+              default (with automatic CoreML, CUDA, or DirectML acceleration when available), so
+              indexing needs no GPU.
             </p>
           </div>
         </div>
         <p className="text-sm text-text-muted mt-4">
-          For embedder options, see <a href="/how-it-works/embeddings" className="text-primary hover:underline">Embedding Models</a>.
-          Everything stays on your machine — there&apos;s no cloud component to indexing.
-        </p>
-      </section>
-
-      <section>
-        <AnchorHeading id="initialize" level="h2">Initialising a project</AnchorHeading>
-        <p className="mt-3 text-text-muted leading-relaxed">
-          Add a project via the dashboard <span className="font-semibold text-text">+</span> button
-          (or <code>prep add /path/to/project</code>), then trigger the first build with
-          <code>prep build</code> (or the <em>Rebuild Knowledge</em> control in the dashboard&apos;s
-          developer-mode panels). Once built, the file watcher handles
-          every change afterwards; you almost never need to trigger a rebuild by hand.
-        </p>
-        <p className="text-sm text-text-muted mt-3">
-          For the rare cases the watcher misses — a thousand-file branch switch, an exclusion-pattern
-          change, or a search that feels suspiciously off — there&apos;s a manual <em>Rebuild Knowledge</em> control
-          available in the dashboard&apos;s developer-mode panels.
+          Local indexing and embeddings stay on your machine. Downstream{' '}
+          <a href="/how-it-works/graph-enrichment" className="text-primary hover:underline">Graph Enrichment</a>{' '}
+          and reasoning passes run against your chosen local Ollama/LM Studio models or BYOK cloud
+          APIs. For embedding options, see{' '}
+          <a href="/how-it-works/embeddings" className="text-primary hover:underline">Built-in Embeddings</a>;
+          to initialize and build a project from scratch, see{' '}
+          <a href="/getting-started/quick-start" className="text-primary hover:underline">Quick Start</a>.
         </p>
       </section>
     </ConceptPageShell>

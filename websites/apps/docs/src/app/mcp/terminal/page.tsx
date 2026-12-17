@@ -1,6 +1,6 @@
 "use client";
 
-import { AnimatedCLI, prepSearchDemo } from '../../../components/cli-demos';
+import { AnimatedCLI, searchRetryReuseDemo } from '../../../components/cli-demos';
 import { MCP_TOOLS } from '@prep/ui';
 import { AnchorHeading } from '../../../components/AnchorHeading';
 
@@ -16,32 +16,34 @@ export default function TerminalIntegrationsPage() {
 
         <div className="mt-6 flex items-center gap-4">
           <div className="p-3 bg-primary/10 rounded-xl border border-primary/20 text-primary">
-             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="w-8 h-8"><path d="M4 17l6-6-6-6M12 19h8"></path></svg>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="w-8 h-8" aria-hidden="true">
+              <path d="M4 17l6-6-6-6M12 19h8" />
+            </svg>
           </div>
           <div>
             <h1 className="text-3xl font-bold tracking-tight">
               CLI Agents
             </h1>
             <p className="mt-1 text-lg text-text-muted">
-              Connect Claude Code, OpenAI Codex, Gemini CLI, and other MCP-aware command-line agents directly to your index.
+              Connect Claude Code, OpenAI Codex, Gemini CLI, and other MCP-aware command-line agents directly to your local index.
             </p>
           </div>
         </div>
 
         <div className="mt-8 prose max-w-none">
           <p>
-            CLI agents operate headless, but still require structural intelligence when modifying your project. Connecting SourcePrep locally allows them to execute semantic searches and assess blast radiuses without leaving the command line. Claude Code is the primary target; Codex and Gemini CLI use the same MCP server.
+            Command-line coding agents run outside an IDE, so connecting SourcePrep locally lets them run semantic searches and check blast radii from the terminal. Claude Code is the primary target; OpenAI Codex and Gemini CLI connect to the same local MCP server.
           </p>
 
           <AnchorHeading id="setup" level="h2">Integration Setup</AnchorHeading>
           <p>
-            Select your Terminal AI agent below. Update the respective configuration file with the provided JSON block to register SourcePrep as an MCP tool. Ensure the SourcePrep daemon is running (<code>prep serve</code>) before starting a chat session in the terminal.
+            Start the SourcePrep daemon locally (<code>prep serve</code>) before opening a terminal chat session, then register SourcePrep using the CLI command or config block for your agent below. To run standalone without the daemon, append <code>--mode direct</code> to <code>args</code> (or generate configs with <code>prep mcp-config --mode direct</code>).
           </p>
           <div className="not-prose my-8">
-            <AnimatedCLI script={prepSearchDemo} />
+            <AnimatedCLI script={searchRetryReuseDemo} />
           </div>
           <p className="text-sm text-text-muted text-center italic -mt-4">
-            What an MCP-aware CLI agent looks like calling <code>prep_search</code> mid-session.
+            Preview of a terminal coding agent calling SourcePrep MCP tools mid-session.
           </p>
         </div>
 
@@ -58,8 +60,13 @@ export default function TerminalIntegrationsPage() {
               <p className="text-sm text-text-subtle mb-4 font-mono">
                 {tool.file} <span className="text-text-subtle/60">({tool.fileHint})</span>
               </p>
+              {tool.cliCommand && (
+                <pre className="mb-3 bg-surface-raised border border-border rounded-xl px-4 py-3 text-xs font-mono overflow-x-auto">
+                  {tool.cliCommand}
+                </pre>
+              )}
               <pre className="bg-background border border-border-subtle rounded-xl p-5 text-sm font-mono overflow-x-auto whitespace-pre">
-                {JSON.stringify(tool.config, null, 2)}
+                {tool.snippet ?? JSON.stringify(tool.config, null, 2)}
               </pre>
               {tool.notes && (
                 <p className="text-sm text-text-muted mt-4 border-l-2 border-primary/50 pl-3">

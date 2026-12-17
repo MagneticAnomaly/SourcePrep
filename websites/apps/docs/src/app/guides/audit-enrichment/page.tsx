@@ -3,7 +3,7 @@ import { AnchorHeading } from '../../../components/AnchorHeading';
 export const metadata = {
   title: 'Audit Enrichment',
   description:
-    'Pipe lint and static-analysis findings through prep_audit to get structural context — dependent count, hub status, related concepts, and risk score — attached to each result.',
+    'Pipe lint and static-analysis findings through prep_audit to get structural context — dependent count, hub status, related concepts, observations, and risk score — attached to each result.',
 };
 
 export default function Page() {
@@ -36,6 +36,7 @@ export default function Page() {
             <li><span className="font-semibold text-text">Hub status</span> — <code>critical</code>, <code>high</code>, <code>moderate</code>, or <code>low</code>, derived from the file&apos;s position in the graph.</li>
             <li><span className="font-semibold text-text">Module</span> — which architectural module the file belongs to.</li>
             <li><span className="font-semibold text-text">Related concepts</span> — business rules or design decisions recorded for that file.</li>
+            <li><span className="font-semibold text-text">Observations</span> — cross-session notes saved against that file via <code>prep_observe</code>.</li>
             <li><span className="font-semibold text-text">Risk score</span> — a 0.0–1.0 number combining severity with structural impact.</li>
             <li><span className="font-semibold text-text">Recommendation</span> — a short plain-language hint about where this finding sits on the triage spectrum.</li>
           </ul>
@@ -73,6 +74,7 @@ export default function Page() {
     "hub_status": "high",
     "module": "core",
     "concepts": ["indexer-must-be-idempotent"],
+    "observations": ["2026-11-04: Walkers skip symlinks unless follow_symlinks is enabled."],
     "risk_score": 0.62,
     "recommendation": "Hub file — verify no dynamic import relies on this symbol before removal."
   }
@@ -118,20 +120,20 @@ prep_audit(findings=<SARIF dict>)
 
           <AnchorHeading id="example-workflow" level="h2">Example workflow</AnchorHeading>
           <p>
-            Typical loop inside an AI agent or a CI job:
+            Run audit enrichment in four steps inside an AI agent or CI job:
           </p>
           <ol className="list-decimal pl-5 mt-2 space-y-2">
-            <li>Run your linter. Export JSON or SARIF.</li>
+            <li>Run your linter and export JSON or SARIF.</li>
             <li>Call <code>prep_audit(findings=...)</code>.</li>
-            <li>Re-sort results by <code>risk_score</code> descending.</li>
-            <li>Attack the top findings first — those are the ones where fixing one line benefits the most of the codebase.</li>
+            <li>Sort enriched results by <code>risk_score</code> descending.</li>
+            <li>Address top-ranked findings first, where a fix protects high-fan-in modules.</li>
           </ol>
 
           <div className="mt-8 rounded-xl border border-border bg-surface p-6">
             <p className="font-semibold text-text">Good to know</p>
             <ul className="mt-2 list-disc pl-5 space-y-2 text-text-muted">
-              <li>Enrichment is read-only and runs locally against your existing index — nothing is sent to the cloud.</li>
-              <li>If a file isn&apos;t in the trace graph, it is still returned with a <code>prep</code> object, but with <code>dependents: 0</code> and <code>hub_status: &quot;low&quot;</code>.</li>
+              <li>Enrichment is read-only and runs locally against your existing index — nothing is sent to external servers.</li>
+              <li>If callers pass an empty context or a file not found in the trace graph, that finding is still returned with <code>prep: null</code> (and <code>unenriched</code> is incremented in the summary).</li>
               <li>The <code>tool</code> field is preserved end-to-end so downstream dashboards can still group by linter.</li>
             </ul>
           </div>

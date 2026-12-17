@@ -1,7 +1,7 @@
 import { AnchorHeading } from '../../../components/AnchorHeading';
 
 export const metadata = {
-  title: 'Installation — SourcePrep Docs',
+  title: 'Installation',
   description: 'Install SourcePrep on macOS or Windows, or build the Python daemon and Rust engine from source.',
 };
 

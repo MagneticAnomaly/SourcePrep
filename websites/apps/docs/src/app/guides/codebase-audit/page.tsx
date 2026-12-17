@@ -3,7 +3,7 @@ import { AnchorHeading } from '../../../components/AnchorHeading';
 import { DemoAuditPanelWithFindings, DemoOpportunitiesWithItems } from '../../../components/demos';
 
 export const metadata = {
-  title: 'Codebase Audit — SourcePrep Docs',
+  title: 'Codebase Audit',
   description: 'Run deterministic structural scans, 11 trace-graph analyzers, and optional LLM markdown synthesis via prep_audit and the audit pipeline stage.',
 };
 

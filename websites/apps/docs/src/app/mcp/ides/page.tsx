@@ -19,22 +19,25 @@ export default function IdeIntegrationsPage() {
             Agentic IDEs
           </h1>
           <p className="mt-4 text-lg text-text-muted">
-            Give Cursor (primary), Windsurf, Antigravity, VS Code (via GitHub Copilot), Zed, and Cline deep structural codebase awareness. Other MCP-aware editors with a generic stdio MCP config can also connect.
+            Connect Cursor (primary), Devin Desktop (Windsurf), Antigravity, VS Code + GitHub Copilot, Zed, and Cline to your local SourcePrep index over stdio MCP.
           </p>
         </div>
 
         <div className="mt-8 prose max-w-none">
           <p>
-            When an editor supports the Model Context Protocol (MCP), it means the AI can defer complex codebase searches to a specialized indexer like SourcePrep. The AI agent explicitly calls SourcePrep's tools (like <code>prep</code>, <code>prep_search</code>, or <code>prep_impact</code>) behind the scenes, reading the results before composing an answer for you.
+            When an editor supports the Model Context Protocol (MCP), its coding assistant queries SourcePrep tools (<code>prep</code>, <code>prep_search</code>, <code>prep_impact</code>, <code>prep_audit</code>, <code>prep_observe</code>, <code>prep_concepts</code>, and <code>prep_projects</code>) directly before proposing edits.
           </p>
 
           <div className="not-prose my-8">
             <AnimatedIDE script={ideAddCsvExportDemo} />
+            <p className="text-xs text-text-muted text-center italic mt-2">
+              Preview of an IDE coding assistant using SourcePrep MCP tools in an editing session.
+            </p>
           </div>
 
           <AnchorHeading id="setup" level="h2">Integration Setup</AnchorHeading>
           <p>
-            Choose your preferred editor below and copy-paste the configuration. Then restart the window. Ensure the SourcePrep backend is running locally (<code>prep serve</code>) before making requests in the IDE.
+            Start the SourcePrep daemon locally (<code>prep serve</code>) before sending requests from your editor, then add the configuration snippet below and reload your window. For standalone single-process execution without a running daemon, pass <code>--mode direct</code> in <code>args</code> (or run <code>prep mcp-config --mode direct</code>).
           </p>
         </div>
 
@@ -51,8 +54,13 @@ export default function IdeIntegrationsPage() {
               <p className="text-sm text-text-subtle mb-4 font-mono">
                 {tool.file} <span className="text-text-subtle/60">({tool.fileHint})</span>
               </p>
+              {tool.cliCommand && (
+                <pre className="mb-3 bg-surface-raised border border-border rounded-xl px-4 py-3 text-xs font-mono overflow-x-auto">
+                  {tool.cliCommand}
+                </pre>
+              )}
               <pre className="bg-background border border-border-subtle rounded-xl p-5 text-sm font-mono overflow-x-auto whitespace-pre">
-                {JSON.stringify(tool.config, null, 2)}
+                {tool.snippet ?? JSON.stringify(tool.config, null, 2)}
               </pre>
               {tool.notes && (
                 <p className="text-sm text-text-muted mt-4 border-l-2 border-primary/50 pl-3">

@@ -4,39 +4,37 @@ import { ConceptPageShell } from '../../../components/ConceptPageShell';
 import { DemoContextOutput } from '../../../components/demos';
 
 const SECTIONS = [
-  { id: 'overview',              label: 'How It Works' },
+  { id: 'overview',               label: 'How It Works' },
   { id: 'structural-compression', label: 'Levels of Detail' },
-  { id: 'tier-adaptive',         label: 'Tier-Adaptive' },
-  { id: 'compression-flow',      label: 'Compression Flow' },
-  { id: 'usage',                 label: 'Usage' },
-  { id: 'response-metadata',     label: 'Response Metadata' },
-  { id: 'preview',               label: 'Output Preview' },
-  { id: 'languages',             label: 'Supported Languages' },
-  { id: 'fallback',              label: 'Fallback Behaviour' },
-  { id: 'language-compression',  label: 'Roadmap' },
+  { id: 'tier-adaptive',          label: 'Tier-Adaptive' },
+  { id: 'compression-flow',       label: 'Compression Flow' },
+  { id: 'preview',                label: 'Output Preview' },
+  { id: 'languages',              label: 'Supported Languages' },
+  { id: 'fallback',               label: 'Fallback Behaviour' },
 ];
 
 export default function Page() {
   return (
     <ConceptPageShell
       subtitle="How It Works"
-      title="Smart Context Compression"
-      description="Structural LOD compression delivers code context at variable fidelity. Top results stay at full source; peripheral files show just names and imports — achieving 3–20× compression with zero dependencies, adapting automatically to your AI tool's context window tier."
+      title="Context Compression"
+      description="Structural Level-of-Detail (LOD) compression delivers code context at variable fidelity: top results stay at full source while peripheral files keep signatures or symbol names, adapting automatically to your AI tool's context tier."
       sections={SECTIONS}
     >
         <section id="overview">
           <h2 className="text-2xl font-semibold">How it works</h2>
           <p className="mt-3 text-text-muted leading-relaxed">
-            LOD (Levels of Detail) uses SourcePrep&apos;s trace graph to understand your code&apos;s
-            structure &mdash; functions, classes, imports, docstrings &mdash; and extracts at
-            variable fidelity based on relevance score. No model inference, no GPU, no dependencies.
+            LOD (Levels of Detail) uses SourcePrep&apos;s trace graph to extract functions, classes,
+            imports, and docstrings at variable fidelity based on relevance score. Extraction runs
+            deterministically on CPU from pre-computed symbol spans without ML inference.
           </p>
           <ul className="mt-4 space-y-2 text-sm text-text-muted list-disc pl-5">
-            <li><span className="font-semibold text-text">Score-aware</span> &mdash; high-relevance code stays full, low-relevance compresses more</li>
-            <li><span className="font-semibold text-text">Tier-adaptive</span> &mdash; Claude/Gemini (50K budget) gets more full-source files; local models (20K) get tighter compression</li>
-            <li><span className="font-semibold text-text">Code-aware</span> &mdash; understands functions, classes, imports (not just token probabilities)</li>
-            <li><span className="font-semibold text-text">Instant</span> &mdash; &lt;10ms per file (no model inference)</li>
-            <li><span className="font-semibold text-text">No extra license</span> &mdash; LOD compression is part of the core engine on every plan, including the $0 self-hosted build</li>
+            <li><span className="font-semibold text-text">Score-aware</span> &mdash; high-relevance code stays full, while peripheral files compress to signatures or symbol names</li>
+            <li><span className="font-semibold text-text">Tier-adaptive</span> &mdash; Tier 1 clients (50K char budget) receive more full-source files; smaller tiers (20K) receive tighter compression</li>
+            <li><span className="font-semibold text-text">Code-aware</span> &mdash; cuts function bodies at AST symbol spans rather than truncating tokens arbitrarily</li>
+            <li><span className="font-semibold text-text">Fast path</span> &mdash; designed for sub-10 ms extraction per file from cached trace spans</li>
+            <li><span className="font-semibold text-text">Core engine</span> &mdash; included in every tier, including the Apache-2.0 open-source build</li>
+            <li><span className="font-semibold text-text">Automatic on context calls</span> &mdash; applied by <code>prep</code>, <code>prep_search</code> context responses, <code>POST /projects/&#123;id&#125;/context</code> (returning per-chunk <code>lod</code> and <code>compression_ratio</code> metadata), and the dashboard Context panel; raw <code>/search</code> endpoints return un-compressed chunk snippets</li>
           </ul>
         </section>
 
@@ -49,10 +47,10 @@ export default function Page() {
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-border text-left text-text">
-                  <th className="py-2 pr-4 font-medium text-text">LOD</th>
-                  <th className="py-2 pr-4 font-medium text-text">What&apos;s kept</th>
-                  <th className="py-2 pr-4 font-medium text-text">Measured ratio</th>
-                  <th className="py-2 font-medium text-text">When used</th>
+                  <th scope="col" className="py-2 pr-4 font-medium text-text">LOD</th>
+                  <th scope="col" className="py-2 pr-4 font-medium text-text">What&apos;s kept</th>
+                  <th scope="col" className="py-2 pr-4 font-medium text-text">Fixture ratio</th>
+                  <th scope="col" className="py-2 font-medium text-text">When used</th>
                 </tr>
               </thead>
               <tbody className="text-text-muted">
@@ -60,7 +58,7 @@ export default function Page() {
                   <td className="py-2 pr-4 font-mono font-bold">0</td>
                   <td className="py-2 pr-4">Full source</td>
                   <td className="py-2 pr-4">1:1</td>
-                  <td className="py-2">Top results (score &ge; threshold)</td>
+                  <td className="py-2">Top results (score &ge; threshold) and documentation chunks</td>
                 </tr>
                 <tr className="border-b border-border/50">
                   <td className="py-2 pr-4 font-mono font-bold">1</td>
@@ -72,7 +70,13 @@ export default function Page() {
                   <td className="py-2 pr-4 font-mono font-bold">2</td>
                   <td className="py-2 pr-4">Signatures + docstrings + <code>...</code></td>
                   <td className="py-2 pr-4">1.3&ndash;2.6&times;</td>
-                  <td className="py-2">Mid-relevance results, Tier 2 neighbours</td>
+                  <td className="py-2">Mid-relevance results</td>
+                </tr>
+                <tr className="border-b border-border/50">
+                  <td className="py-2 pr-4 font-mono font-bold">2.5</td>
+                  <td className="py-2 pr-4">Signatures + docstrings (omits module constants)</td>
+                  <td className="py-2 pr-4">2&ndash;5&times;</td>
+                  <td className="py-2">Tier 2 neighbours and Tier 2.5 hubs</td>
                 </tr>
                 <tr className="border-b border-border/50">
                   <td className="py-2 pr-4 font-mono font-bold">3</td>
@@ -90,14 +94,15 @@ export default function Page() {
                   <td className="py-2 pr-4 font-mono font-bold">5</td>
                   <td className="py-2 pr-4">File path + summary + exports</td>
                   <td className="py-2 pr-4">50&ndash;140&times;</td>
-                  <td className="py-2">Peripheral files (score &lt; 0.20)</td>
+                  <td className="py-2">Peripheral files (score &lt; threshold)</td>
                 </tr>
               </tbody>
             </table>
           </div>
           <p className="mt-3 text-sm text-text-muted">
-            Ratios measured on real SourcePrep source files (7K&ndash;18K chars). Files with more code inside
-            functions achieve higher ratios; files with heavy module-level constants compress less at LOD 2.
+            Ratios above were measured on internal SourcePrep Python source fixtures (7K&ndash;18K
+            chars, yielding 3&ndash;20&times; combined payload compression depending on mix). Actual
+            ratios depend on function size and file structure.
           </p>
         </section>
 
@@ -107,17 +112,17 @@ export default function Page() {
           <p className="mt-3 text-text-muted leading-relaxed">
             SourcePrep detects your AI tool from the MCP handshake and adapts compression to match
             the context window. Larger windows get more full-source files; smaller windows get
-            tighter compression so the same structural information fits.
+            tighter compression so structural coverage still fits.
           </p>
           <div className="mt-4 overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-border text-left text-text">
-                  <th className="py-2 pr-4 font-medium text-text">Tier</th>
-                  <th className="py-2 pr-4 font-medium text-text">Clients</th>
-                  <th className="py-2 pr-4 font-medium text-text">Budget</th>
-                  <th className="py-2 pr-4 font-medium text-text">Hub files</th>
-                  <th className="py-2 font-medium text-text">Neighbour LOD</th>
+                  <th scope="col" className="py-2 pr-4 font-medium text-text">Tier</th>
+                  <th scope="col" className="py-2 pr-4 font-medium text-text">Clients</th>
+                  <th scope="col" className="py-2 pr-4 font-medium text-text">Budget</th>
+                  <th scope="col" className="py-2 pr-4 font-medium text-text">Hub files</th>
+                  <th scope="col" className="py-2 font-medium text-text">Neighbour LOD</th>
                 </tr>
               </thead>
               <tbody className="text-text-muted">
@@ -130,7 +135,7 @@ export default function Page() {
                 </tr>
                 <tr className="border-b border-border/50">
                   <td className="py-2 pr-4 font-semibold text-text">Tier 2</td>
-                  <td className="py-2 pr-4">Cursor, Windsurf, Copilot</td>
+                  <td className="py-2 pr-4">Cursor, Devin Desktop (Windsurf), VS Code + GitHub Copilot</td>
                   <td className="py-2 pr-4">24&ndash;30K chars</td>
                   <td className="py-2 pr-4">6 at full source</td>
                   <td className="py-2">LOD 2.5 (sigs + docstrings)</td>
@@ -146,8 +151,8 @@ export default function Page() {
             </table>
           </div>
           <p className="mt-3 text-sm text-text-muted">
-            Tier detection is automatic &mdash; no configuration needed. The first <code>prep</code> call
-            in each session also gets a 50% orientation boost for richer initial context.
+            Tier detection is automatic. The first <code>prep</code> call in each session also
+            receives a 50% orientation budget boost for richer initial context.
           </p>
         </section>
 
@@ -171,84 +176,22 @@ export default function Page() {
             <div className="text-text-muted">Compressed context assembled within budget</div>
           </div>
           <p className="mt-3 text-sm text-text-muted">
-            The extractor uses SourcePrep&apos;s pre-computed trace graph (symbol spans, class hierarchy,
-            import edges) to know exactly where functions start and end &mdash; no re-parsing needed
-            at query time.
+            The extractor reads pre-computed symbol spans and import edges from the trace graph so
+            files do not need re-parsing at query time.
           </p>
-        </section>
-
-        {/* Usage */}
-        <section id="usage">
-          <h2 className="text-2xl font-semibold">Usage</h2>
-
-          <h3 className="mt-6 text-lg font-medium text-text">Via MCP (automatic)</h3>
-          <p className="mt-2 text-sm text-text-muted">
-            LOD compression is <span className="font-semibold text-text">always active</span> for MCP tool calls.
-            When you call <code>prep_search</code>, results are automatically LOD-compressed based on your
-            client tier. No configuration needed.
-          </p>
-
-          <h3 className="mt-6 text-lg font-medium text-text">Via Dashboard</h3>
-          <p className="mt-2 text-sm text-text-muted">
-            LOD compression is <span className="font-semibold text-text">always applied</span>. In the
-            <span className="font-semibold text-text"> Context Assembler</span> panel, click &ldquo;Assemble&rdquo; &mdash; each source citation
-            automatically shows an <code>LOD&#123;n&#125;</code> badge and compression ratio.
-          </p>
-
-          <h3 className="mt-6 text-lg font-medium text-text">Via API</h3>
-          <div className="mt-2 rounded-lg bg-surface border border-border p-4 font-mono text-sm overflow-x-auto">
-            <div>curl -X POST http://localhost:8400/projects/my-project/context \</div>
-            <div>&nbsp; -H &quot;Content-Type: application/json&quot; \</div>
-            <div>&nbsp; -d &apos;{'{'}</div>
-            <div>&nbsp;&nbsp;&nbsp; &quot;query&quot;: &quot;How does authentication work?&quot;,</div>
-            <div>&nbsp;&nbsp;&nbsp; &quot;k&quot;: 10,</div>
-            <div>&nbsp;&nbsp;&nbsp; &quot;max_chars&quot;: 12000,</div>
-            <div>&nbsp;&nbsp;&nbsp; &quot;structured&quot;: true,</div>
-            <div>&nbsp; {'}'}&apos;</div>
-          </div>
-        </section>
-
-        {/* Response metadata */}
-        <section id="response-metadata">
-          <h2 className="text-2xl font-semibold">Response metadata</h2>
-          <p className="mt-3 text-text-muted leading-relaxed">
-            When LOD compression is active, the response includes a <code>compression</code> object
-            and per-chunk <code>lod</code> / <code>compression_ratio</code> fields:
-          </p>
-          <div className="mt-3 rounded-lg bg-surface border border-border p-4 font-mono text-sm overflow-x-auto">
-            <pre className="text-text-muted">{`{
-  "context": "[src/auth.py | lod=2]\\ndef login(...):\\n    ...",
-  "chunks": [
-    {
-      "source_path": "src/auth.py",
-      "score": 0.47,
-      "lod": 2,
-      "compression_ratio": 2.6
-    }
-  ],
-  "compression": {
-    "enabled": true,
-    "mode": "lod",
-    "input_chars": 8200,
-    "output_chars": 1840,
-    "lod_distribution": { "0": 1, "2": 3, "4": 2 }
-  }
-}`}</pre>
-          </div>
         </section>
 
         {/* Live preview of compressed output */}
         <section id="preview">
           <h2 className="text-2xl font-semibold">What the assembled output looks like</h2>
           <p className="mt-3 text-text-muted leading-relaxed">
-            The Context Output panel in the dashboard renders the same payload your AI agent
-            receives — including the per-chunk <code>LOD</code> badges and compression-ratio
-            annotations.
+            The Context Output view renders the same payload your AI agent receives, including
+            per-chunk <code>LOD</code> badges and compression-ratio annotations.
           </p>
           <div className="not-prose mt-4">
             <DemoContextOutput />
             <p className="text-xs text-text-subtle italic -mt-4">
-              Live preview: the Context Output panel showing source citations and LOD-compressed chunks.
+              Live preview: source citations with per-chunk LOD badges and compression ratios.
             </p>
           </div>
         </section>
@@ -257,15 +200,19 @@ export default function Page() {
         <section id="languages">
           <h2 className="text-2xl font-semibold">Supported languages</h2>
           <p className="mt-3 text-text-muted leading-relaxed">
-            LOD extraction supports signature detection and import recognition for:
+            Full LOD 2&ndash;5 extraction requires symbol spans from the Rust Tree-sitter parser,
+            which currently extracts AST symbols for 8 code languages:
           </p>
           <div className="mt-3 flex flex-wrap gap-2">
-            {['Python', 'TypeScript', 'JavaScript', 'Rust', 'Go', 'Java', 'Kotlin', 'Swift', 'C#', 'C++', 'C', 'PHP', 'Ruby', 'Dart', 'Scala'].map((lang) => (
+            {['Python', 'TypeScript', 'JavaScript', 'Rust', 'Go', 'Java', 'C', 'C++'].map((lang) => (
               <span key={lang} className="px-2 py-1 text-xs rounded bg-surface border border-border font-mono">{lang}</span>
             ))}
           </div>
           <p className="mt-3 text-sm text-text-muted">
-            For unsupported languages, files fall back to LOD 0 (full source) gracefully.
+            Markdown files skip LOD extraction and pass their matched passage verbatim at{' '}
+            <code>LOD 0</code>. Languages without a Tree-sitter symbol parser (such as Swift,
+            Kotlin, C#, Ruby, PHP, Dart, or Scala) fall back gracefully to <code>LOD 0</code>{' '}
+            (full source) when <code>lod &gt;= 2</code> is requested.
           </p>
         </section>
 
@@ -273,28 +220,15 @@ export default function Page() {
         <section id="fallback">
           <h2 className="text-2xl font-semibold">Fallback behaviour</h2>
           <p className="mt-3 text-text-muted leading-relaxed">
-            Compression is <span className="font-semibold text-text">best-effort</span>. If the trace graph doesn&apos;t have symbol
-            data for a file (e.g., the file was added after the last build), SourcePrep falls back to
-            LOD 0 and returns the full source. The <code>fallback</code> field in the chunk metadata
-            will be <code>true</code>.
+            Compression is <span className="font-semibold text-text">best-effort</span>. If the trace graph does not have symbol
+            data for a file (for example, a newly added file or a language without AST symbol spans),
+            SourcePrep falls back to <code>LOD 0</code> and sets <code>fallback: true</code> in the
+            extractor result.
           </p>
           <div className="mt-4 rounded-lg border border-blue-500/20 bg-blue-500/5 p-4 text-sm text-text-muted">
             <span className="font-semibold text-blue-600">Tip:</span> Keep your index up to date (enable the
-            file watcher or rebuild regularly) for the best compression results.
+            file watcher or rebuild regularly) for consistent compression across edited files.
           </div>
-        </section>
-
-        <hr className="my-10 border-border" />
-
-        {/* Roadmap: Language compression */}
-        <section id="language-compression">
-          <h2 className="text-2xl font-semibold">Roadmap: Language Compression for Documentation</h2>
-          <p className="mt-3 text-text-muted leading-relaxed">
-            We evaluated language-aware compression for markdown and documentation files
-            (an LLMLingua-2-based approach) and removed it — quality testing showed unacceptable
-            term retention on technical documentation. Structural LOD compression for code remains
-            the shipped engine; documentation compression may be revisited later.
-          </p>
         </section>
     </ConceptPageShell>
   );

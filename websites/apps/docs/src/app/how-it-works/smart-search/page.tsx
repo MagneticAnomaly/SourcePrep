@@ -1,4 +1,3 @@
-import { AnimatedCLI, searchRetryReuseDemo, conceptsTransactionRuleDemo } from '../../../components/cli-demos';
 import { AnchorHeading } from '../../../components/AnchorHeading';
 import { ConceptPageShell } from '../../../components/ConceptPageShell';
 
@@ -35,8 +34,8 @@ export default function Page() {
             that actually knows how to answer it.
           </p>
           <p>
-            Classification is rule-based and deterministic — no LLM call, no
-            latency — so the same query always routes the same way.
+            Classification runs locally via deterministic regex rules before retrieval, avoiding any
+            model inference so identical queries always route to the same backend.
           </p>
 
           <AnchorHeading id="intents" level="h2">The seven intents</AnchorHeading>
@@ -51,9 +50,10 @@ export default function Page() {
                 Definition.&quot;
               </p>
               <p className="text-xs text-text-muted mt-1 font-mono">e.g. &quot;where is the login handler&quot;</p>
-              <div className="not-prose mt-4">
-                <AnimatedCLI script={searchRetryReuseDemo} />
-              </div>
+              <pre className="mt-3 bg-surface border border-border rounded-lg p-3 text-xs font-mono overflow-x-auto text-text-muted">
+{`prep_search(query="where is the login handler")
+# intent: locate (high) -> rewritten: "login handler" -> symbol lookup`}
+              </pre>
             </div>
 
             <div>
@@ -75,9 +75,10 @@ export default function Page() {
                 falls back to semantic search if nothing lands.
               </p>
               <p className="text-xs text-text-muted mt-1 font-mono">e.g. &quot;why does the billing queue retry twice&quot;</p>
-              <div className="not-prose mt-4">
-                <AnimatedCLI script={conceptsTransactionRuleDemo} />
-              </div>
+              <pre className="mt-3 bg-surface border border-border rounded-lg p-3 text-xs font-mono overflow-x-auto text-text-muted">
+{`prep_search(query="why does the billing queue retry twice")
+# intent: rationale (high) -> checks recorded concepts before semantic fallback`}
+              </pre>
             </div>
 
             <div>
@@ -169,7 +170,7 @@ export default function Page() {
           <div className="mt-8 rounded-xl border border-border bg-surface p-6">
             <p className="font-semibold text-text">Good to know</p>
             <ul className="mt-2 list-disc pl-5 space-y-2 text-text-muted">
-              <li>Classification is local and deterministic — no model inference, no telemetry, no surprise latency.</li>
+              <li>Classification runs locally via deterministic pattern matching — zero model inference, zero network calls, and zero external telemetry.</li>
               <li>Results include a confidence score alongside the chosen intent, so low-confidence routes can be audited.</li>
               <li>If none of the patterns hit, the query defaults to EXPLAIN and runs as plain semantic search.</li>
             </ul>

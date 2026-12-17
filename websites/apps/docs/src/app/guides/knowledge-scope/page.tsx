@@ -1,6 +1,11 @@
 import { AnchorHeading } from '../../../components/AnchorHeading';
 import { DemoFolderTreeKnowledgeScope } from '../../../components/demos';
 
+export const metadata = {
+  title: 'Knowledge Scope',
+  description: 'Curate which files and named scopes are embedded for semantic search and context assembly in SourcePrep.',
+};
+
 export default function Page() {
   return (
     <div className="min-h-screen bg-background text-text">
@@ -11,198 +16,100 @@ export default function Page() {
 
         <h1 className="mt-6 text-3xl font-bold tracking-tight">Knowledge Scope</h1>
         <p className="mt-4 text-lg text-text-muted">
-          Select exactly which files and folders your AI assistant knows about.
+          Choose which files, folders, and named scopes are included in SourcePrep&apos;s semantic search index.
         </p>
 
-        {/* What is Knowledge Scope */}
-        <section className="mt-10">
-          <AnchorHeading id="what-is-knowledge-scope" level="h2">What is the Knowledge Scope?</AnchorHeading>
-          <p className="mt-3 text-text-muted leading-relaxed">
-            The Knowledge Scope is the set of files and folders you&apos;ve selected in the
-            dashboard&apos;s <span className="font-semibold text-text">Knowledge Scope</span> panel. When you toggle a file or folder
-            on, it gets included in your codebase knowledge. When you toggle it off, it&apos;s
-            excluded. Only selected files are searchable and available as context for your AI tools.
+        <div className="mt-10 prose max-w-none">
+          <p>
+            Include and exclude globs (under <a href="/dashboard/projects" className="text-primary hover:underline">Settings → Sources &amp; Scope</a>) define the files SourcePrep can scan, while <span className="font-semibold text-text">Knowledge Scope</span> controls which subset of those files gets embedded. <a href="/guides/path-weights" className="text-primary hover:underline">Path Weights</a> then adjusts ranking multipliers across the indexed files without triggering a rebuild.
           </p>
-          <div className="mt-4 p-4 rounded-lg border border-primary/20 bg-primary/5 text-sm">
-            <span className="font-semibold text-text">Two halves of SourcePrep&apos;s RAG:</span> The <em>Code Graph</em> (trace) provides
-            structural context automatically &mdash; imports, call chains, symbol relationships. The
-            <em> Knowledge Scope</em> lets you manually curate which files are in the search index.
-            Together, they give your AI both structural understanding and the exact files you care about.
-          </div>
-        </section>
 
-        {/* How it works */}
-        <section className="mt-10">
-          <AnchorHeading id="how-it-works" level="h2">How it works</AnchorHeading>
-          <div className="mt-4 rounded-lg bg-surface border border-border p-6 text-sm">
-            <div className="space-y-3">
-              <div className="flex items-start gap-3">
-                <span className="shrink-0 w-6 h-6 rounded-full bg-primary/10 text-primary flex items-center justify-center text-xs font-bold">1</span>
-                <div>
-                  <div className="font-medium text-text">Select files in the Knowledge Scope panel</div>
-                  <div className="mt-1 text-text-muted">Toggle individual files or entire folders. Selecting a folder includes all files inside it.</div>
-                </div>
-              </div>
-              <div className="flex items-start gap-3">
-                <span className="shrink-0 w-6 h-6 rounded-full bg-primary/10 text-primary flex items-center justify-center text-xs font-bold">2</span>
-                <div>
-                  <div className="font-medium text-text">Selection syncs to the server</div>
-                  <div className="mt-1 text-text-muted">
-                    Your selection is persisted server-side in the project config. It survives browser refreshes, works across clients (dashboard, Tauri app), and is readable by MCP tools.
-                  </div>
-                </div>
-              </div>
-              <div className="flex items-start gap-3">
-                <span className="shrink-0 w-6 h-6 rounded-full bg-primary/10 text-primary flex items-center justify-center text-xs font-bold">3</span>
-                <div>
-                  <div className="font-medium text-text">Build indexes only your selected files</div>
-                  <div className="mt-1 text-text-muted">
-                    When you rebuild, only files in your Knowledge Scope are chunked and embedded. Files outside the scope are completely excluded from search results and context assembly.
-                  </div>
-                </div>
-              </div>
-              <div className="flex items-start gap-3">
-                <span className="shrink-0 w-6 h-6 rounded-full bg-primary/10 text-primary flex items-center justify-center text-xs font-bold">4</span>
-                <div>
-                  <div className="font-medium text-text">Combine with Path Weights for fine-grained control</div>
-                  <div className="mt-1 text-text-muted">
-                    Use the Knowledge Scope to decide <em>what</em> is indexed, and <a href="/guides/path-weights" className="text-primary hover:underline">Path Weights</a> to control <em>how much</em> each file matters in search ranking.
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* Dashboard usage */}
-        <section className="mt-10">
-          <AnchorHeading id="using-the-dashboard" level="h2">Using the dashboard</AnchorHeading>
-          <p className="mt-3 text-text-muted leading-relaxed">
-            Open the <span className="font-semibold text-text">Knowledge Scope</span> panel in your dashboard. Each file and folder
-            has a checkbox. Checked items are in scope; unchecked items are excluded.
+          <AnchorHeading id="using-the-dashboard" level="h2">Select files in the dashboard</AnchorHeading>
+          <p>
+            Open the <span className="font-semibold text-text">Knowledge Scope</span> view in your project workspace. Toggle individual files or whole folders to include or exclude them from semantic indexing:
           </p>
 
           <div className="not-prose">
             <DemoFolderTreeKnowledgeScope />
             <p className="text-xs text-text-subtle italic -mt-4">
-              The Knowledge Scope panel — toggle files and folders into your codebase knowledge, with optional per-path weights.
+              Live preview: Knowledge Scope folder tree with global selection, named scopes (for example, <code>auth-feature</code>), and inline weight controls.
             </p>
           </div>
 
           <ul className="mt-4 space-y-2 text-sm text-text-muted list-disc pl-5">
-            <li><span className="font-semibold text-text">Select a folder</span> &mdash; includes all files inside it (descendants are cleaned up automatically)</li>
-            <li><span className="font-semibold text-text">Deselect a folder</span> &mdash; removes it and all descendants; if a parent was selected, it &quot;explodes&quot; into sibling selections</li>
-            <li><span className="font-semibold text-text">Clear all</span> &mdash; removes all selections (next build will index everything matching your glob patterns)</li>
+            <li><span className="font-semibold text-text">Select a folder:</span> Includes every file inside it and cleans up redundant child entries automatically.</li>
+            <li><span className="font-semibold text-text">Deselect a folder:</span> Removes the folder and all descendants; if a parent folder was selected, sibling paths are preserved cleanly.</li>
+            <li><span className="font-semibold text-text">Clear all:</span> Resets selections so the next build indexes all files matching your include/exclude globs.</li>
+            <li><span className="font-semibold text-text">Named scopes:</span> Create focused scopes such as <code>auth-feature</code> using <span className="font-semibold text-text">New Scope</span>, then target them by name in <code>prep_search</code> or <code>prep_observe</code> via the <code>scope</code> parameter.</li>
           </ul>
           <p className="mt-3 text-sm text-text-muted">
-            After changing your selection, click <span className="font-semibold text-text">Build</span> to re-index with the new scope.
-            Auto-rebuild is available on every tier (including the $0 self-hosted build). It's on by default for Pro/Teams/Enterprise as a convenience and can be toggled on for the free tier in settings.
+            After changing scope, click <span className="font-semibold text-text">Build</span> or send <code>POST /projects/&#123;id&#125;/scope/rebuild</code> to re-embed the selection. Automatic rebuilds (<code>auto_rebuild.enabled</code>) default to <code>False</code> and are available on every tier with zero tier paywalls — toggle <span className="font-semibold text-text">Auto-run</span> in the project header if you want scope changes to trigger incremental rebuilds automatically.
           </p>
-        </section>
 
-        {/* API usage */}
-        <section className="mt-10">
-          <AnchorHeading id="api-usage" level="h2">API usage</AnchorHeading>
+          <AnchorHeading id="api-usage" level="h2">Manage scope via REST API</AnchorHeading>
+          <p>
+            Read, replace, incrementally modify, or rebuild a project&apos;s Knowledge Scope over HTTP:
+          </p>
+          <pre className="mt-3 overflow-x-auto rounded-lg bg-surface-raised border border-border p-4 text-sm">
+            <code>{`# Read current scope
+curl http://localhost:8400/projects/my-project/included_paths
 
-          <h3 className="mt-6 text-lg font-medium text-text">Get current scope</h3>
-          <div className="mt-2 rounded-lg bg-surface border border-border p-4 font-mono text-sm overflow-x-auto">
-            <div>curl http://localhost:8400/projects/my-project/included_paths</div>
-          </div>
-          <div className="mt-2 rounded-lg bg-surface border border-border p-4 font-mono text-xs text-text-muted overflow-x-auto">
-            <div>{`{ "success": true, "data": { "included_paths": ["src", "docs/README.md"] } }`}</div>
-          </div>
+# Replace entire scope
+curl -X PUT http://localhost:8400/projects/my-project/included_paths \\
+  -H "Content-Type: application/json" \\
+  -d '{ "included_paths": ["src", "docs/README.md"] }'
 
-          <h3 className="mt-6 text-lg font-medium text-text">Set scope (full replacement)</h3>
-          <div className="mt-2 rounded-lg bg-surface border border-border p-4 font-mono text-sm overflow-x-auto">
-            <div>curl -X PUT http://localhost:8400/projects/my-project/included_paths \</div>
-            <div>  -H &quot;Content-Type: application/json&quot; \</div>
-            <div>  -d &apos;{'{'} &quot;included_paths&quot;: [&quot;src&quot;, &quot;docs/README.md&quot;] {'}'}&apos;</div>
-          </div>
+# Add or remove specific paths
+curl -X POST http://localhost:8400/projects/my-project/scope/add \\
+  -H "Content-Type: application/json" \\
+  -d '{ "paths": ["tests/test_auth.py"] }'
 
-          <h3 className="mt-6 text-lg font-medium text-text">Add files to scope</h3>
-          <div className="mt-2 rounded-lg bg-surface border border-border p-4 font-mono text-sm overflow-x-auto">
-            <div>curl -X POST http://localhost:8400/projects/my-project/scope/add \</div>
-            <div>  -H &quot;Content-Type: application/json&quot; \</div>
-            <div>  -d &apos;{'{'} &quot;paths&quot;: [&quot;tests/test_auth.py&quot;] {'}'}&apos;</div>
-          </div>
+curl -X POST http://localhost:8400/projects/my-project/scope/remove \\
+  -H "Content-Type: application/json" \\
+  -d '{ "paths": ["vendor"] }'
 
-          <h3 className="mt-6 text-lg font-medium text-text">Remove files from scope</h3>
-          <div className="mt-2 rounded-lg bg-surface border border-border p-4 font-mono text-sm overflow-x-auto">
-            <div>curl -X POST http://localhost:8400/projects/my-project/scope/remove \</div>
-            <div>  -H &quot;Content-Type: application/json&quot; \</div>
-            <div>  -d &apos;{'{'} &quot;paths&quot;: [&quot;vendor&quot;] {'}'}&apos;</div>
-          </div>
-        </section>
+# Trigger a scope rebuild manually
+curl -X POST http://localhost:8400/projects/my-project/scope/rebuild`}</code>
+          </pre>
 
-        {/* Relationship to other features */}
-        <section className="mt-10">
-          <AnchorHeading id="related-features" level="h2">How it fits together</AnchorHeading>
-          <div className="mt-4 space-y-4">
-            <div className="rounded-lg border border-border bg-surface p-4">
-              <div className="font-medium text-sm">Knowledge Scope vs. Include/Exclude Globs</div>
-              <div className="mt-2 text-sm text-text-muted">
-                <span className="font-semibold text-text">Globs</span> (in Project Settings) define the file types SourcePrep can see: <code>**/*.py</code>, <code>**/*.md</code>.
-                <span className="font-semibold text-text"> Knowledge Scope</span> then lets you pick specific files/folders from that set. Think of globs as the &quot;universe&quot; and scope as your &quot;selection.&quot;
-              </div>
-            </div>
-            <div className="rounded-lg border border-border bg-surface p-4">
-              <div className="font-medium text-sm">Knowledge Scope vs. Path Weights</div>
-              <div className="mt-2 text-sm text-text-muted">
-                <span className="font-semibold text-text">Scope</span> controls <em>what</em> is indexed (binary: in or out).
-                <span className="font-semibold text-text"> Path Weights</span> control <em>how much</em> indexed files matter in ranking (0.0&ndash;2.0 multiplier).
-                Use both together: scope to curate, weights to prioritize.
-              </div>
-            </div>
-            <div className="rounded-lg border border-border bg-surface p-4">
-              <div className="font-medium text-sm">Knowledge Scope + Code Graph</div>
-              <div className="mt-2 text-sm text-text-muted">
-                The Code Graph traces structural relationships (imports, calls) across your entire codebase.
-                The Knowledge Scope controls the embedding index. When you use <code>prep</code> (the primary MCP tool),
-                it combines both: atlas routing from the graph + semantic search from your selected files.
-              </div>
-            </div>
+          <AnchorHeading id="api-reference" level="h2">Endpoints reference</AnchorHeading>
+          <div className="mt-4 overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-border text-left">
+                  <th scope="col" className="py-2 pr-4 font-semibold">Method &amp; Endpoint</th>
+                  <th scope="col" className="py-2 font-semibold">Behavior</th>
+                </tr>
+              </thead>
+              <tbody className="text-text-muted">
+                <tr className="border-b border-border/50">
+                  <td className="py-2 pr-4 font-mono text-xs whitespace-nowrap">GET /projects/&#123;id&#125;/included_paths</td>
+                  <td className="py-2 text-xs">Returns the list of paths currently in the global Knowledge Scope.</td>
+                </tr>
+                <tr className="border-b border-border/50">
+                  <td className="py-2 pr-4 font-mono text-xs whitespace-nowrap">PUT /projects/&#123;id&#125;/included_paths</td>
+                  <td className="py-2 text-xs">Replaces the full scope with deduplicated, sorted paths (<code>&#123; &quot;included_paths&quot;: [...] &#125;</code>).</td>
+                </tr>
+                <tr className="border-b border-border/50">
+                  <td className="py-2 pr-4 font-mono text-xs whitespace-nowrap">POST /projects/&#123;id&#125;/scope/add</td>
+                  <td className="py-2 text-xs">Adds paths to scope (<code>&#123; &quot;paths&quot;: [...] &#125;</code>); adding a parent collapses explicit children.</td>
+                </tr>
+                <tr className="border-b border-border/50">
+                  <td className="py-2 pr-4 font-mono text-xs whitespace-nowrap">POST /projects/&#123;id&#125;/scope/remove</td>
+                  <td className="py-2 text-xs">Removes paths and their descendants from scope (<code>&#123; &quot;paths&quot;: [...] &#125;</code>).</td>
+                </tr>
+                <tr className="border-b border-border/50">
+                  <td className="py-2 pr-4 font-mono text-xs whitespace-nowrap">GET /projects/&#123;id&#125;/scope/status</td>
+                  <td className="py-2 text-xs">Returns scope pipeline state, pending changes, and active <code>included_paths</code>.</td>
+                </tr>
+                <tr>
+                  <td className="py-2 pr-4 font-mono text-xs whitespace-nowrap">POST /projects/&#123;id&#125;/scope/rebuild</td>
+                  <td className="py-2 text-xs">Queues an immediate scope index rebuild for the selected paths (available on all tiers).</td>
+                </tr>
+              </tbody>
+            </table>
           </div>
-        </section>
-
-        {/* API Reference */}
-        <section className="mt-10">
-          <AnchorHeading id="api-reference" level="h2">API reference</AnchorHeading>
-          <div className="mt-4 space-y-4">
-            <div className="rounded-lg border border-border bg-surface p-4">
-              <div className="font-mono text-sm font-medium text-text">GET /projects/{'{id}'}/included_paths</div>
-              <p className="mt-1 text-sm text-text-muted">
-                Returns the current Knowledge Scope (list of selected file/folder paths).
-              </p>
-            </div>
-            <div className="rounded-lg border border-border bg-surface p-4">
-              <div className="font-mono text-sm font-medium text-text">PUT /projects/{'{id}'}/included_paths</div>
-              <p className="mt-1 text-sm text-text-muted">
-                Replace the entire scope. Body: <code>{`{ "included_paths": ["src", "docs"] }`}</code>.
-                Paths are deduplicated and sorted.
-              </p>
-            </div>
-            <div className="rounded-lg border border-border bg-surface p-4">
-              <div className="font-mono text-sm font-medium text-text">POST /projects/{'{id}'}/scope/add</div>
-              <p className="mt-1 text-sm text-text-muted">
-                Add paths to the scope. Body: <code>{`{ "paths": ["src/core"] }`}</code>.
-                Adding a parent auto-removes explicit children.
-              </p>
-            </div>
-            <div className="rounded-lg border border-border bg-surface p-4">
-              <div className="font-mono text-sm font-medium text-text">POST /projects/{'{id}'}/scope/remove</div>
-              <p className="mt-1 text-sm text-text-muted">
-                Remove paths from the scope. Body: <code>{`{ "paths": ["vendor"] }`}</code>.
-                Removing a path also removes descendants.
-              </p>
-            </div>
-            <div className="rounded-lg border border-border bg-surface p-4">
-              <div className="font-mono text-sm font-medium text-text">GET /projects/{'{id}'}/scope/status</div>
-              <p className="mt-1 text-sm text-text-muted">
-                Returns pipeline status (state, pending changes, debounce info) plus the full <code>included_paths</code> list.
-              </p>
-            </div>
-          </div>
-        </section>
+        </div>
       </div>
     </div>
   );

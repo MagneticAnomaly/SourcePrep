@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import { AnchorHeading } from '../../../components/AnchorHeading';
 
 export const metadata: Metadata = {
-  title: 'Managing Projects — SourcePrep Docs',
+  title: 'Managing Projects',
   description:
     'Add repositories, control MCP serving and background auto-run, curate Knowledge Scope, and configure per-project include patterns and size limits.',
 };

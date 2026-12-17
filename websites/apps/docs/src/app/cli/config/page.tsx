@@ -1,4 +1,138 @@
+import type { Metadata } from 'next';
 import { AnchorHeading } from '../../../components/AnchorHeading';
+
+export const metadata: Metadata = {
+  title: 'CLI Configuration',
+  description: 'Daemon-wide SQLite state, per-project policy files, and environment variables for SourcePrep.',
+};
+
+const ENV_VARS: Array<{ name: string; defaultVal: string; purpose: string }> = [
+  {
+    name: 'PREP_DATA_DIR',
+    defaultVal: '~/.local/share/sourceprep/',
+    purpose: 'Absolute path for daemon SQLite stores, project registry, audit log, and standalone indexes.',
+  },
+  {
+    name: 'PREP_HOST',
+    defaultVal: '127.0.0.1',
+    purpose: 'Default daemon host checked by security health and CLI commands.',
+  },
+  {
+    name: 'PREP_DAEMON_URL',
+    defaultVal: 'http://127.0.0.1:8400',
+    purpose: 'Daemon base URL used by MCP setup and SSE proxy endpoints.',
+  },
+  {
+    name: 'PREP_DAEMON_TOKEN',
+    defaultVal: '(unset)',
+    purpose: 'Optional bearer token required on daemon HTTP requests when set.',
+  },
+  {
+    name: 'PREP_ALLOWED_HOSTS',
+    defaultVal: '127.0.0.1,localhost,::1',
+    purpose: 'Extra Host header names/IPs accepted by the daemon (other hosts receive 403 HOST_NOT_ALLOWED).',
+  },
+  {
+    name: 'PREP_DEV_ORIGINS',
+    defaultVal: '(unset)',
+    purpose: 'Comma-separated dev browser origins permitted for CORS reads and writes (others receive 403 ORIGIN_NOT_ALLOWED).',
+  },
+  {
+    name: 'PREP_CORS_ALLOW_ALL',
+    defaultVal: '(unset)',
+    purpose: 'Permits Access-Control-Allow-Origin: * when set. Development only; unsafe on untrusted networks.',
+  },
+  {
+    name: 'PREP_ENGINE',
+    defaultVal: 'auto',
+    purpose: 'Graph engine backend: auto, rust, or python.',
+  },
+  {
+    name: 'PREP_PROJECT',
+    defaultVal: '(unset)',
+    purpose: 'Pins MCP project resolution by project name or ID when workspace detection is ambiguous.',
+  },
+  {
+    name: 'PREP_WORKSPACE',
+    defaultVal: '(unset)',
+    purpose: 'Overrides workspace root path for MCP project auto-detection.',
+  },
+  {
+    name: 'PREP_DAEMON_AUTORUN',
+    defaultVal: '(unset)',
+    purpose: 'Set to off, 0, or false to skip startup auto-run pipeline checks.',
+  },
+  {
+    name: 'PREP_SELFHEAL',
+    defaultVal: '1',
+    purpose: 'Set to 0 to disable automatic pipeline recovery on daemon startup.',
+  },
+  {
+    name: 'PREP_DAEMON_MAX_RSS_GB',
+    defaultVal: '(auto)',
+    purpose: 'Overrides the daemon memory guard RSS ceiling in whole gigabytes.',
+  },
+  {
+    name: 'PREP_EMBED_LEGACY',
+    defaultVal: '(unset)',
+    purpose: 'Set to 1 to restore pre-hardening ONNX batch sizes and 8192 max token length.',
+  },
+  {
+    name: 'PREP_EMBED_MAX_LEN',
+    defaultVal: '1024',
+    purpose: 'Overrides max token sequence length for the built-in ONNX embedder.',
+  },
+  {
+    name: 'PREP_EMBED_MAX_BATCH',
+    defaultVal: '(auto)',
+    purpose: 'Overrides max texts per ONNX inference batch.',
+  },
+  {
+    name: 'PREP_TIER',
+    defaultVal: '(from license)',
+    purpose: 'Overrides license tier (free, pro, monthly, perpetual, team, enterprise) when PREP_DEV_MODE=1. Core engine capabilities have zero paywalls (only team_config and audit_log are gated).',
+  },
+  {
+    name: 'PREP_DEV_MODE',
+    defaultVal: '(unset)',
+    purpose: 'Set to 1 to enable dev-only PREP_TIER overrides and the prep_context MCP alias.',
+  },
+  {
+    name: 'PREP_S3_ENDPOINT',
+    defaultVal: '(unset)',
+    purpose: 'S3-compatible endpoint URL for prep sync-headless and team sync.',
+  },
+  {
+    name: 'PREP_S3_BUCKET',
+    defaultVal: '(unset)',
+    purpose: 'Object storage bucket name for prep sync-headless.',
+  },
+  {
+    name: 'PREP_S3_PREFIX',
+    defaultVal: '(unset)',
+    purpose: 'Object key prefix for prep sync-headless.',
+  },
+  {
+    name: 'PREP_S3_ACCESS_KEY',
+    defaultVal: '(unset)',
+    purpose: 'Access key for S3-compatible object storage.',
+  },
+  {
+    name: 'PREP_S3_SECRET_KEY',
+    defaultVal: '(unset)',
+    purpose: 'Secret key for S3-compatible object storage.',
+  },
+  {
+    name: 'PREP_S3_REGION',
+    defaultVal: 'auto',
+    purpose: 'Region passed to S3-compatible storage client.',
+  },
+  {
+    name: 'OLLAMA_HOST',
+    defaultVal: 'http://localhost:11434',
+    purpose: 'Ollama server base URL (standard Ollama environment variable).',
+  },
+];
 
 export default function Page() {
   return (
@@ -10,110 +144,57 @@ export default function Page() {
 
         <h1 className="mt-6 text-3xl font-bold tracking-tight">Configuration</h1>
         <p className="mt-4 text-lg text-text-muted">
-          Global and project-level configuration options.
+          Daemon-wide state, project config files, and environment variables.
         </p>
 
-        <div className="mt-12 prose  max-w-none">
-          
+        <div className="mt-12 prose max-w-none">
           <AnchorHeading id="global-config" level="h2">Daemon-wide State</AnchorHeading>
           <p>
-            Default location: <code>~/.local/share/sourceprep/</code> on Mac and Linux. Override with the{' '}
-            <code>PREP_DATA_DIR</code> environment variable (must be an absolute path).
+            Default location: <code>~/.local/share/sourceprep/</code> on macOS and Windows (Linux planned).
+            Override with <code>PREP_DATA_DIR</code> (must be an absolute path).
           </p>
           <p className="text-sm text-text-muted">
-            This directory holds the daemon&apos;s SQLite stores, registry, audit log, and standalone-mode
-            project indexes. You typically edit settings via the Dashboard — manual edits are rarely
-            needed.
-          </p>
-          <p className="text-sm text-text-muted">
-            Pre-Phase-113 installs had state split between <code>./prep_data/</code> (CWD-relative)
-            and the XDG location. Old layouts are auto-migrated on first daemon startup; the
-            sentinel file <code>.migrated_from_cwd</code> records the migration.
+            This directory stores the daemon&apos;s SQLite databases (<code>registry.db</code> and global
+            UI/LLM settings), audit log, and standalone-mode project indexes. Edit global settings via
+            the dashboard or <code>prep config</code>.
           </p>
 
           <AnchorHeading id="project-config" level="h2">Project Config</AnchorHeading>
           <p>
-            Stored in the internal SQLite database (managed via CLI/Dashboard). Per-project
-            policy (include/exclude globs, path weights) is persisted to
-            <code>repo_policy.json</code> inside the project&apos;s index directory.
+            Project registrations live in <code>registry.db</code>. Per-project indexing policy
+            (include/exclude globs and path weights) is written to <code>repo_policy.json</code> inside
+            the project&apos;s index directory, while <code>.sourceprep/project.json</code> stores the
+            repo pointer and <code>.sourceprep/team_config.json</code> holds optional team sync settings.
           </p>
 
           <h3 className="text-base font-semibold mt-4">Excluding files</h3>
           <p>
-            SourcePrep respects your <code>.gitignore</code> automatically. For additional
-            excludes, use the Project Settings panel in the dashboard (persisted to
-            <code>repo_policy.json</code>) or the <code>--exclude</code> patterns via the API.
+            SourcePrep respects <code>.gitignore</code> automatically. Add extra patterns in Dashboard{' '}
+            <strong>Settings → Sources &amp; Scope</strong> or send <code>exclude_globs</code> via{' '}
+            <code>PUT /projects/&#123;project_id&#125;</code>.
           </p>
 
           <AnchorHeading id="env-vars" level="h2" className="mt-8">Environment Variables</AnchorHeading>
-          <p>
-            You can override certain behaviors using environment variables.
-          </p>
-          
           <div className="mt-4 overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-border text-left">
-                  <th className="py-2 pr-4 font-medium text-text">Variable</th>
-                  <th className="py-2 pr-4 font-medium text-text">Values</th>
-                  <th className="py-2 font-medium text-text">Description</th>
+                  <th scope="col" className="py-2 pr-4 font-medium text-text">Env var</th>
+                  <th scope="col" className="py-2 pr-4 font-medium text-text">Default</th>
+                  <th scope="col" className="py-2 font-medium text-text">Purpose</th>
                 </tr>
               </thead>
               <tbody className="text-text-muted">
-                <tr className="border-b border-border/50">
-                  <td className="py-2 pr-4 font-mono">PREP_DATA_DIR</td>
-                  <td className="py-2 pr-4">absolute path</td>
-                  <td className="py-2">
-                    Override the default daemon-state location. Defaults to{' '}
-                    <code>~/.local/share/sourceprep/</code>.
-                  </td>
-                </tr>
-                <tr className="border-b border-border/50">
-                  <td className="py-2 pr-4 font-mono">PREP_ENGINE</td>
-                  <td className="py-2 pr-4"><code>auto</code> | <code>rust</code> | <code>python</code></td>
-                  <td className="py-2">
-                    Force the use of the Rust engine or Python fallback. Default: <code>auto</code>.
-                  </td>
-                </tr>
-                <tr className="border-b border-border/50">
-                  <td className="py-2 pr-4 font-mono">PREP_TIER</td>
-                  <td className="py-2 pr-4"><code>free</code> | <code>pro</code> | <code>team</code> | <code>enterprise</code></td>
-                  <td className="py-2">
-                    Override the license tier for testing/development. Requires <code>PREP_DEV_MODE=1</code> to take effect.
-                  </td>
-                </tr>
-                <tr className="border-b border-border/50">
-                  <td className="py-2 pr-4 font-mono">PREP_DEV_MODE</td>
-                  <td className="py-2 pr-4"><code>1</code></td>
-                  <td className="py-2">
-                    Enable development mode — required for <code>PREP_TIER</code> to override the license tier.
-                  </td>
-                </tr>
-                <tr className="border-b border-border/50">
-                  <td className="py-2 pr-4 font-mono">PREP_ALLOWED_HOSTS</td>
-                  <td className="py-2 pr-4">comma-separated host names or IPs</td>
-                  <td className="py-2">
-                    Extra <code>Host</code> header values the daemon accepts. By default it answers
-                    only requests addressed to <code>127.0.0.1</code>, <code>localhost</code> or{' '}
-                    <code>::1</code> and refuses the rest with 403 <code>HOST_NOT_ALLOWED</code>, which
-                    blocks DNS-rebinding pages. After <code>prep serve --host</code> with another
-                    address, list the names and addresses clients use to reach it.
-                  </td>
-                </tr>
-                <tr className="border-b border-border/50">
-                  <td className="py-2 pr-4 font-mono">PREP_DEV_ORIGINS</td>
-                  <td className="py-2 pr-4">comma-separated origins</td>
-                  <td className="py-2">
-                    Browser origins of development pages that may call the daemon, such as{' '}
-                    <code>http://127.0.0.1:5274</code> for the dashboard&apos;s dev server. Other web
-                    origins get no CORS read access, and their writes are refused with 403{' '}
-                    <code>ORIGIN_NOT_ALLOWED</code>.
-                  </td>
-                </tr>
+                {ENV_VARS.map((v) => (
+                  <tr key={v.name} className="border-b border-border/50">
+                    <td className="py-2 pr-4 font-mono text-xs whitespace-nowrap">{v.name}</td>
+                    <td className="py-2 pr-4 font-mono text-xs">{v.defaultVal}</td>
+                    <td className="py-2">{v.purpose}</td>
+                  </tr>
+                ))}
               </tbody>
             </table>
           </div>
-
         </div>
       </div>
     </div>

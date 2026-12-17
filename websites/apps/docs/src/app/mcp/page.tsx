@@ -2,7 +2,7 @@ import { AnimatedCLI, prepTldrOverviewDemo } from '../../components/cli-demos';
 import { AnchorHeading } from '../../components/AnchorHeading';
 
 export const metadata = {
-  title: 'MCP Integrations — SourcePrep Docs',
+  title: 'MCP Integrations',
   description: 'Connect SourcePrep to AI IDEs and CLI coding agents over the Model Context Protocol using 7 local MCP tools.',
 };
 

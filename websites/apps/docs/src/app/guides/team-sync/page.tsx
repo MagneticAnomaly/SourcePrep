@@ -142,7 +142,7 @@ prep sync-headless \\
         <hr className="my-8 border-border" />
 
         {/* ── CLI Reference ────────────────────────────────── */}
-        <AnchorHeading id="cli-reference" level="h2">CLI Reference (`prep sync-headless`)</AnchorHeading>
+        <AnchorHeading id="cli-reference" level="h2">CLI Reference (<code>prep sync-headless</code>)</AnchorHeading>
 
         <p className="mt-2 text-sm text-text-muted">
           <code>prep sync-headless</code> requires a <code>Team</code> or <code>Enterprise</code> tier license. Note that <code>--api-key</code>, <code>--s3-access-key</code>, and <code>--s3-secret-key</code> are <strong>deprecated</strong> and emit runtime warnings; pass secrets via environment variables instead.

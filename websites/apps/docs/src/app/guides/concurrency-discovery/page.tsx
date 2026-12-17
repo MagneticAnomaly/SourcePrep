@@ -1,6 +1,11 @@
 import { AnchorHeading } from '../../../components/AnchorHeading';
 import { DemoLLMStatusWidget } from '../../../components/demos';
 
+export const metadata = {
+  title: 'Concurrency Discovery and Resetting Ceilings',
+  description: 'Reset stale cloud LLM concurrency ceilings in AI Gateway or via REST API, and understand how adaptive probing and fixed_plan tiers work.',
+};
+
 export default function Page() {
   return (
     <div className="min-h-screen bg-background text-text">
@@ -10,217 +15,103 @@ export default function Page() {
         </a>
 
         <h1 className="mt-6 text-3xl font-bold tracking-tight">
-          Concurrency Discovery &amp; Locking
+          Resetting Cloud Concurrency Ceilings
         </h1>
         <p className="mt-4 text-lg text-text-muted">
-          Why your throughput may dip after a plan upgrade — and the one click
-          that fixes it.
+          Clear a stale 24-hour concurrency lock after upgrading a provider plan or switching network paths.
         </p>
 
         <div className="mt-8 prose max-w-none">
-          <div className="rounded-lg bg-surface border border-border p-4 mb-8">
-            <h4 className="font-semibold flex items-center gap-2">
-              <span className="text-xl">🛟</span>
-              Quick fix
-            </h4>
-            <p className="mt-2 text-sm">
-              Just upgraded your Ollama Cloud plan and SourcePrep still feels
-              slow? Open <span className="font-semibold text-text">AI Gateway</span>,
-              click the <span className="font-semibold text-text">Developer</span> wrench
-              under <span className="font-semibold text-text">Pipeline Activity</span>,
-              and hit{' '}
-              <span className="font-semibold text-text">Reset</span> next to your
-              cloud endpoint. SourcePrep will re-discover the new limit on the
-              next request.
-            </p>
+          <AnchorHeading id="how-to-reset" level="h2">How to reset a ceiling</AnchorHeading>
+          <p>
+            Choose one of three ways to clear a locked concurrency limit for a cloud endpoint:
+          </p>
+
+          <div className="space-y-4 my-6">
+            <div className="border border-border rounded-lg p-5 bg-surface">
+              <h3 className="text-base font-semibold mt-0">1. Reset in the dashboard (recommended)</h3>
+              <p className="text-sm text-text-muted mb-2">
+                Open <span className="font-semibold text-text">AI Gateway</span> (or <span className="font-semibold text-text">Settings → AI Models</span>), scroll to <span className="font-semibold text-text">Pipeline Activity</span>, click the <span className="font-semibold text-text">Developer</span> wrench icon, and click <span className="font-semibold text-text">Reset</span> next to the target cloud node (for example <code>cloud:default_ollama</code>).
+              </p>
+              <p className="text-sm text-text-muted mb-0">
+                The UI confirms <code className="text-xs">Cleared. New probe on next acquire.</code> and triggers fresh discovery or plan sizing on the next request.
+              </p>
+            </div>
+
+            <div className="border border-border rounded-lg p-5 bg-surface">
+              <h3 className="text-base font-semibold mt-0">2. Reset via HTTP API</h3>
+              <p className="text-sm text-text-muted mb-3">
+                For scripts, headless runs, or CI jobs, clear the node directly and verify <code>old_limit</code>, <code>new_limit</code>, and <code>new_mode</code> in the JSON response:
+              </p>
+              <pre className="bg-background border border-border rounded p-3 text-xs overflow-x-auto"><code>{`# List live compute nodes
+curl http://localhost:8400/compute/scheduler
+
+# Clear the learned ceiling for a cloud node
+curl -X POST 'http://localhost:8400/compute/concurrency/clear?node_id=cloud:default_ollama'`}</code></pre>
+            </div>
+
+            <div className="border border-border rounded-lg p-5 bg-surface">
+              <h3 className="text-base font-semibold mt-0">3. Wait for automatic expiry</h3>
+              <p className="text-sm text-text-muted mb-0">
+                Discovered ceilings expire automatically after 24 hours. On the next request after expiry, SourcePrep probes upward from the prior ceiling.
+              </p>
+            </div>
           </div>
 
-          <AnchorHeading id="why-it-exists" level="h2">Why this exists</AnchorHeading>
+          <AnchorHeading id="what-gets-reset" level="h2">What a reset changes</AnchorHeading>
           <p>
-            When you point SourcePrep at a cloud LLM endpoint for the first time,
-            the system has no idea how many parallel requests your provider will
-            actually accept. Ollama Cloud, Together, OpenRouter, and most
-            BYOK providers don&rsquo;t advertise their concurrency cap up front,
-            and the &ldquo;real&rdquo; cap depends on your plan tier, your account
-            region, and provider load.
-          </p>
-          <p>
-            SourcePrep figures it out from real traffic. It starts conservatively,
-            grows the parallel-request budget while latency stays healthy, and
-            backs off the moment the provider returns a rate-limit error or
-            latency spikes. The safe ceiling that emerges from this dance is
-            the <span className="font-semibold text-text">discovered ceiling</span>.
-          </p>
-          <p>
-            Once SourcePrep finds that ceiling, it{' '}
-            <span className="font-semibold text-text">locks it for 24 hours</span> so
-            it doesn&rsquo;t keep poking at the limit on every long-running build.
-            That keeps your pipelines smooth and your provider happy. The trade-off:
-            if the underlying capacity changes, the lock has to be invalidated
-            for SourcePrep to find the new number.
-          </p>
-
-          <AnchorHeading id="what-youll-see" level="h2">What you&rsquo;ll see</AnchorHeading>
-          <p>
-            In the dashboard&rsquo;s pipeline queue (sidebar), each cloud endpoint
-            shows its current concurrency state next to the in-flight count:
+            Clearing a node invalidates only that node&apos;s concurrency lock and resets its slot state based on the provider&apos;s capacity model:
           </p>
           <ul className="list-disc pl-6 space-y-2">
             <li>
-              <code className="text-xs">cloud:default_ollama 5/52 📈</code> — five requests
-              in flight, current ceiling is 52, system is still climbing (probing).
+              <span className="font-semibold text-text">Fixed-plan endpoints (Ollama Cloud):</span> Ollama Cloud queues excess requests silently instead of returning 429 headers, so it uses your configured plan limit (<code>Free: 1</code>, <code>Pro: 3</code>, <code>Max: 10</code>). Resetting a <code>fixed_plan</code> slot restores <code>current_limit</code> straight to your configured <code>max_concurrent</code> in <code>congestion_avoidance</code> mode without dropping down to a slow jumpstart ramp.
             </li>
             <li>
-              <code className="text-xs">cloud:default_ollama 50/52 🔒</code> — sitting at the
-              discovered ceiling; the lock is held and won&rsquo;t grow further until
-              it expires.
+              <span className="font-semibold text-text">Adaptive cloud endpoints (OpenAI, Anthropic, Azure, OpenRouter):</span> Clears the 24-hour lock and resets learned AIMD state so the scheduler re-discovers capacity from live latency and rate-limit headers.
             </li>
             <li>
-              <code className="text-xs">cloud:default_ollama 8/12 ↗</code> — recent backoff
-              detected; the system is recovering before trying to grow again.
+              <span className="font-semibold text-text">Fallback cloud slots:</span> Probes Ollama host concurrency for <code>cloud:default_ollama</code> or seeds <code>jumpstart = 5</code> when probing fails.
+            </li>
+            <li>
+              <span className="font-semibold text-text">Unaffected state:</span> Other cloud endpoints, local VRAM-bounded nodes, active in-flight requests, saved endpoints, and model selections are untouched.
             </li>
           </ul>
-          <p className="text-sm text-text-muted mt-4">
-            For the full timeline (every probe, every backoff, every recovery),
-            query <code>GET /compute/concurrency/history?node_id=cloud:default_ollama</code>
-            (in dev builds, the <span className="font-semibold text-text">Settings → Diagnostics → Concurrency Health</span>
-            view renders the same feed). Each cloud node has a live event feed
-            showing why the current limit is what it is.
+
+          <AnchorHeading id="why-it-exists" level="h2">Why ceilings lock</AnchorHeading>
+          <p>
+            Most BYOK cloud providers do not expose real-time account concurrency caps up front. SourcePrep measures effective throughput from traffic: it scales parallel requests up while latency stays healthy, backs off on rate-limit errors or latency spikes, and locks the safe ceiling for 24 hours to avoid wasting quota on repeated probes.
+          </p>
+          <p>
+            Three events make a locked ceiling stale:
+          </p>
+          <ol className="list-decimal pl-6 space-y-2">
+            <li><span className="font-semibold text-text">Plan upgrade:</span> Upgrading tiers (such as Ollama Cloud <code>Free → Pro → Max</code> or OpenAI/Anthropic usage tiers) raises account concurrency while SourcePrep still holds the old lock.</li>
+            <li><span className="font-semibold text-text">Provider quota adjustment:</span> Upstream rate limits changed for your organization or region.</li>
+            <li><span className="font-semibold text-text">Network path change:</span> Switching VPNs, egress regions, or corporate uplinks shifts round-trip latency.</li>
+          </ol>
+
+          <AnchorHeading id="what-youll-see" level="h2">Inspect concurrency history and status</AnchorHeading>
+          <p>
+            Query the scheduler history endpoint or inspect endpoint health in the dashboard to confirm probe and backoff events:
+          </p>
+          <pre className="bg-surface-raised border border-border rounded p-3 text-xs overflow-x-auto"><code>{`curl 'http://localhost:8400/compute/concurrency/history?node_id=cloud:default_ollama'`}</code></pre>
+          <p className="text-sm text-text-muted mt-3">
+            When <span className="font-semibold text-text">developer_debug_mode</span> is enabled in configuration, <span className="font-semibold text-text">Settings → Diagnostics → Concurrency Health</span> renders this timeline directly in the dashboard.
           </p>
 
           <div className="not-prose">
             <DemoLLMStatusWidget />
             <p className="text-xs text-text-subtle italic -mt-4">
-              The LLM Status widget — each cloud endpoint shows its live concurrency state and last-probe outcome.
+              Live preview: The LLM Status widget showing endpoint connection status and active slot models.
             </p>
           </div>
 
-          <AnchorHeading id="when-its-wrong" level="h2">When the ceiling is wrong</AnchorHeading>
-          <p>
-            The lock exists because re-probing every minute would itself be
-            wasted capacity. But three things can make the locked ceiling stale:
+          <hr className="my-10 border-border" />
+
+          <AnchorHeading id="for-agents" level="h2">Built-in agent lookup</AnchorHeading>
+          <p className="text-sm text-text-muted">
+            If you are debugging concurrency behavior with an MCP-connected AI assistant, ask it to run <code className="text-xs">prep_search &quot;concurrency ceiling&quot;</code> to inspect the indexed scheduler and reset implementation directly.
           </p>
-          <ol className="list-decimal pl-6 space-y-2">
-            <li>
-              <span className="font-semibold text-text">You upgraded your plan.</span> Ollama
-              Cloud Free → Max, OpenRouter free tier → paid, and similar plan
-              jumps usually come with higher concurrency limits. SourcePrep is
-              still using the old, lower lock.
-            </li>
-            <li>
-              <span className="font-semibold text-text">Your provider changed limits.</span> Rare,
-              but providers occasionally raise (or lower) per-account quotas. The
-              previous discovered ceiling no longer reflects reality.
-            </li>
-            <li>
-              <span className="font-semibold text-text">Your network path changed.</span> A new
-              VPN, a different egress region, or a switch between residential
-              and corporate uplink can shift effective throughput enough that
-              the old ceiling becomes the wrong number.
-            </li>
-          </ol>
-
-          <AnchorHeading id="how-to-reset" level="h2">How to reset it</AnchorHeading>
-          <p>You have three options, in order of convenience:</p>
-          <div className="space-y-4 my-6">
-            <div className="border border-border rounded-lg p-5 bg-surface">
-              <h3 className="text-base font-semibold mt-0">1. The developer button (recommended)</h3>
-              <p className="text-sm text-text-muted mb-3">
-                Open <span className="font-semibold text-text">AI Gateway</span>{' '}
-                in the dashboard. Scroll to{' '}
-                <span className="font-semibold text-text">Pipeline Activity</span>.
-                Click the small <span className="font-semibold text-text">Developer</span>{' '}
-                wrench in the section header. Hit{' '}
-                <span className="font-semibold text-text">Reset</span> next to the
-                cloud endpoint you want to re-discover. Confirm.
-              </p>
-              <p className="text-sm text-text-muted">
-                You&rsquo;ll see a <code className="text-xs">Cleared. New probe on next acquire.</code>{' '}
-                confirmation. The next outbound request to that endpoint kicks off
-                fresh discovery.
-              </p>
-            </div>
-
-            <div className="border border-border rounded-lg p-5 bg-surface">
-              <h3 className="text-base font-semibold mt-0">2. The HTTP API</h3>
-              <p className="text-sm text-text-muted mb-3">
-                For scripts, headless setups, or CI:
-              </p>
-              <pre className="bg-background border border-border rounded p-3 text-xs overflow-x-auto"><code>{`curl -X POST 'http://localhost:8400/compute/concurrency/clear?node_id=cloud:default_ollama'`}</code></pre>
-              <p className="text-sm text-text-muted mt-3">
-                Replace <code className="text-xs">cloud:default_ollama</code> with
-                the node id of your endpoint. Run{' '}
-                <code className="text-xs">GET /compute/scheduler</code> to list
-                live nodes.
-              </p>
-            </div>
-
-            <div className="border border-border rounded-lg p-5 bg-surface">
-              <h3 className="text-base font-semibold mt-0">3. Wait it out</h3>
-              <p className="text-sm text-text-muted">
-                The lock expires automatically after 24 hours. After that, SourcePrep
-                probes one step up on the next acquire and starts re-discovering.
-                If you&rsquo;re patient, doing nothing works.
-              </p>
-            </div>
-          </div>
-
-          <AnchorHeading id="what-gets-reset" level="h2">What gets reset</AnchorHeading>
-          <p>
-            A reset only invalidates the persisted ceiling for{' '}
-            <span className="font-semibold text-text">that one endpoint</span>. Specifically:
-          </p>
-          <ul className="list-disc pl-6 space-y-2">
-            <li>The 24-hour lock for that <code className="text-xs">cloud:*</code> node is dropped.</li>
-            <li>The in-memory slot is reset back to <code className="text-xs">probing</code> state.</li>
-            <li>
-              On the next request to that endpoint, discovery restarts from the
-              system&rsquo;s jumpstart seed (typically 5 parallel requests, or whatever
-              the provider&rsquo;s probe value suggests).
-            </li>
-          </ul>
-          <p>Nothing else is touched:</p>
-          <ul className="list-disc pl-6 space-y-2">
-            <li>Other cloud endpoints keep their existing locks.</li>
-            <li>Local node concurrency (VRAM-bounded) is unaffected.</li>
-            <li>In-flight requests are not interrupted.</li>
-            <li>Your saved endpoint config, model selection, and pipeline state are unchanged.</li>
-          </ul>
-
-          <AnchorHeading id="what-to-expect-after" level="h2">What to expect after a reset</AnchorHeading>
-          <p>
-            For a few seconds to a minute, throughput may{' '}
-            <span className="font-semibold text-text">briefly drop</span> while
-            the system climbs back from the conservative jumpstart. This is
-            expected — discovery has to start somewhere safe. If you upgraded
-            your plan, the new ceiling will land higher than before within
-            a few minutes of normal traffic.
-          </p>
-          <p>
-            If you don&rsquo;t see a higher ceiling settle in, your provider may
-            still be capping you at the old limit (some plan upgrades take time
-            to propagate). The{' '}
-            <code>GET /compute/concurrency/history</code> API shows every backoff
-            event, which is the quickest way to see what&rsquo;s actually happening
-            (in dev builds, the <span className="font-semibold text-text">Concurrency Health</span>
-            view in Settings → Diagnostics renders the same feed).
-          </p>
-
-          <hr className="my-12 border-border" />
-
-          <div className="rounded-lg bg-surface border border-border p-4">
-            <h4 className="font-semibold flex items-center gap-2">
-              <span className="text-xl">🤖</span>
-              For AI agents
-            </h4>
-            <p className="mt-2 text-sm">
-              If you&rsquo;re working with an AI assistant connected to SourcePrep
-              via MCP, ask it to{' '}
-              <code className="text-xs">prep_search &ldquo;concurrency ceiling&rdquo;</code>{' '}
-              — the same explanation surfaces as a built-in concept the agent
-              can read directly.
-            </p>
-          </div>
         </div>
       </div>
     </div>

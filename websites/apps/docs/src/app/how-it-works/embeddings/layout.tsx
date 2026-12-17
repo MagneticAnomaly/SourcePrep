@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
 
 export const metadata: Metadata = {
-  title: 'Built-in Embeddings — SourcePrep Docs',
+  title: 'Built-in Embeddings',
   description:
     'How SourcePrep runs built-in ONNX embeddings locally and integrates optional Ollama embedding models.',
 };

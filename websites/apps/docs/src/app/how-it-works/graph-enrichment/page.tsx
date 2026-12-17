@@ -30,11 +30,11 @@ const SYNC_STAGES = [
 ];
 
 const ENRICH_STAGES = [
-  { number: 6,  name: 'DEEP_REASONING',   icon: <Brain className="w-4 h-4" />,     description: 'Epistemic scoring — layers, domains, confidence ratings for every node in graph context. Stage id `enrichment`.' },
-  { number: 7,  name: 'GROUP_REASONING',  icon: <Cpu className="w-4 h-4" />,       description: 'LLM consensus across related nodes. Identifies patterns and architectural themes.' },
-  { number: 8,  name: 'MODULE_SYNTHESIS', icon: <Layers className="w-4 h-4" />,    description: 'Module boundary discovery. Groups files into logical subsystems. Stage id `clustering`.' },
-  { number: 9,  name: 'DEEPENING',        icon: <Sparkles className="w-4 h-4" />,  description: 'Iterative epistemic refinement with full graph context available.' },
-  { number: 10, name: 'DEEP_KNOWLEDGE',   icon: <Brain className="w-4 h-4" />,     description: 'Re-embed everything with enriched data. The search index now reflects deep understanding.' },
+  { number: 6,  name: 'ENRICHMENT',      icon: <Brain className="w-4 h-4" />,     description: 'Per-node deep analysis assigning architectural layers, domain tags, and confidence ratings in graph context.' },
+  { number: 7,  name: 'GROUP_REASONING', icon: <Cpu className="w-4 h-4" />,       description: 'LLM consensus across related nodes. Identifies patterns and architectural themes.' },
+  { number: 8,  name: 'CLUSTERING',      icon: <Layers className="w-4 h-4" />,    description: 'Module boundary discovery and subsystem synthesis across related files.' },
+  { number: 9,  name: 'DEEPENING',       icon: <Sparkles className="w-4 h-4" />,  description: 'Iterative refinement over low-confidence or decayed nodes with full graph context available.' },
+  { number: 10, name: 'DEEP_KNOWLEDGE',  icon: <Brain className="w-4 h-4" />,     description: 'Re-embeds everything with enriched data so semantic search reflects deeper context.' },
 ];
 
 const FINALIZE_STAGES = [
@@ -78,7 +78,7 @@ export default function Page() {
     <ConceptPageShell
       subtitle="How It Works"
       title="Graph Enrichment"
-      description="SourcePrep learns how your code actually connects — not just what words appear where. A 15-stage pipeline turns raw source files into a living knowledge graph your AI can reason over: fast structural parsing first, then deeper reasoning about meaning, and finally the guides, rules, and safeguards your tools consume."
+      description="A 15-stage pipeline turns raw source files into a structured knowledge graph: fast Rust parsing first, then LLM reasoning about module roles and connections, and finally the atlas, IDE rules, concepts, and audit safeguards your tools consume."
       sections={SECTIONS}
     >
       <section id="journey">
@@ -188,11 +188,11 @@ export default function Page() {
       <section>
         <AnchorHeading id="understanding" level="h2">The Understanding Score</AnchorHeading>
         <p className="mt-3 text-text-muted leading-relaxed">
-          Every node in the graph gets an <span className="font-semibold text-text">understanding score</span> (0.0–1.0)
-          — internally called the <em>epistemic score</em> — that represents how well the trace comprehends
-          this node in the context of the entire codebase. This is fundamentally different from search
-          relevance or summary accuracy. A file can have a perfect summary but a low understanding score
-          if we don&apos;t know how it connects to anything else.
+          Every node in the graph gets an <span className="font-semibold text-text">understanding score</span>{' '}
+          (<code>0.0</code>–<code>1.0</code>) representing how thoroughly SourcePrep has mapped
+          that node in the context of the surrounding codebase. A file can have an accurate
+          summary yet still score low if its callers, dependencies, or related docs remain
+          unanalyzed.
         </p>
         <p className="mt-3 text-text-muted leading-relaxed">The score is a weighted composite of five dimensions:</p>
         <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -221,7 +221,7 @@ export default function Page() {
         <div className="not-prose mt-8">
           <DemoAtlasLensStaleSegments />
           <p className="text-xs text-text-subtle italic -mt-4">
-            The Atlas Lens projects the codebase through role-specific lenses (security, refactor, onboarding) using the epistemic enrichment produced during Enrich &mdash; architecture layers, domain tags, and per-node confidence.
+            The Atlas Lens projects the codebase through role-specific lenses (security, refactor, onboarding) using the node layers, domain tags, and confidence scores produced during Enrich.
           </p>
         </div>
       </section>
@@ -229,17 +229,17 @@ export default function Page() {
       <section>
         <AnchorHeading id="decay" level="h2">Score Decay — Knowledge Has a Half-Life</AnchorHeading>
         <p className="mt-3 text-text-muted leading-relaxed">
-          Understanding scores aren&apos;t static. They <span className="font-semibold text-text">decay</span> when the world
-          changes around a node — because in epistemology, knowledge that hasn&apos;t been re-verified against
-          current evidence is no longer justified belief.
+          Understanding scores <span className="font-semibold text-text">decay</span> when the code
+          around a node changes, marking stale neighborhoods for re-verification against current
+          evidence.
         </p>
         <div className="mt-4 overflow-x-auto">
           <table className="text-sm w-full border-collapse">
             <thead>
               <tr className="border-b border-border text-left text-text">
-                <th className="py-2 pr-4 font-medium text-text">Event</th>
-                <th className="py-2 pr-4 font-medium text-text">Effect</th>
-                <th className="py-2 font-medium text-text">Rationale</th>
+                <th scope="col" className="py-2 pr-4 font-medium text-text">Event</th>
+                <th scope="col" className="py-2 pr-4 font-medium text-text">Effect</th>
+                <th scope="col" className="py-2 font-medium text-text">Rationale</th>
               </tr>
             </thead>
             <tbody className="text-text-muted">
@@ -293,8 +293,9 @@ export default function Page() {
           and hasn&apos;t been re-analyzed yet.
         </p>
         <p className="mt-3 text-text-muted leading-relaxed">
-          The difference isn&apos;t just better search results. It&apos;s the difference between a tool that
-          <em> retrieves</em> and a tool that <em>understands</em> — and knows the boundary between the two.
+          Enrichment pairs retrieved code with its module boundaries, documentation links, and
+          freshness confidence so your agent sees where evidence is current and where a recent edit
+          invalidated prior context.
         </p>
       </section>
 
@@ -310,7 +311,7 @@ export default function Page() {
           <li>AST → code knowledge graph — <em>KG-based Repo-Level Code Gen (2025)</em></li>
           <li>Bottom-up topological enrichment — <em>RepoAgent, EMNLP 2024</em></li>
           <li>Iterative convergence via residual scheduling — <em>Belief Propagation (Pearl 1988, Yedidia 2003)</em></li>
-          <li>Score decay and re-enrichment — inspired by <em>epistemic logic</em> and <em>truth-maintenance systems (Doyle 1979)</em></li>
+          <li>Score decay and re-enrichment — inspired by <em>belief-maintenance</em> and <em>truth-maintenance systems (Doyle 1979)</em></li>
         </ul>
       </section>
     </ConceptPageShell>

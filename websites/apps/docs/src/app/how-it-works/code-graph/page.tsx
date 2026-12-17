@@ -1,6 +1,6 @@
 "use client";
 
-import { Cpu, Network, Eye, Zap, Code2, FileSearch } from 'lucide-react';
+import { Cpu, Network, Eye, Code2, FileSearch } from 'lucide-react';
 import { AnimatedCLI, impactExtractServiceDemo } from '../../../components/cli-demos';
 import { AnchorHeading } from '../../../components/AnchorHeading';
 import { DemoTraceGraph, DemoNodeDetailPanel } from '../../../components/demos';
@@ -26,32 +26,32 @@ export default function Page() {
     <ConceptPageShell
       subtitle="Structural Backbone"
       title="Code Graph"
-      description="Vector search is great for fuzzy questions; it&apos;s terrible at precision. SourcePrep maintains a parallel structural graph of your codebase — a directed graph of imports, definitions, and references — so your AI can answer &quot;where is the User struct defined and what calls it?&quot; with zero hallucinations."
+      description="SourcePrep maintains a parallel structural graph of your codebase — a directed graph of imports, definitions, and references — so your AI can locate where symbols are defined and trace every caller accurately."
       sections={SECTIONS}
     >
       <section id="why">
         <h2 className="text-2xl font-semibold text-text mb-4">Why a Graph</h2>
         <p className="text-text-muted leading-relaxed">
-          Vector embeddings are excellent at semantic similarity but blind to structure. Asking &quot;where is X
-          defined and what calls it?&quot; through a vector store gets you files that <em>talk about</em> X —
-          not files that <em>contain</em> X. The Code Graph is the precision layer: parser-derived ground
-          truth, no LLM in the loop, no hallucinations.
+          Vector embeddings measure semantic similarity, which surfaces files that discuss a symbol
+          rather than the exact files that define or call it. The Code Graph adds a deterministic
+          structural layer derived directly from syntax trees. Deeper enrichment stages then layer
+          inferred cross-language edges and summaries on top using your configured local or BYOK LLM.
         </p>
       </section>
 
       <section id="rust-engine">
         <h2 className="text-2xl font-semibold text-text mb-4">Rust Engine</h2>
         <p className="text-text-muted leading-relaxed mb-6">
-          The Code Graph is built by a high-performance Rust engine (<code>prep-engine</code>) that runs
-          alongside the Python daemon. Tree-sitter generates concrete syntax trees for accurate symbol
-          extraction.
+          The Code Graph is built by a parallel Rust engine (<code>prep-engine</code>) running
+          alongside the Python daemon. Tree-sitter generates concrete syntax trees for symbol and
+          import extraction.
         </p>
         <div className="rounded-lg border border-border bg-surface p-5 flex items-start gap-4">
           <div className="text-primary flex-shrink-0 mt-0.5"><Cpu className="w-5 h-5" /></div>
           <div className="space-y-2">
-            <p className="text-sm text-text"><span className="font-semibold">Speed:</span> parses ~50k files in seconds.</p>
-            <p className="text-sm text-text"><span className="font-semibold">Accuracy:</span> Tree-sitter CSTs, not regex.</p>
-            <p className="text-sm text-text"><span className="font-semibold">Multi-language:</span> Python, TypeScript, JavaScript, Go, Rust, Java, C, C++ — and growing.</p>
+            <p className="text-sm text-text"><span className="font-semibold">Parallel parsing:</span> Parses files across CPU cores via Rayon without model inference.</p>
+            <p className="text-sm text-text"><span className="font-semibold">Accuracy:</span> Tree-sitter concrete syntax trees rather than fragile regex scans.</p>
+            <p className="text-sm text-text"><span className="font-semibold">Supported languages:</span> Full AST extraction for 8 code languages (Python, TypeScript/TSX, JavaScript, Go, Rust, Java, C, C++) plus Markdown structural parsing; other languages register as file-level nodes.</p>
           </div>
         </div>
       </section>
@@ -97,9 +97,10 @@ export default function Page() {
       <section id="usage">
         <h2 className="text-2xl font-semibold text-text mb-4">How Agents Use It</h2>
         <p className="text-text-muted leading-relaxed mb-4">
-          You don&apos;t query the graph directly. Instead, your agent enables{' '}
-          <span className="font-semibold text-text">trace expansion</span> in its context request (or uses
-          the &quot;Trace&quot; keywords in the MCP editor). When enabled, SourcePrep:
+          Agents query the graph through <code>prep</code> and <code>prep_search</code> with{' '}
+          <span className="font-semibold text-text">trace expansion</span> enabled by default, or
+          call <code>prep_impact</code> directly for caller and dependency traversal. During search
+          expansion, SourcePrep:
         </p>
         <ol className="list-decimal pl-5 space-y-1 text-text-muted">
           <li>Finds the primary chunks via vector search.</li>
@@ -122,24 +123,19 @@ export default function Page() {
           <AnimatedCLI script={impactExtractServiceDemo} />
         </div>
         <p className="text-xs text-text-muted text-center italic mt-2">
-          What blast-radius expansion looks like when an agent calls <code>prep_impact</code> before a refactor.
+          Example agent session: calling <code>prep_impact</code> to trace indirect callers of{' '}
+          <code>verify_webhook_token</code> across aliased re-exports.
         </p>
       </section>
 
       <section>
         <AnchorHeading id="beyond" level="h2">Beyond the Graph</AnchorHeading>
         <p className="mt-3 text-text-muted leading-relaxed">
-          The Code Graph is not a static artifact. It&apos;s the structural foundation for a 15-stage{' '}
+          The Code Graph is the structural foundation for the 15-stage{' '}
           <a href="/how-it-works/graph-enrichment" className="text-primary hover:underline">Graph Enrichment</a>{' '}
-          pipeline that layers in meaning, module relationships, and architectural summaries — turning raw
-          structure into navigable knowledge your AI can actually reason over.
+          pipeline, which adds inferred cross-language edges, module groupings, and architectural
+          summaries your AI can reason over.
         </p>
-        <a
-          href="/how-it-works/graph-enrichment"
-          className="inline-flex items-center gap-2 mt-4 text-sm font-medium text-primary hover:underline"
-        >
-          Read the Graph Enrichment guide <Zap className="w-4 h-4" />
-        </a>
       </section>
     </ConceptPageShell>
   );

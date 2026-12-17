@@ -83,6 +83,13 @@ export const MCP_TOOL_LIST: McpToolEntry[] = [
     example: '"Use prep_concepts to see why auth was rewritten"',
     category: 'knowledge',
   },
+  {
+    name: 'prep_projects',
+    description:
+      'List every project registered with SourcePrep and whether Serve over MCP is enabled. Use when switching repositories or finding a project_id.',
+    example: '"Use prep_projects to list served repositories"',
+    category: 'context',
+  },
 ];
 
 export const MCP_TOOL_CATEGORY_LABELS: Record<McpToolCategory, string> = {

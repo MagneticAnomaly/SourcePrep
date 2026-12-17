@@ -1,7 +1,7 @@
 import { AnchorHeading } from '../../../components/AnchorHeading';
 
 export const metadata = {
-  title: 'Quick Start — SourcePrep Docs',
+  title: 'Quick Start',
   description: 'Start the SourcePrep daemon, index a repository, connect your AI editor over MCP, and run your first query and structural audit.',
 };
 

@@ -3,7 +3,7 @@ import { AnchorHeading } from '../../components/AnchorHeading';
 import { DemoGraphEnrichmentPipelineRunning } from '../../components/demos';
 
 export const metadata: Metadata = {
-  title: 'Dashboard — SourcePrep Docs',
+  title: 'Dashboard',
   description:
     'Architecture of the SourcePrep desktop dashboard: project rail, project header, 15-stage pipeline dock, stage views, auxiliary inspector, and settings.',
 };
