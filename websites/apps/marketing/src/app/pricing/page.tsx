@@ -22,17 +22,16 @@ export default function Page() {
                 <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-primary opacity-75"></span>
                 <span className="relative inline-flex rounded-full h-2 w-2 bg-primary"></span>
               </span>
-              SourcePrep is currently in closed beta. Prices below reflect our upcoming structure.
+              SourcePrep is in closed beta.
             </div>
           )}
           <h1 className="text-4xl font-bold tracking-tight sm:text-5xl">
-            Simple, honest pricing
+            Pricing
           </h1>
           <p className="mt-6 text-xl text-text-muted leading-relaxed">
-            The full product is free and open source under Apache 2.0. Paid tiers add
-            signed installers, hosted team infrastructure, and support while keeping every
-            core capability open source. Indexing runs locally, so your source code stays on
-            your machine unless you connect a cloud model.
+            SourcePrep is free and open source under Apache 2.0. Paid tiers add
+            signed desktop installers, team sync, and support. Indexing runs locally
+            on your machine unless you connect a cloud model.
           </p>
         </div>
 
@@ -46,24 +45,24 @@ export default function Page() {
               <span className="text-text-muted ml-1">forever</span>
             </div>
             <p className="mt-3 text-sm text-text-muted">
-              The full single-user product under Apache 2.0. Unlimited projects, no capability gates.
+              The full single-user product under Apache 2.0.
             </p>
             <ul className="mt-6 space-y-3 text-sm flex-1">
               <li className="flex items-start gap-2">
                 <span className="text-success mt-0.5">&#10003;</span>
-                <span>Full engine, daemon, CLI, MCP server, dashboard, and VS Code extension</span>
+                <span>Engine, daemon, CLI, MCP server, dashboard, and VS Code extension</span>
               </li>
               <li className="flex items-start gap-2">
                 <span className="text-success mt-0.5">&#10003;</span>
-                <span>Unlimited projects with full open-source capabilities</span>
+                <span>Unlimited projects</span>
               </li>
               <li className="flex items-start gap-2">
                 <span className="text-success mt-0.5">&#10003;</span>
-                <span>Local-first indexing with local Ollama or BYOK cloud APIs</span>
+                <span>Local Ollama or BYOK cloud APIs</span>
               </li>
               <li className="flex items-start gap-2">
                 <span className="text-success mt-0.5">&#10003;</span>
-                <span>Clone from GitHub and build from source</span>
+                <span>Build from source on GitHub</span>
               </li>
               <li className="flex items-start gap-2">
                 <span className="text-success mt-0.5">&#10003;</span>
@@ -84,13 +83,13 @@ export default function Page() {
             <div className="absolute -top-3 right-4 bg-primary text-background text-xs font-bold px-3 py-1 rounded-full">
               Coming Soon
             </div>
-            <div className="text-sm font-semibold text-primary uppercase tracking-wide">Pro <span className="font-normal normal-case">— one-time</span></div>
+            <div className="text-sm font-semibold text-primary uppercase tracking-wide">Pro</div>
             <div className="mt-3">
               <span className="text-4xl font-bold">$29</span>
               <span className="text-text-muted ml-1">one-time</span>
             </div>
             <p className="mt-3 text-sm text-text-muted">
-              Same open-source engine with signed desktop installers, auto-updates, and email support.
+              Signed desktop installers, automatic updates, and email support.
             </p>
             <ul className="mt-6 space-y-3 text-sm flex-1">
               <li className="flex items-start gap-2">
@@ -99,27 +98,23 @@ export default function Page() {
               </li>
               <li className="flex items-start gap-2">
                 <span className="text-success mt-0.5">&#10003;</span>
-                <span>Automatic updates: 12 months included, and the app is yours to keep</span>
+                <span>12 months of automatic updates included (~$15/yr optional after)</span>
               </li>
               <li className="flex items-start gap-2">
                 <span className="text-success mt-0.5">&#10003;</span>
-                <span>Optional update renewal for ~$15/yr after the first year</span>
+                <span>Pay what you want above $29</span>
               </li>
               <li className="flex items-start gap-2">
                 <span className="text-success mt-0.5">&#10003;</span>
-                <span>Pay what you want above the $29 floor</span>
-              </li>
-              <li className="flex items-start gap-2">
-                <span className="text-success mt-0.5">&#10003;</span>
-                <span>Email support (5-business-day response target)</span>
+                <span>Email support (5-business-day response)</span>
               </li>
               <li className="flex items-start gap-2">
                 <span className="text-text-subtle mt-0.5">&#8594;</span>
-                <span className="text-text-muted">Prefer to build from source? That stays free.</span>
+                <span className="text-text-muted">Building from source stays free.</span>
               </li>
             </ul>
             <Button asChild className="mt-6 w-full">
-              <a href="mailto:support@sourceprep.io?subject=Pro%20notify">Coming soon — get notified</a>
+              <a href="mailto:support@sourceprep.io?subject=Pro%20notify">Get notified</a>
             </Button>
           </div>
         </div>
@@ -129,35 +124,31 @@ export default function Page() {
           <div className="rounded-xl border border-border bg-surface p-6">
             <div className="flex items-center justify-between">
               <div className="text-sm font-semibold text-text-muted uppercase tracking-wide">Teams</div>
-              <div>
-                <span className="text-2xl font-bold">$9</span>
-                <span className="text-text-muted text-sm ml-1">/ seat / month</span>
-              </div>
+              <div className="text-lg font-semibold text-text-muted">Coming soon</div>
             </div>
             <p className="mt-3 text-sm text-text-muted">
-              Coming soon. 3-seat minimum ($97/seat/yr annual, 10% off). Build the index once in CI/CD
-              so your whole team starts with fresh repository context and only re-enriches local edits.
+              Build the index once in CI/CD so every developer starts with fresh context and only enriches local edits.
             </p>
             <ul className="mt-4 space-y-2 text-sm">
               <li className="flex items-start gap-2">
                 <span className="text-success mt-0.5">&#10003;</span>
-                <span><strong>Everything in Pro</strong>, plus shared team infrastructure</span>
+                <span><strong>Everything in Pro</strong></span>
               </li>
               <li className="flex items-start gap-2">
                 <span className="text-success mt-0.5">&#10003;</span>
-                <span>One shared, always-fresh index per repo via CI/CD sync</span>
+                <span>Shared, always-fresh index per repo via CI/CD</span>
               </li>
               <li className="flex items-start gap-2">
                 <span className="text-success mt-0.5">&#10003;</span>
-                <span>Shared index storage on S3-compatible buckets (Cloudflare R2, AWS S3, MinIO)</span>
+                <span>S3-compatible storage (Cloudflare R2, AWS S3, MinIO)</span>
               </li>
               <li className="flex items-start gap-2">
                 <span className="text-success mt-0.5">&#10003;</span>
-                <span>Local delta sync so developers only enrich uncommitted changes</span>
+                <span>Local delta sync for uncommitted changes</span>
               </li>
               <li className="flex items-start gap-2">
                 <span className="text-success mt-0.5">&#10003;</span>
-                <span>Priority support channel</span>
+                <span>Priority support</span>
               </li>
             </ul>
             <div className="mt-4 flex items-center gap-3">
@@ -173,19 +164,15 @@ export default function Page() {
           <div className="rounded-xl border border-border bg-surface p-6">
             <div className="flex items-center justify-between">
               <div className="text-sm font-semibold text-text-muted uppercase tracking-wide">Enterprise</div>
-              <div>
-                <span className="text-2xl font-bold">$24</span>
-                <span className="text-text-muted text-sm ml-1">/ seat / month</span>
-              </div>
+              <div className="text-lg font-semibold text-text-muted">Coming soon</div>
             </div>
             <p className="mt-3 text-sm text-text-muted">
-              Coming soon. Annual billing, 15-seat minimum. Deploy inside your own VPC or air-gapped
-              network with centralized access controls and dedicated rollout support.
+              Deploy inside your own VPC or air-gapped network with centralized access controls.
             </p>
             <ul className="mt-4 space-y-2 text-sm">
               <li className="flex items-start gap-2">
                 <span className="text-success mt-0.5">&#10003;</span>
-                <span><strong>Everything in Teams</strong>, plus enterprise controls</span>
+                <span><strong>Everything in Teams</strong></span>
               </li>
               <li className="flex items-start gap-2">
                 <span className="text-success mt-0.5">&#10003;</span>
@@ -197,15 +184,11 @@ export default function Page() {
               </li>
               <li className="flex items-start gap-2">
                 <span className="text-success mt-0.5">&#10003;</span>
-                <span>Air-gapped deployment inside your own infrastructure</span>
+                <span>Air-gapped deployment</span>
               </li>
               <li className="flex items-start gap-2">
                 <span className="text-success mt-0.5">&#10003;</span>
-                <span>Named contact and monthly office hours</span>
-              </li>
-              <li className="flex items-start gap-2">
-                <span className="text-success mt-0.5">&#10003;</span>
-                <span>Setup: remote included · on-site from $3,500 · air-gapped quoted</span>
+                <span>Dedicated contact, rollout assistance, and monthly office hours</span>
               </li>
             </ul>
             <div className="mt-4 flex items-center gap-3">
@@ -223,33 +206,33 @@ export default function Page() {
         <div className="mt-16 max-w-3xl mx-auto">
           <h2 className="text-2xl font-bold text-center">How Team Sync Works</h2>
           <p className="mt-4 text-text-muted text-center">
-            Planned for Teams and Enterprise: your CI/CD pipeline builds the code index once, and every developer syncs it locally.
+            Planned for Teams and Enterprise. Build the index once in CI/CD and sync it to every developer.
           </p>
           <div className="mt-8 grid gap-6 sm:grid-cols-3">
             <div className="text-center">
               <div className="text-3xl">1</div>
               <p className="mt-2 font-semibold">Build once</p>
               <p className="mt-1 text-sm text-text-muted">
-                A headless CI/CD job runs after merges to <code className="text-xs bg-surface-raised px-1 py-0.5 rounded">main</code> and builds the structural graph, embeddings, and module summaries.
+                A headless CI/CD job runs after merges to <code className="text-xs bg-surface-raised px-1 py-0.5 rounded">main</code> and builds the graph, embeddings, and summaries.
               </p>
             </div>
             <div className="text-center">
               <div className="text-3xl">2</div>
               <p className="mt-2 font-semibold">Store centrally</p>
               <p className="mt-1 text-sm text-text-muted">
-                Index artifacts upload to your S3-compatible bucket. Cloudflare R2 (zero egress), AWS S3, and MinIO all work.
+                Artifacts upload to your S3-compatible bucket (Cloudflare R2, AWS S3, or MinIO).
               </p>
             </div>
             <div className="text-center">
               <div className="text-3xl">3</div>
               <p className="mt-2 font-semibold">Sync locally</p>
               <p className="mt-1 text-sm text-text-muted">
-                Each developer&apos;s SourcePrep downloads the latest baseline on startup. Only uncommitted local edits are re-enriched on the machine.
+                Each developer downloads the latest baseline on startup and only enriches local edits.
               </p>
             </div>
           </div>
           <p className="mt-6 text-center text-xs text-text-muted">
-            Today, synced index artifacts include source content by default; a strip-source-content mode is wired for the client path and planned for the headless CI uploader.
+            Synced index artifacts include source content by default; strip-source-content mode for headless CI is planned.
           </p>
         </div>
 
@@ -259,8 +242,8 @@ export default function Page() {
         <div className="mt-16 text-center space-y-4">
           <h2 className="text-xl font-semibold">Every plan includes</h2>
           <div className="flex flex-wrap justify-center gap-x-8 gap-y-2 text-sm text-text-muted">
-            <span>Private by Design: your context index stays under your control</span>
-            <span>Runs on local/private LLMs (Ollama) or cloud/BYOK APIs (Ollama Cloud, Anthropic, OpenAI, Google)</span>
+            <span>Local-first indexing</span>
+            <span>Local Ollama or BYOK cloud APIs</span>
             <span>macOS &amp; Windows (Linux planned)</span>
             <span>MCP integration</span>
           </div>
