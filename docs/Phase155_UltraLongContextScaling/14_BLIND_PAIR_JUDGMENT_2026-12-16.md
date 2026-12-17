@@ -28,7 +28,8 @@ The short version:
   `0c75e0c1`.
 * The prompt for code rows had no relation label for a test or an import, and
   the baseline filed 18 links between a test and its module as `documented_by`.
-  Fixed after the judgment in `d29af7b9`.
+  Fixed after the judgment in `d29af7b9`, and doc rows got labels of their
+  own in `cd0e6701`.
 * The pair does not show that the SubQ model writes better rows than deepseek.
   It shows that a rewritten row is preferred to one that was not rewritten, and
   that the SubQ run had 40 more of them.
@@ -309,10 +310,23 @@ two prompts. Nothing downstream limits the label: the answer schema leaves it a
 free string and a stored row keeps the label as written, so the SubQ run's
 other labels were kept as they were.
 
-The prompts for doc rows still offer the four earlier labels, and from a
-document's side `documented_by` reads backwards: the baseline has a document
-"documented by" the script it describes. That prompt is unchanged. No run has
-used the added labels.
+The prompts for doc rows offered the same four labels, and from a document's
+side three of them read backwards. Across the eleven saved captures, the
+doc rows carry 88 distinct links labelled something other than `references`.
+Apart from four that say `referenced`, a variant of `references`, none fits its
+label: a guide "documented by" the code it describes, SECURITY.md "configured
+by" the config it explains, a README "built by" the test runner it names. The
+nearest to a fit, DESIGN.md "built by" `scripts/sync_design_tokens.mjs`, is
+wrong too: that script writes only the two stylesheets and checks DESIGN.md
+against the tokens.
+
+Commit `cd0e6701` gives both prompts for doc rows their own labels: `documents`
+(the document describes the target), `built_by` (the target generates the
+document) and `references`, again from one constant in
+`src/prep/core/batch_prompts.py`, and says they read from the document to the
+target. The single-file doc prompt had no guidance on cross references before.
+The prompts for the reference corpus and for system configuration keep their own
+labels. No run has used the added labels.
 
 ### Not established
 
