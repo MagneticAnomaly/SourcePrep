@@ -1,7 +1,8 @@
 # Docs Site and Cross-Web Readiness Audit Plan (2026-12)
 
 > **Scope:** `websites/apps/docs` (`docs.sourceprep.io`, 33 routes, `src/config/docs.ts`, `src/app/ClientLayout.tsx`, `src/components/ConceptPageShell.tsx`, `src/components/demos.tsx`, `src/components/cli-demos.tsx`, `src/components/demo-data.ts`, `next.config.js`, `src/app/sitemap.ts`), shared `@prep/ui` (`packages/ui/src/`) across all 5 monorepo consumers, sibling web properties (`websites/apps/marketing`, `websites/apps/payments`, `websites/apps/support`), inbound deep links (`src/`, `packages/`), and repo markdown (`README.md`, `docs/CLI.md`, `docs/API.md`).
-> **Status:** Stage 1 Audit and Cross-Web Readiness Complete — Pending Eric's Sign-Off Before Execution.
+> **Status:** Approved for §7.7 Execution (2026-12-17) | **Base Commit:** `01046cff0`
+> **Review (2026-12-17):** Findings spot-checked and execution plan revised in [§7](#7-review-feedback-and-recommendations-2026-12-17), with locked decisions and deferred follow-up TODOs recorded in [§7.8](#78-locked-decisions-and-deferred-out-of-scope-todo-list-2026-12-17).
 > **Companion Records:** [MARKETING_SITE_AUDIT_2026-12.md](./MARKETING_SITE_AUDIT_2026-12.md), [2026-12-17-docs-site-audit-methodology-handoff.md](./handoffs/2026-12-17-docs-site-audit-methodology-handoff.md), [2026-10-31-docs-site-copy-review.md](./handoffs/2026-10-31-docs-site-copy-review.md), [DOCS_OSS_HANDOFF_PROMPT_2026-07-19-PASS4.md](./Phase142_OSS-First/DOCS_OSS_HANDOFF_PROMPT_2026-07-19-PASS4.md), [MARKETING_NAV_CANONICAL.md](./MARKETING_NAV_CANONICAL.md).
 
 ---
@@ -20,7 +21,7 @@ This Stage 1 audit and cross-web readiness pass covers all 33 routes under `webs
 | **Bucket C (Orphaned / Duplicate / Misplaced / Nav Hygiene)** | `/guides/model-advisor`, `/guides/team-sync`, `/guides/enterprise-deploy`, `/getting-started` + `/getting-started/quick-start`, `/mcp/paperclip` (`2A`–`2F`) | 6 primary |
 | **Bucket D (Factual Drift, Broken Links, Demos & A11y)** | `/search`, `/getting-started/installation`, `/dashboard`, `/dashboard/projects`, `/cli`, `/cli/commands`, `/cli/config`, `/guides/codebase-audit`, `/mcp`, `/mcp/terminal` (`3A`–`3L`) | 10 primary |
 | **Diátaxis purity** | Pure single-type (10), mostly single-type with minor leaks (3), mixed multi-quadrant or widget (20) | 10 / 3 / 20 |
-| **Critical docs & `@prep/ui` defects** | Nested `<main>` landmarks on 32/33 docs routes (plus `payments`, `support`, and `marketing/research`); obsolete pre-Phase-150 dashboard doc (`panelRegistry.ts` breaks 5 `#anchor` links); missing 7th MCP tool `prep_projects`; broken Claude Code and OpenAI Codex configs in `mcpSetup.ts`; 7 core/admin/CI (plus 4 `trust` subcommands) + 14 agent CLI commands missing; 31 aliased `demo-scripts.ts` demos all playing `claudeDesktopDemo` (32 authentic scripts restorable from `demo-variants.ts`); 17 dead `SourcePrep-deploy` and `ghcr.io` links; E5/E13 false offline license claim; LLMLingua-2 remnants in docs and `researchSources.ts`; 8 vs 15+ AST language overclaim; `support/src/lib/github.ts` wrong `REPO_OWNER`; `0` `<th scope="col">` attributes across 93 `<th>` elements (14 docs pages) | See §2 (`3A`–`3L`) and §4 |
+| **Critical docs & `@prep/ui` defects** | Nested `<main>` landmarks on 32/33 docs routes (plus `payments`, `support`, and `marketing/research`); obsolete pre-Phase-150 dashboard doc (`panelRegistry.ts` is legacy/non-live per §7.3.1); missing 7th MCP tool `prep_projects`; broken Claude Code and OpenAI Codex configs in `mcpSetup.ts`; 7 core/admin/CI (plus 4 `trust` subcommands) + 14 agent CLI commands missing; intentional single-demo aliasing in `demo-scripts.ts` paired with 6 mismatched docs captions (§7.3.3); 17 dead `SourcePrep-deploy` and `ghcr.io` links; E5/E13 misleading offline-activation / `"Available"` deployment wording and `Phase 146` ref (§7.3.2); LLMLingua-2 remnants in docs and `researchSources.ts`; 8 vs 15+ AST language overclaim; `support/src/lib/github.ts` wrong `REPO_OWNER`; `0` `<th scope="col">` attributes across 93 `<th>` elements (14 docs pages) | See §2 (`3A`–`3L`), §4, and §7.3 |
 
 ---
 
@@ -557,3 +558,154 @@ Each Wave 2 worker handles `<main>` unwrapping, `<th scope="col">`, heading hier
      * `0` links to pruned `sourceprep.io` routes, dead `SourcePrep-deploy` / `ghcr.io` URLs without approved planned framing, or orphan `/guides/model-advisor`
      * `0` `<th>` missing `scope="col"` and `0` duplicate HTML `id` attributes
   3. **Live daemon and browser QA (`:3001` / `:3010`):** Verify how-to commands against running `:8400` daemon; start docs on `:3001` (`npx next dev -p 3001`) and inspect desktop (`1440x900`) and mobile (`375x812`) viewports across `/`, `/search`, `/troubleshooting`, `/getting-started/*`, `/dashboard/*`, `/cli/*`, `/how-it-works/*`, `/guides/*`, and `/mcp/*`, verifying `0` console/page errors, `document.querySelectorAll('main').length === 1`, `scrollWidth <= innerWidth`, valid heading hierarchy, and visual inspection via `read_file`.
+
+---
+
+## 7. Review feedback and recommendations (2026-12-17)
+
+This section reviews sections 1 to 6 above. It was written after reading the whole plan and re-checking a sample of its claims against the working tree at `01046cff` (plus the uncommitted Phase 155 edits, which do not touch any file this plan names). Nothing outside this document was edited.
+
+### 7.1 Summary
+
+The audit is reliable as a record of findings. I re-checked about 25 of its `file:line` claims and every one pointed at the right place (list in 7.2). Three findings are described more strongly than the code supports (7.3), and seven things are missing (7.4).
+
+The execution plan in sections 5 and 6 should not run as written. Its waves are ordered by file ownership, which avoids merge conflicts but puts a broken Claude Code setup instruction in the same queue as emoji removal. Several steps also depend on work scheduled in a later wave (7.5). Section 7.7 proposes a different order.
+
+Recommended sign-off: accept sections 1 to 4 as the findings record with the corrections in 7.3, and replace section 6 with the sequence in 7.7 after settling the decisions in 7.6.
+
+### 7.2 What was re-checked
+
+Confirmed as stated:
+
+* 33 `page.tsx` routes under `websites/apps/docs/src/app/`.
+* 40 `@app.command` registrations in `src/prep/cli.py` plus the `trust` sub-app with four subcommands (`cli.py:2212-2267`), which matches "41 top-level".
+* Seven tools in `_CORE_TOOLS`, with `readOnlyHint: False` on `prep_observe` (`mcp_tools.py:398`) and `prep_concepts` (`:513`).
+* The `prep_concepts` dispatch at `mcp/server.py:5012-5026` does not pass `concept_id`, `question_id` or `answer`, which `tool_concepts` accepts at `:2247-2249`.
+* `chunk_code()` splits by character count (`chunking.py:315`), and `index.py:613` is its only caller. No Rust chunker is called from `src/prep`.
+* `KNOWN_OLLAMA_MODELS["manutic/nomic-embed-code"]` has no `query_prefix` (`embedder.py:64`).
+* `mcpSetup.ts:43-52` (Claude Code), `:58-66` (Codex) and `:75` (Gemini CLI) read as quoted.
+* Nested `<main>`: `DocsLayout.tsx:71`, `ClientLayout.tsx:62`, `ConceptPageShell.tsx:67`, and 24 page files that contain their own `<main>`.
+* `docs.ts:60` and `:64-69` list `/guides/team-sync` twice.
+* `lemon_squeezy.py:41-42` sets the 7-day validation interval and 30-day grace period.
+* `cli.py:1443` (`prep.io/pricing`), `sarif_exporter.py:27` (`prep.dev`), `feature_gate.py:224` (`sourceprep.io/settings`).
+* `support/src/lib/github.ts:4` has `REPO_OWNER = 'EricBintner'`. `origin` is `MagneticAnomaly/SourcePrep` and every other link in the support app uses that owner, so the proposed fix points the right way.
+* The docs app is not a static export and deploys through `@netlify/plugin-nextjs`, so the `redirects()` entries in `next.config.js` work and a new 308 for `/guides/model-advisor` will too.
+
+Not re-checked: the typecheck baseline in 4.4, the contrast ratios in `3K`, most of the copy-level line references in Bucket B, the `README.md` line references in 4.3, and the sibling-site findings other than `github.ts`.
+
+### 7.3 Corrections to findings
+
+1. The `panelRegistry.ts` anchor links are not on a live surface. `PANEL_REGISTRY` is imported only by `packages/ui/src/index.ts`, `packages/ui/.storybook/preview.tsx` and `FullDashboard.stories.tsx`. Nothing under `src/prep/dashboard/src` references `PanelChrome`, `ModularDashboard` or the registry (the only match is a comment in a hook test). The `advisor` panel at `:320-330` is also `devOnly: true`. `AIModelsSettings` has the same status, as 4.2 already says: its only consumers are the docs demos. So "`panelRegistry.ts` breaks 5 `#anchor` links" should come out of the critical-defects row of the scorecard, and the Wave 0 item "align `/dashboard#*` anchors" is work on legacy code. The open question is whether to delete the legacy stack (`ModularDashboard`, `PanelChrome`, `panelRegistry.ts`, `AIModelsSettings`) or keep it for Storybook. The anchors matter only if a beta build from before Phase 150 is still installed somewhere, which Eric can answer and the repo cannot.
+
+2. `E5`/`E13` is a wording problem more than a false claim. `enterprise-deploy/page.tsx:248` says the GPU image sends no telemetry, which is a different claim from license validation. Line `:252` is in the future tense ("will be Ed25519-signed", "coming with the Phase 146 crypto refresh"). The audit did not establish whether the headless image performs Lemon Squeezy validation at all. The fix is still needed, because the bolded lead-in "Offline license activation." reads as a shipped capability, the table at `:275-303` marks unshipped deployment modes "Available", and the Phase reference is internal. Describe it that way in the scorecard.
+
+3. The single-demo aliasing is intentional. The comment at `demo-scripts.ts:60-65` says each legacy export points at the canonical Claude Desktop demo "so all surfaces show the same interaction". The defect is that six docs captions describe a different interaction than the one that plays. Restoring 32 scripts and two renderers reverses an earlier decision, so it belongs in section 5 as a question for Eric and not in Wave 0 as a default.
+
+4. The `E12` embedder change is smaller and safer than "fix `embedder.py:64`" suggests, but it is a retrieval change. `document_prefix` for `nomic-embed-code` is the empty string, so adding the missing `query_prefix` to the `manutic/` entry changes only how queries are embedded. Stored vectors stay valid and no reindex is needed. Ranking will change for anyone on that model, so it needs a before/after retrieval check and a test. Define the `manutic/` entry from the base entry so the two cannot diverge again. Separately, changing the slug in `llm-presets.ts:28` changes which model the UI configures; check whether a changed embedding model name is treated as provenance drift and triggers a rebuild before changing it.
+
+### 7.4 Gaps
+
+1. The "all tools are read-only" claim comes from the product, and the plan corrects only two downstream copies (the Gemini CLI note in `mcpSetup.ts:75` and the `/mcp` page). The same sentence is in the MCP server's own instructions (`mcp/server.py:254,261`), in the rules generator that writes every client project's `AGENTS.md` (`rules_generator.py:626,718,723,888`), and in this repo's `CLAUDE.md`. It sits next to advice to auto-approve all SourcePrep tools and a Gemini config with `trust: true`. Pick one sentence, for example "SourcePrep never edits your source files or runs commands; `prep_observe` and `prep_concepts` save notes to SourcePrep's own local store", and change it in the generator and server instructions first. The docs then quote it.
+
+2. Phase 154 already owns the Claude Code config fix, with more scope than this plan gives it. `docs/Phase154_ClaudeCode-Client-Alignment/10_IMPLEMENTATION_PLAN.md:408-412` (items 4A.1 to 4A.5, all unchecked) covers `src/prep/mcp_config.py:81-86`, `mcpSetup.ts`, `docs/MCP_ONBOARDING.md:38-62`, the tracked `.claude/mcp.json`, and merging the two config tables into one registry. `mcp_config.py:81-86` still emits `.claude/mcp.json` with a `servers` key today. If Wave 0 patches only `mcpSetup.ts`, the docs site will say `.mcp.json` while `prep mcp-config` and `GET /mcp/config` keep printing the wrong file. Item 4A.5 also says to settle the Codex and Windsurf entries against each vendor's documentation before correcting them (its Q46). The Codex correction in `3B` (`~/.codex/config.toml`, `codex mcp add`) cites no source in this repo, so it should go through that check too.
+
+3. `docs/CLI.md` and `docs/API.md` are not in the public mirror. `tools/build_public_mirror.py:62-80` allowlists `README.md` and `docs/assets` and nothing else under `docs/`. `README.md:66` and `:259` both send readers to `docs/CLI.md`, which will not exist in the public repo. This changes Decision 11: `README.md` is public and should be fixed in this pass, while the other two files are workshop-only and can be retired in favor of links to `docs.sourceprep.io/cli/commands`. Maintaining three hand-written CLI references is how the current drift happened.
+
+4. Nothing in the plan prevents the drift from coming back. The 41-command reconciliation, the seven-tool list and the env var table will be stale again after the next CLI change. Two small tests would catch most of it: one that fails when a command registered on the Typer app has no entry in `/cli/commands`, and one that compares the tool names in `packages/ui/src/config/mcpTools.ts` with `_CORE_TOOLS`. Generating the command reference from Typer's own metadata would be better still, and would make Decision 9 moot.
+
+5. The Wave 3 hygiene greps cannot reach zero as scoped. `Phase\s*[0-9]+` has 393 matches in 72 files under `packages/ui/src` today, nearly all code comments. `epistemic` appears in 26 files there, and it is a real identifier that reference pages have to name (`trace_epistemic.jsonl`, `BuildType.EPISTEMIC` in `pipeline/stages.py`, the `EPISTEMIC_DOC` batch cap). Scope the greps to text that renders: the docs app's `src/`, plus the specific `@prep/ui` files listed in 4.2. For the dead codenames, `build_public_mirror.py:196-200` already runs a `codrag` and `RunPrep` content gate over everything that ships publicly. Use that gate as the check. The two `CoDRAG` story fixtures noted in 4.2 would trip it unless allowlisted, which is a publishing blocker independent of this plan.
+
+6. There is no priority order. The plan's own findings include several that break a reader's setup or misstate what happens to their data, and they are scheduled alongside heading-case fixes. A first tier is proposed in 7.7.
+
+7. Decision 3D is at risk of overcorrecting. `3J` says all five "no LLM" statements in the docs refer to deterministic operations, and 1.1 says the index, graph and ONNX embeddings are local. Those statements are true and useful to a reader who has not set up Ollama yet. Keep statements scoped to a step ("this step does not call an LLM") and remove only claims that the product as a whole runs without one. A docs page should not trade a true sentence for a positioning line.
+
+8. The audit is not pinned to a commit. It carries several hundred line references, and Waves 0 and 1 edit `demos.tsx`, `docs.ts` and most of the `@prep/ui` files those references point into. Record the base commit in the header, and tell workers to locate each finding by the quoted string, using the line number only as a hint.
+
+### 7.5 Problems in the execution blueprint
+
+1. Wave 1 deletes `guides/model-advisor/page.tsx`, and Wave 2's `docs-guides` worker is supposed to port its lines `:785-791` into `/guides/models`. Port first, or put the text in the worker's brief.
+
+2. Wave 0 aligns `panelRegistry.ts` anchors to a `/dashboard` page that Wave 2 has not written yet. Per 7.3 item 1 this may not be needed at all. If it is, fix the list of anchor IDs before either wave.
+
+3. Section 4.5 moves content between files owned by different Wave 2 workers, who run in parallel and cannot see each other's edits. Embedding setup moves from `how-it-works/embeddings` to `guides/models`, `#initialize` moves from `how-it-works/indexing` to Quick Start, and three endpoint blocks move to `/cli/config`. The source worker deletes while the destination worker writes from line ranges that may already be gone. Do the moves destination-first in one serial pass before the parallel rewrites, or give each destination worker the source text and hold the deletions for a later pass.
+
+4. A new `/cli/api` route needs entries in `docs.ts` and `sitemap.ts`, both owned by the Wave 1 worker, which has finished by the time Wave 2 creates the page. Settle Decision 4 before Wave 1.
+
+5. Wave 1 cleans `demos.tsx` and `cli-demos.tsx` while the 32 pages that import from them are untouched until Wave 2. Removing or renaming an export fails the Wave 1 typecheck gate. Rule for Wave 1: change contents, keep export names. Remove unused exports after Wave 2.
+
+6. The `backend-parity` worker puts product behavior changes into a docs pass. The `prep_concepts` forwarding bug is real and should be its own change with a test that calls the dispatch with `concept_id`, `question_id` and `answer`. The embedder change should be its own change too (7.3 item 4). The four wrong-URL fixes are safe to bundle.
+
+7. `main` has uncommitted Phase 155 work in `src/prep/core/group_reasoning.py` and two test files. Run this on a branch or worktree with one commit per wave, so a shared-workspace swarm cannot sweep those edits into a docs commit. `netlify.toml:8` deploys only when the tip commit message contains `[deploy]`, so nothing reaches the live sites until a commit is tagged that way on purpose.
+
+8. Stage 0 runs `npx -y modern-web-guidance@latest` in every worker. That executes whatever the latest published version is, without a prompt, on a machine holding the workshop repo. I could not confirm what the package is from this repo. Pin a version that has been looked at, or copy the guidance it produces into the repo once.
+
+9. The `/dashboard` rewrite should be written against the running dashboard at `:5174`, with screenshots, and not from `App.tsx` and `WorkspaceShell.tsx` line references. The same worker also owns the 41-command CLI reference; that is two of the largest items in the plan in one brief. Split them.
+
+10. For Wave 3 QA, add a link check over the built site that resolves internal `href`s and `#anchor`s, since 4.5 moves about 15 sections, and run axe in the browser pass instead of grepping for `scope="col"`. Header cells in a simple table's first row are already associated with their columns by assistive technology, so the 93 `<th>` edits are the lowest-value item in `3L`.
+
+### 7.6 Recommendations on the decisions in section 5
+
+Three decisions are missing and gate others, so they come first.
+
+* 0a. When does `MagneticAnomaly/SourcePrep` become public? `3B` says its paths are valid "once published". Source-build instructions on the installation page (`3D`), the GitHub Discussions link in Decision 5, and the tree link on `/mcp/paperclip` all send readers to that repo.
+* 0b. Delete the legacy `ModularDashboard` stack or keep it (7.3 item 1).
+* 0c. The single sentence that replaces "all tools are read-only" (7.4 item 1).
+
+On the eleven listed:
+
+1. Model advisor: agree with delete plus 308. Do not repoint `panelRegistry.ts:327` to `/guides/codebase-audit`; the panel is dev-only and the registry has no live consumer, so clear the `docsUrl` or delete the entry under 0b.
+2. Team sync and enterprise deploy: prefer Alternative A (out of the sidebar, URLs kept with a planned banner). A how-to whose first command is a `docker pull` of an unpublished image is worse than no page in the nav. Whichever option is chosen, state that `strip_source_content` defaults to `False`, because the page currently lets a reader assume source stays out of sync uploads.
+3. Getting started: agree with the recommended option.
+4. Diátaxis splits: agree with the splits. Do not put HTTP endpoints on `/cli/config`; an API section under a CLI config page will not be found, and three endpoints out of the daemon's full set is not a reference. `docs/API.md` is stale, so there is no checked source to write one from yet. For this pass, cut the endpoint blocks down to a sentence each and defer the API reference until it can be generated from the daemon's OpenAPI schema. For the model table, import the list from `llm-presets.ts` into the pages instead of locking four hand-copied tables.
+5. Support URL: agree. Hold the GitHub Discussions link until 0a.
+6. How-it-works shell: agree. Derive prev/next from `docs.ts` so the order has one source.
+7. `@prep/ui` scope: take the Alternative and defer demo restoration (7.3 item 3). In this pass, fix or remove the captions that describe a different demo, and remove the demos listed in 4.2 as "must replace".
+8. Search: take the Alternative for this pass. Relabeling a 30-title filter costs one line; a build-time index is its own task.
+9. Paperclip and agent commands: agree with the Alpha banner and the install-path fix. For the 14 commands, list names with one-line descriptions under an Alpha heading and point to `--help`. Hand-documenting flags for alpha commands is the part most likely to drift, unless the reference is generated (7.4 item 4).
+10. Sibling sites: split it. The correctness items go in the first tier (7.7). The parity and cosmetic items can follow.
+11. Repo markdown: `README.md` in this pass; retire `docs/CLI.md` and `docs/API.md` (7.4 item 3).
+
+### 7.7 Suggested sequence
+
+1. Settle decisions 0a to 0c, 2, 4 and 7. The rest can be decided while work proceeds.
+
+2. First change, small and independent of every Diátaxis decision: the findings that break a setup or misstate data handling, licensing or what is for sale.
+   * Phase 154 items 4A.1 to 4A.3 for the Claude Code config (generator, `mcpSetup.ts`, onboarding doc).
+   * The read-only wording, at the generator and server first.
+   * `/guides/codebase-audit`: `scan` versus `verify`, and the `synthesize` and `auto_config.finalize` claims (`3G`).
+   * `/getting-started/installation`: beta status and the source-build path, subject to 0a (`3D`).
+   * `/mcp`: add `prep_projects`.
+   * Team sync and enterprise deploy: the `strip_source_content` default, the "Available" cells, the license wording (`3H`).
+   * `support/src/lib/github.ts:4`, the Team card on `payments/page.tsx:37`, the SSO and audit-log tier placement on `marketing/pricing` and `marketing/faq`, and the unreachable success state on `payments/recover`.
+   * The four wrong outbound URLs in 4.1.
+
+3. Second change, mechanical: nested `<main>`, duplicate IDs, missing `metadata`, unused imports. One worker can do all 33 routes with the same edit, verified by `document.querySelectorAll('main').length === 1` on every route.
+
+4. Third, the `/dashboard` rewrite against the live UI, on its own.
+
+5. Fourth, the content moves from 4.5, destination-first and serial. After that, the per-route-group rewrites can run in parallel as section 6 describes, with the export-name rule from 7.5 item 5.
+
+6. Add the two drift tests from 7.4 item 4 before the CLI and MCP reference rewrites, so those rewrites finish when the tests pass.
+
+7. Last: `README.md`, the remaining sibling-site parity items, and QA with the link check added.
+
+The `prep_concepts` forwarding fix and the embedder prefix change are product fixes. Track them outside this plan.
+
+### 7.8 Locked Decisions and Deferred Out-of-Scope TODO List (2026-12-17)
+
+Eric approved executing the §7.7 priority sequence in an isolated git worktree (`docs/web-content-update-2026-12`) with the following locked decisions:
+
+* **`0a` (`MagneticAnomaly/SourcePrep` mirror launch):** Mirror launches right after this web pass — include `https://github.com/MagneticAnomaly/SourcePrep` source-build and tree URLs now, and hold GitHub Discussions links until live (point Support links to `https://sourceprep.io/support`).
+* **`0b` (Legacy `ModularDashboard` stack):** Defer deleting `ModularDashboard`, `PanelChrome`, `panelRegistry.ts`, and `AIModelsSettings` out of scope (tracked in the Deferred TODO List below); clear `panelRegistry.ts:327` `docsUrl`, repoint `AIModelsSettings.tsx:1228` -> `https://docs.sourceprep.io/guides/models`, and skip dead `/dashboard#*` anchor alignment.
+* **`0c` (Canonical MCP read-only / local-store sentence):** `"SourcePrep never edits your source files or runs shell commands; prep_observe and prep_concepts save notes to SourcePrep's own local store."` Applied across `src/prep/mcp/server.py`, `src/prep/core/rules_generator.py`, `packages/ui/src/config/mcpSetup.ts`, and `/mcp`.
+* **§7.6 `#1`–`#11`:** Delete `/guides/model-advisor` + `308` -> `/guides/models`; pull `/guides/team-sync` and `Deployment` out of the `docs.ts` sidebar while keeping both URLs live with `"Planned — Not Yet Available"` banners and documenting `strip_source_content = False`; keep `/getting-started` (orientation) + `/getting-started/quick-start` (Tutorial); execute §4.5 Diátaxis splits, trim HTTP endpoint blocks to 1 sentence each, and import model presets from `llm-presets.ts`; point Support links to `https://sourceprep.io/support`; keep `ConceptPageShell` full-width layout with prev/next derived from `docsSidebar`; defer demo restoration and fix/replace mismatched docs demos & captions; relabel `/search` placeholder to `"Filter documentation pages..."` with an accessible `<label>`; keep `/mcp/paperclip` with Alpha (`0.1.0`) banner, Apache-2.0 `README.md`, and 1-line Alpha agent CLI entries pointing to `--help`; run §7.7 Tier-1 sibling fixes first and parity/landmark fixes in Wave E while keeping `marketing/heroes/*.tsx` frozen; rewrite `README.md` and retire workshop-only `docs/CLI.md` and `docs/API.md`.
+
+#### Deferred Follow-Up Engineering TODO List (Out of Scope for This Pass)
+
+1. **Legacy `ModularDashboard` stack audit & retirement:** Investigate whether any pre-Phase-150 beta installations or Storybook stories still depend on `ModularDashboard`, `PanelChrome`, `panelRegistry.ts`, and `AIModelsSettings`; retire them and migrate docs `DemoAIModelsSettings` to `AIModelsPanel` when safe.
+2. **`prep_concepts` MCP dispatch forwarding fix (`src/prep/mcp/server.py:5012-5026`):** Forward `concept_id`, `question_id`, and `answer` from `args` to `tool_concepts()` with unit test coverage.
+3. **`E12` `manutic/nomic-embed-code` prefix & slug alignment (`src/prep/core/embedder.py:64`, `packages/ui/src/lib/llm-presets.ts:28`):** Derive `manutic/nomic-embed-code` from `nomic-embed-code` for `query_prefix`, run retrieval before/after checks with tests, and verify whether updating `llm-presets.ts:28` triggers embedding provenance drift.
+4. **Generated HTTP API Reference for `docs.sourceprep.io`:** Generate a complete API reference from the daemon's OpenAPI schema rather than hand-maintaining endpoint snippets.
+5. **Storybook demo restoration evaluation:** Evaluate restoring `TerminalDemoRenderer`, `IDEDemoRenderer`, and the 32 `demo-variants.ts` scripts into `demo-scripts.ts` in a dedicated `@prep/ui` pass.
+6. **Build-time full-text search index:** Evaluate replacing `/search`'s 30-title filter with a build-time index covering page descriptions, CLI commands, and MCP tool names.
+7. **Post-mirror launch follow-up (`0a`):** Re-enable `https://github.com/MagneticAnomaly/SourcePrep/discussions` links once `MagneticAnomaly/SourcePrep` goes live.
