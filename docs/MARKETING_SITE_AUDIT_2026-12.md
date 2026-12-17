@@ -154,3 +154,16 @@ SourcePrep was **never designed to run without an LLM**. Any "no-LLM pipeline" f
 
 ### Wave 3 — Integration, Build, Hygiene & Visual QA
 - Merge all worker changes cleanly into the workspace, rebuild `@prep/ui`, run `tsc --noEmit` and production builds (`marketing`, `docs`, `storybook`), verify zero dead links / zero `Phase#` leaks / zero banned copy patterns, and inspect rendered desktop & 375px mobile screenshots of the updated marketing site.
+
+---
+
+## 7. Completion Record (2026-12-17)
+
+All code and copy tracks from the 2026-12 audit are now complete on `main`:
+
+1. **Yale Broadsheet Restoration & Second-Audit Polish:** Restored the 4-chapter Yale Broadsheet editorial grid (`YaleBroadsheet`, `EpistemicLens`, `DiagnosticWorkbench`, `MemorySystemPlate`, `ProtocolMatrix`) plus `QueryContextLedger` and `EnrichmentScalingLedger` with zero card walls while keeping `YaleHero` frozen. Added interactive accessible archetype tabs and pause controls to `EnrichmentScalingLedger`, reconciled Chapter 1 token numbers (`~1.5K` single lookup vs `5K–12.5K` assembly), removed internal telemetry jargon (`Atlas Routing`, `Role-Aware Context`, `~64:1 read-to-write bottleneck`), fixed `AnimatedDesktop` streaming code pills and sidebar truncation, unified `Devin Desktop` metadata naming, fixed WCAG duplicate `<main>` landmarks across marketing routes, and updated X links to `https://x.com/SourcePrep`.
+2. **Track 1 (`/compare` & `CompetitorMatrix` Overhaul):** Replaced legacy `bloop` / hover-tooltip / wheel-hijacking matrix and the 4-card `"Companion, not a framework"` wall with a semantic Yale Broadsheet comparison table covering 6 active 2026 peers (`Claude Code`, `Cursor`, `Augment Code`, `Greptile`, `Serena`, `GitNexus`) and an open 2-column `"Where each tool wins"` trade-off breakdown grounded in verified 2026 licensing and capabilities.
+3. **Track 2 (`/faq` Trim & Reconciliation):** Collapsed 15 overlapping accordions down to 8 scannable Yale Broadsheet disclosures, reconciled Pro/Teams 7-day Lemon Squeezy revalidation (`api.lemonsqueezy.com` + 30-day offline grace) with `/security`, removed no-LLM and removed LLMLingua-2/BERT claims, and framed local Ollama vs. cloud BYOK consistently.
+4. **Track 3 (`/support`) & Track 4 (`/changelog`):** Restyled `/support` and `/changelog` into the hairline Yale Broadsheet grammar while preserving existing SLAs/channels and avoiding unshipped release-date fabrication. Remaining non-code business decisions:
+   - Confirm whether `support.sourceprep.io` will be reserved strictly for paid/business customers while OSS community users go exclusively to GitHub Discussions/Issues.
+   - Refresh `/changelog` entries with dated milestones once `0.5.0-alpha` / `0.9.0-beta` builds ship publicly.

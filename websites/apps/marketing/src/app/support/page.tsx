@@ -1,119 +1,169 @@
 "use client";
 
-import { Button } from '@prep/ui';
-import { Mail, Book, MessageSquare, AlertTriangle } from 'lucide-react';
+import Link from 'next/link';
+import { ArrowRight } from 'lucide-react';
 import { GITHUB_REPO_URL } from '@/lib/links';
+
+const isDev = process.env.NODE_ENV !== 'production';
+const DOCS_URL = isDev ? 'http://localhost:3001' : 'https://docs.sourceprep.io';
 
 export default function Page() {
   return (
-    <main className="min-h-screen bg-background text-text selection:bg-primary/20">
-      <div className="mx-auto max-w-5xl px-6 py-24">
-
-        {/* Nav Back */}
-        <div className="mb-12">
-          <a href="/" className="inline-flex items-center gap-2 text-sm font-medium text-text-muted hover:text-primary transition-colors">
-            ← Return to Overview
-          </a>
+    <div className="min-h-screen bg-background text-text selection:bg-primary/20">
+      <div className="mx-auto max-w-5xl px-4 sm:px-6 lg:px-8 py-14 md:py-20">
+        <div className="mb-10">
+          <Link
+            href="/"
+            className="font-mono text-xs uppercase tracking-wider text-text-muted hover:text-primary transition-colors"
+          >
+            &larr; Home
+          </Link>
         </div>
 
-        {/* Header */}
-        <div className="mb-16">
-          <h1 className="text-4xl md:text-5xl font-bold tracking-tight text-text mb-6">
-            Support
-          </h1>
-          <p className="text-xl text-text-muted max-w-2xl leading-relaxed">
-            Need help with SourcePrep? Community support on GitHub is open to everyone.
-            Paid plans add direct channels with response targets.
-          </p>
+        {/* Broadsheet Header */}
+        <div className="grid grid-cols-12 gap-x-8 pb-12 border-b border-border">
+          <div className="col-span-12 md:col-span-3 mb-4 md:mb-0">
+            <span className="font-mono text-xs font-semibold uppercase tracking-widest text-primary">
+              SUPPORT
+            </span>
+          </div>
+          <div className="col-span-12 md:col-span-9">
+            <h1 className="font-heading text-4xl sm:text-5xl font-medium tracking-tight text-text leading-[1.1] mb-4">
+              Support
+            </h1>
+            <p className="font-sans text-lg text-text-muted max-w-2xl leading-relaxed">
+              Community support on GitHub is open to everyone. Paid plans add direct channels with
+              defined response targets.
+            </p>
+          </div>
         </div>
 
-        {/* Support Options Grid */}
-        <div className="grid md:grid-cols-2 gap-8 mb-20">
-          
-          <div className="bg-surface border border-border rounded-xl p-8 shadow-sm transition-all hover:shadow-md">
-            <div className="w-12 h-12 bg-primary/10 rounded-lg flex items-center justify-center text-primary mb-6">
-              <Book className="w-6 h-6" />
+        {/* Open 2-Column Hairline Grid (No Cards) */}
+        <div className="grid grid-cols-1 md:grid-cols-2 border-b border-border">
+          {/* Docs */}
+          <section className="py-10 md:pr-10 border-b border-border/60 flex flex-col justify-between gap-6">
+            <div>
+              <span className="font-mono text-xs font-semibold uppercase tracking-widest text-primary block mb-2">
+                DOCS
+              </span>
+              <h2 className="font-heading text-2xl font-medium text-text mb-3">Documentation</h2>
+              <p className="font-sans text-sm text-text-muted leading-relaxed">
+                Browse installation steps, MCP editor setup, architecture guides, and parameter
+                references.
+              </p>
             </div>
-            <h3 className="text-xl font-bold text-text mb-3">Documentation</h3>
-            <p className="text-text-muted mb-6">
-              Check our comprehensive guides, API references, and troubleshooting steps.
-            </p>
-            <Button variant="outline" className="w-full" asChild>
-              <a href="https://docs.sourceprep.io">View Docs</a>
-            </Button>
-          </div>
+            <div>
+              <a
+                href={DOCS_URL}
+                className="inline-flex items-center gap-2 rounded-none border border-border px-5 py-2.5 text-sm font-medium text-text hover:bg-surface transition-colors"
+              >
+                View Docs <ArrowRight className="w-4 h-4" />
+              </a>
+            </div>
+          </section>
 
-          <div className="bg-surface border border-border rounded-xl p-8 shadow-sm transition-all hover:shadow-md">
-            <div className="w-12 h-12 bg-success/10 rounded-lg flex items-center justify-center text-success mb-6">
-              <MessageSquare className="w-6 h-6" />
+          {/* Open Source Community */}
+          <section className="py-10 md:pl-10 md:border-l md:border-border border-b border-border/60 flex flex-col justify-between gap-6">
+            <div>
+              <span className="font-mono text-xs font-semibold uppercase tracking-widest text-primary block mb-2">
+                OPEN SOURCE
+              </span>
+              <h2 className="font-heading text-2xl font-medium text-text mb-3">
+                Community Support
+              </h2>
+              <p className="font-sans text-sm text-text-muted leading-relaxed">
+                Ask setup questions in GitHub Discussions or report reproducible bugs in Issues.
+                Responses are best-effort from the maintainer and community.
+              </p>
             </div>
-            <h3 className="text-xl font-bold text-text mb-3">Community Support</h3>
-            <p className="text-text-muted mb-6">
-              SourcePrep is open source, and support starts on GitHub. Ask questions and share
-              tips in Discussions, report bugs in Issues. Responses are best-effort from the
-              maintainer and the community.
-            </p>
-            <div className="flex gap-4">
-              <Button variant="outline" className="flex-1" asChild>
-                <a href={`${GITHUB_REPO_URL}/discussions`}>Discussions</a>
-              </Button>
-              <Button variant="outline" className="flex-1" asChild>
-                <a href={`${GITHUB_REPO_URL}/issues`}>Issues</a>
-              </Button>
+            <div className="flex flex-wrap gap-3">
+              <a
+                href={`${GITHUB_REPO_URL}/discussions`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-2 rounded-none border border-border px-5 py-2.5 text-sm font-medium text-text hover:bg-surface transition-colors"
+              >
+                Discussions
+              </a>
+              <a
+                href={`${GITHUB_REPO_URL}/issues`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-2 rounded-none border border-border px-5 py-2.5 text-sm font-medium text-text hover:bg-surface transition-colors"
+              >
+                Issues
+              </a>
             </div>
-          </div>
+          </section>
 
-          <div className="bg-surface border border-border rounded-xl p-8 shadow-sm transition-all hover:shadow-md">
-            <div className="w-12 h-12 bg-info/10 rounded-lg flex items-center justify-center text-info mb-6">
-              <Mail className="w-6 h-6" />
+          {/* Paid Plans */}
+          <section className="py-10 md:pr-10 border-b md:border-b-0 border-border/60 flex flex-col justify-between gap-6">
+            <div>
+              <span className="font-mono text-xs font-semibold uppercase tracking-widest text-primary block mb-2">
+                PAID PLANS
+              </span>
+              <h2 className="font-heading text-2xl font-medium text-text mb-3">
+                Paid Plan Support
+              </h2>
+              <p className="font-sans text-sm text-text-muted leading-relaxed mb-4">
+                Paid plans are coming soon, each with a direct support channel:
+              </p>
+              <ul className="font-sans text-sm text-text-muted space-y-2 leading-relaxed">
+                <li>
+                  <strong className="text-text font-semibold">Pro</strong> — email support,
+                  5-business-day response target
+                </li>
+                <li>
+                  <strong className="text-text font-semibold">Teams</strong> — private channel plus
+                  email, 2-business-day response target
+                </li>
+                <li>
+                  <strong className="text-text font-semibold">Enterprise</strong> — dedicated
+                  channel and monthly office hours, negotiated response target
+                </li>
+              </ul>
             </div>
-            <h3 className="text-xl font-bold text-text mb-3">Paid Plan Support</h3>
-            <p className="text-text-muted mb-3">
-              Paid plans are coming soon. Each includes a direct support channel:
-            </p>
-            <ul className="text-text-muted mb-6 space-y-2">
-              <li>
-                <span className="font-semibold text-text">Pro</span> — email support,
-                5-business-day response target
-              </li>
-              <li>
-                <span className="font-semibold text-text">Teams</span> — private channel plus
-                email, 2-business-day response target
-              </li>
-              <li>
-                <span className="font-semibold text-text">Enterprise</span> — dedicated channel
-                and monthly office hours, negotiated response target
-              </li>
-            </ul>
-            <p className="text-text-muted mb-6">
-              Questions about paid plans, or want to hear when they launch?
-            </p>
-            <Button className="w-full shadow-sm" asChild>
-              <a href="mailto:support@sourceprep.io?subject=Paid%20plans">Ask about paid plans</a>
-            </Button>
-          </div>
+            <div>
+              <a
+                href="mailto:support@sourceprep.io?subject=Paid%20plans"
+                className="inline-flex items-center gap-2 rounded-none bg-primary px-5 py-2.5 text-sm font-semibold text-background hover:bg-primary-hover transition-colors"
+              >
+                Ask about paid plans <ArrowRight className="w-4 h-4" />
+              </a>
+            </div>
+          </section>
 
-          <div className="bg-surface border border-border rounded-xl p-8 shadow-sm transition-all hover:shadow-md">
-            <div className="w-12 h-12 bg-warning/10 rounded-lg flex items-center justify-center text-warning mb-6">
-              <AlertTriangle className="w-6 h-6" />
+          {/* Security & Billing */}
+          <section className="py-10 md:pl-10 md:border-l md:border-border flex flex-col justify-between gap-6">
+            <div>
+              <span className="font-mono text-xs font-semibold uppercase tracking-widest text-primary block mb-2">
+                SECURITY &amp; BILLING
+              </span>
+              <h2 className="font-heading text-2xl font-medium text-text mb-3">
+                Security &amp; Billing
+              </h2>
+              <p className="font-sans text-sm text-text-muted leading-relaxed">
+                Direct mailboxes for vulnerability disclosures, license recovery, and legal or
+                billing questions.
+              </p>
             </div>
-            <h3 className="text-xl font-bold text-text mb-3">Security & Billing</h3>
-            <p className="text-text-muted mb-6">
-              For security reports or legal inquiries.
-            </p>
-            <div className="flex gap-4">
-              <Button variant="outline" className="flex-1" asChild>
-                <a href="mailto:security@sourceprep.io">Security</a>
-              </Button>
-              <Button variant="outline" className="flex-1" asChild>
-                <a href="mailto:billing@sourceprep.io">Billing</a>
-              </Button>
+            <div className="flex flex-wrap gap-3">
+              <a
+                href="mailto:security@sourceprep.io"
+                className="inline-flex items-center gap-2 rounded-none border border-border px-5 py-2.5 text-sm font-medium text-text hover:bg-surface transition-colors"
+              >
+                security@sourceprep.io
+              </a>
+              <a
+                href="mailto:billing@sourceprep.io"
+                className="inline-flex items-center gap-2 rounded-none border border-border px-5 py-2.5 text-sm font-medium text-text hover:bg-surface transition-colors"
+              >
+                billing@sourceprep.io
+              </a>
             </div>
-          </div>
-
+          </section>
         </div>
-        
       </div>
-    </main>
+    </div>
   );
 }
