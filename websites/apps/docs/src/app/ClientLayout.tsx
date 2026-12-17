@@ -39,7 +39,7 @@ const footerProps = {
   logo: <img src="/prep-logo.png" alt="SourcePrep" style={{ width: '2.5rem', height: '2.5rem' }} className="rounded" />,
   sections: footerSections,
   socials: {
-    twitter: 'https://x.com/Prep_io',
+    twitter: 'https://x.com/SourcePrep',
     github: 'https://github.com/MagneticAnomaly/SourcePrep',
     email: 'hello@sourceprep.io',
   },

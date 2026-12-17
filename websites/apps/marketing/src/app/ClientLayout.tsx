@@ -52,7 +52,7 @@ export function ClientLayout({ children }: { children: ReactNode }) {
         logo={<img src="/sourceprep-logo.png" alt="SourcePrep" style={{ width: '2.5rem', height: '2.5rem' }} className="rounded" />}
         sections={footerSections}
         socials={{
-          twitter: 'https://x.com/Prep_io',
+          twitter: 'https://x.com/SourcePrep',
           github: GITHUB_REPO_URL,
           email: 'hello@sourceprep.io'
         }}

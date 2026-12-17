@@ -18,7 +18,7 @@ export const Default: Story = {
     productName: 'SourcePrep',
     logo: <img src="/prep-logo.png" alt="SourcePrep" style={{ width: '2.5rem', height: '2.5rem' }} className="rounded" />,
     socials: {
-      twitter: 'https://x.com/Prep_io',
+      twitter: 'https://x.com/SourcePrep',
       github: 'https://github.com/sourceprep',
       email: 'hello@sourceprep.io',
     },

@@ -32,7 +32,7 @@ export function ClientLayout({ children }: { children: ReactNode }) {
         logo={<img src="/prep-logo.png" alt="SourcePrep" style={{ width: '2.5rem', height: '2.5rem' }} className="rounded" />}
         copyright="© 2026 Magnetic Anomaly LLC."
         socials={{
-          twitter: 'https://x.com/Prep_io',
+          twitter: 'https://x.com/SourcePrep',
           github: 'https://github.com/MagneticAnomaly/SourcePrep',
           email: 'support@sourceprep.io',
         }}
