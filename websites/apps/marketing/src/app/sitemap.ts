@@ -11,6 +11,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
     '/download',
     '/pricing',
     '/compare',
+    '/contextmax',
     '/faq',
     '/research',
     '/security',

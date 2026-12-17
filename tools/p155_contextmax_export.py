@@ -29,6 +29,9 @@ DEFAULT_BENCHMARK_DIR = REPO_ROOT / "tests" / "eval" / "results" / "p155_subq_be
 DEFAULT_FROZEN_SUBQ = DEFAULT_BENCHMARK_DIR / "LaborEthicsFrozen_subq-large_2026-12-16"
 DEFAULT_FROZEN_BASELINE = DEFAULT_BENCHMARK_DIR / "LaborEthicsFrozen_current-models_2026-12-16"
 DEFAULT_OUT = REPO_ROOT / "websites" / "contextmax" / "data" / "showcase_data.json"
+DEFAULT_MARKETING_OUT = (
+    REPO_ROOT / "websites" / "apps" / "marketing" / "src" / "config" / "contextmaxData.json"
+)
 
 TEXT_EXTENSIONS = {
     ".py", ".pyi", ".rs", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs",
@@ -58,6 +61,7 @@ EXCLUDED_FILENAMES = {
     "pnpm-lock.yaml",
     "yarn.lock",
     "Cargo.lock",
+    "contextmaxData.json",
     "SOURCEPREP.md",
 }
 
@@ -616,6 +620,17 @@ def main() -> int:
     parser.add_argument("--flagship-capped", type=Path, default=None)
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT)
     parser.add_argument(
+        "--marketing-out",
+        type=Path,
+        default=DEFAULT_MARKETING_OUT,
+        help="Also sync exported JSON into websites/apps/marketing/src/config/contextmaxData.json.",
+    )
+    parser.add_argument(
+        "--no-marketing-out",
+        action="store_true",
+        help="Skip syncing to websites/apps/marketing.",
+    )
+    parser.add_argument(
         "--sourceprep-scope-report",
         action="store_true",
         help="Print live SourcePrep repo scope and window ladder summary to stdout.",
@@ -635,9 +650,18 @@ def main() -> int:
         print("SourcePrep Full Live Scope:", json.dumps(scope["full_live_scope"], indent=2))
         print("Window Ladder:", json.dumps(scope["window_ladder"], indent=2))
 
+    serialized = json.dumps(data, indent=2) + "\n"
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    args.out.write_text(serialized, encoding="utf-8")
     print(f"Wrote {args.out.relative_to(REPO_ROOT)} ({args.out.stat().st_size:,} bytes)")
+
+    if not args.no_marketing_out and args.marketing_out is not None:
+        args.marketing_out.parent.mkdir(parents=True, exist_ok=True)
+        args.marketing_out.write_text(serialized, encoding="utf-8")
+        print(
+            f"Wrote {args.marketing_out.relative_to(REPO_ROOT)} "
+            f"({args.marketing_out.stat().st_size:,} bytes)"
+        )
     return 0
 
 

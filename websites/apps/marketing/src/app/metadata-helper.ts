@@ -4,10 +4,17 @@ type MetaProps = {
   title: string;
   description: string;
   path: string;
+  ogImage?: string;
   ogAlt?: string;
 };
 
-export function constructMetadata({ title, description, path, ogAlt }: MetaProps): Metadata {
+export function constructMetadata({
+  title,
+  description,
+  path,
+  ogImage = '/images/og-image.png',
+  ogAlt,
+}: MetaProps): Metadata {
   const fullTitle = `${title} | SourcePrep`;
   return {
     title,
@@ -22,7 +29,7 @@ export function constructMetadata({ title, description, path, ogAlt }: MetaProps
       siteName: 'SourcePrep',
       images: [
         {
-          url: '/images/og-image.png',
+          url: ogImage,
           width: 1200,
           height: 630,
           alt: ogAlt ?? `${title} — SourcePrep`,
@@ -37,7 +44,7 @@ export function constructMetadata({ title, description, path, ogAlt }: MetaProps
       creator: '@SourcePrep',
       title: fullTitle,
       description,
-      images: ['/images/og-image.png'],
+      images: [ogImage],
     },
   };
 }
