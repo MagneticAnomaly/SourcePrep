@@ -27,6 +27,7 @@ from prep.core.context_config import PipelineTask, compute_optimal_settings
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from .augmenter import AugmentationEntry
+from .batch_prompts import CODE_RELATIONSHIP_CHOICES, CODE_RELATIONSHIP_GUIDANCE
 from .llm_client import LLMClient, LLMRequestAborted, _get_llm_concurrency, _parse_confidence, _parse_json_response
 from .epistemic_score import EpistemicEntry, EpistemicScore, compute_epistemic_score
 from prep.core.llm_client import TASK_MAX_CHARS, batched_max_chars
@@ -125,7 +126,7 @@ Respond with this exact JSON format:
 "subsystem": "name-of-subsystem",
 "design_patterns": ["singleton", "observer"],
 "cross_references": [
-  {{"target": "docs/path.md", "relationship": "documented_by|configured_by|built_by|references", "context": "why this reference exists"}}
+  {{"target": "path/of/target", "relationship": "<relationship choices>", "context": "why this reference exists"}}
 ],
 "tech_debt": [
   {{"item": "concise issue name", "severity": "low|medium|high", "context": "specific file location or pattern"}}
@@ -137,13 +138,18 @@ Where architecture_layer is one of: presentation, business_logic, data, infrastr
 domain_tags: 1-4 descriptive tags for the domain this file operates in (e.g. "monetization", "auth", "ui", "data-persistence")
 subsystem: the logical subsystem this file belongs to (e.g. "ad-framework", "user-auth", "trace-engine")
 design_patterns: any notable patterns used (empty list if none)
-cross_references: each entry is an object with target (file path), relationship (verb), context (one short sentence).
+cross_references: each entry is an object with target (file path), relationship, context (one short sentence).
+  <relationship guidance>
   Targets may be docs OR other source files — both are useful. Empty list if no meaningful refs.
 tech_debt: each entry is an object with item (short name), severity, context (specific location).
   Include both explicit markers (TODO/FIXME) AND substantive architectural concerns observed in the source.
   Empty list only when neither exists. Do not invent issues to fill the list.
 
-JSON response:"""
+JSON response:""".replace(
+    "<relationship choices>", CODE_RELATIONSHIP_CHOICES
+).replace(
+    "<relationship guidance>", CODE_RELATIONSHIP_GUIDANCE
+)
 
 EPISTEMIC_DOC_PROMPT = """Perform deep epistemic analysis of this documentation file.
 

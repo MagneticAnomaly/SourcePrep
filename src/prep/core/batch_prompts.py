@@ -358,6 +358,31 @@ def build_batched_inferred_edges_prompt(
 
 # ── Epistemic: Code ───────────────────────────────────────────────
 
+# Relation labels a code file's cross reference may carry, shared by the
+# single-file prompt (epistemic_enrichment.EPISTEMIC_CODE_PROMPT) and the
+# batched one below. Each label reads from the file being analysed to the
+# target, so a test and the module it covers take opposite labels. The
+# catch-all comes last. The answer schema leaves the label a free string, so
+# a label outside this list is stored as written.
+CODE_RELATIONSHIP_LABELS: Tuple[str, ...] = (
+    "imports",
+    "tests",
+    "tested_by",
+    "documented_by",
+    "configured_by",
+    "built_by",
+    "references",
+)
+CODE_RELATIONSHIP_CHOICES = "|".join(CODE_RELATIONSHIP_LABELS)
+CODE_RELATIONSHIP_GUIDANCE = (
+    "relationship reads from this file to the target. "
+    "imports: this file imports the target. "
+    "tests: this file is a test of the target. "
+    "tested_by: the target is a test of this file. "
+    "documented_by, configured_by, built_by: the target documents, configures or builds this file. "
+    "references: any other link."
+)
+
 BATCHED_EPISTEMIC_CODE_SYSTEM = """You are a senior software architect performing deep epistemic analysis of source code files.
 You produce structured, accurate analysis grounded in the actual source code shown in each item.
 You MUST respond with a JSON object containing a "results" array. Each element corresponds to one input file, in order.
@@ -398,14 +423,15 @@ def build_batched_epistemic_code_prompt(
         '"architecture_layer": "<presentation|business_logic|data|infrastructure|configuration|testing|documentation|build|unknown>", '
         '"subsystem": "logical subsystem (e.g. ad-framework, user-auth, trace-engine)", '
         '"design_patterns": ["only notable patterns observed in source; empty list if none"], '
-        '"cross_references": [{"target": "path", "relationship": "documented_by|configured_by|built_by|references", "context": "one short sentence"}], '
+        '"cross_references": [{"target": "path", "relationship": "' + CODE_RELATIONSHIP_CHOICES + '", "context": "one short sentence"}], '
         '"tech_debt": [{"item": "concise issue", "severity": "low|medium|high", "context": "specific location"}], '
         '"staleness_risk": "low|medium|high — likelihood the file changes a lot", '
         '"epistemic_confidence": 0.85}'
     )
     parts.append(
         '\nFIELD DISCIPLINE:\n'
-        '- cross_references: targets may be docs OR source files. Empty list if no meaningful refs.\n'
+        '- cross_references: targets may be docs OR source files. Empty list if no meaningful refs. '
+        + CODE_RELATIONSHIP_GUIDANCE + '\n'
         '- tech_debt: include explicit markers AND substantive architectural concerns. '
         'Do not invent issues. Emit [] only when truly clean.'
     )
