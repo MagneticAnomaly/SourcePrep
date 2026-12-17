@@ -277,9 +277,9 @@ class _FakeHTTPResp:
     def json(self) -> Any:
         return self._payload
 
-    def iter_lines(self, decode_unicode: bool = True):
+    def iter_lines(self):
         for line in (self._sse_lines or []):
-            yield line
+            yield line.encode()
 
     def close(self) -> None:
         self.closed = True
@@ -429,14 +429,14 @@ class TestLLMClientSubQTransport:
         client.abort_check = lambda: aborted[0]
 
         def _lines():
-            yield 'data: {"choices": [{"delta": {"content": "part1"}}]}'
+            yield b'data: {"choices": [{"delta": {"content": "part1"}}]}'
             aborted[0] = True
-            yield 'data: {"choices": [{"delta": {"content": "part2"}}]}'
+            yield b'data: {"choices": [{"delta": {"content": "part2"}}]}'
 
         resp = MagicMock()
         resp.status_code = 200
         resp.headers = {"Content-Type": "text/event-stream"}
-        resp.iter_lines = lambda decode_unicode=True: _lines()
+        resp.iter_lines = _lines
         monkeypatch.setattr(client._session, "post", lambda *a, **kw: resp)
 
         with pytest.raises(LLMRequestAborted):

@@ -63,8 +63,8 @@ class _Stream:
         self._lines = lines
         self.closed = False
 
-    def iter_lines(self, decode_unicode: bool = True) -> Iterator[str]:
-        yield from self._lines
+    def iter_lines(self) -> Iterator[bytes]:
+        yield from (line.encode() for line in self._lines)
 
     def close(self) -> None:
         self.closed = True
@@ -104,12 +104,12 @@ class _NeverEnds(_Stream):
         super().__init__([])
         self.lines_read = 0
 
-    def iter_lines(self, decode_unicode: bool = True) -> Iterator[str]:
-        yield _data(ROLE_CHUNK)
+    def iter_lines(self) -> Iterator[bytes]:
+        yield _data(ROLE_CHUNK).encode()
         while not self.closed:
             self.lines_read += 1
             time.sleep(0.01)
-            yield ": keepalive" if self.lines_read % 2 else _data(REASONING_CHUNK)
+            yield b": keepalive" if self.lines_read % 2 else _data(REASONING_CHUNK).encode()
 
 
 def _client() -> LLMClient:

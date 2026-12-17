@@ -107,10 +107,10 @@ class _Stream(_Resp):
         self._lines = [f"data: {json.dumps(c)}" for c in chunks] + ["data: [DONE]"]
         self.lines_read = 0
 
-    def iter_lines(self, decode_unicode: bool = True):
+    def iter_lines(self):
         for line in self._lines:
             self.lines_read += 1
-            yield line
+            yield line.encode()
 
 
 def _pieces(text: str, size: int = 97) -> list[str]:

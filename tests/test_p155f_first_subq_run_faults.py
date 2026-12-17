@@ -123,8 +123,8 @@ class _Stream(_Resp):
         chunks.append({"choices": [], "usage": {"prompt_tokens": 900, "completion_tokens": 2400}})
         self._lines = [f"data: {json.dumps(c)}" for c in chunks] + ["data: [DONE]"]
 
-    def iter_lines(self, decode_unicode: bool = True):
-        yield from self._lines
+    def iter_lines(self):
+        yield from (line.encode() for line in self._lines)
 
 
 def _openai_ok() -> _Resp:

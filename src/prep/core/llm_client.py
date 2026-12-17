@@ -517,6 +517,17 @@ def _provider_error_code(response: Any) -> str:
     return str(error.get("code") or error.get("type") or "")
 
 
+def _event_stream_text(raw_line: bytes) -> str:
+    """One line of an event stream as text.
+
+    An event stream is UTF-8 by its specification. ``requests`` reads one whose header names no
+    charset as ISO-8859-1, which garbles every non-ASCII character. Callers split the body into
+    lines as bytes and decode after: ``str.splitlines()`` also breaks at U+0085, U+2028 and
+    U+2029, which JSON allows inside a string, and a chunk cut there no longer parses.
+    """
+    return raw_line.decode("utf-8", errors="replace")
+
+
 def _closing_ollama_line(lines: list[str]) -> dict[str, Any]:
     """The ``done`` line of an Ollama NDJSON body, which carries the token counts; {} if absent."""
     for raw in reversed(lines):
@@ -1891,12 +1902,12 @@ class LLMClient:
                 chunk_hook_fired = False
                 whitespace_run = 0
                 try:
-                    for raw_line in resp.iter_lines(decode_unicode=True):
+                    for raw_line in resp.iter_lines():
                         if self._abort_requested():
                             raise LLMRequestAborted("aborted during streamed response")
                         if not raw_line:
                             continue
-                        line = raw_line.strip()
+                        line = _event_stream_text(raw_line).strip()
                         if line.startswith("data:"):
                             line = line[5:].strip()
                         if not line or line == "[DONE]":
@@ -2437,11 +2448,11 @@ class LLMClient:
         aborted = False
         abort_reason = ""
 
-        for raw_line in resp.text.splitlines():
+        for raw_line in resp.content.splitlines():
             if not raw_line:
                 continue
             # SSE lines are prefixed with "data: "
-            line = raw_line
+            line = _event_stream_text(raw_line)
             if line.startswith("data: "):
                 line = line[6:]
             if not line or line == "[DONE]":
