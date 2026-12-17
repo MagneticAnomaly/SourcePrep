@@ -28,7 +28,7 @@ const CHANGELOG: ChangelogEntry[] = [
       'Context assembly API for LLM prompt construction',
       'Embedded and standalone index modes',
       'CLI commands: serve, add, build, search, mcp',
-      'Dashboard UI with panel-based layout',
+      'Dashboard UI with WorkspaceShell layout (Overview, Knowledge Scope, Explore, Knowledge Health)',
     ],
   },
   {

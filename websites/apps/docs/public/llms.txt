@@ -19,14 +19,14 @@ See [sourceprep.io/llms.txt](https://sourceprep.io/llms.txt) for product overvie
 - [Built-in Embeddings](https://docs.sourceprep.io/how-it-works/embeddings): Local ONNX embedding models for semantic code and documentation search on CPU or GPU.
 - [Context Compression](https://docs.sourceprep.io/how-it-works/compression): Structural LOD 3–20x compression that keeps direct hits full and summarizes callers to signatures.
 - [Smart Search](https://docs.sourceprep.io/how-it-works/smart-search): Intent routing across symbol lookup, semantic search, design concepts, and trace graphs.
-- [Local LLM Setup](https://docs.sourceprep.io/how-it-works/dynamic-model-loading): Dynamic model loading and private/offline inference with Ollama.
+- [Dynamic Model Loading](https://docs.sourceprep.io/how-it-works/dynamic-model-loading): Dynamic model loading and private/offline inference with Ollama or LM Studio.
 
 ## MCP Integrations
 
-- [MCP Server](https://docs.sourceprep.io/mcp): Available MCP tools (`prep`, `prep_search`, `prep_impact`, `prep_audit`, `prep_observe`, `prep_concepts`) and transport options.
-- [IDEs (Cursor, Windsurf, VS Code)](https://docs.sourceprep.io/mcp/ides): Connect GUI editors and IDE agents to the local SourcePrep MCP daemon.
+- [MCP Server](https://docs.sourceprep.io/mcp): Available MCP tools (`prep`, `prep_search`, `prep_impact`, `prep_audit`, `prep_observe`, `prep_concepts`, `prep_projects`) and transport options.
+- [IDEs (Cursor, Devin Desktop (Windsurf), VS Code)](https://docs.sourceprep.io/mcp/ides): Connect GUI editors and IDE agents to the local SourcePrep MCP daemon.
 - [Terminal Agents (Claude Code, Codex, Gemini)](https://docs.sourceprep.io/mcp/terminal): Configure terminal-based coding agents to query SourcePrep over MCP.
-- [Paperclip Plugin](https://docs.sourceprep.io/mcp/paperclip): Integrate SourcePrep with Paperclip agent workflows.
+- [Paperclip Plugin (Alpha)](https://docs.sourceprep.io/mcp/paperclip): Experimental plugin (`0.1.0`) integrating SourcePrep with Paperclip agent workflows.
 
 ## CLI Reference
 
@@ -48,8 +48,8 @@ See [sourceprep.io/llms.txt](https://sourceprep.io/llms.txt) for product overvie
 - [Audit Enrichment](https://docs.sourceprep.io/guides/audit-enrichment): Pipe ruff, semgrep, or CodeQL findings through `prep_audit` for blast-radius risk and SARIF output.
 - [BYOK Batch Processing](https://docs.sourceprep.io/guides/byok-batching): Batching and rate-limit management for cloud BYOK enrichment.
 - [Cloud Concurrency Discovery](https://docs.sourceprep.io/guides/concurrency-discovery): Automatic AIMD parallelism discovery and ceiling reset behavior.
-- [Team Sync (CI/CD)](https://docs.sourceprep.io/guides/team-sync): Headless CI/CD indexing so teams share a pre-built trace graph.
-- [Enterprise Deploy](https://docs.sourceprep.io/guides/enterprise-deploy): Air-gapped, VPC, and serverless GPU deployment options.
+- [Team Sync (CI/CD) (Planned)](https://docs.sourceprep.io/guides/team-sync): Planned headless CI/CD indexing so teams share a pre-built trace graph.
+- [Enterprise Deploy (Planned)](https://docs.sourceprep.io/guides/enterprise-deploy): Planned air-gapped, VPC, and serverless GPU deployment options.
 
 ## Troubleshooting
 

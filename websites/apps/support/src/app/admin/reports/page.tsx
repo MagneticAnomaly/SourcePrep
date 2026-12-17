@@ -50,8 +50,14 @@ const STATUS_COLORS: Record<ReportStatus, string> = {
   closed: 'bg-gray-500/20 text-gray-400',
 };
 
-const SEV_EMOJI: Record<ReportSeverity, string> = {
-  critical: '🔴', major: '🟠', minor: '🟡', cosmetic: '⚪',
+type MetricAccent = 'blue' | 'purple' | 'amber' | 'red' | 'green';
+
+const ACCENT_CLASSES: Record<MetricAccent, string> = {
+  blue: 'border-blue-500/30 bg-blue-500/5',
+  purple: 'border-purple-500/30 bg-purple-500/5',
+  amber: 'border-amber-500/30 bg-amber-500/5',
+  red: 'border-red-500/30 bg-red-500/5',
+  green: 'border-green-500/30 bg-green-500/5',
 };
 
 function timeAgo(iso: string): string {
@@ -122,7 +128,7 @@ export default function AdminReportsPage() {
         </div>
       </header>
 
-      <main className="max-w-7xl mx-auto px-6 py-6 space-y-6">
+      <div className="max-w-7xl mx-auto px-6 py-6 space-y-6">
         {/* Metrics Cards */}
         {metrics && (
           <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-3">
@@ -138,6 +144,7 @@ export default function AdminReportsPage() {
         {/* Filters */}
         <div className="flex flex-wrap gap-3">
           <select
+            aria-label="Filter by status"
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value as ReportStatus | '')}
             className="bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
@@ -151,19 +158,21 @@ export default function AdminReportsPage() {
           </select>
 
           <select
+            aria-label="Filter by severity"
             value={severityFilter}
             onChange={(e) => setSeverityFilter(e.target.value as ReportSeverity | '')}
             className="bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
           >
             <option value="">All Severities</option>
-            <option value="critical">🔴 Critical</option>
-            <option value="major">🟠 Major</option>
-            <option value="minor">🟡 Minor</option>
-            <option value="cosmetic">⚪ Cosmetic</option>
+            <option value="critical">Critical</option>
+            <option value="major">Major</option>
+            <option value="minor">Minor</option>
+            <option value="cosmetic">Cosmetic</option>
           </select>
 
           <input
             type="text"
+            aria-label="Search bug reports"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search reports..."
@@ -183,12 +192,12 @@ export default function AdminReportsPage() {
           <table className="w-full text-sm">
             <thead className="bg-gray-900/50">
               <tr className="border-b border-gray-800">
-                <th className="text-left px-4 py-3 font-medium text-gray-400">Severity</th>
-                <th className="text-left px-4 py-3 font-medium text-gray-400">Status</th>
-                <th className="text-left px-4 py-3 font-medium text-gray-400">Description</th>
-                <th className="text-left px-4 py-3 font-medium text-gray-400">Reporter</th>
-                <th className="text-left px-4 py-3 font-medium text-gray-400">Logs</th>
-                <th className="text-left px-4 py-3 font-medium text-gray-400">When</th>
+                <th scope="col" className="text-left px-4 py-3 font-medium text-gray-400">Severity</th>
+                <th scope="col" className="text-left px-4 py-3 font-medium text-gray-400">Status</th>
+                <th scope="col" className="text-left px-4 py-3 font-medium text-gray-400">Description</th>
+                <th scope="col" className="text-left px-4 py-3 font-medium text-gray-400">Reporter</th>
+                <th scope="col" className="text-left px-4 py-3 font-medium text-gray-400">Logs</th>
+                <th scope="col" className="text-left px-4 py-3 font-medium text-gray-400">When</th>
               </tr>
             </thead>
             <tbody>
@@ -208,7 +217,7 @@ export default function AdminReportsPage() {
                 <tr key={r.id} className="border-b border-gray-800/50 hover:bg-gray-900/30 transition-colors">
                   <td className="px-4 py-3">
                     <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium border ${SEV_COLORS[r.severity]}`}>
-                      {SEV_EMOJI[r.severity]} {r.severity}
+                      {r.severity}
                     </span>
                   </td>
                   <td className="px-4 py-3">
@@ -245,16 +254,16 @@ export default function AdminReportsPage() {
             Showing {reports.length} of {total} reports
           </div>
         )}
-      </main>
+      </div>
     </div>
   );
 }
 
 // ── Metric Card ───────────────────────────────────────────────
 
-function MetricCard({ label, value, accent }: { label: string; value: number; accent?: string }) {
+function MetricCard({ label, value, accent }: { label: string; value: number; accent?: MetricAccent }) {
   const accentClass = accent
-    ? `border-${accent}-500/30 bg-${accent}-500/5`
+    ? ACCENT_CLASSES[accent]
     : 'border-gray-800 bg-gray-900/30';
 
   return (

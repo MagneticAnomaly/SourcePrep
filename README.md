@@ -2,7 +2,7 @@
   <img src="docs/assets/prep-github-header.png" alt="SourcePrep" width="100%">
 </p>
 
-<h2 align="center"><em>Give your AI access to the epistemic context <br>it needs to understand your codebase.</em></h2>
+<h2 align="center"><em>Local code graph, semantic search, and project memory <br>for AI coding tools.</em></h2>
 
 <p align="center">
   <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue.svg"></a>
@@ -11,96 +11,71 @@
   <img alt="MCP" src="https://img.shields.io/badge/MCP-native-purple.svg">
 </p>
 
+**SourcePrep: run `prep` before `grep`.** Local codebase intelligence and persistent project memory for AI coding agents.
 
-**SourcePrep: prep the context before any AI call.** Epistemic trace intelligence for autonomous agents and codebase orchestration.
-
-AI assistants are only as good as the context they receive. Most tools send fragments — a single file, a keyword match — and the model fills in the gaps with hallucinations. SourcePrep fixes this by building a **persistent, semantic index** of your entire codebase (or multiple repos) and serving bounded, source-cited context on demand.
+AI coding tools waste turns grepping blind across unfamiliar files, missing indirect callers and repeating past mistakes across sessions. SourcePrep builds a persistent structural code graph (Rust + Tree-sitter) and local ONNX vector index on your machine, then serves token-budgeted, source-cited context over the Model Context Protocol (MCP).
 
 ### Core capabilities
 
-- **Semantic search** — find code by intent, not just keywords. Results are ranked by relevance across every file in the project.
-- **Code Graph** — a structural code graph (symbols, imports, call chains) so agents can reason about *how* code connects, not just *where* it lives.
-- **Context assembly** — returns bounded, LLM-ready chunks with source attribution. No more "which file was that from?"
-- **Role-aware context** — each AI agent gets a context view shaped for its job. A security agent sees auth and data boundaries. A UI agent sees components and design tokens. Works with any agentic framework, zero configuration.
-- **MCP for AI tools** — plug into Cursor, Windsurf, Claude Code, VS Code, Gemini CLI, Qwen Code, GitHub Copilot, or JetBrains via Model Context Protocol. The agent gets the same index you do.
-- **Sovereign Context** — your code never leaves your machine. The epistemic trace graph is stored securely offline.
+- **Structural Code Graph** — Rust + Tree-sitter AST parsing across 8 code languages (`Python`, `TypeScript`/TSX, `JavaScript`, `Go`, `Rust`, `Java`, `C`, `C++`) plus Markdown, tracking symbols, imports, and call chains for blast-radius analysis (`prep_impact`).
+- **Semantic & Intent-Aware Search** — local ONNX embeddings (`nomic-ai/nomic-embed-text-v1.5`) and query-intent routing across `locate`, `explain`, `rationale`, `trace`, `example`, `compare`, and `discover`.
+- **Token-Budgeted Context Assembly** — structural LOD compression (`3–20×` on code) returns full code for direct hits and compact signatures for neighbor callers and dependents, sized to your model window.
+- **Persistent Agent Memory (`[STALE]` drift detection)** — file-linked observations (`prep_observe`) and architectural constraints (`prep_concepts`) persist in local SQLite and automatically flag `[STALE]` when linked code changes.
+- **Codebase Audits & Lint Enrichment** — 11 deterministic structural analyzers plus SARIF/linter enrichment (`prep_audit`) for `ruff`, `eslint`, `semgrep`, and `CodeQL`.
+- **MCP for AI Tools** — 7 MCP tools (`prep`, `prep_search`, `prep_impact`, `prep_audit`, `prep_observe`, `prep_concepts`, `prep_projects`) for Claude Code, OpenAI Codex, Gemini CLI, Cursor, Devin Desktop (Windsurf), Antigravity, VS Code + GitHub Copilot, Zed, Cline, and JetBrains.
+- **Local-First & Safe on Your Code** — your index, AST graph, embeddings, and SQLite memory stay on your machine. SourcePrep never edits your source files or runs shell commands; `prep_observe` and `prep_concepts` save notes to SourcePrep's own local store.
 
 ---
 
 ## CLI + MCP Quickstart
 
-SourcePrep is primarily used in two ways:
-
-- **CLI**: manage projects, build indexes, search, and assemble context.
-- **MCP tool/server**: expose SourcePrep capabilities to AI tools (Cursor, Windsurf, Claude Code, Gemini CLI, Qwen Code, Copilot) via the Model Context Protocol.
-
 ### CLI (daemon mode)
 
 ```bash
-# 1) Start the daemon
+# 1) Start the daemon (default: 127.0.0.1:8400)
 prep serve
 
 # 2) Register a repo
 prep add /path/to/your/repo
 
-# 3) Build the index (async)
+# 3) Build the index
 prep build
 
 # 4) Semantic search
 prep search "authentication middleware"
 
-# 5) Assemble LLM-ready context
-prep context "explain the login flow" --raw
+# 5) Assemble token-budgeted context
+prep context "explain the login flow" --max-chars 12000
 ```
 
-### MCP (IDE integration)
+### MCP (editor and CLI agent integration)
 
 ```bash
-# Start MCP in server mode (connects to the running daemon)
+# Start MCP in server mode (connects to the running daemon over stdio by default)
 prep mcp --auto
 
-# Generate IDE config (prints JSON)
-prep mcp-config --ide cursor
+# Or run HTTP/SSE transport
+prep mcp --transport http --port 8401
+
+# Generate client configuration snippet
+prep mcp-config --ide claude-code
 ```
 
-For the full CLI reference, see `docs/CLI.md`.
+For the full CLI reference and flags, see [docs.sourceprep.io/cli/commands](https://docs.sourceprep.io/cli/commands).
 
-### GUI (Dashboard)
+### GUI (Local Dashboard)
 
-SourcePrep also ships with a **GUI dashboard** for day-to-day workflows:
+SourcePrep includes a local `WorkspaceShell` dashboard (`prep ui` or `http://127.0.0.1:8400/ui`):
 
-- **Project visibility** (index status, staleness, trace status)
-- **Build controls** and configuration editing
-- **Search + preview** and **context assembly** (LLM-ready output)
-- A modular layout you can tailor to your workflow
-
-<img src="dashboard-demo.png" width="100%" alt="SourcePrep dashboard" />
+- **Overview** — project freshness, Understanding Score, module segments, and hub files.
+- **Knowledge Scope** — included/excluded globs, Graph Scope queues, Path Weights, and pinned files.
+- **Explore** — Search, Impact, Atlas, Architecture, and Blueprints views.
+- **Knowledge Health** — Audit findings, Opportunities, and Concepts, alongside the 15-stage `PipelineDock` and `Logs` / `AI & Budget` auxiliary pane.
 
 ```bash
 # Open the dashboard in your browser
 prep ui
 ```
-
-## Vision
-
-SourcePrep is an **epistemic, team-ready** application that provides:
-
-- **Semantic code search** across multiple codebases simultaneously
-- **Trace indexing** for structural understanding (symbols, imports, call graphs)
-- **LLM augmentation** for intelligent summaries and context assembly
-- **Unified dashboard** with project tabs, search, and visualization
-- **MCP integration** for AI tools (Cursor, Windsurf, Claude Code, Gemini CLI, Qwen Code, VS Code, Copilot)
-
-### Why SourcePrep?
-
-| Developer Problem | SourcePrep Solution |
-|---------|-----------------|
-| "Managing separate RAG indexes for 5+ repos is tedious" | Single daemon manages all projects |
-| "Each IDE tool spins up its own Ollama connection" | Shared LLM connection pool |
-| "Juggling multiple ports/processes per project" | One port (8400), project tabs in UI |
-| "Finding relevant code takes 20+ minutes for new devs" | Pre-indexed codebase with instant semantic search |
-| "AI assistants forget codebase context between sessions" | Persistent trace index + structural memory |
-| "Running multiple AI agents — they all get the same noisy context" | Role-aware context shaping — each agent sees only what's relevant to its job |
 
 ---
 
@@ -108,36 +83,26 @@ SourcePrep is an **epistemic, team-ready** application that provides:
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────┐
-│                              Prep                                       │
+│                             SourcePrep                                  │
 ├─────────────────────────────────────────────────────────────────────────┤
-│  Dashboard (React/Vite → Tauri for MVP)                                 │
-│  ├── Project Tabs (LinuxBrain, HalleyApp, Website, ...)                 │
-│  ├── Search / Context / Trace views                                     │
-│  └── Settings / LLM Status                                              │
-├─────────────────────────────────────────────────────────────────────────┤   
-│  HTTP API (FastAPI @ :8400)                                             │
-│  ├── /projects/*           Project management                           │
-│  ├── /projects/{id}/build  Index building                               │
-│  ├── /projects/{id}/search Semantic search                              │
-│  ├── /projects/{id}/trace  Structural queries                           │
-│  └── /llm/*                LLM service status                           │
+│  Dashboard (WorkspaceShell — browser via `prep ui` or Tauri desktop)    │
+│  ├── Left Rail: Projects, AI Gateway, Theme, Settings                   │
+│  ├── Stage Views: Overview · Knowledge Scope · Explore · Health         │
+│  └── PipelineDock (15 stages) + Right Pane (Logs, AI & Budget, MCP)     │
 ├─────────────────────────────────────────────────────────────────────────┤
-│  Core Engine                                                            │
-│  ├── ProjectRegistry       SQLite-backed project config                 │
-│  ├── EmbeddingIndex        Semantic vector search (per project)         │
-│  ├── TraceIndex            Symbol graph + import edges                  │
-│  ├── FileWatcher           Auto-rebuild on changes                      │
-│  └── LLMCoordinator        Ollama connection management                 │
+│  HTTP API (FastAPI @ 127.0.0.1:8400) & MCP Server (stdio / SSE)         │
+│  ├── /projects/*           Project lifecycle, scope, search, context    │
+│  ├── /projects/{id}/pipeline/*  15-stage pipeline controls              │
+│  ├── /projects/{id}/trace/*     Code Graph, impact, and audit           │
+│  └── /llm/* · /compute/*   Local Ollama / LM Studio & cloud BYOK        │
 ├─────────────────────────────────────────────────────────────────────────┤
-│  CLI                                                                    │
-│  prep serve | add | build | search | ui | mcp                           │
+│  Core Engine (Python 3.11+ & Rust crates)                               │
+│  ├── ProjectRegistry & SQLite  Projects, observations, concepts, logs   │
+│  ├── NativeEmbedder (ONNX)     nomic-embed-text-v1.5 + Ollama tiers     │
+│  ├── prep-parser / prep-walker Rust Tree-sitter AST + Markdown scanner  │
+│  ├── LODExtractor              Structural code compression (LOD 0–5)    │
+│  └── LLMCoordinator            Local Ollama/LM Studio or cloud BYOK     │
 └─────────────────────────────────────────────────────────────────────────┘
-            │                                        │
-            ▼                                        ▼
-       ┌─────────┐                              ┌─────────┐
-       │ Ollama  │                              │ Project │
-       │ :11434  │                              │  Dirs   │
-       └─────────┘                              └─────────┘
 ```
 
 ---
@@ -145,345 +110,133 @@ SourcePrep is an **epistemic, team-ready** application that provides:
 ## Key Features
 
 ### Multi-Project Management
-- Add multiple local codebases to single daemon
-- Each project maintains isolated index data
-- Switch between projects via tabs or CLI
-- Cross-project search (enterprise tier only)
+- Manage multiple local repositories under one local daemon with zero capability paywalls (`CHARTER.md`).
+- Switch projects in the dashboard rail, via `--project` on CLI commands, or dynamically via `prep_projects` over MCP.
 
-### Hybrid Index Mode
-- **Standalone mode** (default): Index stored in `~/.local/share/sourceprep/projects/`
-- **Embedded mode** (team): Index stored in project `.sourceprep/` directory
-- Teams can commit embedded indexes to git to skip initial indexing time
+### Index Storage Modes
+- **Standalone mode** (default): Index stored in `~/.local/share/sourceprep/projects/` (`PREP_DATA_DIR`).
+- **Embedded mode**: Index stored inside the repository's `.sourceprep/` directory (`prep add /path/to/repo --mode embedded`).
+- **Custom mode**: Index stored at an explicit `--index-path` (`prep add /path/to/repo --mode custom --index-path /path`).
 
-### Code Graph
-Beyond keyword/semantic search, SourcePrep builds a **structural graph**:
-- **Nodes:** Files, symbols, classes, functions, endpoints
-- **Edges:** Imports, calls, inheritance relationships
-- Queries: Find all callers of a function, trace import chains, explore class hierarchies
+### 15-Stage Pipeline (`Fast Sync -> Deep Enrichment -> Finalize`)
+1. **Fast Sync (1–5):** `STRUCTURAL` (Rust Tree-sitter + Markdown parsing), `INFERRED_EDGES`, `CATALOGUE`, `VALIDATION`, `KNOWLEDGE`.
+2. **Deep Enrichment (6–10):** `ENRICHMENT`, `GROUP_REASONING`, `CLUSTERING`, `DEEPENING`, `DEEP_KNOWLEDGE` — computes each node's **Understanding Score** (0.0–1.0) and decays scores automatically when code changes.
+3. **Finalize (11–15):** `ATLAS`, `RULES` (`AGENTS.md`, `.cursor/`, `.windsurf/`, etc.), `CONCEPTS`, `AUDIT` (11 deterministic structural analyzers), `ANTIBODIES`.
 
-### Graph Enrichment (Multi-Pass Pipeline)
-The structural graph is just the skeleton. A multi-pass enrichment pipeline layers understanding on top:
-- **Pass 0** — Rust parses code (tree-sitter) and docs (Markdown scanner) into a rich graph in ~100ms
-- **Pass 1** — A fast 3b model catalogues every file with summaries, roles, and relationship hypotheses
-- **Pass 0.5** — Rust validates the LLM's hypotheses against the graph (hallucinations discarded, confirmed edges boosted)
-- **Pass 2** — A 14b model enriches each node with domain tags, architecture layer, design patterns, and cross-references
-- **Pass 3** — Cluster synthesis groups files into subsystem modules with entry points and data-flow summaries
-- **Pass 4+** — Continuous deepening: re-enriches nodes whose neighbors changed, converges when all epistemic scores ≥ 0.95
-
-Each node gets an **epistemic score** (0.0–1.0) measuring how well the graph understands it. Scores decay on change, ensuring the graph stays current.
-
-### LLM Integration
-- **Embeddings:** Ollama (`nomic-embed-text-v2-moe` recommended) or native ONNX v1.5 as a zero-dependency fallback
-- **Compression:** Built-in LOD (structural code compression, 3–20×, no model needed)
-- **Augmentation:** Mistral/Llama (optional) for code summaries
-- Reuses single Ollama connection across all indexed projects
-
-### AGENTS.md Generation
-Generate [AGENTS.md](https://agents.md/) documentation from trace index:
-- Project structure with file counts and organization
-- Detected entry points and key modules
-- Discovered build/test commands from common files
-- API endpoints extracted from route definitions
-- **Role-aware context on demand** — any agent in any agentic pipeline can call `prep(role="security")` or `prep(role="design engineer")` to get a context view filtered to what matters for their specific job. No re-indexing, no extra pipeline steps.
+### Local and Cloud BYOK LLM Integration
+- **Built-in ONNX Embeddings:** `nomic-ai/nomic-embed-text-v1.5` runs locally on CPU with automatic CoreML, CUDA, or DirectML acceleration when available.
+- **Optional Ollama Code Embeddings:** `manutic/nomic-embed-code` (code-specialized) or `nomic-embed-text` (general text).
+- **Structural Compression:** Built-in LOD (`LOD 0` through `LOD 5`, including `LOD 2.5`) requires no LLM or GPU.
+- **LLM Reasoning & Enrichment:** Runs on your choice of local/private LLMs via Ollama or LM Studio, or cloud/BYOK APIs (`Ollama Cloud`, `Anthropic`, `OpenAI`, `Google`) directly under your own keys — never proxied and never marked up.
 
 ---
 
 ## Installation
 
 ### Prerequisites
-- macOS 11+ or Windows 10+
-- 4GB free disk space
-- Ollama (optional, for embeddings)
+- **OS:** macOS 11+ or Windows 10+ (Linux planned).
+- **Build from source:** Python 3.11+, Node 20+, and a Rust toolchain (installing prebuilt local wheels requires Python 3.11+ only).
+- **Optional LLM:** Local Ollama / LM Studio, or a BYOK cloud API key.
 
-### Quick Start
+### Desktop App and Package Managers
+Signed macOS/Windows desktop installers (`sourceprep.io/download`) and Homebrew / winget packages are **closed beta / coming soon**. **PyPI wheels are not published yet** (`pip install prep` is not live).
 
-```bash
-# Download and install from sourceprep.io
-# Or install via package manager:
-
-# macOS (Homebrew)
-brew install --cask prep
-
-# Windows (winget)
-winget install MagneticAnomaly.Prep
-
-# Start the daemon
-prep serve
-
-# Add a project
-prep add /path/to/your/project --name "MyProject"
-
-# Open dashboard
-prep ui
-```
-
-### Without the desktop app
-
-SourcePrep also runs as a plain Python install: the daemon serves the dashboard in your
-browser. The wheels are not on a package index yet, so build them from a checkout:
+### Build and Install from Source
 
 ```bash
-scripts/build_wheel.sh                    # dist/prep-<version>-py3-none-any.whl, dashboard included
-(cd engine && maturin build --release)    # engine/target/wheels/prep_engine-<version>-*.whl
+# Build the Python wheel (includes the bundled web dashboard) and Rust engine wheel
+scripts/build_wheel.sh                    # -> dist/prep-<version>-py3-none-any.whl
+(cd engine && maturin build --release)    # -> engine/target/wheels/prep_engine-<version>-*.whl
 
+# Install both wheels into your Python environment
 pip install dist/prep-*.whl engine/target/wheels/prep_engine-*.whl
-prep serve                                # then open http://localhost:8400/ui
+
+# Start the daemon and open the dashboard at http://127.0.0.1:8400/ui
+prep serve
 ```
 
-Building the wheels needs Node 20 and a Rust toolchain. Installing them needs neither.
-
-In Add Project, the folder button opens the host OS's native folder picker (Finder on
-macOS, Explorer on Windows, Zenity/KDialog on Linux) through the local daemon, falling
-back to an inline folder browser only on headless or remote hosts.
-
-### With Ollama
+### Optional Local Embeddings with Ollama
 
 ```bash
-# Install Ollama (if not installed)
-curl -fsSL https://ollama.com/install.sh | sh
+# Pull an Ollama embedding model (optional — built-in ONNX v1.5 works out of the box)
+ollama pull manutic/nomic-embed-code   # code-specialized
+# or: ollama pull nomic-embed-text     # general text
 
-# Pull the recommended embedding model
-ollama pull nomic-embed-text-v2-moe   # recommended (~957 MB)
-# ollama pull nomic-embed-text        # lighter alternative (~274 MB)
-
-# Prep will auto-detect Ollama at localhost:11434
-# No Ollama? Run: prep models  (downloads v1.5 ONNX backup, ~132 MB)
+# Download/verify the built-in ONNX model manually
+prep models
 ```
 
 ---
 
 ## CLI Reference
 
-The CLI is implemented with Typer; run `prep --help` or `prep <command> --help` for detailed help.
+Run `prep --help` or `prep <command> --help` for full flag documentation, or read the complete reference at [docs.sourceprep.io/cli/commands](https://docs.sourceprep.io/cli/commands).
 
-Full reference: `docs/CLI.md`.
-
-### Common examples
+### Core Commands
 
 ```bash
-# Start the daemon
-prep serve
+# Daemon & UI
+prep serve [--host 127.0.0.1] [--port 8400] [--reload]
+prep ui [--port 8400]
+prep version
 
-# Add a repo
-prep add /path/to/your/repo
+# Project lifecycle
+prep add <path> [--name "Name"] [--mode standalone|embedded|custom] [--index-path <path>]
+prep list
+prep remove <project-id> [--purge]   # alias: prep delete
+prep relink <path> [--project <id>] [--yes]
+prep prune [--project <id>]
+prep reset [--project <id>] [--yes]
 
-# Build the index (async)
-prep build
+# Index, search & context
+prep status [<project-id>]
+prep build [<project-id>] [--full]
+prep search "query" [--project <id>] [-k 10] [--min-score 0.15]
+prep context "query" [--project <id>] [--role <role>] [--max-chars 12000] [--raw]
+prep models
+prep config [key] [value]
 
-# Search your codebase
-prep search "authentication middleware"
+# MCP & IDE rules
+prep mcp [--mode server|direct] [--transport stdio|http] [--host 127.0.0.1] [--port 8401] [--auto]
+prep mcp-config [--ide claude-code|claude|codex|cursor|vscode|jetbrains|windsurf|gemini|antigravity|zed|all]
+prep rules-regenerate [--ide <target>] [--path <dir>] [--project <id>] [--dry-run]
+prep trust {list|status|approve|revoke}
 
-# Assemble context for an LLM
-prep context "explain the login flow" --raw
-
-# IDE integration (MCP)
-prep mcp --auto
+# Reporting & CI
+prep activity [--project <id>] [--weeks 12] [--json]
+prep coverage [--project <id>]
+prep overview [--project <id>] [--weeks 12]
+prep drift [--project <id>]
+prep flow [--project <id>]
+prep opportunities [--project <id>] [--category <cat>] [--refresh]
+prep sync-headless [options]
 ```
 
-### Full options (reference)
-
-```bash
-# Tip: most daemon-backed commands accept --host/--port (default: 127.0.0.1:8400)
-
-# Daemon
-prep serve [--host 127.0.0.1] [--port 8400] [--reload]              # Start the daemon
-
-# Projects
-prep add <path> [--name "Name"] [--mode standalone|embedded] \
-  [--host 127.0.0.1] [--port 8400]                                     # Register project
-prep list [--host 127.0.0.1] [--port 8400]                            # List projects
-prep remove <project-id> [--purge] [--host 127.0.0.1] [--port 8400]   # Unregister project
-
-# Index lifecycle
-prep status [project-id] [--host 127.0.0.1] [--port 8400]             # Index status
-prep build [project-id] [--full] [--host 127.0.0.1] [--port 8400]     # Trigger build (async)
-
-# Retrieval
-prep search "query" [--project <project-id>] [--limit 10] [--min-score 0.15] \
-  [--host 127.0.0.1] [--port 8400]                                      # Semantic search
-prep context "query" [--project <project-id>] [--limit 5] [--max-chars 8000] [--raw] \
-  [--host 127.0.0.1] [--port 8400]                                      # Assemble context
-
-# UI
-prep ui [--port 8400]                                                 # Open dashboard
-
-# MCP (IDE integration)
-prep mcp [--mode server|direct] [--daemon http://127.0.0.1:8400] \
-  [--auto] [--project <project-id>] [--repo-root <path>]                # Run MCP server (stdio)
-prep mcp-config [--ide claude|cursor|windsurf|vscode|jetbrains|all] \
-  [--mode auto|project|direct] [--daemon http://127.0.0.1:8400] [--project <project-id>]  # Print IDE config JSON
-
-# Extras
-prep activity [--weeks 12] [--no-legend] [--no-labels] [--json] \
-  [--host 127.0.0.1] [--port 8400]                                      # Activity heatmap
-prep coverage [--project <id>] [--host 127.0.0.1] [--port 8400]       # Coverage visualization
-prep overview [--weeks 12] [--host 127.0.0.1] [--port 8400]            # Terminal overview dashboard
-prep drift [--project <id>] [--host 127.0.0.1] [--port 8400]          # Index drift report
-prep flow [--project <id>] [--host 127.0.0.1] [--port 8400]           # RAG flow visualization
-prep config [key] [value] [--host 127.0.0.1] [--port 8400]            # View/modify config
-prep version                                                          # Version
-```
+*(Agent & Paperclip alpha commands `hr-*`, `research-*`, `custodian-*`, `agents`, and `agents-discover` are documented at [docs.sourceprep.io/cli/commands](https://docs.sourceprep.io/cli/commands).)*
 
 ---
 
-## Configuration
+## Configuration and Storage
 
-### Global Config
+SourcePrep does not use a `~/.config/prep/config.yaml` file. Configuration is stored as:
 
-```yaml
-# ~/.config/prep/config.yaml
+- **Global app & AI settings:** `~/.local/share/sourceprep/ui_config.json` (and via `prep config [key] [value]`).
+- **Project registry & metadata:** `~/.local/share/sourceprep/registry.db` (SQLite).
+- **Per-project index policy:** `repo_policy.json` inside the project index directory.
+- **Embedded pointer & team config:** `.sourceprep/project.json` and `.sourceprep/team_config.json` inside a repository.
 
-# LLM Services
-ollama:
-  url: http://localhost:11434
-  embedding_model: nomic-embed-text-v2-moe  # recommended; fallback: nomic-embed-text-v1.5 (ONNX)
-  augmentation_model: mistral  # optional
-  
-# Index Settings
-index:
-  data_dir: ~/.local/share/sourceprep
-  max_size_gb: 10
+### Key Environment Variables
 
-# Auto-Rebuild
-watch:
-  enabled: true
-  debounce_ms: 5000
+| Env var | Default | Purpose |
+|---|---|---|
+| `PREP_DATA_DIR` | `~/.local/share/sourceprep/` | Base data directory for registry, indexes, and logs. |
+| `PREP_HOST` / `PREP_PORT` | `127.0.0.1` / `8400` | Daemon bind address and port. |
+| `PREP_DAEMON_URL` | `http://127.0.0.1:8400` | Daemon URL used by CLI and MCP server-mode clients. |
+| `PREP_ENGINE` | `auto` | Indexing engine selector (`auto`, `rust`, `python`). |
+| `OLLAMA_HOST` | `http://localhost:11434` | Local Ollama endpoint URL. |
+| `PREP_TIER` | (from license) | Override tier in development (`free`, `pro`, `team`, `enterprise`); requires `PREP_DEV_MODE=1`. |
 
-# Server
-server:
-  port: 8400
-  host: 0.0.0.0  # for team access
-```
-
-### Per-Project Config
-
-```yaml
-# Set via CLI or dashboard
-project:
-  name: "LinuxBrain"
-  path: LinuxBrain
-  mode: standalone  # or "embedded"
-  
-  include:
-    - "**/*.py"
-    - "**/*.md"
-    - "**/*.ts"
-    - "**/*.tsx"
-    
-  exclude:
-    - "**/node_modules/**"
-    - "**/.venv/**"
-    - "**/dist/**"
-    - "**/__pycache__/**"
-    
-  trace:
-    enabled: true
-    languages: [python, typescript]
-    
-  auto_rebuild: true
-```
-
-### Environment Variables
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `PREP_ENGINE` | `auto` | Selects the indexing engine: `auto` (detect best available), `rust` (faster, requires Rust build), `python` (pure Python fallback) |
-| `PREP_TIER` | (from license) | Override license tier for development/testing: `free`, `starter`, `pro`, `team`, `enterprise` |
-| `OLLAMA_HOST` | `http://localhost:11434` | Ollama server URL (standard Ollama env var) |
-
-**Example:**
-```bash
-# Use Python engine for debugging
-PREP_ENGINE=python prep serve
-
-# Test Pro features locally
-PREP_TIER=pro prep serve
-```
-
----
-
-## API Reference
-
-### Projects
-
-```
-GET  /projects                    List all projects
-POST /projects                    Add new project
-GET  /projects/{id}               Get project details
-PUT  /projects/{id}               Update project config
-DELETE /projects/{id}             Remove project
-```
-
-### Indexing
-
-```
-GET  /projects/{id}/status        Index status
-POST /projects/{id}/build         Trigger build
-GET  /projects/{id}/build/status  Build progress
-```
-
-### Search & Context
-
-```
-POST /projects/{id}/search        Semantic search
-POST /projects/{id}/context       Assemble context for LLM
-```
-
-### Trace
-
-```
-GET  /projects/{id}/trace/status  Trace index status
-POST /projects/{id}/trace/search  Symbol search
-POST /projects/{id}/trace/node    Get node details
-POST /projects/{id}/trace/neighbors  Graph expansion
-```
-
-### LLM
-
-```
-GET  /llm/status                  Ollama connection status
-POST /llm/test                    Test connections
-```
-
----
-
-## Team / Enterprise Features
-
-### Embedded Mode for Teams
-
-```bash
-# Team lead sets up project with embedded index
-prep add /path/to/team-project --embedded
-
-# Index lives in /path/to/team-project/.sourceprep/
-# Commit to git:
-git add .sourceprep/
-git commit -m "Add Prep index"
-
-# Team members clone and use existing index
-git clone <repo>
-prep add /path/to/repo --embedded  # Uses committed index, skips rebuild
-# Note: Index may need refresh if codebase has changed since commit
-```
-
-### Network Mode (Enterprise)
-
-```bash
-# Run Prep server on team machine
-prep serve --host 0.0.0.0 --port 8400
-
-# Team members connect remotely (read-only access to indexes)
-prep config set server.remote_url http://team-server:8400
-
-# Search/context requests use shared server's indexes
-# Note: Each client still needs local Prep installation
-```
-
-### Access Control (Roadmap)
-
-- Project-level permissions
-- API key authentication
-- Audit logging
+See [docs.sourceprep.io/cli/config](https://docs.sourceprep.io/cli/config) for the full environment variable and config reference.
 
 ---
 
@@ -492,99 +245,55 @@ prep config set server.remote_url http://team-server:8400
 ### Project Structure
 
 ```
-Prep/
-├── src/
-│   └── prep/
-│       ├── __init__.py
-│       ├── cli.py              # CLI entry point
-│       ├── server.py           # FastAPI app
-│       ├── core/
-│       │   ├── registry.py     # Project registry (SQLite)
-│       │   ├── embedding.py    # Embedding index
-│       │   ├── code-graph.py   # Code graph index
-│       │   ├── watcher.py      # File watcher
-│       │   └── llm.py          # LLM coordinator
-│       └── api/
-│           ├── projects.py     # /projects routes
-│           ├── search.py       # /search routes
-│           ├── code-graph.py   # /code-graph routes
-│           └── llm.py          # /llm routes
-├── dashboard/
-│   ├── src/
-│   │   ├── App.tsx
-│   │   ├── components/
-│   │   └── pages/
-│   ├── package.json
-│   └── vite.config.ts
-├── docs/
-│   ├── ARCHITECTURE.md
-│   ├── ROADMAP.md
-│   └── API.md
-├── tests/
-├── pyproject.toml
-└── README.md
+SourcePrep/
+├── src/prep/
+│   ├── cli.py                  # Typer CLI entry point
+│   ├── server.py               # FastAPI daemon & static dashboard host
+│   ├── mcp/                    # MCP stdio & SSE server
+│   ├── core/                   # Indexing, Rust bridge, embeddings, LOD, audit
+│   ├── services/               # Pipeline orchestration, config, remote sync
+│   ├── api/routers/            # FastAPI routers
+│   └── dashboard/              # Local Vite/React WorkspaceShell dashboard
+├── engine/crates/              # Rust workspace (prep-parser, prep-walker, etc.)
+├── packages/
+│   ├── ui/                     # Shared @prep/ui component library & Storybook
+│   ├── vscode/                 # VS Code extension
+│   └── paperclip-plugin-prep/  # Alpha Paperclip integration plugin
+├── websites/apps/              # docs, marketing, payments, support Next.js apps
+├── tests/                      # Python & integration test suite
+└── pyproject.toml
 ```
 
 ### Running in Development
 
 ```bash
-# Terminal 1: Backend
+# Terminal 1: Python backend
 source .venv/bin/activate
 uvicorn prep.server:app --reload --port 8400
 
-# Terminal 2: Dashboard
-cd dashboard
+# Terminal 2: Dashboard dev server
+cd src/prep/dashboard
 npm run dev
-
-# Open http://localhost:5173 (Vite dev server proxies to :8400)
 ```
 
 ### Testing
 
 ```bash
 pytest tests/
-npm run test --prefix dashboard
+npm --prefix packages/ui test
 ```
-
----
-
-## Roadmap
-
-See [PHASES.md](docs/PHASES.md) for the authoritative phase index and [ROADMAP.md](docs/ROADMAP.md) for detailed phase writeups.
-
-| Phase | Focus | Timeline |
-|-------|-------|----------|
-| **01: Foundation** | Core engine, CLI, basic API | |
-| **02: Dashboard** | UI, project management, search/context views | |
-| **03: Auto-Rebuild** | File watching, incremental builds | |
-| **04: Code Graph** | Symbol extraction, graph queries | |
-| **05: MCP Integration** | IDE tool support | |
-| **06: Team & Enterprise** | Embedded mode + enterprise guardrails | |
-| **07: Polish & Testing** | Reliability, UX, regression coverage | |
-| **08: Tauri MVP** | Native app wrapper (MVP milestone) | |
-| **09: Post-MVP** | Structured expansion proposals | |
-| **10: Business & Competitive Research** | Pricing, positioning, licensing | |
-| **11: Deployment** | Packaging, distribution, updates | |
-| **12: Marketing / Docs / Website** | Documentation + public-facing assets | |
-| **13: Storybook** | Design system + UI component library | |
 
 ---
 
 ## Related Projects
 
-- **[Ollama](https://ollama.com/)** — Local LLM serving (SourcePrep uses for embeddings)
-- **[Model Context Protocol](https://modelcontextprotocol.io)** — The standard SourcePrep speaks natively
+- **[Ollama](https://ollama.com/)** — Local LLM and embedding serving
+- **[Model Context Protocol](https://modelcontextprotocol.io)** — Open protocol spoken by SourcePrep's MCP server
 
 ---
 
 ## License
 
-SourcePrep is free and open source software, licensed under the
-**Apache License 2.0**. See [LICENSE](LICENSE) for the full text. The
-[NOTICE](NOTICE) file lists third-party attributions.
+SourcePrep is free and open source software, licensed under the **Apache License 2.0**. See [LICENSE](LICENSE) for the full text. The [NOTICE](NOTICE) file lists third-party attributions.
 
-Contributions are welcome. By submitting a contribution you agree to the
-[Developer Certificate of Origin](https://developercertificate.org/) — certify
-your commits with `git commit -s`. See [CONTRIBUTING.md](CONTRIBUTING.md) for
-how to get started, and [SECURITY.md](SECURITY.md) for vulnerability reporting.
-
+Contributions are welcome. By submitting a contribution you agree to the [Developer Certificate of Origin](https://developercertificate.org/) — certify your commits with `git commit -s`. See [CONTRIBUTING.md](CONTRIBUTING.md) for how to get started, and [SECURITY.md](SECURITY.md) for vulnerability reporting.

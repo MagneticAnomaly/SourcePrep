@@ -274,7 +274,7 @@ export default function Page() {
                       </h2>
                       <p className="text-sm text-text-muted leading-relaxed">
                         The open-source version involves no payment and no account. Payments for paid
-                        tiers will be processed by <strong className="text-text">Lemon Squeezy</strong> (planned Merchant of Record).
+                        tiers will be processed by <strong className="text-text">Lemon Squeezy</strong> (Merchant of Record for Pro and Teams activations; paid checkout coming soon).
                         Magnetic Anomaly LLC never stores credit card numbers, banking information, or tax IDs.
                       </p>
                     </section>

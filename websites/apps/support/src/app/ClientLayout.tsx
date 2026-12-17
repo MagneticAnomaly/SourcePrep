@@ -1,12 +1,28 @@
 "use client";
 
 import type { ReactNode } from 'react';
-import { SiteHeader, SiteFooter } from '@prep/ui';
+import { SiteHeader, SiteFooter, buildFooterSections } from '@prep/ui';
 
 const isDev = process.env.NODE_ENV !== 'production';
 
-const HOME_URL = isDev ? 'http://localhost:3000' : 'https://sourceprep.io';
+const MARKETING_URL = isDev ? 'http://localhost:3000' : 'https://sourceprep.io';
 const DOCS_URL = isDev ? 'http://localhost:3001' : 'https://docs.sourceprep.io';
+
+// Canonical nav order across all sites: Home · Docs · Pricing · Download · FAQ.
+// See docs/MARKETING_NAV_CANONICAL.md.
+const navLinks = [
+  { label: 'Home', href: MARKETING_URL },
+  { label: 'Docs', href: DOCS_URL },
+  { label: 'Pricing', href: `${MARKETING_URL}/pricing` },
+  { label: 'Download', href: `${MARKETING_URL}/download` },
+  { label: 'FAQ', href: `${MARKETING_URL}/faq` },
+];
+
+const footerSections = buildFooterSections({
+  home: MARKETING_URL,
+  docs: DOCS_URL,
+  support: `${MARKETING_URL}/support`,
+});
 
 export function ClientLayout({ children }: { children: ReactNode }) {
   return (
@@ -14,10 +30,7 @@ export function ClientLayout({ children }: { children: ReactNode }) {
       <SiteHeader
         productName="SourcePrep Support"
         logo={<img src="/prep-logo.png" alt="SourcePrep" className="w-6 h-6 rounded" />}
-        links={[
-          { label: 'Home', href: HOME_URL },
-          { label: 'Docs', href: DOCS_URL },
-        ]}
+        links={navLinks}
         searchPlaceholder="Search help..."
         onSearch={(query: string) => {
           window.location.href = `${DOCS_URL}/search?q=${encodeURIComponent(query)}`;
@@ -29,7 +42,9 @@ export function ClientLayout({ children }: { children: ReactNode }) {
       </main>
       <SiteFooter
         productName="SourcePrep"
+        homeUrl={MARKETING_URL}
         logo={<img src="/prep-logo.png" alt="SourcePrep" style={{ width: '2.5rem', height: '2.5rem' }} className="rounded" />}
+        sections={footerSections}
         copyright="© 2026 Magnetic Anomaly LLC."
         socials={{
           twitter: 'https://x.com/SourcePrep',

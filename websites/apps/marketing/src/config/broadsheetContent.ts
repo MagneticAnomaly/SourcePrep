@@ -44,7 +44,7 @@ export const broadsheetContent = {
         summary: 'Traces callers and dependents across the code graph, returning full code for direct hits and compact signatures for neighbors.',
         links: [
           { label: 'Smart Search', href: `${DOCS_URL}/how-it-works/smart-search` },
-          { label: 'Smart Compression', href: `${DOCS_URL}/how-it-works/compression` },
+          { label: 'Context Compression', href: `${DOCS_URL}/how-it-works/compression` },
         ] as DocLink[],
       },
     },

@@ -57,7 +57,7 @@ export default function TerminalIntegrationsPage() {
               <h3 className="text-2xl font-bold mb-1 group flex items-center gap-2">
                 {tool.name}
               </h3>
-              <p className="text-sm text-text-subtle mb-4 font-mono">
+              <p className="text-sm text-text-subtle mb-4 font-mono break-all">
                 {tool.file} <span className="text-text-subtle/60">({tool.fileHint})</span>
               </p>
               {tool.cliCommand && (
@@ -69,7 +69,7 @@ export default function TerminalIntegrationsPage() {
                 {tool.snippet ?? JSON.stringify(tool.config, null, 2)}
               </pre>
               {tool.notes && (
-                <p className="text-sm text-text-muted mt-4 border-l-2 border-primary/50 pl-3">
+                <p className="text-sm text-text-muted mt-4 border-l-2 border-primary/50 pl-3 break-words">
                   {tool.notes}
                 </p>
               )}

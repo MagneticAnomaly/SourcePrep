@@ -29,10 +29,6 @@ interface ReportFull {
 
 // ── Helpers ───────────────────────────────────────────────────
 
-const SEV_EMOJI: Record<ReportSeverity, string> = {
-  critical: '🔴', major: '🟠', minor: '🟡', cosmetic: '⚪',
-};
-
 const STATUS_OPTIONS: ReportStatus[] = ['new', 'triaging', 'investigating', 'fixed', 'closed'];
 
 const STATUS_COLORS: Record<ReportStatus, string> = {
@@ -154,12 +150,12 @@ export default function ReportDetailPage() {
         </div>
       </header>
 
-      <main className="max-w-5xl mx-auto px-6 py-6 space-y-6">
+      <div className="max-w-5xl mx-auto px-6 py-6 space-y-6">
         {/* Summary Row */}
         <div className="flex flex-wrap items-start gap-4">
           <div className="flex-1 min-w-[300px]">
             <h1 className="text-lg font-semibold mb-2">
-              {SEV_EMOJI[report.severity]} {report.description}
+              [{report.severity.toUpperCase()}] {report.description}
             </h1>
             <div className="flex flex-wrap items-center gap-3 text-sm text-gray-400">
               <span>From <strong className="text-gray-200">{report.email}</strong></span>
@@ -191,7 +187,7 @@ export default function ReportDetailPage() {
 
         {/* Info Grid */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-          <InfoCard label="Severity" value={`${SEV_EMOJI[report.severity]} ${report.severity}`} />
+          <InfoCard label="Severity" value={report.severity} />
           <InfoCard label="Log Entries" value={`${report.log_count} (${report.error_count} errors)`} />
           <InfoCard label="Project" value={report.project_id ?? 'N/A'} />
           <InfoCard label="Updated" value={formatDate(report.updated_at)} />
@@ -251,7 +247,7 @@ export default function ReportDetailPage() {
             </pre>
           )}
         </div>
-      </main>
+      </div>
     </div>
   );
 }

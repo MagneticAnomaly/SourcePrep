@@ -17,7 +17,7 @@ export interface DocsSidebarNavProps {
 
 export function DocsSidebarNav({ items, className, onLinkClick }: DocsSidebarNavProps) {
   return (
-    <nav className={cn('w-4/5', className)}>
+    <nav aria-label="Sidebar" className={cn('w-4/5', className)}>
       <ul className="space-y-4">
         {items.map((section, idx) => {
           const headerClass =

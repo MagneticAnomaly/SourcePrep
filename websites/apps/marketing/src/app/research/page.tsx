@@ -22,7 +22,7 @@ const INTROS: Record<ProblemArea, string> = {
   compression:
     'Why SourcePrep\u2019s context assembler ladders code from full source down to one-line signatures, and the research that makes signature-only context defensible.',
   chunking:
-    'Why chunking on AST boundaries beats character splits for code, and how structural awareness changes retrieval quality.',
+    'Why a Tree-sitter structural code graph paired with character-budgeted code chunks beats naive keyword splits, and how structural awareness changes retrieval quality.',
   concepts:
     'Why SourcePrep treats concepts as first-class artifacts, where the protocol surface comes from, and the older work that grounds the system in something deeper than recent papers.',
 };

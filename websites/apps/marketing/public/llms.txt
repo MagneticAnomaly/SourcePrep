@@ -11,7 +11,7 @@ SourcePrep is developed by [Magnetic Anomaly LLC](https://magneticanomaly.llc/) 
 - **Structural LOD Compression (3–20x)**: Packs direct hits in full source and compresses neighbor callers/dependents into signatures sized to the client token budget (~1,500 tokens per `prep_search` lookup; 5K–12.5K tokens for full context assembly).
 - **Persistent Agent Memory (`[STALE]` drift detection)**: Architectural observations and file-linked notes persist in local SQLite and are flagged `[STALE]` automatically when linked files change.
 - **Testable Concepts & Audit Enrichment**: Attach architectural rules to code anchors and enrich ruff, semgrep, or CodeQL findings with blast-radius risk and SARIF output.
-- **Read-Only MCP Tools**: `prep`, `prep_search`, `prep_impact`, `prep_audit`, `prep_observe`, and `prep_concepts` over local stdio or SSE MCP.
+- **MCP Tools (Read-Only on Your Code)**: `prep`, `prep_search`, `prep_impact`, `prep_audit`, `prep_observe`, `prep_concepts`, and `prep_projects` over local stdio or SSE MCP. SourcePrep never edits your source files or runs shell commands; `prep_observe` and `prep_concepts` save notes to SourcePrep's own local store.
 
 ## Privacy & Models
 
@@ -28,8 +28,8 @@ SourcePrep is developed by [Magnetic Anomaly LLC](https://magneticanomaly.llc/) 
 
 - **Open Source ($0 forever, Apache 2.0)**: Full engine, daemon, CLI, MCP server, local dashboard, and VS Code extension with zero capability paywalls.
 - **Pro ($29 one-time, coming soon)**: Convenience packaging — signed, notarized macOS/Windows installers, 12 months of automatic updates, and email support.
-- **Teams ($9/seat/month, 3-seat minimum, coming soon)**: Shared hosted index, SSO, role-based access, audit logs, and priority support.
-- **Enterprise ($24/seat/month, 15-seat minimum, coming soon)**: Everything in Teams plus air-gapped deployment and dedicated onboarding.
+- **Teams ($9/seat/month, 3-seat minimum, coming soon)**: One shared, always-fresh repository index and priority support.
+- **Enterprise ($24/seat/month, 15-seat minimum, coming soon)**: Everything in Teams plus SSO, role-based access, audit logs, air-gapped deployment, and dedicated onboarding.
 
 ## Key Pages
 

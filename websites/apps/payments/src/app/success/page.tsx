@@ -1,6 +1,10 @@
+const isDev = process.env.NODE_ENV !== 'production';
+const MARKETING_URL = isDev ? 'http://localhost:3000' : 'https://sourceprep.io';
+const DOCS_URL = isDev ? 'http://localhost:3001' : 'https://docs.sourceprep.io';
+
 export default function Page() {
   return (
-    <main className="min-h-screen bg-background text-text">
+    <div className="min-h-screen bg-background text-text">
       <div className="mx-auto max-w-3xl px-6 py-16">
         <h1 className="text-3xl font-bold tracking-tight">Purchase complete</h1>
         <p className="mt-4 text-lg text-text-muted">
@@ -22,25 +26,25 @@ export default function Page() {
 
         <div className="mt-10 flex flex-wrap gap-3">
           <a
-            href="https://docs.sourceprep.io"
+            href={DOCS_URL}
             className="inline-flex items-center rounded-md border border-border px-4 py-2 text-sm font-medium text-text"
           >
             Read docs
           </a>
           <a
-            href="https://support.sourceprep.io"
+            href={`${MARKETING_URL}/support`}
             className="inline-flex items-center rounded-md border border-border px-4 py-2 text-sm font-medium text-text"
           >
             Support
           </a>
           <a
-            href="https://sourceprep.io"
+            href={MARKETING_URL}
             className="inline-flex items-center rounded-md border border-border px-4 py-2 text-sm font-medium text-text"
           >
             Back to sourceprep.io
           </a>
         </div>
       </div>
-    </main>
+    </div>
   );
 }
