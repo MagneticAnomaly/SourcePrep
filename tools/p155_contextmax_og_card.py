@@ -42,7 +42,8 @@ FONTS_HREF = (
 )
 
 HEADLINE = (
-    "Read the whole codebase once at 4M. Query it locally in any coding agent."
+    "With SubQ Savant, SourcePrep reads your codebase in 4M context and builds a compact "
+    "epistemic framework for agents."
 )
 
 CARD_CSS = """
@@ -144,16 +145,17 @@ def load_card_figures(data_path: Path) -> dict[str, Any]:
             "tools/p155_contextmax_export.py with --flagship-subq and --flagship-capped first."
         )
     totals = full["subq_totals"]
+    modules = ((data.get("artifacts") or {}).get("atlas") or {}).get("module_count")
     figures: dict[str, Any] = {
         "window": int(data["meta"]["context_window"]),
         "files": full.get("files_indexed"),
+        "modules": int(modules) if modules else 0,
         "largest_full": int(totals.get("largest_request_tokens") or 0),
         "largest_capped": int(capped["subq_totals"].get("largest_request_tokens") or 0),
         "prompt_tokens": int(totals["prompt_tokens"]),
         "requests": int(totals["calls"]),
         "cache_hit_pct": totals["cache_hit_pct"],
         "requests_over_128k": totals.get("requests_over_128k"),
-        "cost_usd": float(totals["cost_usd"]),
     }
     missing = [key for key, value in figures.items() if value in (None, 0)]
     if missing:
@@ -176,7 +178,7 @@ def build_card_html(figures: dict[str, Any], logo_path: Path) -> str:
          f"Savant input in {figures['requests']:,} requests"),
         (f"{figures['cache_hit_pct']}% cached", "Input read from the prefix cache"),
         (f"{figures['requests_over_128k']:,} requests", "Larger than a 128K window"),
-        (f"${figures['cost_usd']:.2f}", f"Savant cost across {files} files"),
+        (f"{files} files", f"Indexed into {figures['modules']:,} modules"),
     ]
     stats_html = "\n".join(
         f'    <div class="stat"><strong>{html.escape(value)}</strong>'

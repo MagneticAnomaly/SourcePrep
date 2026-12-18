@@ -21,7 +21,6 @@ interface StageTelemetry {
   reasoning_tokens: number;
   visible_output_tokens: number;
   max_prompt_tokens: number;
-  cost_usd: number;
   span_seconds: number;
 }
 
@@ -33,7 +32,6 @@ interface RunTotals {
   cache_hit_pct: number;
   completion_tokens: number;
   reasoning_tokens: number;
-  cost_usd: number;
   largest_request_tokens?: number;
   requests_over_128k?: number | null;
 }
@@ -313,10 +311,8 @@ export function ContextmaxShowcase() {
       value: `${fmtTokens(subqTotals.prompt_tokens)} tok (${subqTotals.cache_hit_pct}% cached)`,
     },
     {
-      label: cappedRun ? 'Savant cost (4M vs 128K)' : 'Savant cost',
-      value: cappedRun
-        ? `$${subqTotals.cost_usd.toFixed(2)} vs $${cappedRun.subq_totals.cost_usd.toFixed(2)}`
-        : `$${subqTotals.cost_usd.toFixed(2)}`,
+      label: 'Same build capped at 128K',
+      value: cappedRun ? `${fmtTokens(cappedPeakPromptTokens)} tok largest` : '—',
     },
   ];
 
@@ -342,11 +338,9 @@ export function ContextmaxShowcase() {
       cap128k: '13 / 59',
     },
     {
-      metric: 'Savant cost / wall time',
-      full4m: `$${subqTotals.cost_usd.toFixed(2)} / ${Math.round(telemetryRun.wall_minutes)} min`,
-      cap128k: cappedRun
-        ? `$${cappedRun.subq_totals.cost_usd.toFixed(2)} / ${Math.round(cappedRun.wall_minutes)} min`
-        : '—',
+      metric: 'Build wall time',
+      full4m: `${Math.round(telemetryRun.wall_minutes)} min`,
+      cap128k: cappedRun ? `${Math.round(cappedRun.wall_minutes)} min` : '—',
     },
   ];
 
@@ -379,9 +373,10 @@ export function ContextmaxShowcase() {
             <div className="col-span-12 lg:col-span-7 min-w-0">
               <h1
                 id="contextmax-hero-title"
-                className="font-heading text-[1.7rem] sm:text-3xl lg:text-[2.45rem] font-medium tracking-tight text-text leading-[1.14] max-w-[30ch] [text-wrap:balance] mb-5"
+                className="font-heading text-[1.6rem] sm:text-3xl lg:text-[2.4rem] font-medium tracking-tight text-text leading-[1.16] max-w-[34ch] [text-wrap:balance] mb-5"
               >
-                Read the whole codebase once at 4M. Query it locally in any coding agent.
+                With SubQ Savant, SourcePrep reads your codebase in 4M context and builds a
+                compact epistemic framework for agents.
               </h1>
               <p className="font-sans text-base md:text-lg text-text-muted leading-relaxed max-w-2xl mb-7">
                 SourcePrep is an open-source MCP server that maps how your files, symbols, and call
@@ -695,7 +690,7 @@ export function ContextmaxShowcase() {
                 03 &middot; TELEMETRY
               </span>
               <h2 className="font-heading text-2xl lg:text-3xl font-medium text-text leading-tight mb-4">
-                Seven Savant stages, ${subqTotals.cost_usd.toFixed(2)} total
+                Savant usage across seven stages
               </h2>
               <p className="font-sans text-sm text-text-muted leading-relaxed">
                 Usage recorded for{' '}
@@ -722,7 +717,6 @@ export function ContextmaxShowcase() {
                       <th scope="col" className="px-2 py-2 text-right whitespace-nowrap">Cached</th>
                       <th scope="col" className="px-2 py-2 text-right whitespace-nowrap">Peak prompt</th>
                       <th scope="col" className="px-2 py-2 text-right whitespace-nowrap">Output (Reason)</th>
-                      <th scope="col" className="px-2 py-2 text-right whitespace-nowrap">Cost</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border/50">
@@ -762,9 +756,6 @@ export function ContextmaxShowcase() {
                         <td className="px-2 py-2 text-right font-mono tabular-nums whitespace-nowrap">
                           {fmtInt.format(st.completion_tokens)} ({fmtInt.format(st.reasoning_tokens)})
                         </td>
-                        <td className="px-2 py-2 text-right font-mono tabular-nums whitespace-nowrap">
-                          ${st.cost_usd.toFixed(4)}
-                        </td>
                       </tr>
                     ))}
                     <tr className="bg-surface border-t border-border font-semibold">
@@ -800,9 +791,6 @@ export function ContextmaxShowcase() {
                       <td className="px-2 py-2 text-right font-mono tabular-nums whitespace-nowrap">
                         {fmtInt.format(subqTotals.completion_tokens)} (
                         {fmtInt.format(subqTotals.reasoning_tokens)})
-                      </td>
-                      <td className="px-2 py-2 text-right font-mono tabular-nums whitespace-nowrap">
-                        ${subqTotals.cost_usd.toFixed(4)}
                       </td>
                     </tr>
                   </tbody>

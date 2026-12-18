@@ -316,10 +316,14 @@ function renderHeroLedger(data) {
 
   const full = runs.full;
   const s = full.subq_totals;
-  const c = runs.capped ? runs.capped.subq_totals : null;
+  const capped = runs.capped;
   const largestRequest =
     s.largest_request_tokens ||
     Math.max(0, ...full.stages.filter((st) => st.is_subq).map((st) => st.max_prompt_tokens || 0));
+  const cappedLargest = capped
+    ? capped.subq_totals?.largest_request_tokens ||
+      Math.max(0, ...(capped.stages || []).filter((st) => st.is_subq).map((st) => st.max_prompt_tokens || 0))
+    : 0;
 
   document.getElementById('hero-ledger-caption').textContent =
     `${full.project_name || 'SourcePrep'} · ${fmtInt.format(full.files_indexed)} files · 15-stage build · ${Math.round(full.wall_minutes)} min`;
@@ -337,10 +341,11 @@ function renderHeroLedger(data) {
       <dt>Total Savant input</dt>
       <dd>${fmtTokens(s.prompt_tokens)} tok (${s.cache_hit_pct}% cached)</dd>
     </div>
+    ${capped ? `
     <div class="ledger-row">
-      <dt>Savant cost (4M vs 128K)</dt>
-      <dd>$${s.cost_usd.toFixed(2)}${c ? ` vs $${c.cost_usd.toFixed(2)}` : ''}</dd>
-    </div>
+      <dt>Same build capped at 128K</dt>
+      <dd>${fmtTokens(cappedLargest)} tok largest</dd>
+    </div>` : ''}
   `;
 }
 
@@ -372,7 +377,6 @@ function renderTelemetry(data) {
         </td>
         <td class="num">${fmtInt.format(st.max_prompt_tokens || 0)}</td>
         <td class="num">${fmtInt.format(st.completion_tokens)} (${fmtInt.format(st.reasoning_tokens)})</td>
-        <td class="num">$${st.cost_usd.toFixed(4)}</td>
       </tr>
     `,
     )
@@ -395,7 +399,6 @@ function renderTelemetry(data) {
       </td>
       <td class="num">${fmtInt.format(peakPrompt)}</td>
       <td class="num">${fmtInt.format(subq.completion_tokens)} (${fmtInt.format(subq.reasoning_tokens)})</td>
-      <td class="num">$${subq.cost_usd.toFixed(4)}</td>
     </tr>
   `;
 
@@ -550,7 +553,7 @@ async function init() {
   } catch (err) {
     const tbody = document.getElementById('telemetry-tbody');
     if (tbody) {
-      tbody.innerHTML = `<tr><td colspan="7" style="color:var(--error)">Could not load <code>./data/showcase_data.json</code> (${esc(err.message)}). Serve <code>websites/contextmax</code> over HTTP (for example: <code>python3 -m http.server --directory websites/contextmax 8765</code>).</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="6" style="color:var(--error)">Could not load <code>./data/showcase_data.json</code> (${esc(err.message)}). Serve <code>websites/contextmax</code> over HTTP (for example: <code>python3 -m http.server --directory websites/contextmax 8765</code>).</td></tr>`;
     }
   }
 }

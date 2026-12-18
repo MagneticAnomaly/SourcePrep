@@ -14,7 +14,7 @@
 
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://sourceprep.io/contextmax/">
-  <meta property="og:title" content="SourcePrep &times; SubQ Savant | Read the whole codebase once at 4M.">
+  <meta property="og:title" content="SourcePrep &times; SubQ Savant | 4M Context, Compiled for Coding Agents">
   <meta property="og:description" content="SourcePrep indexes a codebase once using SubQ Savant's 4M window, then serves architecture maps, impact checks, and audit findings to Claude, Cursor, and Codex over MCP.">
   <meta property="og:image" content="https://sourceprep.io/contextmax/assets/og-card.png">
   <meta property="og:image:width" content="1200">
@@ -23,7 +23,7 @@
 
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:site" content="@SourcePrep">
-  <meta name="twitter:title" content="SourcePrep &times; SubQ Savant | Read the whole codebase once at 4M.">
+  <meta name="twitter:title" content="SourcePrep &times; SubQ Savant | 4M Context, Compiled for Coding Agents">
   <meta name="twitter:description" content="SourcePrep indexes a codebase once using SubQ Savant's 4M window, then serves architecture maps, impact checks, and audit findings to Claude, Cursor, and Codex over MCP.">
   <meta name="twitter:image" content="https://sourceprep.io/contextmax/assets/og-card.png">
   <meta name="twitter:image:alt" content="SourcePrep x SubQ Savant share card comparing the largest request of one build at Savant's full 4M window and with the window capped at 128K">
@@ -60,7 +60,7 @@
     <section class="hero" aria-labelledby="hero-title">
       <div class="hero-grid">
         <div class="hero-lead">
-          <h1 id="hero-title">Read the whole codebase once at 4M. Query it locally in any coding agent.</h1>
+          <h1 id="hero-title">With SubQ Savant, SourcePrep reads your codebase in 4M context and builds a compact epistemic framework for agents.</h1>
           <p class="hero-copy">
             SourcePrep is an open-source MCP server that maps how your files, symbols, and call chains connect. During a build, it sends your repository through <code>subq-savant-1.4</code> to map cross-file architecture, design rules, and structural bugs, then saves those results in local SQLite and <code>.sourceprep/</code> graph files. Claude Code, Cursor, VS Code, Windsurf, and Gemini CLI query that local index in seconds without re-sending your source code on every turn.
           </p>
@@ -97,8 +97,8 @@
               <dd>43.74M tok (60.1% cached)</dd>
             </div>
             <div class="ledger-row">
-              <dt>Savant cost (4M vs 128K)</dt>
-              <dd>$3.03 vs $1.31</dd>
+              <dt>Same build capped at 128K</dt>
+              <dd>94.7K tok largest</dd>
             </div>
           </dl>
         </aside>
@@ -264,9 +264,9 @@
                   <td class="num">13 / 59</td>
                 </tr>
                 <tr>
-                  <th scope="row">Savant cost / wall time</th>
-                  <td class="num cell-primary">$3.03 / 210 min</td>
-                  <td class="num">$1.31 / 104 min</td>
+                  <th scope="row">Build wall time</th>
+                  <td class="num cell-primary">210 min</td>
+                  <td class="num">104 min</td>
                 </tr>
               </tbody>
             </table>
@@ -284,7 +284,7 @@
       <div class="section-grid">
         <div class="rail-col">
           <span class="kicker">03 &middot; TELEMETRY</span>
-          <h2 id="telemetry-heading" class="rail-title">Seven Savant stages, $3.03 total</h2>
+          <h2 id="telemetry-heading" class="rail-title">Savant usage across seven stages</h2>
           <p class="rail-copy" id="telemetry-rail-copy">
             Usage recorded for <code>subq-savant-1.4</code> during the 4M SourcePrep build. <code>PrefixCacheGate</code> sends one shared prefix first before fanning out parallel calls, yielding 75.0% cache hits on the 2.34M-token audit and 83.0% on clustering.
           </p>
@@ -301,7 +301,6 @@
                   <th scope="col" class="num">Cached</th>
                   <th scope="col" class="num">Peak prompt</th>
                   <th scope="col" class="num">Output (Reason)</th>
-                  <th scope="col" class="num">Cost</th>
                 </tr>
               </thead>
               <tbody id="telemetry-tbody"></tbody>

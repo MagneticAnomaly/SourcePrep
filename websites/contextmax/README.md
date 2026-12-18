@@ -31,7 +31,7 @@ Export flagship SourcePrep captures (`--flagship-subq` and `--flagship-capped`) 
   --flagship-capped tests/eval/results/p155_subq_benchmark/SourcePrepFrozen_subq-128k_2026-12-17
 ```
 
-When `flagship.status` is `"complete"`, `app.js` hydrates the Hero Ledger and the 7-stage Savant Telemetry table from `flagship.subq_run` (and `flagship.capped_run` for the 4M vs 128K cost row), falling back to `frozen_benchmark.subq_run` otherwise.
+When `flagship.status` is `"complete"`, `app.js` hydrates the Hero Ledger and the 7-stage Savant Telemetry table from `flagship.subq_run` (and `flagship.capped_run` for the 128K-capped largest request row), falling back to `frozen_benchmark.subq_run` otherwise.
 
 ## OpenGraph / Canonical URL Configuration
 
@@ -41,7 +41,7 @@ The share card is rendered from the same data, with the shared headline and the 
 python3 tools/p155_contextmax_og_card.py
 ```
 
-It writes `assets/og-card.png` and the marketing site's copy, `websites/apps/marketing/public/images/og-contextmax.png`. It needs Playwright with Chromium and network access to Google Fonts, and it writes nothing when a font fails to load or the text does not fit. The headline (`Read the whole codebase once at 4M. Query it locally in any coding agent.`) is shared across `HEADLINE` in `tools/p155_contextmax_og_card.py`, `websites/contextmax/index.html`, and `websites/apps/marketing/src/components/broadsheet/ContextmaxShowcase.tsx`; update all three together if it changes.
+It writes `assets/og-card.png` and the marketing site's copy, `websites/apps/marketing/public/images/og-contextmax.png`. It needs Playwright with Chromium and network access to Google Fonts, and it writes nothing when a font fails to load or the text does not fit. The headline (`With SubQ Savant, SourcePrep reads your codebase in 4M context and builds a compact epistemic framework for agents.`) is shared across `HEADLINE` in `tools/p155_contextmax_og_card.py`, `websites/contextmax/index.html`, and `websites/apps/marketing/src/components/broadsheet/ContextmaxShowcase.tsx`; update all three together if it changes.
 
 `index.html` currently declares `https://sourceprep.io/contextmax/` for `og:url`, `og:image`, and `twitter:image`. If you deploy this directory under a different custom origin (for example a `*.pages.dev` or `*.netlify.app` preview URL), update those three URLs in `websites/contextmax/index.html` before publishing so X card scrapers resolve `assets/og-card.png` from the live host.
 
