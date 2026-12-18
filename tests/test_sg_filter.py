@@ -5,6 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+from prep.core import sg_filter
 from prep.core.sg_filter import savitzky_golay_derivative, find_boundaries
 
 
@@ -79,3 +80,44 @@ class TestFindBoundaries:
         """Empty similarity array should return no boundaries."""
         bounds = find_boundaries(np.array([], dtype=np.float64))
         assert bounds == []
+
+
+# Where the exact derivative is zero, the computed one is round-off, and its sign
+# depends on the BLAS: negative on macOS with Accelerate, not negative on Linux
+# with OpenBLAS. These tests add round-off of each sign to the derivative, so
+# they cover both kinds of machine wherever they run. The middle case adds
+# nothing: the derivative as this machine computes it.
+ROUND_OFF = [-1e-15, 0.0, 1e-15]
+
+
+@pytest.fixture(
+    params=ROUND_OFF, ids=["negative_round_off", "as_computed_here", "positive_round_off"]
+)
+def round_off(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> float:
+    real = sg_filter.savitzky_golay_derivative
+    monkeypatch.setattr(
+        sg_filter,
+        "savitzky_golay_derivative",
+        lambda *args, **kwargs: real(*args, **kwargs) + request.param,
+    )
+    return float(request.param)
+
+
+class TestBoundariesDoNotFollowRoundOff:
+    def test_falling_end_of_signal_is_not_a_boundary(self, round_off: float) -> None:
+        # The reflected padding makes the derivative exactly zero at the last
+        # index, after a negative value.
+        similarities = np.array([0.85, 0.86, 0.84, 0.85, 0.86, 0.85, 0.84], dtype=np.float64)
+        assert find_boundaries(similarities, percentile_threshold=20.0, min_distance=2) == []
+
+    def test_level_stretch_after_a_dip_is_not_a_second_boundary(self, round_off: float) -> None:
+        # The filter undershoots after the dip (negative at index 5), then the
+        # derivative is exactly zero over the level stretch.
+        similarities = np.array([0.9, 0.9, 0.2, 0.2, 0.9, 0.9, 0.9, 0.9], dtype=np.float64)
+        assert find_boundaries(similarities, percentile_threshold=30.0, min_distance=2) == [3]
+
+    def test_symmetric_dip_is_found_at_the_dip(self, round_off: float) -> None:
+        # The window centred on the dip is symmetric, so the derivative there is
+        # exactly zero. Negative round-off used to move the boundary to index 4.
+        similarities = np.array([0.9, 0.9, 0.9, 0.2, 0.9, 0.9, 0.9], dtype=np.float64)
+        assert find_boundaries(similarities, percentile_threshold=20.0, min_distance=2) == [3]

@@ -70,6 +70,9 @@ def find_boundaries(
     derivative (local minima in similarity = topic shifts), filtered by
     a percentile threshold on raw similarity values.
 
+    A minimum needs the smoothed signal to fall and then rise again. A fall
+    that ends in a level stretch, or at the end of the signal, is not one.
+
     For short signals (< 5 values), falls back to simple percentile-based
     boundary detection.
 
@@ -99,13 +102,45 @@ def find_boundaries(
         bounds = [i for i in range(len(similarities)) if similarities[i] <= threshold]
         return _enforce_min_distance(bounds, min_distance)
 
-    minima = []
-    for i in range(1, len(derivative)):
-        if derivative[i - 1] < 0 and derivative[i] >= 0:
-            minima.append(i)
+    minima = _local_minima(derivative, zero_tol=_ZERO_TOL * float(np.max(np.abs(similarities))))
 
     bounds = [m for m in minima if m < len(similarities) and similarities[m] <= threshold]
     return _enforce_min_distance(bounds, min_distance)
+
+
+# A derivative this small, relative to the largest value of the signal, is zero.
+# Round-off in the filter is about 1e-16 of the signal, and similarities computed
+# from float32 embeddings do not resolve differences below about 1e-7.
+_ZERO_TOL = 1e-9
+
+
+def _local_minima(derivative: np.ndarray, zero_tol: float) -> list[int]:
+    """Indices where the derivative goes from negative to positive.
+
+    The exact derivative is zero wherever the filter window is symmetric about
+    its centre or constant. It is symmetric at both ends of every signal, which
+    are padded by reflection. The computed value there is round-off, and its
+    sign depends on the BLAS that built the filter kernel: negative with
+    Accelerate on macOS, not negative with OpenBLAS on Linux x86-64. Comparing
+    it with zero as it came gave different boundaries on different machines, so
+    a value within ``zero_tol`` of zero counts as zero here.
+
+    A run of zeros after a negative value is a minimum only if the derivative
+    is positive after the run; the index reported is the first of the run. A
+    run that reaches the end of the signal, or is followed by a negative value,
+    is the signal levelling off, not turning back up.
+    """
+    values = np.where(np.abs(derivative) <= zero_tol, 0.0, derivative)
+    n = len(values)
+    minima: list[int] = []
+    for i in range(1, n):
+        if values[i - 1] < 0 and values[i] >= 0:
+            after = i
+            while after < n and values[after] == 0:
+                after += 1
+            if after < n and values[after] > 0:
+                minima.append(i)
+    return minima
 
 
 def _enforce_min_distance(bounds: List[int], min_distance: int) -> List[int]:
