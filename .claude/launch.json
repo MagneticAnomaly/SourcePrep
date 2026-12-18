@@ -20,7 +20,7 @@
       "runtimeExecutable": "bash",
       "runtimeArgs": [
         "-lc",
-        "source ~/.nvm/nvm.sh && nvm use 20 >/dev/null && cd websites/apps/marketing && npm run dev"
+        "source ~/.nvm/nvm.sh && nvm use 20 >/dev/null && cd websites/apps/marketing && NEXT_DIST_DIR=.cache/next-preview npm run dev"
       ],
       "port": 3000
     },
@@ -32,6 +32,15 @@
         "source ~/.nvm/nvm.sh && nvm use 20 >/dev/null && cd websites/apps/docs && npm run dev -- -p 3010"
       ],
       "port": 3010
+    },
+    {
+      "name": "docs-site-3001",
+      "runtimeExecutable": "bash",
+      "runtimeArgs": [
+        "-lc",
+        "source ~/.nvm/nvm.sh && nvm use 20 >/dev/null && cd websites/apps/docs && npm run dev"
+      ],
+      "port": 3001
     },
     {
       "name": "contextmax-showcase",
