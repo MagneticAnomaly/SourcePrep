@@ -47,6 +47,9 @@ DEV = SCRIPTS / "dev.sh"
 
 # launchd starts the agent with this PATH; the tests use it for both scripts.
 SYSTEM_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
+# lsof is in /usr/sbin on macOS and in /usr/bin on Linux. The stubs below put a
+# script of the same name first on PATH and have it run the real one by path.
+LSOF = shutil.which("lsof", path=SYSTEM_PATH) or "/usr/sbin/lsof"
 HAVE_LSOF = shutil.which("lsof", path=SYSTEM_PATH) is not None
 
 pytestmark = pytest.mark.skipif(
@@ -191,7 +194,9 @@ def _alive(pid: int) -> bool:
 
 
 def _ps_args(pid: int) -> str:
-    res = subprocess.run(["ps", "-o", "args=", "-p", str(pid)], capture_output=True, text=True)
+    res = subprocess.run(
+        ["ps", "-ww", "-o", "args=", "-p", str(pid)], capture_output=True, text=True
+    )
     return res.stdout.strip()
 
 
@@ -462,7 +467,7 @@ def test_both_supervisors_on_one_port_keep_exactly_one_daemon(rig: Rig) -> None:
     time.sleep(8)
     assert len(rig.spawns()) == 2, rig.history()
     assert len(_live_daemons(rig.port)) == 1
-    assert "[Errno 48]" not in rig.history()
+    assert "address already in use" not in rig.history()
 
 
 # ── Something holds the port but is not a healthy daemon ─────────
@@ -512,7 +517,7 @@ def test_agent_stops_deferring_to_a_daemon_that_never_binds(rig: Rig) -> None:
 
 
 def _process_group(pgid: int) -> list[str]:
-    res = subprocess.run(["ps", "-Ao", "pid=,pgid=,args="], capture_output=True, text=True)
+    res = subprocess.run(["ps", "-Aww", "-o", "pid=,pgid=,args="], capture_output=True, text=True)
     return [line for line in res.stdout.splitlines() if line.split()[1:2] == [str(pgid)]]
 
 
@@ -835,7 +840,7 @@ def test_both_supervisors_taking_over_from_a_third_daemon_start_one(rig: Rig) ->
     assert _wait_until(rig.healthy, 10)
     time.sleep(6)  # long enough for a second spawn to show up and fail
     assert len(rig.spawns()) == 1, rig.history()
-    assert "[Errno 48]" not in rig.history()
+    assert "address already in use" not in rig.history()
 
 
 # ── Daemons started some other way ───────────────────────────────
@@ -1664,7 +1669,7 @@ def test_agent_exit_takes_its_whole_prune_with_it(rig: Rig, how: str) -> None:
     `pkill -P` did not reach; and the stop-file exit skipped the helpers
     altogether. A held-up lsof +d stands in for a long prune."""
     _old_logs(rig.logs, 30)
-    stub_bin = _blocking_stub(rig.tmp, "lsof", "/usr/sbin/lsof", when="+d")
+    stub_bin = _blocking_stub(rig.tmp, "lsof", LSOF, when="+d")
     rig.start_other_daemon()  # the agent waits, and reads its stop file
     agent = rig.start("agent", PATH=f"{stub_bin}:{SYSTEM_PATH}", PREP_SUPERVISOR_KEEP_RUN_LOGS="5")
     assert _wait_until(lambda: "served by a healthy daemon" in rig.history(), 15)
@@ -1687,7 +1692,7 @@ def test_history_is_not_trimmed_while_the_prune_runs(tmp_path: Path) -> None:
     _old_logs(tmp_path / "logs", 10)
     hist = tmp_path / "logs" / "history.log"
     hist.write_text("".join(f"old line {i:05d} {'x' * 40}\n" for i in range(2000)))
-    stub_bin = _blocking_stub(tmp_path, "lsof", "/usr/sbin/lsof", when="+d")
+    stub_bin = _blocking_stub(tmp_path, "lsof", LSOF, when="+d")
     body = f"""
 sup_prune_run_logs_bg
 sleep 1
@@ -1719,6 +1724,45 @@ def _dead_pid() -> int:
     dead = subprocess.Popen(["true"])
     dead.wait()
     return dead.pid
+
+
+def test_two_callers_racing_to_make_a_lock_directory_make_it_once(tmp_path: Path) -> None:
+    """Both locks are directories, taken by making them, so of two callers
+    racing for one path exactly one may be told it made it. The mkdir of
+    Ubuntu 25.10 and later (uutils) told both in 212 of 400 trials: the two
+    supervisors both took the spawn lock, and both started a daemon."""
+    lock = tmp_path / "lock"
+    go = tmp_path / "go"
+    script = (
+        f'set -u\n. "{LIB}"\nwhile [ ! -f "{go}" ]; do :; done\n'
+        f'_sup_mkdir_lock "{lock}"\necho "rc=$?"\n'
+    )
+    env = {
+        "PATH": SYSTEM_PATH,
+        "SUP_TAG": "[test]",
+        "LOG_DIR": str(tmp_path),
+        "HISTORY_LOG": str(tmp_path / "history.log"),
+        "DAEMON_PORT": "1",
+        "STOP_FILE": str(tmp_path / "stop"),
+    }
+    results = []
+    for _ in range(60):
+        shutil.rmtree(lock, ignore_errors=True)
+        go.unlink(missing_ok=True)
+        procs = [
+            subprocess.Popen(["bash", "-c", script], env=env, stdout=subprocess.PIPE, text=True)
+            for _ in range(2)
+        ]
+        try:
+            time.sleep(0.1)
+            go.touch()
+            results.append(sorted(p.communicate(timeout=30)[0].strip() for p in procs))
+        finally:
+            for p in procs:
+                if p.poll() is None:
+                    p.kill()
+                    p.wait(5)
+    assert results == [["rc=0", "rc=1"]] * 60
 
 
 @pytest.mark.parametrize("aged_takeover", [False, True], ids=["stale_lock", "and_old_takeover"])
@@ -1894,7 +1938,7 @@ def _guard_bin(tmp_path: Path) -> tuple[Path, Path]:
     guard = tmp_path / "guardbin"
     guard.mkdir(exist_ok=True)
     log = tmp_path / "guard_refused"
-    for name, real in (("lsof", "/usr/sbin/lsof"), ("pkill", "/usr/bin/pkill"),
+    for name, real in (("lsof", LSOF), ("pkill", "/usr/bin/pkill"),
                        ("touch", "/usr/bin/touch"), ("rm", "/bin/rm")):
         stub = guard / name
         stub.write_text(GUARD_STUB.replace("{log}", str(log)).replace("{real}", real))
@@ -2151,7 +2195,9 @@ def test_a_plist_that_fails_plutil_leaves_launchagents_alone(tmp_path: Path) -> 
 
 
 def _ps_table() -> list[tuple[int, int, int, str]]:
-    res = subprocess.run(["ps", "-Ao", "pid=,ppid=,pgid=,args="], capture_output=True, text=True)
+    res = subprocess.run(
+        ["ps", "-Aww", "-o", "pid=,ppid=,pgid=,args="], capture_output=True, text=True
+    )
     rows = []
     for line in res.stdout.splitlines():
         parts = line.split(None, 3)

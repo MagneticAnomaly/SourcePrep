@@ -490,13 +490,30 @@ _sup_not_a_dir() {
   [ -L "$1" ] || [ -f "$1" ] || [ -p "$1" ] || [ -S "$1" ] || [ -b "$1" ] || [ -c "$1" ]
 }
 
+# mkdir $1 for a lock: succeed only when this call made the directory. BSD's
+# and GNU's mkdir fail when it is there. Ubuntu 25.10 and later install the
+# uutils mkdir as mkdir. The one on Ubuntu 26.04 (0.10.0) looks for the
+# directory first, and when its mkdir(2) then fails on one that appeared in
+# between, it finds a directory there and reports success: of two calls racing
+# for one path both succeeded in 212 of 400 trials, and two supervisors both
+# took the spawn lock. Ubuntu installs GNU's beside it as gnumkdir, which is
+# used when it is there. On a system with a mkdir like that and no gnumkdir
+# the locks can still be taken twice.
+_sup_mkdir() {
+  if command -v gnumkdir >/dev/null 2>&1; then
+    gnumkdir "$1" 2>/dev/null
+  else
+    mkdir "$1" 2>/dev/null
+  fi
+}
+
 # mkdir $1, and once more when that failed with nothing there: its holder may
 # have removed it in between. Returns 0 when made, 1 when a directory is
 # there, 2 when it cannot be created (a read-only or missing parent).
 _sup_mkdir_lock() {
-  mkdir "$1" 2>/dev/null && return 0
+  _sup_mkdir "$1" && return 0
   [ -d "$1" ] && return 1
-  mkdir "$1" 2>/dev/null && return 0
+  _sup_mkdir "$1" && return 0
   [ -d "$1" ] && return 1
   return 2
 }
@@ -599,7 +616,7 @@ sup_take_spawn_lock() {
     if _sup_lock_stale "$lock" "$holder"; then
       rm -f "$lock/pid"
       rmdir "$lock" 2>/dev/null
-      mkdir "$lock" 2>/dev/null && took=1
+      _sup_mkdir "$lock" && took=1
     fi
     _sup_release_takeover
     if [ "$took" != 1 ]; then
