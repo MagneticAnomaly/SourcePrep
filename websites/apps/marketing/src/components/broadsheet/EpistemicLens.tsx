@@ -52,8 +52,8 @@ export function EpistemicLens() {
 
       {/* Expected Query Context Comparison across Repo Scales (Collapsible on Mobile) */}
       <MobileCollapsibleDetails
-        openLabel="Compare query token usage"
-        closeLabel="Hide token comparison"
+        openLabel="Compare prompt size vs. grep"
+        closeLabel="Hide prompt comparison"
       >
         <QueryContextLedger />
       </MobileCollapsibleDetails>

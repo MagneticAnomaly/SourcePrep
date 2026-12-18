@@ -79,7 +79,7 @@ export function SiteFooter({
               {productName}
             </a>
             <Text className="text-sm text-text-muted leading-relaxed">
-              Local code graph, semantic search, and project memory for AI coding tools.
+              Give your AI access to the epistemic context it needs to understand your codebase.
             </Text>
             <div className="flex gap-4 pt-2">
               {socials?.twitter && (

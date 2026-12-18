@@ -27,16 +27,16 @@ export interface QueryContextRow {
 export const QUERY_CONTEXT_SCALE_MAX = 215_000;
 
 export const QUERY_CONTEXT_META = {
-  kicker: 'EXPECTED CONTEXT',
+  kicker: 'PROMPT SIZE PER TASK',
   description:
-    'Codebase tokens pulled into a cross-file prompt as repositories grow — isolating only what SourcePrep compresses.',
+    'Tokens added to a cross-file prompt as a repository grows, comparing whole-file grep reads against SourcePrep context.',
   legend: {
     naive: 'Whole-file reads & grep',
     direct: 'Direct hits + repo map',
-    signatures: 'Caller & neighbor signatures (LOD)',
+    signatures: 'Caller & neighbor signatures',
   },
   footnote:
-    'Measured on local indexes and client-tier MCP budgets (5K–12.5K tokens); host system prompts excluded.',
+    'Measured on local indexes under 5K–12.5K per-query MCP budgets, excluding host system prompts.',
 };
 
 export const QUERY_CONTEXT_ROWS: QueryContextRow[] = [
@@ -75,11 +75,11 @@ export const QUERY_CONTEXT_ROWS: QueryContextRow[] = [
     repoTokens: '~7.9M repo tok',
     naiveTokens: 210_000,
     naiveLabel: '~210K+ tok',
-    naiveDetail: '20+ hub files & grep dumps',
+    naiveDetail: '20+ full files via grep',
     prepDirectTokens: 5_200,
     prepSignatureTokens: 5_300,
     prepTotalLabel: '~10.5K tok',
-    prepDetail: '~1K map · 3 full files · 12+ symbol skeletons',
+    prepDetail: '~1K map · 3 full files · 12+ symbol signatures',
     compressionLabel: '~20× less',
   },
 ];

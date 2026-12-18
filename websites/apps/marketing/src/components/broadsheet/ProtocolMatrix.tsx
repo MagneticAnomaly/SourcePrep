@@ -54,8 +54,8 @@ export function ProtocolMatrix() {
 
       {/* Open Architectural Columns: LLM Choice & MCP Clients (Collapsible on Mobile, No Card Boxes) */}
       <MobileCollapsibleDetails
-        openLabel="See LLM options & supported editors"
-        closeLabel="Hide LLM & editor details"
+        openLabel="See LLM options & MCP clients"
+        closeLabel="Hide LLM & client details"
       >
         <div className="mt-2 md:mt-4 pt-2 md:pt-8 md:border-t md:border-border grid grid-cols-1 md:grid-cols-2 gap-8 md:gap-12">
           <div>

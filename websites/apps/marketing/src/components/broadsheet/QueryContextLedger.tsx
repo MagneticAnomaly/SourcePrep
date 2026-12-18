@@ -17,7 +17,7 @@ export function QueryContextLedger() {
   return (
     <div
       className="mt-2 md:mt-4 pt-2 md:pt-8 md:border-t md:border-border grid grid-cols-12 gap-x-0 md:gap-x-8 lg:gap-x-12 gap-y-8"
-      aria-label="Expected codebase context per coding query across repository sizes"
+      aria-label="Prompt context size per coding task across repository sizes"
     >
       {/* Left Rail (cols 1–3) */}
       <div className="col-span-12 md:col-span-3 min-w-0 flex flex-col justify-between gap-8">
