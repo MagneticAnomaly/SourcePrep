@@ -68,7 +68,15 @@ export { MarketingHero, type MarketingHeroProps } from './marketing/MarketingHer
 export { FeatureBlocks, type FeatureBlocksProps, type Feature } from './marketing/FeatureBlocks';
 
 // Site Layout Components (Phase 12)
-export { SiteHeader, type SiteHeaderProps, type NavLink } from './site/SiteHeader';
+export {
+  SiteHeader,
+  buildSiteHeaderConfig,
+  type SiteHeaderProps,
+  type SiteHeaderSubsite,
+  type NavLink,
+  type PrepSiteId,
+  type BuildSiteHeaderOptions,
+} from './site/SiteHeader';
 export { SiteFooter, buildFooterSections, type SiteFooterProps, type FooterSection, type FooterLink } from './site/SiteFooter';
 
 // Docs Layout Components (Phase 12)

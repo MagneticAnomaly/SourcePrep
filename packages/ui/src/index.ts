@@ -257,8 +257,8 @@ export type { PanelChromeProps, DashboardGridProps, PanelPickerProps, ModularDas
 // Components - Marketing & Site (Phase 12)
 export { MarketingHero, FeatureBlocks, prepFeatures, marketingFeatures, TechStackMatrix, techStackComponents, CompetitorMatrix, DetailPageLayout } from './components/marketing';
 export type { MarketingHeroProps, FeatureBlocksProps, Feature, TechStackMatrixProps, StackComponent, CompetitorMatrixProps, DetailPageLayoutProps, DetailPageSection } from './components/marketing';
-export { SiteHeader, SiteFooter, XIcon, buildFooterSections } from './components/site';
-export type { SiteHeaderProps, SiteFooterProps, NavLink, FooterSection, FooterLink } from './components/site';
+export { SiteHeader, SiteFooter, XIcon, buildSiteHeaderConfig, buildFooterSections } from './components/site';
+export type { SiteHeaderProps, SiteHeaderSubsite, SiteFooterProps, NavLink, PrepSiteId, BuildSiteHeaderOptions, FooterSection, FooterLink } from './components/site';
 
 // Components - Docs (Phase 12)
 export { DocsLayout, DocsSidebarNav, TableOfContents } from './components/docs';

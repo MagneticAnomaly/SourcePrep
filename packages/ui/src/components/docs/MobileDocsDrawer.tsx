@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef } from 'react';
+import { useEffect, useId, useRef, type ReactNode } from 'react';
 import { Search } from 'lucide-react';
 import { DocsSidebarNav, type DocNode } from './DocsSidebarNav';
 import type { NavLink } from '../site/SiteHeader';
@@ -10,6 +10,10 @@ export interface MobileDocsDrawerProps {
   items: DocNode[];
   /** Site-level nav links shown in the sticky bottom strip. */
   siteLinks: NavLink[];
+  /** Cross-site home URL (when non-root, adds a `Home` link to the sticky bottom strip). */
+  homeUrl?: string;
+  /** Optional header CTA actions rendered in the sticky bottom footer. */
+  actions?: ReactNode;
   /** Optional search submit handler. Defaults to redirecting to /search. */
   onSearch?: (query: string) => void;
   /** Called when the user dismisses the drawer (scrim tap, link tap, search submit, Esc). */
@@ -21,9 +25,11 @@ export interface MobileDocsDrawerProps {
 export function MobileDocsDrawer({
   items,
   siteLinks,
+  homeUrl,
+  actions,
   onSearch,
   onClose,
-  searchPlaceholder = 'Search documentation...',
+  searchPlaceholder = 'Search docs...',
 }: MobileDocsDrawerProps) {
   const searchRef = useRef<HTMLInputElement>(null);
   const searchId = useId();
@@ -44,9 +50,18 @@ export function MobileDocsDrawer({
     if (e.key !== 'Enter') return;
     const q = e.currentTarget.value.trim();
     if (!q) return;
-    if (onSearch) onSearch(q);
+    if (onSearch) {
+      onSearch(q);
+    } else {
+      window.location.href = `/search?q=${encodeURIComponent(q)}`;
+    }
     onClose();
   };
+
+  const stripLinks: NavLink[] =
+    homeUrl && homeUrl !== '/'
+      ? [{ label: 'Home', href: homeUrl }, ...siteLinks]
+      : siteLinks;
 
   return (
     <>
@@ -59,7 +74,7 @@ export function MobileDocsDrawer({
 
       {/* Drawer panel */}
       <div
-        className="prep-drawer-slide-in fixed top-14 left-0 z-50 flex flex-col w-[85%] max-w-[320px] h-[calc(100vh-3.5rem)] bg-background border-r border-border shadow-xl lg:hidden"
+        className="prep-drawer-slide-in fixed top-14 left-0 z-50 flex flex-col w-[85%] max-w-[320px] h-[calc(100vh-3.5rem)] supports-[height:100dvh]:h-[calc(100dvh-3.5rem)] bg-background border-r border-border shadow-xl lg:hidden"
         role="dialog"
         aria-modal="true"
         aria-label="Documentation navigation"
@@ -90,21 +105,36 @@ export function MobileDocsDrawer({
           <DocsSidebarNav items={items} className="w-full" onLinkClick={onClose} />
         </nav>
 
-        {/* Sticky site-link strip */}
-        <div className="border-t border-border bg-surface-raised px-4 py-3">
+        {/* Sticky site-link & CTA strip */}
+        <div className="border-t border-border bg-surface-raised px-4 py-3 space-y-3">
           <ul className="flex items-center justify-between gap-2 text-xs text-text-muted">
-            {siteLinks.map((link) => (
-              <li key={link.href}>
+            {stripLinks.map((link) => (
+              <li key={`${link.label}-${link.href}`}>
                 <a
                   href={link.href}
+                  aria-current={link.active ? (link.ariaCurrent ?? 'page') : undefined}
                   onClick={onClose}
-                  className="hover:text-primary transition-colors"
+                  className={`transition-colors ${
+                    link.active
+                      ? 'font-semibold text-primary underline underline-offset-4'
+                      : 'hover:text-primary'
+                  }`}
                 >
                   {link.label}
                 </a>
               </li>
             ))}
           </ul>
+          {actions && (
+            <div
+              className="flex flex-col"
+              onClick={(e) => {
+                if ((e.target as HTMLElement).closest('a')) onClose();
+              }}
+            >
+              {actions}
+            </div>
+          )}
         </div>
       </div>
     </>

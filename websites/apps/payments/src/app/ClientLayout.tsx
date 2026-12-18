@@ -1,25 +1,13 @@
 "use client";
 
 import type { ReactNode } from 'react';
-import { SiteHeader, SiteFooter, buildFooterSections } from '@prep/ui';
+import { usePathname } from 'next/navigation';
+import { SiteHeader, SiteFooter, buildSiteHeaderConfig, buildFooterSections } from '@prep/ui';
 
 const isDev = process.env.NODE_ENV !== 'production';
 
 const MARKETING_URL = isDev ? 'http://localhost:3000' : 'https://sourceprep.io';
 const DOCS_URL = isDev ? 'http://localhost:3001' : 'https://docs.sourceprep.io';
-const PRICING_URL = `${MARKETING_URL}/pricing`;
-const DOWNLOAD_URL = `${MARKETING_URL}/download`;
-const FAQ_URL = `${MARKETING_URL}/faq`;
-
-// Canonical nav order across all sites: Home · Docs · Pricing · Download · FAQ
-// (current-site item omitted). See docs/MARKETING_NAV_CANONICAL.md.
-const navLinks = [
-  { label: 'Home', href: MARKETING_URL },
-  { label: 'Docs', href: DOCS_URL },
-  { label: 'Pricing', href: PRICING_URL },
-  { label: 'Download', href: DOWNLOAD_URL },
-  { label: 'FAQ', href: FAQ_URL },
-];
 
 const footerSections = buildFooterSections({
   home: MARKETING_URL,
@@ -28,16 +16,17 @@ const footerSections = buildFooterSections({
 });
 
 export function ClientLayout({ children }: { children: ReactNode }) {
+  const pathname = usePathname();
+  const headerProps = buildSiteHeaderConfig({
+    site: 'payments',
+    pathname: pathname ?? undefined,
+    urls: { home: MARKETING_URL, docs: DOCS_URL },
+    logoSrc: '/prep-logo.png',
+  });
+
   return (
     <>
-      <SiteHeader 
-        productName="SourcePrep Payments" 
-        logo={<img src="/prep-logo.png" alt="SourcePrep" className="w-6 h-6 rounded" />}
-        links={navLinks}
-        onSearch={(query: string) => {
-          window.location.href = `${DOCS_URL}/search?q=${encodeURIComponent(query)}`;
-        }}
-      />
+      <SiteHeader {...headerProps} />
       <main className="flex-1">
         {children}
       </main>
@@ -50,7 +39,7 @@ export function ClientLayout({ children }: { children: ReactNode }) {
         socials={{
           twitter: 'https://x.com/SourcePrep',
           github: 'https://github.com/MagneticAnomaly/SourcePrep',
-          email: 'support@sourceprep.io'
+          email: 'support@sourceprep.io',
         }}
       />
     </>

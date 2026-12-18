@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react';
-import { SiteHeader } from '../../components/site/SiteHeader';
+import { SiteHeader, buildSiteHeaderConfig } from '../../components/site/SiteHeader';
 
 const meta: Meta<typeof SiteHeader> = {
   title: 'Website/Layout/SiteHeader',
@@ -13,43 +13,58 @@ const meta: Meta<typeof SiteHeader> = {
 export default meta;
 type Story = StoryObj<typeof SiteHeader>;
 
-const defaultLinks = [
-  { label: 'Download', href: '/download' },
-  { label: 'Docs', href: '/docs' },
-  { label: 'Pricing', href: '/pricing' },
-  { label: 'Support', href: '/support' },
-];
+const prodUrls = {
+  home: 'https://sourceprep.io',
+  docs: 'https://docs.sourceprep.io',
+};
 
-export const Default: Story = {
-  args: {
-    productName: 'SourcePrep',
-    links: defaultLinks,
-    actions: (
-      <a href="#" className="px-4 py-2 bg-primary text-white rounded-md text-sm font-medium">
-        Get Started
-      </a>
-    ),
-  },
+export const MarketingHome: Story = {
+  args: buildSiteHeaderConfig({
+    site: 'marketing',
+    pathname: '/',
+    urls: { home: '', docs: prodUrls.docs },
+  }),
+};
+
+export const MarketingPricingActive: Story = {
+  args: buildSiteHeaderConfig({
+    site: 'marketing',
+    pathname: '/pricing',
+    urls: { home: '', docs: prodUrls.docs },
+  }),
+};
+
+export const DocsSubsite: Story = {
+  args: buildSiteHeaderConfig({
+    site: 'docs',
+    pathname: '/guides/models',
+    urls: { home: prodUrls.home, docs: '' },
+  }),
+};
+
+export const PaymentsCheckout: Story = {
+  args: buildSiteHeaderConfig({
+    site: 'payments',
+    pathname: '/',
+    urls: prodUrls,
+  }),
+};
+
+export const SupportSubsite: Story = {
+  args: buildSiteHeaderConfig({
+    site: 'support',
+    pathname: '/',
+    urls: prodUrls,
+  }),
 };
 
 export const WithBadge: Story = {
   args: {
-    productName: 'SourcePrep',
+    ...buildSiteHeaderConfig({
+      site: 'marketing',
+      pathname: '/',
+      urls: { home: '', docs: prodUrls.docs },
+    }),
     productBadge: 'Beta',
-    links: defaultLinks,
-    actions: (
-      <a href="#" className="px-4 py-2 bg-primary text-white rounded-md text-sm font-medium">
-        Get Started
-      </a>
-    ),
-  },
-};
-
-export const WithSearch: Story = {
-  args: {
-    productName: 'SourcePrep Docs',
-    links: defaultLinks,
-    searchPlaceholder: 'Search documentation...',
-    onSearch: (q) => console.log(q),
   },
 };
