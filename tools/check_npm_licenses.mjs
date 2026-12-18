@@ -44,6 +44,7 @@ const PERMISSIVE = ["MIT", "APACHE", "BSD", "ISC", "MPL", "PYTHON", "ZLIB", "CC0
 const EXCEPTIONS = {
   busboy: `MIT per npm registry (https://www.npmjs.com/package/busboy). The installed LICENSE file uses non-standard "Copyright Brian White. All rights reserved." wording with no SPDX tag, so it is not auto-detected. busboy is the de-facto Node.js multipart parser (used transitively by the Next.js / Express ecosystem). Confirmed MIT by the maintainer's repo.`,
   streamsearch: `MIT per npm registry (https://www.npmjs.com/package/streamsearch). Same maintainer (Brian White) and non-standard local LICENSE wording as busboy; registry classifies MIT. Transitive dep of busboy.`,
+  callsite: `MIT per the package's own Readme.md ("## License — MIT") and the source repo (https://github.com/tj/callsite). The published 1.0.0 package.json has no license field and ships no LICENSE file, so it is not auto-detected. Transitive dep (via @netlify/dev-utils -> decache).`,
   format: `MIT per the source repo (https://github.com/samsonjs/format). The published package.json omits the license field entirely and ships no LICENSE file — a metadata gap on the maintainer's side, not a license problem. Transitive dep (via fault). If this becomes a maintenance burden, replacing fault removes it.`,
 };
 
@@ -116,6 +117,7 @@ function main() {
   const seen = new Set(); // dedupe name@version across lockfiles
   const offenders = [];
   const applied = [];
+  const lgplReview = [];
   let count = 0;
 
   for (const lf of lockfiles) {
@@ -192,8 +194,16 @@ function main() {
         offenders.push(`  ${name}@${version}: license UNKNOWN / unlicensed (${lf})`);
         continue;
       }
+      // LGPL is allowed unless --strict-lgpl (see header). Without this, the
+      // "GPL" pattern matches inside "LGPL" and the allowance never applies.
+      // Allowed LGPL packages are listed for human review instead.
+      const licForMatch = strictLgpl ? lic : lic.replace(/LGPL/g, "");
+      if (!strictLgpl && licForMatch !== lic && !failPatterns.some((p) => licForMatch.includes(p))) {
+        lgplReview.push(`  ${name}@${version}: ${lic}`);
+        continue;
+      }
       for (const pat of failPatterns) {
-        if (lic.includes(pat)) {
+        if (licForMatch.includes(pat)) {
           const exc = EXCEPTIONS[name] || licenseExceptionFor(name);
           if (exc) {
             applied.push(`  ${name}@${version}: ${lic} -> EXCEPTION (${exc})`);
@@ -207,6 +217,10 @@ function main() {
   }
 
   console.log(`Checked ${count} unique npm packages across ${lockfiles.length} lockfile(s).`);
+  if (lgplReview.length) {
+    console.log(`\nLGPL (allowed; review that each is dynamically linked, not vendored) (${lgplReview.length}):`);
+    for (const line of lgplReview) console.log(line);
+  }
   if (applied.length) {
     console.log(`\nEXCEPTIONS applied (${applied.length}):`);
     for (const line of applied) console.log(line);

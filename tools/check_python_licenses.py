@@ -30,6 +30,7 @@ exits 1. On a clean run, it prints the total package count and exits 0.
 from __future__ import annotations
 
 import argparse
+import importlib.metadata
 import json
 import os
 import re
@@ -73,6 +74,45 @@ EXCEPTIONS = {
         "set is unaffected."
     ),
 }
+
+
+# Metadata exceptions — packages that publish NO machine-readable license
+# (no License, License-Expression or license classifier in their metadata) but
+# are repo-confirmed permissive. Checked only when the license is UNKNOWN.
+# Each cites where the license was confirmed so it can be re-verified.
+METADATA_EXCEPTIONS = {
+    "TOKENIZERS": (
+        "Apache-2.0 per the source repo's LICENSE "
+        "(https://github.com/huggingface/tokenizers/blob/main/LICENSE). "
+        "tokenizers 1.0.0 dropped the license classifier and declares no "
+        "License-Expression, so its wheel metadata carries no license at all; "
+        "earlier releases declared 'License :: OSI Approved :: Apache Software "
+        "License'. A metadata gap on the publisher's side, not a license change."
+    ),
+}
+
+
+def metadata_license(name: str) -> str:
+    """Read the license straight from the installed distribution's metadata.
+
+    pip-licenses (6.0.2 at least) does not read the PEP 639 ``License-Expression``
+    field, so a package that declares its license only there (setuptools >= 77,
+    for one) comes back UNKNOWN. Try that field, then license classifiers.
+    Returns "" when the metadata declares nothing.
+    """
+    try:
+        meta = importlib.metadata.distribution(name).metadata
+    except importlib.metadata.PackageNotFoundError:
+        return ""
+    expr = meta.get("License-Expression")
+    if expr:
+        return str(expr)
+    classifiers = [
+        c.split("::")[-1].strip()
+        for c in (meta.get_all("Classifier") or [])
+        if c.startswith("License ::")
+    ]
+    return "; ".join(classifiers)
 
 
 def normalize(s: str) -> str:
@@ -144,6 +184,8 @@ def check(rows: list[dict], strict_lgpl: bool) -> tuple[list[str], list[str]]:
         name_norm = normalize(name).replace("-", "").replace("_", "")
         lic = normalize(row.get("License", ""))
         url = row.get("URL", "")
+        if not lic or lic in ("UNKNOWN", "N/A", "UNLICENSED"):
+            lic = normalize(metadata_license(name)) or lic
 
         # Skip local project packages (Apache-2.0 via our own metadata; the
         # editable/path install reads as UNKNOWN to pip-licenses).
@@ -157,6 +199,10 @@ def check(rows: list[dict], strict_lgpl: bool) -> tuple[list[str], list[str]]:
             continue
 
         if not lic or lic in ("UNKNOWN", "N/A", "UNLICENSED", ""):
+            meta_exc = METADATA_EXCEPTIONS.get(name_norm)
+            if meta_exc is not None:
+                applied.append(f"  {name}: no license metadata -> EXCEPTION ({meta_exc})")
+                continue
             offenders.append(f"  {name}: license UNKNOWN / unlicensed ({url})")
             continue
 
