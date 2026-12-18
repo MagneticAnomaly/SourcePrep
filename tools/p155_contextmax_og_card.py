@@ -42,8 +42,8 @@ FONTS_HREF = (
 )
 
 HEADLINE = (
-    "Leverage 4M context from your entire codebase to build a compact epistemological "
-    "framework for agents to instantly understand."
+    "With SubQ Savant, SourcePrep reads your codebase in 4M context and builds a compact "
+    "epistemic framework for agents."
 )
 
 CARD_CSS = """
@@ -208,8 +208,8 @@ def build_card_html(figures: dict[str, Any], logo_path: Path) -> str:
   <div class="mid">
     <div class="lead">
       <h1>{html.escape(HEADLINE)}</h1>
-      <p class="sub">SourcePrep reads a repository through <code>subq-savant-1.4</code> once
-      per build, then serves what it concluded to any MCP coding agent.</p>
+      <p class="sub"><code>subq-savant-1.4</code> runs once per build, and any MCP coding
+      agent then queries the result locally.</p>
     </div>
     <div class="panel">
       <div class="panel-title">Largest Savant request</div>

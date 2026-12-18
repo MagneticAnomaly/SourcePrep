@@ -419,8 +419,8 @@ export function ContextmaxShowcase() {
                 id="contextmax-hero-title"
                 className="font-heading text-[1.6rem] sm:text-3xl lg:text-[2.4rem] font-medium tracking-tight text-text leading-[1.16] max-w-[34ch] [text-wrap:balance] mb-6"
               >
-                Leverage 4M context from your entire codebase to build a compact epistemological
-                framework for agents to instantly understand.
+                With SubQ Savant, SourcePrep reads your codebase in 4M context and builds a
+                compact epistemic framework for agents.
               </h1>
               <p className="font-sans text-base md:text-lg text-text-muted leading-relaxed max-w-2xl mb-8">
                 SourcePrep is a codebase compiler with{' '}
