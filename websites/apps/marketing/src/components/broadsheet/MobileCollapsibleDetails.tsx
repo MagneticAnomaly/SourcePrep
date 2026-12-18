@@ -61,7 +61,9 @@ export function MobileCollapsibleDetails({
         type="button"
         aria-expanded={isOpen}
         onClick={() => setIsOpen((prev) => !prev)}
-        className="md:hidden mt-7 w-full flex items-center gap-2.5 py-3.5 px-3.5 min-h-[44px] border-y border-border/70 bg-surface/25 font-mono text-xs uppercase tracking-wider text-primary hover:text-text hover:bg-surface/50 transition-colors text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary focus-visible:outline-offset-2"
+        className={`md:hidden mt-7 w-full flex items-center gap-2.5 py-3.5 px-3.5 min-h-[44px] bg-surface/25 font-mono text-xs uppercase tracking-wider text-primary hover:text-text hover:bg-surface/50 transition-colors text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary focus-visible:outline-offset-2 ${
+          isOpen ? 'border-t border-border/70' : 'border-y border-border/70'
+        }`}
       >
         <ChevronDown
           aria-hidden="true"
