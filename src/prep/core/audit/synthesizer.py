@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import inspect
 import logging
+import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -21,6 +22,20 @@ from . import prompts
 
 logger = logging.getLogger(__name__)
 
+# From this window up, the audit sends every indexed file whole when they all fit.
+WHOLE_SOURCE_MIN_WINDOW = 1_000_000
+
+# Characters per prompt token assumed when checking that fit. Measured on
+# subq-savant-1.4 on 2026-12-17 over this repository: source without line numbers ran
+# 3.98 characters per token, the same files line-numbered 3.53, and the rest of the
+# audit prefix 4.08. The lower figure here leaves room for a model that splits source
+# into more tokens.
+WHOLE_SOURCE_CHARS_PER_TOKEN = 3.8
+
+# The per-file cut of the priority selection, which the audit sends when the whole
+# codebase does not fit.
+PRIORITY_SOURCE_MAX_CHARS_PER_FILE = 30_000
+
 
 class AuditSynthesizer:
     """LLM-based synthesis of audit findings into markdown documents."""
@@ -33,6 +48,58 @@ class AuditSynthesizer:
         self._active_cache_key: Optional[str] = None
         self._active_prefix_gate: Optional[Any] = None
         self._active_audit_budget: Optional[Any] = None
+        # What the last shared prefix's source section holds; see _build_shared_audit_prefix.
+        self.source_bundle_info: dict[str, Any] = {}
+
+    def _whole_codebase_bundle(
+        self,
+        root_path: Path,
+        priority_paths: list[str],
+        ctx: AuditContext,
+        budget: Any,
+        head_chars: int,
+    ) -> tuple[str, list[str], list[str]] | None:
+        """Return every indexed file, whole and without line numbers, when they all fit.
+
+        Line numbers cost about a quarter more tokens on source (see
+        ``WHOLE_SOURCE_CHARS_PER_TOKEN``), so a codebase that fills most of the window
+        fits only without them. The files fit when the prefix, at that many characters
+        per token, stays inside the stage's input budget. ``head_chars`` is the length
+        of the prefix before its source section.
+
+        Returns ``(bundle, included, indexed)``, or ``None`` when the files do not fit;
+        the caller then sends its priority selection. ``included`` can be shorter than
+        ``indexed`` only by files that are missing or are not text.
+        """
+        indexed = sorted({str(n.get("file_path") or "") for n in ctx.file_nodes.values()} - {""})
+        if not indexed:
+            return None
+        max_chars = int(budget.input_budget * WHOLE_SOURCE_CHARS_PER_TOKEN) - head_chars
+        if max_chars <= 0:
+            return None
+
+        # A character is at most four bytes of UTF-8, so files of more than four times
+        # the room cannot fit and need not be read.
+        total_bytes = 0
+        for rel in indexed:
+            try:
+                total_bytes += (root_path / rel).stat().st_size
+            except OSError:
+                continue
+            if total_bytes > 4 * max_chars:
+                return None
+
+        from prep.core.source_bundle import build_budgeted_source_bundle
+        ordered = list(dict.fromkeys([p for p in priority_paths if p] + indexed))
+        # Built without a limit and measured afterwards: a limit would leave out the
+        # files that did not fit, and this section is all of them or none.
+        bundle, included = build_budgeted_source_bundle(
+            root_path, ordered,
+            max_total_chars=sys.maxsize, max_chars_per_file=None, line_numbered=False,
+        )
+        if not bundle or len(bundle) > max_chars:
+            return None
+        return bundle, included, indexed
 
     def _window_scale_params(self, win: int) -> tuple[int, int, int, Optional[int]]:
         """Return (max_findings, max_hotspots, max_atlas_chars, mod_summary_chars)."""
@@ -98,7 +165,26 @@ class AuditSynthesizer:
         modules_text = self._format_modules(ctx.modules, max_summary_chars=mod_summary_chars)
         spaghetti_text = self._format_spaghetti_top(spaghetti, max_files=max_hotspots)
 
+        head = (
+            f"PROJECT: {self.project_name}\n"
+            f"FILES: {len(ctx.file_nodes)} | NODES: {len(ctx.nodes)} | "
+            f"EDGES: {len(ctx.edges)} | MODULES: {len(ctx.modules)}\n"
+            f"FINDINGS SUMMARY: {result.finding_count} total, "
+            f"{len(result.findings_by_severity('critical'))} critical, "
+            f"{len(result.findings_by_severity('warning'))} warning\n\n"
+            f"CODEBASE ATLAS:\n{atlas_content or '(no atlas generated yet)'}{seg_atlas_text}\n\n"
+            f"MODULES ({len(ctx.modules)}):\n{modules_text}\n\n"
+            f"SPAGHETTI HOTSPOTS:\n{spaghetti_text}\n\n"
+            + "\n\n".join(findings_sections)
+        )
+
         source_section = ""
+        info: dict[str, Any] = {
+            "mode": "none", "line_numbered": False, "max_chars_per_file": None,
+            "files_included": 0, "files_indexed": len(ctx.file_nodes), "files_left_out": [],
+            "source_chars": 0, "window_tokens": win or None,
+            "input_budget_tokens": getattr(budget, "input_budget", None),
+        }
         if win >= 250_000 and ctx.project_root is not None:
             root_path = Path(ctx.project_root)
             if root_path.is_dir():
@@ -124,30 +210,70 @@ class AuditSynthesizer:
                     if fp:
                         priority_paths.append(fp)
 
-                src_budget = (
-                    int(budget.input_budget_chars * 0.50)
-                    if win >= 1_000_000
-                    else min(120_000, int(budget.input_budget_chars * 0.30))
+                whole = (
+                    self._whole_codebase_bundle(root_path, priority_paths, ctx, budget, len(head))
+                    if win >= WHOLE_SOURCE_MIN_WINDOW
+                    else None
                 )
-                bundle_txt, _inc = build_budgeted_source_bundle(
-                    root_path, priority_paths, max_total_chars=src_budget, max_chars_per_file=30_000,
-                )
-                if bundle_txt:
-                    source_section = f"\n\nSOURCE CODE EVIDENCE (line-numbered hubs, hotspots & critical findings):\n{bundle_txt}"
+                if whole is not None:
+                    bundle_txt, included, indexed = whole
+                    source_section = (
+                        f"\n\nSOURCE CODE EVIDENCE (all {len(included)} indexed files, complete, "
+                        f"without line numbers):\n{bundle_txt}"
+                    )
+                    held = set(included)
+                    info.update({
+                        "mode": "whole", "files_included": len(included),
+                        "files_indexed": len(indexed),
+                        "files_left_out": [p for p in indexed if p not in held][:50],
+                        "source_chars": len(bundle_txt),
+                    })
+                else:
+                    src_budget = (
+                        int(budget.input_budget_chars * 0.50)
+                        if win >= 1_000_000
+                        else min(120_000, int(budget.input_budget_chars * 0.30))
+                    )
+                    bundle_txt, included = build_budgeted_source_bundle(
+                        root_path, priority_paths, max_total_chars=src_budget,
+                        max_chars_per_file=PRIORITY_SOURCE_MAX_CHARS_PER_FILE,
+                    )
+                    if bundle_txt:
+                        source_section = f"\n\nSOURCE CODE EVIDENCE (line-numbered hubs, hotspots & critical findings):\n{bundle_txt}"
+                        info.update({
+                            "mode": "priority", "line_numbered": True,
+                            "max_chars_per_file": PRIORITY_SOURCE_MAX_CHARS_PER_FILE,
+                            "files_included": len(included), "source_chars": len(bundle_txt),
+                        })
 
-        return (
-            f"PROJECT: {self.project_name}\n"
-            f"FILES: {len(ctx.file_nodes)} | NODES: {len(ctx.nodes)} | "
-            f"EDGES: {len(ctx.edges)} | MODULES: {len(ctx.modules)}\n"
-            f"FINDINGS SUMMARY: {result.finding_count} total, "
-            f"{len(result.findings_by_severity('critical'))} critical, "
-            f"{len(result.findings_by_severity('warning'))} warning\n\n"
-            f"CODEBASE ATLAS:\n{atlas_content or '(no atlas generated yet)'}{seg_atlas_text}\n\n"
-            f"MODULES ({len(ctx.modules)}):\n{modules_text}\n\n"
-            f"SPAGHETTI HOTSPOTS:\n{spaghetti_text}\n\n"
-            + "\n\n".join(findings_sections)
-            + source_section
+        info["prefix_chars"] = len(head) + len(source_section)
+        self.source_bundle_info = info
+        return head + source_section
+
+    def _record_source_bundle(self, ctx: AuditContext) -> None:
+        """Log what the shared prefix's source section holds and record it as telemetry.
+
+        The prompt itself is not stored, so this event is the record of which files a
+        run's audit reports were written from.
+        """
+        info = self.source_bundle_info
+        if not info:
+            return
+        logger.info(
+            "[Audit] source section: %s, %d of %d indexed files, %d chars, prefix %d chars",
+            info.get("mode"), info.get("files_included", 0), info.get("files_indexed", 0),
+            info.get("source_chars", 0), info.get("prefix_chars", 0),
         )
+        if ctx.index_dir is None:
+            return
+        try:
+            from prep.services.pipeline_telemetry import record_event
+            record_event(
+                Path(ctx.index_dir), "audit_source_bundle", dict(info),
+                stage="audit", project_id=self.project_id or None,
+            )
+        except Exception:
+            logger.debug("[Audit] recording the source section failed", exc_info=True)
 
     def _run_cached_report(
         self,
@@ -267,6 +393,7 @@ class AuditSynthesizer:
 
         if self.llm is not None and audit_budget is not None:
             shared_prefix = self._build_shared_audit_prefix(result, ctx, spaghetti, audit_budget)
+            self._record_source_bundle(ctx)
             proj_tag = self.project_name or (str(ctx.index_dir) if ctx.index_dir else "default")
             cache_key = make_cache_key("audit", proj_tag, shared_prefix)
             abort_fn = getattr(self.llm, "_abort_requested", None)

@@ -155,7 +155,7 @@ def build_budgeted_source_bundle(
     file_paths: Sequence[str],
     *,
     max_total_chars: int,
-    max_chars_per_file: int = 40_000,
+    max_chars_per_file: int | None = 40_000,
     line_numbered: bool = True,
 ) -> Tuple[str, List[str]]:
     """Select files in priority order within *max_total_chars*, then render sorted.
@@ -164,6 +164,8 @@ def build_budgeted_source_bundle(
     hotspot severity) until adding another formatted block would exceed
     *max_total_chars*. The selected subset is then rendered sorted by path so
     identical sets yield byte-identical prompt-cache prefixes.
+
+    Each file is cut at *max_chars_per_file* characters; ``None`` keeps it whole.
     """
     if max_total_chars <= 0 or not file_paths:
         return "", []
@@ -180,9 +182,11 @@ def build_budgeted_source_bundle(
         try:
             if not fp.is_file():
                 continue
-            text = fp.read_text(encoding="utf-8", errors="replace")[:max_chars_per_file]
+            text = fp.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
+        if max_chars_per_file is not None:
+            text = text[:max_chars_per_file]
         if "\x00" in text:
             continue
 
