@@ -34,13 +34,20 @@ export const TOOL_TITLES: Record<string, string> = {
 };
 
 /**
+ * Strip any leading `Prep: ` prefix from a SourcePrep tool title.
+ */
+export function cleanToolTitle(tool: string): string {
+  const title = TOOL_TITLES[tool] ?? tool;
+  return title.replace(/^Prep:\s*/, '');
+}
+
+/**
  * Build the Claude Code display name for a SourcePrep MCP tool.
  * Unknown tools fall back to the raw name.
  */
 export function mcpDisplayName(tool: string): McpToolDisplay {
-  const title = TOOL_TITLES[tool] ?? tool;
   return {
-    name: `prep - Prep: ${title} (MCP)`,
+    name: `prep - Prep: ${cleanToolTitle(tool)} (MCP)`,
     mcpSuffix: ' (MCP)',
     server: 'prep',
   };

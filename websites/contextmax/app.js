@@ -16,14 +16,89 @@ function fmtTokens(n) {
   return fmtInt.format(num);
 }
 
-function renderInlineCode(text) {
-  const parts = String(text ?? '').split(/`([^`\n]+)`/g);
+function renderInlineBold(text, streaming = false) {
+  const parts = String(text ?? '').split('**');
   if (parts.length === 1) return esc(text);
+  const hasUnclosed = streaming && parts.length % 2 === 0;
   return parts
-    .map((part, idx) =>
-      idx % 2 === 1 ? `<code class="desktop-inline-code">${esc(part)}</code>` : esc(part),
-    )
+    .map((part, idx) => {
+      const isLastUnclosed = hasUnclosed && idx === parts.length - 1;
+      if (isLastUnclosed) return esc(part);
+      if (idx % 2 === 1) return part ? `<strong>${esc(part)}</strong>` : '';
+      return esc(part);
+    })
     .join('');
+}
+
+function renderInlineMarkdown(text, streaming = false) {
+  const parts = String(text ?? '').split('`');
+  if (parts.length === 1) return renderInlineBold(text, streaming);
+  const hasUnclosed = streaming && parts.length % 2 === 0;
+  return parts
+    .map((part, idx) => {
+      if (idx % 2 === 1) {
+        if (!part && hasUnclosed && idx === parts.length - 1) return '';
+        return part ? `<code class="desktop-inline-code">${esc(part)}</code>` : '';
+      }
+      return renderInlineBold(part, streaming && idx === parts.length - 1);
+    })
+    .join('');
+}
+
+function renderMarkdown(text, streaming = false) {
+  const lines = String(text ?? '').split('\n');
+  const html = [];
+  let listType = null;
+  let paragraphLines = [];
+
+  function flushParagraph() {
+    if (paragraphLines.length === 0) return;
+    html.push(`<p>${paragraphLines.map((l) => renderInlineMarkdown(l, streaming)).join('<br>')}</p>`);
+    paragraphLines = [];
+  }
+
+  function closeList() {
+    if (!listType) return;
+    html.push(`</${listType}>`);
+    listType = null;
+  }
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) {
+      flushParagraph();
+      closeList();
+      continue;
+    }
+
+    const ulMatch = trimmed.match(/^[-*]\s+(.+)$/);
+    const olMatch = trimmed.match(/^\d+\.\s+(.+)$/);
+
+    if (ulMatch) {
+      flushParagraph();
+      if (listType !== 'ul') {
+        closeList();
+        listType = 'ul';
+        html.push('<ul>');
+      }
+      html.push(`<li>${renderInlineMarkdown(ulMatch[1], streaming)}</li>`);
+    } else if (olMatch) {
+      flushParagraph();
+      if (listType !== 'ol') {
+        closeList();
+        listType = 'ol';
+        html.push('<ol>');
+      }
+      html.push(`<li>${renderInlineMarkdown(olMatch[1], streaming)}</li>`);
+    } else {
+      closeList();
+      paragraphLines.push(trimmed);
+    }
+  }
+
+  flushParagraph();
+  closeList();
+  return html.join('');
 }
 
 /* --------------------------------------------------------------------------
@@ -125,13 +200,17 @@ function setupCopyButtons() {
 }
 
 /* --------------------------------------------------------------------------
- * Claude Desktop MCP Workflow Demo (claudeDesktopDemo)
+ * Claude Desktop MCP Workflow Demo (uxInviteButtonSilentClickDemo)
  * ------------------------------------------------------------------------ */
+const COMPOSER_PLACEHOLDER = 'Reply to Claude...';
 const DEMO_USER_PROMPT =
-  'The Save button on the settings page spins forever — nothing ever persists. Find the bug and fix it.';
-const DEMO_FROZEN_THOUGHT = 'Using prep: Prep: Code Search 2s ›';
+  'Testers say the Invite teammate button looks clickable, does nothing when clicked, and shows no toast. Why is it silent?';
+const DEMO_TOOL_ROWS = [
+  { activeLabel: 'Using prep: Code Search', committedLabel: 'Using prep: Code Search 1s ›', durationMs: 900 },
+  { activeLabel: 'Using prep: Impact Analysis', committedLabel: 'Using prep: Impact Analysis 1s ›', durationMs: 900 },
+];
 const DEMO_RESPONSE =
-  "Found it. The settings page calls `PUT /api/settings`, but `settings_router.py` only registers a `POST` route — the save dies with a silent 405, so the spinner never hears back.\n\nI added the `PUT` handler next to the existing one and pointed `saveSettings()` at it. Saving now returns a clean 200 and the spinner closes.";
+  'Two layers are out of sync across `InviteButton.tsx` and `sendInvite.ts`:\n\n1. **Silent early exit:** Clicking runs `useInviteFlow` into `sendInvite()`, which exits early at `seatsRemaining === 0` before `showToast()`.\n2. **Stale disabled check:** `InviteButton` only checks `isSubmitting`.\n\nDisable at the seat cap with `"All seats filled — manage plan"` helper copy.';
 
 function setupDesktopDemo() {
   const messagesEl = document.getElementById('desktop-messages');
@@ -164,10 +243,33 @@ function setupDesktopDemo() {
     return id;
   }
 
+  function ensureThoughtsStack() {
+    let stack = messagesEl.querySelector('.desktop-thoughts');
+    if (!stack) {
+      stack = document.createElement('div');
+      stack.className = 'desktop-thoughts';
+      const activity = messagesEl.querySelector('.desktop-activity');
+      if (activity) {
+        messagesEl.insertBefore(stack, activity);
+      } else {
+        messagesEl.appendChild(stack);
+      }
+    }
+    return stack;
+  }
+
+  function commitThoughtRow(text) {
+    const stack = ensureThoughtsStack();
+    const row = document.createElement('div');
+    row.className = 'desktop-thought';
+    row.textContent = text;
+    stack.appendChild(row);
+  }
+
   function renderCompletedState() {
     clearTimers();
     runToken += 1;
-    composerEl.textContent = 'How can I help you today?';
+    composerEl.textContent = COMPOSER_PLACEHOLDER;
     composerEl.classList.remove('is-typing');
     sendBtnEl.classList.remove('is-ready');
     replayBtn.textContent = 'Play';
@@ -176,8 +278,10 @@ function setupDesktopDemo() {
       <div class="desktop-user-row">
         <div class="desktop-user-bubble">${esc(DEMO_USER_PROMPT)}</div>
       </div>
-      <div class="desktop-thought">${esc(DEMO_FROZEN_THOUGHT)}</div>
-      <div class="desktop-assistant">${renderInlineCode(DEMO_RESPONSE)}</div>
+      <div class="desktop-thoughts">
+        ${DEMO_TOOL_ROWS.map((row) => `<div class="desktop-thought">${esc(row.committedLabel)}</div>`).join('')}
+      </div>
+      <div class="desktop-assistant">${renderMarkdown(DEMO_RESPONSE, false)}</div>
     `;
   }
 
@@ -206,13 +310,13 @@ function setupDesktopDemo() {
         window.clearInterval(typeTimer);
         scheduleTimeout(() => {
           if (token !== runToken) return;
-          composerEl.textContent = 'How can I help you today?';
+          composerEl.textContent = COMPOSER_PLACEHOLDER;
           composerEl.classList.remove('is-typing');
           sendBtnEl.classList.remove('is-ready');
           showUserAndThinking(token);
-        }, 320);
+        }, 280);
       }
-    }, 24);
+    }, 22);
   }
 
   function showActivity(label, seconds) {
@@ -242,26 +346,26 @@ function setupDesktopDemo() {
     `;
     showActivity('Thinking', 0);
 
-    scheduleTimeout(() => {
-      if (token !== runToken) return;
-      showActivity('Using prep: Prep: Codebase Context', 1);
-    }, 800);
+    const [firstTool, secondTool] = DEMO_TOOL_ROWS;
 
     scheduleTimeout(() => {
       if (token !== runToken) return;
-      showActivity('Using prep: Prep: Code Search', 2);
-    }, 2200);
+      showActivity(firstTool.activeLabel, 1);
+    }, 600);
 
     scheduleTimeout(() => {
       if (token !== runToken) return;
+      commitThoughtRow(firstTool.committedLabel);
+      showActivity(secondTool.activeLabel, 1);
+    }, 600 + firstTool.durationMs);
+
+    scheduleTimeout(() => {
+      if (token !== runToken) return;
+      commitThoughtRow(secondTool.committedLabel);
       const activity = messagesEl.querySelector('.desktop-activity');
       if (activity) activity.remove();
-      const thought = document.createElement('div');
-      thought.className = 'desktop-thought';
-      thought.textContent = DEMO_FROZEN_THOUGHT;
-      messagesEl.appendChild(thought);
       streamAssistantResponse(token);
-    }, 3700);
+    }, 600 + firstTool.durationMs + secondTool.durationMs);
   }
 
   function streamAssistantResponse(token) {
@@ -274,11 +378,11 @@ function setupDesktopDemo() {
       if (token !== runToken) return;
       charIdx += 6;
       const slice = DEMO_RESPONSE.slice(0, charIdx);
-      assistantEl.innerHTML = renderInlineCode(slice);
+      assistantEl.innerHTML = renderMarkdown(slice, true);
       messagesEl.scrollTop = messagesEl.scrollHeight;
       if (charIdx >= DEMO_RESPONSE.length) {
         window.clearInterval(streamTimer);
-        assistantEl.innerHTML = renderInlineCode(DEMO_RESPONSE);
+        assistantEl.innerHTML = renderMarkdown(DEMO_RESPONSE, false);
       }
     }, 18);
   }

@@ -129,6 +129,12 @@ export type { StatusBadgeProps, StatusCardProps, BuildProgressProps, ProgressInd
 // Components - Console
 export {
   LogConsole, AnimatedCLI, TerminalFrame, AnimatedIDE, AnimatedDesktop,
+  // Claude Desktop UX/Prototyper & Engineering Demo Library
+  CLAUDE_DEMO_LIBRARY, UX_PROTOTYPER_DEMOS, ENGINEER_DEMOS, claudeDesktopFeaturedDemos,
+  uxInviteButtonSilentClickDemo, uxBillingDrawerPrototypeDemo, uxOnboardingStepMergeDemo,
+  uxEmptyStateCtaAuditDemo, uxSaveSpinnerClassicDemo,
+  engTransitiveImpactGuardrailDemo, engStaleObservationClueDemo,
+  engDiGatewayMismatchDemo, engPrePrHubAuditDemo,
   // The canonical Claude Desktop demo — one typical interaction
   claudeDesktopDemo, claudeCodeDemo,
   // Sequence arrays (cycle through multiple demos)
@@ -144,7 +150,11 @@ export {
   conceptsTransactionRuleDemo, conceptsQueuePitfallsDemo, conceptsBuildRefundDemo,
   ideDoubleSubmitFixDemo, ideLoadingSkeletonDemo, ideAddCsvExportDemo,
 } from './components/console';
-export type { LogConsoleProps, AnimatedCLIProps, TerminalFrameProps, AnimatedIDEProps, CliEvent, CliScript, TerminalTheme } from './components/console';
+export type {
+  LogConsoleProps, AnimatedCLIProps, TerminalFrameProps, AnimatedIDEProps, AnimatedDesktopProps,
+  CliEvent, CliScript, TerminalTheme,
+  ClaudeDemoEntry, ClaudeDemoPersona,
+} from './components/console';
 
 // Components - Navigation
 export { Sidebar, ProjectList, ProjectTabs, AppShell, SidebarAIGateway, SidebarPipelineQueue, ProjectRowIndicators, ProjectOperationsPanel, PROJECT_OPERATIONS_PANEL_ID, ProjectOperationsSections } from './components/navigation';

@@ -1,9 +1,9 @@
 "use client";
 
-import type { CSSProperties } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import type { CliScript, CliEvent } from './cli-types';
-import { TOOL_TITLES } from './mcp-display';
+import { cleanToolTitle } from './mcp-display';
 
 export interface AnimatedDesktopProps {
   /** Single script. Backwards-compatible. */
@@ -19,15 +19,17 @@ export interface AnimatedDesktopProps {
  * ------------------------------------------------------------------------ */
 const C = {
   windowBg: '#FAF9F5',      // ivory
-  sidebarBg: '#F0EEE7',     // oat
   border: '#E5E2DA',        // warm hairline
   borderSoft: '#EDEAE2',
   text: '#3D3D3A',          // warm near-black
-  textMuted: '#8A887F',    // warm gray
-  bubble: '#F0EEE7',       // user message bubble
+  textStrong: '#1F1E1B',    // bold emphasis ink
+  textMuted: '#8A887F',     // warm gray
+  textDim: '#737168',       // secondary labels
+  bubble: '#F0EEE7',        // user message bubble
   composerBg: '#FFFFFF',
+  codeBg: '#EFECE3',
+  codeText: '#9E472A',
   accent: '#D97757',        // Claude terracotta
-  accentDeep: '#C4633F',
   accentMuted: '#E8C5B5',   // desaturated terracotta — idle send button
   green: '#5A9A6E',
 };
@@ -38,12 +40,25 @@ interface ChatItem {
   text: string;
 }
 
+interface McpActiveState {
+  label: string;
+  startedAt: number;
+}
+
 /* --------------------------------------------------------------------------
  * Line icons — thin-stroke (1.5px), rounded caps, muted warm gray.
- * Matches Claude Desktop's icon set: pencil-square (new chat), search,
- * attachment, mic, up-arrow send.
  * ------------------------------------------------------------------------ */
-function Icon({ d, size = 16, className = '', style }: { d: string; size?: number; className?: string; style?: CSSProperties }) {
+function Icon({
+  d,
+  size = 16,
+  className = '',
+  style,
+}: {
+  d: string;
+  size?: number;
+  className?: string;
+  style?: CSSProperties;
+}) {
   return (
     <svg
       width={size}
@@ -64,10 +79,10 @@ function Icon({ d, size = 16, className = '', style }: { d: string; size?: numbe
 }
 
 const ICON_PATHS = {
-  /** Pencil inside a rounded square — "new chat" */
-  newChat: 'M12 3H7a4 4 0 0 0-4 4v10a4 4 0 0 0 4 4h10a4 4 0 0 0 4-4v-5M18.375 2.625a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.375-9.375Z',
-  /** Magnifier — search */
-  search: 'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16ZM21 21l-4.35-4.35',
+  /** Rounded rectangle with left sidebar divider — collapsed sidebar toggle */
+  sidebarPanel: 'M3 7a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V7ZM9 4v16',
+  /** Downward chevron */
+  chevronDown: 'M6 9l6 6 6-6',
   /** Plain plus — composer's left button */
   plus: 'M12 5v14M5 12h14',
   /** Microphone */
@@ -76,51 +91,288 @@ const ICON_PATHS = {
   arrowUp: 'M12 19V5M5 12l7-7 7 7',
 };
 
-/** Render paired inline `code` spans; during streaming treat an unclosed trailing tick as an active code pill so backticks never flash. */
-function renderInlineCode(text: string, streaming = false) {
-  if (streaming) {
-    const segments = text.split('`');
-    if (segments.length === 1) return text;
-    return segments.map((part, idx) =>
-      idx % 2 === 1 ? (
-        part ? (
-          <code
-            key={idx}
-            className="font-mono text-[12.5px] px-1 py-0.5 rounded"
-            style={{ backgroundColor: '#EFECE3', color: C.text }}
-          >
-            {part}
-          </code>
-        ) : null
-      ) : (
-        part
-      )
-    );
+/** Locate the closing `**` for a bold span on the same line, skipping over inline code spans. */
+function findClosingBold(text: string, start: number): number {
+  let i = start;
+  while (i < text.length) {
+    if (text[i] === '\n') return -1;
+    if (text[i] === '`') {
+      const closeTick = text.indexOf('`', i + 1);
+      const nl = text.indexOf('\n', i + 1);
+      if (closeTick !== -1 && (nl === -1 || closeTick < nl)) {
+        i = closeTick + 1;
+        continue;
+      }
+      return -1;
+    }
+    if (text[i] === '*' && text[i + 1] === '*') {
+      return i;
+    }
+    i++;
   }
-  const parts = text.split(/`([^`\n]+)`/g);
-  if (parts.length === 1) return text;
-  return parts.map((part, idx) =>
-    idx % 2 === 1 ? (
-      <code
-        key={idx}
-        className="font-mono text-[12.5px] px-1 py-0.5 rounded"
-        style={{ backgroundColor: '#EFECE3', color: C.text }}
-      >
-        {part}
-      </code>
-    ) : (
-      part
-    )
-  );
+  return -1;
+}
+
+function renderInlineTokens(
+  input: string,
+  streaming: boolean,
+  allowBold: boolean,
+  keyPrefix: string,
+): ReactNode[] {
+  const nodes: ReactNode[] = [];
+  let plain = '';
+  let tokenIdx = 0;
+  let i = 0;
+
+  const flushPlain = () => {
+    if (plain) {
+      nodes.push(plain);
+      plain = '';
+    }
+  };
+
+  while (i < input.length) {
+    const ch = input[i];
+
+    if (ch === '`') {
+      const closeTick = input.indexOf('`', i + 1);
+      const nl = input.indexOf('\n', i + 1);
+      if (closeTick !== -1 && (nl === -1 || closeTick < nl)) {
+        flushPlain();
+        const code = input.slice(i + 1, closeTick);
+        if (code) {
+          nodes.push(
+            <code
+              key={`${keyPrefix}-c-${tokenIdx++}`}
+              className="font-mono text-[12px] px-1.5 py-0.5 rounded-[5px]"
+              style={{ backgroundColor: C.codeBg, color: C.codeText }}
+            >
+              {code}
+            </code>,
+          );
+        }
+        i = closeTick + 1;
+        continue;
+      }
+
+      if (streaming && nl === -1) {
+        flushPlain();
+        const code = input.slice(i + 1);
+        if (code) {
+          nodes.push(
+            <code
+              key={`${keyPrefix}-c-${tokenIdx++}`}
+              className="font-mono text-[12px] px-1.5 py-0.5 rounded-[5px]"
+              style={{ backgroundColor: C.codeBg, color: C.codeText }}
+            >
+              {code}
+            </code>,
+          );
+        }
+        i = input.length;
+        break;
+      }
+
+      plain += ch;
+      i++;
+      continue;
+    }
+
+    if (allowBold && ch === '*' && input[i + 1] === '*') {
+      const closeBold = findClosingBold(input, i + 2);
+      if (closeBold !== -1) {
+        flushPlain();
+        const inner = input.slice(i + 2, closeBold);
+        const childKey = `${keyPrefix}-b-${tokenIdx++}`;
+        nodes.push(
+          <strong key={childKey} className="font-semibold" style={{ color: C.textStrong }}>
+            {renderInlineTokens(inner, false, false, childKey)}
+          </strong>,
+        );
+        i = closeBold + 2;
+        continue;
+      }
+
+      if (streaming && input.indexOf('\n', i + 2) === -1) {
+        flushPlain();
+        let inner = input.slice(i + 2);
+        if (inner.endsWith('*')) {
+          inner = inner.slice(0, -1);
+        }
+        if (inner) {
+          const childKey = `${keyPrefix}-bs-${tokenIdx++}`;
+          nodes.push(
+            <strong key={childKey} className="font-semibold" style={{ color: C.textStrong }}>
+              {renderInlineTokens(inner, true, false, childKey)}
+            </strong>,
+          );
+        }
+        i = input.length;
+        break;
+      }
+
+      plain += '**';
+      i += 2;
+      continue;
+    }
+
+    // Hold a trailing lone `*` during streaming so `**` never flashes one asterisk first.
+    if (allowBold && streaming && i === input.length - 1 && ch === '*') {
+      i++;
+      break;
+    }
+
+    plain += ch;
+    i++;
+  }
+
+  flushPlain();
+  return nodes;
 }
 
 /**
- * AnimatedDesktop — the Claude Desktop-style playback engine.
+ * Render `**bold**` and coral-tinted inline `` `code` `` spans.
+ * During streaming, unclosed trailing `` ` `` or `**` markers are styled immediately
+ * so raw markdown syntax never flashes.
+ */
+function renderInlineFormatted(text: string, streaming = false): ReactNode {
+  const nodes = renderInlineTokens(text, streaming, true, 'il');
+  if (nodes.length === 0) return null;
+  if (nodes.length === 1 && typeof nodes[0] === 'string') return nodes[0];
+  return nodes;
+}
+
+/**
+ * Render assistant prose blocks: blank-line paragraphs, bullet/numbered lists with
+ * clean hanging indents, and fenced code blocks.
+ */
+function renderMarkdownBlocks(text: string, streaming = false): ReactNode {
+  const lines = text.split('\n');
+  const blocks: ReactNode[] = [];
+  let blockIdx = 0;
+  let idx = 0;
+
+  while (idx < lines.length) {
+    const line = lines[idx];
+
+    if (/^\s*```/.test(line)) {
+      let closeIdx = -1;
+      for (let j = idx + 1; j < lines.length; j++) {
+        if (/^\s*```/.test(lines[j])) {
+          closeIdx = j;
+          break;
+        }
+      }
+      if (closeIdx !== -1 || streaming) {
+        const end = closeIdx !== -1 ? closeIdx : lines.length;
+        const codeContent = lines.slice(idx + 1, end).join('\n');
+        blocks.push(
+          <pre
+            key={`pre-${blockIdx++}`}
+            className="rounded-lg px-3 py-2 font-mono text-[12px] leading-relaxed overflow-x-auto"
+            style={{ backgroundColor: C.codeBg, color: C.textStrong }}
+          >
+            <code>{codeContent}</code>
+          </pre>,
+        );
+        idx = closeIdx !== -1 ? closeIdx + 1 : lines.length;
+        continue;
+      }
+    }
+
+    if (line.trim() === '') {
+      idx++;
+      continue;
+    }
+
+    const bulletMatch = line.match(/^\s*(?:[-•])\s+(.*)$/);
+    if (bulletMatch) {
+      const isLastLine = idx === lines.length - 1;
+      blocks.push(
+        <div key={`ul-${blockIdx++}`} className="flex items-baseline gap-2 pl-0.5">
+          <span className="shrink-0 select-none" style={{ color: C.textDim }}>
+            •
+          </span>
+          <div className="min-w-0 flex-1">
+            {renderInlineFormatted(bulletMatch[1], streaming && isLastLine)}
+          </div>
+        </div>,
+      );
+      idx++;
+      continue;
+    }
+
+    const numMatch = line.match(/^\s*(\d+\.)\s+(.*)$/);
+    if (numMatch) {
+      const isLastLine = idx === lines.length - 1;
+      blocks.push(
+        <div key={`ol-${blockIdx++}`} className="flex items-baseline gap-2 pl-0.5">
+          <span className="shrink-0 tabular-nums font-medium select-none" style={{ color: C.textStrong }}>
+            {numMatch[1]}
+          </span>
+          <div className="min-w-0 flex-1">
+            {renderInlineFormatted(numMatch[2], streaming && isLastLine)}
+          </div>
+        </div>,
+      );
+      idx++;
+      continue;
+    }
+
+    const paraLines: string[] = [line];
+    let endIdx = idx;
+    while (endIdx + 1 < lines.length) {
+      const next = lines[endIdx + 1];
+      if (
+        next.trim() === '' ||
+        /^\s*```/.test(next) ||
+        /^\s*(?:[-•])\s+/.test(next) ||
+        /^\s*\d+\.\s+/.test(next)
+      ) {
+        break;
+      }
+      paraLines.push(next);
+      endIdx++;
+    }
+    const isLastBlock = endIdx === lines.length - 1;
+    blocks.push(
+      <p key={`p-${blockIdx++}`} className="whitespace-pre-wrap">
+        {renderInlineFormatted(paraLines.join('\n'), streaming && isLastBlock)}
+      </p>,
+    );
+    idx = endIdx + 1;
+  }
+
+  return blocks;
+}
+
+type RenderGroup =
+  | { type: 'thought_group'; items: ChatItem[] }
+  | { type: 'single'; item: ChatItem };
+
+function groupChatItems(items: ChatItem[]): RenderGroup[] {
+  const groups: RenderGroup[] = [];
+  for (const item of items) {
+    if (item.kind === 'thought') {
+      const last = groups[groups.length - 1];
+      if (last && last.type === 'thought_group') {
+        last.items.push(item);
+      } else {
+        groups.push({ type: 'thought_group', items: [item] });
+      }
+    } else {
+      groups.push({ type: 'single', item });
+    }
+  }
+  return groups;
+}
+
+/**
+ * AnimatedDesktop — collapsed-sidebar 2026 Claude Desktop playback engine.
  *
- * Renders a CliScript as a polished desktop app conversation: user asks a
- * plain question, SourcePrep's MCP work stays invisible behind the
- * three-dot pulse (Desktop's only in-progress indicator), and Claude
- * answers in warm sans-serif prose grounded in the files it just read.
+ * Renders a CliScript in a single-pane Marble light chat window: user prompts
+ * appear in warm oat bubbles, SourcePrep MCP tool calls stack compactly above
+ * the response, and Claude replies in structured sans-serif Markdown.
  */
 export function AnimatedDesktop({
   script,
@@ -138,18 +390,57 @@ export function AnimatedDesktop({
   const [phase, setPhase] = useState<'idle' | 'composing' | 'thinking' | 'responding'>('idle');
   const [composerText, setComposerText] = useState('');
   const [streamText, setStreamText] = useState('');
-  const [mcpActive, setMcpActive] = useState<{ label: string } | null>(null);
+  const [mcpActive, setMcpActive] = useState<McpActiveState | null>(null);
   const [thinkSeconds, setThinkSeconds] = useState(0);
-  const [isRunning] = useState(autoPlay);
 
   const itemIdRef = useRef(0);
   const processedIdxRef = useRef(-1);
   const scrollRef = useRef<HTMLDivElement>(null);
   const thinkStartRef = useRef<number | null>(null);
+  const mcpActiveRef = useRef<McpActiveState | null>(null);
+  const timeoutsRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+  const intervalsRef = useRef<Set<ReturnType<typeof setInterval>>>(new Set());
+
   const nextId = useCallback(() => ++itemIdRef.current, []);
 
-  // Live seconds counter — ticks while the dots are up (thinking + tool
-  // calls), freezing the moment the response starts streaming.
+  const setMcp = useCallback((next: McpActiveState | null) => {
+    mcpActiveRef.current = next;
+    setMcpActive(next);
+  }, []);
+
+  const clearAllTimers = useCallback(() => {
+    timeoutsRef.current.forEach(t => clearTimeout(t));
+    timeoutsRef.current.clear();
+    intervalsRef.current.forEach(i => clearInterval(i));
+    intervalsRef.current.clear();
+  }, []);
+
+  const scheduleTimeout = useCallback((fn: () => void, ms: number) => {
+    const t = setTimeout(() => {
+      timeoutsRef.current.delete(t);
+      fn();
+    }, ms);
+    timeoutsRef.current.add(t);
+    return t;
+  }, []);
+
+  const scheduleInterval = useCallback((fn: () => void, ms: number) => {
+    const i = setInterval(fn, ms);
+    intervalsRef.current.add(i);
+    return i;
+  }, []);
+
+  const clearTrackedInterval = useCallback((i: ReturnType<typeof setInterval>) => {
+    clearInterval(i);
+    intervalsRef.current.delete(i);
+  }, []);
+
+  // Clean up timers on unmount or script rotation
+  useEffect(() => {
+    return () => clearAllTimers();
+  }, [clearAllTimers, currentScriptIdx]);
+
+  // Live seconds counter — ticks while dots are up (thinking + tool calls)
   const dotsUp = phase === 'thinking' || mcpActive !== null;
   useEffect(() => {
     if (!dotsUp) return;
@@ -172,14 +463,16 @@ export function AnimatedDesktop({
     setItems([]);
     setComposerText('');
     setStreamText('');
-    setMcpActive(null);
+    setMcp(null);
+    setThinkSeconds(0);
+    thinkStartRef.current = null;
     itemIdRef.current = 0;
     processedIdxRef.current = -1;
-  }, [currentScriptIdx]);
+  }, [currentScriptIdx, setMcp]);
 
   // Main event loop
   useEffect(() => {
-    if (!isRunning || !currentScript) return;
+    if (!autoPlay || !currentScript) return;
     if (phase === 'composing' || phase === 'thinking' || phase === 'responding') return;
 
     if (currentEventIdx >= currentScript.events.length) {
@@ -187,16 +480,14 @@ export function AnimatedDesktop({
       const shouldContinue = hasMoreScripts || currentScript.loop !== false;
       if (shouldContinue) {
         const timer = setTimeout(() => {
-          // Clear the conversation for the next loop — with a single
-          // script the index never changes, so the rotation effect
-          // (which also resets) never fires. Reset here too.
           setItems([]);
           setComposerText('');
           setStreamText('');
-          setMcpActive(null);
+          setMcp(null);
           setThinkSeconds(0);
           thinkStartRef.current = null;
           itemIdRef.current = 0;
+          processedIdxRef.current = -1;
           if (hasMoreScripts) setCurrentScriptIdx((p) => (p + 1) % allScripts.length);
           setCurrentEventIdx(0);
         }, currentScript.loopDelayMs ?? 6000);
@@ -211,25 +502,32 @@ export function AnimatedDesktop({
     const event = currentScript.events[currentEventIdx];
     processEvent(event);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentEventIdx, currentScriptIdx, isRunning, phase]);
+  }, [currentEventIdx, currentScriptIdx, autoPlay, phase]);
 
   function commitItem(item: Omit<ChatItem, 'id'>) {
     setItems(prev => [...prev, { ...item, id: nextId() }]);
   }
 
+  function commitActiveMcp() {
+    const prev = mcpActiveRef.current;
+    if (!prev) return;
+    const elapsed = Math.max(1, Math.round((Date.now() - prev.startedAt) / 1000));
+    commitItem({ kind: 'thought', text: `${prev.label} ${elapsed}s ›` });
+    setMcp(null);
+  }
+
   function processEvent(event: CliEvent) {
     switch (event.type) {
       case 'user_input': {
-        // Type into the composer, then send.
         setPhase('composing');
         setComposerText('');
         let charIdx = 0;
-        const interval = setInterval(() => {
+        const interval = scheduleInterval(() => {
           charIdx++;
           setComposerText(event.text.slice(0, charIdx));
           if (charIdx >= event.text.length) {
-            clearInterval(interval);
-            setTimeout(() => {
+            clearTrackedInterval(interval);
+            scheduleTimeout(() => {
               commitItem({ kind: 'user', text: event.text });
               setComposerText('');
               setPhase('idle');
@@ -241,53 +539,46 @@ export function AnimatedDesktop({
       }
 
       case 'agent_thinking': {
-        // Desktop's three-dot thinking pulse with its live "Thinking" label.
         thinkStartRef.current = Date.now();
         setThinkSeconds(0);
         setPhase('thinking');
-        const timer = setTimeout(() => {
+        scheduleTimeout(() => {
           setPhase('idle');
           advance();
         }, event.durationMs);
-        return () => clearTimeout(timer);
+        break;
       }
 
       case 'tool_call': {
-        // Desktop surfaces MCP use as "Using <server>: <Tool Title>" with
-        // a per-call seconds counter — the dots keep pulsing beneath it.
-        thinkStartRef.current = Date.now();
+        // Commit any previous active MCP call so multi-tool history stacks cleanly.
+        commitActiveMcp();
+        const now = Date.now();
+        thinkStartRef.current = now;
         setThinkSeconds(0);
-        setMcpActive({
-          label: `Using prep: ${TOOL_TITLES[event.tool] ?? event.tool}`,
+        setMcp({
+          label: `Using prep: ${cleanToolTitle(event.tool)}`,
+          startedAt: now,
         });
-        const timer = setTimeout(() => advance(), event.durationMs);
-        return () => clearTimeout(timer);
+        scheduleTimeout(() => advance(), event.durationMs);
+        break;
       }
 
       case 'tool_result': {
-        // Desktop renders no tool-result lines, and the dots keep pulsing
-        // between background calls — only the response replaces them.
         advance();
         break;
       }
 
       case 'agent_output': {
-        // The dots stop and the last activity label freezes into the dim
-        // line above the response, exactly as Desktop renders it.
-        const total = Math.max(1, Math.floor((Date.now() - (thinkStartRef.current ?? Date.now())) / 1000));
-        if (mcpActive) {
-          commitItem({ kind: 'thought', text: `${mcpActive.label} ${total}s ›` });
-        }
-        setMcpActive(null);
+        commitActiveMcp();
         thinkStartRef.current = null;
         setPhase('responding');
         setStreamText('');
         let charIdx = 0;
-        const interval = setInterval(() => {
+        const interval = scheduleInterval(() => {
           charIdx++;
           setStreamText(event.text.slice(0, charIdx));
           if (charIdx >= event.text.length) {
-            clearInterval(interval);
+            clearTrackedInterval(interval);
             commitItem({ kind: 'assistant', text: event.text });
             setStreamText('');
             setPhase('idle');
@@ -300,17 +591,17 @@ export function AnimatedDesktop({
       case 'turn_end':
       case 'file_open':
       case 'code_edit':
-        // Nothing to render in the desktop surface.
         advance();
         break;
 
       case 'pause': {
-        const timer = setTimeout(() => advance(), event.durationMs);
-        return () => clearTimeout(timer);
+        scheduleTimeout(() => advance(), event.durationMs);
+        break;
       }
 
       case 'clear':
         setItems([]);
+        setMcp(null);
         advance();
         break;
     }
@@ -324,168 +615,174 @@ export function AnimatedDesktop({
 
   const thinking = phase === 'thinking';
   const responding = phase === 'responding';
+  const threadTitle =
+    currentScript.title && currentScript.title !== 'claude — desktop'
+      ? currentScript.title
+      : 'Claude';
+  const renderGroups = groupChatItems(items);
 
   return (
     <div
-      className={`flex w-full h-[520px] rounded-2xl overflow-hidden border shadow-xl shadow-black/10 ${className}`}
-      style={{ backgroundColor: C.windowBg, borderColor: C.border, fontFamily: 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif' }}
+      className={`w-full h-[520px] rounded-2xl overflow-hidden border shadow-xl shadow-black/10 flex flex-col ${className}`}
+      style={{
+        backgroundColor: C.windowBg,
+        borderColor: C.border,
+        fontFamily: 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif',
+      }}
     >
-      {/* Sidebar */}
+      {/* Collapsed-sidebar top header bar */}
       <div
-        className="hidden sm:flex w-[200px] shrink-0 flex-col border-r"
-        style={{ backgroundColor: C.sidebarBg, borderColor: C.border }}
+        className="h-10 border-b px-4 flex items-center gap-3 shrink-0"
+        style={{ borderColor: C.borderSoft }}
       >
-        {/* Window controls — top-left of the window, over the sidebar */}
-        <div className="flex items-center gap-1.5 px-4 pt-4 pb-3 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0" aria-hidden>
           <span className="w-[11px] h-[11px] rounded-full bg-[#FF5F57]" />
           <span className="w-[11px] h-[11px] rounded-full bg-[#FEBC2E]" />
           <span className="w-[11px] h-[11px] rounded-full bg-[#28C840]" />
         </div>
-        <div className="px-3 pb-3">
-          <button
-            className="w-full flex items-center gap-2 rounded-lg px-3 py-2 text-[13px] font-medium transition-colors"
-            style={{ color: C.text }}
-          >
-            <Icon d={ICON_PATHS.newChat} size={15} style={{ color: C.text }} />
-            New chat
-          </button>
-        </div>
-        <div className="flex-1 px-2 space-y-0.5 overflow-hidden">
-          <div className="flex items-center gap-1.5 px-3 pt-2 pb-1">
-            <Icon d={ICON_PATHS.search} size={13} style={{ color: C.textMuted }} />
-            <span className="text-[11px] font-medium" style={{ color: C.textMuted }}>Today</span>
-          </div>
-          {[
-            currentScript.title && currentScript.title !== 'claude — desktop'
-              ? currentScript.title
-              : 'Save button spins forever',
-            'Payment retry question',
-            'Onboarding email',
-          ].map((t, i) => (
-            <div
-              key={t}
-              className="rounded-lg px-3 py-1.5 text-[12.5px] truncate"
-              style={{
-                backgroundColor: i === 0 ? '#E8E5DC' : 'transparent',
-                color: i === 0 ? C.text : C.textMuted,
-                fontWeight: i === 0 ? 500 : 400,
-              }}
-            >
-              {t}
-            </div>
-          ))}
-        </div>
-        <div className="px-3 py-3 border-t flex items-center gap-2" style={{ borderColor: C.borderSoft }}>
-          <div
-            className="w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-semibold"
-            style={{ backgroundColor: C.accent, color: '#fff' }}
-          >
-            E
-          </div>
-          <span className="text-[12px] truncate" style={{ color: C.textMuted }}>eric@my-project</span>
+        <Icon d={ICON_PATHS.sidebarPanel} size={15} style={{ color: C.textMuted }} />
+        <div className="flex items-center gap-1 min-w-0">
+          <span className="text-[12.5px] font-medium truncate" style={{ color: C.text }}>
+            {threadTitle}
+          </span>
+          <Icon d={ICON_PATHS.chevronDown} size={12} style={{ color: C.textMuted }} />
         </div>
       </div>
 
-      {/* Main column */}
-      <div className="flex-1 flex flex-col min-w-0">
-        {/* Title bar */}
-        <div className="h-11 flex items-center px-4 border-b shrink-0" style={{ borderColor: C.borderSoft }}>
-          <div className="flex-1 text-center text-[12.5px] font-medium" style={{ color: C.textMuted }}>
-            Claude
-          </div>
-          <div className="w-14" />
-        </div>
-
-        {/* Conversation */}
-        <div ref={scrollRef} className="flex-1 overflow-y-auto px-5 sm:px-10 py-6 space-y-4">
-          {items.map(item => {
-            if (item.kind === 'user') {
-              return (
-                <div key={item.id} className="flex justify-end">
-                  <div
-                    className="max-w-[85%] rounded-2xl rounded-br-md px-4 py-2.5 text-[13.5px] leading-relaxed"
-                    style={{ backgroundColor: C.bubble, color: C.text }}
-                  >
-                    {item.text}
-                  </div>
-                </div>
-              );
-            }
-            // assistant — plain prose on the ivory, no avatar, no chrome
-            if (item.kind === 'thought') {
-              return (
-                <div key={item.id} className="text-[11.5px]" style={{ color: C.textMuted }}>
-                  {item.text}
-                </div>
-              );
-            }
+      {/* Conversation */}
+      <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 sm:px-8 py-3 sm:py-4 space-y-2 sm:space-y-3">
+        {renderGroups.map(group => {
+          if (group.type === 'thought_group') {
             return (
-              <div key={item.id}
-                className="text-[13.5px] leading-[1.75] whitespace-pre-wrap"
-                style={{ color: C.text, fontFamily: 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif' }}
-              >
-                {renderInlineCode(item.text)}
-              </div>
-            );
-          })}
-
-          {/* Streaming response — same plain treatment */}
-          {responding && (
-            <div
-              className="text-[13.5px] leading-[1.75] whitespace-pre-wrap"
-              style={{ color: C.text, fontFamily: 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif' }}
-            >
-              {renderInlineCode(streamText, true)}
-            </div>
-          )}
-
-          {/* The dots — Desktop's only in-progress indicator. They pulse
-              while Claude thinks and while SourcePrep's MCP tools run.
-              The dots hang in the left margin, outside the text column;
-              the activity label starts flush at the column edge. */}
-          {(thinking || mcpActive) && (
-            <div className="relative flex items-center py-1">
-              <div className="absolute flex gap-1.5 items-center -left-7 top-1/2 -translate-y-1/2">
-                {[0, 1, 2].map(i => (
-                  <span
-                    key={i}
-                    className="w-[5px] h-[5px] rounded-full animate-bounce"
-                    style={{ backgroundColor: C.accent, animationDelay: `${i * 160}ms`, animationDuration: '900ms' }}
-                  />
+              <div key={`tg-${group.items[0].id}`} className="space-y-1">
+                {group.items.map(thought => (
+                  <div
+                    key={thought.id}
+                    className="flex items-center gap-1.5 text-[11.5px] leading-snug"
+                    style={{ color: C.textDim }}
+                  >
+                    <span
+                      className="w-1.5 h-1.5 rounded-full shrink-0"
+                      style={{ backgroundColor: C.border }}
+                      aria-hidden
+                    />
+                    <span>{thought.text}</span>
+                  </div>
                 ))}
               </div>
-              <span className="text-[11.5px]" style={{ color: C.textMuted }}>
-                {(mcpActive?.label ?? 'Thinking') + (thinkSeconds > 0 ? ` ${thinkSeconds}s` : '')}
-              </span>
-              {mcpActive && <span className="text-[11.5px] ml-1" style={{ color: C.textMuted }}>›</span>}
-            </div>
-          )}
-        </div>
+            );
+          }
 
-        {/* Composer + status bar */}
-        <div className="px-5 sm:px-10 pb-4 pt-1 shrink-0">
-          <div
-            className="flex items-center gap-2.5 rounded-2xl border px-3 py-2.5 shadow-sm"
-            style={{ backgroundColor: C.composerBg, borderColor: C.border }}
-          >
-            <Icon d={ICON_PATHS.plus} size={17} style={{ color: C.textMuted }} />
-            <div className="flex-1 text-[13px] truncate" style={{ color: composerText ? C.text : C.textMuted }}>
-              {composerText || 'How can I help you today?'}
-            </div>
+          const { item } = group;
+          if (item.kind === 'user') {
+            return (
+              <div key={item.id} className="flex justify-end">
+                <div
+                  className="max-w-[88%] sm:max-w-[85%] rounded-2xl rounded-br-md px-3.5 py-1.5 text-[13px] sm:px-4 sm:py-2 sm:text-[13.5px] leading-snug"
+                  style={{ backgroundColor: C.bubble, color: C.text }}
+                >
+                  {renderInlineFormatted(item.text, false)}
+                </div>
+              </div>
+            );
+          }
+
+          return (
             <div
-              className="w-7 h-7 rounded-full flex items-center justify-center shrink-0 transition-colors"
-              style={{ backgroundColor: composerText ? C.accent : C.accentMuted }}
+              key={item.id}
+              className="text-[13px] sm:text-[13.5px] leading-[1.46] sm:leading-[1.58] space-y-1.5 sm:space-y-2"
+              style={{
+                color: C.text,
+                fontFamily: 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif',
+              }}
             >
-              <Icon d={ICON_PATHS.arrowUp} size={14} style={{ color: '#fff' }} />
+              {renderMarkdownBlocks(item.text, false)}
             </div>
-            <Icon d={ICON_PATHS.mic} size={16} style={{ color: C.textMuted }} />
+          );
+        })}
+
+        {/* Streaming response */}
+        {responding && (
+          <div
+            className="text-[13px] sm:text-[13.5px] leading-[1.46] sm:leading-[1.58] space-y-1.5 sm:space-y-2"
+            style={{
+              color: C.text,
+              fontFamily: 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif',
+            }}
+          >
+            {renderMarkdownBlocks(streamText, true)}
           </div>
-          {/* Status bar — model name, effort, mode, context icon */}
-          <div className="flex items-center justify-center gap-4 pt-2.5 text-[11px]" style={{ color: C.textMuted }}>
-            <span>Opus X.X High</span>
-            <span className="w-1 h-1 rounded-full" style={{ backgroundColor: C.textMuted }} />
-            <span>Auto</span>
-            <span className="w-[9px] h-[9px] rounded-full shrink-0" style={{ backgroundColor: C.textMuted }} />
+        )}
+
+        {/* Mobile-safe inline pulsing dots */}
+        {(thinking || mcpActive) && (
+          <div className="flex items-center gap-2 py-0.5">
+            <div className="flex gap-1 items-center shrink-0" aria-hidden>
+              {[0, 1, 2].map(i => (
+                <span
+                  key={i}
+                  className="w-[5px] h-[5px] rounded-full motion-safe:animate-bounce"
+                  style={{
+                    backgroundColor: C.accent,
+                    animationDelay: `${i * 160}ms`,
+                    animationDuration: '900ms',
+                  }}
+                />
+              ))}
+            </div>
+            <span className="text-[11.5px]" style={{ color: C.textDim }}>
+              {(mcpActive?.label ?? 'Thinking') +
+                (thinkSeconds > 0 ? ` ${thinkSeconds}s` : '') +
+                (mcpActive ? ' ›' : '')}
+            </span>
+          </div>
+        )}
+      </div>
+
+      {/* 2026 Two-Tier Composer */}
+      <div className="px-4 sm:px-7 pb-3 pt-1 shrink-0">
+        <div
+          className="rounded-2xl border px-3.5 pt-2.5 pb-2 shadow-sm"
+          style={{ backgroundColor: C.composerBg, borderColor: C.border }}
+        >
+          <div
+            className="min-h-[20px] text-[13px] leading-snug line-clamp-2"
+            style={{ color: composerText ? C.text : C.textMuted }}
+          >
+            {composerText || 'Reply to Claude...'}
+          </div>
+          <div className="mt-2 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 shrink-0">
+              <Icon d={ICON_PATHS.plus} size={16} style={{ color: C.textMuted }} />
+              <span
+                className="inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-[11px] whitespace-nowrap shrink-0"
+                style={{ backgroundColor: C.windowBg, color: C.textDim }}
+              >
+                <span
+                  className="w-[6px] h-[6px] rounded-full shrink-0"
+                  style={{ backgroundColor: C.green }}
+                  aria-hidden
+                />
+                <span>SourcePrep</span>
+              </span>
+            </div>
+            <div className="flex items-center gap-2.5 shrink-0">
+              <span
+                className="inline-flex items-center gap-1 text-[11.5px] whitespace-nowrap shrink-0"
+                style={{ color: C.textDim }}
+              >
+                <span>Sonnet 4.6</span>
+                <Icon d={ICON_PATHS.chevronDown} size={11} style={{ color: C.textMuted }} />
+              </span>
+              <Icon d={ICON_PATHS.mic} size={15} style={{ color: C.textMuted }} />
+              <div
+                className="w-7 h-7 rounded-full flex items-center justify-center shrink-0 transition-colors"
+                style={{ backgroundColor: composerText ? C.accent : C.accentMuted }}
+                aria-hidden
+              >
+                <Icon d={ICON_PATHS.arrowUp} size={14} style={{ color: '#fff' }} />
+              </div>
+            </div>
           </div>
         </div>
       </div>

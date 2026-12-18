@@ -116,48 +116,36 @@
           </p>
           <ol class="steps-rail">
             <li>
-              <h3>Ask in your AI tool</h3>
-              <p>Ask your coding agent to trace a bug or refactor across the codebase.</p>
+              <h3>Ask in plain language</h3>
+              <p>Describe a UI symptom or behavior change in Claude Desktop without guessing file paths.</p>
             </li>
             <li>
-              <h3>Agent maps context and routes</h3>
-              <p>SourcePrep maps connected UI and backend files, call chains, and recorded notes from local SQLite and the graph index.</p>
+              <h3>Agent queries the local graph</h3>
+              <p>SourcePrep maps connected components, call chains, and recorded rules from local SQLite and the graph index.</p>
             </li>
             <li>
               <h3>Grounded answer in seconds</h3>
-              <p>Your agent receives exact files, routes, and constraints sized to its window, with zero Savant calls at query time.</p>
+              <p>Your agent receives exact files, callers, and constraints sized to its window, with zero Savant calls at query time.</p>
             </li>
           </ol>
         </div>
 
         <div class="stage-col">
           <div class="desktop-window" id="claude-demo" aria-label="Claude Desktop MCP workflow demo">
-            <aside class="desktop-sidebar" aria-hidden="true">
-              <div class="desktop-traffic">
-                <span class="dot dot-red"></span>
-                <span class="dot dot-yellow"></span>
-                <span class="dot dot-green"></span>
-              </div>
-              <div class="desktop-newchat">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3H7a4 4 0 0 0-4 4v10a4 4 0 0 0 4 4h10a4 4 0 0 0 4-4v-5M18.375 2.625a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.375-9.375Z"/></svg>
-                <span>New chat</span>
-              </div>
-              <div class="desktop-recents">
-                <div class="desktop-recents-label">Today</div>
-                <div class="desktop-thread is-active">Save button spins forever</div>
-                <div class="desktop-thread">Payment retry question</div>
-                <div class="desktop-thread">Onboarding email</div>
-              </div>
-              <div class="desktop-user">
-                <span class="desktop-avatar">S</span>
-                <span>dev@workspace</span>
-              </div>
-            </aside>
-
             <div class="desktop-main">
               <div class="desktop-titlebar">
-                <span class="desktop-title-spacer"></span>
-                <span class="desktop-title">Claude</span>
+                <div class="desktop-titlebar-left">
+                  <div class="desktop-traffic" aria-hidden="true">
+                    <span class="dot dot-red"></span>
+                    <span class="dot dot-yellow"></span>
+                    <span class="dot dot-green"></span>
+                  </div>
+                  <svg class="desktop-sidebar-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="3" y="3" width="18" height="18" rx="3" />
+                    <path d="M9 3v18" />
+                  </svg>
+                  <span class="desktop-title">Silent invite button</span>
+                </div>
                 <button type="button" class="desktop-replay-btn" id="desktop-replay-btn">Replay</button>
               </div>
 
@@ -167,16 +155,24 @@
 
               <div class="desktop-composer-wrap">
                 <div class="desktop-composer">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-                  <div class="desktop-composer-input" id="desktop-composer-input">How can I help you today?</div>
-                  <div class="desktop-send-btn" id="desktop-send-btn" aria-hidden="true">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+                  <div class="desktop-composer-input" id="desktop-composer-input">Reply to Claude...</div>
+                  <div class="desktop-composer-footer">
+                    <div class="desktop-composer-left">
+                      <span class="desktop-plus-icon" aria-hidden="true">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
+                      </span>
+                      <span class="desktop-mcp-pill">
+                        <span class="desktop-mcp-dot" aria-hidden="true"></span>
+                        <span>SourcePrep</span>
+                      </span>
+                    </div>
+                    <div class="desktop-composer-right">
+                      <span class="desktop-model-label">Sonnet 4.6</span>
+                      <div class="desktop-send-btn" id="desktop-send-btn" aria-hidden="true">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+                      </div>
+                    </div>
                   </div>
-                </div>
-                <div class="desktop-statusbar">
-                  <span>Local MCP</span>
-                  <span class="desktop-status-dot" aria-hidden="true"></span>
-                  <span>Auto</span>
                 </div>
               </div>
             </div>

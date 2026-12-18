@@ -23,7 +23,7 @@ const meta: Meta<typeof AnimatedDesktop> = {
     docs: {
       description: {
         component:
-          'Claude Desktop-style conversation playback showing SourcePrep MCP tool calls behind a calm activity pill, plus the full curated demo variant gallery.',
+          'Single-pane Claude Desktop conversation playback showing stacked SourcePrep MCP tool disclosures and Markdown responses, plus the full curated demo variant gallery.',
       },
     },
   },
@@ -32,12 +32,12 @@ const meta: Meta<typeof AnimatedDesktop> = {
 export default meta;
 type Story = StoryObj<typeof AnimatedDesktop>;
 
-/** Canonical homepage demo — Save button bug traced across UI and FastAPI router */
+/** Canonical homepage demo — silent Invite teammate click traced to a two-hop seat-limit check */
 export const CanonicalHomepage: Story = {
   args: {
     script: claudeDesktopDemo,
     autoPlay: true,
-    className: 'w-full max-w-5xl',
+    className: 'w-full max-w-3xl',
   },
 };
 
@@ -46,7 +46,7 @@ export const ImpactAnalysis: Story = {
   args: {
     script: getVariantScript('impact-delete-unused'),
     autoPlay: true,
-    className: 'w-full max-w-5xl',
+    className: 'w-full max-w-3xl',
   },
 };
 
@@ -55,7 +55,7 @@ export const StaleMemory: Story = {
   args: {
     script: getVariantScript('observe-caching-recall'),
     autoPlay: true,
-    className: 'w-full max-w-5xl',
+    className: 'w-full max-w-3xl',
   },
 };
 
@@ -64,7 +64,7 @@ export const ArchitecturalConcepts: Story = {
   args: {
     script: getVariantScript('concepts-transaction-rule'),
     autoPlay: true,
-    className: 'w-full max-w-5xl',
+    className: 'w-full max-w-3xl',
   },
 };
 
@@ -73,7 +73,7 @@ export const AuditEnrichment: Story = {
   args: {
     script: getVariantScript('audit-pr-sanity-check'),
     autoPlay: true,
-    className: 'w-full max-w-5xl',
+    className: 'w-full max-w-3xl',
   },
 };
 
