@@ -29,6 +29,21 @@ h4 {
   }
 }
 
+/* Space above the hero. The plate's 1rem of top padding plus a spacer of at
+   least 2rem keep 3rem between the site header and the hero's top rule at every
+   size, which is the space the page had before the hero was framed to the
+   window height. Where the plate has height to spare, the two spacers share it,
+   so the hero sits centred. */
+.broadsheet-hero-plate::before,
+.broadsheet-hero-plate::after {
+  content: '';
+  flex: 1 1 0px;
+}
+
+.broadsheet-hero-plate::before {
+  min-height: 2rem;
+}
+
 @media (min-width: 1024px) and (min-height: 700px) {
   .broadsheet-hero-plate {
     min-height: clamp(640px, calc(100svh - var(--site-header-h)), 1440px);
@@ -48,7 +63,23 @@ h4 {
     min-height: 0;
   }
 
+  /* A short window takes the height it needs from the middle and the bottom of
+     the hero, so the hero still fits the first screen down to a 780px window.
+     The top is left alone: the space above the top rule, and the hero's own
+     3rem between that rule and the headline. */
   .broadsheet-hero-slot > div > div {
-    padding-block: 1.75rem;
+    padding-bottom: 1.5rem;
+  }
+
+  .broadsheet-hero-slot > div > div > div:first-child {
+    padding-bottom: 2rem;
+  }
+
+  .broadsheet-hero-slot > div > div > div:first-child h1 {
+    margin-bottom: 1rem;
+  }
+
+  .broadsheet-hero-slot > div > div > div:last-child {
+    padding-top: 2rem;
   }
 }

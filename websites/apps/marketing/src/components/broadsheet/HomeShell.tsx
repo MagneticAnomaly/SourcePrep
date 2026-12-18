@@ -14,10 +14,11 @@ export function HomeShell({ children }: { children: ReactNode }) {
 
   return (
     <div className="min-h-screen bg-background text-text">
-      {/* Hero Plate */}
+      {/* Hero Plate. The space above the hero, and its centring in a tall
+          window, come from the .broadsheet-hero-plate rules in globals.css. */}
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-        <div className="broadsheet-hero-plate flex flex-col border-b border-border pt-4 pb-3 md:pt-5 md:pb-4 lg:pt-4 lg:pb-4">
-          <div className="broadsheet-hero-slot my-auto w-full min-w-0">
+        <div className="broadsheet-hero-plate flex flex-col border-b border-border pt-4 pb-3 md:pb-4">
+          <div className="broadsheet-hero-slot w-full min-w-0">
             {showDevToolbar ? <DevMarketingHero /> : <MarketingHero variant="yale" />}
           </div>
         </div>
