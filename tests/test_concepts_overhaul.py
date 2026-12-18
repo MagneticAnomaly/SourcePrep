@@ -536,24 +536,35 @@ def test_antibodies_skip_doc_only_concepts_and_validate_catches_phase_meta_and_b
         anchors=("src/prep/core/vendor_sniffer/scanner.py",),
     )
 
-    responses = iter([
-        (json.dumps({"counter_evidence": "none", "falsification": "prose only", "rationale": "doc", "verdict": "T2"}), 40),
-        (json.dumps({"counter_evidence": "none", "falsification": "SECURITY.md says so", "rationale": "doc", "verdict": "T2"}), 40),
-        (json.dumps({
+    # The swarm calls the model from a thread pool, so the calls do not arrive
+    # in candidate order. Each answer is keyed by the concept its prompt is
+    # about; handing them out in call order gave a concept another one's answer
+    # whenever the threads interleaved.
+    answers = {
+        c_phase_meta.title: (json.dumps({"counter_evidence": "none", "falsification": "prose only", "rationale": "doc", "verdict": "T2"}), 40),
+        c_sec_md.title: (json.dumps({"counter_evidence": "none", "falsification": "SECURITY.md says so", "rationale": "doc", "verdict": "T2"}), 40),
+        c_bypass.title: (json.dumps({
             "counter_evidence": "scopes.py",
             "falsification": "scope_orchestrator.py contains no named-scope mutation entry points; scopes.py router calls scope_store mutation methods directly without invoking scope_orchestrator.",
             "rationale": "bypassed",
             "verdict": "T2",
         }), 50),
-        (json.dumps({
+        c_without_any.title: (json.dumps({
             "counter_evidence": "scanner.py",
             "falsification": "scanner.py's scan_for_vendor_dirs returns VendorScanResult without any three-tier classification field or propose-tier deferral mechanism.",
             "rationale": "missing field",
             "verdict": "T2",
         }), 50),
-    ])
+    }
+
+    def _answer_for_prompt(**kwargs):
+        prompt = kwargs["prompt"]
+        matches = [answer for title, answer in answers.items() if f"title: {title}\n" in prompt]
+        assert len(matches) == 1, f"prompt names {len(matches)} of the candidates: {prompt[:200]}"
+        return matches[0]
+
     llm = MagicMock()
-    llm.generate = MagicMock(side_effect=lambda **_kw: next(responses))
+    llm.generate = MagicMock(side_effect=_answer_for_prompt)
     saved: list[dict] = []
     with patch("prep.services.concept_store.concept_store") as mock_cs:
         mock_cs.save_many.side_effect = lambda _pid, d: (saved.extend(d), (len(d), 0))[1]

@@ -5,6 +5,7 @@ All daemon HTTP calls are mocked so these run without a live server.
 """
 
 import json
+import re
 from unittest.mock import patch, MagicMock
 
 import pytest
@@ -16,6 +17,16 @@ runner = CliRunner()
 
 
 # ── Helpers ──────────────────────────────────────────────────────
+
+def _plain(output: str) -> str:
+    """CLI output without colour codes.
+
+    Typer forces coloured output when ``GITHUB_ACTIONS``, ``FORCE_COLOR`` or
+    ``PY_COLORS`` is set, and Rich then styles the two dashes of an option
+    separately, so ``--ide`` is not a substring of the raw help text there.
+    """
+    return re.sub(r"\x1b\[[0-9;]*m", "", output)
+
 
 def _mock_response(data=None, status_code=200, json_data=None):
     """Build a mock requests.Response."""
@@ -395,7 +406,7 @@ def test_rules_regenerate_help():
     assert result.exit_code == 0
     assert "AGENTS.md" in result.output
     assert "CLAUDE.md" in result.output
-    assert "--ide" in result.output
+    assert "--ide" in _plain(result.output)
 
 
 def test_rules_regenerate_no_pointer_errors(tmp_path):
