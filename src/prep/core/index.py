@@ -1040,7 +1040,8 @@ class CodeIndex:
         Also recovers from interrupted atomic swaps: if ``index_dir`` is
         missing (or empty) but a ``.index_backup_*`` directory exists,
         the backup is restored instead of deleted — preventing a full
-        rebuild after a crash during ``_swap_index_dir``.
+        rebuild after a crash during ``_swap_index_dir``. An empty backup
+        holds nothing to restore and is swept like any other stale dir.
         """
         if not self.index_dir.parent.exists():
             return
@@ -1051,7 +1052,11 @@ class CodeIndex:
             index_missing = not self.index_dir.exists() or not any(self.index_dir.iterdir())
             if index_missing:
                 for item in self.index_dir.parent.iterdir():
-                    if item.is_dir() and item.name.startswith(".index_backup_"):
+                    if (
+                        item.is_dir()
+                        and item.name.startswith(".index_backup_")
+                        and any(item.iterdir())
+                    ):
                         logger.warning(
                             "Crash recovery: index_dir missing, restoring from backup %s",
                             item.name,
@@ -1059,9 +1064,10 @@ class CodeIndex:
                         if self.index_dir.exists():
                             shutil.rmtree(self.index_dir, ignore_errors=True)
                         item.rename(self.index_dir)
-                        # Reload after restoring
+                        # Reload after restoring, then still sweep the
+                        # other stale build/backup dirs below.
                         self._load()
-                        return
+                        break
         except Exception as e:
             logger.warning("Backup recovery check failed: %s", e)
 
