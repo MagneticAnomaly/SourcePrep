@@ -131,6 +131,59 @@ prep ui
 
 ---
 
+## SubQ Savant (4M Context Window)
+
+SourcePrep sizes each pipeline prompt from the context window of the model that runs the stage (`src/prep/core/prompt_budget.py`). With Subquadratic's `subq-savant-1.4` (4,194,304 tokens) in the **Deep reasoning** role, the audit stage sends every indexed file, whole, in one request whenever the codebase fits.
+
+### Setup
+
+1. Start the daemon and open the dashboard: `prep serve`, then `http://127.0.0.1:8400/ui`.
+2. In **Settings → AI Models**, under **Providers**, add an endpoint:
+
+   | Field | Value |
+   |---|---|
+   | Provider | OpenAI-compatible |
+   | Endpoint URL | `https://api.subq.ai/v1` |
+   | API key | your Subquadratic key |
+
+3. Under **Models**, set **Deep reasoning** (`large_model`) to `subq-savant-1.4`. The other roles keep the models you already use.
+4. Register a repository with `prep add /path/to/your/repo`, then start a full pipeline build from the dashboard's pipeline dock or over HTTP (`prep list` prints the project id):
+
+   ```bash
+   curl -X POST http://127.0.0.1:8400/projects/<project-id>/pipeline/rebuild
+   ```
+
+SourcePrep reads the model's window and output limit from its catalog (`src/prep/data/model_capabilities_catalog.json`), so neither is set by hand. Requests go from your daemon to Subquadratic under your own key. See [docs.sourceprep.io/guides/models](https://docs.sourceprep.io/guides/models) for the model roles.
+
+### What the window changes
+
+- **250,000 tokens and up:** the audit prompt carries a priority selection of source files, each cut at 30,000 characters. Below that it carries the atlas, module summaries and findings, and no source.
+- **1,000,000 tokens and up:** the audit sends every indexed file whole when they all fit, and the priority selection when they do not (`WHOLE_SOURCE_MIN_WINDOW` in `src/prep/core/audit/synthesizer.py`).
+- **Parallel calls:** `PrefixCacheGate` sends one shared prefix first, so the calls that follow read it from Subquadratic's prompt cache.
+
+### Measured on SourcePrep's own code
+
+One frozen 1,076-file snapshot of this repository was built four times with `subq-savant-1.4` in Deep reasoning: twice at the full 4M window, once capped at 1M and once capped at 256K.
+
+| Same snapshot, `subq-savant-1.4` | 4M, whole codebase | 4M, selected files | 1M cap | 256K cap |
+|---|---:|---:|---:|---:|
+| Largest audit request, tokens | 3,224,974 | 2,343,604 | 740,035 | 139,432 |
+| Share of the window | 76.9% | 55.9% | 70.6% | 53.2% |
+| Files in the audit request, of 1,071 | 1,071, whole | ~680, cut | 106, cut | 7, cut |
+| File lengths stated correctly / as a cut's length | 35 / 0 | 7 / 9 | 4 / 1 | 6 / 3 |
+| Line numbers cited in the reports | 0 | 1 | 13 | 17 |
+| Gaps listed | 66 | 39 | 20 | 30 |
+| Savant input, tokens | 51.03M | 43.74M | 48.22M | 16.79M |
+| Build wall time, minutes | 158 | 210 | 165 | 155 |
+
+The 4M whole-codebase build made 729 Savant requests, 64.6% of their input read from cache. Ten were over 256K tokens and four, all audit calls, were over 1M.
+
+Each build ran once. The gap counts do not follow the window, and the per-file defects in every report come from the enrichment stage, which reads each file whole at any size. Whole files go in without line numbers, because the numbered prompt is about 4.2M tokens, so the whole-codebase reports cite none. The first 4M build predates the whole-file audit and sent a priority selection.
+
+The page at [sourceprep.io/contextmax](https://sourceprep.io/contextmax) shows the same figures with the per-stage usage, and [`docs/Phase155_UltraLongContextScaling/15_CONTEXTMAX_COMPETITION_PLAN_2026-12-17.md`](docs/Phase155_UltraLongContextScaling/15_CONTEXTMAX_COMPETITION_PLAN_2026-12-17.md) is the run record.
+
+---
+
 ## Installation
 
 ### Prerequisites
