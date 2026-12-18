@@ -9,6 +9,7 @@ on:
       - 'package.json'
       - 'package-lock.json'
       - 'scripts/validate_links.js'
+      - '.github/workflows/websites-ci.yml'
   pull_request:
     branches: [main]
     paths:
@@ -17,6 +18,7 @@ on:
       - 'package.json'
       - 'package-lock.json'
       - 'scripts/validate_links.js'
+      - '.github/workflows/websites-ci.yml'
 
 jobs:
   validate:
@@ -31,7 +33,14 @@ jobs:
           cache: 'npm'
 
       - name: Install dependencies
-        run: npm ci
+        # package-lock.json was written on an Apple Silicon Mac and records only
+        # Rollup's darwin-arm64 binary (npm/cli#4828), so `npm ci` installs no
+        # Rollup binary on this runner and the Vite build of @prep/ui fails with
+        # "Cannot find module @rollup/rollup-linux-x64-gnu". deploy-websites.yml
+        # installs it the same way.
+        run: |
+          npm ci
+          cd packages/ui && npm install @rollup/rollup-linux-x64-gnu --os=linux --cpu=x64 --no-save
 
       - name: Lint
         # Run lint on all packages
