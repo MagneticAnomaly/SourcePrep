@@ -19,7 +19,12 @@ from __future__ import annotations
 from typing import Iterable
 
 import pytest
-from playwright.sync_api import Browser, Page, sync_playwright
+
+# Playwright is not a declared dependency; skip rather than fail collection
+# where it is not installed (CI installs only ".[dev]").
+pytest.importorskip("playwright")
+
+from playwright.sync_api import Browser, Page, sync_playwright  # noqa: E402
 
 from tools.phase145_uat.invariants import (
     ALL_INVARIANTS,

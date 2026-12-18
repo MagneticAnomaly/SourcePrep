@@ -27,7 +27,11 @@ from pathlib import Path
 
 import pytest
 
-from tools.phase145_uat.run_session import (
+# tools.phase145_uat imports Playwright, which is not a declared dependency;
+# skip rather than fail collection where it is not installed.
+pytest.importorskip("playwright")
+
+from tools.phase145_uat.run_session import (  # noqa: E402
     INV_TO_FINDING,
     OPERATIONS,
     OP_BY_ID,
