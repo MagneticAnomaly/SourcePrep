@@ -89,6 +89,17 @@ METADATA_EXCEPTIONS = {
         "earlier releases declared 'License :: OSI Approved :: Apache Software "
         "License'. A metadata gap on the publisher's side, not a license change."
     ),
+    "SETUPTOOLS": (
+        "MIT per the source repo's LICENSE "
+        "(https://github.com/pypa/setuptools/blob/main/LICENSE). Of the releases "
+        "checked on PyPI on 2026-12-18, 75.8.0, 76.1.0, 77.0.3 and 78.0.1 carry "
+        "the 'License :: OSI Approved :: MIT License' classifier, 80.9.0 and "
+        "80.10.2 declare 'License-Expression: MIT', and 78.1.1, 79.0.0, 79.0.1 "
+        "and 80.0.0, between them, declare neither. GitHub's runner ships 79.0.1 "
+        "with its Python 3.11, and pyinstaller requires setuptools, so the gate "
+        "sees that release. A metadata gap on the publisher's side, not a "
+        "license change."
+    ),
 }
 
 
