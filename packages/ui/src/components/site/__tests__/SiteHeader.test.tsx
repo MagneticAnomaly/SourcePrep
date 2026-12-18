@@ -125,6 +125,17 @@ describe('buildSiteHeaderConfig canonical parity', () => {
     });
     expect(support.homeUrl).toBe(TEST_URLS.home);
     expect(support.subsite).toEqual({ label: 'Support', href: '/' });
+
+    // Verify rendered subsite wordmark uses matching brand typography (no slash or pill border)
+    const { container } = render(<SiteHeader {...docs} />);
+    const brandHomeLink = screen.getByRole('link', { name: /SourcePrep/ });
+    const subsiteLinks = screen.getAllByRole('link', { name: 'Docs' });
+    const brandSubsiteLink = subsiteLinks.find((el) => !el.closest('nav'));
+    expect(brandHomeLink.getAttribute('href')).toBe(TEST_URLS.home);
+    expect(brandSubsiteLink?.getAttribute('href')).toBe('/');
+    expect(brandSubsiteLink?.className).not.toContain('border');
+    expect(brandSubsiteLink?.className).not.toContain('bg-surface-raised');
+    expect(container.querySelector('header')?.textContent).not.toContain('/');
   });
 
   it('marks active route with aria-current on marketing and docs', () => {

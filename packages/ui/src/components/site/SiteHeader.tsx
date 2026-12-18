@@ -22,7 +22,7 @@ export interface SiteHeaderProps {
   productName?: string;
   /** Destination for the primary brand lockup (`[Logo] SourcePrep`). Defaults to '/'. */
   homeUrl?: string;
-  /** Optional sub-site crumb rendered beside the brand lockup (e.g. `/ Docs`, `/ Support`, `/ Payments`). */
+  /** Optional sub-site wordmark suffix rendered in matching brand typography (e.g. `Docs`, `Support`, `Payments`). */
   subsite?: SiteHeaderSubsite;
   productBadge?: string;
   logo?: ReactNode;
@@ -271,10 +271,10 @@ export function SiteHeader({
       <div className="mx-auto flex h-14 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">
         {/* Left: Brand Lockup & Desktop Nav */}
         <div className="flex h-full items-center gap-8">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center font-mono font-bold text-lg tracking-tight">
             <a
               href={homeUrl}
-              className="flex items-center font-mono font-bold text-lg tracking-tight text-text hover:text-primary transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm"
+              className="flex items-center text-text hover:text-primary transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm"
             >
               <span className="text-primary">{logo}</span>
               {productName}
@@ -286,12 +286,12 @@ export function SiteHeader({
             </a>
             {subsite && (
               <>
-                <span aria-hidden="true" className="font-mono text-base text-border select-none">
-                  /
+                <span aria-hidden="true" className="whitespace-pre select-none">
+                  {' '}
                 </span>
                 <a
                   href={subsite.href}
-                  className="font-mono text-xs font-semibold tracking-tight text-text-muted hover:text-primary transition-colors px-2 py-0.5 rounded bg-surface-raised border border-border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                  className="text-text hover:text-primary transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm"
                 >
                   {subsite.label}
                 </a>
@@ -308,7 +308,7 @@ export function SiteHeader({
                 className={`inline-flex h-full items-center border-b-2 -mb-px text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary ${
                   link.active
                     ? 'border-primary font-semibold text-primary'
-                    : 'border-transparent font-medium text-text-muted hover:text-primary hover:border-border'
+                    : 'border-transparent font-medium text-text-muted hover:text-primary'
                 }`}
               >
                 {link.label}
@@ -409,9 +409,9 @@ export function SiteHeader({
                   href={link.href}
                   aria-current={link.active ? (link.ariaCurrent ?? 'page') : undefined}
                   onClick={() => close()}
-                  className={`text-base px-3 py-2 rounded-md transition-colors ${
+                  className={`text-base px-2 py-1.5 rounded-md transition-colors ${
                     link.active
-                      ? 'font-semibold text-primary bg-surface-raised border border-primary/30'
+                      ? 'font-semibold text-primary bg-surface-raised'
                       : 'font-medium text-text-muted hover:bg-surface-raised hover:text-primary'
                   }`}
                 >
