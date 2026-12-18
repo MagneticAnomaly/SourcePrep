@@ -15,7 +15,7 @@ const ENV_VARS: Array<{ name: string; defaultVal: string; purpose: string }> = [
   {
     name: 'PREP_HOST',
     defaultVal: '127.0.0.1',
-    purpose: 'Default daemon host checked by security health and CLI commands.',
+    purpose: 'Host reported by the daemon security health check. It does not change the address the daemon binds to or the host CLI commands connect to (use --host for those).',
   },
   {
     name: 'PREP_DAEMON_URL',
@@ -29,8 +29,8 @@ const ENV_VARS: Array<{ name: string; defaultVal: string; purpose: string }> = [
   },
   {
     name: 'PREP_ALLOWED_HOSTS',
-    defaultVal: '127.0.0.1,localhost,::1',
-    purpose: 'Extra Host header names/IPs accepted by the daemon (other hosts receive 403 HOST_NOT_ALLOWED).',
+    defaultVal: '(unset)',
+    purpose: 'Comma-separated extra Host header names/IPs accepted by the daemon. 127.0.0.1, localhost, and ::1 are always accepted (other hosts receive 403 HOST_NOT_ALLOWED).',
   },
   {
     name: 'PREP_DEV_ORIGINS',
@@ -55,7 +55,7 @@ const ENV_VARS: Array<{ name: string; defaultVal: string; purpose: string }> = [
   {
     name: 'PREP_WORKSPACE',
     defaultVal: '(unset)',
-    purpose: 'Overrides workspace root path for MCP project auto-detection.',
+    purpose: 'Extra workspace path checked for a .sourceprep/project.json pointer during MCP project auto-detection, after the workspace roots sent by the editor and the working directory.',
   },
   {
     name: 'PREP_DAEMON_AUTORUN',
@@ -65,7 +65,7 @@ const ENV_VARS: Array<{ name: string; defaultVal: string; purpose: string }> = [
   {
     name: 'PREP_SELFHEAL',
     defaultVal: '1',
-    purpose: 'Set to 0 to disable automatic pipeline recovery on daemon startup.',
+    purpose: 'Set to 0 to disable automatic pipeline recovery, both on daemon startup and before each pipeline run.',
   },
   {
     name: 'PREP_DAEMON_MAX_RSS_GB',
@@ -127,11 +127,6 @@ const ENV_VARS: Array<{ name: string; defaultVal: string; purpose: string }> = [
     defaultVal: 'auto',
     purpose: 'Region passed to S3-compatible storage client.',
   },
-  {
-    name: 'OLLAMA_HOST',
-    defaultVal: 'http://localhost:11434',
-    purpose: 'Ollama server base URL (standard Ollama environment variable).',
-  },
 ];
 
 export default function Page() {
@@ -164,13 +159,13 @@ export default function Page() {
             Project registrations live in <code>registry.db</code>. Per-project indexing policy
             (include/exclude globs and path weights) is written to <code>repo_policy.json</code> inside
             the project&apos;s index directory, while <code>.sourceprep/project.json</code> stores the
-            repo pointer and <code>.sourceprep/team_config.json</code> holds optional team sync settings.
+            repo pointer and <code>.sourceprep/team_config.json</code> holds optional shared team configuration.
           </p>
 
           <h3 className="text-base font-semibold mt-4">Excluding files</h3>
           <p>
             SourcePrep respects <code>.gitignore</code> automatically. Add extra patterns in Dashboard{' '}
-            <strong>Settings → Sources &amp; Scope</strong> or send <code>exclude_globs</code> via{' '}
+            <strong>Settings → Sources &amp; Scope</strong> or send <code>exclude_globs</code> inside the <code>config</code> object of{' '}
             <code>PUT /projects/&#123;project_id&#125;</code>.
           </p>
 

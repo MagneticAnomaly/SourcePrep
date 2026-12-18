@@ -41,7 +41,7 @@ export default function Page() {
             <p className="text-sm">
               <span className="font-semibold text-warning">Hardware floor:</span>{' '}
               Don&apos;t try to run SourcePrep&apos;s pipeline against local LLMs on a 16GB Mac
-              (or anything similar). The pipeline drives 14B+ parameter models with long context
+              (or anything similar). The pipeline drives 12B+ parameter models with long context
               windows; 16GB just doesn&apos;t have the headroom. Use cloud LLMs at that scale —
               they&apos;ll be faster, more reliable, and won&apos;t lock up your machine.
             </p>
@@ -169,15 +169,18 @@ export default function Page() {
           {/* ── Always available ── */}
           <AnchorHeading id="always-available" level="h2">Persistent models</AnchorHeading>
           <p>
-            One model can be marked <strong>Always Available</strong> in the AI Models settings —
-            typically the smaller of your two slots, kept resident to skip the 5–15 second cold
+            Each model slot can be marked <strong>Always Available</strong> in the AI Models settings.
+            SourcePrep then skips unloading that model after it is used, which avoids a cold
             start when stages cycle.
           </p>
-          <p>If VRAM pressure forces an eviction, SourcePrep will:</p>
+          <p>
+            SourcePrep does not measure VRAM yet. When a different local model has to load and no
+            other loaded model can be unloaded instead, SourcePrep will:
+          </p>
           <ul>
-            <li>Temporarily unload the persistent model to make room for a larger task.</li>
-            <li>Automatically reload it once the heavy task finishes.</li>
-            <li>Show an eviction warning in the AI Gateway so you know it happened.</li>
+            <li>Temporarily unload the persistent model to make room.</li>
+            <li>Try to reload it once the other model is released.</li>
+            <li>Flag the eviction in its internal model status. The dashboard does not show this warning yet.</li>
           </ul>
 
           {/* ── Recommended setups ── */}
@@ -188,8 +191,9 @@ export default function Page() {
             <div><span className="font-semibold text-primary">Slots:</span> <code>gemma3:12b</code> (Fast), <code>gemma3:27b</code> (Large), <code>qwen3-coder:30b</code> (Code) via Ollama or LM Studio</div>
             <p className="text-text-muted pt-2">
               These models fit with comfortable headroom. Pick either backend — both support MLX
-              on Apple Silicon. With 48GB+ you can leave the smaller model resident as Always Available
-              and skip cold starts between stages.
+              on Apple Silicon. You can mark the smaller model Always Available, but SourcePrep does
+              not size VRAM yet, so it may still be unloaded while another local model loads and
+              reloaded afterwards.
             </p>
           </div>
 
@@ -243,19 +247,17 @@ export default function Page() {
           {/* ── Pipeline safety ── */}
           <AnchorHeading id="pipeline-safety" level="h2">Pipeline safety</AnchorHeading>
           <p>
-            Changing your model configuration while a pipeline is running could cause the next
-            stage to resolve to a different (or missing) model. SourcePrep handles this with a
-            <strong> pipeline-safe mode switch</strong>:
+            You can change your model configuration while a pipeline is running. A change saved
+            in the dashboard does <strong>not pause</strong> the pipeline:
           </p>
           <ol className="space-y-2">
-            <li>When you save a configuration change, SourcePrep <strong>pauses</strong> any active pipeline stages.</li>
-            <li>The new configuration is written atomically.</li>
-            <li>SourcePrep verifies the next stage&apos;s model is available under the new config.</li>
-            <li>The pipeline <strong>resumes</strong> from where it left off.</li>
+            <li>When you save a configuration change, the dashboard writes the new configuration without pausing or resuming the pipeline.</li>
+            <li>Workers resolve their model from the saved configuration when a stage starts.</li>
+            <li>The change takes effect at the next stage transition.</li>
           </ol>
           <p>
-            This means you can safely switch endpoints, swap models, or move between Structured
-            and Assigned mode — even mid-pipeline — without data loss or crashes.
+            This means you can switch endpoints or swap models mid-pipeline, and the new
+            settings apply from the next stage.
           </p>
 
         </div>

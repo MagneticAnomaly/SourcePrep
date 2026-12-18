@@ -31,13 +31,13 @@ export default function IdeIntegrationsPage() {
           <div className="not-prose my-8">
             <AnimatedIDE script={ideAddCsvExportDemo} />
             <p className="text-xs text-text-muted text-center italic mt-2">
-              Preview of an IDE coding assistant using SourcePrep MCP tools in an editing session.
+              Preview of a chat-style assistant session calling the SourcePrep MCP tools <code>prep_search</code> and <code>prep_impact</code>.
             </p>
           </div>
 
           <AnchorHeading id="setup" level="h2">Integration Setup</AnchorHeading>
           <p>
-            Start the SourcePrep daemon locally (<code>prep serve</code>) before sending requests from your editor, then add the configuration snippet below and reload your window. For standalone single-process execution without a running daemon, pass <code>--mode direct</code> in <code>args</code> (or run <code>prep mcp-config --mode direct</code>).
+            Start the SourcePrep daemon locally (<code>prep serve</code>) before sending requests from your editor, then add the configuration snippet below and reload your window. For standalone single-process execution without a running daemon, pass <code>--mode direct</code> in <code>args</code> (or run <code>prep mcp-config --mode direct</code>). Direct mode serves a subset of the tools: <code>prep_impact</code>, <code>prep_audit</code>, and <code>prep_observe</code> need the daemon. If your editor cannot find <code>prep</code>, use its absolute path as the <code>command</code> value; <code>prep mcp-config</code> prints it.
           </p>
         </div>
 

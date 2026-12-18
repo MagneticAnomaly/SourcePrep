@@ -30,7 +30,7 @@ const STEPS = [
     name: 'SCORING',
     title: 'Scoring & Weighting',
     body: (
-      <>Re-scored on relevance (vector distance), the kind of question being asked (auto-classified — see <a href="/how-it-works/smart-search" className="text-primary hover:underline">Smart Search</a> for the full intent taxonomy), file-type weights (docs vs code vs tests), path weights (per-directory multipliers), priming (<code>AGENTS.md</code> and primer files get a global boost), and recency.</>
+      <>Re-scored on relevance (vector distance), the kind of question being asked (auto-classified as docs-, code-, or test-oriented; this is separate from the <a href="/how-it-works/smart-search" className="text-primary hover:underline">Smart Search</a> intent router used by <code>prep_search</code>), file-type weights (docs vs code vs tests), path weights (per-directory multipliers), and priming (<code>AGENTS.md</code> and primer files get a global boost).</>
     ),
   },
   {
@@ -38,7 +38,7 @@ const STEPS = [
     name: 'BUDGETING',
     title: 'Budgeting & Truncation',
     body: (
-      <>You specify a <code>max_chars</code> or <code>max_tokens</code> budget. Chunks are sorted by final score, greedily added until near full, with class headers and function signatures preserved as &quot;glue&quot; for context.</>
+      <>You specify a <code>max_chars</code> budget. Chunks are sorted by final score, greedily added until near full, with class headers and function signatures preserved as &quot;glue&quot; for context.</>
     ),
   },
   {
@@ -54,7 +54,7 @@ const STEPS = [
     name: 'FORMATTING',
     title: 'Formatting',
     body: (
-      <>Final output is XML, Markdown, or JSON, with file path citations (<code>@src/file.ts:10-20</code>) that AI editors parse to render &quot;Click to Open&quot; links.</>
+      <>Final output is text with a bracketed header on each chunk, or a JSON object when structured output is requested. Each header cites the file path (<code>@src/file.ts</code>), without line ranges.</>
     ),
   },
 ];
@@ -110,13 +110,13 @@ export default function Page() {
           <AnimatedCLI script={prepTldrOverviewDemo} />
         </div>
         <p className="text-xs text-text-muted text-center italic mt-2">
-          Example MCP session: tracing callers and project observations before editing a symbol.
+          Example MCP session: searching for a click handler and tracing its upstream callers to explain a silent button.
         </p>
 
         <div className="not-prose mt-8">
           <DemoContextOutput />
           <p className="text-xs text-text-subtle italic -mt-4">
-            The dashboard view of the same assembled payload — every chunk carries its LOD badge and source citation.
+            The dashboard&apos;s Context Output panel with sample data: each chunk shows an LOD badge and a source citation.
           </p>
         </div>
       </section>
@@ -150,17 +150,17 @@ export default function Page() {
             <ul className="space-y-3 text-sm text-text-muted">
               <li>
                 <span className="font-semibold text-text">Sources:</span> adds the
-                <code> @path/to/file:line-line</code> citation header to each chunk.
+                <code> @path/to/file</code> citation header to each chunk.
                 <br /><span className="text-xs">Essential for AI editors to render clickable links.</span>
               </li>
               <li>
-                <span className="font-semibold text-text">Scores:</span> appends the relevance score (0.0–1.0)
-                to each chunk.
+                <span className="font-semibold text-text">Scores:</span> appends the relevance score
+                to each chunk. Boosts and weights can push it above 1.0.
                 <br /><span className="text-xs">Useful when debugging why a chunk was included.</span>
               </li>
               <li>
                 <span className="font-semibold text-text">Structured:</span> returns a JSON object instead of
-                a text blob.
+                a text blob. LOD compression and trace expansion run only when this is on.
                 <br /><span className="text-xs">For programmatic integrations.</span>
               </li>
             </ul>

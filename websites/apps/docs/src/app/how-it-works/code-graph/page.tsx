@@ -17,7 +17,7 @@ const SECTIONS = [
 
 const RELATIONSHIPS = [
   { icon: <Code2 className="w-4 h-4" />,    title: 'Definitions', body: 'Where is a symbol declared? Files, classes, functions, types.' },
-  { icon: <FileSearch className="w-4 h-4" />, title: 'References', body: 'Where is the symbol used? Every call site, every import.' },
+  { icon: <FileSearch className="w-4 h-4" />, title: 'References', body: 'Where is the symbol used? Imports in every parsed language, plus same-file call sites in TypeScript and JavaScript. Other call edges can be added by the inferred-edges stage.' },
   { icon: <Network className="w-4 h-4" />,  title: 'Imports',     body: 'What does file A depend on? Module-level dependency edges.' },
 ];
 
@@ -26,7 +26,7 @@ export default function Page() {
     <ConceptPageShell
       subtitle="Structural Backbone"
       title="Code Graph"
-      description="SourcePrep maintains a parallel structural graph of your codebase — a directed graph of imports, definitions, and references — so your AI can locate where symbols are defined and trace every caller accurately."
+      description="SourcePrep maintains a parallel structural graph of your codebase — a directed graph of imports, definitions, and references — so your AI can locate where symbols are defined and trace which files depend on them."
       sections={SECTIONS}
     >
       <section id="why">
@@ -58,7 +58,7 @@ export default function Page() {
 
       <section id="the-graph">
         <h2 className="text-2xl font-semibold text-text mb-2">What It Maps</h2>
-        <p className="text-text-muted leading-relaxed mb-6">Three relationship types form the graph&apos;s edges:</p>
+        <p className="text-text-muted leading-relaxed mb-6">The graph answers three kinds of question. Its edge kinds include contains, imports, calls, inherits, references, and links_to:</p>
         <div className="space-y-3">
           {RELATIONSHIPS.map((r) => (
             <div key={r.title} className="flex items-start gap-4 rounded-lg border border-border bg-surface px-5 py-4">
@@ -97,15 +97,15 @@ export default function Page() {
       <section id="usage">
         <h2 className="text-2xl font-semibold text-text mb-4">How Agents Use It</h2>
         <p className="text-text-muted leading-relaxed mb-4">
-          Agents query the graph through <code>prep</code> and <code>prep_search</code> with{' '}
+          Agents query the graph through <code>prep_search</code>, which has{' '}
           <span className="font-semibold text-text">trace expansion</span> enabled by default, or
           call <code>prep_impact</code> directly for caller and dependency traversal. During search
           expansion, SourcePrep:
         </p>
         <ol className="list-decimal pl-5 space-y-1 text-text-muted">
           <li>Finds the primary chunks via vector search.</li>
-          <li>Identifies key symbols in those chunks.</li>
-          <li>Queries the Code Graph for their definition sites and usages.</li>
+          <li>Takes the files those chunks came from.</li>
+          <li>Queries the Code Graph for files connected to them by graph edges.</li>
           <li>Expands the context to include those related files, even if they didn&apos;t match the search keywords.</li>
         </ol>
 
@@ -123,7 +123,7 @@ export default function Page() {
           <AnimatedCLI script={impactExtractServiceDemo} />
         </div>
         <p className="text-xs text-text-muted text-center italic mt-2">
-          Example agent session: querying SourcePrep over MCP to trace a cross-layer bug across UI and backend routes.
+          Example agent session: checking the transitive dependents of an auth change and an anchored architectural rule over MCP before editing.
         </p>
       </section>
 

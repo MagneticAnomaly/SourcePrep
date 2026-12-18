@@ -63,8 +63,8 @@ export const docsSidebar: DocNode[] = [
     title: 'Deployment',
     href: '/guides/team-sync',
     children: [
-      { title: 'Team Sync (CI/CD)', href: '/guides/team-sync' },
-      { title: 'Enterprise Deploy', href: '/guides/enterprise-deploy' },
+      { title: 'Team Sync (CI/CD) (Planned)', href: '/guides/team-sync' },
+      { title: 'Enterprise Deploy (Planned)', href: '/guides/enterprise-deploy' },
     ],
   },
   {

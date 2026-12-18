@@ -122,14 +122,14 @@ export default function Page() {
             <li><span className="font-semibold text-text">Swarm Coordinator:</span> inherits Thinking (<code>gemma3:27b</code>) by default.</li>
           </ul>
           <p className="mt-3 text-sm text-text-muted">
-            SourcePrep runs one stage at a time, so you only need enough VRAM for the single largest model — not all models stacked together. However, mixing different local models (<code>gemma3:12b</code>, <code>gemma3:27b</code>, <code>qwen3-coder:30b</code>) on a single GPU incurs VRAM swap latency between stages. Call <code>prep_audit(action=&quot;advise&quot;)</code> to get tailored slot recommendations for your repo, and see <a href="/how-it-works/dynamic-model-loading" className="text-primary hover:underline">Dynamic Model Loading</a> for swap behavior.
+            SourcePrep runs one stage at a time, so you only need enough VRAM for the single largest model — not all models stacked together. However, mixing different local models (<code>gemma3:12b</code>, <code>gemma3:27b</code>, <code>qwen3-coder:30b</code>) on a single GPU incurs VRAM swap latency between stages. See <a href="/how-it-works/dynamic-model-loading" className="text-primary hover:underline">Dynamic Model Loading</a> for swap behavior.
           </p>
 
           <hr className="my-8 border-border" />
 
           <AnchorHeading id="model-slots" level="h2">Model Slots Explained</AnchorHeading>
           <p>
-            SourcePrep defines seven model slots across four tiers in <span className="font-semibold text-text">Settings → AI Models</span> (including optional Tier 4 Deep Codebase Archeology).
+            SourcePrep defines seven model slots in <span className="font-semibold text-text">Settings → AI Models</span>: Search embeddings, Fast &amp; parsing, and Deep reasoning under Models; Code and Swarm coordinator under More roles; and the two optional archeology roles under Reverse engineering. The stacks above call Fast &amp; parsing &quot;Fast&quot; and Deep reasoning &quot;Thinking&quot;.
           </p>
 
           <div className="not-prose">
@@ -141,7 +141,7 @@ export default function Page() {
 
           <div className="space-y-6">
             <div>
-              <h3 className="text-lg font-semibold">1. Embedding Model (Required)</h3>
+              <h3 className="text-lg font-semibold">1. Search embeddings (Required)</h3>
               <p className="text-sm text-text-muted mb-2"><code>Default: nomic-ai/nomic-embed-text-v1.5 (built-in ONNX, CPU)</code></p>
               <p>
                 Converts code and documentation into vectors for semantic search.
@@ -149,9 +149,9 @@ export default function Page() {
               </p>
               <ul className="mt-3 space-y-2 text-sm list-disc pl-5">
                 <li>
-                  <span className="font-semibold text-text">nomic-embed-code via Ollama</span> — recommended for GPU users.
-                  Code-specialized model (7B Qwen2 backbone), best retrieval quality for code-heavy
-                  repos. ~4 GB download. GPU strongly recommended (Ollama silently falls back to CPU, but a 7B model is too slow on CPU for practical indexing).{' '}
+                  <span className="font-semibold text-text">nomic-embed-code via Ollama</span> — an option for GPU users.
+                  Code-specialized model (7B Qwen2 backbone). When it is configured under the
+                  <code className="text-xs">manutic/nomic-embed-code</code> name, SourcePrep does not yet add the model&apos;s query prefix, which lowers retrieval quality. ~4 GB download. GPU strongly recommended (Ollama silently falls back to CPU, but a 7B model is too slow on CPU for practical indexing).{' '}
                   <code className="text-xs">ollama pull manutic/nomic-embed-code</code>
                 </li>
                 <li>
@@ -175,27 +175,27 @@ export default function Page() {
             </div>
 
             <div>
-              <h3 className="text-lg font-semibold">2. Single / Fast Model</h3>
+              <h3 className="text-lg font-semibold">2. Fast &amp; parsing</h3>
               <p className="text-sm text-text-muted mb-2"><code>Recommended: gemini-3-flash-preview:cloud</code> (cloud) or <code>gemma3:12b</code> (local)</p>
               <p>
                 A high-speed model used for background tasks like file cataloguing,
                 tagging, and intent detection during indexing. If you only configure
-                this one slot, it also handles Thinking-tier work as a fallback.
+                this one slot, it also handles Deep reasoning work as a fallback.
               </p>
             </div>
 
             <div>
-              <h3 className="text-lg font-semibold">3. Code Model</h3>
+              <h3 className="text-lg font-semibold">3. Code</h3>
               <p className="text-sm text-text-muted mb-2"><code>Recommended: qwen3-coder-next:cloud</code> (cloud) or <code>qwen3-coder:30b</code> (local)</p>
               <p>
                 A code-specialized slot used for code-aware analysis like inferred-edge
                 discovery (which call edges the AST parser missed). Falls back to the
-                Single / Fast Model if not configured.
+                Fast &amp; parsing model if not configured.
               </p>
             </div>
 
             <div>
-              <h3 className="text-lg font-semibold">4. Thinking Model</h3>
+              <h3 className="text-lg font-semibold">4. Deep reasoning</h3>
               <p className="text-sm text-text-muted mb-2"><code>Recommended: kimi-k2.5:cloud</code> (cloud) or <code>gemma3:27b</code> (local)</p>
               <p className="text-sm text-text-muted mb-2"><code>BYOK examples: gpt-4.1-mini, claude-sonnet-4.6, gemini-2.5-flash</code></p>
               <p>
@@ -207,8 +207,8 @@ export default function Page() {
             </div>
 
             <div>
-              <h3 className="text-lg font-semibold">5. Swarm Coordinator (optional)</h3>
-              <p className="text-sm text-text-muted mb-2"><code>Recommended: gemini-3-flash-preview:cloud</code> (cloud) or inherits from Thinking Model</p>
+              <h3 className="text-lg font-semibold">5. Swarm coordinator (optional)</h3>
+              <p className="text-sm text-text-muted mb-2"><code>Recommended: gemini-3-flash-preview:cloud</code> (cloud) or inherits from Deep reasoning</p>
               <p>
                 Used during the Group Reasoning stage for cluster routing and
                 large-context synthesis when swarm mode is enabled. Leave it inheriting
@@ -217,7 +217,7 @@ export default function Page() {
             </div>
 
             <div>
-              <h3 className="text-lg font-semibold">6. Subsystem Archeologist (Tier 4, optional)</h3>
+              <h3 className="text-lg font-semibold">6. Subsystem archeologist (optional)</h3>
               <p className="text-sm text-text-muted mb-2"><code>Recommended: kimi-k2.5:cloud</code> (cloud) or <code>gemma3:27b</code> (local)</p>
               <p>
                 Drives Deep Codebase Archeology workers by sending full structural subsystems
@@ -227,7 +227,7 @@ export default function Page() {
             </div>
 
             <div>
-              <h3 className="text-lg font-semibold">7. Archeology Coordinator (Tier 4, optional)</h3>
+              <h3 className="text-lg font-semibold">7. Archeology coordinator (optional)</h3>
               <p className="text-sm text-text-muted mb-2"><code>Recommended: gemini-3-flash-preview:cloud</code> (cloud) or inherits Subsystem Archeologist</p>
               <p>
                 Merges subsystem blueprints into cross-boundary protocols and runs verification
@@ -258,7 +258,7 @@ export default function Page() {
 
           <AnchorHeading id="managing-endpoints" level="h2">Managing Endpoints</AnchorHeading>
           <p>
-            SourcePrep isn't tied to one provider. The <span className="font-semibold text-text">Endpoint Manager</span> at the bottom of the AI Models settings allows you to connect to any OpenAI-compatible API.
+            SourcePrep isn't tied to one provider. The <span className="font-semibold text-text">Providers</span> section of the AI Models settings lets you connect Ollama, LM Studio, Anthropic, Google Gemini, OpenAI, Azure OpenAI, or any OpenAI-compatible API.
           </p>
 
           <AnchorHeading id="adding-endpoint" level="h3" className="text-xl font-semibold mt-8 mb-4">Adding a Custom Endpoint</AnchorHeading>
@@ -266,22 +266,22 @@ export default function Page() {
             To add a local server (like LM Studio or vLLM) or a cloud provider (like Groq or OpenRouter):
           </p>
           <ol className="list-decimal pl-5 mt-2 space-y-2">
-            <li>Scroll to <span className="font-semibold text-text">Saved Endpoints</span> and click <span className="font-semibold text-text">Add New Endpoint</span>.</li>
-            <li><span className="font-semibold text-text">Display Name:</span> Give it a recognizable name (e.g., "LM Studio Local").</li>
-            <li><span className="font-semibold text-text">Provider:</span> Select <code>OpenAI Compatible</code> for most generic servers.</li>
+            <li>Go to <span className="font-semibold text-text">Providers</span> and click <span className="font-semibold text-text">Connect a provider</span>.</li>
+            <li><span className="font-semibold text-text">Name:</span> Give it a recognizable name (e.g., "LM Studio Local").</li>
+            <li><span className="font-semibold text-text">Type:</span> Select <code>OpenAI-compatible</code> for most generic servers. Ollama and LM Studio have their own types.</li>
             <li><span className="font-semibold text-text">URL:</span> Enter the base URL.
               <ul className="list-disc pl-5 mt-1 text-sm text-text-muted">
                 <li>Ollama: <code>http://localhost:11434</code></li>
-                <li>LM Studio: <code>http://localhost:1234/v1</code></li>
+                <li>LM Studio: <code>http://localhost:1234</code></li>
                 <li>vLLM: <code>http://localhost:8000/v1</code></li>
               </ul>
             </li>
-            <li><span className="font-semibold text-text">API Key:</span> Required for cloud providers; often optional ("sk-dummy") for local servers.</li>
+            <li><span className="font-semibold text-text">API key:</span> Required for cloud providers; often optional ("sk-dummy") for local servers.</li>
           </ol>
 
           <AnchorHeading id="testing-connection" level="h3" className="text-xl font-semibold mt-8 mb-4">Testing Connections</AnchorHeading>
           <p>
-            Before assigning an endpoint to a model slot, use the <span className="font-semibold text-text">Test Connection</span> button on the model card. This performs a lightweight "handshake" (usually a list models call or a tiny completion) to verify:
+            The provider sheet&apos;s <span className="font-semibold text-text">Test &amp; connect</span> button tests the connection before it saves. Later you can use Test connection in a provider&apos;s menu, or Test again in a model role&apos;s menu. This performs a lightweight "handshake" (usually a list models call or a tiny completion) to verify:
           </p>
           <ul className="list-disc pl-5 mt-2 space-y-2">
             <li>The server is reachable.</li>

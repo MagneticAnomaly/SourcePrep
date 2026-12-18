@@ -48,10 +48,10 @@ export default function Page() {
                 Index Your Repo
               </h3>
               <p className="text-sm text-text-muted mb-2 ml-8">
-                Click <span className="font-semibold text-text">+ Add</span> in the left rail, select your project folder, and SourcePrep will scan and build the Code Graph immediately.
+                Click <span className="font-semibold text-text">+ Add</span> in the left rail and select your project folder. Then click <span className="font-semibold text-text">Initialize Index</span> on the Overview tab to start the first build.
               </p>
               <p className="text-xs text-text-muted ml-8">
-                Or via CLI: <code>prep add ~/my-project</code> followed by <code>prep build</code>.
+                Or via CLI: <code>prep add ~/my-project</code> followed by <code>prep build</code>. <code>prep build</code> builds the embeddings index only. The Code Graph is built by the pipeline&apos;s Fast Sync group, which you start with Run in the dashboard&apos;s PipelineDock.
               </p>
             </div>
 
@@ -113,7 +113,7 @@ export default function Page() {
                 &quot;Audit my codebase&quot;
               </blockquote>
               <p className="text-sm text-text-muted mt-2 ml-8">
-                The agent calls <code>prep_audit</code>: <code>action=&quot;scan&quot;</code> checks 4 structural categories (<code>coupling</code>, <code>cycles</code>, <code>hub_concentration</code>, <code>concept_violation</code>) without calling an LLM, while 11 deterministic analyzers run via <code>action=&quot;verify&quot;</code>, pipeline stage <code>audit</code>, or <code>prep opportunities</code>. You&apos;ll get severity-tagged findings like <code>ARCH-1</code> (circular dependency). To act on a finding, ask the agent to fix it, and it uses <code>action=&quot;refactor&quot;</code> to generate a plan. See the <a href="/guides/codebase-audit" className="text-primary hover:underline">Codebase Audit Guide</a> for details.
+                The agent calls <code>prep_audit</code>: <code>action=&quot;scan&quot;</code> checks 4 structural categories (<code>coupling</code>, <code>cycles</code>, <code>hub_concentration</code>, <code>concept_violation</code>) without calling an LLM, while 11 deterministic analyzers run in pipeline stage <code>audit</code> or with <code>prep opportunities --refresh</code>. Scan findings are tagged by severity and have no IDs. Analyzer findings from the <code>audit</code> stage have IDs such as <code>ARCH-a7b9</code>. To act on one, give the agent its ID, and it uses <code>action=&quot;refactor&quot;</code> with that ID to generate a plan. See the <a href="/guides/codebase-audit" className="text-primary hover:underline">Codebase Audit Guide</a> for details.
               </p>
             </div>
           </div>
@@ -129,7 +129,7 @@ export default function Page() {
               <span className="font-semibold text-text">Force Rebuild:</span> If you switched branches massively, run <code>prep build</code> to ensure the index is fresh (though the watcher handles this mostly).
             </li>
             <li>
-              <span className="font-semibold text-text">Check Status:</span> Run <code>prep status</code> to see index stats and coverage.
+              <span className="font-semibold text-text">Check Status:</span> Run <code>prep status</code> to see index and Code Graph stats.
             </li>
           </ul>
 

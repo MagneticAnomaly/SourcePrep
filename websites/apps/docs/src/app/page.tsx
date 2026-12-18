@@ -39,7 +39,7 @@ const docFeatures = [
   },
   {
     icon: <BookOpen className="w-8 h-8" />,
-    title: 'Embedding Models',
+    title: 'Built-in Embeddings',
     description: 'Pick the embedding tier that fits your hardware (CPU or GPU).',
     href: '/how-it-works/embeddings',
   },

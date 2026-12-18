@@ -23,7 +23,7 @@ export default function Page() {
           <ul className="list-disc pl-5 text-sm text-text-muted">
             <li><span className="font-semibold text-text">OS:</span> macOS (11+), Windows (10+), or Linux.</li>
             <li><span className="font-semibold text-text">Disk:</span> ~500 MB for the app and default embedding model. Index size depends on your codebase.</li>
-            <li><span className="font-semibold text-text">Building from source:</span> Python 3.11+, Node 20, and a Rust toolchain (installing prebuilt wheels requires Python 3.11+ only).</li>
+            <li><span className="font-semibold text-text">Building from source:</span> Python 3.11+, Node 20, a Rust toolchain, <code>maturin</code>, and either <code>uv</code> or the Python <code>build</code> package (installing prebuilt wheels requires Python 3.11+ only).</li>
           </ul>
 
           <AnchorHeading id="download" level="h2" className="mt-8">Desktop Installers (Closed Beta)</AnchorHeading>
@@ -40,7 +40,7 @@ export default function Page() {
               className="flex flex-col p-5 rounded-lg border border-border bg-surface hover:border-primary transition-colors"
             >
               <div className="text-lg font-bold">macOS</div>
-              <div className="text-sm text-text-muted mt-1">.dmg installer (Apple Silicon &amp; Intel) — Closed beta</div>
+              <div className="text-sm text-text-muted mt-1">.dmg installer (Apple Silicon) — Closed beta</div>
             </a>
             <a
               href="https://sourceprep.io/download"
@@ -96,10 +96,10 @@ prep serve                                # open http://localhost:8400/ui`}</cod
 
           <AnchorHeading id="verify" level="h2" className="mt-8">Verify Installation</AnchorHeading>
           <p>
-            Launch the desktop app or run <code>prep serve</code> to start the background daemon and open the dashboard. Verify the <code>prep</code> CLI in your terminal:
+            Launch the desktop app, or run <code>prep serve</code> to start the daemon and then open <code>http://localhost:8400/ui</code> in your browser (<code>prep ui</code> opens it for you). The <code>prep</code> CLI is installed by the Python wheel. If you installed the wheels, verify it in your terminal:
           </p>
           <pre className="overflow-x-auto rounded-lg bg-surface-raised border border-border p-4 text-sm">
-            <code>prep --version</code>
+            <code>prep version</code>
           </pre>
 
           <AnchorHeading id="licensing" level="h2" className="mt-8">Licensing</AnchorHeading>

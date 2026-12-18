@@ -48,13 +48,14 @@ export default function Page() {
                 Triggers on <em>where is</em>, <em>find</em>, <em>show me</em>.
                 Routes to symbol lookup. Returns path, signature, and line
                 number — the kind of answer you&apos;d get from &quot;Go to
-                Definition.&quot;
+                Definition.&quot; If no symbol matches an auto-classified query
+                of three or more words, it falls back to semantic search.
               </p>
               <p className="text-xs text-text-muted mt-1 font-mono">e.g. &quot;where is the login handler&quot;</p>
               <div className="not-prose mt-4">
                 <AnimatedCLI script={searchRetryReuseDemo} />
                 <p className="text-xs text-text-subtle italic mt-2">
-                  Preview: an agent using SourcePrep MCP tools (<code>prep_impact</code> and <code>prep_observe</code>) to verify indirect callers and recorded notes before deleting a symbol.
+                  Preview: an agent using SourcePrep MCP tools (<code>prep_search</code> and <code>prep_impact</code>) to find a click handler and trace its upstream callers.
                 </p>
               </div>
             </div>
@@ -73,15 +74,15 @@ export default function Page() {
             <div>
               <span className="font-semibold text-text">RATIONALE</span>
               <p className="text-sm text-text-muted">
-                Triggers on <em>why</em>. Hits recorded concepts first — the
-                place where business rules and design decisions live — and
-                falls back to semantic search if nothing lands.
+                Triggers on <em>why</em>. Runs semantic search and places up
+                to three matching module-rationale concepts, where recorded
+                design reasoning lives, ahead of the code results.
               </p>
               <p className="text-xs text-text-muted mt-1 font-mono">e.g. &quot;why does the billing queue retry twice&quot;</p>
               <div className="not-prose mt-4">
                 <AnimatedCLI script={conceptsTransactionRuleDemo} />
                 <p className="text-xs text-text-subtle italic mt-2">
-                  Preview: surfacing recorded observations and architectural context alongside graph callers in an MCP session.
+                  Preview: an MCP session that finds a reusable component and surfaces a recorded design constraint before prototyping.
                 </p>
               </div>
             </div>
@@ -100,9 +101,9 @@ export default function Page() {
             <div>
               <span className="font-semibold text-text">EXAMPLE</span>
               <p className="text-sm text-text-muted">
-                Triggers on <em>example of</em>, <em>how to use</em>. Returns
-                real call sites rather than the definition — the thing you
-                actually want when you&apos;re trying to use an API.
+                Triggers on <em>example of</em>, <em>how to use</em>.
+                Currently runs the same semantic search as EXPLAIN, with the
+                signal words stripped from the query.
               </p>
               <p className="text-xs text-text-muted mt-1 font-mono">e.g. &quot;example of using the retry decorator&quot;</p>
             </div>
@@ -111,7 +112,7 @@ export default function Page() {
               <span className="font-semibold text-text">COMPARE</span>
               <p className="text-sm text-text-muted">
                 Triggers on <em>difference between</em>, <em>X vs Y</em>.
-                Pulls both sides in parallel so they can be read side-by-side.
+                Currently runs the same semantic search as EXPLAIN.
               </p>
               <p className="text-xs text-text-muted mt-1 font-mono">e.g. &quot;difference between eager and lazy loader&quot;</p>
             </div>
@@ -120,8 +121,9 @@ export default function Page() {
               <span className="font-semibold text-text">DISCOVER</span>
               <p className="text-sm text-text-muted">
                 Triggers on <em>what&apos;s in</em>, <em>overview of</em>.
-                Returns a module-level summary — the right altitude for
-                orientation rather than a specific answer.
+                Runs a wider semantic search (8 chunks by default instead of
+                5, with a larger character budget) for orientation rather
+                than a specific answer.
               </p>
               <p className="text-xs text-text-muted mt-1 font-mono">e.g. &quot;what&apos;s in the auth directory&quot;</p>
             </div>
@@ -137,17 +139,17 @@ export default function Page() {
 {`prep_search(query="session token", intent="locate")`}
           </pre>
           <p className="mt-4">
-            Every returned result includes the intent that was used, so you
-            can see at a glance whether routing matched your mental model.
+            The tool response does not state which intent was used. The
+            detected intent is recorded in SourcePrep&apos;s local audit log.
           </p>
 
           <AnchorHeading id="query-rewriting" level="h2">Query rewriting</AnchorHeading>
           <p>
             Once an intent is detected, SourcePrep strips the signal words
-            (&quot;where is&quot;, &quot;why does&quot;, &quot;how to&quot;)
+            (&quot;where is&quot;, &quot;why does&quot;, &quot;how to use&quot;)
             before passing the remainder to the chosen backend. That means{' '}
-            <em>&quot;where is the login handler&quot;</em> becomes a clean{' '}
-            <code>login handler</code> lookup against the symbol index —
+            <em>&quot;where is the login handler&quot;</em> is looked up as{' '}
+            <code>the login handler</code> against the symbol index —
             without the scaffolding words polluting the score.
           </p>
 
@@ -176,7 +178,7 @@ export default function Page() {
             <p className="font-semibold text-text">Good to know</p>
             <ul className="mt-2 list-disc pl-5 space-y-2 text-text-muted">
               <li>Classification is local and deterministic — regex pattern matching with no model inference, no network calls or external telemetry, and no surprise latency.</li>
-              <li>Results include a confidence score alongside the chosen intent, so low-confidence routes can be audited.</li>
+              <li>The classifier also assigns a confidence label (high, medium, or low) to each route. Like the intent, it is not shown in the tool response.</li>
               <li>If none of the patterns hit, the query defaults to EXPLAIN and runs as plain semantic search.</li>
             </ul>
           </div>

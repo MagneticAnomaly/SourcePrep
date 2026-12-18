@@ -15,7 +15,7 @@ See [sourceprep.io/llms.txt](https://sourceprep.io/llms.txt) for product overvie
 - [Knowledge & Indexing](https://docs.sourceprep.io/how-it-works/indexing): How SourcePrep walks repositories, extracts symbols, and maintains incremental updates.
 - [Code Graph](https://docs.sourceprep.io/how-it-works/code-graph): Deterministic Rust + Tree-sitter call, import, and dependency graph across 8 languages and Markdown.
 - [Graph Enrichment](https://docs.sourceprep.io/how-it-works/graph-enrichment): Multi-stage background enrichment producing architectural summaries, concepts, and audits.
-- [Context Assembly](https://docs.sourceprep.io/how-it-works/context): Token-budgeted packing of direct hits, neighbors, and observations for coding agents.
+- [Context Assembly](https://docs.sourceprep.io/how-it-works/context): Character-budgeted packing of direct hits, neighbors, and observations for coding agents.
 - [Built-in Embeddings](https://docs.sourceprep.io/how-it-works/embeddings): Local ONNX embedding models for semantic code and documentation search on CPU or GPU.
 - [Context Compression](https://docs.sourceprep.io/how-it-works/compression): Structural LOD 3–20x compression that keeps direct hits full and summarizes callers to signatures.
 - [Smart Search](https://docs.sourceprep.io/how-it-works/smart-search): Intent routing across symbol lookup, semantic search, design concepts, and trace graphs.

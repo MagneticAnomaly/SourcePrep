@@ -24,10 +24,10 @@ const SECTIONS = [
 ];
 
 const SYNC_STAGES = [
-  { number: 1,  name: 'STRUCTURAL',     icon: <GitBranch className="w-4 h-4" />,    description: 'Parses every file via tree-sitter. Extracts imports, symbols, call sites. Builds the trace graph in seconds.' },
+  { number: 1,  name: 'STRUCTURAL',     icon: <GitBranch className="w-4 h-4" />,    description: 'Parses every file via tree-sitter. Extracts imports and symbols, plus same-file call sites in TypeScript and JavaScript. Builds the trace graph in seconds.' },
   { number: 2,  name: 'INFERRED_EDGES', icon: <Network className="w-4 h-4" />,      description: 'Finds edges static parsing misses — cross-language API calls, dynamic dispatch, interface satisfaction, implicit dependencies. Confidence-scored; never overrides parser-derived edges.' },
   { number: 3,  name: 'CATALOGUE',      icon: <BookOpen className="w-4 h-4" />,     description: 'A one-line summary and tags for every file. The longest single Sync stage on a fresh index — runs while structural context is already serving your agent.' },
-  { number: 4,  name: 'VALIDATION',     icon: <CheckCircle className="w-4 h-4" />,  description: 'Integrity check. Verifies graph consistency, flags orphan nodes, discards hallucinated edges.' },
+  { number: 4,  name: 'VALIDATION',     icon: <CheckCircle className="w-4 h-4" />,  description: 'Reports the existing validation state of the trace graph. Relationship validation currently happens inside the Rust trace build, so this stage is a pass-through.' },
   { number: 5,  name: 'KNOWLEDGE',      icon: <Zap className="w-4 h-4" />,          description: 'The catalogued graph becomes searchable. Deeper enrichment happens next, in Enrich.' },
 ];
 
@@ -104,14 +104,14 @@ export default function Page() {
           <div className="rounded-lg border border-[#3fb950]/30 bg-[#3fb950]/5 p-4">
             <div className="text-[#3fb950] mb-2"><Shield className="w-5 h-5" /></div>
             <h3 className="font-medium text-sm text-text mb-1">Finalize — Deliver</h3>
-            <p className="text-xs text-text-muted">Atlas, rules, concepts, audit findings, and guardrails. Runs in parallel where possible.</p>
+            <p className="text-xs text-text-muted">Atlas, rules, concepts, audit findings, and guardrails. The stages run one after another.</p>
           </div>
         </div>
 
         <div className="not-prose mt-8">
           <DemoGraphEnrichmentPipelineRunning />
           <p className="text-xs text-text-subtle italic -mt-4">
-            The 15-stage pipeline in action — Sync → Enrich → Finalize, with per-stage progress and provenance.
+            The dashboard&apos;s pipeline panel with sample data, shown idle.
           </p>
         </div>
       </section>
@@ -159,8 +159,8 @@ export default function Page() {
         <h2 className="text-2xl font-semibold text-text mb-2">Finalize</h2>
         <p className="text-text-muted leading-relaxed mb-6">
           Produces the deliverables your tools actually consume — the atlas document, IDE rules files, seeded
-          concepts, audit findings, and immune system defenses. Most of these run in parallel once the atlas
-          is ready; the safeguards are derived from your recorded concepts last.
+          concepts, audit findings, and immune system defenses. The stages run one after another, starting
+          with the atlas; the safeguards are derived from your recorded concepts last.
         </p>
         <div className="space-y-3">
           {FINALIZE_STAGES.map((stage) => (
@@ -230,7 +230,7 @@ export default function Page() {
         <div className="not-prose mt-8">
           <DemoAtlasLensStaleSegments />
           <p className="text-xs text-text-subtle italic -mt-4">
-            The Atlas Lens projects the codebase through role-specific lenses (security, refactor, onboarding) using the node layers, domain tags, and confidence scores produced during Enrich.
+            The Atlas Lens projects the codebase through role-specific lenses (for example Architect, Security, QA) using the node layers, domain tags, and confidence scores produced during Enrich.
           </p>
         </div>
       </section>

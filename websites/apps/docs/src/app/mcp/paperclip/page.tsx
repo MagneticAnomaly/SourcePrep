@@ -70,6 +70,7 @@ export default function Page() {
             The SourcePrep plugin registers 5 tools that any Paperclip agent can call during
             their runs. These tools proxy to your local SourcePrep daemon, which has already
             indexed your codebase with embeddings, a structural graph, and codebase enrichment.
+            In plugin 0.1.0, <code>prep:context</code> and <code>prep:impact</code> call daemon routes that do not exist, so those two calls fail.
           </p>
 
           <AnchorHeading id="installation" level="h2">Installation</AnchorHeading>
@@ -93,7 +94,7 @@ export default function Page() {
 
           <h3 className="text-lg font-semibold mt-6">Install the Plugin</h3>
           <p className="mt-2 text-text-muted text-sm">
-            Install from your local SourcePrep repository checkout:
+            Build the plugin first: after <code>npm install</code>, run <code>npm run build</code> in <code>packages/paperclip-plugin-prep</code> (the built <code>dist/</code> folder is not checked in). Then install from the root of your local SourcePrep repository checkout, which is where the relative path below resolves:
           </p>
           <div className="mt-2 rounded-lg bg-[#1a1a2e] p-4 font-mono text-sm">
             <span className="text-text-muted">$</span>{' '}
@@ -101,7 +102,7 @@ export default function Page() {
           </div>
 
           <p className="mt-3 text-text-muted text-sm">
-            Or with pnpm in the Paperclip workspace:
+            Or with pnpm in the Paperclip workspace, replacing the relative path with the full path to that folder in your SourcePrep checkout:
           </p>
           <div className="mt-1 rounded-lg bg-[#1a1a2e] p-4 font-mono text-sm">
             <span className="text-text-muted">$</span>{' '}
@@ -135,7 +136,7 @@ export default function Page() {
                 <tr className="border-b border-border/50">
                   <td className="py-2 pr-4 font-mono text-xs">auto_context</td>
                   <td className="py-2 pr-4 text-xs">true</td>
-                  <td className="py-2 text-xs">Automatically attach SourcePrep context to new issues</td>
+                  <td className="py-2 text-xs">Intended to attach SourcePrep context to new issues. In 0.1.0 the plugin only writes a log entry when an issue is created.</td>
                 </tr>
               </tbody>
             </table>
@@ -151,7 +152,7 @@ export default function Page() {
             <AnimatedCLI script={prepOverviewDemo} />
           </div>
           <p className="text-xs text-text-muted text-center italic -mt-2">
-            What an agent sees when it calls <code>prep:context</code> (Paperclip&apos;s wrapper around the base <code>prep</code> MCP tool).
+            Example agent conversation using the SourcePrep MCP tools <code>prep_search</code> and <code>prep_impact</code>. It is not a recording of a Paperclip run.
           </p>
 
           <div className="mt-4 overflow-x-auto">
@@ -165,7 +166,7 @@ export default function Page() {
               <tbody className="text-text-muted">
                 <tr className="border-b border-border/50">
                   <td className="py-2 pr-4 font-mono text-xs">prep:context</td>
-                  <td className="py-2 text-xs">Structural overview — modules, hub files, atlas. Call at the start of every task.</td>
+                  <td className="py-2 text-xs">Structural overview — modules, hub files, atlas. Fails in 0.1.0: it calls a daemon route that does not exist.</td>
                 </tr>
                 <tr className="border-b border-border/50">
                   <td className="py-2 pr-4 font-mono text-xs">prep:search</td>
@@ -173,11 +174,11 @@ export default function Page() {
                 </tr>
                 <tr className="border-b border-border/50">
                   <td className="py-2 pr-4 font-mono text-xs">prep:impact</td>
-                  <td className="py-2 text-xs">Blast radius analysis — what depends on a file, what it depends on. Use before modifying code.</td>
+                  <td className="py-2 text-xs">Blast radius analysis — what depends on a file, what it depends on. Fails in 0.1.0: it calls a daemon route that does not exist.</td>
                 </tr>
                 <tr className="border-b border-border/50">
                   <td className="py-2 pr-4 font-mono text-xs">prep:audit</td>
-                  <td className="py-2 text-xs">Codebase health findings — tech debt, architecture issues, dead code, naming inconsistencies.</td>
+                  <td className="py-2 text-xs">Codebase health findings — tech debt, architecture issues, dead code, naming inconsistencies. The category filter is not applied in 0.1.0.</td>
                 </tr>
                 <tr className="border-b border-border/50">
                   <td className="py-2 pr-4 font-mono text-xs">prep:observe</td>
@@ -190,7 +191,7 @@ export default function Page() {
           <div className="not-prose">
             <DemoAgentOpsActive />
             <p className="text-xs text-text-subtle italic -mt-2 mb-4">
-              Live preview: The three SourcePrep agents (HR, Researcher, Custodian) with managed employee badges.
+              Live preview: The SourcePrep Agent Operations panel with its three engines (HR Agent, Researcher, Custodian).
             </p>
           </div>
 
@@ -219,7 +220,7 @@ export default function Page() {
 
           <AnchorHeading id="agent-workflow" level="h2">The Agent Workflow</AnchorHeading>
           <p className="mt-2">
-            Here&apos;s what happens when a Paperclip agent works on a task with SourcePrep installed:
+            This is the intended flow when a Paperclip agent works on a task with SourcePrep installed. In 0.1.0, steps 1 and 3 fail (see the tools table above):
           </p>
 
           <div className="mt-4 space-y-4">

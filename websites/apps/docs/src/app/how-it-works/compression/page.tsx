@@ -71,11 +71,11 @@ export default function Page() {
                   <td className="py-2 pr-4 font-mono font-bold">2</td>
                   <td className="py-2 pr-4">Signatures + docstrings + <code>...</code></td>
                   <td className="py-2 pr-4">1.3&ndash;2.6&times;</td>
-                  <td className="py-2">Mid-relevance results, Tier 2 neighbours</td>
+                  <td className="py-2">Mid-relevance search results</td>
                 </tr>
                 <tr className="border-b border-border/50">
                   <td className="py-2 pr-4 font-mono font-bold">2.5</td>
-                  <td className="py-2 pr-4">Enriched summary + signature</td>
+                  <td className="py-2 pr-4">Signatures + docstrings, module-level constants stripped</td>
                   <td className="py-2 pr-4">~2&ndash;5&times;</td>
                   <td className="py-2">Tier 2 neighbours and Tier 2.5 hubs</td>
                 </tr>
@@ -83,7 +83,7 @@ export default function Page() {
                   <td className="py-2 pr-4 font-mono font-bold">3</td>
                   <td className="py-2 pr-4">Class skeletons only</td>
                   <td className="py-2 pr-4">~2.6&times;</td>
-                  <td className="py-2">Class-heavy files</td>
+                  <td className="py-2">Not assigned by the current score or tier rules</td>
                 </tr>
                 <tr className="border-b border-border/50">
                   <td className="py-2 pr-4 font-mono font-bold">4</td>
@@ -95,7 +95,7 @@ export default function Page() {
                   <td className="py-2 pr-4 font-mono font-bold">5</td>
                   <td className="py-2 pr-4">File path + summary + exports</td>
                   <td className="py-2 pr-4">50&ndash;140&times;</td>
-                  <td className="py-2">Peripheral files (score &lt; 0.20)</td>
+                  <td className="py-2">Peripheral files (score &lt; 0.15, 0.20, or 0.25 for Tier 1, 2, or 2.5)</td>
                 </tr>
               </tbody>
             </table>
@@ -189,17 +189,20 @@ export default function Page() {
           <h3 className="mt-6 text-lg font-medium text-text">Via MCP and Context Assembly (automatic)</h3>
           <p className="mt-2 text-sm text-text-muted">
             Structural LOD compression is <span className="font-semibold text-text">always active</span> during
-            context assembly for <code>prep</code> (MCP) and <code>POST /projects/&#123;id&#125;/context</code>,
-            selecting levels automatically for code chunks based on your client tier. Raw search
+            context assembly over MCP: <code>prep</code> extracts hub and neighbour files at your tier&apos;s levels, and{' '}
+            <code>prep_search</code> always requests structured output. A query sent to{' '}
+            <code>POST /projects/&#123;id&#125;/context</code> is compressed only when the request sets{' '}
+            <code>structured</code> to <code>true</code> (the default is <code>false</code>, which returns
+            uncompressed text). Levels are selected automatically for code chunks based on your client tier. Raw search
             (<code>/search</code>) returns uncompressed chunks, and doc-role chunks pass through at{' '}
             <code>LOD 0</code> verbatim.
           </p>
 
           <h3 className="mt-6 text-lg font-medium text-text">Via Dashboard</h3>
           <p className="mt-2 text-sm text-text-muted">
-            LOD compression is <span className="font-semibold text-text">always applied</span>. In the
-            <span className="font-semibold text-text"> Context Assembler</span> panel, click &ldquo;Assemble&rdquo; &mdash; each source citation
-            automatically shows an <code>LOD&#123;n&#125;</code> badge and compression ratio.
+            LOD compression is <span className="font-semibold text-text">applied when Structured is on</span> (it is off by default). In the
+            <span className="font-semibold text-text"> Context Assembler</span> panel, turn on Structured and click &ldquo;Assemble&rdquo; &mdash; each compressed source citation
+            then shows an <code>LOD&#123;n&#125;</code> badge and compression ratio.
           </p>
 
           <h3 className="mt-6 text-lg font-medium text-text">Via API</h3>
@@ -210,7 +213,7 @@ export default function Page() {
             <div>&nbsp;&nbsp;&nbsp; &quot;query&quot;: &quot;How does authentication work?&quot;,</div>
             <div>&nbsp;&nbsp;&nbsp; &quot;k&quot;: 10,</div>
             <div>&nbsp;&nbsp;&nbsp; &quot;max_chars&quot;: 12000,</div>
-            <div>&nbsp;&nbsp;&nbsp; &quot;structured&quot;: true,</div>
+            <div>&nbsp;&nbsp;&nbsp; &quot;structured&quot;: true</div>
             <div>&nbsp; {'}'}&apos;</div>
           </div>
         </section>
@@ -224,22 +227,26 @@ export default function Page() {
           </p>
           <div className="mt-3 rounded-lg bg-surface border border-border p-4 font-mono text-sm overflow-x-auto">
             <pre className="text-text-muted">{`{
-  "context": "[src/auth.py | lod=2]\\ndef login(...):\\n    ...",
-  "chunks": [
-    {
-      "source_path": "src/auth.py",
-      "score": 0.47,
-      "lod": 2,
-      "compression_ratio": 2.6
+  "success": true,
+  "data": {
+    "context": "[@src/auth.py | lod=2]\\ndef login(...):\\n    ...",
+    "chunks": [
+      {
+        "source_path": "src/auth.py",
+        "score": 0.47,
+        "lod": 2,
+        "compression_ratio": 2.6
+      }
+    ],
+    "compression": {
+      "enabled": true,
+      "mode": "lod",
+      "input_chars": 8200,
+      "output_chars": 1840,
+      "lod_distribution": { "0": 1, "2": 3, "4": 2 }
     }
-  ],
-  "compression": {
-    "enabled": true,
-    "mode": "lod",
-    "input_chars": 8200,
-    "output_chars": 1840,
-    "lod_distribution": { "0": 1, "2": 3, "4": 2 }
-  }
+  },
+  "error": null
 }`}</pre>
           </div>
         </section>
@@ -255,7 +262,7 @@ export default function Page() {
           <div className="not-prose mt-4">
             <DemoContextOutput />
             <p className="text-xs text-text-subtle italic -mt-4">
-              Live preview: the Context Output panel showing source citations and LOD-compressed chunks.
+              Preview with sample data: the Context Output panel showing source citations and LOD badges. The sample text and scores are illustrative.
             </p>
           </div>
         </section>
@@ -282,8 +289,8 @@ export default function Page() {
           <p className="mt-3 text-text-muted leading-relaxed">
             Compression is <span className="font-semibold text-text">best-effort</span>. If the trace graph doesn&apos;t have symbol
             data for a file (e.g., the file was added after the last build), SourcePrep falls back to
-            LOD 0 and returns the full source. The <code>fallback</code> field in the chunk metadata
-            will be <code>true</code>.
+            LOD 0 and returns the full source. The chunk metadata then reports <code>lod</code> as{' '}
+            <code>0</code>; there is no separate fallback flag in the response.
           </p>
           <div className="mt-4 rounded-lg border border-blue-500/20 bg-blue-500/5 p-4 text-sm text-text-muted">
             <span className="font-semibold text-blue-600">Tip:</span> Keep your index up to date (enable the

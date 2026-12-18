@@ -95,7 +95,7 @@ export default function Page() {
           <AnchorHeading id="build" level="h3" className="mt-6 text-xl font-semibold">prep build</AnchorHeading>
           <pre className="overflow-x-auto text-sm"><code>prep build [&lt;project_id&gt;] [--full]</code></pre>
           <p className="text-sm text-text-muted">
-            Triggers an asynchronous index build. Pass <code>--full</code> to ignore the incremental cache and rebuild from scratch.
+            Triggers an asynchronous index build. The <code>--full</code> flag is accepted but currently has no effect: the daemon runs the same build with or without it.
           </p>
 
           <AnchorHeading id="ui" level="h3" className="mt-6 text-xl font-semibold">prep ui</AnchorHeading>
@@ -207,7 +207,7 @@ prep trust revoke [--project &lt;id&gt;]</code></pre>
           <AnchorHeading id="activity" level="h3" className="mt-6 text-xl font-semibold">prep activity</AnchorHeading>
           <pre className="overflow-x-auto text-sm"><code>prep activity [--project &lt;id&gt;] [--weeks &lt;n&gt;] [--no-legend] [--no-labels] [--json]</code></pre>
           <p className="text-sm text-text-muted">
-            Displays a terminal indexing activity heatmap (default <code>--weeks 12</code>; pass <code>--json</code> / <code>-j</code> for raw JSON).
+            Displays a terminal indexing activity heatmap (<code>--weeks</code> / <code>-w</code>, default <code>12</code>; pass <code>--json</code> / <code>-j</code> for raw JSON). Falls back to sample data when the daemon is offline or the activity endpoint is unavailable.
           </p>
 
           <AnchorHeading id="coverage" level="h3" className="mt-6 text-xl font-semibold">prep coverage</AnchorHeading>
@@ -219,13 +219,13 @@ prep trust revoke [--project &lt;id&gt;]</code></pre>
           <AnchorHeading id="overview" level="h3" className="mt-6 text-xl font-semibold">prep overview</AnchorHeading>
           <pre className="overflow-x-auto text-sm"><code>prep overview [--project &lt;id&gt;] [--weeks &lt;n&gt;]</code></pre>
           <p className="text-sm text-text-muted">
-            Renders an overview of index stats, activity heatmap (default <code>--weeks 12</code>), and graph metrics in the terminal. Falls back to demo data when the daemon is offline.
+            Renders an overview of index stats, activity heatmap (<code>--weeks</code> / <code>-w</code>, default <code>12</code>), and graph metrics in the terminal. Falls back to demo data when the daemon is offline.
           </p>
 
           <AnchorHeading id="drift" level="h3" className="mt-6 text-xl font-semibold">prep drift</AnchorHeading>
           <pre className="overflow-x-auto text-sm"><code>prep drift [--project &lt;id&gt;]</code></pre>
           <p className="text-sm text-text-muted">
-            Prints stale file counts and freshness scores relative to the last build.
+            Intended to print stale file counts and freshness scores relative to the last build. It currently prints zero counts while the daemon is running and sample data when it is not.
           </p>
 
           <AnchorHeading id="flow" level="h3" className="mt-6 text-xl font-semibold">prep flow</AnchorHeading>
@@ -254,7 +254,7 @@ prep trust revoke [--project &lt;id&gt;]</code></pre>
           <AnchorHeading id="sync-headless" level="h3" className="mt-6 text-xl font-semibold">prep sync-headless</AnchorHeading>
           <pre className="overflow-x-auto text-sm"><code>prep sync-headless [--repo-url &lt;url&gt; | --repo-path &lt;dir&gt;] [--branch &lt;branch&gt;] [--model-provider &lt;p&gt;] [--model-name &lt;m&gt;] [--embedder &lt;e&gt;] [--full] [--s3-endpoint &lt;url&gt;] [--s3-bucket &lt;name&gt;] [--s3-prefix &lt;prefix&gt;]</code></pre>
           <p className="text-sm text-text-muted">
-            Runs the headless indexing pipeline for CI/CD and uploads index artifacts to S3-compatible object storage (requires Team or Enterprise tier; container images and hosted team sync are planned).
+            Runs the headless indexing pipeline for CI/CD and, when a storage bucket is configured, uploads index artifacts to S3-compatible object storage (requires Team or Enterprise tier; container images and hosted team sync are planned).
           </p>
           <ul className="list-disc pl-5 text-sm text-text-muted">
             <li><code>--repo-url</code> / <code>--repo-path</code>: Source repository URL or local checkout path (one required).</li>

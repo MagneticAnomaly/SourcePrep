@@ -23,8 +23,8 @@ export default function Page() {
         </div>
 
         <p className="mt-4 text-lg text-text-muted">
-          Deploy SourcePrep&apos;s headless indexer inside your own cloud infrastructure.
-          No code leaves your network. GPU or CPU images run on any container orchestrator.
+          The planned headless indexer is designed to run inside your own cloud infrastructure.
+          No code leaves your network. The planned GPU and CPU images are designed to run on any container orchestrator.
         </p>
         <p className="mt-2 text-sm text-text-subtle">
           Requires a <strong>Team</strong> or <strong>Enterprise</strong> license.
@@ -74,7 +74,7 @@ export default function Page() {
         <AnchorHeading id="air-gapped" level="h2">Air-Gapped Deployment</AnchorHeading>
 
         <p className="mt-4 text-text-muted">
-          The <code>:gpu</code> image includes Ollama and a pre-baked local model preset (such as <code>gemma3:12b</code>).
+          The planned <code>:gpu</code> image includes Ollama and a pre-baked local model preset (such as <code>gemma3:12b</code>).
           No network access is required after the image is pulled. This is suitable for
           regulated environments where source code cannot leave the network.
         </p>
@@ -89,7 +89,7 @@ docker tag ghcr.io/magneticanomaly/prep-headless:gpu registry.internal/prep:gpu
 docker push registry.internal/prep:gpu`}
             </pre>
           </li>
-          <li>Run with GPU access:
+          <li>Planned run step with GPU access (image not yet published):
             <pre className="mt-1 mb-1 overflow-x-auto rounded bg-surface-raised px-3 py-2 text-xs font-mono">
 {`docker run --gpus all \\
   -e PREP_S3_ENDPOINT=https://minio.internal:9000 \\
@@ -129,7 +129,7 @@ RUN ollama serve & sleep 3 && ollama pull gemma3:27b && kill %1 || true`}
 
         <ul className="mt-4 list-disc list-inside space-y-1 text-text-muted">
           <li>Use <code>p3.2xlarge</code> or <code>g4dn.xlarge</code> instance types for GPU tasks.</li>
-          <li>Storage: Internal S3 with IAM role auth (no static keys needed).</li>
+          <li>Storage: Internal S3. <code>sync-headless</code> requires <code>PREP_S3_ACCESS_KEY</code> and <code>PREP_S3_SECRET_KEY</code> when a bucket is set; IAM role auth is not supported.</li>
           <li>Trigger via EventBridge rule on CodeCommit/CodePipeline events or GitHub webhook.</li>
           <li>For CPU-only: any Fargate task type works (no GPU instance required).</li>
         </ul>
@@ -144,7 +144,7 @@ RUN ollama serve & sleep 3 && ollama pull gemma3:27b && kill %1 || true`}
         </p>
         <ul className="mt-4 list-disc list-inside space-y-1 text-text-muted">
           <li>Storage: Azure Blob Storage (S3-compatible via <code>PREP_S3_ENDPOINT</code>).</li>
-          <li>Auth: Managed Identity or connection string in Key Vault.</li>
+          <li>Auth: <code>sync-headless</code> requires <code>PREP_S3_ACCESS_KEY</code> and <code>PREP_S3_SECRET_KEY</code>; Managed Identity is not supported.</li>
           <li>Trigger: Azure DevOps pipeline or GitHub Actions webhook.</li>
         </ul>
 
@@ -243,7 +243,7 @@ docker push my-org/prep-runpod`}
           <li><strong>Planned offline Ed25519 bundles.</strong> Offline-signed Ed25519 license bundles for strictly air-gapped networks are planned for Enterprise agreements.</li>
           <li><strong>Secrets leakage detection.</strong> SourcePrep warns if credential-like keys appear in <code>team_config.json</code> (which is committed to Git).</li>
           <li><strong>S3 credentials</strong> are resolved from environment variables or a gitignored <code>.sourceprep/.secrets</code> file — never from committed files.</li>
-          <li><strong>Source content default.</strong> In <code>.sourceprep/team_config.json</code>, <code>sync.strip_source_content</code> defaults to <code>false</code> — raw source text is included in synced uploads by default unless explicitly configured to strip it.</li>
+          <li><strong>Source content default.</strong> In <code>.sourceprep/team_config.json</code>, <code>sync.strip_source_content</code> defaults to <code>false</code>, so raw source content in index artifacts is included in synced uploads by default; set <code>&quot;strip_source_content&quot;: true</code> to strip raw source content once upload hydration is enabled. Until then the setting has no effect on uploads.</li>
         </ul>
 
         <hr className="my-8 border-border" />
@@ -278,7 +278,7 @@ docker push my-org/prep-runpod`}
               <tr>
                 <td className="px-4 py-2 border-b border-border font-medium">Offline licensing</td>
                 <td className="px-4 py-2 border-b border-border"><span className="text-warning">Planned</span></td>
-                <td className="px-4 py-2 border-b border-border">Ed25519-signed offline license bundles validated locally</td>
+                <td className="px-4 py-2 border-b border-border">Ed25519-signed offline license bundles validated locally. Local signature verification is already in source; issuing bundles is planned.</td>
               </tr>
               <tr>
                 <td className="px-4 py-2 border-b border-border font-medium">SSO (SAML/OIDC)</td>
@@ -364,17 +364,17 @@ docker push my-org/prep-runpod`}
               <tr>
                 <td className="px-4 py-2 border-b border-border font-mono text-xs">enforcement.mode</td>
                 <td className="px-4 py-2 border-b border-border"><code>&quot;warn&quot;</code> | <code>&quot;strict&quot;</code></td>
-                <td className="px-4 py-2 border-b border-border">Warn logs policy violations; strict blocks them</td>
+                <td className="px-4 py-2 border-b border-border">Parsed from the file. Nothing reads it yet, so no policy is enforced from this field</td>
               </tr>
               <tr>
                 <td className="px-4 py-2 border-b border-border font-mono text-xs">policy.include_globs</td>
                 <td className="px-4 py-2 border-b border-border">string[]</td>
-                <td className="px-4 py-2 border-b border-border">Glob patterns for files to include in indexing</td>
+                <td className="px-4 py-2 border-b border-border">Glob patterns for files to include in indexing. Parsed but not applied yet</td>
               </tr>
               <tr>
                 <td className="px-4 py-2 border-b border-border font-mono text-xs">policy.exclude_globs</td>
                 <td className="px-4 py-2 border-b border-border">string[]</td>
-                <td className="px-4 py-2 border-b border-border">Glob patterns for files to exclude from indexing</td>
+                <td className="px-4 py-2 border-b border-border">Glob patterns for files to exclude from indexing. Parsed but not applied yet</td>
               </tr>
               <tr>
                 <td className="px-4 py-2 border-b border-border font-mono text-xs">sync.enabled</td>

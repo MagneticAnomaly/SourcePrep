@@ -31,7 +31,8 @@ export default function Page() {
           </p>
           <p className="text-sm text-text-muted">
             Via CLI: <code>prep add /path/to/repo</code> (run <code>prep build</code> afterward to
-            trigger the initial build).
+            build the embeddings index). <code>prep build</code> does not build the Code Graph. The
+            pipeline&apos;s Fast Sync group builds it, and you start the pipeline with Run in the PipelineDock.
           </p>
 
           <AnchorHeading id="controls" level="h2">Control MCP exposure and builds</AnchorHeading>

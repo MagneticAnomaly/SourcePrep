@@ -62,8 +62,8 @@ export default function Page() {
           </p>
           <ul className="list-disc pl-6 space-y-2">
             <li>
-              <span className="font-semibold text-text">Catalogue stage:</span> File names, symbol names, imports, and the first
-              ~30 lines of each file.
+              <span className="font-semibold text-text">Catalogue stage:</span> File names, symbol names, imports, and a source excerpt from the start
+              of each file, sized by the model&apos;s context window: the first 30 lines plus the last 20 for models under 200K tokens, up to <code>600</code> lines at 200K and above, and up to <code>4000</code> lines at 1M and above.
             </li>
             <li>
               <span className="font-semibold text-text">Inferred edges stage:</span> Source code for each file, plus a list of
@@ -129,8 +129,8 @@ export default function Page() {
           </div>
 
           <p>
-            The profile is selected automatically when you configure a model. You can override
-            it in <span className="font-semibold text-text">Settings &gt; AI Models</span> if needed.
+            The profile is selected automatically when you configure a model. The dashboard has no setting for
+            picking a profile by hand. For Ollama Cloud models, <span className="font-semibold text-text">Settings &gt; AI Models</span> has a Cloud token safety toggle (under Safeguards) that keeps batches small.
           </p>
 
           <div className="not-prose">
@@ -188,8 +188,7 @@ export default function Page() {
               Cost Estimation
             </h4>
             <p className="mt-2 text-sm">
-              Before starting a build, the dashboard shows an estimated number of API calls
-              and approximate cost based on your configured model. For example, a 200-file
+              A 200-file
               project with GPT-4.1 mini typically costs under $0.50.
             </p>
           </div>

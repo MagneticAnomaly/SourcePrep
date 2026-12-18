@@ -25,7 +25,7 @@ export default function Page() {
 
         <p className="mt-4 text-lg text-text-muted">
           If you are on the <strong>Team</strong> or <strong>Enterprise</strong> tier,
-          you can set up a headless indexing server so your developers never have to run
+          the planned headless indexing server is designed so your developers never have to run
           local LLMs or burn CPU cycles to build the trace graph.
         </p>
         <p className="mt-2 text-text-muted">
@@ -88,7 +88,7 @@ export default function Page() {
         <AnchorHeading id="quick-start" level="h2">Quick Start: CPU + BYOK (Zero Infrastructure)</AnchorHeading>
 
         <p className="mt-4 text-text-muted">
-          The fastest way to get started. Runs directly inside a free GitHub Actions runner
+          The simplest planned setup. It is designed to run directly inside a free GitHub Actions runner
           using your existing OpenAI or Anthropic API key. No GPU rental, no RunPod, no Modal.
         </p>
 
@@ -126,6 +126,7 @@ jobs:
         env:
           PREP_S3_ENDPOINT: \${{ secrets.PREP_S3_ENDPOINT }}
           PREP_S3_BUCKET: \${{ secrets.PREP_S3_BUCKET }}
+          PREP_S3_PREFIX: my-repo-name  # Must match s3_prefix in team_config.json
           PREP_S3_ACCESS_KEY: \${{ secrets.PREP_S3_ACCESS_KEY }}
           PREP_S3_SECRET_KEY: \${{ secrets.PREP_S3_SECRET_KEY }}
           OPENAI_API_KEY: \${{ secrets.OPENAI_API_KEY }}
@@ -138,8 +139,10 @@ jobs:
             --embedder native`}
         </pre>
         <p className="mt-2 text-text-muted">
-          That&apos;s it. Every push to <code>main</code> will rebuild the index (incrementally — only
-          changed files are re-processed) and upload it to your bucket.
+          Once the image is published, every push to <code>main</code> will rebuild the index (incrementally — only
+          changed files are re-processed) and upload it to your bucket. <code>prep sync-headless</code> exits
+          with an error unless a valid Team or Enterprise license file is present at <code>~/.sourceprep/license.json</code> for
+          the user that runs it on the runner.
         </p>
 
         <AnchorHeading id="connect-team" level="h3">3. Connect Your Team</AnchorHeading>
@@ -165,7 +168,6 @@ jobs:
         <ul className="mt-2 list-disc list-inside space-y-1 text-text-muted">
           <li>Environment variables: <code>PREP_S3_ACCESS_KEY</code> / <code>PREP_S3_SECRET_KEY</code></li>
           <li>A gitignored file: <code>.sourceprep/.secrets</code></li>
-          <li>The OS keychain (prompted on first run)</li>
         </ul>
         <p className="mt-2 text-text-muted">
           When a developer opens the project, SourcePrep downloads the latest shared index automatically.
@@ -213,6 +215,9 @@ docker push my-org/prep-runpod`}
           <li>Set your S3 credentials as endpoint environment variables.</li>
           <li>Add a webhook trigger in your GitHub Action.</li>
         </ol>
+        <p className="mt-2 text-xs text-text-subtle">
+          RunPod handler templates are planned alongside the headless container release.
+        </p>
 
         <AnchorHeading id="cost-comparison" level="h3">Cost Comparison</AnchorHeading>
         <p className="mt-2 text-text-muted">
@@ -271,7 +276,7 @@ docker run --gpus all \\
     --model-name gemma3:12b`}
         </pre>
         <ul className="mt-4 list-disc list-inside space-y-1 text-text-muted">
-          <li><strong>AWS:</strong> Use ECS with GPU task definitions or SageMaker Processing Jobs. Storage: internal S3 with IAM role auth (no static keys).</li>
+          <li><strong>AWS:</strong> Use ECS with GPU task definitions or SageMaker Processing Jobs. Storage: internal S3. <code>sync-headless</code> requires <code>PREP_S3_ACCESS_KEY</code> and <code>PREP_S3_SECRET_KEY</code> when a bucket is set; IAM role auth is not supported.</li>
           <li><strong>Azure:</strong> Use Azure Container Apps with GPU profiles or Azure ML. Storage: Azure Blob.</li>
           <li><strong>GitLab / Jenkins:</strong> Use the same Docker image in your existing CI/CD pipelines.</li>
         </ul>
@@ -303,11 +308,11 @@ docker run --gpus all \\
         <AnchorHeading id="security" level="h2">Security</AnchorHeading>
 
         <ul className="mt-4 list-disc list-inside space-y-2 text-text-muted">
-          <li><strong>Raw source content default:</strong> <code>TeamSyncConfig.strip_source_content</code> defaults to <code>false</code> (<code>False</code>), so raw source content in index artifacts is included in sync uploads by default; set <code>&quot;strip_source_content&quot;: true</code> to strip raw source content once upload hydration is enabled.</li>
+          <li><strong>Raw source content default:</strong> <code>TeamSyncConfig.strip_source_content</code> defaults to <code>false</code> (<code>False</code>), so raw source content in index artifacts is included in sync uploads by default; set <code>&quot;strip_source_content&quot;: true</code> to strip raw source content once upload hydration is enabled. Until then the setting has no effect on uploads.</li>
           <li><strong>Never commit S3 credentials to Git.</strong> Use GitHub Secrets, Modal Secrets, or environment variables.</li>
           <li>The <code>.sourceprep/team_config.json</code> file (committed to your repo) contains only the bucket endpoint, name, and prefix — no secrets.</li>
           <li>SourcePrep includes a built-in <strong>secrets leakage detector</strong> that warns if credential-like keys appear in <code>team_config.json</code>.</li>
-          <li>Each developer provides read credentials via env vars, a gitignored <code>.sourceprep/.secrets</code> file, or OS keychain.</li>
+          <li>Each developer provides read credentials via env vars or a gitignored <code>.sourceprep/.secrets</code> file.</li>
         </ul>
 
         <hr className="my-8 border-border" />
@@ -360,21 +365,22 @@ prep sync-headless \\
             <p className="font-semibold text-text">Which branches can I sync?</p>
             <p className="mt-1 text-text-muted">
               Any branch. Configure the <code>branches</code> list in your GitHub Action.
-              Each branch gets its own S3 prefix automatically.
+              Uploads go to the configured prefix, so set a different <code>PREP_S3_PREFIX</code> for
+              each branch. Branches that share a prefix overwrite each other.
             </p>
           </div>
           <div>
             <p className="font-semibold text-text">What if my repo is private?</p>
             <p className="mt-1 text-text-muted">
-              The headless container supports Git clone via <code>$GIT_TOKEN</code> (HTTPS) or{' '}
-              <code>$SSH_KEY</code> (SSH). In GitHub Actions, the <code>actions/checkout</code> step
+              With <code>--repo-url</code>, <code>sync-headless</code> clones over HTTPS using{' '}
+              <code>$GIT_TOKEN</code>. In GitHub Actions, the <code>actions/checkout</code> step
               handles this automatically.
             </p>
           </div>
           <div>
             <p className="font-semibold text-text">Do I need a GPU?</p>
             <p className="mt-1 text-text-muted">
-              No. The <code>:cpu</code> image uses SourcePrep&apos;s built-in ONNX embedder (runs on CPU)
+              No. The planned <code>:cpu</code> image uses SourcePrep&apos;s built-in ONNX embedder (runs on CPU)
               and sends LLM reasoning to a cloud API (OpenAI, Anthropic, etc.). A GPU is only needed
               if you want to run models locally for privacy or cost reasons.
             </p>

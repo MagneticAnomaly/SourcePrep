@@ -48,14 +48,16 @@ export default function Page() {
             and a collapsible <span className="font-semibold text-text">PipelineDock</span> with{' '}
             <span className="font-semibold text-text">Auto-run</span>,{' '}
             <span className="font-semibold text-text">Run / Pause</span>, and 15 stages
-            across <span className="font-semibold text-text">Sync</span>,{' '}
-            <span className="font-semibold text-text">Enrich</span>, and{' '}
+            across <span className="font-semibold text-text">Fast Sync</span>,{' '}
+            <span className="font-semibold text-text">Deep Enrichment</span>, and{' '}
             <span className="font-semibold text-text">Finalize</span>.
           </p>
 
           <p className="text-sm text-text-muted italic">
             See the live SourcePrep dashboard for the full integrated workspace. The component
-            previews below use the same UI components the desktop dashboard renders.
+            previews below come from the shared UI library and show sample data. The pipeline and
+            search previews use components the dashboard renders. The other previews are not part
+            of the current workspace layout, and each section says so.
           </p>
 
           <AnchorHeading id="panel-categories" level="h2">Workspace areas</AnchorHeading>
@@ -64,9 +66,9 @@ export default function Page() {
             <code>WorkspaceShell</code>:
           </p>
           <ul className="list-disc pl-6 space-y-2">
-            <li><span className="font-semibold text-text">Overview &amp; Health:</span> Knowledge Status, PipelineDock progress, Knowledge Activity, Roadmap, and Audit.</li>
+            <li><span className="font-semibold text-text">Overview &amp; Health:</span> The Overview tab (Graph Enrichment, Knowledge Scope, Agent Operations, and Recent Agent Calls) and the Knowledge Health tab (Codebase Audit, Opportunities, and Concepts).</li>
             <li><span className="font-semibold text-text">Knowledge Scope:</span> Directory tree, active scope selection, Path Weights, and scope rebuilds.</li>
-            <li><span className="font-semibold text-text">Explore:</span> Semantic Search, Search Results, Context Output, Code-Graph Coverage, Concepts, and Architecture.</li>
+            <li><span className="font-semibold text-text">Explore:</span> Search, Code Graph Explorer, Codebase Atlas, and Architecture.</li>
             <li><span className="font-semibold text-text">Auxiliary &amp; Ops:</span> Process Logs, Agent Operations, AI Gateway status, and Project / Global Settings.</li>
           </ul>
 
@@ -77,26 +79,27 @@ export default function Page() {
 
           <AnchorHeading id="index-status" level="h3" className="text-xl font-semibold mt-8 mb-2">Knowledge Status</AnchorHeading>
           <p className="text-sm">
-            Shown on the <span className="font-semibold text-text">Overview</span> tab — file counts, coverage,
-            last build, and stale-file count so you can see whether the index reflects your latest edits.
+            This status card is not part of the current workspace layout. In the live app, the{' '}
+            <span className="font-semibold text-text">Overview</span> tab shows index freshness in its
+            Graph Enrichment section. The preview below shows the card with sample data.
           </p>
           <div className="not-prose">
             <DemoIndexStatusLoaded />
             <p className="text-xs text-text-subtle italic -mt-4">
-              Knowledge Status — chunks indexed, embedding model, last build, and freshness at a glance.
+              Status card preview: chunk counts for Code, Docs, Graph and Total, with a status badge.
             </p>
           </div>
 
           <AnchorHeading id="code-graph-coverage" level="h3" className="text-xl font-semibold mt-8 mb-2">Code-Graph Coverage</AnchorHeading>
           <p className="text-sm">
-            Accessible under <span className="font-semibold text-text">Overview</span> and{' '}
-            <span className="font-semibold text-text">Explore</span> — inventory of which files made it into the
-            structural code graph, which are queued or excluded, and which need re-tracing via the Untraced and Stale tabs.
+            In the live app, coverage is on the <span className="font-semibold text-text">Knowledge Scope</span> tab, in the{' '}
+            <span className="font-semibold text-text">Graph Scope</span> pane. Its Queue tab lists untraced and stale files,
+            and its Patterns tab lists exclude patterns. The panel previewed below is not part of the current workspace layout.
           </p>
           <div className="not-prose">
             <DemoTraceCoverage />
             <p className="text-xs text-text-subtle italic -mt-4">
-              Code-Graph Coverage — manage the inventory of indexed files.
+              Coverage panel preview with Queue and Excluded tabs, shown with sample data.
             </p>
           </div>
 
@@ -104,7 +107,7 @@ export default function Page() {
           <p className="text-sm">
             Lives in the collapsible <span className="font-semibold text-text">PipelineDock</span> and{' '}
             <span className="font-semibold text-text">Overview</span> tab — visualizes the 15-stage enrichment pipeline
-            (Sync → Enrich → Finalize) with <span className="font-semibold text-text">Auto-run</span> and{' '}
+            (Fast Sync → Deep Enrichment → Finalize) with <span className="font-semibold text-text">Auto-run</span> and{' '}
             <span className="font-semibold text-text">Run / Pause</span> controls. For a full breakdown of what
             each stage does and why,
             see <a href="/how-it-works/graph-enrichment" className="text-primary hover:underline">How It Works → Graph Enrichment</a>.
@@ -112,55 +115,57 @@ export default function Page() {
           <div className="not-prose">
             <DemoGraphEnrichmentPipelineRunning />
             <p className="text-xs text-text-subtle italic -mt-4">
-              Pipeline progress — every stage visible with live progress and provenance.
+              Pipeline preview with sample data. It is static, so nothing runs.
             </p>
           </div>
 
           <AnchorHeading id="search-context" level="h3" className="text-xl font-semibold mt-8 mb-2">Search &amp; Context</AnchorHeading>
           <p className="text-sm">
-            Available in the <span className="font-semibold text-text">Explore</span> tab and Search modal — runs queries
-            against the index, streams matching chunks, and previews assembled context alongside budget and trace expansion options.
+            Available on the <span className="font-semibold text-text">Explore</span> tab, under Search. It runs queries
+            against the index and lists the matching chunks. <span className="font-semibold text-text">Assemble context</span> generates
+            a bounded, source-cited prompt buffer, using the Chunks (k), Max Chars and inclusion options.
           </p>
           <div className="not-prose">
             <DemoSearchPanelFullDemo />
             <p className="text-xs text-text-subtle italic -mt-4">
-              Search panel — find code by meaning, with the assembled context preview alongside.
+              Search panel preview with the context options below it. No results or context are shown.
             </p>
           </div>
 
           <AnchorHeading id="agent-ops" level="h3" className="text-xl font-semibold mt-8 mb-2">Agent Operations</AnchorHeading>
           <p className="text-sm">
-            Opened from the <span className="font-semibold text-text">Serve over MCP</span> / Agent Ops view — tracks connected
-            MCP editors, active project bindings, and tool-call activity when multiple agents run concurrently.
+            In the live app, the <span className="font-semibold text-text">Overview</span> tab has an Agent Operations section
+            that shows Served over MCP, Calls (24h), Median latency and Observations, followed by Recent Agent Calls.
+            The panel previewed below is a different component and is not part of the current workspace layout.
           </p>
           <div className="not-prose">
             <DemoAgentOpsActive />
             <p className="text-xs text-text-subtle italic -mt-4">
-              Agent Operations — live connections, scope, and throughput per agent.
+              Agent engines panel preview: HR Agent, Researcher and Custodian rows with sample last-run data.
             </p>
           </div>
 
           <AnchorHeading id="roadmap" level="h3" className="text-xl font-semibold mt-8 mb-2">Roadmap</AnchorHeading>
           <p className="text-sm">
-            Found under <span className="font-semibold text-text">Knowledge Health</span> — LLM-synthesized roadmap derived from
-            your codebase, open tickets, and recent commits with bi-directional GitHub sync.
+            The Roadmap panel is not part of the current workspace layout. The daemon has a roadmap API,
+            and the preview below shows the panel with sample data.
           </p>
           <div className="not-prose">
             <DemoRoadmapPanel />
             <p className="text-xs text-text-subtle italic -mt-4">
-              Roadmap — synthesized milestones, sprint suggestions, and burndown.
+              Roadmap panel preview with sample roadmap items.
             </p>
           </div>
 
           <AnchorHeading id="activity" level="h3" className="text-xl font-semibold mt-8 mb-2">Activity Heatmap</AnchorHeading>
           <p className="text-sm">
-            Displayed on the <span className="font-semibold text-text">Overview</span> tab — year-view of indexing and enrichment
-            activity per day to spot dormant areas and incremental-rebuild spikes.
+            This heatmap is not part of the current workspace layout. The preview below shows
+            12 weeks of sample daily activity, colored by embeddings and graph volume.
           </p>
           <div className="not-prose">
             <DemoActivityHeatmapMixed />
             <p className="text-xs text-text-subtle italic -mt-4">
-              Activity Heatmap — daily indexing + enrichment volume across the year.
+              Knowledge Activity preview: 12 weeks of sample daily embeddings and graph activity.
             </p>
           </div>
 
@@ -190,7 +195,7 @@ export default function Page() {
             <AnimatedIDE script={ideLoadingSkeletonDemo} />
           </div>
           <p className="text-xs text-text-muted text-center italic -mt-2">
-            An agent live-editing UI code with SourcePrep&apos;s structural context loaded alongside the IDE.
+            An example agent chat that diagnoses a silent invite button using <code>prep_search</code> and <code>prep_impact</code>.
           </p>
 
           <AnchorHeading id="learn-more" level="h2">Learn more</AnchorHeading>

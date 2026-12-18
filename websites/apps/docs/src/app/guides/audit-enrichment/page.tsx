@@ -37,15 +37,15 @@ export default function Page() {
             <li><span className="font-semibold text-text">Module</span> — which architectural module the file belongs to.</li>
             <li><span className="font-semibold text-text">Related concepts</span> — business rules or design decisions recorded for that file.</li>
             <li><span className="font-semibold text-text">Observations</span> — cross-session notes saved against that file via <code>prep_observe</code>.</li>
-            <li><span className="font-semibold text-text">Risk score</span> — a 0.0–1.0 number combining severity with structural impact.</li>
+            <li><span className="font-semibold text-text">Risk score</span> — a 0.0–1.0 number computed from hub status, related constraint or architecture concepts, and observations. The finding&apos;s severity is not an input.</li>
             <li><span className="font-semibold text-text">Recommendation</span> — a short plain-language hint about where this finding sits on the triage spectrum.</li>
           </ul>
 
           <AnchorHeading id="simple-format" level="h2">Simple format</AnchorHeading>
           <p>
             The simplest way to use this is with a flat list of findings. Each
-            finding needs a file path, a line, a message, a severity, and the
-            tool that produced it.
+            finding needs a file path and a message. The line, the severity, and the
+            tool that produced it are optional.
           </p>
           <pre className="bg-surface border border-border rounded-xl p-5 text-sm font-mono overflow-x-auto">
 {`prep_audit(findings=[
@@ -71,12 +71,12 @@ export default function Page() {
   "tool": "ruff",
   "prep": {
     "dependents": 47,
-    "hub_status": "high",
+    "hub_status": "critical",
     "module": "core",
     "concepts": ["indexer-must-be-idempotent"],
     "observations": ["2026-11-04: Walkers skip symlinks unless follow_symlinks is enabled."],
-    "risk_score": 0.62,
-    "recommendation": "Hub file — verify no dynamic import relies on this symbol before removal."
+    "risk_score": 0.44,
+    "recommendation": "Critical hub file — changes here ripple to 47 dependents. Existing concept: indexer-must-be-idempotent Flagged 1 times in observations. Prioritize — high structural impact with planned work already documented."
   }
 }`}
           </pre>
@@ -85,8 +85,8 @@ export default function Page() {
           <p>
             If your pipeline already speaks SARIF (GitHub Code Scanning,
             semgrep, CodeQL), hand the SARIF document directly to{' '}
-            <code>prep_audit</code>. SourcePrep detects the format, enriches every
-            result, and returns a valid SARIF document back — the structural
+            <code>prep_audit</code>. SourcePrep detects the format, enriches each
+            result that has a file location, and returns a valid SARIF document back — the structural
             context rides along as <code>properties.prep</code> on each result.
           </p>
           <pre className="bg-surface border border-border rounded-xl p-5 text-sm font-mono overflow-x-auto">
@@ -96,7 +96,7 @@ semgrep --config auto --sarif --output findings.sarif
 # Pipe it through prep_audit
 prep_audit(findings=<SARIF dict>)
 
-# Back comes enriched SARIF — every result now has properties.prep`}
+# Back comes enriched SARIF — each result with a file location now has properties.prep`}
           </pre>
           <p className="mt-4">
             Both SARIF 2.0.0 and 2.1.0 are accepted. The returned document
@@ -133,7 +133,7 @@ prep_audit(findings=<SARIF dict>)
             <p className="font-semibold text-text">Good to know</p>
             <ul className="mt-2 list-disc pl-5 space-y-2 text-text-muted">
               <li>Enrichment is read-only and runs locally against your existing index — nothing is sent to external servers.</li>
-              <li>If callers pass an empty context or a file not found in the trace graph, that finding is still returned with <code>prep: null</code> (and <code>unenriched</code> is incremented in the summary).</li>
+              <li>A finding whose file is not in the trace graph is still returned with a <code>prep</code> object (0 dependents, <code>low</code> hub status). A finding with no file path comes back without a <code>prep</code> object and is counted as <code>unenriched</code> in the summary.</li>
               <li>The <code>tool</code> field is preserved end-to-end so downstream dashboards can still group by linter.</li>
             </ul>
           </div>

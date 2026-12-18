@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import Link from 'next/link';
 import { AnimatedCLI, prepTldrOverviewDemo, auditPrSanityCheckDemo } from '../../components/cli-demos';
 import { AnchorHeading } from '../../components/AnchorHeading';
 import { DemoIndexStatusLoaded } from '../../components/demos';
@@ -13,9 +14,9 @@ export default function Page() {
   return (
     <div className="min-h-screen bg-background text-text">
       <div className="mx-auto max-w-3xl px-6 pb-16 pt-0">
-        <a href="/" className="text-sm text-text-muted hover:text-primary transition-colors">
+        <Link href="/" className="text-sm text-text-muted hover:text-primary transition-colors">
           ← Back to Docs
-        </a>
+        </Link>
 
         <h1 className="mt-6 text-4xl font-bold tracking-tight">Getting Started</h1>
         <p className="mt-4 text-xl text-text-muted">
@@ -58,18 +59,18 @@ export default function Page() {
 
           <AnchorHeading id="add-repo" level="h2">3. Add Your Repo</AnchorHeading>
           <p>
-            In the SourcePrep dashboard, click <span className="font-semibold text-text">+ Add</span> in the left rail and select your project folder. SourcePrep will immediately start indexing semantics and structure.
+            In the SourcePrep dashboard, click <span className="font-semibold text-text">+ Add</span> in the left rail and select your project folder. Then click <span className="font-semibold text-text">Initialize Index</span> on the Overview tab to start the first build.
           </p>
           <p className="text-sm text-text-muted mt-2">
-            Or via CLI: <code>prep add ~/my-project --name &quot;My Project&quot;</code> followed by <code>prep build</code>.
+            Or via CLI: <code>prep add ~/my-project --name &quot;My Project&quot;</code> followed by <code>prep build</code>. <code>prep build</code> builds the embeddings index only. The Code Graph is built by the pipeline&apos;s Fast Sync group, which you start with Run in the dashboard&apos;s PipelineDock.
           </p>
           <p>
-            You&apos;ll see indexing progress in the dashboard. For a 50k file repo, the Rust trace index takes less than a second once semantic indexing wraps up.
+            You&apos;ll see indexing progress in the dashboard.
           </p>
           <div className="not-prose">
             <DemoIndexStatusLoaded />
             <p className="text-xs text-text-subtle italic -mt-2 mb-4">
-              What the dashboard looks like once your first project is indexed and serving structural context.
+              Preview of an index status card with chunk counts for Code, Docs, Graph and Total. This card is not part of the current workspace layout; the Overview tab shows index freshness in its Graph Enrichment section.
             </p>
           </div>
 
@@ -90,7 +91,7 @@ export default function Page() {
           </div>
 
           <p>
-            Both editors use <span className="font-semibold text-text">stdio</span> (recommended). The MCP config tells your editor to spawn <code>prep mcp</code> as a subprocess &mdash; no URLs to configure.
+            All of these clients use <span className="font-semibold text-text">stdio</span> (recommended). The MCP config tells your editor to spawn <code>prep mcp</code> as a subprocess &mdash; no URLs to configure. The <code>prep</code> command is installed by the Python wheel.
           </p>
           <p className="text-sm text-text-muted mt-2">
             <em>Advanced: For remote/containerized setups, SourcePrep also supports SSE via the MCP HTTP server at <code>http://localhost:8401/sse</code> (start it with <code>prep mcp --transport http</code>). See the <a href="/mcp" className="text-primary hover:underline">MCP reference</a> for details.</em>
@@ -104,7 +105,7 @@ export default function Page() {
             &quot;prep&quot;
           </blockquote>
           <p>
-            The <code>prep</code> tool returns an ambient project baseline: index status, trace coverage, your selected focus areas, and hub files tailored to your codebase. It&apos;s the best first step after connecting.
+            The <code>prep</code> tool returns an ambient project baseline: module summaries, the most-connected (hub) files, and your selected focus areas. It&apos;s the best first step after connecting.
           </p>
           <p className="text-sm text-text-muted mt-2">
             Then try a deeper explicit query:
@@ -127,13 +128,13 @@ export default function Page() {
             &quot;Audit my codebase&quot;
           </blockquote>
           <p>
-            The <code>prep_audit</code> tool runs <code>action=&quot;scan&quot;</code> across 4 structural categories (<code>coupling</code>, <code>cycles</code>, <code>hub_concentration</code>, <code>concept_violation</code>) without calling an LLM, while 11 deterministic analyzers run via <code>action=&quot;verify&quot;</code>, pipeline stage <code>audit</code>, or <code>prep opportunities</code>. Results include severity-tagged findings like <code>ARCH-1</code> and <code>QUAL-3</code>.
+            The <code>prep_audit</code> tool runs <code>action=&quot;scan&quot;</code> across 4 structural categories (<code>coupling</code>, <code>cycles</code>, <code>hub_concentration</code>, <code>concept_violation</code>) without calling an LLM, while 11 deterministic analyzers run in pipeline stage <code>audit</code> or with <code>prep opportunities --refresh</code>. Scan results are tagged by severity and have no finding IDs. Analyzer findings from the <code>audit</code> stage have IDs such as <code>ARCH-a7b9</code> (a category prefix plus a 4-character hash) and are listed in the dashboard on the Codebase Audit tab of Knowledge Health.
           </p>
           <p className="text-sm text-text-muted mt-2">
-            To fix a finding, just say <strong>&quot;fix ARCH-1&quot;</strong> &mdash; the AI will call <code>prep_audit</code> with <code>action=&quot;refactor&quot;</code> to get trace context and an action plan for the affected files.
+            To fix an analyzer finding, give the agent its ID, for example <strong>&quot;fix ARCH-a7b9&quot;</strong>. The AI will call <code>prep_audit</code> with <code>action=&quot;refactor&quot;</code> and that ID to get trace context and an action plan for the affected files.
           </p>
           <p className="text-sm text-text-muted mt-2">
-            See the full <a href="/guides/codebase-audit" className="text-primary hover:underline">Codebase Audit Guide</a> for details on all analyzers and the refactor workflow.
+            See the full <a href="/guides/codebase-audit" className="text-primary hover:underline">Codebase Audit Guide</a> for details on all analyzers and the refactor workflow. The animation below is an example agent conversation that calls <code>prep_impact</code> and <code>prep_concepts</code>; it does not call <code>prep_audit</code>.
           </p>
           <div className="not-prose my-6">
             <AnimatedCLI script={auditPrSanityCheckDemo} />

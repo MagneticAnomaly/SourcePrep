@@ -90,18 +90,17 @@ export default function Page() {
           <div className="not-prose">
             <DemoFolderTreeKnowledgeScope />
             <p className="text-xs text-text-subtle italic -mt-4">
-              The Knowledge Scope panel — toggle files and folders into your codebase knowledge, with optional per-path weights.
+              The Knowledge Scope panel — toggle files and folders into your codebase knowledge.
             </p>
           </div>
 
           <ul className="mt-4 space-y-2 text-sm text-text-muted list-disc pl-5">
             <li><span className="font-semibold text-text">Select a folder</span> &mdash; includes all files inside it (descendants are cleaned up automatically)</li>
             <li><span className="font-semibold text-text">Deselect a folder</span> &mdash; removes it and all descendants; if a parent was selected, it &quot;explodes&quot; into sibling selections</li>
-            <li><span className="font-semibold text-text">Clear all</span> &mdash; removes all selections (next build will index everything matching your glob patterns)</li>
           </ul>
           <p className="mt-3 text-sm text-text-muted">
-            After changing your selection, click <span className="font-semibold text-text">Build</span> (or run <code>POST /projects/&#123;id&#125;/scope/rebuild</code>) to re-index with the new scope.
-            Auto-rebuild (<code>auto_rebuild.enabled</code>) defaults to <code>False</code> across all tiers with zero paywalls, and can be enabled per project with the <span className="font-semibold text-text">Auto-run</span> toggle in the header.
+            A scope change re-indexes on its own: about two seconds after your last change, SourcePrep re-embeds the new selection, so you do not need to click <span className="font-semibold text-text">Build</span>. <code>POST /projects/&#123;id&#125;/scope/rebuild</code> runs pending scope changes right away instead of waiting.
+            This does not depend on pipeline auto-run (<code>auto_rebuild.enabled</code>), which defaults to <code>False</code> across all tiers with zero paywalls, and can be enabled per project with the <span className="font-semibold text-text">Auto-run</span> toggle in the header.
           </p>
         </section>
 
@@ -209,7 +208,7 @@ export default function Page() {
             <div className="rounded-lg border border-border bg-surface p-4">
               <div className="font-mono text-sm font-medium text-text">POST /projects/{'{id}'}/scope/rebuild</div>
               <p className="mt-1 text-sm text-text-muted">
-                Manually triggers a scope rebuild for the current selection across all tiers.
+                Runs pending scope changes now instead of waiting for the debounce. Returns 409 <code>NO_PENDING_CHANGES</code> when nothing is pending, and 409 <code>SCOPE_ALREADY_BUILDING</code> while a scope rebuild is running.
               </p>
             </div>
           </div>

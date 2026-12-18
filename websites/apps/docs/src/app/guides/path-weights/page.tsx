@@ -61,7 +61,7 @@ export default function Page() {
                 <div>
                   <div className="font-medium text-text">Weight is applied as a multiplier to the similarity score</div>
                   <div className="mt-1 text-text-muted">
-                    <code>final_score = base_score × role_weight × path_weight</code>
+                    <code>final_score = base_score × role_weight × intent_multiplier × path_weight</code>
                   </div>
                 </div>
               </div>
@@ -74,8 +74,8 @@ export default function Page() {
           <AnchorHeading id="using-the-dashboard" level="h2">Using the dashboard</AnchorHeading>
           <p className="mt-3 text-text-muted leading-relaxed">
             In the project&apos;s <span className="font-semibold text-text">Knowledge Scope</span> view,
-            each file and folder shows its current weight as a{' '}
-            <code>×N.N</code> pill on the right side of the row (inside <code>FolderTreePanel</code>). Click any pill to adjust its preset weight in the UI, or set arbitrary floats in the <code>0.0–2.0</code> range via the REST API (saved to <code>repo_policy.json</code>).
+            each file and folder in scope shows its current weight as a{' '}
+            <code>×N.N</code> pill on the right side of the row (inside <code>FolderTreePanel</code>). Click any pill to type a weight from 0 to 2 (rounded to one decimal place), or set weights in the <code>0.0–2.0</code> range via the REST API. Weights are saved to the project config, and to <code>repo_policy.json</code> when that file already exists. In a named scope the pills are read-only; switch to the global scope to edit them.
           </p>
 
           <div className="not-prose">
@@ -161,7 +161,7 @@ export default function Page() {
               <div className="font-mono text-sm font-medium text-text">PUT /projects/{'{id}'}/path_weights</div>
               <p className="mt-1 text-sm text-text-muted">
                 Set path weights. Body: <code>{`{ "path_weights": { "path": weight } }`}</code>.
-                Weights are clamped to 0.0–2.0 and persisted to <code>repo_policy.json</code>.
+                Weights are clamped to 0.0–2.0 and persisted to the project config, and to <code>repo_policy.json</code> when that file already exists.
               </p>
             </div>
             <div className="rounded-lg border border-border bg-surface p-4">

@@ -34,7 +34,7 @@ export default function Page() {
               <p className="text-sm text-text-muted leading-relaxed">
                 Code-specialized model built on a 7B-parameter backbone (Qwen2). Trained specifically
                 on source code. Useful for very large code-heavy codebases where the broader
-                training data may help. In our benchmark the built-in ONNX model scored slightly
+                training data may help. In our synthetic benchmark the built-in ONNX model scored
                 higher, so this is a flexibility option, not a quality upgrade. <span className="font-semibold text-text">GPU strongly recommended.</span> Ollama silently falls back to CPU when no GPU is present, but a 7B model is too slow on CPU for practical indexing of large codebases.
               </p>
               <div className="mt-3 flex flex-wrap gap-4 text-xs text-text-muted">
@@ -122,32 +122,33 @@ export default function Page() {
                   <td className="py-2 pr-4 font-mono text-xs">manutic/nomic-embed-code</td>
                   <td className="py-2 pr-4 text-text-muted">~4 GB</td>
                   <td className="py-2 pr-4 text-text-muted">Recommended</td>
-                  <td className="py-2 pr-4 text-right text-text-muted">82.1%</td>
-                  <td className="py-2 pr-4 text-right text-text-muted">~148 ms</td>
+                  <td className="py-2 pr-4 text-right text-text-muted">92.3%</td>
+                  <td className="py-2 pr-4 text-right text-text-muted">~179 ms</td>
                   <td className="py-2 text-text-muted">Large code repos, Ollama users</td>
                 </tr>
                 <tr>
                   <td className="py-2 pr-4 font-mono text-xs">nomic-embed-text</td>
                   <td className="py-2 pr-4 text-text-muted">~274 MB</td>
                   <td className="py-2 pr-4 text-text-muted">Optional</td>
-                  <td className="py-2 pr-4 text-right text-text-muted">82.1%</td>
-                  <td className="py-2 pr-4 text-right text-text-muted">~25 ms</td>
+                  <td className="py-2 pr-4 text-right text-text-muted">94.9%</td>
+                  <td className="py-2 pr-4 text-right text-text-muted">~23 ms</td>
                   <td className="py-2 text-text-muted">Mixed repos, Ollama users</td>
                 </tr>
                 <tr>
                   <td className="py-2 pr-4 font-mono text-xs">nomic-ai/nomic-embed-text-v1.5</td>
                   <td className="py-2 pr-4 text-text-muted">~132 MB</td>
                   <td className="py-2 pr-4 text-text-muted">Not required (auto if available)</td>
-                  <td className="py-2 pr-4 text-right font-semibold text-primary">84.6%</td>
-                  <td className="py-2 pr-4 text-right text-text-muted">~7 ms</td>
+                  <td className="py-2 pr-4 text-right font-semibold text-primary">97.4%</td>
+                  <td className="py-2 pr-4 text-right text-text-muted">~8 ms</td>
                   <td className="py-2 text-text-muted">Best accuracy, zero-config default</td>
                 </tr>
               </tbody>
             </table>
             <p className="mt-2 text-xs text-text-muted">
-              Benchmark: 39 code-retrieval queries across a 22-file fixture.
+              Benchmark: 39 code-retrieval queries across a synthetic 22-file fixture.
               R@1 = percentage of queries where the correct file was the #1 result.
-              All tiers achieve 97%+ Recall@5. Query speed = median embed + search (p50).
+              All tiers reach 100% Recall@5. Query speed = median embed + search (p50).
+              In a separate evaluation on three real repositories the ranking varied by repo, and the code model led on a docs-heavy Python repo.
             </p>
           </div>
         </section>
@@ -169,7 +170,7 @@ export default function Page() {
           </p>
           <div className="mt-4 rounded-lg border border-border bg-surface p-4 text-sm text-text-muted">
             <span className="font-semibold text-text">Bottom line:</span> Use the built-in ONNX model if you
-            don&apos;t have Ollama or a GPU — it has the best retrieval accuracy in our benchmark.
+            don&apos;t have Ollama or a GPU — it has the best retrieval accuracy in our synthetic benchmark.
             <code>manutic/nomic-embed-code</code> via Ollama is a flexibility option for large code-heavy
             repos where the code-specialised training may help, not a quality upgrade.
           </div>
@@ -222,7 +223,7 @@ export default function Page() {
 
           <div className="mt-6 rounded-lg border border-yellow-500/20 bg-yellow-500/5 p-4 text-sm text-text-muted">
             <span className="font-semibold text-yellow-600">Switching models requires a rebuild.</span>{' '}
-            Embeddings from different models have different dimensions and are not compatible.
+            Embeddings from different models are not compatible, even though all three tiers store 768-dim vectors.
             After changing the embedding tier, trigger a full rebuild from the dashboard or
             run <code>prep build --full</code>.
           </div>

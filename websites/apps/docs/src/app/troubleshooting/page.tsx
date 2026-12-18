@@ -64,7 +64,7 @@ export default function Page() {
                 SourcePrep uses <span className="font-semibold text-text">Native Embeddings</span> (ONNX) by default, which run inside the SourcePrep process without any external dependencies.
               </p>
               <p className="text-sm mb-4">
-                If you selected Ollama in <strong>Settings → AI Models</strong> (<code>llm_config.embedding.source: &quot;ollama&quot;</code>):
+                If you selected an Ollama embedding model in <strong>Settings → AI Models</strong> (<code>llm_config.embedding.source: &quot;endpoint&quot;</code> with an Ollama endpoint and model):
               </p>
               <ul className="list-disc pl-5 space-y-2 text-sm">
                 <li>Ensure Ollama is running (<code>ollama serve</code>).</li>
@@ -76,7 +76,7 @@ export default function Page() {
             <div className="border border-border rounded-lg p-6 bg-surface">
               <h3 className="text-lg font-semibold mt-0">Model Download Stuck</h3>
               <p className="text-sm text-text-muted mb-4">
-                When using built-in ONNX embeddings, SourcePrep downloads <code>nomic-embed-text-v1.5</code> (~132 MB) from HuggingFace on first run. Under <strong>Settings → AI Models</strong>, <code>llm_config.embedding.source</code> switches between built-in ONNX and <code>ollama</code>.
+                When using built-in ONNX embeddings, SourcePrep downloads <code>nomic-embed-text-v1.5</code> (~132 MB) from HuggingFace on first run. Under <strong>Settings → AI Models</strong>, <code>llm_config.embedding.source</code> is <code>&quot;huggingface&quot;</code> for built-in ONNX or <code>&quot;endpoint&quot;</code> for an Ollama endpoint and model.
               </p>
               <ul className="list-disc pl-5 space-y-2 text-sm">
                 <li>Check your internet connection and run <code>prep models</code> to pre-download the built-in ONNX model (or <code>ollama pull nomic-embed-text</code> if using Ollama).</li>
@@ -95,7 +95,7 @@ export default function Page() {
                 If search returns nothing for a query you expect to match:
               </p>
               <ul className="list-disc pl-5 space-y-2 text-sm">
-                <li><span className="font-semibold text-text">Check coverage:</span> Is the file actually indexed? Ensure <code>prep serve</code> is running and run <code>prep coverage</code> (note: <code>prep coverage</code> falls back to sample data if the daemon is offline) or check the dashboard. If needed, rebuild with <code>prep build</code>.</li>
+                <li><span className="font-semibold text-text">Check coverage:</span> Do the project&apos;s include and exclude patterns select the file? With <code>prep serve</code> running, run <code>prep coverage</code>, which lists files matched by the include patterns and marks those matched by an exclude pattern. It is computed from the patterns, not from the built index (note: <code>prep coverage</code> falls back to sample data if the daemon is offline). Or check the dashboard. If needed, rebuild with <code>prep build</code>.</li>
                 <li><span className="font-semibold text-text">Lower threshold:</span> The default <code>min_score</code> is 0.15. Try <code>prep search &quot;query&quot; --min-score 0.01</code> to see if it&apos;s just a ranking issue.</li>
                 <li><span className="font-semibold text-text">Broaden query:</span> Semantic search works best with natural language sentences, not just keywords.</li>
               </ul>
@@ -111,7 +111,7 @@ export default function Page() {
                 If indexing seems to stop:
               </p>
               <ul className="list-disc pl-5 space-y-2 text-sm">
-                <li>Open <span className="font-semibold text-text">Process Logs</span> in the Project Header (right pane) or run <code>prep build</code> from the terminal to inspect stage-level errors.</li>
+                <li>Open <span className="font-semibold text-text">Process Logs</span> in the Project Header (right pane) to inspect stage-level errors. From the terminal, <code>prep status</code> shows whether a build is in progress.</li>
                 <li>Large binary files or minified JS bundles can slow down indexing. Add them under <span className="font-semibold text-text">Settings → Sources &amp; Scope → Exclude Patterns</span>.</li>
                 <li>Restart the daemon to clear any stuck locks.</li>
               </ul>
@@ -129,7 +129,7 @@ export default function Page() {
               <ul className="list-disc pl-5 space-y-2 text-sm">
                 <li>You have multiple projects registered and are not inside a specific project directory.</li>
                 <li><span className="font-semibold text-text">Fix:</span> Pin the project ID in your MCP config (<code>&quot;args&quot;: [&quot;mcp&quot;, &quot;--project&quot;, &quot;proj_xyz&quot;]</code>).</li>
-                <li><span className="font-semibold text-text">Fix:</span> Or navigate to the project directory before running the tool (if using direct mode).</li>
+                <li><span className="font-semibold text-text">Fix:</span> Or run the stdio MCP server (<code>prep mcp</code>) from inside the project directory, so it can detect the project from its working directory.</li>
               </ul>
             </div>
 
@@ -189,14 +189,14 @@ export default function Page() {
               </p>
               <ul className="list-disc pl-5 space-y-2 text-sm">
                 <li>Check <span className="font-semibold text-text">Knowledge Scope</span> and <span className="font-semibold text-text">Settings → Sources &amp; Scope → Exclude Patterns</span>.</li>
-                <li>Check your project&apos;s <code>.gitignore</code> or <code>.prepignore</code> (SourcePrep respects both by default).</li>
+                <li>Check your project&apos;s <code>.gitignore</code> (SourcePrep respects it by default).</li>
               </ul>
             </div>
 
             <div className="border border-border rounded-lg p-6 bg-surface">
               <h3 className="text-lg font-semibold mt-0">File Too Large</h3>
               <p className="text-sm text-text-muted mb-4">
-                If you see <code>FILE_TOO_LARGE</code> errors in the log:
+                If a large file is summarized or skipped during indexing, or a file content request returns <code>FILE_TOO_LARGE</code>:
               </p>
               <ul className="list-disc pl-5 space-y-2 text-sm">
                 <li>By default, <span className="font-semibold text-text">Settings → Sources &amp; Scope → Size Limits</span> caps indexed/summarized files at <code>500,000</code> bytes (~500 KB) and hard-ignores files over <code>100,000,000</code> bytes (~100 MB).</li>

@@ -38,7 +38,7 @@ export default function Page() {
           >
             <h2 className="text-xl font-semibold">Configuration</h2>
             <p className="mt-2 text-sm text-text-muted">
-              Global storage (<code>registry.db</code>, <code>repo_policy.json</code>), project config (<code>.sourceprep/project.json</code>), and environment variables.
+              Global storage (<code>registry.db</code>), per-project files (<code>repo_policy.json</code>, <code>.sourceprep/project.json</code>), and environment variables.
             </p>
           </a>
         </div>
@@ -46,14 +46,14 @@ export default function Page() {
         <div className="mt-12 prose  max-w-none">
           <AnchorHeading id="overview" level="h2">Overview</AnchorHeading>
           <p>
-            The SourcePrep CLI is included with the desktop app and provides a command-line interface
+            The <code>prep</code> command is installed with the SourcePrep Python package and provides a command-line interface
             for managing the daemon and interacting with your local index.
           </p>
           
           <AnchorHeading id="common-workflows" level="h3">Common Workflows</AnchorHeading>
           <ul className="list-disc pl-5">
             <li>
-              <span className="font-semibold text-text">Running the Server:</span> <code>prep serve</code> (Required for Dashboard & MCP)
+              <span className="font-semibold text-text">Running the Server:</span> <code>prep serve</code> (Required for Dashboard & server-mode MCP)
             </li>
             <li>
               <span className="font-semibold text-text">Adding &amp; Indexing Projects:</span> <code>prep add .</code> followed by <code>prep build</code>

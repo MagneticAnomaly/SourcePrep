@@ -37,13 +37,13 @@ export default function TerminalIntegrationsPage() {
 
           <AnchorHeading id="setup" level="h2">Integration Setup</AnchorHeading>
           <p>
-            Start the SourcePrep daemon locally (<code>prep serve</code>) before opening a terminal chat session, then register SourcePrep using the CLI command or config block for your agent below. To run standalone without the daemon, append <code>--mode direct</code> to <code>args</code> (or generate configs with <code>prep mcp-config --mode direct</code>).
+            Start the SourcePrep daemon locally (<code>prep serve</code>) before opening a terminal chat session, then register SourcePrep using the CLI command or config block for your agent below. To run standalone without the daemon, append <code>--mode direct</code> to <code>args</code> (or generate configs with <code>prep mcp-config --mode direct</code>). Direct mode serves a subset of the tools: <code>prep_impact</code>, <code>prep_audit</code>, and <code>prep_observe</code> need the daemon.
           </p>
           <div className="not-prose my-8">
             <AnimatedCLI script={searchRetryReuseDemo} />
           </div>
           <p className="text-sm text-text-muted text-center italic -mt-4">
-            Preview of a terminal coding agent calling SourcePrep MCP tools mid-session.
+            Preview of a chat-style agent session calling the SourcePrep MCP tools <code>prep_search</code> and <code>prep_impact</code>.
           </p>
         </div>
 

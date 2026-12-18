@@ -709,3 +709,270 @@ Eric approved executing the §7.7 priority sequence in an isolated git worktree 
 5. **Storybook demo restoration evaluation:** Evaluate restoring `TerminalDemoRenderer`, `IDEDemoRenderer`, and the 32 `demo-variants.ts` scripts into `demo-scripts.ts` in a dedicated `@prep/ui` pass.
 6. **Build-time full-text search index:** Evaluate replacing `/search`'s 30-title filter with a build-time index covering page descriptions, CLI commands, and MCP tool names.
 7. **Post-mirror launch follow-up (`0a`):** Re-enable `https://github.com/MagneticAnomaly/SourcePrep/discussions` links once `MagneticAnomaly/SourcePrep` goes live.
+
+---
+
+## 8. Accuracy validation after the content edits (2026-12-18)
+
+This section checks the docs site as it stands at `dd50a3f1`, after the reverted rewrite and the surgical edits that followed. It covers content accuracy only. Layout, components, heading structure and prose style were not reviewed.
+
+### 8.1 Method and result
+
+All 32 routes were read in full (the 33rd, `/guides/model-advisor`, is deleted and redirects to `/guides/models`). Every claim a reader could act on was traced to the code that decides it: about 1,000 claims across the pages, plus `mcpSetup.ts`, `mcpTools.ts`, the embedded demos, `llms.txt` and the new enrichment scaling ledger. Five parallel checkers did the first pass by route group. I then re-opened the code for the findings marked "(rechecked)" below; the rest are as the checkers reported them, each with a file reference.
+
+Result: most of what sections 2 and 3 listed is fixed and now matches the code. About 110 inaccuracies remain. Roughly half are new text written during the edits that describes behavior the code does not have, and a few came from wrong leads in this document (8.8). The pages in the worst state are `/dashboard`, `/guides/codebase-audit`, `/guides/concurrency-discovery`, `/guides/team-sync` and `/how-it-works/smart-search`.
+
+The docs app typechecks (`tsc --noEmit`, exit 0). The sidebar, sitemap and redirects agree with each other, and every internal link and anchor on every page resolves.
+
+### 8.2 Confirmed correct
+
+These were the main defects in sections 2 and 3, and each one now matches the code.
+
+* `/cli/commands` documents all 41 registered commands and the four `trust` subcommands, with no invented ones. Arguments, short flags and defaults were compared against `cli.py` and `--help` output.
+* `/cli/config`: data directory, the project files, and 20 of the 25 env var rows.
+* `/mcp`: seven tools, with the two writing tools called out. The wording matches the server instructions and the tool annotations.
+* Claude Code setup: `.mcp.json`, `mcpServers`, and `claude mcp add --scope user`. `mcpSetup.ts` and `mcp_config.py` now agree with each other and with the Phase 154 contract.
+* `/how-it-works/indexing`: character-based chunking, 8 parsed languages plus Markdown, default excludes, path weight range and precedence.
+* `/how-it-works/graph-enrichment`: the 15 stage ids, order and groups; score weights and decay factors.
+* `/how-it-works/context`: `k` 5, `max_chars` 12000, document passthrough.
+* `/guides/models`: every model name and fallback matches `llm-presets.ts`.
+* `/guides/byok-batching`: the profile table and the enrichment line limits.
+* `/dashboard/projects`: every label and default. `/dashboard`: both Settings lists and all keyboard shortcuts.
+* Licensing text everywhere: Apache-2.0, 7-day validation, 30-day grace.
+* Platform wording agrees with `PRODUCT.md:46,65` as changed on 2026-12-18 (macOS, Windows and Linux named together).
+* The planned banners on `/guides/team-sync` and `/guides/enterprise-deploy`, and the Alpha framing on `/mcp/paperclip`.
+
+### 8.3 Inaccuracies by page
+
+Line numbers are for `dd50a3f1`. Page paths are under `websites/apps/docs/src/app/`.
+
+#### getting-started/installation
+
+* `:102` tells the reader to run `prep --version`. There is no such option; the command is `prep version` (`cli.py:215`). (rechecked)
+* `:43` says the macOS installer covers "Apple Silicon & Intel". `release.yml:26-28` builds only `aarch64-apple-darwin`. (rechecked)
+* `:26` and `:86-94` list Python, Node and Rust for a source build. `scripts/build_wheel.sh` also needs `uv` or the `build` package, and the next step needs `maturin`. Neither is mentioned.
+* `:99` says `prep serve` starts a background daemon and opens the dashboard. It runs in the foreground and opens nothing; `prep ui` opens the browser.
+* `:99-103` and `cli/page.tsx:49` say the CLI comes with the desktop app. The app bundle ships only the `prep-daemon` sidecar (`tauri.conf.json:31-33`). Unless an installer step outside the repo adds it, desktop-only users have no `prep` command.
+
+#### getting-started and quick-start
+
+* `getting-started:130-133` and `quick-start:116` show findings named `ARCH-1` and `QUAL-3` and say to tell the agent "fix ARCH-1". The default scan returns findings with no id. Analyzer ids are a prefix plus four hex characters, such as `ARCH-a7b9` (`audit/runner.py:264-278`). (rechecked)
+* `quick-start:51-54`, `getting-started:61-64` and `dashboard/projects:33-34` say `prep add` then `prep build` builds the Code Graph. `prep build` runs only the embeddings index (`projects/build.py:68-73`). The graph is built by fast sync, which the CLI path does not start. (rechecked)
+* `getting-started:107` says `prep` returns index status and trace coverage. It returns module summaries, hub files, focus areas, concepts and alerts.
+* `quick-start:132` says `prep status` shows coverage. Coverage is `prep coverage`.
+* `getting-started:93` "Both editors use stdio" is left from a two-editor version of the page; eight clients are listed above it.
+
+#### dashboard
+
+The old panel sections were kept so the inbound anchors would survive, and each was given a location in the redesigned app. Most of those locations are wrong. (rechecked against `App.tsx:1568-1591` and the live imports)
+
+* `:57-58` says the previews use the components the dashboard renders. Five of the seven (`IndexStatusCard`, `AgentOpsPanel`, `RoadmapPanel`, `ActivityHeatmap`, `TraceCoveragePanel`) have no live consumer.
+* `:67` and `:145-146` put Roadmap under Knowledge Health. Its sub-tabs are Codebase Audit, Opportunities and Concepts. There is no roadmap UI.
+* `:157-163` puts a year-view Activity Heatmap on Overview. Overview has no heatmap, and the demo shows 12 weeks.
+* `:133-139` describes an "Agent Ops view" that tracks connected editors. No such view exists. Overview has an Agent Operations card with call counts and latency, and the code comment there says it never claims a live connection. The embedded demo shows Paperclip agent runs.
+* `:92-94` puts Code-Graph Coverage under Overview and Explore with "Untraced" and "Stale" tabs. It lives in Knowledge Scope, in the Graph Scope pane, whose tabs are Queue and Patterns. `/dashboard/projects:89-92` has this right, so the two pages disagree.
+* `:69` lists Concepts and Code-Graph Coverage under Explore. Explore's sub-tabs are Search, Code Graph Explorer, Codebase Atlas and Architecture, plus Subsystem Blueprints when archeology is on.
+* `:80-86` puts a Knowledge Status card on Overview showing file counts and stale files. The card is not rendered live, and the demo shows chunk counts.
+* `:121-122` mentions a Search modal, streaming results and trace expansion options. None of the three exists in the search view.
+* `:51-53,107` labels the pipeline groups Sync, Enrich, Finalize. The UI strings are "Fast Sync", "Deep Enrichment", "Finalize".
+
+#### cli, cli/commands, cli/config
+
+* `cli/config:131-134` documents `OLLAMA_HOST`. Nothing in the repo reads it. The Ollama URL comes from the saved endpoint in settings. (rechecked)
+* `cli/config:16-19` says CLI commands read `PREP_HOST`. Only the security health check does.
+* `cli/config:173-174` says to send `exclude_globs` in `PUT /projects/{id}`. It must be nested under `config`; a top-level field is dropped without an error.
+* `cli/config:31-33` gives `PREP_ALLOWED_HOSTS` a default of the loopback names. The variable is unset by default; loopback names are always allowed separately.
+* `cli/config:66-68` says `PREP_SELFHEAL` applies at daemon startup. It also applies before every Fast Sync, Deep Enrichment, Finalize and single-stage run.
+* `cli/config:56-58` calls `PREP_WORKSPACE` an override. It is a fallback tried after the IDE roots and the working directory.
+* `cli/config:167` says `team_config.json` holds sync settings. It holds team policy (enforcement mode, globs, embedding model, admin policy).
+* `cli/page.tsx:41` lists `repo_policy.json` as global storage. It is per project, as `/cli/config:165` says.
+* `cli/page.tsx:56` says `prep serve` is required for MCP. Direct mode runs without it.
+* `cli/commands:208-222` omits the `-w` short flag on `activity` and `overview`, and the sample-data fallback on `activity`.
+* `cli/commands:257` says `sync-headless` uploads. It uploads only when a bucket is configured.
+
+#### troubleshooting
+
+* `:67,79` gives `llm_config.embedding.source: "ollama"`. The key is right. The values the factory accepts are `"huggingface"` and `"endpoint"` (`embedder_factory.py:230-256`); `"ollama"` is accepted by the config API and then ignored. (rechecked)
+* `:192` says SourcePrep respects `.prepignore`. The string appears nowhere in `src/` or `engine/`. (rechecked)
+* `:114` says to run `prep build` to inspect stage-level errors. It prints only that a build started.
+* `:199` says to look for `FILE_TOO_LARGE` in the log. Only the file-read endpoint returns that code; indexing summarizes or skips large files without it. (rechecked)
+* `:132` offers a direct-mode fix for `PROJECT_SELECTION_AMBIGUOUS`. Only server mode raises that error.
+* `:98` says `prep coverage` shows whether a file is indexed. It matches globs against the disk and does not consult the index.
+
+#### how-it-works/smart-search
+
+(rechecked against `mcp/server.py:4672-4800`)
+
+* `:101-127` describes separate behavior for EXAMPLE ("returns real call sites"), COMPARE ("pulls both sides in parallel") and DISCOVER ("module-level summary"). EXPLAIN, EXAMPLE and COMPARE share one branch, a plain semantic search. DISCOVER is the same search with a larger `k`.
+* `:74-79` says RATIONALE tries concepts first and falls back. It always runs semantic search and prepends up to three concepts.
+* `:140-141,179` says every result includes the detected intent and a confidence score. The intent is attached to an internal dict and written to the audit log; the response text does not contain it. Confidence is a label, not a score.
+* `:146-151` gives two query rewrites that do not match `intent.py:77-91`.
+
+#### how-it-works/context and compression
+
+* `context:41` offers a `max_tokens` budget. Only `max_chars` exists. (rechecked)
+* `context:57,152-153` says output can be XML and cites `@src/file.ts:10-20`. There is no XML output, and headers are `[section | @path | score | lod]` with no line range.
+* `context:33` says scoring uses recency and the seven-intent classifier. Scoring has no recency term, and its classifier is a docs/tests/code one.
+* `context:157` says scores are 0.0 to 1.0. Weights can push them above 1.0.
+* `compression:191-200` and `context:162-164` say LOD compression is always on for `POST /projects/{id}/context`. It runs only when `structured` is true, and the API default is false. The MCP half of the sentence is right.
+* `compression:207-214` shows a curl body with a trailing comma, which is invalid JSON. (rechecked)
+* `compression:285-286` says chunk metadata has a `fallback` field. The response does not carry it.
+* `compression:226-243` omits the `{success, data, error}` envelope.
+* `compression:76-99`, the LOD table: LOD 2.5 is described as "enriched summary + signature" (it is signatures plus docstrings, as `:141` says), Tier 2 neighbours are listed at LOD 2 (they get 2.5), and LOD 3 is described as used for class-heavy files (nothing requests LOD 3).
+
+#### how-it-works/graph-enrichment, code-graph, embeddings, dynamic-model-loading
+
+* `graph-enrichment:30` says the Validation stage verifies consistency, flags orphans and discards hallucinated edges. The stage is a pass-through that reports whether a trace exists (`pipeline/workers/__init__.py:962-981`). (rechecked)
+* `graph-enrichment:107,162-163` says stages run in parallel. Stages in a group run one at a time; only workers within a stage are parallel.
+* `graph-enrichment:233` names lens roles "refactor" and "onboarding". The roles are ceo, cto, architect, engineering, security, design, qa, devops and pm.
+* `code-graph:20,29` and `graph-enrichment:27` say the parser extracts every call site. It emits `calls` edges for TypeScript and JavaScript only, and only within a file. Cross-file calls come from the LLM inferred-edges stage.
+* `code-graph:100-109` says `prep` runs trace expansion on key symbols. `prep` takes the ambient path, and expansion works on the file nodes of hit files.
+* `code-graph:61` says there are three edge types. Seven kinds are emitted.
+* `embeddings:125-151` shows R@1 of 82.1%, 82.1% and 84.6%. `docs/Phase28_ContextWindowResearch/EMBEDDING_MODEL_RESEARCH.md:402-408` labels that run "v2 (22 files, broken)". The corrected run on the same fixture is 97.4% (ONNX), 94.9% (Ollama text) and 92.3% (Ollama code). The page describes the corrected configuration and shows the broken run's numbers. (rechecked)
+* `embeddings:224-225` says the tiers have different dimensions. All three store 768-dimension vectors; a rebuild is needed because the vector spaces differ.
+* `dynamic-model-loading:245-259` says saving a configuration change pauses and resumes the pipeline, and names an "Assigned" mode. The dashboard never pauses on save, and there is no such mode.
+* `dynamic-model-loading:172-192` says one model can be marked Always Available and describes VRAM-based eviction with a warning in the AI Gateway. Every slot has its own checkbox, there is no VRAM sizing, and the UI shows no eviction warning.
+
+#### Enrichment scaling ledger (`enrichmentScalingData.ts`, shown on graph-enrichment)
+
+* `:8,44-49` and five other lines label "DeepSeek-V4.1-Flash" and "GLM-5.3" as benchmarked. The benchmarked models were `deepseek-v4-pro`, `glm-5.3-flash`, `kimi-k2.7-code` and `subq-savant-1.4`. (rechecked)
+* `:91` gives the 99-file repo as about 660K tokens. Every Phase 155 note says about 0.8M, which would change the fill percentages at `:98` and `:106` from 74% and 19% to about 90% and 22%. (rechecked)
+* `:108` reports "5 concept calls" as measured. That figure is from a run in which the concepts stage saved no concepts.
+* `:61-63` labels a 24-file repo row "Measured". No such run is recorded.
+* `:70,99,107` claim one pass with 100% repo visibility on measured rows. The largest measured prompt was 573K tokens.
+
+#### guides/codebase-audit
+
+(rechecked)
+
+* `:47,103` says the 11 analyzers run through `prep_audit(action="verify")`. That action posts to `/projects/{id}/audit`, a route that was deleted; the running daemon's route list does not contain it, and a live call returned 404. No `prep_audit` action runs the analyzers.
+* `:28,248,294-301,341` says `audit_config.auto_run_after_deep` and `auto_synthesize` control automatic audits. Both keys are declared in defaults and read nowhere. The audit runs whenever Finalize runs and always attempts synthesis.
+* `:281,304-321` says the `audit_config` thresholds are read at run time. `_load_audit_config()` looks them up under a `ui_config` settings key that does not exist, so the defaults always apply.
+* `:115` and `guides/models:125` say `advise` returns model and slot recommendations. It returns Advisor design proposals.
+* `:119` says `roadmap` builds a remediation plan from findings with a `tier` filter. It prints the stored roadmap, and neither the action nor the parameter is in the tool schema.
+* `:47,63-66` says `prep opportunities` lists the latest audit's findings. It reads a separate store and runs the analyzers only with `--refresh`.
+* `:111` uses ids `ARCH-1` and `QUAL-2` (see the getting-started note above).
+* `:248,263` says an LLM writes five reports. One of the five is generated without an LLM.
+
+#### guides/concurrency-discovery
+
+* `:33-35,57,159,172` says a discovered ceiling is locked for 24 hours and uses Ollama Cloud plan upgrades as the example. Ollama Cloud slots use a fixed plan model: the configured limit is the ceiling and nothing is locked. Other cloud providers hold a learned ceiling for 60 seconds, doubling to 30 minutes at most. The 24-hour value is reachable only from a legacy path (`scheduler.py:185-199,1596-1597`). The product's own reset panel and seeded concept still say 24 hours, so this needs a product decision before a docs edit. (rechecked)
+* `:33-35,130-132` puts the reset under "AI Gateway header → wrench icon" and "Settings → AI Models → Pipeline Activity". The control is at Settings → AI Models → Safeguards → "Discovered concurrency". "Pipeline Activity" exists only in the legacy settings component.
+* `:87,201` says Concurrency Health appears when `developer_debug_mode` is on. The Diagnostics pages are gated on a development build.
+* `:66-82` shows examples such as `5/52` for an Ollama Cloud node. The provider sheet limits that setting to 1 through 10.
+* `:175` describes the reset result for Ollama and other endpoints in a way that matches only the no-saved-endpoint case.
+
+#### guides/knowledge-scope, path-weights, models, byok-batching, audit-enrichment
+
+* `knowledge-scope:103,212` says to click Build or call `POST /scope/rebuild` after changing the selection. Every scope change schedules its own rebuild. The endpoint only flushes pending changes and returns 409 when there are none. (rechecked)
+* `knowledge-scope:100` describes a "Clear all" control after which the next build indexes everything. No such control exists, and an explicitly empty selection means the build embeds nothing.
+* `path-weights:78,164` says pills open preset weights and that weights are saved to `repo_policy.json`. The editor is a free numeric field, and weights are saved to the project config.
+* `path-weights:64` omits the intent multiplier from the score formula.
+* `models:261-284` gives steps using "Saved Endpoints", "Add New Endpoint", "Display Name" and a "Test Connection" button on the model card. Those labels are from the legacy `EndpointManager`. The live page has a Providers section with "Connect a provider" and a sheet with Type, Name, URL and API key. (rechecked)
+* `models:132,144-230` uses the legacy slot names and "four tiers". The count of seven is right; the live labels are "Search embeddings", "Fast & parsing", "Deep reasoning", "Code", "Swarm coordinator", "Subsystem archeologist" and "Archeology coordinator".
+* `models:152-155` tells the reader to pull `manutic/nomic-embed-code`. That slug still has no query prefix in `embedder.py:64`, so the page recommends a configuration that retrieves worse than the base name. This is the open product fix from 7.3 item 4.
+* `byok-batching:65` says the catalogue stage sends the first 30 lines of each file. For large-window models it sends up to 600 or 4000 lines. This understates what goes to the provider.
+* `byok-batching:132-133` says the batch profile can be overridden in Settings. No such control exists.
+* `byok-batching:191-193` says the dashboard shows an estimated call count and cost before a build. No estimate was found; only actual usage is shown.
+* `audit-enrichment:136` says a file not in the graph comes back with `prep: null`. Through the MCP tool every finding with a file path gets a `prep` object with defaults; a live call confirmed it.
+* `audit-enrichment:40` says the risk score combines severity with structural impact. Severity is not an input.
+* `audit-enrichment:66-81`: the JSON example shows 47 dependents as "high" (20 or more is "critical"), a score the formula cannot produce, and a recommendation string that is not one of the templates.
+
+#### mcp, mcp/ides, mcp/terminal
+
+* `mcp:64`, `ides:40` and `terminal:40` present `--mode direct` as an equivalent daemon-free option. Direct mode lists seven tools and dispatches four; `prep_impact`, `prep_audit` and `prep_observe` return "Unknown tool" (`mcp_direct.py:423-495`). (rechecked)
+* `mcpSetup.ts` shows a bare `command: 'prep'` for every client. `mcp_config.py` emits an absolute path for the GUI clients because they do not inherit the shell's `PATH`. A reader who copies the docs snippet into Cursor or Claude Desktop may get a server that fails to start.
+* `mcp:75,115` says `prep_projects` inspects project status. It lists id, name, path and whether each project is served.
+* `mcpSetup.ts` lists Cline, which `prep mcp-config` does not support, and omits JetBrains, which it does.
+* The config file names and keys for Codex, Gemini CLI, Cursor, Windsurf, Antigravity, VS Code, Zed and Cline have no in-repo source and were not checked against vendor documentation. `mcpSetup.ts` and `mcp_config.py` agree on all of them.
+
+#### mcp/paperclip
+
+(rechecked against `packages/paperclip-plugin-prep/src/worker/index.ts`)
+
+* `:70-72,166-177,229-245` documents five working tools. Two call daemon routes that do not exist: `prep:context` sends a GET where only POST exists, and `prep:impact` posts to a path that exists only as a GET with a node id. `prep:audit` sends `categories` where the route reads `category`.
+* `:136-138` and `mcp:52` say `auto_context` attaches context to new issues. The event handler only writes a log line.
+* `:96-109` gives an install from a checkout without the `npm run build` step the package needs, since `dist/` is not tracked.
+
+#### guides/team-sync and enterprise-deploy
+
+Both pages carry planned banners. These items are about what the code in the repo does, so they would be wrong on release day too.
+
+* `team-sync:111-160`: the workflow in step 2 sets no S3 prefix, and step 3 tells developers to commit `"s3_prefix": "my-repo-name"`. The uploader writes to the bucket root and the client reads from the prefix, so the client finds nothing.
+* `team-sync:360-364` says each branch gets its own prefix. The key is prefix plus filename; two branches overwrite each other. (rechecked)
+* `team-sync:111-139` never supplies a license, and `sync-headless` exits unless the team feature is licensed. The license is read from a file in the home directory and there is no env var for it.
+* `team-sync:32-46,288-297` says developers download the pre-computed graph and compute only deltas. The headless run does not build the files the client looks for, and no consumer of the remote trace artifacts was found.
+* `team-sync:168,310` lists the OS keychain as a credential source. Resolution is env vars, then `.sourceprep/.secrets`. (rechecked)
+* `team-sync:369-370` documents `$SSH_KEY`. Only `GIT_TOKEN` is handled.
+* `team-sync:274` and `enterprise-deploy:132,147` offer IAM role and Managed Identity auth. The S3 config requires an access key and secret.
+* `enterprise-deploy:246` says source is uploaded "unless explicitly configured to strip it". Setting the flag has no effect; the loader logs that source will still be uploaded. `team-sync:306` words this correctly.
+* `enterprise-deploy:77,104` says the GPU image has `gemma3:12b` baked in. The Dockerfile in the repo bakes `qwen3:4b`.
+* `enterprise-deploy:365-378` describes `enforcement.mode` and policy globs as enforced. They are parsed and read by nothing.
+* `enterprise-deploy:279-296` marks offline licensing and audit logging "Planned". Verification code and audit endpoints exist, so this now understates.
+* Seven sentences on the two pages still read as available today, for example `team-sync:90-93` ("The fastest way to get started") and `enterprise-deploy:25-28`.
+
+### 8.4 Numbers with no source
+
+* "under 10 minutes" (`getting-started:22`), "The 5-Minute Guide" (`quick-start:26`). The only install path today is a source build.
+* "For a 50k file repo, the Rust trace index takes less than a second" (`getting-started:67`). No benchmark exists, and the sentence has the stage order backwards.
+* "~500 MB" disk (`installation:25`).
+* "3-20x" and "<10ms per file" stated as fact (`compression:23,37`, `context:49`, and `llms.txt`). `PRODUCT.md:73` says the figure is not measured and should not be presented as evidence.
+* LOD ratios for levels 1, 3 and 5 (`compression:76-99`), "~148 ms" (`embeddings:126`), "5-15 second cold start" (`dynamic-model-loading`).
+* Image sizes and both cost tables on the deployment pages; "$0.50" and "~8 API calls" on `byok-batching`.
+
+### 8.5 Demo captions that describe something else
+
+Three demo scripts now exist, and the named exports still alias them, so several captions describe a conversation that does not play.
+
+* `/mcp:124-126` and `/mcp/paperclip:153-155` say the demo shows a `prep` call. It shows `prep_search` and `prep_impact`.
+* `/dashboard:193`, `/mcp/ides:34` and `/mcp/terminal:46` describe an IDE or terminal session. All render the Claude Desktop chat.
+* `/how-it-works/smart-search:57,84`, `/how-it-works/context:113`, `/how-it-works/code-graph:126` and `/guides/codebase-audit:81` each name tools or a scenario the script does not contain.
+* `/mcp:149` says the panel shows which agents are using the index. It shows Paperclip agent controls.
+* `/guides/concurrency-discovery:95` says the widget shows concurrency state. It shows service status only.
+* `DemoContextOutput` (on `context` and `compression`) uses a header format, LOD assignments and line spans the API does not return, under a caption that calls it the payload the agent receives.
+* `DemoAuditPanelWithFindings` lists analyzers named `naming` and `coupling`, which do not exist.
+
+### 8.6 Product defects the docs repeat
+
+These are code problems. A docs edit can only route around them, so each needs a decision: fix the code, or remove the claim.
+
+1. `prep build --full` does nothing. The CLI sends `full=true` and the route never reads it (`projects/build.py:23-73`). (rechecked)
+2. `prep_audit(action="verify")` calls a deleted route and returns 404. (rechecked)
+3. `prep drift` reads a `summary` field the coverage endpoint does not return, so it prints zeros with the daemon up and demo numbers with it down.
+4. `audit_config` overrides are never applied, and `auto_run_after_deep` and `auto_synthesize` are read by nothing. (rechecked)
+5. `sync.strip_source_content: true` has no effect.
+6. The Paperclip plugin's `prep:context` and `prep:impact` call routes that do not exist. (rechecked)
+7. Direct-mode MCP advertises seven tools and dispatches four. (rechecked)
+8. The CLI sends no bearer token, and the desktop app starts its daemon with one, so CLI commands against an app-started daemon should get 401. Read from code, not run.
+9. `team_config.json` policy fields (`enforcement.mode`, globs) are parsed and unused.
+10. The concurrency reset panel and the seeded system concept still say "24 hours".
+11. `manutic/nomic-embed-code` has no query prefix, and `prep_concepts` drops `concept_id`, `question_id` and `answer`. Both were already listed in section 7 and are still open.
+
+### 8.7 Smaller items
+
+* `docs.ts` has no "(Planned)" on the two Deployment entries, while `llms.txt` and the pages do.
+* `llms.txt` calls context assembly "token-budgeted"; the budget is in characters.
+* The home page card says "Embedding Models" where the sidebar says "Built-in Embeddings".
+* `/getting-started` and `/getting-started/quick-start` still walk through the same sequence.
+* `/mcp` names SSE as a transport without giving the endpoint (`/mcp/sse` on the daemon, `/sse` on port 8401).
+
+### 8.8 Errors that came from this document
+
+* `OLLAMA_HOST` was added to `/cli/config` because `3A` listed it as a missing variable. Nothing reads it. I did not catch this in section 7.
+* Section 7.7 told the editor to fix "`scan` versus `verify`" on `/guides/codebase-audit`, repeating the claim in `3G` that the analyzers run through `verify`. I had not opened that code path. The page now states the `verify` claim, and it is wrong.
+* `3F` suggested checking "in dev builds" against `developer_debug_mode`. The original wording was right and the edit replaced it with the wrong one.
+* `3G` said the colored dots on `/guides/path-weights` did not show indexing status. The page was right.
+* Section 4.1 asked for the five `/dashboard#` anchors to be preserved. They were, by keeping the legacy panel sections, and that is where most of the `/dashboard` errors now come from. Section 7.3 item 1 had already found that those anchors have no live caller, so the sections can be rewritten around the real tabs.
+
+### 8.9 Fix pass (2026-12-18)
+
+The docs-only items in 8.3, 8.5 and 8.7 were fixed in the working tree the same day, as text edits to 30 page files plus `docs.ts`, `llms.txt` and the audit demo's sample data in `demos.tsx`. No component, section, anchor or demo embed was added or removed. The app typechecks and all 37 routes prerender in a production build.
+
+Still open, because each needs a product decision before the docs can say something true:
+
+* The code defects in 8.6 themselves. In a second pass the same day the pages stopped repeating them: `--full` and `prep drift` now say what the commands do today, `verify` and the two unread `audit_config` keys are gone, the threshold table is labelled as built-in values, the concurrency page describes the 60-second-to-30-minute hold and the Ollama Cloud fixed limit, direct mode lists the three tools it lacks, the Paperclip page marks the two failing tools, and the team policy fields are marked as parsed but not applied. When a defect is fixed in code, the matching sentence needs to change back. Item 8 (CLI token against an app-started daemon) had no sentence to change and is still untested.
+* The team-sync end-to-end design (8.3: the headless run does not build the files the client looks for). The page still describes it as planned behavior.
+* `mcpSetup.ts` (shared with the dashboard): bare `prep` command, the Cline entry, no JetBrains entry.
+* The enrichment scaling ledger data (`enrichmentScalingData.ts`).
+* The numbers in 8.4, apart from the "50k file repo" sentence, which was removed.
+* The Gemma 3 model named in the GPU image rows and cost tables on the two deployment pages, and "No code leaves your network" on `/guides/enterprise-deploy`, which the page's own OpenAI row contradicts.
