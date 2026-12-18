@@ -228,7 +228,7 @@ impl PyParsedNode {
         )
     }
 
-    fn to_dict(&self, py: Python<'_>) -> PyResult<PyObject> {
+    fn to_dict(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         let dict = PyDict::new(py);
         dict.set_item("id", &self.id)?;
         dict.set_item("kind", &self.kind)?;
@@ -330,7 +330,7 @@ impl PyParsedEdge {
         )
     }
 
-    fn to_dict(&self, py: Python<'_>) -> PyResult<PyObject> {
+    fn to_dict(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         let dict = PyDict::new(py);
         dict.set_item("id", &self.id)?;
         dict.set_item("kind", &self.kind)?;
@@ -494,7 +494,7 @@ impl TraceHandle {
         })
     }
 
-    fn status(&self, py: Python<'_>) -> PyResult<PyObject> {
+    fn status(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         let graph = self.graph.lock().map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
         let dict = PyDict::new(py);
         dict.set_item("enabled", true)?;
@@ -527,12 +527,12 @@ impl TraceHandle {
     fn incorporate_inferred_edges(
         &self,
         py: Python<'_>,
-        edges_json: Vec<PyObject>,
+        edges_json: Vec<Py<PyAny>>,
         min_confidence: f64,
-    ) -> PyResult<PyObject> {
+    ) -> PyResult<Py<PyAny>> {
         let mut hypotheses = Vec::new();
         for obj in &edges_json {
-            let dict = obj.downcast_bound::<PyDict>(py)
+            let dict = obj.cast_bound::<PyDict>(py)
                 .map_err(|_| PyRuntimeError::new_err("Each edge must be a dict"))?;
             let source = dict.get_item("source_node_id")?
                 .ok_or_else(|| PyRuntimeError::new_err("Missing source_node_id"))?
@@ -649,7 +649,7 @@ struct PyChunk {
     #[pyo3(get)]
     content: String,
     #[pyo3(get)]
-    metadata: PyObject,
+    metadata: Py<PyAny>,
 }
 
 #[pymethods]
@@ -733,7 +733,7 @@ impl PyLODResult {
     }
 }
 
-#[pyclass]
+#[pyclass(from_py_object)]
 #[derive(Clone)]
 struct PySymbolInfo {
     #[pyo3(get)]
@@ -857,7 +857,7 @@ fn score_files_for_role(
     py: Python<'_>,
     index_dir: &str,
     role_json: &str,
-) -> PyResult<PyObject> {
+) -> PyResult<Py<PyAny>> {
     // Deserialize the role vector from JSON
     let role: prep_graph::role_projection::RoleVector =
         serde_json::from_str(role_json).map_err(|e| {
@@ -886,7 +886,12 @@ fn score_files_for_role(
     Ok(results.into_py_any(py)?)
 }
 
-#[pymodule]
+// PyO3 0.28 made modules declare free-threaded support by default. This keeps
+// what the module declared under PyO3 0.24: a free-threaded interpreter turns
+// the GIL back on when it imports it. `TraceHandle::status` and
+// `incorporate_inferred_edges` call into Python while they hold the graph
+// mutex, which has not been checked for deadlocks without the GIL.
+#[pymodule(gil_used = true)]
 fn prep_engine(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("PARSER_VERSION", prep_parser::PARSER_VERSION)?;
     m.add_function(wrap_pyfunction!(version, m)?)?;
