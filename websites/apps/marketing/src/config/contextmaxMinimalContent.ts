@@ -173,7 +173,7 @@ export const contextmaxMinimalContent = {
       afterModel:
         ' at 4M context and stores an architecture map, design rules, and audit findings on your machine. Claude Code, Cursor, and Codex query that index without re-sending your source code on every turn.',
     },
-    primaryCta: { label: 'See the 4M build', href: '#whole-codebase' },
+    primaryCta: { label: 'See what fits in 4M', href: '#whole-codebase' },
     secondaryCta: { label: 'View source on GitHub', href: GITHUB_REPO_URL, newTab: true },
     worksWithLabel: 'Works with',
     clients: [
@@ -242,7 +242,7 @@ export const contextmaxMinimalContent = {
     bars: [bar(whole), bar(capped1m), bar(capped256k)],
     rail: {
       kicker: 'SAME SNAPSHOT, THREE WINDOWS',
-      note: `A report built from cut files gives the cut’s line count as the file’s length. Our first 4M build cut long files and gave llm_client.py 788 lines, and the file has 2,685. The whole-codebase build states a large file’s length ${lengthsRight} times and gets all ${lengthsRight} right.`,
+      note: `A report built from cut files gives the cut’s line count as the file’s length. Our first build at 4M cut long files and gave llm_client.py 788 lines, and the file has 2,685. The whole-codebase build states a large file’s length ${lengthsRight} times and gets all ${lengthsRight} right.`,
       links: [
         {
           label: 'All four builds, in the README',
