@@ -1,15 +1,16 @@
+import Link from 'next/link';
 import { ArrowLeft, Mail } from 'lucide-react';
 
 export default function Page() {
   return (
     <div className="mx-auto max-w-lg px-4 py-16">
-      <a
+      <Link
         href="/"
         className="inline-flex items-center text-sm text-text-muted hover:text-primary transition-colors mb-8"
       >
         <ArrowLeft className="w-4 h-4 mr-1" />
         Back to payments
-      </a>
+      </Link>
 
       <div className="bg-surface border border-border rounded-xl p-8 shadow-sm space-y-6">
         <div>

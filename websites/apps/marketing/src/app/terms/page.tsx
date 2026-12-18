@@ -1,5 +1,6 @@
 "use client";
 
+import Link from 'next/link';
 import { Button } from '@prep/ui';
 
 export default function Page() {
@@ -9,9 +10,9 @@ export default function Page() {
 
         {/* Top Bar */}
         <div className="flex items-center justify-end border-b border-border pb-6 mb-8">
-          <a href="/" className="text-sm font-medium text-text-muted hover:text-primary transition-colors">
+          <Link href="/" className="text-sm font-medium text-text-muted hover:text-primary transition-colors">
             ← Return Home
-          </a>
+          </Link>
         </div>
 
         {/* Draft Notice */}

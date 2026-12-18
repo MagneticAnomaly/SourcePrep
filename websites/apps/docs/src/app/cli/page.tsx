@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import Link from 'next/link';
 import { AnimatedCLI, prepSearchDemo } from '../../components/cli-demos';
 import { AnchorHeading } from '../../components/AnchorHeading';
 
@@ -12,9 +13,9 @@ export default function Page() {
   return (
     <div className="min-h-screen bg-background text-text">
       <div className="mx-auto max-w-3xl px-6 pb-16 pt-0">
-        <a href="/" className="text-sm text-text-muted">
+        <Link href="/" className="text-sm text-text-muted">
           ← Back to Docs
-        </a>
+        </Link>
 
         <h1 className="mt-6 text-3xl font-bold tracking-tight">CLI Reference</h1>
         <p className="mt-4 text-xl text-text-muted">

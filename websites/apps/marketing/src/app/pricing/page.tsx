@@ -1,5 +1,6 @@
 "use client";
 
+import Link from 'next/link';
 import { Button } from '@prep/ui';
 import { GITHUB_REPO_URL } from "@/lib/links";
 import { IS_BETA_MODE } from '@/lib/beta';
@@ -11,9 +12,9 @@ export default function Page() {
   return (
     <div className="min-h-screen bg-background text-text">
       <div className="mx-auto max-w-7xl px-6 py-16">
-        <a href="/" className="text-sm text-text-muted hover:text-text transition-colors">
+        <Link href="/" className="text-sm text-text-muted hover:text-text transition-colors">
           ← Home
-        </a>
+        </Link>
 
         <div className="mt-12 text-center max-w-3xl mx-auto">
           {IS_BETA_MODE && (

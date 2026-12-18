@@ -1,5 +1,6 @@
 "use client";
 
+import Link from 'next/link';
 import { Button } from '@prep/ui';
 
 export default function NotFound() {
@@ -12,7 +13,7 @@ export default function NotFound() {
       </p>
       <div className="mt-10">
         <Button asChild size="lg">
-          <a href="/">Return Home</a>
+          <Link href="/">Return Home</Link>
         </Button>
       </div>
     </div>

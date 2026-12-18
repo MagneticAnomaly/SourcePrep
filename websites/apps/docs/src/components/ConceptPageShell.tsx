@@ -1,5 +1,6 @@
 "use client";
 
+import Link from 'next/link';
 import { ArrowLeft, ArrowRight } from 'lucide-react';
 import { usePathname } from 'next/navigation';
 import { docsSidebar } from '../config/docs';
@@ -42,13 +43,13 @@ function BackLink() {
   };
 
   return (
-    <a
+    <Link
       href="/"
       onClick={handleClick}
       className="text-sm text-text-muted hover:text-primary transition-colors inline-flex items-center gap-2"
     >
       <ArrowLeft className="w-3 h-3" /> Back
-    </a>
+    </Link>
   );
 }
 
