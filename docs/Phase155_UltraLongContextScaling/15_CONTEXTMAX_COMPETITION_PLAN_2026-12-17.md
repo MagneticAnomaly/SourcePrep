@@ -52,15 +52,16 @@ From [`13_FROZEN_COPY_PAIR_RESULTS_2026-12-16.md`](13_FROZEN_COPY_PAIR_RESULTS_2
 
 ### Status of gap 2 (2026-12-17)
 
-Both fixes are in the code and unit-tested. Neither has been run against a live model, so the flagship run is their first.
+Both fixes are in the code and unit-tested. The flagship run of 2026-12-17 was their first against a live model. It completed, and it exercised neither retry: no group answer was cut, and no batched answer came back without cross references. The wider fan-out limits are what kept group reasoning from failing. "Arm A result" in §5 has the figures. The 128K control run of the same day exercised neither retry either.
 
 Group reasoning (`src/prep/core/group_reasoning.py`, `tests/test_p155o_group_reasoning_max_chars.py`):
 
 * From a 250K window up, a group's request gets the window's output reserve and a cap of 96,000 characters, in place of 8,192 tokens and 8,000 characters. On `subq-savant-1.4` that is 65,536 tokens. A smaller window, or one that is not known, keeps the old limits (commit `a7607336`).
 * An answer that was cut is asked for once more with twice the tokens and characters, inside the model's output limit and the 96,000 ceiling. On SubQ the first request is already at both, so the second is the same request again. A stored row keeps about 18,000 characters at most, so an answer cut at 96,000 ran away, and more room would let it run further.
 * The first answer is kept when the second request fails, comes back empty, or is cut at a shorter length. A cut answer still parses to a row, which is what the stage saved before.
-* The swarm fan-out waits 2,400 seconds for the next group on a large window, where it waited 180, and allows the whole fan-out 3,600 seconds at least, where it allowed 900. It aborts when either runs out, and group reasoning then raises and the stage fails. A SubQ group request took 38 to 94 seconds to reach the old cap of 8,000 characters. At the slower rate an answer that runs to 96,000 streams for about 19 minutes, and a group asked twice for 38 with no completion in between. The first version of this fix waited 600 seconds and left the total at 900; both were raised before the flagship run (2026-12-17, not committed with `3473e319`).
-* A request that stops streaming is still ended by the client after 600 seconds. How fast the SubQ model writes a long answer has not been measured, so these two limits are sized from the 8,000-character figures.
+* The swarm fan-out waits 2,400 seconds for the next group on a large window, where it waited 180, and allows the whole fan-out 3,600 seconds at least, where it allowed 900. It aborts when either runs out, and group reasoning then raises and the stage fails. A SubQ group request took 38 to 94 seconds to reach the old cap of 8,000 characters. At the slower rate an answer that runs to 96,000 streams for about 19 minutes, and a group asked twice for 38 with no completion in between. The first version of this fix waited 600 seconds and left the total at 900; both were raised before the flagship run (commit `fc705917`).
+* A request that stops streaming is still ended by the client after 600 seconds. How fast the SubQ model writes a long answer has not been measured, so these two limits are sized from the 8,000-character figures. The flagship run did not measure it either: its longest group answer was 14,580 characters.
+* The flagship run needed the two limits for a reason they were not sized for. One request, for a group of 5 files and 5,645 prompt tokens, took 1,454 seconds to answer, and the other 81 groups had finished 1,387 seconds before it. The client logged nothing for that request in between, so whether it streamed slowly or waited is not known. Nothing limits how long one group's request may take short of the fan-out's own limits, so the stage waited 23 minutes for it.
 
 Cross references in batched enrichment: the cause was not the prompt wording. Two answers of the frozen SubQ run left `cross_references` and other optional fields out of every row, which the answer schema allowed. The schema now requires every field, and a batched answer that comes back without cross references is asked for once more. [`14_BLIND_PAIR_JUDGMENT_2026-12-16.md`](14_BLIND_PAIR_JUDGMENT_2026-12-16.md) has the evidence under "A batched answer can leave fields out of every row".
 
@@ -89,6 +90,77 @@ Core scope (`src/` + `packages/` + `docs/core` + `tools/` + `_root`) totals roug
 * Arm A (4M SubQ): `subq-savant-1.4` (`https://api.subq.ai/v1`) in `large_model` (4,194,304 context window), `glm-5.3-flash:cloud` or `deepseek-v4.1-flash:cloud` in `small`, `kimi-k2.7-code:cloud` in `code`.
 * Arm B (128K-capped control): cap `effective_context` to 131,072 on the same frozen files so `prompt_budget.py` activates traditional chunked/truncated behavior (`augmenter.py` line limits, chunked synthesis, reduced group/bundle sizes).
 * Evidence to capture from both runs: stage-by-stage call counts, peak prompt tokens, prefix cache-read ratio, 2D token-gate pacing, wall time, USD cost, cross-package dependency recall, audit findings citing cross-package edges or stale core docs, and concept anchor verification rate.
+
+### Arm A result (2026-12-17)
+
+The capture is `tests/eval/results/p155_subq_benchmark/SourcePrepFrozen_subq-large_2026-12-17` (git-ignored). The frozen copy is commit `ab8b64c3` with `src/`, `packages/`, `tools/`, `docs/` without the phase docs, and the root files: 1,076 files indexed, 12.20 MB. Its checksums are in `frozen_input/` beside the capture. The daemon ran the pipeline code of `fc705917`. Arm B's result follows this section.
+
+* All 15 stages completed in 210.2 minutes. Enrichment took about 113 of them and group reasoning 28.
+* The run made 2,100 model requests, 680 of them to `subq-savant-1.4`: 43.7M prompt tokens, 26.3M of those read from cache, 2.05M output tokens, $3.03.
+* The largest request was the audit's at 2,343,604 tokens, sent 4 times, 3 of them read from cache. No request reached the ~3.0M estimated above. What the audit request holds has not been compared with the file list.
+* Group reasoning ran 82 groups, the 4 largest of 120 files each, with prompts of 350,000 to 372,000 characters. 7 answers were longer than the old cap of 8,000 characters, the longest 14,580, and none was cut. The fan-out took 1,654 seconds because of the one slow request described under "Status of gap 2". The first version's limits (600 seconds for the next group, 984 in all for 82 groups) would have aborted it and failed the stage. The coordinator's answer did not parse, so the groups ran with the default assignments.
+* Enrichment wrote 1,068 rows, 1,052 of them with a cross reference (99%). The frozen Labor Ethics SubQ run of 2026-12-16 had 87 of 108, and run 6 before it 103 of 104, so this run does not show what the stricter schema changed. Two batches of 50 files were cut at 46,500 output tokens, with rows for 0 and for 37 of the 50, and the files left out were asked for again.
+* In clustering, 24 SubQ answers ended with no text after 190 to 310 reasoning tokens. 19 were asked again, and 5 clusters failed with no answer either time. One HTTP 429 lowered the SubQ limit from 10 to 8; it was back at 10 within three minutes.
+* What the four model-written audit reports cite is counted under "Arm B result and comparison", with one method for both runs. It replaces the earlier count of 153 paths, which left out paths written without their leading folders.
+
+### Arm B result and comparison (2026-12-17)
+
+The capture is `tests/eval/results/p155_subq_benchmark/SourcePrepFrozen_subq-128k_2026-12-17` (git-ignored), and `SourcePrepFrozen_compare_128k-vs-full_2026-12-17/comparison.md` beside it is the output of `tools/pipeline_run_compare.py` for the two runs. Arm B ran on the same frozen copy and the same daemon code as Arm A, with `model_overrides["subq-savant-1.4"].effective_context` set to 131,072 on the Subquadratic endpoint. It started from Arm A's leftover index under the rebuild barrier, and the comparison tool confirms that both runs' structural stages recorded the same content hashes for all 1,076 files. After the capture the cap was removed and Deep reasoning set back to `deepseek-v4-pro:cloud`.
+
+What the cap limited:
+
+* Every SubQ prompt in Arm B was under the cap. The largest was 94,694 tokens. Arm A sent 33 SubQ requests over 131,072 tokens.
+* The batch profile was not capped. It reads the model's listed window, so enrichment still planned batches of up to 50 files. Only the token packing follows the cap.
+* The other slots were not capped. Fast sync's requests on `kimi-k2.7-code:cloud` and `glm-5.3-flash:cloud` ran up to 207K and 230K tokens in both runs.
+* The cap also lowers some output limits and switches the pipeline to its small-window paths. Concept synthesis was limited to 16,000 output tokens, where Arm A's concept stage has an answer of 16,875. Each audit report was limited to 15,000 characters, where Arm A's run to 40,420. Concept seeding sent one request per module. Arm B therefore measures SourcePrep as it runs for a 128K model, which differs from Arm A in more than prompt size.
+
+| Measure | Arm B (128K cap) | Arm A (4M window) |
+| :--- | ---: | ---: |
+| Wall time, minutes | 104.3 | 210.2 |
+| Requests, all models | 2,321 | 2,100 |
+| SubQ requests | 902 | 680 |
+| SubQ prompt tokens | 3.51M | 43.7M |
+| SubQ prompt tokens read from cache | 0.27M | 26.3M |
+| SubQ output tokens | 1.97M | 2.05M |
+| SubQ cost | $1.31 | $3.03 |
+| Largest SubQ prompt, tokens | 94,694 | 2,343,604 |
+| Enrichment, minutes | 41 | 113 |
+| Enrichment rows with a cross reference | 1,043 of 1,068 | 1,052 of 1,068 |
+| Enrichment cross references, share that resolve | 3,419, 93.7% | 3,998, 95.2% |
+| Groups reasoned over | 115 | 82 |
+| Largest group prompt, tokens | 3,071 | 97,434 |
+| Group blast-radius references, share that resolve | 962, 71.3% | 704, 64.9% |
+| Modules | 248 | 258 |
+| Module rationale entries | 25 | 255 |
+| Concepts, active | 15, 13 | 22, 18 |
+| Concept anchors | 59 | 106 |
+| Atlas, characters | 1,884 | 4,844 |
+| Audit prompt, tokens | about 30,000 | 2,343,604 |
+| Four written audit reports, characters | 54,338 | 92,609 |
+| Distinct file paths those reports cite | 89 | 226 |
+| ... exact path in the frozen copy | 72 | 143 |
+| ... tail of a real path | 14 | 50 |
+| ... not found | 3 | 33 |
+| Distinct code names those reports cite | 9 | 185 |
+| ... found in the frozen source | 7 | 172 |
+
+Arm B's SubQ totals are slightly low. Three of its four audit requests, each with a prompt of about 123,000 characters, have no `llm_api_call` row. Those are the three whose streams the output monitor cut. The one that ran to its end is recorded.
+
+What differed:
+
+* The audit is where the window changed what the model saw. Arm A's four reports were written from a 2.34M-token prompt that holds the source. Rebuilding that prompt's source section from the run's snapshot with `build_budgeted_source_bundle` gives 615 files and 7,130,081 characters, chosen from 824 priority paths (hotspots, files with critical or warning findings, the top 200 hubs), each file cut at 30,000 characters; the prompt itself was not stored. Arm B's were written from about 30,000 tokens of structural findings and summaries, with no source: the audit builds a source section only for a window of 250,000 tokens or more (`core/audit/synthesizer.py`). Arm B's architecture, gap and tech-debt reports were each cut at 15,000 characters, and its gap analysis stops mid-sentence inside the inventory, with no priority ranking and no diagrams. Arm A's gap analysis lists 39 gaps, ranks them and draws seven dependency diagrams.
+* Arm A's reports name code. They cite 185 distinct functions, classes and variables against Arm B's 9. Of Arm A's 13 names that are not in the source, the 8 read in context are names the report proposes, for new classes, accessors or settings (`SlotRegistry`, `holds_snapshot()`, `workspaceContains`). Its 33 paths that were not found have not been classified one by one. They include two placeholders, a phase doc left out of the copy and build outputs.
+* Four of Arm A's gap findings were checked against the frozen source, and all four hold. `api/routers/_llm_helpers.py` and `services/pipeline/_model_resolution.py` are the same 58 lines apart from the docstring, and nothing imports the first (GAP-22). `_validate_s3_endpoint` and `_check_secrets_permissions` in `services/remote_sync.py` are defined and never called, and `is_safe_url` in `api/routers/llm.py` returns `True` when the DNS lookup fails (GAP-36). `a2a_handler` in `api/routers/opportunities.py` builds a new `A2AHandler` on every request (GAP-37). In `api/routers/roadmap.py`, `create_node`, `delete_node`, `reorder_nodes` and `answer_question` do not take the per-project lock that `update_node` takes (GAP-38). Arm B's gap analysis restates the structural analyzers' findings: import cycles, import counts between modules and duplicate-file scores.
+* Concept seeding took different paths. Arm A packed 258 modules into 9 requests and seeded 255 module rationale entries. Arm B sent one request per module, 248 in all, and its synthesis kept 25. In Arm B one synthesis answer in the next pass was cut at 16,000 output tokens, 14,792 of them reasoning, and 3 entries were salvaged from it, so its 21 candidates against Arm A's 52 are not only an effect of smaller prompts.
+* Group reasoning at 128K ran 115 groups under the usual limits (180 seconds for the next group, 1,380 in all) and finished in 308 seconds with every group answered. No request was slow this time.
+* Neither run exercised the group-answer retry or the cross-reference retry. Arm B did exercise two older ones: a batch of 50 files came back with rows for 5 and the other 45 were asked for again, and one deepening answer was cut at 12,009 characters and asked for again with a larger limit.
+* In Arm B's clustering, 25 SubQ answers ended with no text after 173 to 327 reasoning tokens. 22 were asked again and 3 clusters failed, against 24, 19 and 5 in Arm A. Two HTTP 429s each lowered the SubQ limit from 10 to 8.
+
+Limits of the comparison:
+
+* Each arm ran once. Stages that never use SubQ still differ between the runs: inferred edges are 198 and 250 with a Jaccard overlap of 0.224, and Arm B lost three batches of that stage (126 items) to 120-second read timeouts on the local Ollama endpoint. Module co-membership overlaps at 0.285. A difference in a downstream count is therefore not evidence about the window by itself.
+* The comparison tool's counts point both ways. Arm B resolves more of its blast-radius references and more of the paths across all five audit files (98.5% against 93.3%, dominated by the generated component inventory). Arm A resolves more of its enrichment cross references and has more concepts, anchors and atlas text.
+* No blind judgment of the two runs' outputs has been made, as doc 14 made for Labor Ethics.
 
 ## 6. Standalone showcase page specification (`websites/contextmax/`)
 

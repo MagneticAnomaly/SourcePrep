@@ -130,11 +130,66 @@ function setupCopyButtons() {
   });
 }
 
+// The SourcePrep self-index runs (full window and 128K control), once both are captured.
+function flagshipRuns(data) {
+  const f = data.flagship;
+  if (!f || f.status !== 'complete' || !f.subq_run) return null;
+  return { full: f.subq_run, capped: f.capped_run || null };
+}
+
+function renderFlagshipLedger(data, runs) {
+  const full = runs.full;
+  const s = full.subq_totals;
+  const c = runs.capped ? runs.capped.subq_totals : null;
+
+  document.getElementById('hero-ledger-caption').textContent =
+    `${full.project_name} · ${fmtInt.format(full.files_indexed)} files · 15 stages · ${Math.round(full.wall_minutes)} min`;
+
+  document.getElementById('hero-ledger-rows').innerHTML = `
+    <div class="ledger-row">
+      <dt>Savant context window</dt>
+      <dd>${fmtInt.format(data.meta.context_window)} tok</dd>
+    </div>
+    <div class="ledger-row">
+      <dt>Largest single request</dt>
+      <dd>${fmtInt.format(s.largest_request_tokens)} tok</dd>
+    </div>
+    <div class="ledger-row">
+      <dt>Requests larger than a 128K window</dt>
+      <dd>${fmtInt.format(s.requests_over_128k)} of ${fmtInt.format(s.calls)}</dd>
+    </div>
+    <div class="ledger-row">
+      <dt>Savant input, whole build</dt>
+      <dd>${fmtTokens(s.prompt_tokens)} tok (${s.cache_hit_pct}% cached)</dd>
+    </div>
+    <div class="ledger-row">
+      <dt>Savant cost, 15-stage build</dt>
+      <dd>$${s.cost_usd.toFixed(2)}</dd>
+    </div>
+    ${c ? `
+    <div class="ledger-row">
+      <dt>Same build, Savant capped at 128K</dt>
+      <dd>${fmtTokens(c.largest_request_tokens)} tok largest &middot; $${c.cost_usd.toFixed(2)}</dd>
+    </div>` : ''}
+  `;
+
+  const costCell = document.getElementById('arch-cost-cell');
+  if (costCell) {
+    costCell.innerHTML =
+      `One build (<strong>$${s.cost_usd.toFixed(2)}</strong> of Savant on ${fmtInt.format(full.files_indexed)} files). MCP lookups after it spend no Savant tokens`;
+  }
+}
+
 function renderHeroLedger(data) {
+  const runs = flagshipRuns(data);
+  if (runs) {
+    renderFlagshipLedger(data, runs);
+    return;
+  }
+
   const fb = data.frozen_benchmark;
   const subq = fb.subq_run.subq_totals;
   const gc = fb.grounding_comparison;
-  const scope = data.sourceprep_scope.core_scope;
 
   const clusteringStage = fb.subq_run.stages.find((s) => s.stage === 'clustering' && s.is_subq);
   const auditStage = fb.subq_run.stages.find((s) => s.stage === 'audit' && s.is_subq);
@@ -142,17 +197,13 @@ function renderHeroLedger(data) {
   const auditPct = auditStage ? `${auditStage.cache_hit_pct}%` : `${subq.cache_hit_pct}%`;
 
   const caption = document.getElementById('hero-ledger-caption');
-  caption.textContent = `${fb.repo_label} · ${subq.calls} SubQ calls + ${scope.est_millions}M live target`;
+  caption.textContent = `${fb.repo_label} · ${subq.calls} Savant requests`;
 
   const rowsEl = document.getElementById('hero-ledger-rows');
   rowsEl.innerHTML = `
     <div class="ledger-row">
       <dt>Savant context window</dt>
       <dd>${fmtInt.format(data.meta.context_window)} tok</dd>
-    </div>
-    <div class="ledger-row">
-      <dt>SourcePrep live core (${fmtInt.format(scope.files)} files)</dt>
-      <dd>${scope.est_millions}M tok &rarr; 1 pass</dd>
     </div>
     <div class="ledger-row">
       <dt>Full 15-stage SubQ build (0.8M frozen)</dt>
@@ -176,19 +227,26 @@ function renderLadder(data) {
 
   if (f && f.status === 'complete' && f.subq_run) {
     const subq = f.subq_run.subq_totals;
-    const capped = f.capped_run ? f.capped_run.all_totals : null;
+    const cappedSubq = f.capped_run ? f.capped_run.subq_totals : null;
+    const largestRequest = Math.max(
+      0,
+      ...f.subq_run.stages.filter((s) => s.is_subq).map((s) => s.max_prompt_tokens || 0),
+    );
+    const badge = largestRequest
+      ? `Verified capture · largest request ${fmtTokens(largestRequest)} tokens`
+      : 'Verified capture';
     calloutEl.hidden = false;
     calloutEl.className = 'flagship-verified';
     calloutEl.innerHTML = `
       <div class="flagship-status-line">
         <strong>${esc(f.subq_run.project_name || 'SourcePrep Live Capture')}</strong>
-        <span class="status-badge">Verified 3.5M Capture</span>
+        <span class="status-badge">${esc(badge)}</span>
       </div>
       <div class="flagship-metrics">
-        <div class="metric-cell"><strong>${fmtTokens(subq.prompt_tokens)}</strong><span>SubQ 4M input tokens</span></div>
-        <div class="metric-cell"><strong>${subq.cache_hit_pct}%</strong><span>Prefix cache hit rate</span></div>
-        <div class="metric-cell"><strong>$${subq.cost_usd.toFixed(2)}</strong><span>SubQ total run cost</span></div>
-        <div class="metric-cell"><strong>${capped ? `${fmtInt.format(capped.calls)} calls` : 'N/A'}</strong><span>128K capped control</span></div>
+        <div class="metric-cell"><strong>${fmtTokens(subq.prompt_tokens)}</strong><span>Savant input tokens in ${fmtInt.format(subq.calls)} requests</span></div>
+        <div class="metric-cell"><strong>${subq.cache_hit_pct}%</strong><span>of that input read from the prefix cache</span></div>
+        <div class="metric-cell"><strong>$${subq.cost_usd.toFixed(2)}</strong><span>Savant cost of the build</span></div>
+        <div class="metric-cell"><strong>${cappedSubq ? fmtTokens(cappedSubq.prompt_tokens) : 'N/A'}</strong><span>Savant input with the window capped at 128K</span></div>
       </div>
     `;
   } else {
@@ -196,8 +254,11 @@ function renderLadder(data) {
     calloutEl.innerHTML = '';
   }
 
+  const ranOn = f && f.subq_run && f.subq_run.files_indexed
+    ? ` The two runs used a copy frozen at ${fmtInt.format(f.subq_run.files_indexed)} indexed files.`
+    : '';
   document.getElementById('scope-summary-note').textContent =
-    `Measured live core scope: ${fmtInt.format(scope.core_scope.files)} files, ${scope.core_scope.megabytes} MB (${fmtTokens(scope.core_scope.est_tokens)} est. tokens). Full live scope with websites/: ${fmtInt.format(scope.full_live_scope.files)} files (${scope.full_live_scope.est_millions}M est. tokens).`;
+    `The ladder is arithmetic on today's repository: ${fmtInt.format(scope.core_scope.files)} files, est. ${scope.core_scope.est_millions}M tokens of source.${ranOn}`;
 
   const ladder = [...scope.window_ladder].sort((a, b) => b.context_window - a.context_window);
   const coreTokens = scope.core_scope.est_tokens;
@@ -205,8 +266,8 @@ function renderLadder(data) {
   const fractureEl = document.getElementById('fracture-stage');
   fractureEl.innerHTML = `
     <div class="fracture-header">
-      <span>Click any window tier to inspect full compiler parameters</span>
-      <span>Target: ${scope.core_scope.est_millions}M tok (${fmtInt.format(scope.core_scope.files)} files)</span>
+      <span>Select a window to see the parameters SourcePrep derives from it</span>
+      <span>Source to read: est. ${scope.core_scope.est_millions}M tok (${fmtInt.format(scope.core_scope.files)} files)</span>
     </div>
     ${ladder.map((tier, idx) => {
       const suffix = tierToSuffix(tier.label);
@@ -226,14 +287,14 @@ function renderLadder(data) {
         }
       }
 
-      const passSummary = `${passes} ${passes === 1 ? 'unbroken pass' : 'fractured passes'} · ${fmtTokens(tier.input_budget)} budget`;
+      const passSummary = `${passes === 1 ? 'fits in 1 request' : `needs ${passes} requests`} · ${fmtTokens(tier.input_budget)} input budget`;
       return `
         <button type="button" class="fracture-row ${idx === 0 ? 'is-active' : ''}" data-beam-tier="${suffix}" aria-pressed="${idx === 0 ? 'true' : 'false'}">
           <div class="fracture-meta">
             <span class="fracture-title">${esc(tier.label)}</span>
             <span class="fracture-summary">${passSummary}</span>
           </div>
-          <div class="beam-track" role="img" aria-label="${esc(tier.label)}: ${passes} ${passes === 1 ? 'pass' : 'passes'}">
+          <div class="beam-track" role="img" aria-label="${esc(tier.label)}: ${passes} ${passes === 1 ? 'request' : 'requests'}">
             <div class="beam-fill ${isSubq ? 'is-subq' : ''}" style="transform:scaleX(${(fillPct / 100).toFixed(3)})"></div>
             ${cuts.join('')}
           </div>
@@ -265,8 +326,8 @@ function renderLadder(data) {
             <dd>${fmtInt.format(tier.context_window)} / ${fmtInt.format(tier.input_budget)}</dd>
           </div>
           <div class="ladder-stat">
-            <dt>Passes for ${scope.core_scope.est_millions}M core repo</dt>
-            <dd>${tier.core_passes_needed} ${tier.core_passes_needed === 1 ? 'single pass' : 'chunked passes'}</dd>
+            <dt>Requests to read ${scope.core_scope.est_millions}M tokens of source</dt>
+            <dd>${tier.core_passes_needed} ${tier.core_passes_needed === 1 ? 'request' : 'requests'}</dd>
           </div>
           <div class="ladder-stat">
             <dt>Catalogue file depth (augmenter.py)</dt>
@@ -283,7 +344,8 @@ function renderLadder(data) {
 }
 
 function renderTelemetry(data) {
-  const run = data.frozen_benchmark.subq_run;
+  const runs = flagshipRuns(data);
+  const run = runs ? runs.full : data.frozen_benchmark.subq_run;
   const tbody = document.getElementById('telemetry-tbody');
 
   const rowsHtml = run.stages.map((st) => `
@@ -321,8 +383,13 @@ function renderTelemetry(data) {
     </tr>
   `;
 
-  document.getElementById('telemetry-footnote').textContent =
-    `Wall time: ${run.wall_minutes} min · 429 rate-limit rejections: ${run.rate_limit_429_count} · Zero-output stages: ${run.zero_output_stages.length}. Note: 3 streams stopped at legacy character caps had no usage record.`;
+  document.getElementById('telemetry-footnote').textContent = runs
+    ? `Wall time: ${run.wall_minutes} min · ${fmtInt.format(subq.calls)} Savant requests · Zero-output stages: ${run.zero_output_stages.length}. The other model slots ran on a flat-rate plan, so their cost reads "plan".`
+    : `Wall time: ${run.wall_minutes} min · 429 rate-limit rejections: ${run.rate_limit_429_count} · Zero-output stages: ${run.zero_output_stages.length}. Note: 3 streams stopped at legacy character caps had no usage record.`;
+  if (!runs) {
+    document.getElementById('telemetry-rail-copy').textContent =
+      `Per-stage usage from the ${data.frozen_benchmark.repo_label} build, with subq-savant-1.4 in the Deep reasoning slot.`;
+  }
 
   const subqStages = run.stages.filter((s) => s.is_subq && s.prompt_tokens > 0);
   document.getElementById('cache-chart').innerHTML = `

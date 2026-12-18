@@ -32,6 +32,20 @@
         "source ~/.nvm/nvm.sh && nvm use 20 >/dev/null && cd websites/apps/docs && npm run dev -- -p 3010"
       ],
       "port": 3010
+    },
+    {
+      "name": "contextmax-showcase",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "8766",
+        "--bind",
+        "127.0.0.1",
+        "--directory",
+        "websites/contextmax"
+      ],
+      "port": 8766
     }
   ]
 }

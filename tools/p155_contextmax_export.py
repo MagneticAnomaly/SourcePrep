@@ -234,6 +234,32 @@ def compute_sourceprep_scope() -> dict[str, Any]:
     }
 
 
+def _count_subq_requests_over(cap_dir: Path, threshold: int) -> int | None:
+    """Count the capture's SubQ requests whose prompt was larger than *threshold* tokens."""
+    calls_path = cap_dir / "llm_calls.jsonl"
+    if not calls_path.is_file():
+        return None
+    count = 0
+    with calls_path.open(encoding="utf-8") as fh:
+        for line in fh:
+            if not line.strip():
+                continue
+            row = json.loads(line)
+            is_subq = "subq" in str(row.get("model") or "").lower()
+            if is_subq and int(row.get("prompt_tokens") or 0) > threshold:
+                count += 1
+    return count
+
+
+def _files_indexed(cap_dir: Path) -> int | None:
+    """Return the file count the capture's atlas recorded, if the snapshot has one."""
+    atlas_path = cap_dir / "sourceprep_snapshot" / "atlas.json"
+    if not atlas_path.is_file():
+        return None
+    value = _read_json(atlas_path).get("file_count")
+    return value if isinstance(value, int) else None
+
+
 def _summarize_capture(cap_dir: Path) -> dict[str, Any]:
     capture = _read_json(cap_dir / "capture.json")
     stages_raw = _read_json(cap_dir / "stage_summary.json")
@@ -304,11 +330,16 @@ def _summarize_capture(cap_dir: Path) -> dict[str, Any]:
     subq_totals["cache_hit_pct"] = round((subq_totals["cached_tokens"] / subq_pt) * 100, 1) if subq_pt else 0.0
     subq_totals["cost_usd"] = round(subq_totals["cost_usd"], 4)
     all_totals["cost_usd"] = round(all_totals["cost_usd"], 4)
+    subq_totals["largest_request_tokens"] = max(
+        (row["max_prompt_tokens"] for row in stage_rows if row["is_subq"]), default=0
+    )
+    subq_totals["requests_over_128k"] = _count_subq_requests_over(cap_dir, 131_072)
 
     return {
         "label": capture.get("label"),
         "project_name": (capture.get("project") or {}).get("name"),
         "wall_minutes": (capture.get("window") or {}).get("minutes"),
+        "files_indexed": _files_indexed(cap_dir),
         "rate_limit_429_count": (capture.get("rate_limit_log") or {}).get("count", 0),
         "zero_output_stages": capture.get("zero_output_stages") or [],
         "slots": ((capture.get("config") or {}).get("slots")) or {},

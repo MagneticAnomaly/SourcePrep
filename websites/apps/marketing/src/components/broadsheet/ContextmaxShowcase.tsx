@@ -47,11 +47,14 @@ interface RunTotals {
   completion_tokens: number;
   reasoning_tokens: number;
   cost_usd: number;
+  largest_request_tokens?: number;
+  requests_over_128k?: number | null;
 }
 
 interface RunCapture {
   project_name?: string;
   wall_minutes: number;
+  files_indexed?: number | null;
   rate_limit_429_count: number;
   zero_output_stages: string[];
   stages: StageTelemetry[];
@@ -209,7 +212,9 @@ const MCP_CLIENT_SNIPPET = `{
   }
 }`;
 
-const EXPORTER_SNIPPET = `python3 tools/p155_contextmax_export.py --sourceprep-scope-report`;
+const EXPORTER_SNIPPET = `python3 tools/p155_contextmax_export.py \\
+  --flagship-subq tests/eval/results/p155_subq_benchmark/SourcePrepFrozen_subq-large_2026-12-17 \\
+  --flagship-capped tests/eval/results/p155_subq_benchmark/SourcePrepFrozen_subq-128k_2026-12-17`;
 
 function parseAtlasSections(content: string): Array<{ label: string; body: string }> | null {
   const blocks = String(content || '')
@@ -293,26 +298,100 @@ export function ContextmaxShowcase() {
   };
 
   const scope = data.sourceprep_scope;
-  const subqTotals = data.frozen_benchmark.subq_run.subq_totals;
-  const allTotals = data.frozen_benchmark.subq_run.all_totals;
+  const frozenRun = data.frozen_benchmark.subq_run;
+  const frozenSubq = frozenRun.subq_totals;
   const grounding = data.frozen_benchmark.grounding_comparison;
 
-  const clusteringStage = data.frozen_benchmark.subq_run.stages.find(
-    (s) => s.stage === 'clustering' && s.is_subq,
-  );
-  const auditStage = data.frozen_benchmark.subq_run.stages.find(
-    (s) => s.stage === 'audit' && s.is_subq,
-  );
-  const clusterCachePct = clusteringStage ? clusteringStage.cache_hit_pct : subqTotals.cache_hit_pct;
-  const auditCachePct = auditStage ? auditStage.cache_hit_pct : subqTotals.cache_hit_pct;
+  const clusteringStage = frozenRun.stages.find((s) => s.stage === 'clustering' && s.is_subq);
+  const auditStage = frozenRun.stages.find((s) => s.stage === 'audit' && s.is_subq);
+  const clusterCachePct = clusteringStage ? clusteringStage.cache_hit_pct : frozenSubq.cache_hit_pct;
+  const auditCachePct = auditStage ? auditStage.cache_hit_pct : frozenSubq.cache_hit_pct;
 
   const activeTier = sortedLadder[activeTierIdx] ?? sortedLadder[0];
   const atlasSections = parseAtlasSections(data.artifacts.atlas.content);
-  const subqStages = data.frozen_benchmark.subq_run.stages.filter(
-    (s) => s.is_subq && s.prompt_tokens > 0,
-  );
   const flagshipComplete =
     data.flagship?.status === 'complete' && Boolean(data.flagship.subq_run);
+  const flagshipLargestRequest = Math.max(
+    0,
+    ...(data.flagship?.subq_run?.stages ?? [])
+      .filter((s) => s.is_subq)
+      .map((s) => s.max_prompt_tokens || 0),
+  );
+
+  // The SourcePrep self-index runs (full window and 128K control), once both are captured.
+  const flagshipRun = flagshipComplete ? data.flagship?.subq_run ?? undefined : undefined;
+  const cappedRun = flagshipRun ? data.flagship?.capped_run ?? undefined : undefined;
+  const cappedLargestRequest = Math.max(
+    0,
+    ...(cappedRun?.stages ?? []).filter((s) => s.is_subq).map((s) => s.max_prompt_tokens || 0),
+  );
+
+  // The usage table shows the self-index run when it is captured, the 108-file run otherwise.
+  const telemetryRun = flagshipRun ?? frozenRun;
+  const subqTotals = telemetryRun.subq_totals;
+  const allTotals = telemetryRun.all_totals;
+  const subqStages = telemetryRun.stages.filter((s) => s.is_subq && s.prompt_tokens > 0);
+
+  const ledgerCaption = flagshipRun
+    ? [
+        flagshipRun.project_name ?? 'SourcePrep',
+        flagshipRun.files_indexed ? `${fmtInt.format(flagshipRun.files_indexed)} files` : null,
+        '15 stages',
+        `${Math.round(flagshipRun.wall_minutes)} min`,
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    : `${data.frozen_benchmark.repo_label} · ${frozenSubq.calls} Savant requests`;
+
+  const ledgerRows: Array<{ label: string; value: string }> = flagshipRun
+    ? [
+        {
+          label: 'Savant context window',
+          value: `${fmtInt.format(data.meta.context_window)} tok`,
+        },
+        {
+          label: 'Largest single request',
+          value: `${fmtInt.format(flagshipLargestRequest)} tok`,
+        },
+        {
+          label: 'Requests larger than a 128K window',
+          value: `${fmtInt.format(flagshipRun.subq_totals.requests_over_128k ?? 0)} of ${fmtInt.format(flagshipRun.subq_totals.calls)}`,
+        },
+        {
+          label: 'Savant input, whole build',
+          value: `${fmtTokens(flagshipRun.subq_totals.prompt_tokens)} tok (${flagshipRun.subq_totals.cache_hit_pct}% cached)`,
+        },
+        {
+          label: 'Savant cost, 15-stage build',
+          value: `$${flagshipRun.subq_totals.cost_usd.toFixed(2)}`,
+        },
+        ...(cappedRun
+          ? [
+              {
+                label: 'Same build, Savant capped at 128K',
+                value: `${fmtTokens(cappedLargestRequest)} tok largest · $${cappedRun.subq_totals.cost_usd.toFixed(2)}`,
+              },
+            ]
+          : []),
+      ]
+    : [
+        {
+          label: 'Savant context window',
+          value: `${fmtInt.format(data.meta.context_window)} tok`,
+        },
+        {
+          label: 'Full 15-stage SubQ build (0.8M frozen)',
+          value: `$${frozenSubq.cost_usd.toFixed(2)} (${frozenRun.rate_limit_429_count} HTTP 429s)`,
+        },
+        {
+          label: 'Prefix cache reuse (clustering / audit)',
+          value: `${clusterCachePct}% / ${auditCachePct}%`,
+        },
+        {
+          label: 'Audit cited-path existence',
+          value: `${grounding.audit_cited_path_accuracy_subq_pct}% (vs ${grounding.audit_cited_path_accuracy_baseline_pct}%)`,
+        },
+      ];
 
   return (
     <div className="min-h-screen bg-background text-text">
@@ -338,27 +417,28 @@ export function ContextmaxShowcase() {
             <div className="col-span-12 lg:col-span-7 min-w-0">
               <h1
                 id="contextmax-hero-title"
-                className="font-heading text-4xl sm:text-5xl lg:text-6xl font-medium tracking-tight text-text leading-[1.08] mb-6"
+                className="font-heading text-[1.6rem] sm:text-3xl lg:text-[2.4rem] font-medium tracking-tight text-text leading-[1.16] max-w-[34ch] [text-wrap:balance] mb-6"
               >
-                Compile 3.5M tokens once in SubQ Savant. Query locally over MCP.
+                Leverage 4M context from your entire codebase to build a compact epistemological
+                framework for agents to instantly understand.
               </h1>
-              <p className="font-sans text-lg md:text-xl text-text-muted leading-relaxed max-w-2xl mb-8">
-                Long-context coding agents usually re-send megabytes of source code on every chat
-                turn. SourcePrep runs one 15-stage compilation pass across Rust Tree-sitter
-                structure, local ONNX embeddings, and{' '}
+              <p className="font-sans text-base md:text-lg text-text-muted leading-relaxed max-w-2xl mb-8">
+                SourcePrep is a codebase compiler with{' '}
                 <code className="font-mono text-[0.9em] text-text bg-surface px-1.5 py-0.5 border border-border">
                   subq-savant-1.4
-                </code>
-                , then serves grounded answers, blast radius, and verified design concepts locally
-                over MCP without re-sending the repository.
+                </code>{' '}
+                as its reasoning stage. A build sends the repository through Savant, in requests as
+                large as 2.34M tokens, and stores what Savant concluded as an atlas, design concepts
+                and an audit. Claude Code, Cursor and other MCP clients then read those answers from
+                local SQLite, whatever window their own model has.
               </p>
 
               <div className="flex flex-wrap items-center gap-3 mb-8">
                 <a
-                  href="#artifacts"
+                  href="#window-ladder"
                   className="inline-flex items-center gap-2 rounded-none bg-primary px-4 py-2.5 text-sm font-semibold text-background hover:bg-primary-hover transition-colors whitespace-nowrap"
                 >
-                  Inspect Output <ArrowRight className="w-4 h-4" />
+                  See the 4M Run <ArrowRight className="w-4 h-4" />
                 </a>
                 <a
                   href={`${DOCS_URL}/how-it-works/graph-enrichment`}
@@ -376,7 +456,7 @@ export function ContextmaxShowcase() {
 
               <div className="pt-5 border-t border-border/50 flex flex-wrap items-center gap-x-5 gap-y-3">
                 <span className="font-mono text-xs text-text-muted uppercase tracking-wider">
-                  Works locally over MCP with
+                  One build serves agents in
                 </span>
                 <ul className="flex flex-wrap items-center gap-x-5 gap-y-2">
                   {CLIENT_LOGOS.map((client) => (
@@ -399,52 +479,27 @@ export function ContextmaxShowcase() {
             </div>
 
             <aside
-              aria-label="Verified benchmark ledger"
+              aria-label="Measured run ledger"
               className="col-span-12 lg:col-span-5 min-w-0 lg:border-l lg:border-border lg:pl-8"
             >
               <div className="border border-border bg-surface p-6">
                 <h2 className="font-heading text-xl font-medium text-text mb-1">
-                  Verified Benchmark Ledger
+                  Measured on SourcePrep&rsquo;s Own Code
                 </h2>
-                <p className="text-xs text-text-muted mb-5">
-                  {data.frozen_benchmark.repo_label} &middot; {subqTotals.calls} SubQ calls +{' '}
-                  {scope.core_scope.est_millions}M live target
-                </p>
+                <p className="text-xs text-text-muted mb-5">{ledgerCaption}</p>
 
                 <dl className="divide-y divide-border border-t border-border">
-                  <div className="flex items-baseline justify-between gap-4 py-3">
-                    <dt className="text-xs text-text-muted">Savant context window</dt>
-                    <dd className="font-mono text-sm font-bold text-primary tabular-nums whitespace-nowrap">
-                      {fmtInt.format(data.meta.context_window)} tok
-                    </dd>
-                  </div>
-                  <div className="flex items-baseline justify-between gap-4 py-3">
-                    <dt className="text-xs text-text-muted">
-                      SourcePrep live core ({fmtInt.format(scope.core_scope.files)} files)
-                    </dt>
-                    <dd className="font-mono text-sm font-bold text-primary tabular-nums whitespace-nowrap">
-                      {scope.core_scope.est_millions}M tok &rarr; 1 pass
-                    </dd>
-                  </div>
-                  <div className="flex items-baseline justify-between gap-4 py-3">
-                    <dt className="text-xs text-text-muted">Full 15-stage SubQ build (0.8M frozen)</dt>
-                    <dd className="font-mono text-sm font-bold text-primary tabular-nums whitespace-nowrap">
-                      ${subqTotals.cost_usd.toFixed(2)} ({data.frozen_benchmark.subq_run.rate_limit_429_count} HTTP 429s)
-                    </dd>
-                  </div>
-                  <div className="flex items-baseline justify-between gap-4 py-3">
-                    <dt className="text-xs text-text-muted">Prefix cache reuse (clustering / audit)</dt>
-                    <dd className="font-mono text-sm font-bold text-primary tabular-nums whitespace-nowrap">
-                      {clusterCachePct}% / {auditCachePct}%
-                    </dd>
-                  </div>
-                  <div className="flex items-baseline justify-between gap-4 py-3">
-                    <dt className="text-xs text-text-muted">Audit cited-path existence</dt>
-                    <dd className="font-mono text-sm font-bold text-primary tabular-nums whitespace-nowrap">
-                      {grounding.audit_cited_path_accuracy_subq_pct}% (vs{' '}
-                      {grounding.audit_cited_path_accuracy_baseline_pct}%)
-                    </dd>
-                  </div>
+                  {ledgerRows.map((row) => (
+                    <div
+                      key={row.label}
+                      className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 py-3"
+                    >
+                      <dt className="text-xs text-text-muted">{row.label}</dt>
+                      <dd className="font-mono text-sm font-bold text-primary tabular-nums">
+                        {row.value}
+                      </dd>
+                    </div>
+                  ))}
                 </dl>
               </div>
             </aside>
@@ -456,10 +511,10 @@ export function ContextmaxShowcase() {
           >
             <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
               <a href="#window-ladder" className="hover:text-primary transition-colors">
-                <span className="text-primary/80 mr-1.5">01</span>4M Fracture
+                <span className="text-primary/80 mr-1.5">01</span>4M vs 128K
               </a>
               <a href="#architecture" className="hover:text-primary transition-colors">
-                <span className="text-primary/80 mr-1.5">02</span>Compile vs Chat
+                <span className="text-primary/80 mr-1.5">02</span>Why a Compiler
               </a>
               <a href="#telemetry" className="hover:text-primary transition-colors">
                 <span className="text-primary/80 mr-1.5">03</span>Telemetry
@@ -468,7 +523,7 @@ export function ContextmaxShowcase() {
                 <span className="text-primary/80 mr-1.5">04</span>Compiled Output
               </a>
               <a href="#blind-eval" className="hover:text-primary transition-colors">
-                <span className="text-primary/80 mr-1.5">05</span>Blind Audit
+                <span className="text-primary/80 mr-1.5">05</span>Blind Review
               </a>
               <a href="#reproduce" className="hover:text-primary transition-colors">
                 <span className="text-primary/80 mr-1.5">06</span>Reproduce &amp; Docs
@@ -494,19 +549,24 @@ export function ContextmaxShowcase() {
                 01 · WINDOW SCALING
               </span>
               <h2 className="font-heading text-2xl lg:text-3xl font-medium text-text leading-tight mb-4">
-                Why 4M Eliminates Chunk Fractures
+                The Same Build at 4M and at 128K
               </h2>
               <p className="font-sans text-sm text-text-muted leading-relaxed mb-4">
-                SourcePrep derives every stage&rsquo;s input budget, file-read depth, and batch
-                packing directly from the resolved model window in{' '}
+                SourcePrep sizes every stage from the model&rsquo;s window.{' '}
                 <code className="font-mono text-xs text-text bg-surface px-1 py-0.5 border border-border">
                   prompt_budget.py
-                </code>
-                .
+                </code>{' '}
+                sets how much of each file a stage reads, how many files share a request and how
+                much source the audit sees. We built SourcePrep&rsquo;s own code twice, once with
+                Savant&rsquo;s full window and once with Savant capped at 128K.
               </p>
               <p className="font-mono text-xs text-text-muted leading-relaxed mb-5">
-                Live core scope: {fmtInt.format(scope.core_scope.files)} files,{' '}
-                {scope.core_scope.megabytes} MB ({fmtTokens(scope.core_scope.est_tokens)} est. tok).
+                The ladder is arithmetic on today&rsquo;s repository:{' '}
+                {fmtInt.format(scope.core_scope.files)} files, est. {scope.core_scope.est_millions}M
+                tokens of source.
+                {flagshipRun?.files_indexed
+                  ? ` The two runs used a copy frozen at ${fmtInt.format(flagshipRun.files_indexed)} indexed files.`
+                  : ''}
               </p>
               <div className="flex flex-col gap-2 font-mono text-xs border-t border-border/50 pt-4">
                 <a
@@ -532,7 +592,9 @@ export function ContextmaxShowcase() {
                       {data.flagship.subq_run.project_name || 'SourcePrep Live Capture'}
                     </strong>
                     <span className="font-mono text-xs font-semibold px-2.5 py-1 border border-primary bg-background text-primary">
-                      Verified 3.5M Capture
+                      {flagshipLargestRequest > 0
+                        ? `Verified capture · largest request ${fmtTokens(flagshipLargestRequest)} tokens`
+                        : 'Verified capture'}
                     </span>
                   </div>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 border-t border-border pt-4">
@@ -540,38 +602,96 @@ export function ContextmaxShowcase() {
                       <strong className="block font-mono text-lg text-text tabular-nums">
                         {fmtTokens(data.flagship.subq_run.subq_totals.prompt_tokens)}
                       </strong>
-                      <span className="text-xs text-text-muted">SubQ 4M input tokens</span>
+                      <span className="text-xs text-text-muted">
+                        Savant input tokens in{' '}
+                        {fmtInt.format(data.flagship.subq_run.subq_totals.calls)} requests
+                      </span>
                     </div>
                     <div>
                       <strong className="block font-mono text-lg text-text tabular-nums">
                         {data.flagship.subq_run.subq_totals.cache_hit_pct}%
                       </strong>
-                      <span className="text-xs text-text-muted">Prefix cache hit rate</span>
+                      <span className="text-xs text-text-muted">
+                        of that input read from the prefix cache
+                      </span>
                     </div>
                     <div>
                       <strong className="block font-mono text-lg text-text tabular-nums">
                         ${data.flagship.subq_run.subq_totals.cost_usd.toFixed(2)}
                       </strong>
-                      <span className="text-xs text-text-muted">SubQ total run cost</span>
+                      <span className="text-xs text-text-muted">Savant cost of the build</span>
                     </div>
                     <div>
                       <strong className="block font-mono text-lg text-text tabular-nums">
                         {data.flagship.capped_run
-                          ? `${fmtInt.format(data.flagship.capped_run.all_totals.calls)} calls`
+                          ? fmtTokens(data.flagship.capped_run.subq_totals.prompt_tokens)
                           : 'N/A'}
                       </strong>
-                      <span className="text-xs text-text-muted">128K capped control</span>
+                      <span className="text-xs text-text-muted">
+                        Savant input with the window capped at 128K
+                      </span>
                     </div>
                   </div>
+                </div>
+              )}
+
+              {flagshipRun && (
+                <div className="mb-7">
+                  <h3 className="font-heading text-lg font-medium text-text mb-3">
+                    What the full window changed in the output
+                  </h3>
+                  <ul className="list-disc pl-5 space-y-2.5 text-sm text-text mb-4">
+                    <li>
+                      With the full window, the audit prompt carried{' '}
+                      <strong className="font-mono tabular-nums">615</strong> source files,
+                      line-numbered, in one 2.34M-token request. Capped at 128K, the audit prompt
+                      carried no source code.
+                    </li>
+                    <li>
+                      The full-window audit reports name{' '}
+                      <strong className="font-mono tabular-nums">185</strong> distinct functions,
+                      classes and variables, and 172 of them exist in the source. The capped
+                      run&rsquo;s reports name <strong className="font-mono tabular-nums">9</strong>.
+                    </li>
+                    <li>
+                      The full-window gap analysis ranks{' '}
+                      <strong className="font-mono tabular-nums">39</strong> gaps and draws seven
+                      dependency diagrams. Three of the capped run&rsquo;s four reports were cut at
+                      15,000 characters.
+                    </li>
+                    <li>
+                      We checked four of the full-window findings against the source and all four
+                      hold. In one,{' '}
+                      <code className="font-mono text-xs bg-surface px-1.5 py-0.5 border border-border break-all">
+                        api/routers/_llm_helpers.py
+                      </code>{' '}
+                      repeats the 58 lines of{' '}
+                      <code className="font-mono text-xs bg-surface px-1.5 py-0.5 border border-border break-all">
+                        services/pipeline/_model_resolution.py
+                      </code>{' '}
+                      and nothing imports it. In another, four roadmap mutations skip the
+                      per-project lock that{' '}
+                      <code className="font-mono text-xs bg-surface px-1.5 py-0.5 border border-border">
+                        update_node
+                      </code>{' '}
+                      takes.
+                    </li>
+                  </ul>
+                  <p className="border-l-2 border-text-muted pl-4 py-1 font-sans text-sm text-text-muted leading-relaxed">
+                    Disclosure: one run per configuration, so run-to-run variance is not separated
+                    from the window&rsquo;s effect. Some measures favour the capped run. Its audit
+                    cites fewer file paths and more of them resolve (98.5% against 93.3%), and its
+                    build took 104 minutes against 210.
+                  </p>
                 </div>
               )}
 
               {/* Clickable Fracture-Beam Stage */}
               <div className="border border-border bg-surface p-5 mb-6 space-y-3">
                 <div className="flex flex-wrap items-baseline justify-between gap-2 pb-3 border-b border-border/60 font-mono text-xs text-text-muted">
-                  <span>Click any window tier to inspect full compiler parameters</span>
+                  <span>Select a window to see the parameters SourcePrep derives from it</span>
                   <span>
-                    Target: {scope.core_scope.est_millions}M tok (
+                    Source to read: est. {scope.core_scope.est_millions}M tok (
                     {fmtInt.format(scope.core_scope.files)} files)
                   </span>
                 </div>
@@ -610,15 +730,15 @@ export function ContextmaxShowcase() {
                             isActive ? 'text-primary' : 'text-text-muted'
                           }`}
                         >
-                          {passes} {passes === 1 ? 'unbroken pass' : 'fractured passes'} &middot;{' '}
-                          {fmtTokens(tier.input_budget)} budget
+                          {passes === 1 ? 'fits in 1 request' : `needs ${passes} requests`} &middot;{' '}
+                          {fmtTokens(tier.input_budget)} input budget
                         </span>
                       </div>
 
                       <div
                         className="relative h-3 w-full bg-border/30 overflow-hidden"
                         role="img"
-                        aria-label={`${tier.label}: ${passes} ${passes === 1 ? 'pass' : 'passes'}`}
+                        aria-label={`${tier.label}: ${passes} ${passes === 1 ? 'request' : 'requests'}`}
                       >
                         <div
                           className={`h-full w-full origin-left ${
@@ -710,11 +830,11 @@ export function ContextmaxShowcase() {
                       </div>
                       <div>
                         <dt className="text-xs text-text-muted mb-1">
-                          Passes for {scope.core_scope.est_millions}M core repo
+                          Requests to read {scope.core_scope.est_millions}M tokens of source
                         </dt>
                         <dd className="font-mono text-sm font-semibold text-text tabular-nums">
                           {activeTier.core_passes_needed}{' '}
-                          {activeTier.core_passes_needed === 1 ? 'single pass' : 'chunked passes'}
+                          {activeTier.core_passes_needed === 1 ? 'request' : 'requests'}
                         </dd>
                       </div>
                       <div>
@@ -739,7 +859,7 @@ export function ContextmaxShowcase() {
           </div>
         </section>
 
-        {/* Chapter 2: Compile Once vs. Re-Sending 4M */}
+        {/* Chapter 2: Why a compiler (4M context per question vs per build) */}
         <section id="architecture" className="scroll-mt-14 border-b border-border py-16 md:py-20">
           <div className="grid grid-cols-12 gap-x-0 md:gap-x-8 lg:gap-x-12 gap-y-8 items-start">
             <div className="col-span-12 md:col-span-3 min-w-0">
@@ -747,12 +867,13 @@ export function ContextmaxShowcase() {
                 02 · ARCHITECTURE
               </span>
               <h2 className="font-heading text-2xl lg:text-3xl font-medium text-text leading-tight mb-4">
-                Compile Once vs. Re-Sending 4M
+                Why SourcePrep Spends the Window at Build Time
               </h2>
               <p className="font-sans text-sm text-text-muted leading-relaxed mb-5">
-                Raw chat wrappers burn a full multi-million-token prompt on every developer
-                question and serialize behind single-tenant concurrency limits. Compiling into SQLite
-                and vector graphs turns 4M sparse attention into shared team memory.
+                A 4M prompt per developer question is slow, and it is billed on every turn.
+                SourcePrep sends the repository through Savant once per build and stores what Savant
+                concluded. Each later agent query reads that result from local SQLite, so one
+                build&rsquo;s reasoning reaches every coding client a team runs.
               </p>
               <div className="flex flex-col gap-2 font-mono text-xs border-t border-border/50 pt-4">
                 <a
@@ -780,7 +901,7 @@ export function ContextmaxShowcase() {
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
                 <div className="border border-border bg-surface p-5">
                   <span className="block font-mono text-xs font-semibold text-primary mb-2">
-                    Phase 1 &mdash; AST + ONNX
+                    Phase 1 &middot; AST + ONNX
                   </span>
                   <h3 className="font-heading text-lg font-semibold text-text mb-2">
                     Structure First
@@ -793,24 +914,25 @@ export function ContextmaxShowcase() {
 
                 <div className="border border-primary bg-primary/[0.06] p-5">
                   <span className="block font-mono text-xs font-semibold text-primary mb-2">
-                    Phase 2 &mdash; Savant 4M
+                    Phase 2 &middot; Savant 4M
                   </span>
                   <h3 className="font-heading text-lg font-semibold text-text mb-2">
-                    Single-Pass Synthesis
+                    Whole-Repository Reasoning
                   </h3>
                   <p className="font-sans text-sm text-text-muted leading-relaxed">
-                    15 enrichment stages run through SourcePrep&rsquo;s 2D token + concurrency
+                    Seven of the build&rsquo;s 15 stages run on Savant: enrichment, group reasoning,
+                    clustering, deepening, atlas, concepts and the audit. A token-and-concurrency
                     scheduler and{' '}
                     <code className="font-mono text-xs text-text bg-background px-1 py-0.5 border border-border">
                       PrefixCacheGate
-                    </code>
-                    .
+                    </code>{' '}
+                    pace the requests.
                   </p>
                 </div>
 
                 <div className="border border-border bg-surface p-5">
                   <span className="block font-mono text-xs font-semibold text-primary mb-2">
-                    Phase 3 &mdash; Local SQLite MCP
+                    Phase 3 &middot; Local SQLite MCP
                   </span>
                   <h3 className="font-heading text-lg font-semibold text-text mb-2">
                     Local Agent Serving
@@ -830,60 +952,76 @@ export function ContextmaxShowcase() {
                         Dimension
                       </th>
                       <th scope="col" className="px-4 py-3.5 w-[37.5%]">
-                        Raw 4M Chat Wrapper
+                        4M context per question
                       </th>
                       <th scope="col" className="px-4 py-3.5 w-[37.5%]">
-                        SourcePrep Epistemic Compiler
+                        4M context per build (SourcePrep)
                       </th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border/60">
                     <tr>
                       <th scope="row" className="px-4 py-3.5 font-semibold text-text align-top">
-                        Cost over 100 agent queries
+                        Cost of 100 agent queries
                       </th>
                       <td className="px-4 py-3.5 text-text-muted align-top">
-                        100 &times; multi-million-token turns billed per question
+                        100 multi-million-token prompts
                       </td>
                       <td className="px-4 py-3.5 text-text bg-primary/[0.03] align-top">
-                        One compiled pass (<strong>${subqTotals.cost_usd.toFixed(2)}</strong> on
-                        0.8M frozen); subsequent MCP lookups spend 0 Savant tokens
+                        One build (<strong>${subqTotals.cost_usd.toFixed(2)}</strong> of Savant
+                        {telemetryRun.files_indexed
+                          ? ` on ${fmtInt.format(telemetryRun.files_indexed)} files`
+                          : ''}
+                        ). MCP lookups after it spend no Savant tokens
                       </td>
                     </tr>
                     <tr>
                       <th scope="row" className="px-4 py-3.5 font-semibold text-text align-top">
-                        Org concurrency limits
+                        Who gets the result
                       </th>
                       <td className="px-4 py-3.5 text-text-muted align-top">
-                        10 concurrent requests / 5M active input tokens stall simultaneous chats
+                        The one session that asked
                       </td>
                       <td className="px-4 py-3.5 text-text bg-primary/[0.03] align-top">
-                        2D scheduler paces background compilation; N concurrent coding agents read
-                        local SQLite without API calls
+                        Any MCP client, at whatever window its own model has: Claude Code, Cursor, VS Code,
+                        Windsurf, Gemini CLI
                       </td>
                     </tr>
                     <tr>
                       <th scope="row" className="px-4 py-3.5 font-semibold text-text align-top">
-                        Architectural continuity
+                        SubQ rate limits
                       </th>
                       <td className="px-4 py-3.5 text-text-muted align-top">
-                        Insights evaporate when the chat session closes
+                        Every open session draws on the same 10 concurrent requests and 5M input tokens a
+                        minute
                       </td>
                       <td className="px-4 py-3.5 text-text bg-primary/[0.03] align-top">
-                        Verified concepts, file anchors, antibodies, and blast-radius graphs persist
-                        across sessions and tools
+                        A scheduler holds the build inside both limits and lowers its concurrency when the
+                        API returns a 429
                       </td>
                     </tr>
                     <tr>
                       <th scope="row" className="px-4 py-3.5 font-semibold text-text align-top">
-                        Truncation behavior
+                        What persists
                       </th>
                       <td className="px-4 py-3.5 text-text-muted align-top">
-                        Silent file drops or ad-hoc grep slices when input exceeds budget
+                        The answer, until the session closes
                       </td>
                       <td className="px-4 py-3.5 text-text bg-primary/[0.03] align-top">
-                        Budget-derived packing with cut-answer retry and cited-path grounding
-                        verified against disk
+                        Concepts with file anchors, an audit, antibodies and a blast-radius graph in local
+                        SQLite
+                      </td>
+                    </tr>
+                    <tr>
+                      <th scope="row" className="px-4 py-3.5 font-semibold text-text align-top">
+                        When input exceeds the budget
+                      </th>
+                      <td className="px-4 py-3.5 text-text-muted align-top">
+                        Someone cuts the prompt, by hand or by retrieval
+                      </td>
+                      <td className="px-4 py-3.5 text-text bg-primary/[0.03] align-top">
+                        Packing is derived from the window, and an enrichment or group-reasoning answer that
+                        comes back cut is requested again
                       </td>
                     </tr>
                   </tbody>
@@ -901,19 +1039,23 @@ export function ContextmaxShowcase() {
                 03 · TELEMETRY
               </span>
               <h2 className="font-heading text-2xl lg:text-3xl font-medium text-text leading-tight mb-4">
-                2D Pacing &amp; Prefix Cache Telemetry
+                Savant Usage, Stage by Stage
               </h2>
               <p className="font-sans text-sm text-text-muted leading-relaxed mb-5">
-                Per-stage token usage recorded on the frozen 108-file Labor Ethics build with{' '}
+                Per-stage usage from the{' '}
+                {flagshipRun ? 'SourcePrep' : data.frozen_benchmark.repo_label} build, with{' '}
                 <code className="font-mono text-xs text-text bg-surface px-1 py-0.5 border border-border">
                   subq-savant-1.4
                 </code>{' '}
                 in the Deep reasoning slot.
+                {flagshipRun
+                  ? ' The audit sends one shared prefix four times, and three of those sends read 2.34M tokens from Savant\u2019s prefix cache.'
+                  : ''}
               </p>
 
               <div className="border border-border bg-surface p-4">
                 <h3 className="font-sans text-xs font-semibold text-text mb-3">
-                  SubQ 2D Scheduler Envelope
+                  SubQ limits the scheduler enforces
                 </h3>
                 <dl className="space-y-2 text-xs">
                   <div className="flex justify-between gap-2">
@@ -951,7 +1093,7 @@ export function ContextmaxShowcase() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border/50">
-                    {data.frozen_benchmark.subq_run.stages.map((st, idx) => (
+                    {telemetryRun.stages.map((st, idx) => (
                       <tr key={`${st.stage}-${st.model}-${idx}`}>
                         <td
                           className={`px-3 py-2.5 whitespace-nowrap ${
@@ -1025,10 +1167,9 @@ export function ContextmaxShowcase() {
               </div>
 
               <p className="mt-3 mb-6 font-sans text-xs text-text-muted">
-                Wall time: {data.frozen_benchmark.subq_run.wall_minutes} min &middot; 429 rate-limit
-                rejections: {data.frozen_benchmark.subq_run.rate_limit_429_count} &middot; Zero-output
-                stages: {data.frozen_benchmark.subq_run.zero_output_stages.length}. Note: 3 streams
-                stopped at legacy character caps had no usage record.
+                {flagshipRun
+                  ? `Wall time: ${telemetryRun.wall_minutes} min · ${fmtInt.format(subqTotals.calls)} Savant requests · Zero-output stages: ${telemetryRun.zero_output_stages.length}. The other model slots ran on a flat-rate plan, so their cost reads "plan".`
+                  : `Wall time: ${telemetryRun.wall_minutes} min · 429 rate-limit rejections: ${telemetryRun.rate_limit_429_count} · Zero-output stages: ${telemetryRun.zero_output_stages.length}. Note: 3 streams stopped at legacy character caps had no usage record.`}
               </p>
 
               <div className="border-t border-border/60 pt-5 space-y-3">
@@ -1074,9 +1215,14 @@ export function ContextmaxShowcase() {
                 04 · COMPILED ARTIFACTS
               </span>
               <h2 className="font-heading text-2xl lg:text-3xl font-medium text-text leading-tight mb-4">
-                Compiled Output Explorer
+                What an Agent Reads Instead of the Repository
               </h2>
-              <p className="font-sans text-sm text-text-muted leading-relaxed mb-5">
+              <p className="font-sans text-sm text-text-muted leading-relaxed mb-4">
+                A build&rsquo;s output is what coding agents query. These artifacts come from an
+                earlier Savant build of a 108-file repository: its atlas, its verified concepts, its
+                audit findings and the MCP payloads an agent receives.
+              </p>
+              <p className="font-mono text-xs text-text-muted leading-relaxed mb-5">
                 {data.artifacts.note}
               </p>
               <div className="flex flex-col gap-2 font-mono text-xs border-t border-border/50 pt-4">
@@ -1329,15 +1475,16 @@ export function ContextmaxShowcase() {
           <div className="grid grid-cols-12 gap-x-0 md:gap-x-8 lg:gap-x-12 gap-y-8 items-start">
             <div className="col-span-12 md:col-span-3 min-w-0">
               <span className="font-mono text-xs font-semibold uppercase tracking-widest text-primary block mb-3">
-                05 · ENGINEERING HONESTY
+                05 · BLIND REVIEW
               </span>
               <h2 className="font-heading text-2xl lg:text-3xl font-medium text-text leading-tight mb-4">
-                Blind Audit &amp; Bugs Fixed
+                Blind Review, and What Savant Made Us Fix
               </h2>
               <p className="font-sans text-sm text-text-muted leading-relaxed">
-                Two blinded reviewers checked {fmtInt.format(data.blind_eval.total_statements_checked)}{' '}
-                statements directly against frozen source files with X/Y labels swapped and model
-                names stripped.
+                Before the 4M run we built a 108-file repository on Savant and on a baseline model.
+                Two reviewers graded {fmtInt.format(data.blind_eval.total_statements_checked)}{' '}
+                statements against the source with the labels swapped and the model names removed.
+                Reading Savant&rsquo;s output that closely exposed five defects in our own pipeline.
               </p>
             </div>
 
@@ -1403,7 +1550,8 @@ export function ContextmaxShowcase() {
               </p>
 
               <h3 className="font-heading text-lg font-medium text-text mb-3">
-                Five pipeline defects caught by the SubQ comparison and fixed
+                Five SourcePrep defects the Savant comparison exposed, with the commits that fixed
+                them
               </h3>
               <ol className="list-decimal pl-5 space-y-2.5 text-sm text-text">
                 {data.blind_eval.fixes_triggered.map((fx) => (
@@ -1427,11 +1575,15 @@ export function ContextmaxShowcase() {
                 06 · REPRODUCE &amp; LINKS
               </span>
               <h2 className="font-heading text-2xl lg:text-3xl font-medium text-text leading-tight mb-4">
-                Run SourcePrep With SubQ Savant
+                Reproduce the Build
               </h2>
               <p className="font-sans text-sm text-text-muted leading-relaxed">
-                Point SourcePrep at the Subquadratic endpoint, compile the repository once, and
-                connect any MCP coding client to query the local graph.
+                SourcePrep is Apache-2.0. Add the Subquadratic endpoint, put{' '}
+                <code className="font-mono text-xs text-text bg-surface px-1 py-0.5 border border-border">
+                  subq-savant-1.4
+                </code>{' '}
+                in the Deep reasoning slot and run a build. Any MCP client can then query the
+                result.
               </p>
             </div>
 
@@ -1496,7 +1648,7 @@ export function ContextmaxShowcase() {
 
               <details className="border border-border bg-surface p-4">
                 <summary className="cursor-pointer font-sans text-sm font-semibold text-primary">
-                  Reproduce or refresh benchmark JSON from raw Phase 155 captures
+                  Regenerate the benchmark JSON from the two run captures
                 </summary>
                 <div className="pt-3 space-y-2">
                   <div className="flex items-center justify-between gap-2">

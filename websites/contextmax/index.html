@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>SourcePrep &times; SubQ Savant | 4M Context Epistemic Compiler</title>
-  <meta name="description" content="Compile 3.5M tokens of codebase once in SubQ Savant's 4M sparse-attention window, then query a persistent epistemic graph locally over MCP without re-sending the repository.">
+  <meta name="description" content="SourcePrep spends SubQ Savant's 4M window at build time. It reads a codebase through subq-savant-1.4 and compiles an atlas, design concepts and an audit that any coding agent queries locally over MCP.">
 
   <link rel="icon" href="./assets/favicon.ico" sizes="any">
   <link rel="icon" type="image/png" sizes="32x32" href="./assets/favicon-32x32.png">
@@ -14,19 +14,19 @@
 
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://sourceprep.io/contextmax/">
-  <meta property="og:title" content="SourcePrep &times; SubQ Savant | Compile 3.5M Tokens Once">
-  <meta property="og:description" content="Compile 3.5M tokens of codebase once in SubQ Savant's 4M window, then serve grounded answers, blast radius, and verified design concepts locally over MCP.">
+  <meta property="og:title" content="SourcePrep &times; SubQ Savant | 4M Context, Compiled for Coding Agents">
+  <meta property="og:description" content="A 15-stage build reads a codebase through SubQ Savant's 4M window and compiles it into a local knowledge graph. Measured on SourcePrep's own 1,076 files: 680 Savant requests, the largest 2.34M tokens.">
   <meta property="og:image" content="https://sourceprep.io/contextmax/assets/og-card.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="SourcePrep x SubQ Savant 4M context fracture beam comparison showing 1 pass at 4M vs 32 passes at 128K">
+  <meta property="og:image:alt" content="SourcePrep x SubQ Savant share card comparing the largest request of one build at Savant's full 4M window and with the window capped at 128K">
 
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:site" content="@SourcePrep">
-  <meta name="twitter:title" content="SourcePrep &times; SubQ Savant | Compile 3.5M Tokens Once">
-  <meta name="twitter:description" content="One 4M Savant pass compiles structural architecture, design concepts, and audit findings into a local SQLite + vector graph served over MCP.">
+  <meta name="twitter:title" content="SourcePrep &times; SubQ Savant | 4M Context, Compiled for Coding Agents">
+  <meta name="twitter:description" content="One Savant build compiles a codebase into a local graph that Claude Code, Cursor and other MCP clients query without re-sending the source.">
   <meta name="twitter:image" content="https://sourceprep.io/contextmax/assets/og-card.png">
-  <meta name="twitter:image:alt" content="SourcePrep x SubQ Savant 4M context benchmark summary">
+  <meta name="twitter:image:alt" content="SourcePrep x SubQ Savant share card comparing the largest request of one build at Savant's full 4M window and with the window capped at 128K">
 
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -46,11 +46,11 @@
         </div>
       </a>
       <nav aria-label="Page sections" class="masthead-nav">
-        <a href="#window-ladder">4M Fracture</a>
-        <a href="#architecture">Compile vs Chat</a>
+        <a href="#window-ladder">4M vs 128K</a>
+        <a href="#architecture">Why a Compiler</a>
         <a href="#telemetry">Telemetry</a>
         <a href="#artifacts">Compiled Output</a>
-        <a href="#blind-eval">Blind Audit</a>
+        <a href="#blind-eval">Blind Review</a>
         <a href="#reproduce">Reproduce</a>
       </nav>
     </div>
@@ -61,16 +61,16 @@
     <section class="hero" aria-labelledby="hero-title">
       <div class="hero-grid">
         <div class="hero-lead">
-          <h1 id="hero-title">Compile 3.5M tokens once in SubQ Savant. Query locally over MCP.</h1>
+          <h1 id="hero-title">Leverage 4M context from your entire codebase to build a compact epistemological framework for agents to instantly understand.</h1>
           <p class="hero-copy">
-            Long-context coding agents usually re-send megabytes of source code on every chat turn. SourcePrep runs one 15-stage compilation pass across Rust tree-sitter structure, local ONNX embeddings, and <code>subq-savant-1.4</code>, then serves grounded answers, blast radius, and verified design concepts locally over MCP without re-sending the repository.
+            SourcePrep is a codebase compiler with <code>subq-savant-1.4</code> as its reasoning stage. A build sends the repository through Savant, in requests as large as 2.34M tokens, and stores what Savant concluded as an atlas, design concepts and an audit. Claude Code, Cursor and other MCP clients then read those answers from local SQLite, whatever window their own model has.
           </p>
           <div class="hero-actions">
-            <a class="btn-primary" href="#artifacts">Inspect Compiled Output</a>
-            <a class="btn-secondary" href="#reproduce">Run With SubQ API</a>
+            <a class="btn-primary" href="#window-ladder">See the 4M Run</a>
+            <a class="btn-secondary" href="#reproduce">Reproduce the Build</a>
           </div>
           <div class="client-strip" aria-label="Compatible MCP coding clients">
-            <span class="client-strip-label">Works locally over MCP with</span>
+            <span class="client-strip-label">One build serves agents in</span>
             <ul class="client-logos">
               <li><img src="./assets/logos/claude.svg" alt="" width="18" height="18"><span>Claude Code</span></li>
               <li><img src="./assets/logos/cursor-black.svg" alt="" width="16" height="18"><span>Cursor</span></li>
@@ -81,29 +81,33 @@
           </div>
         </div>
 
-        <aside class="hero-ledger" aria-label="Verified benchmark ledger">
-          <h2 class="ledger-heading">Verified Benchmark Ledger</h2>
-          <p class="ledger-caption" id="hero-ledger-caption">Loading captured benchmark data...</p>
+        <aside class="hero-ledger" aria-label="Measured run ledger">
+          <h2 class="ledger-heading">Measured on SourcePrep's Own Code</h2>
+          <p class="ledger-caption" id="hero-ledger-caption">Loading the captured run...</p>
           <dl class="ledger-rows" id="hero-ledger-rows">
             <div class="ledger-row">
               <dt>Savant context window</dt>
               <dd>4,194,304 tok</dd>
             </div>
             <div class="ledger-row">
-              <dt>SourcePrep live core scope</dt>
-              <dd>3.51M tok &rarr; 1 pass</dd>
+              <dt>Largest single request</dt>
+              <dd>2,343,604 tok</dd>
             </div>
             <div class="ledger-row">
-              <dt>Full 15-stage SubQ build (0.8M frozen)</dt>
-              <dd>$0.77 (0 HTTP 429s)</dd>
+              <dt>Requests larger than a 128K window</dt>
+              <dd>33 of 680</dd>
             </div>
             <div class="ledger-row">
-              <dt>Prefix cache reuse (clustering / audit)</dt>
-              <dd>76.8% / 75.0%</dd>
+              <dt>Savant input, whole build</dt>
+              <dd>43.74M tok (60.1% cached)</dd>
             </div>
             <div class="ledger-row">
-              <dt>Audit cited-path existence</dt>
-              <dd>97.8% (vs 92.1%)</dd>
+              <dt>Savant cost, 15-stage build</dt>
+              <dd>$3.03</dd>
+            </div>
+            <div class="ledger-row">
+              <dt>Same build, Savant capped at 128K</dt>
+              <dd>94.7K tok largest &middot; $1.31</dd>
             </div>
           </dl>
         </aside>
@@ -114,9 +118,9 @@
     <section id="window-ladder" class="plate-section" aria-labelledby="ladder-heading">
       <div class="section-grid">
         <div class="rail-col">
-          <h2 id="ladder-heading" class="rail-title">Why 4M Eliminates Chunk Fractures</h2>
+          <h2 id="ladder-heading" class="rail-title">The Same Build at 4M and at 128K</h2>
           <p class="rail-copy">
-            SourcePrep derives every stage's input budget, file-read depth, and batch packing directly from the resolved model window in <code>prompt_budget.py</code>. On SourcePrep's own live repository, shrinking the window cleaves one cohesive compilation pass into dozens of disconnected slices.
+            SourcePrep sizes every stage from the model's window. <code>prompt_budget.py</code> sets how much of each file a stage reads, how many files share a request and how much source the audit sees. We built SourcePrep's own code twice, once with Savant's full window and once with Savant capped at 128K.
           </p>
           <p class="rail-note" id="scope-summary-note"></p>
         </div>
@@ -124,7 +128,18 @@
         <div class="stage-col">
           <div id="live-flagship-callout" hidden></div>
 
-          <div class="fracture-stage" id="fracture-stage" aria-label="Interactive pass-fracture beam comparison">
+          <div class="evidence-block" aria-labelledby="evidence-heading">
+            <h3 id="evidence-heading" class="subhead">What the full window changed in the output</h3>
+            <ul class="evidence-list">
+              <li>With the full window, the audit prompt carried <strong>615</strong> source files, line-numbered, in one 2.34M-token request. Capped at 128K, the audit prompt carried no source code.</li>
+              <li>The full-window audit reports name <strong>185</strong> distinct functions, classes and variables, and 172 of them exist in the source. The capped run's reports name <strong>9</strong>.</li>
+              <li>The full-window gap analysis ranks <strong>39</strong> gaps and draws seven dependency diagrams. Three of the capped run's four reports were cut at 15,000 characters.</li>
+              <li>We checked four of the full-window findings against the source and all four hold. In one, <code>api/routers/_llm_helpers.py</code> repeats the 58 lines of <code>services/pipeline/_model_resolution.py</code> and nothing imports it. In another, four roadmap mutations skip the per-project lock that <code>update_node</code> takes.</li>
+            </ul>
+            <p class="evidence-note">Disclosure: one run per configuration, so run-to-run variance is not separated from the window's effect. Some measures favour the capped run. Its audit cites fewer file paths and more of them resolve (98.5% against 93.3%), and its build took 104 minutes against 210.</p>
+          </div>
+
+          <div class="fracture-stage" id="fracture-stage" aria-label="Requests needed to read the repository's source at each window size">
             <!-- Hydrated by app.js -->
           </div>
 
@@ -140,30 +155,30 @@
       </div>
     </section>
 
-    <!-- Compile Once vs 4M Chat Wrapper -->
+    <!-- Why a compiler: 4M context per question vs per build -->
     <section id="architecture" class="plate-section" aria-labelledby="arch-heading">
       <div class="section-grid">
         <div class="rail-col">
-          <h2 id="arch-heading" class="rail-title">Compile Once vs. Re-Sending 4M</h2>
+          <h2 id="arch-heading" class="rail-title">Why SourcePrep Spends the Window at Build Time</h2>
           <p class="rail-copy">
-            Raw chat wrappers burn a full multi-million-token prompt on every developer question and serialize behind single-tenant concurrency limits. Compiling the repository into SQLite and vector graphs turns 4M sparse attention into shared persistent team memory.
+            A 4M prompt per developer question is slow, and it is billed on every turn. SourcePrep sends the repository through Savant once per build and stores what Savant concluded. Each later agent query reads that result from local SQLite, so one build's reasoning reaches every coding client a team runs.
           </p>
         </div>
 
         <div class="stage-col">
           <div class="pipeline-strip" aria-label="Three-phase SourcePrep architecture">
             <div class="pipeline-step">
-              <span class="step-tag">Phase 1 &mdash; AST + ONNX</span>
+              <span class="step-tag">Phase 1 &middot; AST + ONNX</span>
               <h3>Structure First</h3>
               <p>Rust tree-sitter AST, call/import graph, and local ONNX embeddings build the dependency skeleton with zero LLM tokens.</p>
             </div>
             <div class="pipeline-step pipeline-step-primary">
-              <span class="step-tag">Phase 2 &mdash; Savant 4M</span>
-              <h3>Single-Pass Synthesis</h3>
-              <p>15 enrichment stages run through SourcePrep's 2D token + concurrency scheduler and <code>PrefixCacheGate</code>.</p>
+              <span class="step-tag">Phase 2 &middot; Savant 4M</span>
+              <h3>Whole-Repository Reasoning</h3>
+              <p>Seven of the build's 15 stages run on Savant: enrichment, group reasoning, clustering, deepening, atlas, concepts and the audit. A token-and-concurrency scheduler and <code>PrefixCacheGate</code> pace the requests.</p>
             </div>
             <div class="pipeline-step">
-              <span class="step-tag">Phase 3 &mdash; Local SQLite MCP</span>
+              <span class="step-tag">Phase 3 &middot; Local SQLite MCP</span>
               <h3>Local Agent Serving</h3>
               <p>Compiled Atlas, design concepts, and structural audits stay local in SQLite for every agent query over stdio or HTTP MCP.</p>
             </div>
@@ -174,30 +189,35 @@
               <thead>
                 <tr>
                   <th scope="col">Dimension</th>
-                  <th scope="col">Raw 4M Chat Wrapper</th>
-                  <th scope="col">SourcePrep Epistemic Compiler</th>
+                  <th scope="col">4M context per question</th>
+                  <th scope="col">4M context per build (SourcePrep)</th>
                 </tr>
               </thead>
               <tbody>
                 <tr>
-                  <th scope="row">Cost over 100 agent queries</th>
-                  <td>100 &times; multi-million-token turns billed per question</td>
-                  <td class="cell-primary">One compiled pass (<strong>$0.77</strong> on 0.8M frozen); subsequent MCP lookups spend 0 Savant tokens</td>
+                  <th scope="row">Cost of 100 agent queries</th>
+                  <td>100 multi-million-token prompts</td>
+                  <td class="cell-primary" id="arch-cost-cell">One build (<strong>$3.03</strong> of Savant on 1,076 files). MCP lookups after it spend no Savant tokens</td>
                 </tr>
                 <tr>
-                  <th scope="row">Org concurrency limits</th>
-                  <td>10 concurrent requests / 5M active input tokens stall simultaneous chats</td>
-                  <td class="cell-primary">2D scheduler paces background compilation; N concurrent coding agents read local SQLite without API calls</td>
+                  <th scope="row">Who gets the result</th>
+                  <td>The one session that asked</td>
+                  <td class="cell-primary">Any MCP client, at whatever window its own model has: Claude Code, Cursor, VS Code, Windsurf, Gemini CLI</td>
                 </tr>
                 <tr>
-                  <th scope="row">Architectural continuity</th>
-                  <td>Insights evaporate when the chat session closes</td>
-                  <td class="cell-primary">Verified concepts, file anchors, antibodies, and blast-radius graphs persist across sessions and tools</td>
+                  <th scope="row">SubQ rate limits</th>
+                  <td>Every open session draws on the same 10 concurrent requests and 5M input tokens a minute</td>
+                  <td class="cell-primary">A scheduler holds the build inside both limits and lowers its concurrency when the API returns a 429</td>
                 </tr>
                 <tr>
-                  <th scope="row">Truncation behavior</th>
-                  <td>Silent file drops or ad-hoc grep slices when input exceeds budget</td>
-                  <td class="cell-primary">Budget-derived packing with cut-answer retry and cited-path grounding verified against disk</td>
+                  <th scope="row">What persists</th>
+                  <td>The answer, until the session closes</td>
+                  <td class="cell-primary">Concepts with file anchors, an audit, antibodies and a blast-radius graph in local SQLite</td>
+                </tr>
+                <tr>
+                  <th scope="row">When input exceeds the budget</th>
+                  <td>Someone cuts the prompt, by hand or by retrieval</td>
+                  <td class="cell-primary">Packing is derived from the window, and an enrichment or group-reasoning answer that comes back cut is requested again</td>
                 </tr>
               </tbody>
             </table>
@@ -210,12 +230,12 @@
     <section id="telemetry" class="plate-section" aria-labelledby="telemetry-heading">
       <div class="section-grid">
         <div class="rail-col">
-          <h2 id="telemetry-heading" class="rail-title">2D Pacing &amp; Prefix Cache Telemetry</h2>
-          <p class="rail-copy">
-            Per-stage token usage recorded on the frozen 108-file Labor Ethics build with <code>subq-savant-1.4</code> in the Deep reasoning slot.
+          <h2 id="telemetry-heading" class="rail-title">Savant Usage, Stage by Stage</h2>
+          <p class="rail-copy" id="telemetry-rail-copy">
+            Per-stage usage from the SourcePrep build, with <code>subq-savant-1.4</code> in the Deep reasoning slot. The audit sends one shared prefix four times, and three of those sends read 2.34M tokens from Savant's prefix cache.
           </p>
           <div class="scheduler-spec" aria-label="SubQ API rate limits enforced by scheduler">
-            <h3>SubQ 2D Scheduler Envelope</h3>
+            <h3>SubQ limits the scheduler enforces</h3>
             <dl class="spec-list">
               <div><dt>Concurrent requests</dt><dd>10 max</dd></div>
               <div><dt>Concurrent input</dt><dd>5,000,000 tok</dd></div>
@@ -252,10 +272,11 @@
     <section id="artifacts" class="plate-section" aria-labelledby="artifacts-heading">
       <div class="section-grid">
         <div class="rail-col">
-          <h2 id="artifacts-heading" class="rail-title">Compiled Output Explorer</h2>
-          <p class="rail-copy" id="artifacts-note">
-            Real artifacts compiled by SubQ Savant on the frozen Labor Ethics snapshot and served locally over MCP.
+          <h2 id="artifacts-heading" class="rail-title">What an Agent Reads Instead of the Repository</h2>
+          <p class="rail-copy">
+            A build's output is what coding agents query. These artifacts come from an earlier Savant build of a 108-file repository: its atlas, its verified concepts, its audit findings and the MCP payloads an agent receives.
           </p>
+          <p class="rail-note" id="artifacts-note"></p>
         </div>
 
         <div class="stage-col">
@@ -288,16 +309,16 @@
     <section id="blind-eval" class="plate-section" aria-labelledby="blind-heading">
       <div class="section-grid">
         <div class="rail-col">
-          <h2 id="blind-heading" class="rail-title">Blind Audit &amp; Bugs Fixed</h2>
+          <h2 id="blind-heading" class="rail-title">Blind Review, and What Savant Made Us Fix</h2>
           <p class="rail-copy">
-            Two blinded reviewers checked 1,478 statements directly against frozen source files with X/Y labels swapped and model names stripped.
+            Before the 4M run we built a 108-file repository on Savant and on a baseline model. Two reviewers graded 1,478 statements against the source with the labels swapped and the model names removed. Reading Savant's output that closely exposed five defects in our own pipeline.
           </p>
         </div>
 
         <div class="stage-col">
           <div class="blind-grid" id="blind-metrics"></div>
           <div class="confound-box" id="blind-confound"></div>
-          <h3 class="subhead">Five pipeline defects caught by the SubQ comparison and fixed</h3>
+          <h3 class="subhead">Five SourcePrep defects the Savant comparison exposed, with the commits that fixed them</h3>
           <ol class="fixes-list" id="fixes-list"></ol>
         </div>
       </div>
@@ -307,9 +328,9 @@
     <section id="reproduce" class="plate-section plate-last" aria-labelledby="repro-heading">
       <div class="section-grid">
         <div class="rail-col">
-          <h2 id="repro-heading" class="rail-title">Run SourcePrep With SubQ Savant</h2>
+          <h2 id="repro-heading" class="rail-title">Reproduce the Build</h2>
           <p class="rail-copy">
-            Point SourcePrep at the Subquadratic endpoint, compile the repository once, and connect any MCP coding client to query the local graph.
+            SourcePrep is Apache-2.0. Add the Subquadratic endpoint, put <code>subq-savant-1.4</code> in the Deep reasoning slot and run a build. Any MCP client can then query the result.
           </p>
         </div>
 
@@ -343,13 +364,15 @@ Concurrency  : Auto (10 req / 5M tok ceiling)</code></pre>
           </div>
 
           <details class="repro-details">
-            <summary>Reproduce or refresh <code>showcase_data.json</code> from raw Phase 155 captures</summary>
+            <summary>Regenerate <code>showcase_data.json</code> from the two run captures</summary>
             <div class="repro-details-body">
               <div class="code-head">
                 <span>Deterministic exporter command</span>
                 <button type="button" class="copy-btn" data-copy-target="code-exporter">Copy</button>
               </div>
-              <pre class="code-block" id="code-exporter"><code>python3 tools/p155_contextmax_export.py --sourceprep-scope-report</code></pre>
+              <pre class="code-block" id="code-exporter"><code>python3 tools/p155_contextmax_export.py \
+  --flagship-subq tests/eval/results/p155_subq_benchmark/SourcePrepFrozen_subq-large_2026-12-17 \
+  --flagship-capped tests/eval/results/p155_subq_benchmark/SourcePrepFrozen_subq-128k_2026-12-17</code></pre>
             </div>
           </details>
         </div>
