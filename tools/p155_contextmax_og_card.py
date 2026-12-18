@@ -42,8 +42,7 @@ FONTS_HREF = (
 )
 
 HEADLINE = (
-    "With SubQ Savant, SourcePrep reads your codebase in 4M context and builds a compact "
-    "epistemic framework for agents."
+    "Read the whole codebase once at 4M. Query it locally in any coding agent."
 )
 
 CARD_CSS = """
@@ -177,7 +176,7 @@ def build_card_html(figures: dict[str, Any], logo_path: Path) -> str:
          f"Savant input in {figures['requests']:,} requests"),
         (f"{figures['cache_hit_pct']}% cached", "Input read from the prefix cache"),
         (f"{figures['requests_over_128k']:,} requests", "Larger than a 128K window"),
-        (f"${figures['cost_usd']:.2f}", f"Savant cost, 15 stages, {files} files"),
+        (f"${figures['cost_usd']:.2f}", f"Savant cost across {files} files"),
     ]
     stats_html = "\n".join(
         f'    <div class="stat"><strong>{html.escape(value)}</strong>'
@@ -200,7 +199,7 @@ def build_card_html(figures: dict[str, Any], logo_path: Path) -> str:
       <img src="data:image/png;base64,{logo_b64}" alt="">
       <div>
         <div class="brand-name">SourcePrep &times; SubQ Savant</div>
-        <div class="brand-sub">{window:,}-Token Epistemic Compiler</div>
+        <div class="brand-sub">{window:,}-Token Codebase Indexer</div>
       </div>
     </div>
     <div class="pill">#BuiltWithSavant &middot; @subquadratic</div>

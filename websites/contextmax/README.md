@@ -12,35 +12,36 @@ python3 -m http.server --directory websites/contextmax 8765
 
 Open `http://127.0.0.1:8765/`.
 
+## Page Structure
+
+1. **Hero Plate**: Shared headline, concise 3-sentence lead, MCP client strip, and 4-row Hero Ledger hydrated from `flagship.subq_run` / `flagship.capped_run`.
+2. **01 &middot; How SourcePrep Works (`#how-it-works`)**: 3 plain-English steps beside a vanilla HTML/CSS/JS Claude Desktop demo (`verify_webhook_token`, `prep_impact`, `prep_observe` `[STALE]` note, Play/Replay button, `prefers-reduced-motion` support) and a 3-card build-once pipeline strip.
+3. **02 &middot; 4M vs 128K Benchmark (`#4m-vs-128k`)**: Four verified output differences (`615` priority source files, `185`/`172` vs `9`/`7` symbols, `39` gaps + `8` ASCII dependency diagrams, `_llm_helpers.py` &amp; `roadmap.py` findings), compact 5-row comparison table, and 2-sentence disclosure written directly in `index.html` from `docs/Phase155_UltraLongContextScaling/15_CONTEXTMAX_COMPETITION_PLAN_2026-12-17.md`.
+4. **03 &middot; Telemetry (`#telemetry`)**: The 7 Savant stages (`is_subq && prompt_tokens > 0`) plus `SubQ Savant total`, with `Peak prompt` and inline cache-% progress bars in the Cached column, and a 1-sentence footnote computed from `all_totals - subq_totals`.
+5. **04 &middot; Compiled Output (`#artifacts`)**: 4 ARIA tabs hydrated from `showcase_data.json` (`Codebase Atlas`, top 3 `Design Concepts`, `Audit Findings` with Critical/Warning/Info counts and top 3 findings, and `MCP Payloads`).
+6. **05 &middot; Reproduce (`#reproduce`)**: SubQ Endpoint Profile, MCP Client Connection (`["mcp"]` with auto-detect and direct-mode note), collapsible exporter command, and repository/docs/research links.
+
 ## Refresh Benchmark Data
 
-Re-export live repository scope (`prompt_budget.py`) and captured Phase 155 metrics without editing HTML:
-
-```bash
-.venv/bin/python tools/p155_contextmax_export.py --sourceprep-scope-report
-```
-
-Once a live `>3M` SourcePrep self-index run and a `128K` capped control complete, pass `--flagship-subq` and `--flagship-capped`:
+Export flagship SourcePrep captures (`--flagship-subq` and `--flagship-capped`) into `websites/contextmax/data/showcase_data.json` and `websites/apps/marketing/src/config/contextmaxData.json`:
 
 ```bash
 .venv/bin/python tools/p155_contextmax_export.py \
-  --flagship-subq <subq-capture-dir> \
-  --flagship-capped <128k-capture-dir>
+  --flagship-subq tests/eval/results/p155_subq_benchmark/SourcePrepFrozen_subq-large_2026-12-17 \
+  --flagship-capped tests/eval/results/p155_subq_benchmark/SourcePrepFrozen_subq-128k_2026-12-17
 ```
 
-When `flagship.status` is `"complete"`, `app.js` reads the hero ledger, the metrics card above the ladder and the stage-by-stage usage table from the flagship run; without it they fall back to the 108-file Labor Ethics run. The exporter writes three fields for this: `files_indexed` on each run (from the capture's `atlas.json`), and `largest_request_tokens` and `requests_over_128k` in `subq_totals`. The ladder itself is arithmetic on the live repository (`sourceprep_scope`), and the page labels it as an estimate.
-
-The four findings and the counts in "What the full window changed in the output" are written into `index.html`, not read from the JSON. They come from `docs/Phase155_UltraLongContextScaling/15_CONTEXTMAX_COMPETITION_PLAN_2026-12-17.md` (Arm B result and comparison); change them there and here together.
+When `flagship.status` is `"complete"`, `app.js` hydrates the Hero Ledger and the 7-stage Savant Telemetry table from `flagship.subq_run` (and `flagship.capped_run` for the 4M vs 128K cost row), falling back to `frozen_benchmark.subq_run` otherwise.
 
 ## OpenGraph / Canonical URL Configuration
 
-The share card is rendered from the same data, with the page's headline and the flagship figures:
+The share card is rendered from the same data, with the shared headline and the flagship figures:
 
 ```bash
 python3 tools/p155_contextmax_og_card.py
 ```
 
-It writes `assets/og-card.png` and the marketing site's copy, `websites/apps/marketing/public/images/og-contextmax.png`. It needs Playwright with Chromium and network access to Google Fonts, and it writes nothing when a font fails to load or the text does not fit. The headline is repeated in the script (`HEADLINE`); change it there, in `index.html` and in `ContextmaxShowcase.tsx` together.
+It writes `assets/og-card.png` and the marketing site's copy, `websites/apps/marketing/public/images/og-contextmax.png`. It needs Playwright with Chromium and network access to Google Fonts, and it writes nothing when a font fails to load or the text does not fit. The headline (`Read the whole codebase once at 4M. Query it locally in any coding agent.`) is shared across `HEADLINE` in `tools/p155_contextmax_og_card.py`, `websites/contextmax/index.html`, and `websites/apps/marketing/src/components/broadsheet/ContextmaxShowcase.tsx`; update all three together if it changes.
 
 `index.html` currently declares `https://sourceprep.io/contextmax/` for `og:url`, `og:image`, and `twitter:image`. If you deploy this directory under a different custom origin (for example a `*.pages.dev` or `*.netlify.app` preview URL), update those three URLs in `websites/contextmax/index.html` before publishing so X card scrapers resolve `assets/og-card.png` from the live host.
 

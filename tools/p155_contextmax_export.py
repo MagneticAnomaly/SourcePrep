@@ -349,13 +349,17 @@ def _summarize_capture(cap_dir: Path) -> dict[str, Any]:
     }
 
 
-def _extract_artifacts(cap_dir: Path) -> dict[str, Any]:
+def _extract_artifacts(cap_dir: Path, *, is_flagship: bool = False) -> dict[str, Any]:
     snap = cap_dir / "sourceprep_snapshot"
     atlas_raw = _read_json(snap / "atlas.json")
     concepts_raw = _read_json(cap_dir / "concepts.json")
     findings_raw = _read_json(cap_dir / "audit_findings.json")
 
-    atlas_text = repair_pre_utf8_fix_mojibake(str(atlas_raw.get("content") or ""))
+    def _clean(text: Any) -> str:
+        raw = str(text or "")
+        return raw if is_flagship else repair_pre_utf8_fix_mojibake(raw)
+
+    atlas_text = _clean(atlas_raw.get("content"))
 
     concepts_list = []
     for c in concepts_raw.get("concepts") or []:
@@ -376,10 +380,10 @@ def _extract_artifacts(cap_dir: Path) -> dict[str, Any]:
                 )
         concepts_list.append(
             {
-                "title": repair_pre_utf8_fix_mojibake(str(c.get("title") or "")),
+                "title": _clean(c.get("title")),
                 "category": c.get("category") or "architecture",
                 "confidence": c.get("confidence"),
-                "content": repair_pre_utf8_fix_mojibake(str(c.get("content") or ""))[:420],
+                "content": _clean(c.get("content"))[:420],
                 "anchors": anchors,
                 "anchor_count": len(c.get("anchors") or []),
             }
@@ -397,25 +401,36 @@ def _extract_artifacts(cap_dir: Path) -> dict[str, Any]:
                 "severity": f.get("severity"),
                 "analyzer": f.get("analyzer"),
                 "category": f.get("category"),
-                "title": repair_pre_utf8_fix_mojibake(str(f.get("title") or "")),
-                "description": repair_pre_utf8_fix_mojibake(str(f.get("description") or ""))[:320],
+                "title": _clean(f.get("title")),
+                "description": _clean(f.get("description"))[:320],
                 "file_paths": (f.get("file_paths") or [])[:5],
             }
         )
 
-    return {
-        "note": (
+    file_count = atlas_raw.get("file_count")
+    if is_flagship:
+        file_label = f"{file_count:,}-file " if isinstance(file_count, int) else ""
+        note = (
+            f"Artifacts below were compiled by SubQ Savant 1.4 during the 4M-window build "
+            f"of the frozen {file_label}SourcePrep repository."
+        )
+    else:
+        note = (
             "Artifacts below were compiled by SubQ Savant 1.4 on the frozen 108-file Labor Ethics snapshot "
             "(display mojibake from the pre-0c75e0c1 stream capture normalized for readability)."
-        ),
+        )
+
+    return {
+        "note": note,
         "atlas": {
-            "file_count": atlas_raw.get("file_count"),
+            "file_count": file_count,
             "module_count": atlas_raw.get("module_count"),
             "char_count": atlas_raw.get("char_count"),
             "segments": atlas_raw.get("segment_ids") or [],
             "content": atlas_text,
         },
         "concepts": concepts_list[:8],
+        "active_concept_count": len(concepts_list),
         "audit": {
             "severity_counts": findings_raw.get("severity_counts") or {},
             "total_finding_count": findings_raw.get("total_finding_count"),
@@ -506,40 +521,64 @@ def _extract_blind_eval(cap_dir: Path) -> dict[str, Any]:
     }
 
 
-def _build_mcp_previews(artifacts: dict[str, Any]) -> list[dict[str, Any]]:
-    first_concept = (artifacts.get("concepts") or [{}])[0]
-    first_finding = (artifacts.get("audit", {}).get("findings") or [{}])[0]
+def _build_mcp_previews(artifacts: dict[str, Any], *, is_flagship: bool = False) -> list[dict[str, Any]]:
+    concepts = artifacts.get("concepts") or [{}]
+    findings = artifacts.get("audit", {}).get("findings") or []
+    if is_flagship:
+        concept_query = "pipeline stages"
+        query_terms = concept_query.split()
+        matched_concept = next(
+            (
+                c for c in concepts
+                if all(
+                    term in f"{c.get('title', '')} {c.get('content', '')}".lower()
+                    for term in query_terms
+                )
+            ),
+            concepts[0],
+        )
+        concepts_latency = "Local SQLite FTS5 + vector lookup (zero LLM tokens)"
+        audit_latency = "Local trace graph + audit index read (zero LLM tokens)"
+    else:
+        concept_query = "region pack validation"
+        matched_concept = concepts[0]
+        concepts_latency = "Local FTS5 + vector lookup (95.0% verified file anchors)"
+        audit_latency = "Local trace graph + audit index read (97.8% cited-path existence)"
+
     return [
         {
             "tool": "prep()",
-            "latency_note": "Local SQLite index read (zero Savant tokens burned)",
-            "description": "Returns workspace map, module boundaries, hub files, and active alerts compiled during the 4M pass.",
+            "latency_note": "Local index read (zero LLM tokens)",
+            "description": "Returns workspace map, module boundaries, hub files, and index counts compiled during the 4M build.",
             "payload": {
                 "file_count": artifacts["atlas"].get("file_count"),
                 "module_count": artifacts["atlas"].get("module_count"),
+                "active_concepts": artifacts.get("active_concept_count", len(concepts)),
+                "audit_findings": artifacts["audit"].get("total_finding_count"),
                 "segments": artifacts["atlas"].get("segments"),
                 "atlas_excerpt": (artifacts["atlas"].get("content") or "")[:480] + "...",
             },
         },
         {
-            "tool": "prep_concepts(query='region pack validation')",
-            "latency_note": "Local FTS5 + vector lookup (95.0% verified file anchors)",
-            "description": "Returns architectural rules and design rationale anchored to exact lines in the repository.",
+            "tool": f"prep_concepts(query='{concept_query}')",
+            "latency_note": concepts_latency,
+            "description": "Returns architectural rules and design rationale anchored to files in the repository.",
             "payload": {
-                "title": first_concept.get("title", ""),
-                "category": first_concept.get("category", "architecture"),
-                "confidence": first_concept.get("confidence", 0.9),
-                "anchors": first_concept.get("anchors", []),
-                "rationale": first_concept.get("content", ""),
+                "title": matched_concept.get("title", ""),
+                "category": matched_concept.get("category", "architecture"),
+                "confidence": matched_concept.get("confidence", 0.9),
+                "anchors": matched_concept.get("anchors", []),
+                "rationale": matched_concept.get("content", ""),
             },
         },
         {
-            "tool": "prep_audit(severity='warning')",
-            "latency_note": "Local SQLite + graph query (97.8% cited-path existence)",
-            "description": "Surfaces structural hotspots, coupling bottlenecks, and tech-debt clusters ready for immediate fixes.",
+            "tool": "prep_audit(action='scan', max_findings=3)",
+            "latency_note": audit_latency,
+            "description": "Surfaces coupling hotspots, import cycles, and size findings ready for fixes.",
             "payload": {
+                "total_finding_count": artifacts["audit"].get("total_finding_count"),
                 "severity_counts": artifacts["audit"].get("severity_counts", {}),
-                "top_finding": first_finding,
+                "findings": findings[:3],
             },
         },
     ]
@@ -556,7 +595,9 @@ def build_showcase_data(
     subq_summary = _summarize_capture(frozen_subq_dir)
     base_summary = _summarize_capture(frozen_baseline_dir)
     comp = _read_json(frozen_subq_dir / "comparison.json")
-    artifacts = _extract_artifacts(frozen_subq_dir)
+    has_flagship = bool(flagship_subq_dir and flagship_subq_dir.exists())
+    artifacts_dir = flagship_subq_dir if has_flagship else frozen_subq_dir
+    artifacts = _extract_artifacts(artifacts_dir, is_flagship=has_flagship)
     blind_eval = _extract_blind_eval(frozen_subq_dir)
 
     outputs = comp.get("outputs") or [{}, {}]
@@ -633,7 +674,7 @@ def build_showcase_data(
         "flagship": flagship,
         "artifacts": artifacts,
         "blind_eval": blind_eval,
-        "mcp_previews": _build_mcp_previews(artifacts),
+        "mcp_previews": _build_mcp_previews(artifacts, is_flagship=has_flagship),
     }
 
     sanitized = _sanitize_obj(payload)

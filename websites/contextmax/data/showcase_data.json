@@ -21,27 +21,27 @@
   "sourceprep_scope": {
     "core_scope": {
       "description": "src/, packages/, docs/ (excluding historical Phase/superpowers logs), tools/, public/, root manifests",
-      "files": 1212,
-      "bytes": 13375686,
-      "megabytes": 13.38,
-      "est_tokens": 3519917,
-      "est_millions": 3.52
+      "files": 1213,
+      "bytes": 13397010,
+      "megabytes": 13.4,
+      "est_tokens": 3525529,
+      "est_millions": 3.53
     },
     "full_live_scope": {
       "description": "Core scope plus websites/ (marketing, docs, support, payments)",
-      "files": 1375,
-      "bytes": 14269132,
-      "megabytes": 14.27,
-      "est_tokens": 3755035,
+      "files": 1377,
+      "bytes": 14295911,
+      "megabytes": 14.3,
+      "est_tokens": 3762082,
       "est_millions": 3.76
     },
     "buckets": [
       {
         "bucket": "src",
         "files": 466,
-        "bytes": 7225122,
+        "bytes": 7231301,
         "megabytes": 7.23,
-        "est_tokens": 1901348,
+        "est_tokens": 1902974,
         "est_millions": 1.9,
         "included_in_core": true
       },
@@ -65,19 +65,19 @@
       },
       {
         "bucket": "websites",
-        "files": 163,
-        "bytes": 893446,
-        "megabytes": 0.89,
-        "est_tokens": 235117,
+        "files": 164,
+        "bytes": 898901,
+        "megabytes": 0.9,
+        "est_tokens": 236553,
         "est_millions": 0.24,
         "included_in_core": false
       },
       {
         "bucket": "tools",
-        "files": 20,
-        "bytes": 442066,
-        "megabytes": 0.44,
-        "est_tokens": 116333,
+        "files": 21,
+        "bytes": 457211,
+        "megabytes": 0.46,
+        "est_tokens": 120319,
         "est_millions": 0.12,
         "included_in_core": true
       },
@@ -1194,58 +1194,60 @@
     }
   },
   "artifacts": {
-    "note": "Artifacts below were compiled by SubQ Savant 1.4 on the frozen 108-file Labor Ethics snapshot (display mojibake from the pre-0c75e0c1 stream capture normalized for readability).",
+    "note": "Artifacts below were compiled by SubQ Savant 1.4 during the 4M-window build of the frozen 1,076-file SourcePrep repository.",
     "atlas": {
-      "file_count": 108,
-      "module_count": 52,
-      "char_count": 4383,
+      "file_count": 1076,
+      "module_count": 258,
+      "char_count": 4844,
       "segments": [
-        "public",
-        "tests",
-        "tools",
-        "docs"
+        "packages-ui",
+        "_root",
+        "src-prep-dashboard",
+        "packages-vscode",
+        "packages-paperclip-plugin-prep",
+        "packages-vscode-webview-ui"
       ],
-      "content": "IDENTITY: Labor Ethics campaigns is the static, forkable campaign site for the nonprofit Labor Ethics: a visitor enters a US postal code on a campaign page, the page validates its region pack and shows the state and district offices that cover that code, then helps them compose and send a letter to those lawmakers, while sibling pages run the laborethics.org chapter hub, the volunteer coverage board and per-proposal brief dossiers under /drafts/<slug>/.\n\nSTACK: Vanilla browser ES modules with no framework (.mjs 29, .js 17); JSON data packs and registries (.json 22); HTML pages (.html 14); CSS (.css 5); Markdown documentation (.md 17); Python build and data scripts (.py 4), with scripts/build_us_bounds.py as the single declared entry point; Firebase 11.1.0 (firebase-app, firebase-firestore, firebase-storage from the gstatic CDN) as an optional intake backend configured through public/firebase-config.js; Node for running the tests in tests/.\n\nWORKSPACE MAP:\npublic (public, 54 files): the shipped site, covering ui, configuration, accessibility, privacy and firebase; holds the browser controllers (app.js, dossier.js, drafts.js), the pure shared modules (region.js, chapters.js, coverage.js), the region packs (public/regions/us-ny.json), public/chapters.json, public/coverage.json, public/firebase-config.js, the style-guide zone and index.html.\ntests (tests, 23 files): the test suite, covering testing, privacy, region-pack, new-york and validation; runs in Node against the pure modules and packs.\ntools (tools, 16 files): local maintainer and organizer tooling, covering privacy, organizer-tools, redaction, css and design-system; includes tools/manage-volunteers.mjs, the volunteer desk that shares public/coverage.js with public/volunteer.js.\ndocs (docs, 15 files): written guidance, covering privacy, ai-assistant, deployment, security and testing; includes docs/CHAPTERS.md, docs/FIREBASE_SETUP.md and the deployment and security notes.\n\nCROSS-CUTTING: The graph holds 108 files, 643 nodes and 2200 edges. Edge types are references (1105), contains (516), links_to (341), calls (126) and implements (46). Directory dependencies run public -> tools, tests, scripts and scripts -> public, regions, tests, so the site code is the shared center: tools and tests read it, and the scripts both read it and write region data back into it. public/chapters.js is the most widely imported pure module (its ZIP-prefix routing, chapter registry checks and resolveFirebaseConfigSpec/resolveHubLinkHref helpers are used by public/app.js, public/dossier.js, public/drafts.js and public/coverage.js), so any change there reaches the campaign page, the brief dossiers, the drafts ledger and the coverage validator at once. public/coverage.js is imported by public/volunteer.js, tools/manage-volunteers.mjs, tests/test_coverage.mjs and public/drafts.js, and it cross-checks public/coverage.json against public/chapters.json through checkCoverageAgainstChapters. Every page reads its place facts from a validated pack rather than hardcoding them: public/app.js holds no facts about a place and refuses a pack that fails checkPack in public/region.js or whose region.code does not match the page's meta tags, and public/region.js names no place at all. Privacy and testing are the two domains shared across segments, so screenshots, stored PII, Firebase rules and URL validation appear in public, tests, tools and docs alike. Public JS builds DOM with textContent and validated https URLs, and checks like safeHttpsUrl, isAllowedChapterUrl and storableHttpsUrl gate every link. There are 20 import cycles, so module boundaries are not layered cleanly and changes should be checked with the tests/ suite rather than by reasoning about import direction. Active zones are docs/, public/, tests/, public/style-guide/ and scripts/. Hub files are public/chapters.js, public/coverage.js, public/regions/us-ny.json (stable), public/app.js and public/drafts.js (evolving); the first three are the ones to read before touching data or routing, the last two change most often. Region data is currently New York only: public/chapters.json lists US-NY as the sole active chapter with campaign video-gates at /ny/human-review-first/, and public/coverage.json carries US-NY as the only region with status active (chapterUrl /ny/human-review-first/), every other region being open with zero leads."
+      "content": "IDENTITY: SourcePrep is a multi-project code documentation and RAG platform, served by a FastAPI daemon that exposes semantic search, trace/code graph, pipeline, settings, project registry, and related APIs to a shared React UI, a dashboard, a VS Code extension/webview, and a Paperclip plugin.\n\nSTACK: Python backend built around FastAPI (src/prep/server.py defines the SourcePrep FastAPI app; the API is described as \"Code Documentation and RAG - Multi-project semantic search platform\"). TypeScript and React front ends in packages/ui, src/prep/dashboard, and packages/vscode/webview-ui; UI styling uses Tailwind CSS utilities merged with clsx and tailwind-merge (packages/ui/src/lib/utils.ts), with class-variance-authority, Radix UI Slot, and lucide-react in packages/ui/src/components/primitives/Button.tsx. Storybook is configured at packages/ui/.storybook/main.ts. VS Code integration lives in packages/vscode and its webview package. Persistence is SQLite-backed: ProjectRegistry uses registry.db in WAL mode, and SettingsStore uses prep_settings.db for namespaced global and per-project settings. File language counts: .tsx 416, .py 389, .ts 159, .md 82, .json 25, .js 5.\n\nWORKSPACE MAP:\nUi (packages/ui, 479 files): shared UI and design system, tagged ui, storybook, testing, accessibility, design-system; entry points include packages/ui/src/components/watch/index.ts, packages/ui/src/components/trace/index.ts, packages/ui/src/components/context/index.ts, and packages/ui/src/components/search/index.ts.\nProject Root (_root, 468 files): Python daemon, services, and configuration core, tagged configuration, persistence, pipeline, llm, api; contains hub files src/prep/server.py, src/prep/core/project_registry.py, and src/prep/services/project_helpers.py.\nDashboard (src/prep/dashboard, 87 files): dashboard surface, tagged ui, dashboard, testing, pipeline, configuration.\nVscode (packages/vscode, 20 files): VS Code extension surface, tagged vscode-extension, ui, webview, api-client, api-contract.\nPaperclip Plugin Prep (packages/paperclip-plugin-prep, 12 files): Paperclip plugin integration, tagged integration, paperclip-plugin, ui, configuration, plugin.\nWebview Ui (packages/vscode/webview-ui, 10 files): VS Code webview UI, tagged ui, vscode, webview, vscode-extension, bootstrap.\n\nCROSS-CUTTING: The analyzed workspace has 1076 files, 9957 graph nodes, and 19052 graph edges. Edge types are contains 8692, imports 7270, references 2172, calls 426, inherits 234. Directory dependencies point both ways between packages and src and between packages and tools: packages -> tools, src; src -> packages; tools -> packages, src. Shared domains across segments are ui, configuration, testing, pipeline, vscode-extension, webview.\n\nThe highest-connectivity hub files are src/prep/services/project_helpers.py (184 edges), packages/ui/src/types.ts (176 edges), src/prep/core/project_registry.py (172 edges), packages/ui/src/lib/utils.ts (158 edges), and src/prep/server.py (126 edges). These tie the backend project, settings, and pipeline surfaces to shared UI types and utilities. The graph reports 94 import cycles. Test locations are __tests__/ (78 files), test_scheduler.py (1 file), and tests/ (1 file). UI entry points are packages/ui/src/components/watch/index.ts, packages/ui/src/components/trace/index.ts, packages/ui/src/components/context/index.ts, packages/ui/src/components/search/index.ts, and packages/ui/.storybook/main.ts.\n\nLongest import chains include packages/ui/src/components/trace/index.ts -> packages/ui/src/components/trace/GraphEnrichmentPipeline.tsx -> packages/ui/src/components/trace/RecoverStagePanel.tsx -> packages/ui/src/api/client.ts -> packages/ui/src/components/enterprise/EnterpriseAdminPanel.tsx -> packages/ui/src/types.ts -> packages/ui/src/types/layout.ts; packages/ui/src/components/watch/index.ts -> packages/ui/src/components/watch/WatchControlPanel.tsx -> packages/ui/src/components/watch/WatchStatusIndicator.tsx -> packages/ui/src/types.ts -> packages/ui/src/types/layout.ts; and packages/ui/src/components/context/index.ts -> packages/ui/src/components/context/CopyButton.tsx -> packages/ui/src/components/primitives/Button.tsx -> packages/ui/src/lib/utils.ts.\n\nBackend coordination is concentrated in the Project Root segment: src/prep/server.py wires FastAPI middleware and routers; src/prep/core/project_registry.py owns SQLite project records and .sourceprep/project.json pointers; src/prep/services/project_helpers.py provides registry, status, scope, and staleness helpers; src/prep/services/settings_store.py persists global and per-project settings; src/prep/services/pipeline/scheduler.py manages compute slots and LLM concurrency; src/prep/core/llm_client.py handles multi-provider LLM calls; and src/prep/services/cancellation.py provides cooperative pause/cancel tokens."
     },
     "concepts": [
       {
-        "title": "Pages read every place fact from a validated, generated region pack",
+        "title": "Pipeline is fifteen declared stages in three ordered groups",
         "category": "architecture",
         "confidence": 0.92,
-        "content": "The campaign controller knows nothing about any place: it fetches the pack named in the page meta, validates it with the pure region module, and refuses it when the pack's region code disagrees with the page. Packs themselves are build output: a short hand-written config holds names, postal patterns and chamber sources, and the builders join public rosters and boundary data into the region and bounds packs, refusing ",
+        "content": "Each pipeline run is described by one stage enum partitioned into fast sync, deep enrichment and finalize groups, so the dashboard, reset endpoints and recovery code agree on what finished means. Every stage also declares the files and directories it produces, letting a partial reset preserve artifacts from stages that are not being reset instead of guessing from filenames. Adding a stage without declaring its output",
         "anchors": [
           {
-            "file": "public/app.js",
+            "file": "src/prep/services/pipeline/stages.py",
             "line_start": null,
             "line_end": null,
             "symbol": ""
           },
           {
-            "file": "public/region.js",
+            "file": "src/prep/services/pipeline/orchestrator.py",
             "line_start": null,
             "line_end": null,
             "symbol": ""
           },
           {
-            "file": "public/regions/us-ny.json",
+            "file": "src/prep/api/routers/pipeline.py",
             "line_start": null,
             "line_end": null,
             "symbol": ""
           },
           {
-            "file": "tests/test_region_pack.mjs",
+            "file": "src/prep/services/pipeline/workers/__init__.py",
             "line_start": null,
             "line_end": null,
             "symbol": ""
           },
           {
-            "file": "regions/us-ny.config.json",
+            "file": "src/prep/services/cancellation.py",
             "line_start": null,
             "line_end": null,
             "symbol": ""
           },
           {
-            "file": "scripts/build_us_region.py",
+            "file": "src/prep/services/pipeline/holds.py",
             "line_start": null,
             "line_end": null,
             "symbol": ""
@@ -1254,43 +1256,43 @@
         "anchor_count": 6
       },
       {
-        "title": "ZIP routing only guesses a state; chapter and coverage registries decide",
+        "title": "Pipeline run truth and rollback are owned by the journal and attempt record",
         "category": "architecture",
         "confidence": 0.92,
-        "content": "ZIP-prefix routing narrows a five-digit code to a likely state, D.C., territory or military mail so the hub can send a visitor somewhere useful; it is a guess, never a lawmaker lookup. The chapter registry is the authority for which state chapters are hosted, and the coverage pack must agree with it for active regions while marking the rest open. Hosting configuration and chapter URLs are generated from that same reg",
+        "content": "The backend state machine and its SQLite journal decide whether a stage completed, failed, was skipped or was stopped, while the dashboard reducer carries snapshots and drops stale group runs rather than inventing state. A journal records verdicts with heartbeats, checkpoints snapshot files a stage is about to rewrite, and a rebuild attempt records each file's pre-attempt state so a stop restores exactly what that at",
         "anchors": [
           {
-            "file": "public/chapters.js",
+            "file": "src/prep/services/pipeline/state_machine.py",
             "line_start": null,
             "line_end": null,
             "symbol": ""
           },
           {
-            "file": "public/chapters.json",
+            "file": "src/prep/services/pipeline_journal.py",
             "line_start": null,
             "line_end": null,
             "symbol": ""
           },
           {
-            "file": "public/coverage.js",
+            "file": "packages/ui/src/components/trace/stageResolver.ts",
             "line_start": null,
             "line_end": null,
             "symbol": ""
           },
           {
-            "file": "public/hub.js",
+            "file": "src/prep/dashboard/src/state/enrichmentReducer.ts",
             "line_start": null,
             "line_end": null,
             "symbol": ""
           },
           {
-            "file": "scripts/build_hosting_config.mjs",
+            "file": "src/prep/services/pipeline_checkpoint.py",
             "line_start": null,
             "line_end": null,
             "symbol": ""
           },
           {
-            "file": "public/region.js",
+            "file": "src/prep/services/pipeline/rebuild_attempt.py",
             "line_start": null,
             "line_end": null,
             "symbol": ""
@@ -1299,43 +1301,43 @@
         "anchor_count": 6
       },
       {
-        "title": "Supporter intake is write-only; only organizers with an admin claim can read it",
-        "category": "security",
+        "title": "Trace graph is JSONL nodes and edges plus a manifest, read through a query index",
+        "category": "architecture",
         "confidence": 0.92,
-        "content": "Submissions, volunteer signups and brief signals are accepted as public creates with strict field, region, campaign, size and type checks, but the public can never read them back; only a signed-in organizer carrying the admin claim may read or delete. The brief signal form is deliberately minimal, writing exactly campaign, region, kind, sourceUrl, note and createdAt with no name, email or file field, and its default ",
+        "content": "The structural trace is built once into line-delimited node and edge files plus a manifest, then served through an index that answers symbol search, neighbors, impact and coverage queries. Readers re-apply the live exclude policy, so a policy upgrade takes effect without rebuilding the graph. Because the manifest records hashes rather than file sizes, consumers that need sizes must stat the tree themselves.",
         "anchors": [
           {
-            "file": "firebase/firestore.rules",
+            "file": "src/prep/core/trace/__init__.py",
             "line_start": null,
             "line_end": null,
             "symbol": ""
           },
           {
-            "file": "firebase/storage.rules",
+            "file": "src/prep/core/trace/builder.py",
             "line_start": null,
             "line_end": null,
             "symbol": ""
           },
           {
-            "file": "scripts/set_admin_claim.mjs",
+            "file": "src/prep/core/trace/index.py",
             "line_start": null,
             "line_end": null,
             "symbol": ""
           },
           {
-            "file": "public/firebase-config.js",
+            "file": "src/prep/core/trace/loaders.py",
             "line_start": null,
             "line_end": null,
             "symbol": ""
           },
           {
-            "file": "public/app.js",
+            "file": "src/prep/core/trace/models.py",
             "line_start": null,
             "line_end": null,
             "symbol": ""
           },
           {
-            "file": "tests/test_firestore_rules.mjs",
+            "file": "packages/ui/src/types.ts",
             "line_start": null,
             "line_end": null,
             "symbol": ""
@@ -1344,142 +1346,160 @@
         "anchor_count": 6
       },
       {
-        "title": "Untrusted text reaches the page as text nodes, and links must pass an https allowlist",
+        "title": "Derived analysis is an immutable overlay over base artifacts, written atomically",
         "category": "architecture",
         "confidence": 0.65,
-        "content": "Visitor notes, campaign text and links from strangers are treated as hostile: controllers create elements and set their text with textContent, and any dynamic link must pass an https-only check before it becomes an href. A single innerHTML assignment on untrusted text would turn a data-validation problem into script execution. Duplicated validators are a maintenance risk because two copies can drift, so the shared ch",
+        "content": "Enrichment, audit events and security records are stored beside the structural graph and keyed back to it, never edited into the base files, so a bad analysis pass can be discarded without losing observed structure. Writes go to a sibling temp file that is fsynced and renamed into place, so concurrent dashboard, MCP and stage readers see either the old file or the new one, never a truncated one. The cost is that read",
         "anchors": [
           {
-            "file": "public/dossier.js",
+            "file": "src/prep/core/augmenter.py",
             "line_start": null,
             "line_end": null,
             "symbol": ""
           },
           {
-            "file": "public/drafts.js",
+            "file": "src/prep/core/trace/loaders.py",
             "line_start": null,
             "line_end": null,
             "symbol": ""
           },
           {
-            "file": "public/campaign.js",
+            "file": "src/prep/core/trace/maintenance.py",
             "line_start": null,
             "line_end": null,
             "symbol": ""
           },
           {
-            "file": "public/receipt-checks.js",
+            "file": "src/prep/core/repo_policy.py",
             "line_start": null,
             "line_end": null,
             "symbol": ""
           },
           {
-            "file": "public/state-ribbon.js",
+            "file": "src/prep/core/repo_profile.py",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "src/prep/core/watcher.py",
             "line_start": null,
             "line_end": null,
             "symbol": ""
           }
         ],
-        "anchor_count": 5
+        "anchor_count": 6
       },
       {
-        "title": "Each page points at its own same-origin Firebase config for chapter isolation",
+        "title": "HTTP middleware order is a security boundary: host and origin guards run outermost",
+        "category": "security",
+        "confidence": 0.65,
+        "content": "The daemon assembles its HTTP stack by registration order: pure-ASGI admission and client-disconnect layers are added first, followed by token verification, and finally the origin and loopback-host guards that therefore execute outermost. That order is deliberate, because a request from a rebinding or cross-site page must be rejected before it reaches expensive work or occupies an admission slot. Health and event-str",
+        "anchors": [
+          {
+            "file": "src/prep/server.py",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "src/prep/api/security.py",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "src/prep/api/admission.py",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "src/prep/api/disconnect.py",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          }
+        ],
+        "anchor_count": 4
+      },
+      {
+        "title": "Security-sensitive decisions fail closed and require positive proof",
         "category": "security",
         "confidence": 0.92,
-        "content": "A chapter hosted centrally can still write only to the Firebase project it owns, because each page names its own same-origin config module and the resolver refuses cross-origin or absolute config URLs. Declaring a config also suppresses the host-provided init fallback. If that fallback stayed active, or the path were not constrained, a chapter petition could land in the wrong project or load someone else's backend.",
+        "content": "Project-local configuration is attacker-controlled input: fields that widen what leaves the machine are canonicalized, hashed and admitted only with a stored approval, while stricter data-loss rules and safe in-project settings apply immediately. Model locality is proven per call from three independent signals, a known on-device runtime, a model tag that is not a cloud tag, and a literal loopback host; any missing or",
         "anchors": [
           {
-            "file": "public/chapters.js",
+            "file": "src/prep/core/config_trust.py",
             "line_start": null,
             "line_end": null,
             "symbol": ""
           },
           {
-            "file": "public/ny/human-review-first/firebase-config.js",
+            "file": "src/prep/core/team_config.py",
             "line_start": null,
             "line_end": null,
             "symbol": ""
           },
           {
-            "file": "public/volunteer/firebase-config.js",
+            "file": "src/prep/core/fs_confined.py",
             "line_start": null,
             "line_end": null,
             "symbol": ""
           },
           {
-            "file": "docs/CHAPTERS.md",
+            "file": "src/prep/core/model_locality.py",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "src/prep/core/llm_client.py",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "src/prep/core/archeology/build.py",
             "line_start": null,
             "line_end": null,
             "symbol": ""
           }
         ],
-        "anchor_count": 4
+        "anchor_count": 6
       },
       {
-        "title": "Campaign policy is data-only JSON with stages and per-state targeting",
-        "category": "architecture",
+        "title": "All tiers ship the same product; only team config and audit logging are gated",
+        "category": "product",
         "confidence": 0.92,
-        "content": "Campaign packs carry demands, evidence rows, state overlays, letter templates and targeting as JSON, with stage values separating scoping, draft and ready work. Validators refuse executable markup, unsafe URLs, doxxing profile links and non-https sources before a page can render a pack. Keeping policy in data lets it travel between repositories and regions without running untrusted code, and the template is part of t",
+        "content": "An ordered tier enum, Ed25519-signed license tokens and a cached feature map answer per-capability availability, and the only entries above free are shared team configuration and enterprise audit logging. Every tier reports the same unlimited project count, encoding an open-core position that paid plans sell hosted services and convenience rather than capability. Routers and the daemon consult the gate, and a refusal",
         "anchors": [
           {
-            "file": "public/campaign.js",
+            "file": "src/prep/core/feature_gate.py",
             "line_start": null,
             "line_end": null,
             "symbol": ""
           },
           {
-            "file": "public/campaigns/human-review-first.json",
+            "file": "src/prep/core/licensing.py",
             "line_start": null,
             "line_end": null,
             "symbol": ""
           },
           {
-            "file": "public/catalog.json",
+            "file": "packages/ui/src/components/team/LicenseStatusCard.tsx",
             "line_start": null,
             "line_end": null,
             "symbol": ""
           },
           {
-            "file": "tests/test_campaign_pack.mjs",
-            "line_start": null,
-            "line_end": null,
-            "symbol": ""
-          }
-        ],
-        "anchor_count": 4
-      },
-      {
-        "title": "One JSON file is the only source of visual tokens, and CI rejects raw hex",
-        "category": "architecture",
-        "confidence": 0.92,
-        "content": "There is no bundler or preprocessor to hide values, so a plain JSON file is the single source for colors, type, spacing, borders and contrast pairs. A Node CLI writes the token blocks into shared CSS and checks documentation and style-guide swatches against that source. Editing a raw hex value in CSS is therefore a CI failure rather than a shortcut; duplicated CSS blocks are generated output, and the component regist",
-        "anchors": [
-          {
-            "file": "public/style-guide/tokens.json",
+            "file": "src/prep/api/routers/license.py",
             "line_start": null,
             "line_end": null,
             "symbol": ""
           },
           {
-            "file": "public/styles.css",
-            "line_start": null,
-            "line_end": null,
-            "symbol": ""
-          },
-          {
-            "file": "scripts/sync_design_tokens.mjs",
-            "line_start": null,
-            "line_end": null,
-            "symbol": ""
-          },
-          {
-            "file": "tests/test_design_system.mjs",
-            "line_start": null,
-            "line_end": null,
-            "symbol": ""
-          },
-          {
-            "file": "tools/district-evidence/district-evidence.css",
+            "file": "src/prep/core/lemon_squeezy.py",
             "line_start": null,
             "line_end": null,
             "symbol": ""
@@ -1488,194 +1508,207 @@
         "anchor_count": 5
       },
       {
-        "title": "District matching reports uncertainty instead of forcing a district",
-        "category": "epistemic",
-        "confidence": 0.92,
-        "content": "The browser matcher ray-casts delta-encoded boundary rings, but treats a coordinate as evidence with uncertainty: it checks ZIP candidate offices, bounding boxes and border distance before applying a district. A confident wrong district would misaddress a constituent's letter, so an honest ambiguous result is preferred. The shipped bounds pack is checked by the same Node suite that verifies polygon holes and landmark",
+        "title": "Server is a composition facade with lazy router imports and legacy re-exports",
+        "category": "architecture",
+        "confidence": 0.65,
+        "content": "The daemon composition root imports routers at the bottom of its module after helpers, configuration and singletons exist, while each router that needs those globals imports the server lazily inside a function. This closes the import cycle without letting a router execute against a half-initialized server, and compatibility facades preserve old import paths after subsystems were split into subpackages. A top-level se",
         "anchors": [
           {
-            "file": "public/district-locate.js",
+            "file": "src/prep/api/routers/projects/helpers.py",
             "line_start": null,
             "line_end": null,
             "symbol": ""
           },
           {
-            "file": "tests/test_district_locate.mjs",
+            "file": "src/prep/api/routers/goalposts.py",
             "line_start": null,
             "line_end": null,
             "symbol": ""
           },
           {
-            "file": "public/regions/us-ny.bounds.json",
+            "file": "src/prep/api/routers/roadmap.py",
             "line_start": null,
             "line_end": null,
             "symbol": ""
           },
           {
-            "file": "scripts/build_us_bounds.py",
+            "file": "src/prep/server.py",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "src/prep/services/build_orchestrator.py",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "src/prep/api/routers/projects/__init__.py",
             "line_start": null,
             "line_end": null,
             "symbol": ""
           }
         ],
-        "anchor_count": 4
+        "anchor_count": 6
       }
     ],
+    "active_concept_count": 18,
     "audit": {
       "severity_counts": {
-        "info": 104,
-        "warning": 41
+        "critical": 94,
+        "warning": 251,
+        "info": 511
       },
-      "total_finding_count": 145,
+      "total_finding_count": 856,
       "findings": [
         {
+          "severity": "critical",
+          "analyzer": "large_files",
+          "category": "size",
+          "title": "Large file: docs/MASTER_TODO.md (~2038 lines)",
+          "description": "docs/MASTER_TODO.md is 81,520 bytes (~2038 lines). Language: markdown, Role: documentation. Summary: Master cross-phase orchestrator tracking sprints S-00 through S-29, strategy ledger (API envelope, stable IDs, licensing, watcher), and extensive sprint notes/audits from 2026-02 onward.",
+          "file_paths": [
+            "docs/MASTER_TODO.md"
+          ]
+        },
+        {
           "severity": "warning",
-          "analyzer": "hub_bottlenecks",
+          "analyzer": "large_files",
+          "category": "size",
+          "title": "Large file: docs/API.md (~1249 lines)",
+          "description": "docs/API.md is 49,960 bytes (~1249 lines). Language: markdown, Role: documentation. Summary: Authoritative HTTP API contract for the Prep daemon: conventions, response envelope, error codes, and endpoint-by-endpoint specifications for projects, search, context, trace, watch, scope, and licensing.",
+          "file_paths": [
+            "docs/API.md"
+          ]
+        },
+        {
+          "severity": "critical",
+          "analyzer": "circular_deps",
           "category": "architecture",
-          "title": "Hub bottleneck: docs/CHAPTERS.md (in-degree 38)",
-          "description": "docs/CHAPTERS.md is imported by 38 other files (mean=8.5, z-score=3.9). Role: documentation. Records the architecture and phased plan for US state chapters on <state>.laborethics.org, including decisions, hosting, DNS, routing, and risks; Phase 1 built, Phases 2\u20133 pending. Changes to this file have a large blast radius",
+          "title": "Circular dependency: 140 files",
+          "description": "Import cycle detected: src/prep/core/deepening.py \u2192 src/prep/core/knowledge.py \u2192 src/prep/core/group_reasoning.py \u2192 src/prep/core/deep_analysis.py \u2192 src/prep/core/todo_scanner.py \u2192 src/prep/api/routers/roadmap.py \u2192 src/prep/api/routers/pre_edit.py \u2192 src/prep/api/routers/mcp_sse.py \u2192 ... (140 total). Circular dependenci",
           "file_paths": [
-            "docs/CHAPTERS.md"
+            "src/prep/core/deepening.py",
+            "src/prep/core/knowledge.py",
+            "src/prep/core/group_reasoning.py",
+            "src/prep/core/deep_analysis.py",
+            "src/prep/core/todo_scanner.py"
           ]
         },
         {
-          "severity": "warning",
-          "analyzer": "hub_bottlenecks",
+          "severity": "critical",
+          "analyzer": "circular_deps",
           "category": "architecture",
-          "title": "Hub bottleneck: docs/FORKING.md (in-degree 35)",
-          "description": "docs/FORKING.md is imported by 35 other files (mean=8.5, z-score=3.5). Role: documentation. Five-question customization workflow and guardrails for independent forks of the platform, including adaptation surfaces, verification checklist, and brand scrub rules. Changes to this file have a large blast radius.",
+          "title": "Circular dependency: 4 files",
+          "description": "Import cycle detected: packages/ui/src/components/trace/pipelineRollup.ts \u2192 packages/ui/src/components/trace/GraphEnrichmentPipeline.tsx \u2192 packages/ui/src/components/trace/freezeGreen.ts \u2192 packages/ui/src/components/trace/stageResolver.ts. Circular dependencies make the codebase harder to reason about, test in isolatio",
           "file_paths": [
-            "docs/FORKING.md"
+            "packages/ui/src/components/trace/pipelineRollup.ts",
+            "packages/ui/src/components/trace/GraphEnrichmentPipeline.tsx",
+            "packages/ui/src/components/trace/freezeGreen.ts",
+            "packages/ui/src/components/trace/stageResolver.ts"
           ]
         },
         {
           "severity": "warning",
-          "analyzer": "tech_debt",
-          "category": "quality",
-          "title": "Tech debt in module 'Receipt Validation & Supporter-Privacy Governance': 56 items across 10 files",
-          "description": "Module 'Receipt Validation & Supporter-Privacy Governance' has 56 tech debt items identified during deep enrichment:\n  - {'context': 'The Data Retention section states that rules do not enforce the age limit; it is an organizer duty with a named owner, flagged only in tools/manage-signals.html.', 'item': '12-month sign",
+          "analyzer": "circular_deps",
+          "category": "architecture",
+          "title": "Circular dependency: 2 files",
+          "description": "Import cycle detected: src/prep/core/walker.py \u2192 src/prep/core/repo_profile.py. Circular dependencies make the codebase harder to reason about, test in isolation, and can cause runtime import errors.",
           "file_paths": [
-            "SECURITY.md",
-            "docs/CHAPTER_AGREEMENT.md",
-            "public/receipt-checks.js",
-            "tests/test_receipt_checks.mjs",
-            "tests/test_repo_hygiene.mjs"
+            "src/prep/core/walker.py",
+            "src/prep/core/repo_profile.py"
           ]
         },
         {
           "severity": "warning",
-          "analyzer": "tech_debt",
-          "category": "quality",
-          "title": "Tech debt in module 'Placard Design System & Token Registry': 22 items across 9 files",
-          "description": "Module 'Placard Design System & Token Registry' has 22 tech debt items identified during deep enrichment:\n  - {'context': \"public/style-guide/index.html is described as 'hand-maintained alongside components.json, tokens.json and the stylesheet'; parity is only caught after the fact by sync --check and the registry cont",
+          "analyzer": "circular_deps",
+          "category": "architecture",
+          "title": "Circular dependency: 2 files",
+          "description": "Import cycle detected: src/prep/core/sarif.py \u2192 src/prep/core/enrichment.py. Circular dependencies make the codebase harder to reason about, test in isolation, and can cause runtime import errors.",
           "file_paths": [
-            "docs/DESIGN_SYSTEM.md",
-            "public/fonts.css",
-            "public/style-guide/components.json",
-            "public/style-guide/style-guide.js",
-            "public/style-guide/tokens.json"
+            "src/prep/core/sarif.py",
+            "src/prep/core/enrichment.py"
+          ]
+        },
+        {
+          "severity": "critical",
+          "analyzer": "misplaced_imports",
+          "category": "architecture",
+          "title": "Dependency bottleneck: src/prep/services/project_helpers.py imported by module:pipeline-orchestration:374",
+          "description": "61 files in module 'module:pipeline-orchestration:374' import from 'src/prep/services/project_helpers.py' (module 'module:api:26:lifecycle:67'). This file may contain shared utilities that should be extracted into their own module.",
+          "file_paths": [
+            "src/prep/services/project_helpers.py",
+            "src/prep/services/pipeline/orchestrator.py",
+            "src/prep/services/auto_run.py",
+            "src/prep/services/pipeline/post_flight.py",
+            "src/prep/services/pipeline_budget.py"
+          ]
+        },
+        {
+          "severity": "critical",
+          "analyzer": "misplaced_imports",
+          "category": "architecture",
+          "title": "Dependency bottleneck: src/prep/core/project_registry.py imported by module:pipeline-orchestration:374",
+          "description": "51 files in module 'module:pipeline-orchestration:374' import from 'src/prep/core/project_registry.py' (module 'module:api:26:agent-memory:53'). This file may contain shared utilities that should be extracted into their own module.",
+          "file_paths": [
+            "src/prep/core/project_registry.py",
+            "src/prep/services/pipeline/orchestrator.py",
+            "src/prep/services/pipeline/post_flight.py"
           ]
         },
         {
           "severity": "warning",
-          "analyzer": "tech_debt",
-          "category": "quality",
-          "title": "Tech debt in module 'Local Organizer Admin Desk Shells': 29 items across 5 files",
-          "description": "Module 'Local Organizer Admin Desk Shells' has 29 tech debt items identified during deep enrichment:\n  - {'context': 'The inline CAMPAIGN_SCHEMA_VERSION, checkCampaignPack, and checkScopingPack code mirrors public/campaign.js but has no shared import or drift test.', 'item': 'Duplicated validation logic', 'severity': '",
+          "analyzer": "misplaced_imports",
+          "category": "architecture",
+          "title": "High cross-module coupling: module:pipeline-orchestration:374 \u2192 module:pipeline:71 (51 imports)",
+          "description": "Module 'module:pipeline-orchestration:374' has 51 import edges into module 'module:pipeline:71'. This may indicate tight coupling or a missing abstraction boundary.",
           "file_paths": [
-            "tools/browse-campaigns.html",
-            "tools/index.html",
-            "tools/manage-signals.html",
-            "tools/manage-submissions.css",
-            "tools/manage-submissions.html"
+            "src/prep/services/pipeline/state_machine.py",
+            "src/prep/services/pipeline_metadata.py",
+            "src/prep/services/pipeline/resume.py",
+            "src/prep/services/pipeline_checkpoint.py",
+            "src/prep/services/pipeline/recovery.py"
           ]
         },
         {
           "severity": "warning",
-          "analyzer": "tech_debt",
-          "category": "quality",
-          "title": "Tech debt in module 'Shared Client Pack Validation Runtime': 21 items across 4 files",
-          "description": "Module 'Shared Client Pack Validation Runtime' has 21 tech debt items identified during deep enrichment:\n  - {'context': 'MAX_PROBLEMS in createValidatorContext drops later errors, so a badly malformed pack can report fewer problems than it actually has.', 'item': 'Problem list silently capped at 25', 'severity': 'medi",
+          "analyzer": "misplaced_imports",
+          "category": "architecture",
+          "title": "High cross-module coupling: module:api:26:concurrency:15 \u2192 module:pipeline:71 (46 imports)",
+          "description": "Module 'module:api:26:concurrency:15' has 46 import edges into module 'module:pipeline:71'. This may indicate tight coupling or a missing abstraction boundary.",
           "file_paths": [
-            "public/campaign.js",
-            "public/coverage.js",
-            "public/region.js",
-            "tests/fixtures/receipt_check_cases.json"
+            "src/prep/api/routers/pipeline.py",
+            "src/prep/services/pipeline/health.py",
+            "src/prep/services/pipeline_metadata.py",
+            "src/prep/services/pipeline/recovery.py",
+            "src/prep/services/pipeline/manifest_store.py"
           ]
         },
         {
           "severity": "warning",
-          "analyzer": "tech_debt",
-          "category": "quality",
-          "title": "Tech debt in module 'Dossier & Drafts State-Ribbon Views': 18 items across 4 files",
-          "description": "Module 'Dossier & Drafts State-Ribbon Views' has 18 tech debt items identified during deep enrichment:\n  - {'context': 'SIGNAL_KINDS comment instructs keeping values equal to allowedKinds in firebase/firestore.rules.', 'item': 'Client kind list must be kept in sync with Firestore rules by hand', 'severity': 'medium'}\n ",
+          "analyzer": "misplaced_imports",
+          "category": "architecture",
+          "title": "High cross-module coupling: module:api:26:github-integration:9 \u2192 module:roadmap:53 (40 imports)",
+          "description": "Module 'module:api:26:github-integration:9' has 40 import edges into module 'module:roadmap:53'. This may indicate tight coupling or a missing abstraction boundary.",
           "file_paths": [
-            "public/dossier.js",
-            "public/drafts.js",
-            "public/drafts/human-review-first/index.html",
-            "public/state-ribbon.js"
+            "src/prep/core/github_webhook.py",
+            "src/prep/core/roadmap_miner.py",
+            "src/prep/core/github_sync.py",
+            "src/prep/core/goalposts_models.py",
+            "src/prep/core/github_push.py"
           ]
         },
         {
-          "severity": "warning",
-          "analyzer": "tech_debt",
-          "category": "quality",
-          "title": "Tech debt in module 'Region Pack Source Config & Validation Suite': 12 items across 4 files",
-          "description": "Module 'Region Pack Source Config & Validation Suite' has 12 tech debt items identified during deep enrichment:\n  - {'context': 'The entire pack is one minified JSON line, making diffs and review of hundreds of office changes impractical.', 'item': 'Large generated file is difficult to review.', 'severity': 'medium'}\n ",
+          "severity": "critical",
+          "analyzer": "misplaced_imports",
+          "category": "architecture",
+          "title": "Dependency bottleneck: src/prep/server.py imported by module:api:26:composition:31",
+          "description": "32 files in module 'module:api:26:composition:31' import from 'src/prep/server.py' (module 'module:daemon:359'). This file may contain shared utilities that should be extracted into their own module.",
           "file_paths": [
-            "public/regions/us-ny.json",
-            "regions/us-ny.config.json",
-            "tests/fixtures/district-evidence/example-nonus.region.json",
-            "tests/test_region_pack.mjs"
-          ]
-        },
-        {
-          "severity": "warning",
-          "analyzer": "tech_debt",
-          "category": "quality",
-          "title": "Tech debt in module 'District Evidence Test Fixtures': 13 items across 4 files",
-          "description": "Module 'District Evidence Test Fixtures' has 13 tech debt items identified during deep enrichment:\n  - {'context': 'createdAt values alternate between ISO strings, {seconds,nanoseconds}, and {_seconds,_nanoseconds}; this is intentional normalization coverage but increases fixture maintenance complexity.', 'item': 'Mixe",
-          "file_paths": [
-            "tests/fixtures/district-evidence/example-export.json",
-            "tests/fixtures/district-evidence/example-ny-local-export.json",
-            "tests/fixtures/district-evidence/example.region.json",
-            "tests/fixtures/hard-cases.region.json"
-          ]
-        },
-        {
-          "severity": "warning",
-          "analyzer": "tech_debt",
-          "category": "quality",
-          "title": "Tech debt in module 'Firebase Client Configuration & Setup Runbook': 5 items across 3 files",
-          "description": "Module 'Firebase Client Configuration & Setup Runbook' has 5 tech debt items identified during deep enrichment:\n  - {'context': 'The Abuse and Cost section says rules accept scripted valid-looking writes and there is no spending cap.', 'item': 'No App Check or rate limiting on public intake', 'severity': 'high'}\n  - {'",
-          "file_paths": [
-            "docs/FIREBASE_SETUP.md",
-            "public/firebase-config.js",
-            "public/volunteer/firebase-config.js"
-          ]
-        },
-        {
-          "severity": "warning",
-          "analyzer": "tech_debt",
-          "category": "quality",
-          "title": "Tech debt in module 'District-Evidence Firestore Export Pipeline': 10 items across 3 files",
-          "description": "Module 'District-Evidence Firestore Export Pipeline' has 10 tech debt items identified during deep enrichment:\n  - {'context': 'Indexes must be extended whenever a new compound query is added in client code.', 'item': 'Index definitions are manually coupled to query shapes.', 'severity': 'low'}\n  - {'context': 'The --h",
-          "file_paths": [
-            "firebase/firestore.indexes.json",
-            "tools/district-evidence/fetch-firestore.mjs",
-            "tools/district-evidence/firestore-export.mjs"
-          ]
-        },
-        {
-          "severity": "warning",
-          "analyzer": "tech_debt",
-          "category": "quality",
-          "title": "Tech debt in module 'Visitor Hub Shell & Campaign Intake Controller': 14 items across 3 files",
-          "description": "Module 'Visitor Hub Shell & Campaign Intake Controller' has 14 tech debt items identified during deep enrichment:\n  - {'context': \"openDraftBtn feedback says 'Enter a 5-digit New York ZIP code first' although the file header says it holds no facts about a place.\", 'item': \"Region-neutral claim contradicted by literal '",
-          "file_paths": [
-            "public/app.js",
-            "public/hub.js",
-            "public/index.html"
+            "src/prep/server.py",
+            "src/prep/api/routers/trace_routes/query.py",
+            "src/prep/api/routers/trace_routes/enrichment.py"
           ]
         }
       ]
@@ -1737,88 +1770,120 @@
   "mcp_previews": [
     {
       "tool": "prep()",
-      "latency_note": "Local SQLite index read (zero Savant tokens burned)",
-      "description": "Returns workspace map, module boundaries, hub files, and active alerts compiled during the 4M pass.",
+      "latency_note": "Local index read (zero LLM tokens)",
+      "description": "Returns workspace map, module boundaries, hub files, and index counts compiled during the 4M build.",
       "payload": {
-        "file_count": 108,
-        "module_count": 52,
+        "file_count": 1076,
+        "module_count": 258,
+        "active_concepts": 18,
+        "audit_findings": 856,
         "segments": [
-          "public",
-          "tests",
-          "tools",
-          "docs"
+          "packages-ui",
+          "_root",
+          "src-prep-dashboard",
+          "packages-vscode",
+          "packages-paperclip-plugin-prep",
+          "packages-vscode-webview-ui"
         ],
-        "atlas_excerpt": "IDENTITY: Labor Ethics campaigns is the static, forkable campaign site for the nonprofit Labor Ethics: a visitor enters a US postal code on a campaign page, the page validates its region pack and shows the state and district offices that cover that code, then helps them compose and send a letter to those lawmakers, while sibling pages run the laborethics.org chapter hub, the volunteer coverage board and per-proposal brief dossiers under /drafts/<slug>/.\n\nSTACK: Vanilla browse..."
+        "atlas_excerpt": "IDENTITY: SourcePrep is a multi-project code documentation and RAG platform, served by a FastAPI daemon that exposes semantic search, trace/code graph, pipeline, settings, project registry, and related APIs to a shared React UI, a dashboard, a VS Code extension/webview, and a Paperclip plugin.\n\nSTACK: Python backend built around FastAPI (src/prep/server.py defines the SourcePrep FastAPI app; the API is described as \"Code Documentation and RAG - Multi-project semantic search p..."
       }
     },
     {
-      "tool": "prep_concepts(query='region pack validation')",
-      "latency_note": "Local FTS5 + vector lookup (95.0% verified file anchors)",
-      "description": "Returns architectural rules and design rationale anchored to exact lines in the repository.",
+      "tool": "prep_concepts(query='pipeline stages')",
+      "latency_note": "Local SQLite FTS5 + vector lookup (zero LLM tokens)",
+      "description": "Returns architectural rules and design rationale anchored to files in the repository.",
       "payload": {
-        "title": "Pages read every place fact from a validated, generated region pack",
+        "title": "Pipeline is fifteen declared stages in three ordered groups",
         "category": "architecture",
         "confidence": 0.92,
         "anchors": [
           {
-            "file": "public/app.js",
+            "file": "src/prep/services/pipeline/stages.py",
             "line_start": null,
             "line_end": null,
             "symbol": ""
           },
           {
-            "file": "public/region.js",
+            "file": "src/prep/services/pipeline/orchestrator.py",
             "line_start": null,
             "line_end": null,
             "symbol": ""
           },
           {
-            "file": "public/regions/us-ny.json",
+            "file": "src/prep/api/routers/pipeline.py",
             "line_start": null,
             "line_end": null,
             "symbol": ""
           },
           {
-            "file": "tests/test_region_pack.mjs",
+            "file": "src/prep/services/pipeline/workers/__init__.py",
             "line_start": null,
             "line_end": null,
             "symbol": ""
           },
           {
-            "file": "regions/us-ny.config.json",
+            "file": "src/prep/services/cancellation.py",
             "line_start": null,
             "line_end": null,
             "symbol": ""
           },
           {
-            "file": "scripts/build_us_region.py",
+            "file": "src/prep/services/pipeline/holds.py",
             "line_start": null,
             "line_end": null,
             "symbol": ""
           }
         ],
-        "rationale": "The campaign controller knows nothing about any place: it fetches the pack named in the page meta, validates it with the pure region module, and refuses it when the pack's region code disagrees with the page. Packs themselves are build output: a short hand-written config holds names, postal patterns and chamber sources, and the builders join public rosters and boundary data into the region and bounds packs, refusing "
+        "rationale": "Each pipeline run is described by one stage enum partitioned into fast sync, deep enrichment and finalize groups, so the dashboard, reset endpoints and recovery code agree on what finished means. Every stage also declares the files and directories it produces, letting a partial reset preserve artifacts from stages that are not being reset instead of guessing from filenames. Adding a stage without declaring its output"
       }
     },
     {
-      "tool": "prep_audit(severity='warning')",
-      "latency_note": "Local SQLite + graph query (97.8% cited-path existence)",
-      "description": "Surfaces structural hotspots, coupling bottlenecks, and tech-debt clusters ready for immediate fixes.",
+      "tool": "prep_audit(action='scan', max_findings=3)",
+      "latency_note": "Local trace graph + audit index read (zero LLM tokens)",
+      "description": "Surfaces coupling hotspots, import cycles, and size findings ready for fixes.",
       "payload": {
+        "total_finding_count": 856,
         "severity_counts": {
-          "info": 104,
-          "warning": 41
+          "critical": 94,
+          "warning": 251,
+          "info": 511
         },
-        "top_finding": {
-          "severity": "warning",
-          "analyzer": "hub_bottlenecks",
-          "category": "architecture",
-          "title": "Hub bottleneck: docs/CHAPTERS.md (in-degree 38)",
-          "description": "docs/CHAPTERS.md is imported by 38 other files (mean=8.5, z-score=3.9). Role: documentation. Records the architecture and phased plan for US state chapters on <state>.laborethics.org, including decisions, hosting, DNS, routing, and risks; Phase 1 built, Phases 2\u20133 pending. Changes to this file have a large blast radius",
-          "file_paths": [
-            "docs/CHAPTERS.md"
-          ]
-        }
+        "findings": [
+          {
+            "severity": "critical",
+            "analyzer": "large_files",
+            "category": "size",
+            "title": "Large file: docs/MASTER_TODO.md (~2038 lines)",
+            "description": "docs/MASTER_TODO.md is 81,520 bytes (~2038 lines). Language: markdown, Role: documentation. Summary: Master cross-phase orchestrator tracking sprints S-00 through S-29, strategy ledger (API envelope, stable IDs, licensing, watcher), and extensive sprint notes/audits from 2026-02 onward.",
+            "file_paths": [
+              "docs/MASTER_TODO.md"
+            ]
+          },
+          {
+            "severity": "warning",
+            "analyzer": "large_files",
+            "category": "size",
+            "title": "Large file: docs/API.md (~1249 lines)",
+            "description": "docs/API.md is 49,960 bytes (~1249 lines). Language: markdown, Role: documentation. Summary: Authoritative HTTP API contract for the Prep daemon: conventions, response envelope, error codes, and endpoint-by-endpoint specifications for projects, search, context, trace, watch, scope, and licensing.",
+            "file_paths": [
+              "docs/API.md"
+            ]
+          },
+          {
+            "severity": "critical",
+            "analyzer": "circular_deps",
+            "category": "architecture",
+            "title": "Circular dependency: 140 files",
+            "description": "Import cycle detected: src/prep/core/deepening.py \u2192 src/prep/core/knowledge.py \u2192 src/prep/core/group_reasoning.py \u2192 src/prep/core/deep_analysis.py \u2192 src/prep/core/todo_scanner.py \u2192 src/prep/api/routers/roadmap.py \u2192 src/prep/api/routers/pre_edit.py \u2192 src/prep/api/routers/mcp_sse.py \u2192 ... (140 total). Circular dependenci",
+            "file_paths": [
+              "src/prep/core/deepening.py",
+              "src/prep/core/knowledge.py",
+              "src/prep/core/group_reasoning.py",
+              "src/prep/core/deep_analysis.py",
+              "src/prep/core/todo_scanner.py"
+            ]
+          }
+        ]
       }
     }
   ]
