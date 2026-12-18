@@ -7,20 +7,14 @@ a live Ollama server.
 
 from __future__ import annotations
 
-import importlib
-import importlib.util
-import sys
-from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 
-# Import the module directly to avoid heavy prep.core.__init__.py chain
-_mod_path = Path(__file__).resolve().parent.parent / "src" / "prep" / "core" / "model_readiness.py"
-_spec = importlib.util.spec_from_file_location("prep.core.model_readiness", _mod_path)
-_mr = importlib.util.module_from_spec(_spec)
-sys.modules["prep.core.model_readiness"] = _mr
-_spec.loader.exec_module(_mr)
+# A plain import: loading the file into sys.modules under this name would
+# leave the prep.core.model_readiness attribute and sys.modules disagreeing
+# for every later test (see tests/test_batch_profiles.py).
+import prep.core.model_readiness as _mr
 
 # Shorthand aliases
 ModelStatus = _mr.ModelStatus

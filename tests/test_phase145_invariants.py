@@ -20,9 +20,9 @@ from typing import Iterable
 
 import pytest
 
-# Playwright is not a declared dependency; skip rather than fail collection
-# where it is not installed (CI installs only ".[dev]").
-pytest.importorskip("playwright")
+# Playwright is not in the dev extra (CI installs ".[dev]"); skip the module
+# there rather than stopping collection for the whole suite.
+pytest.importorskip("playwright.sync_api")
 
 from playwright.sync_api import Browser, Page, sync_playwright  # noqa: E402
 

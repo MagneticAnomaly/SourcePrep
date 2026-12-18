@@ -168,10 +168,12 @@ async def test_mcp_direct_protocol_tools_list(mini_repo: Path, fake_embedder: Fa
     assert "tools" in result
     tools = result["tools"]
     tool_names = {t["name"] for t in tools}
-    assert "prep_status" in tool_names
-    assert "prep_build" in tool_names
     assert "prep_search" in tool_names
     assert "prep" in tool_names
+    # prep_status and prep_build are hidden aliases (TOOL_ALIASES): callable,
+    # as test_mcp_direct_protocol_tools_call shows, but not listed.
+    assert "prep_status" not in tool_names
+    assert "prep_build" not in tool_names
 
 
 @pytest.mark.asyncio

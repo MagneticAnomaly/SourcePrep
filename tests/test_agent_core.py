@@ -113,7 +113,8 @@ class TestPrepReadAccess:
         result = core.save_observation("some note", file_path="src/foo.py", category="decision")
 
         mock_data_access.save_observation.assert_called_once_with(
-            "some note", file_path="src/foo.py", category="decision"
+            "some note", file_path="src/foo.py", category="decision",
+            created_by=None, visibility="shared",
         )
         assert result == "obs-abc"
 

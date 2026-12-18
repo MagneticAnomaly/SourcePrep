@@ -27,9 +27,10 @@ from pathlib import Path
 
 import pytest
 
-# tools.phase145_uat imports Playwright, which is not a declared dependency;
-# skip rather than fail collection where it is not installed.
-pytest.importorskip("playwright")
+# tools.phase145_uat and tools.playwright_smoke import Playwright, which is not
+# in the dev extra (CI installs ".[dev]"); skip the module there rather than
+# stopping collection for the whole suite.
+pytest.importorskip("playwright.sync_api")
 
 from tools.phase145_uat.run_session import (  # noqa: E402
     INV_TO_FINDING,
@@ -1260,7 +1261,7 @@ class TestHarnessPhaseSetsMatchCanonical:
     """
 
     def test_union_is_a_true_partition_of_canonical_pipeline_state(self):
-        from src.prep.services.pipeline.state_machine import PipelineState
+        from prep.services.pipeline.state_machine import PipelineState
 
         canonical = {p.value for p in PipelineState}
         harness = _TERMINAL_PHASES | _CANCELLABLE_PHASES
@@ -1292,7 +1293,7 @@ class TestHarnessPhaseSetsMatchCanonical:
         the relationship explicitly so a future "cleanup" doesn't drop the
         harness-only members back to the canonical 3.
         """
-        from src.prep.services.pipeline.state_machine import TERMINAL_STATES
+        from prep.services.pipeline.state_machine import TERMINAL_STATES
 
         canonical_terminal = {s.value for s in TERMINAL_STATES}
         assert canonical_terminal <= _TERMINAL_PHASES, (
@@ -1575,7 +1576,7 @@ class TestActivePipelinePhasesPinnedToCanonical:
         If a future state machine change makes one of these wrong, this
         test fires.
         """
-        from src.prep.services.pipeline.state_machine import ACTIVE_STATES
+        from prep.services.pipeline.state_machine import ACTIVE_STATES
 
         canonical_active = {s.value for s in ACTIVE_STATES}
         # In canonical but excluded from harness:
@@ -1602,7 +1603,7 @@ class TestNonRunningPhasesPinnedToCanonical:
     """
 
     def test_non_running_phases_match_canonical_plus_idle(self):
-        from src.prep.services.pipeline.state_machine import TERMINAL_STATES
+        from prep.services.pipeline.state_machine import TERMINAL_STATES
 
         canonical_terminal = {s.value for s in TERMINAL_STATES}
         expected = canonical_terminal | {"idle"}
@@ -1682,7 +1683,7 @@ class TestStageOrderPinnedToCanonical:
     """
 
     def test_constants_stage_order_matches_canonical_stages_py(self):
-        from src.prep.services.pipeline.stages import (
+        from prep.services.pipeline.stages import (
             DEEP_ENRICHMENT_STAGES,
             FAST_SYNC_STAGES,
             FINALIZE_STAGES,
@@ -1710,7 +1711,7 @@ class TestStageOrderPinnedToCanonical:
         import re
         from pathlib import Path
 
-        from src.prep.services.pipeline.stages import (
+        from prep.services.pipeline.stages import (
             DEEP_ENRICHMENT_STAGES,
             FAST_SYNC_STAGES,
             FINALIZE_STAGES,

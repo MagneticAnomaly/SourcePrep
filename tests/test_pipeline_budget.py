@@ -121,8 +121,16 @@ class TestScheduleEvaluator:
 
     def setup_method(self):
         self.evaluator = ScheduleEvaluator()
+        # Scheduled runs are automation: the evaluator skips a project unless
+        # auto_run.automation_allowed says yes (auto-run on, not archived).
+        # The mock registry's projects have no config, so allow them here.
+        self._automation = patch(
+            "prep.services.auto_run.automation_allowed", return_value=True
+        )
+        self._automation.start()
 
     def teardown_method(self):
+        self._automation.stop()
         self.evaluator.stop()
 
     def test_record_run_updates_timestamp(self):
@@ -207,3 +215,21 @@ class TestScheduleEvaluator:
             self.evaluator._do_evaluate()
 
         callback.assert_called_once_with("proj-1")
+
+    def test_evaluate_skips_project_without_automation(self):
+        """A project with auto-run off (or archived) is never scheduled."""
+        callback = MagicMock(return_value=True)
+        self.evaluator._run_callback = callback
+
+        mock_project = MagicMock()
+        mock_project.id = "proj-1"
+
+        import prep.server
+        with patch.object(ScheduleEvaluator, '_get_schedule_config', return_value={
+            "mode": "scheduled", "interval_minutes": 1, "threshold_percent": 0,
+        }), patch.object(prep.server, '_registry') as mock_reg, \
+             patch("prep.services.auto_run.automation_allowed", return_value=False):
+            mock_reg.list_projects.return_value = [mock_project]
+            self.evaluator._do_evaluate()
+
+        callback.assert_not_called()

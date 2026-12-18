@@ -113,6 +113,29 @@ def test_cleanup_stale_builds(index_setup):
     assert fresh_build.exists()  # Should remain as it's fresh
 
 
+def test_interrupted_swap_restores_backup_and_still_sweeps(index_setup):
+    """A missing index with a non-empty backup is an interrupted swap: the
+    backup is restored, and stale build dirs are still swept."""
+    repo, idx_dir, embedder = index_setup
+
+    CodeIndex(index_dir=idx_dir, embedder=embedder).build(repo_root=repo)
+    backup = idx_dir.parent / ".index_backup_crashed"
+    idx_dir.rename(backup)
+
+    stale_build = idx_dir.parent / ".index_build_old"
+    stale_build.mkdir()
+    old_time = time.time() - 7200
+    import os
+    os.utime(stale_build, (old_time, old_time))
+
+    idx = CodeIndex(index_dir=idx_dir, embedder=embedder)
+
+    assert idx.is_loaded()
+    assert (idx_dir / "documents.json").exists()
+    assert not backup.exists()
+    assert not stale_build.exists()
+
+
 def test_swap_replaces_existing(index_setup):
     """Atomic swap should replace existing index directory."""
     repo, idx_dir, embedder = index_setup

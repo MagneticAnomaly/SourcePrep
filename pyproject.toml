@@ -42,11 +42,16 @@ dependencies = [
     "watchdog>=3.0.0",
     "aiosqlite>=0.19.0",
     "onnxruntime>=1.17.0",
-    "tokenizers>=0.15.0",
+    # <1: tokenizers 1.0 dropped Tokenizer.encode/enable_truncation/enable_padding,
+    # which NativeEmbedder (core/embedder.py) uses.
+    "tokenizers>=0.15.0,<1",
     "huggingface-hub>=0.20.0",
     "pathspec>=0.11.0",
     "cryptography>=42.0.0",
     "networkx>=3.0",
+    # core/memory_guard.py reads RSS and total RAM with psutil; without it the
+    # embedder's RSS ceiling (PREP_DAEMON_MAX_RSS_GB) is silently never enforced.
+    "psutil>=5.9.0",
 ]
 
 [project.optional-dependencies]
@@ -96,7 +101,9 @@ headless = [
     "typer>=0.9.0",
     "rich>=13.7.0",
     "onnxruntime>=1.17.0",
-    "tokenizers>=0.15.0",
+    # <1: tokenizers 1.0 dropped Tokenizer.encode/enable_truncation/enable_padding,
+    # which NativeEmbedder (core/embedder.py) uses.
+    "tokenizers>=0.15.0,<1",
     "huggingface-hub>=0.20.0",
     "pathspec>=0.11.0",
     "pydantic>=2.5.0",

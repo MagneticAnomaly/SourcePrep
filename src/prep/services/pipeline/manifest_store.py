@@ -25,6 +25,7 @@ from typing import Any
 from .stages import (
     DEEP_ENRICHMENT_STAGES,
     FAST_SYNC_STAGES,
+    FINALIZE_STAGES,
     STAGE_MANIFEST_FILE,
     StageId,
 )
@@ -315,7 +316,9 @@ class ManifestStore:
         now = _time.time()
         result: dict[str, dict[str, Any]] = {}
 
-        for stage in list(FAST_SYNC_STAGES) + list(DEEP_ENRICHMENT_STAGES):
+        for stage in (
+            list(FAST_SYNC_STAGES) + list(DEEP_ENRICHMENT_STAGES) + list(FINALIZE_STAGES)
+        ):
             mf = STAGE_MANIFEST_FILE.get(stage)
             if not mf:
                 result[stage.value] = {"status": "no_manifest_mapping"}

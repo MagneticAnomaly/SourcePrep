@@ -320,7 +320,8 @@ def test_other_origins_cannot_read_proxied_daemon_responses(
 
 # FastAPI/protocol routes that the dashboard UI never calls through Vite.
 _NON_DASHBOARD_PREFIXES = frozenset(
-    {"/.well-known", "/a2a", "/docs", "/openapi.json", "/redoc", "/ui"}
+    # /favicon.ico: the dev server serves the dashboard's own public/favicon.ico.
+    {"/.well-known", "/a2a", "/docs", "/favicon.ico", "/openapi.json", "/redoc", "/ui"}
 )
 
 
@@ -330,10 +331,12 @@ def test_dev_server_proxies_every_daemon_api_prefix(vite_probe: tuple[str, Path,
     and PrepApiClient reports 'Invalid JSON response from SourcePrep daemon'."""
     import prep.server as server
 
+    from tests.route_paths import app_route_paths
+
     daemon_prefixes = {
         "/" + path.lstrip("/").split("/")[0]
-        for route in server.app.routes
-        if (path := getattr(route, "path", "")) and path != "/"
+        for path in app_route_paths(server.app)
+        if path != "/"
     } - _NON_DASHBOARD_PREFIXES
 
     proxied = set(_load_config(vite_probe, _probe_env())["proxyPrefixes"])

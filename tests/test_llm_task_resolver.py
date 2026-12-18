@@ -22,7 +22,12 @@ def _make_ui_config(
     code_enabled: bool = False,
     blocks: list | None = None,
 ) -> dict:
-    """Build a minimal ui_config dict for testing."""
+    """Build a minimal ui_config dict for testing.
+
+    A disabled slot gets no model: the resolver treats any slot with an
+    endpoint and a model as usable and ignores ``enabled``, which can be
+    stale after migration (see ``_get_llm_client_for_slot``).
+    """
     return {
         "llm_config": {
             "assignment_mode": mode,
@@ -33,17 +38,17 @@ def _make_ui_config(
             "small_model": {
                 "enabled": small_enabled,
                 "endpoint_id": "ep-ollama",
-                "model": "qwen3:4b",
+                "model": "qwen3:4b" if small_enabled else "",
             },
             "large_model": {
                 "enabled": large_enabled,
                 "endpoint_id": "ep-ollama",
-                "model": "qwen3:32b",
+                "model": "qwen3:32b" if large_enabled else "",
             },
             "code_model": {
                 "enabled": code_enabled,
                 "endpoint_id": "ep-ollama",
-                "model": "deepseek-coder:6.7b",
+                "model": "deepseek-coder:6.7b" if code_enabled else "",
             },
             "assignment_blocks": blocks or [],
         }

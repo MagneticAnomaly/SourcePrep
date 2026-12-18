@@ -192,7 +192,8 @@ class TestQualityAndStats:
 
     def test_age_summary_all_stages(self, store):
         summary = store.age_summary()
-        assert len(summary) == 11
+        assert set(summary) == {stage.value for stage in StageId}
+        assert len(summary) == 15
 
     def test_age_summary_shows_present_and_missing(self, store):
         store.write_provenance(StageId.STRUCTURAL, {"stage_id": "structural"})

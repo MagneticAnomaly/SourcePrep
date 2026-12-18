@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any, Dict, Optional
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
@@ -107,7 +108,13 @@ def install_api_exception_handlers(app: FastAPI) -> None:
     async def _handle_validation_error(_request: Request, exc: RequestValidationError) -> JSONResponse:
         return JSONResponse(
             status_code=400,
-            content=fail("VALIDATION_ERROR", "Validation error", details={"errors": exc.errors()}),
+            # jsonable_encoder: an unparseable body puts the raw bytes in each
+            # error's "input", which plain JSON cannot encode.
+            content=fail(
+                "VALIDATION_ERROR",
+                "Validation error",
+                details={"errors": jsonable_encoder(exc.errors())},
+            ),
         )
 
     @app.exception_handler(HTTPException)
