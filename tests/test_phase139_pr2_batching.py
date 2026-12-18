@@ -75,6 +75,23 @@ def _fake_encoding(token_count: int):
     return enc
 
 
+def _padding_tokenizer(max_length: int):
+    """Build a ``tokenizers.Tokenizer`` padded the way ``_ensure_loaded`` pads the model's.
+
+    One token per whitespace-separated word and no special tokens, so a
+    text's token count is its word count. It needs no model files.
+    """
+    from tokenizers import Tokenizer
+    from tokenizers.models import WordLevel
+    from tokenizers.pre_tokenizers import WhitespaceSplit
+
+    tok = Tokenizer(WordLevel({"[PAD]": 0, "[UNK]": 1, "w": 2}, unk_token="[UNK]"))
+    tok.pre_tokenizer = WhitespaceSplit()
+    tok.enable_truncation(max_length=max_length)
+    tok.enable_padding(pad_id=0, pad_token="[PAD]")
+    return tok
+
+
 def _stub_loaded_embedder(monkeypatch, *, max_length: int = 1024,
                          batch_size: int = 16) -> emod.NativeEmbedder:
     """Construct a NativeEmbedder with tokenizer/session stubbed in.
@@ -173,6 +190,45 @@ class TestBucketDispatch:
         assert emb.embed_batch([]) == []
         # No ONNX calls made
         emb._session.run.assert_not_called()
+
+    def test_padded_encodings_bucket_by_own_length(self, monkeypatch):
+        """A long text does not pull the short texts in its call into its bucket.
+
+        ``_fake_encoding`` returns unpadded ids, which the model's tokenizer
+        never does for a mixed call: ``encode_batch`` pads every encoding to
+        the longest text. A dispatcher that reads ``len(enc.ids)`` runs all
+        32 of these texts at 512.
+        """
+        emb = _stub_loaded_embedder(monkeypatch, batch_size=8)
+        emb._tokenizer = _padding_tokenizer(emb.max_length)
+        emb.document_prefix = ""
+
+        short, mid, long_ = "w " * 8, "w " * 150, "w " * 400
+        texts = [short] * 10 + [long_] + [short] * 10 + [mid] + [short] * 10
+
+        dispatched: dict[int, list[int]] = {}
+
+        def fake_run(_outputs, feeds):
+            ids, mask = feeds["input_ids"], feeds["attention_mask"]
+            real_tokens = mask.sum(axis=1)
+            dispatched.setdefault(ids.shape[1], []).extend(real_tokens.tolist())
+            # Pooled vector is (1, real_tokens / 1000, 0, ...) before the
+            # L2 norm, so vector[1] / vector[0] names the text it came from.
+            hidden = np.zeros((*ids.shape, 768), dtype=np.float32)
+            hidden[:, :, 0] = 1.0
+            hidden[:, :, 1] = real_tokens[:, None] / 1000.0
+            return [hidden]
+
+        emb._session.run.side_effect = fake_run
+        results = emb.embed_batch(texts)
+
+        # Bucket -> real token count of every row sent at that length. No
+        # row lost tokens when it was cut down to its bucket.
+        assert dispatched == {128: [8] * 30, 256: [150], 512: [400]}
+
+        # Each vector is at the index of the text it was computed from.
+        recovered = [round(r.vector[1] / r.vector[0] * 1000) for r in results]
+        assert recovered == [len(t.split()) for t in texts]
 
 
 # ── T3.2 idle release timer ───────────────────────────────────────

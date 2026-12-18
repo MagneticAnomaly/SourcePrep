@@ -1074,11 +1074,17 @@ class NativeEmbedder(Embedder):
         buckets = getattr(self, "_seq_buckets", None) or _seq_buckets(self.max_length)
         budget = _max_batch_tokens()
 
+        # ``encode_batch`` pads every encoding to the longest text in the call
+        # (``enable_padding`` in ``_ensure_loaded``), so ``len(enc.ids)`` is the
+        # same for all of them. The attention mask counts each text's own
+        # tokens. Padding is on the right, so ``_pad_2d`` cutting a row down
+        # to its bucket drops only pad positions.
+        token_lens = [sum(enc.attention_mask) for enc in encodings]
+
         # Group input indices by the smallest matching bucket. Inside each
         # bucket, sort longest-first so similar-length items cluster.
         per_bucket: dict[int, list[int]] = {b: [] for b in buckets}
-        for idx, enc in enumerate(encodings):
-            token_len = len(enc.ids)
+        for idx, token_len in enumerate(token_lens):
             bucket = self.max_length
             for b in buckets:
                 if token_len <= b:
@@ -1087,7 +1093,7 @@ class NativeEmbedder(Embedder):
             per_bucket.setdefault(bucket, []).append(idx)
 
         for b in per_bucket:
-            per_bucket[b].sort(key=lambda i: len(encodings[i].ids), reverse=True)
+            per_bucket[b].sort(key=lambda i: token_lens[i], reverse=True)
 
         # Pre-allocate the output array so we can place vectors at their
         # original index without a second sort pass.

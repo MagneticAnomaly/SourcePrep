@@ -122,6 +122,27 @@ class TestBatchEmbedding:
         for r in results:
             assert len(r.vector) == NativeEmbedder.DIM
 
+    def test_mixed_lengths_run_at_their_own_bucket(self):
+        """Short texts stay in the 128 bucket when the call also holds a long text.
+
+        The model's tokenizer pads every encoding to the longest text in the
+        call, so the dispatcher has to count each text's own tokens.
+        """
+        emb = NativeEmbedder(batch_size=8)
+        emb._ensure_loaded()
+        shapes = []
+        run = emb._embed_token_batch
+
+        def recording_run(input_ids, attention_mask):
+            shapes.append(input_ids.shape)
+            return run(input_ids, attention_mask)
+
+        emb._embed_token_batch = recording_run
+        results = emb.embed_batch(["short text"] * 10 + ["word " * 400])
+
+        assert len(results) == 11
+        assert sorted(shapes) == [(1, 512), (2, 128), (8, 128)]
+
 
 # ---------------------------------------------------------------------------
 # Model download
