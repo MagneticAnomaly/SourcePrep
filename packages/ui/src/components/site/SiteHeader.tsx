@@ -28,6 +28,8 @@ export interface SiteHeaderProps {
   logo?: ReactNode;
   links: NavLink[];
   actions?: ReactNode;
+  /** Whether to render the documentation search input. Defaults to false (enabled on `docs` pages). */
+  showSearch?: boolean;
   searchPlaceholder?: string;
   docsUrl?: string;
   onSearch?: (query: string) => void;
@@ -176,6 +178,7 @@ export function buildSiteHeaderConfig(options: BuildSiteHeaderOptions): SiteHead
     ),
     links,
     actions,
+    showSearch: isDocsSite,
     searchPlaceholder: 'Search docs...',
     docsUrl: docsBase,
   };
@@ -189,6 +192,7 @@ export function SiteHeader({
   logo = <Box className="w-5 h-5" />,
   links,
   actions,
+  showSearch = false,
   searchPlaceholder = 'Search docs...',
   docsUrl = 'https://docs.sourceprep.io',
   onSearch,
@@ -313,24 +317,26 @@ export function SiteHeader({
           </nav>
         </div>
 
-        {/* Right: Search, Actions & Mobile Toggle */}
+        {/* Right: Search (Docs only), Actions & Mobile Toggle */}
         <div className="flex items-center gap-4">
-          <div role="search" className="hidden sm:block relative">
-            <label htmlFor={desktopSearchId} className="sr-only">
-              {searchPlaceholder}
-            </label>
-            <Search aria-hidden="true" className="absolute left-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-text-subtle" />
-            <input
-              id={desktopSearchId}
-              type="text"
-              placeholder={searchPlaceholder}
-              autoCorrect="off"
-              autoCapitalize="none"
-              spellCheck={false}
-              className="h-9 w-64 rounded-md border border-border bg-surface-raised pl-9 pr-4 text-sm text-text placeholder:text-text-subtle focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary transition-all"
-              onKeyDown={(e) => e.key === 'Enter' && handleSearch(e.currentTarget.value)}
-            />
-          </div>
+          {showSearch && (
+            <div role="search" className="hidden sm:block relative">
+              <label htmlFor={desktopSearchId} className="sr-only">
+                {searchPlaceholder}
+              </label>
+              <Search aria-hidden="true" className="absolute left-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-text-subtle" />
+              <input
+                id={desktopSearchId}
+                type="text"
+                placeholder={searchPlaceholder}
+                autoCorrect="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                className="h-9 w-64 rounded-md border border-border bg-surface-raised pl-9 pr-4 text-sm text-text placeholder:text-text-subtle focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary transition-all"
+                onKeyDown={(e) => e.key === 'Enter' && handleSearch(e.currentTarget.value)}
+              />
+            </div>
+          )}
 
           {actions && (
             <div className={`${desktopActionsClass} items-center gap-3`}>
@@ -363,27 +369,29 @@ export function SiteHeader({
             className={`absolute top-full left-0 w-full ${hamburgerClass} border-b border-border bg-background p-4 space-y-4 shadow-lg overflow-y-auto`}
             style={{ maxHeight: 'calc(100dvh - 3.5rem)' }}
           >
-            <div role="search" className="relative mb-4">
-              <label htmlFor={mobileSearchId} className="sr-only">
-                {searchPlaceholder}
-              </label>
-              <Search aria-hidden="true" className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-text-subtle" />
-              <input
-                id={mobileSearchId}
-                type="text"
-                placeholder={searchPlaceholder}
-                autoCorrect="off"
-                autoCapitalize="none"
-                spellCheck={false}
-                className="h-10 w-full rounded-md border border-border bg-surface-raised pl-10 pr-4 text-sm text-text placeholder:text-text-subtle focus:border-primary focus:outline-none"
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    handleSearch(e.currentTarget.value);
-                    close();
-                  }
-                }}
-              />
-            </div>
+            {showSearch && (
+              <div role="search" className="relative mb-4">
+                <label htmlFor={mobileSearchId} className="sr-only">
+                  {searchPlaceholder}
+                </label>
+                <Search aria-hidden="true" className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-text-subtle" />
+                <input
+                  id={mobileSearchId}
+                  type="text"
+                  placeholder={searchPlaceholder}
+                  autoCorrect="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  className="h-10 w-full rounded-md border border-border bg-surface-raised pl-10 pr-4 text-sm text-text placeholder:text-text-subtle focus:border-primary focus:outline-none"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      handleSearch(e.currentTarget.value);
+                      close();
+                    }
+                  }}
+                />
+              </div>
+            )}
 
             <nav aria-label="Primary" className="flex flex-col space-y-2">
               {homeUrl && homeUrl !== '/' && (

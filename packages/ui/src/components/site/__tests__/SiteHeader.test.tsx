@@ -58,8 +58,39 @@ describe('buildSiteHeaderConfig canonical parity', () => {
         },
       });
       expect(config.links.map((l) => l.label)).toEqual(['Docs', 'Pricing', 'FAQ']);
-      expect(config.searchPlaceholder).toBe('Search docs...');
+      expect(config.showSearch).toBe(site === 'docs');
     }
+  });
+
+  it('renders docs search solely on docs pages and omits it everywhere else (desktop and mobile)', () => {
+    for (const site of ['marketing', 'payments', 'support'] as const) {
+      const props = buildSiteHeaderConfig({
+        site,
+        pathname: '/',
+        urls: {
+          home: site === 'marketing' ? '' : TEST_URLS.home,
+          docs: TEST_URLS.docs,
+        },
+      });
+      const { unmount } = render(<SiteHeader {...props} />);
+      expect(screen.queryByRole('search')).toBeNull();
+      expect(screen.queryByPlaceholderText('Search docs...')).toBeNull();
+
+      // Open mobile menu and verify search is omitted there as well
+      fireEvent.click(screen.getByRole('button', { name: 'Open menu' }));
+      expect(screen.queryByRole('search')).toBeNull();
+      expect(screen.queryByPlaceholderText('Search docs...')).toBeNull();
+      unmount();
+    }
+
+    const docsProps = buildSiteHeaderConfig({
+      site: 'docs',
+      pathname: '/getting-started',
+      urls: { home: TEST_URLS.home, docs: '' },
+    });
+    render(<SiteHeader {...docsProps} />);
+    expect(screen.getByRole('search')).toBeTruthy();
+    expect(screen.getByPlaceholderText('Search docs...')).toBeTruthy();
   });
 
   it('always routes the main SourcePrep brand lockup home and renders a subsite crumb on sub-sites', () => {

@@ -10,23 +10,23 @@ disappearing links.
 ## Header anatomy (left → right)
 
 ```
-[Logo] SourcePrep [/ Subsite]   ·   Docs · Pricing · FAQ   ·   [Search docs...]   ·   [Get Started]
+[Logo] SourcePrep [/ Subsite]   ·   Docs · Pricing · FAQ   ·   [Search docs... (Docs only)]   ·   [Get Started]
 ```
 
 1. **Brand lockup (`[Logo] SourcePrep`):** Always links to `sourceprep.io` (`homeUrl`), matching the footer brand lockup.
 2. **Sub-site crumb (`/ Docs`, `/ Payments`, `/ Support`):** Shown on sub-sites alongside `SourcePrep` and links to that sub-site's root (`/`). Omitted on `sourceprep.io`.
 3. **Primary nav links (`Docs · Pricing · FAQ`):** Never omit the current site or page. Instead, keep all three items in fixed positions on every site and highlight the active item (`active: true` with `aria-current="page"` on exact route matches or `aria-current="true"` across nested `docs.sourceprep.io/*` pages, styled with both color and a non-color active indicator).
-4. **Docs search (`Search docs...`):** Uniform placeholder across all four sites; submits to `docs.sourceprep.io/search?q=…` (same-site `/search?q=…` on `docs`).
+4. **Docs search (`Search docs...` — `docs.sourceprep.io` only):** Rendered exclusively on `docs.sourceprep.io` pages (in the desktop header and at the top of `MobileDocsDrawer`), submitting to `/search?q=…`. Omitted on `marketing`, `payments`, and `support`.
 5. **Primary CTA (`Get Started` → `/download`):** Replaces the former duplicate `Download` nav link + `Get Started` button pair. Displayed on `marketing`, `docs`, and `support` (including inside the mobile Docs drawer); intentionally omitted on `payments` so checkout and license-recovery flows have no competing CTA. Carries `aria-current="page"` when viewing `/download`.
 
 ## Per-site result
 
-| Site | Brand lockup | Primary nav (constant order) | Active item | Right CTA |
-|---|---|---|---|---|
-| `sourceprep.io` | `SourcePrep` (`→ /`) | `Docs · Pricing · FAQ` | `Pricing` on `/pricing`, `FAQ` on `/faq` | `Get Started` (`→ /download`, active on `/download`) |
-| `docs.sourceprep.io` | `SourcePrep` (`→ sourceprep.io`) `/ Docs` (`→ /`) | `Docs · Pricing · FAQ` | `Docs` (all routes) | `Get Started` (`→ sourceprep.io/download`) |
-| `payments.sourceprep.io` | `SourcePrep` (`→ sourceprep.io`) `/ Payments` (`→ /`) | `Docs · Pricing · FAQ` | *none* | *omitted during checkout / recovery* |
-| `support.sourceprep.io` | `SourcePrep` (`→ sourceprep.io`) `/ Support` (`→ /`) | `Docs · Pricing · FAQ` | *none* | `Get Started` (`→ sourceprep.io/download`) |
+| Site | Brand lockup | Primary nav (constant order) | Active item | Docs search | Right CTA |
+|---|---|---|---|---|---|
+| `sourceprep.io` | `SourcePrep` (`→ /`) | `Docs · Pricing · FAQ` | `Pricing` on `/pricing`, `FAQ` on `/faq` | *omitted* | `Get Started` (`→ /download`, active on `/download`) |
+| `docs.sourceprep.io` | `SourcePrep` (`→ sourceprep.io`) `/ Docs` (`→ /`) | `Docs · Pricing · FAQ` | `Docs` (all routes) | `Search docs...` | `Get Started` (`→ sourceprep.io/download`) |
+| `payments.sourceprep.io` | `SourcePrep` (`→ sourceprep.io`) `/ Payments` (`→ /`) | `Docs · Pricing · FAQ` | *none* | *omitted* | *omitted during checkout / recovery* |
+| `support.sourceprep.io` | `SourcePrep` (`→ sourceprep.io`) `/ Support` (`→ /`) | `Docs · Pricing · FAQ` | *none* | *omitted* | `Get Started` (`→ sourceprep.io/download`) |
 
 ## Mobile & tablet parity on `docs.sourceprep.io`
 
@@ -37,7 +37,7 @@ disappearing links.
 
 **Header — primary cross-site nav.** Items the user is likely to want from
 anywhere on the property: identity (`SourcePrep` + optional sub-site crumb),
-docs (`Docs`), money (`Pricing`), help (`FAQ`), search, and software (`Get Started` → `/download`). Keep this list short, de-duplicated, and position-stable.
+docs (`Docs`), money (`Pricing`), help (`FAQ`), and software (`Get Started` → `/download`), plus documentation search exclusively on `docs.sourceprep.io`. Keep this list short, de-duplicated, and position-stable.
 
 **Footer — everything else.** Unified across all four sites via
 `buildFooterSections()` in `@prep/ui`:

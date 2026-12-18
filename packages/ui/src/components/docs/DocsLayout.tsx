@@ -62,6 +62,7 @@ export function DocsLayout({
     <div className={cn('flex flex-col min-h-screen bg-background text-text', className)}>
       <SiteHeader
         {...headerProps}
+        showSearch={headerProps.showSearch ?? true}
         mobileBreakpoint="lg"
         mobileMenuContent={(close) => (
           <MobileDocsDrawer
