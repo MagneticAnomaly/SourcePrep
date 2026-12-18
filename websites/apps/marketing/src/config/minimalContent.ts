@@ -24,6 +24,12 @@ export interface ChapterCallout {
   label: string;
   value: string;
   note: string;
+  /**
+   * A phone shows only the value, beside the kicker, without the label or the
+   * note. Set this when the value is a bare number that needs its unit there.
+   * Defaults to `value`.
+   */
+  mobileValue?: string;
 }
 
 export interface MinimalChapter {

@@ -9,19 +9,10 @@ import { IS_BETA_MODE } from '@/lib/beta';
 import { MobileCollapsibleDetails } from '../MobileCollapsibleDetails';
 import { ChapterHeader } from './ChapterHeader';
 import { MinimalContextLedger } from './MinimalContextLedger';
-import { ExhibitRail } from './RefLinks';
+import { EXHIBIT_ROW, EXHIBIT_STAGE, ExhibitRail } from './RefLinks';
 
 const SECTION = 'scroll-mt-14 py-14 md:py-24 lg:py-28';
 const SECTION_RULED = `${SECTION} border-b border-border`;
-
-/**
- * A chapter's one exhibit: a narrow rail (cols 1–3) with a note and its
- * references, and the exhibit itself in the stage (cols 4–12), divided by the
- * same hairline as the prompt-size chart. Below `lg` the rail stacks on top.
- */
-const EXHIBIT_ROW =
-  'w-full min-w-0 md:mt-4 md:pt-8 md:border-t md:border-border grid grid-cols-12 gap-x-0 lg:gap-x-12 gap-y-6';
-const EXHIBIT_STAGE = 'col-span-12 lg:col-span-9 min-w-0 lg:border-l lg:border-border lg:pl-12';
 
 const STRIP_LINK = 'text-primary hover:underline font-medium';
 

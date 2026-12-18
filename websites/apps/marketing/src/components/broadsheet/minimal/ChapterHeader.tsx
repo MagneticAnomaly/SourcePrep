@@ -5,7 +5,18 @@ export interface ChapterHeaderProps {
   chapter: MinimalChapter;
   /** Colour of the callout value. The full page alternates these per chapter. */
   calloutTone?: 'primary' | 'text';
+  /**
+   * `display` is the homepage scale, where the chapters follow the hero's
+   * artwork. `section` is one step smaller, for a page whose own h1 is set in
+   * type (the /contextmax review copy), so no chapter outranks it.
+   */
+  headlineSize?: 'display' | 'section';
 }
+
+const HEADLINE_SIZE = {
+  display: 'text-3xl sm:text-4xl lg:text-5xl leading-[1.1]',
+  section: 'text-2xl lg:text-3xl leading-tight',
+} as const;
 
 /**
  * The 12-column chapter header of the broadsheet (kicker rail, headline and
@@ -13,7 +24,11 @@ export interface ChapterHeaderProps {
  * The full page writes this block out once per chapter; here it is one
  * component because every minimal chapter has the same parts.
  */
-export function ChapterHeader({ chapter, calloutTone = 'text' }: ChapterHeaderProps) {
+export function ChapterHeader({
+  chapter,
+  calloutTone = 'text',
+  headlineSize = 'display',
+}: ChapterHeaderProps) {
   const { number, kicker, headline, lead, links, callout } = chapter;
   const valueTone = calloutTone === 'primary' ? 'text-primary' : 'text-text';
   const mobileValueTone =
@@ -26,11 +41,15 @@ export function ChapterHeader({ chapter, calloutTone = 'text' }: ChapterHeaderPr
           <span className="text-primary/60 mr-1.5">{number}</span>
           <span>{kicker}</span>
         </span>
-        <span className={`md:hidden font-mono text-xs ${mobileValueTone}`}>{callout.value}</span>
+        <span className={`md:hidden font-mono text-xs ${mobileValueTone}`}>
+          {callout.mobileValue ?? callout.value}
+        </span>
       </div>
 
       <div className="col-span-12 md:col-span-7 md:pr-8">
-        <h2 className="font-heading text-3xl sm:text-4xl lg:text-5xl font-medium text-text tracking-tight leading-[1.1] mb-3 md:mb-4">
+        <h2
+          className={`font-heading ${HEADLINE_SIZE[headlineSize]} font-medium text-text tracking-tight mb-3 md:mb-4`}
+        >
           {headline}
         </h2>
         <p className="font-sans text-base md:text-lg text-text-muted leading-relaxed font-normal max-w-2xl">

@@ -45,13 +45,32 @@ export function RefLinks({ links, className = '' }: { links: RefLinkItem[]; clas
 }
 
 /**
+ * A chapter's one exhibit: a narrow rail (cols 1–3) with a note and its
+ * references, and the exhibit itself in the stage (cols 4–12), divided by the
+ * same hairline as the prompt-size chart. Below `lg` the rail stacks on top.
+ */
+export const EXHIBIT_ROW =
+  'w-full min-w-0 md:mt-4 md:pt-8 md:border-t md:border-border grid grid-cols-12 gap-x-0 lg:gap-x-12 gap-y-6';
+export const EXHIBIT_STAGE =
+  'col-span-12 lg:col-span-9 min-w-0 lg:border-l lg:border-border lg:pl-12';
+
+/**
  * The narrow column beside an exhibit: a label and one note at the top, the
  * references for that note at the foot. Same parts as the rail of the full
- * page's prompt-size chart.
+ * page's prompt-size chart. `className` places it in the row, for an exhibit
+ * that puts the rail after the stage on a phone.
  */
-export function ExhibitRail({ rail }: { rail: ExhibitRailCopy }) {
+export function ExhibitRail({
+  rail,
+  className = '',
+}: {
+  rail: ExhibitRailCopy;
+  className?: string;
+}) {
   return (
-    <div className="col-span-12 lg:col-span-3 min-w-0 flex flex-col justify-between gap-6">
+    <div
+      className={`col-span-12 lg:col-span-3 min-w-0 flex flex-col justify-between gap-6 ${className}`.trim()}
+    >
       <div>
         <span className="font-mono text-xs text-text-muted uppercase tracking-wider block mb-3 font-semibold">
           {rail.kicker}
