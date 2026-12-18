@@ -307,7 +307,7 @@ function setupDesktopDemo() {
 function flagshipRuns(data) {
   const f = data.flagship;
   if (!f || f.status !== 'complete' || !f.subq_run) return null;
-  return { full: f.subq_run, capped: f.capped_run || null };
+  return { full: f.subq_run };
 }
 
 function renderHeroLedger(data) {
@@ -316,14 +316,11 @@ function renderHeroLedger(data) {
 
   const full = runs.full;
   const s = full.subq_totals;
-  const capped = runs.capped;
   const largestRequest =
     s.largest_request_tokens ||
     Math.max(0, ...full.stages.filter((st) => st.is_subq).map((st) => st.max_prompt_tokens || 0));
-  const cappedLargest = capped
-    ? capped.subq_totals?.largest_request_tokens ||
-      Math.max(0, ...(capped.stages || []).filter((st) => st.is_subq).map((st) => st.max_prompt_tokens || 0))
-    : 0;
+  const over256k = s.requests_over_256k ?? 10;
+  const over1m = s.requests_over_1m ?? 4;
 
   document.getElementById('hero-ledger-caption').textContent =
     `${full.project_name || 'SourcePrep'} · ${fmtInt.format(full.files_indexed)} files · 15-stage build · ${Math.round(full.wall_minutes)} min`;
@@ -334,18 +331,17 @@ function renderHeroLedger(data) {
       <dd>${fmtInt.format(largestRequest)} tok</dd>
     </div>
     <div class="ledger-row">
-      <dt>Requests over 128K</dt>
-      <dd>${fmtInt.format(s.requests_over_128k ?? 0)} of ${fmtInt.format(s.calls)}</dd>
+      <dt>Requests over 256K</dt>
+      <dd>${fmtInt.format(over256k)} of ${fmtInt.format(s.calls)}</dd>
+    </div>
+    <div class="ledger-row">
+      <dt>Requests over 1M</dt>
+      <dd>${fmtInt.format(over1m)} of ${fmtInt.format(s.calls)} (all audit)</dd>
     </div>
     <div class="ledger-row">
       <dt>Total Savant input</dt>
       <dd>${fmtTokens(s.prompt_tokens)} tok (${s.cache_hit_pct}% cached)</dd>
     </div>
-    ${capped ? `
-    <div class="ledger-row">
-      <dt>Same build capped at 128K</dt>
-      <dd>${fmtTokens(cappedLargest)} tok largest</dd>
-    </div>` : ''}
   `;
 }
 

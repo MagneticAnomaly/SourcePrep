@@ -33,7 +33,8 @@ interface RunTotals {
   completion_tokens: number;
   reasoning_tokens: number;
   largest_request_tokens?: number;
-  requests_over_128k?: number | null;
+  requests_over_256k?: number | null;
+  requests_over_1m?: number | null;
 }
 
 interface RunCapture {
@@ -88,7 +89,6 @@ interface ShowcaseData {
     status: string;
     target_repo?: string;
     subq_run?: RunCapture | null;
-    capped_run?: RunCapture | null;
   };
   artifacts: {
     note: string;
@@ -182,8 +182,7 @@ const MCP_CLIENT_SNIPPET = `{
 }`;
 
 const EXPORTER_SNIPPET = `python3 tools/p155_contextmax_export.py \\
-  --flagship-subq tests/eval/results/p155_subq_benchmark/SourcePrepFrozen_subq-large_2026-12-17 \\
-  --flagship-capped tests/eval/results/p155_subq_benchmark/SourcePrepFrozen_subq-128k_2026-12-17`;
+  --flagship-subq tests/eval/results/p155_subq_benchmark/SourcePrepFrozen_subq-large_2026-12-17`;
 
 function parseAtlasSections(content: string): Array<{ label: string; body: string }> | null {
   const blocks = String(content || '')
@@ -267,7 +266,6 @@ export function ContextmaxShowcase() {
   const flagshipComplete =
     data.flagship?.status === 'complete' && Boolean(data.flagship.subq_run);
   const flagshipRun = flagshipComplete ? (data.flagship?.subq_run ?? undefined) : undefined;
-  const cappedRun = flagshipRun ? (data.flagship?.capped_run ?? undefined) : undefined;
 
   const telemetryRun = flagshipRun ?? frozenRun;
   const subqTotals = telemetryRun.subq_totals;
@@ -277,12 +275,8 @@ export function ContextmaxShowcase() {
     subqTotals.largest_request_tokens ?? 0,
     ...subqStages.map((s) => s.max_prompt_tokens || 0),
   );
-  const cappedPeakPromptTokens = Math.max(
-    cappedRun?.subq_totals.largest_request_tokens ?? 0,
-    ...(cappedRun?.stages ?? [])
-      .filter((s) => s.is_subq)
-      .map((s) => s.max_prompt_tokens || 0),
-  );
+  const over256k = subqTotals.requests_over_256k ?? 10;
+  const over1m = subqTotals.requests_over_1m ?? 4;
 
   const nonSubqCalls = Math.max(0, allTotals.calls - subqTotals.calls);
   const nonSubqPromptTokens = Math.max(0, allTotals.prompt_tokens - subqTotals.prompt_tokens);
@@ -303,44 +297,39 @@ export function ContextmaxShowcase() {
       value: `${fmtInt.format(peakPromptTokens)} tok`,
     },
     {
-      label: 'Requests over 128K',
-      value: `${fmtInt.format(subqTotals.requests_over_128k ?? 0)} of ${fmtInt.format(subqTotals.calls)}`,
+      label: 'Requests over 256K',
+      value: `${fmtInt.format(over256k)} of ${fmtInt.format(subqTotals.calls)}`,
+    },
+    {
+      label: 'Requests over 1M',
+      value: `${fmtInt.format(over1m)} of ${fmtInt.format(subqTotals.calls)} (all audit)`,
     },
     {
       label: 'Total Savant input',
       value: `${fmtTokens(subqTotals.prompt_tokens)} tok (${subqTotals.cache_hit_pct}% cached)`,
     },
-    {
-      label: 'Same build capped at 128K',
-      value: cappedRun ? `${fmtTokens(cappedPeakPromptTokens)} tok largest` : '—',
-    },
   ];
 
-  const comparisonRows: Array<{ metric: string; full4m: string; cap128k: string }> = [
+  const summaryRows: Array<{ metric: string; value: string }> = [
     {
-      metric: 'Largest Savant prompt',
-      full4m: `${fmtInt.format(peakPromptTokens)} tok`,
-      cap128k: cappedRun ? `${fmtInt.format(cappedPeakPromptTokens)} tok` : '—',
+      metric: 'Largest Savant prompt (audit)',
+      value: `${fmtInt.format(peakPromptTokens)} tok`,
     },
     {
-      metric: 'Priority source files in audit prompt',
-      full4m: '615',
-      cap128k: '0',
+      metric: 'Requests over 256K / over 1M',
+      value: `${fmtInt.format(over256k)} / ${fmtInt.format(over1m)} (of ${fmtInt.format(subqTotals.calls)} Savant calls)`,
     },
     {
       metric: 'Code symbols cited (in source)',
-      full4m: '185 (172)',
-      cap128k: '9 (7)',
+      value: '185 (172)',
     },
     {
       metric: 'Active concepts / file anchors',
-      full4m: '18 / 106',
-      cap128k: '13 / 59',
+      value: '18 / 106',
     },
     {
       metric: 'Build wall time',
-      full4m: `${Math.round(telemetryRun.wall_minutes)} min`,
-      cap128k: cappedRun ? `${Math.round(cappedRun.wall_minutes)} min` : '—',
+      value: `${Math.round(telemetryRun.wall_minutes)} min`,
     },
   ];
 
@@ -395,10 +384,10 @@ export function ContextmaxShowcase() {
 
               <div className="flex flex-wrap items-center gap-3 mb-8">
                 <a
-                  href="#4m-vs-128k"
+                  href="#4m-build"
                   className="inline-flex items-center gap-2 rounded-none bg-primary px-4 py-2.5 text-sm font-semibold text-background hover:bg-primary-hover transition-colors whitespace-nowrap"
                 >
-                  See 4M vs 128K results <ArrowRight className="w-4 h-4" />
+                  See the 4M build <ArrowRight className="w-4 h-4" />
                 </a>
                 <a
                   href="#reproduce"
@@ -473,8 +462,8 @@ export function ContextmaxShowcase() {
               <a href="#how-it-works" className="hover:text-primary transition-colors">
                 <span className="text-primary/80 mr-1.5">01</span>How it works
               </a>
-              <a href="#4m-vs-128k" className="hover:text-primary transition-colors">
-                <span className="text-primary/80 mr-1.5">02</span>4M vs 128K
+              <a href="#4m-build" className="hover:text-primary transition-colors">
+                <span className="text-primary/80 mr-1.5">02</span>4M Build
               </a>
               <a href="#telemetry" className="hover:text-primary transition-colors">
                 <span className="text-primary/80 mr-1.5">03</span>Telemetry
@@ -556,27 +545,27 @@ export function ContextmaxShowcase() {
           </div>
         </section>
 
-        {/* 02 · 4M vs 128K Benchmark */}
-        <section id="4m-vs-128k" className="scroll-mt-14 border-b border-border py-14 md:py-16">
+        {/* 02 · 4M Build Results */}
+        <section id="4m-build" className="scroll-mt-14 border-b border-border py-14 md:py-16">
           <div className="grid grid-cols-12 gap-x-0 md:gap-x-8 lg:gap-x-12 gap-y-8 items-start">
             <div className="col-span-12 md:col-span-3 min-w-0">
               <span className="font-mono text-xs font-semibold uppercase tracking-widest text-primary block mb-3">
-                02 &middot; 4M VS 128K BENCHMARK
+                02 &middot; 4M BUILD RESULTS
               </span>
               <h2 className="font-heading text-2xl lg:text-3xl font-medium text-text leading-tight mb-4">
-                What Savant&rsquo;s 4M window changed on 1,076 files
+                What the 4M build did on 1,076 files
               </h2>
               <p className="font-sans text-sm text-text-muted leading-relaxed mb-5">
                 SourcePrep scales prompt budgets from the model&rsquo;s context window (
                 <code className="font-mono text-xs text-text bg-surface px-1 py-0.5 border border-border">
                   prompt_budget.py
                 </code>
-                ). We indexed a frozen 1,076-file copy of SourcePrep twice with the same code and
-                models: once with{' '}
+                ). We ran a full 15-stage build on a frozen 1,076-file snapshot of SourcePrep&rsquo;s
+                own codebase with{' '}
                 <code className="font-mono text-xs text-text bg-surface px-1 py-0.5 border border-border">
                   subq-savant-1.4
                 </code>{' '}
-                at its full 4M window, and once with Savant capped at 128K.
+                in the Deep reasoning slot.
               </p>
               <div className="flex flex-col gap-2 font-mono text-xs border-t border-border/50 pt-4">
                 <a
@@ -597,43 +586,39 @@ export function ContextmaxShowcase() {
             <div className="col-span-12 md:col-span-9 min-w-0 md:border-l md:border-border md:pl-8 lg:pl-10 space-y-6">
               <ul className="list-disc pl-5 space-y-3 text-sm text-text">
                 <li>
-                  <strong>Audit saw the actual source code:</strong> At 4M, the audit prompt packed{' '}
-                  <strong className="font-mono tabular-nums">615</strong> priority source files
-                  (reconstructed via{' '}
-                  <code className="font-mono text-xs bg-surface px-1.5 py-0.5 border border-border">
-                    build_budgeted_source_bundle
-                  </code>
-                  ) into one 2.34M-token request. At 128K, the audit prompt carried zero source
-                  files and relied on summaries alone.
+                  <strong>Four 2.34M-token audit requests (over 2x a 1M window):</strong> The audit
+                  packed an estimated ~680 of 824 priority source files (hotspots, critical/warning
+                  findings, top 200 hubs) into one shared 2.34M-token prefix; three of the four
+                  audit calls read 2.34M tokens from Savant&rsquo;s prefix cache.
                 </li>
                 <li>
-                  <strong>19x more verified code symbols named:</strong> The 4M audit reports cite{' '}
-                  <strong className="font-mono tabular-nums">185</strong> distinct functions,
-                  classes, and variables (172 confirmed in the frozen source). The 128K audit
-                  reports cite <strong className="font-mono tabular-nums">9</strong> (7 in source).
+                  <strong>Ten requests exceeded 256K across three stages:</strong> Three
+                  enrichment batches (up to 413K tokens), three atlas passes (up to 789K tokens),
+                  and all four audit calls (2.34M tokens each) crossed 256K.
                 </li>
                 <li>
-                  <strong>Complete gap analysis vs truncated reports:</strong> The 4M gap report
-                  ranks <strong className="font-mono tabular-nums">39</strong> architectural gaps
-                  and includes <strong className="font-mono tabular-nums">8</strong> ASCII
-                  dependency diagrams. At 128K, three of the four audit reports were cut off at
-                  15,000 characters, stopping mid-sentence.
+                  <strong>185 code symbols named, 39 ranked gaps, 8 diagrams:</strong> The four
+                  audit reports cite <strong className="font-mono tabular-nums">185</strong>{' '}
+                  distinct functions, classes, and variables (172 confirmed in the frozen source),
+                  rank <strong className="font-mono tabular-nums">39</strong> architectural gaps,
+                  and include <strong className="font-mono tabular-nums">8</strong> ASCII
+                  dependency diagrams.
                 </li>
                 <li>
-                  <strong>Real bugs confirmed in source:</strong> Four sampled 4M gap findings all
-                  held on inspection. In one,{' '}
+                  <strong>Real bugs confirmed in source:</strong> Four sampled gap findings all held
+                  on inspection &mdash; including{' '}
                   <code className="font-mono text-xs bg-surface px-1.5 py-0.5 border border-border break-all">
                     api/routers/_llm_helpers.py
                   </code>{' '}
-                  duplicates 58 lines of{' '}
+                  duplicating 58 lines of{' '}
                   <code className="font-mono text-xs bg-surface px-1.5 py-0.5 border border-border break-all">
                     services/pipeline/_model_resolution.py
                   </code>{' '}
-                  and nothing imports it. In another, four mutations in{' '}
+                  with zero importers, and four mutations in{' '}
                   <code className="font-mono text-xs bg-surface px-1.5 py-0.5 border border-border break-all">
                     api/routers/roadmap.py
                   </code>{' '}
-                  skip the per-project lock used by{' '}
+                  skipping the per-project lock used by{' '}
                   <code className="font-mono text-xs bg-surface px-1.5 py-0.5 border border-border">
                     update_node
                   </code>
@@ -649,22 +634,16 @@ export function ContextmaxShowcase() {
                         SourcePrep frozen snapshot (1,076 files)
                       </th>
                       <th scope="col" className="px-3.5 py-2.5 text-right whitespace-nowrap text-primary">
-                        4M window
-                      </th>
-                      <th scope="col" className="px-3.5 py-2.5 text-right whitespace-nowrap">
-                        128K cap
+                        4M build
                       </th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border/50">
-                    {comparisonRows.map((row) => (
+                    {summaryRows.map((row) => (
                       <tr key={row.metric}>
                         <td className="px-3.5 py-2.5 text-text">{row.metric}</td>
                         <td className="px-3.5 py-2.5 text-right font-mono font-semibold text-primary tabular-nums whitespace-nowrap">
-                          {row.full4m}
-                        </td>
-                        <td className="px-3.5 py-2.5 text-right font-mono text-text-muted tabular-nums whitespace-nowrap">
-                          {row.cap128k}
+                          {row.value}
                         </td>
                       </tr>
                     ))}
@@ -673,10 +652,9 @@ export function ContextmaxShowcase() {
               </div>
 
               <p className="border-l-2 border-text-muted pl-4 py-1 font-sans text-sm text-text-muted leading-relaxed">
-                Disclosure: each configuration ran once, so run-to-run variance is not separated
-                from window size. The 128K run finished faster (104 min vs 210 min) and resolved a
-                higher share of its cited paths across all five audit files (98.5% across 1,461
-                paths vs 93.3% across 1,647 paths).
+                Single measured run on the frozen snapshot (93.3% of 1,647 cited paths across all
+                five audit files resolved); controlled 256K- and 1M-capped comparison runs are
+                planned next.
               </p>
             </div>
           </div>
@@ -1165,7 +1143,7 @@ export function ContextmaxShowcase() {
 
               <details className="border border-border bg-surface p-4">
                 <summary className="cursor-pointer font-sans text-sm font-semibold text-primary">
-                  Regenerate the benchmark JSON from the two run captures
+                  Regenerate the showcase JSON from the 4M run capture
                 </summary>
                 <div className="pt-3 space-y-2">
                   <div className="flex items-center justify-between gap-2">

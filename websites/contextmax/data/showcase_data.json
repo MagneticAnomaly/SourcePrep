@@ -22,17 +22,17 @@
     "core_scope": {
       "description": "src/, packages/, docs/ (excluding historical Phase/superpowers logs), tools/, public/, root manifests",
       "files": 1213,
-      "bytes": 13397010,
+      "bytes": 13397376,
       "megabytes": 13.4,
-      "est_tokens": 3525529,
+      "est_tokens": 3525625,
       "est_millions": 3.53
     },
     "full_live_scope": {
       "description": "Core scope plus websites/ (marketing, docs, support, payments)",
       "files": 1377,
-      "bytes": 14295911,
-      "megabytes": 14.3,
-      "est_tokens": 3762082,
+      "bytes": 14270927,
+      "megabytes": 14.27,
+      "est_tokens": 3755507,
       "est_millions": 3.76
     },
     "buckets": [
@@ -66,18 +66,18 @@
       {
         "bucket": "websites",
         "files": 164,
-        "bytes": 898901,
-        "megabytes": 0.9,
-        "est_tokens": 236553,
-        "est_millions": 0.24,
+        "bytes": 873551,
+        "megabytes": 0.87,
+        "est_tokens": 229882,
+        "est_millions": 0.23,
         "included_in_core": false
       },
       {
         "bucket": "tools",
         "files": 21,
-        "bytes": 457211,
+        "bytes": 457577,
         "megabytes": 0.46,
-        "est_tokens": 120319,
+        "est_tokens": 120415,
         "est_millions": 0.12,
         "included_in_core": true
       },
@@ -240,7 +240,9 @@
         "cost_usd": 0.7652,
         "cache_hit_pct": 49.6,
         "largest_request_tokens": 653033,
-        "requests_over_128k": 13
+        "requests_over_128k": 13,
+        "requests_over_256k": 6,
+        "requests_over_1m": 0
       },
       "all_totals": {
         "calls": 200,
@@ -467,7 +469,9 @@
         "cost_usd": 0.0,
         "cache_hit_pct": 0.0,
         "largest_request_tokens": 0,
-        "requests_over_128k": 0
+        "requests_over_128k": 0,
+        "requests_over_256k": 0,
+        "requests_over_1m": 0
       },
       "all_totals": {
         "calls": 173,
@@ -728,7 +732,9 @@
         "cost_usd": 3.0299,
         "cache_hit_pct": 60.1,
         "largest_request_tokens": 2343604,
-        "requests_over_128k": 33
+        "requests_over_128k": 33,
+        "requests_over_256k": 10,
+        "requests_over_1m": 4
       },
       "all_totals": {
         "calls": 2100,
@@ -933,265 +939,7 @@
         }
       ]
     },
-    "capped_run": {
-      "label": "SourcePrepFrozen_subq-128k_2026-12-17",
-      "project_name": "SourcePrep (frozen 2026-12-17)",
-      "wall_minutes": 104.3,
-      "files_indexed": 1076,
-      "rate_limit_429_count": 2,
-      "zero_output_stages": [],
-      "slots": {
-        "small_model": {
-          "endpoint_id": "default_ollama",
-          "model": "glm-5.3-flash:cloud",
-          "enabled": true
-        },
-        "large_model": {
-          "endpoint_id": "ep_1797009144765_dc9946c5ef9a9",
-          "model": "subq-savant-1.4",
-          "enabled": true
-        },
-        "code_model": {
-          "endpoint_id": "default_ollama",
-          "model": "kimi-k2.7-code:cloud",
-          "enabled": true
-        },
-        "coordinator_model": {
-          "endpoint_id": "default_ollama",
-          "model": "glm-5.3-flash:cloud",
-          "enabled": true
-        }
-      },
-      "subq_totals": {
-        "calls": 902,
-        "prompt_tokens": 3507780,
-        "cached_tokens": 271104,
-        "completion_tokens": 1971854,
-        "reasoning_tokens": 1025459,
-        "cost_usd": 1.3123,
-        "cache_hit_pct": 7.7,
-        "largest_request_tokens": 94694,
-        "requests_over_128k": 0
-      },
-      "all_totals": {
-        "calls": 2321,
-        "prompt_tokens": 11313156,
-        "cached_tokens": 271104,
-        "completion_tokens": 2636960,
-        "reasoning_tokens": 1025459,
-        "cost_usd": 1.3123
-      },
-      "stages": [
-        {
-          "stage": "inferred_edges",
-          "model": "kimi-k2.7-code:cloud",
-          "is_subq": false,
-          "calls": 18,
-          "prompt_tokens": 2567529,
-          "cached_tokens": 0,
-          "uncached_tokens": 2567529,
-          "cache_hit_pct": 0.0,
-          "completion_tokens": 81448,
-          "reasoning_tokens": 0,
-          "visible_output_tokens": 81448,
-          "max_prompt_tokens": 206926,
-          "cost_usd": 0.0,
-          "span_seconds": 158.6
-        },
-        {
-          "stage": "catalogue",
-          "model": "glm-5.3-flash:cloud",
-          "is_subq": false,
-          "calls": 1393,
-          "prompt_tokens": 4812304,
-          "cached_tokens": 0,
-          "uncached_tokens": 4812304,
-          "cache_hit_pct": 0.0,
-          "completion_tokens": 540361,
-          "reasoning_tokens": 0,
-          "visible_output_tokens": 540361,
-          "max_prompt_tokens": 230394,
-          "cost_usd": 0.0,
-          "span_seconds": 344.0
-        },
-        {
-          "stage": "enrichment",
-          "model": "subq-savant-1.4",
-          "is_subq": true,
-          "calls": 35,
-          "prompt_tokens": 1723797,
-          "cached_tokens": 0,
-          "uncached_tokens": 1723797,
-          "cache_hit_pct": 0.0,
-          "completion_tokens": 635113,
-          "reasoning_tokens": 205595,
-          "visible_output_tokens": 429518,
-          "max_prompt_tokens": 94694,
-          "cost_usd": 0.4899,
-          "span_seconds": 2397.3
-        },
-        {
-          "stage": "group_reasoning",
-          "model": "glm-5.3-flash:cloud",
-          "is_subq": false,
-          "calls": 2,
-          "prompt_tokens": 113236,
-          "cached_tokens": 0,
-          "uncached_tokens": 113236,
-          "cache_hit_pct": 0.0,
-          "completion_tokens": 6690,
-          "reasoning_tokens": 0,
-          "visible_output_tokens": 6690,
-          "max_prompt_tokens": 105447,
-          "cost_usd": 0.0,
-          "span_seconds": 301.3
-        },
-        {
-          "stage": "group_reasoning",
-          "model": "subq-savant-1.4",
-          "is_subq": true,
-          "calls": 115,
-          "prompt_tokens": 172345,
-          "cached_tokens": 0,
-          "uncached_tokens": 172345,
-          "cache_hit_pct": 0.0,
-          "completion_tokens": 198731,
-          "reasoning_tokens": 95257,
-          "visible_output_tokens": 103474,
-          "max_prompt_tokens": 3071,
-          "cost_usd": 0.1166,
-          "span_seconds": 276.6
-        },
-        {
-          "stage": "clustering",
-          "model": "glm-5.3-flash:cloud",
-          "is_subq": false,
-          "calls": 2,
-          "prompt_tokens": 128293,
-          "cached_tokens": 0,
-          "uncached_tokens": 128293,
-          "cache_hit_pct": 0.0,
-          "completion_tokens": 17447,
-          "reasoning_tokens": 0,
-          "visible_output_tokens": 17447,
-          "max_prompt_tokens": 117850,
-          "cost_usd": 0.0,
-          "span_seconds": 262.8
-        },
-        {
-          "stage": "clustering",
-          "model": "subq-savant-1.4",
-          "is_subq": true,
-          "calls": 273,
-          "prompt_tokens": 493879,
-          "cached_tokens": 155392,
-          "uncached_tokens": 338487,
-          "cache_hit_pct": 31.5,
-          "completion_tokens": 193046,
-          "reasoning_tokens": 133387,
-          "visible_output_tokens": 59659,
-          "max_prompt_tokens": 6984,
-          "cost_usd": 0.1319,
-          "span_seconds": 246.1
-        },
-        {
-          "stage": "deepening",
-          "model": "subq-savant-1.4",
-          "is_subq": true,
-          "calls": 198,
-          "prompt_tokens": 615523,
-          "cached_tokens": 27904,
-          "uncached_tokens": 587619,
-          "cache_hit_pct": 4.5,
-          "completion_tokens": 405488,
-          "reasoning_tokens": 225198,
-          "visible_output_tokens": 180290,
-          "max_prompt_tokens": 41971,
-          "cost_usd": 0.2618,
-          "span_seconds": 685.0
-        },
-        {
-          "stage": "atlas",
-          "model": "subq-savant-1.4",
-          "is_subq": true,
-          "calls": 7,
-          "prompt_tokens": 55604,
-          "cached_tokens": 0,
-          "uncached_tokens": 55604,
-          "cache_hit_pct": 0.0,
-          "completion_tokens": 19078,
-          "reasoning_tokens": 16626,
-          "visible_output_tokens": 2452,
-          "max_prompt_tokens": 23488,
-          "cost_usd": 0.0151,
-          "span_seconds": 50.9
-        },
-        {
-          "stage": "atlas",
-          "model": "glm-5.3-flash:cloud",
-          "is_subq": false,
-          "calls": 2,
-          "prompt_tokens": 2241,
-          "cached_tokens": 0,
-          "uncached_tokens": 2241,
-          "cache_hit_pct": 0.0,
-          "completion_tokens": 1082,
-          "reasoning_tokens": 0,
-          "visible_output_tokens": 1082,
-          "max_prompt_tokens": 1940,
-          "cost_usd": 0.0,
-          "span_seconds": 49.9
-        },
-        {
-          "stage": "concepts",
-          "model": "glm-5.3-flash:cloud",
-          "is_subq": false,
-          "calls": 2,
-          "prompt_tokens": 181773,
-          "cached_tokens": 0,
-          "uncached_tokens": 181773,
-          "cache_hit_pct": 0.0,
-          "completion_tokens": 18078,
-          "reasoning_tokens": 0,
-          "visible_output_tokens": 18078,
-          "max_prompt_tokens": 169520,
-          "cost_usd": 0.0,
-          "span_seconds": 609.8
-        },
-        {
-          "stage": "concepts",
-          "model": "subq-savant-1.4",
-          "is_subq": true,
-          "calls": 273,
-          "prompt_tokens": 416844,
-          "cached_tokens": 87808,
-          "uncached_tokens": 329036,
-          "cache_hit_pct": 21.1,
-          "completion_tokens": 516688,
-          "reasoning_tokens": 348162,
-          "visible_output_tokens": 168526,
-          "max_prompt_tokens": 30040,
-          "cost_usd": 0.2921,
-          "span_seconds": 963.9
-        },
-        {
-          "stage": "audit",
-          "model": "subq-savant-1.4",
-          "is_subq": true,
-          "calls": 1,
-          "prompt_tokens": 29788,
-          "cached_tokens": 0,
-          "uncached_tokens": 29788,
-          "cache_hit_pct": 0.0,
-          "completion_tokens": 3710,
-          "reasoning_tokens": 1234,
-          "visible_output_tokens": 2476,
-          "max_prompt_tokens": 29788,
-          "cost_usd": 0.0048,
-          "span_seconds": 0.0
-        }
-      ]
-    }
+    "capped_run": null
   },
   "artifacts": {
     "note": "Artifacts below were compiled by SubQ Savant 1.4 during the 4M-window build of the frozen 1,076-file SourcePrep repository.",

@@ -8,7 +8,7 @@ export const metadata = constructMetadata({
   path: '/contextmax',
   ogImage: '/images/og-contextmax.png',
   ogAlt:
-    'SourcePrep x SubQ Savant share card comparing the 4M build and 128K-capped build on 1,076 files',
+    'SourcePrep x SubQ Savant share card comparing the 4M peak audit request (2.34M tok) against the 1M frontier ceiling and Savant 4M window',
 });
 
 export default function ContextmaxLayout({ children }: { children: ReactNode }) {

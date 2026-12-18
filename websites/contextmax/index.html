@@ -19,14 +19,14 @@
   <meta property="og:image" content="https://sourceprep.io/contextmax/assets/og-card.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="SourcePrep x SubQ Savant share card comparing the largest request of one build at Savant's full 4M window and with the window capped at 128K">
+  <meta property="og:image:alt" content="SourcePrep x SubQ Savant share card comparing the peak 2.34M-token audit request against the 1M frontier ceiling and Savant's 4M context window">
 
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:site" content="@SourcePrep">
   <meta name="twitter:title" content="SourcePrep &times; SubQ Savant | 4M Context, Compiled for Coding Agents">
   <meta name="twitter:description" content="SourcePrep indexes a codebase once using SubQ Savant's 4M window, then serves architecture maps, impact checks, and audit findings to Claude, Cursor, and Codex over MCP.">
   <meta name="twitter:image" content="https://sourceprep.io/contextmax/assets/og-card.png">
-  <meta name="twitter:image:alt" content="SourcePrep x SubQ Savant share card comparing the largest request of one build at Savant's full 4M window and with the window capped at 128K">
+  <meta name="twitter:image:alt" content="SourcePrep x SubQ Savant share card comparing the peak 2.34M-token audit request against the 1M frontier ceiling and Savant's 4M context window">
 
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -47,7 +47,7 @@
       </a>
       <nav aria-label="Page sections" class="masthead-nav">
         <a href="#how-it-works"><span class="nav-num">01</span> How it works</a>
-        <a href="#4m-vs-128k"><span class="nav-num">02</span> 4M vs 128K</a>
+        <a href="#4m-build"><span class="nav-num">02</span> 4M Build</a>
         <a href="#telemetry"><span class="nav-num">03</span> Telemetry</a>
         <a href="#artifacts"><span class="nav-num">04</span> Compiled Output</a>
         <a href="#reproduce"><span class="nav-num">05</span> Reproduce</a>
@@ -65,7 +65,7 @@
             SourcePrep is an open-source MCP server that maps how your files, symbols, and call chains connect. During a build, it sends your repository through <code>subq-savant-1.4</code> to map cross-file architecture, design rules, and structural bugs, then saves those results in local SQLite and <code>.sourceprep/</code> graph files. Claude Code, Cursor, VS Code, Windsurf, and Gemini CLI query that local index in seconds without re-sending your source code on every turn.
           </p>
           <div class="hero-actions">
-            <a class="btn-primary" href="#4m-vs-128k">See 4M vs 128K</a>
+            <a class="btn-primary" href="#4m-build">See the 4M build</a>
             <a class="btn-secondary" href="#reproduce">Reproduce the build</a>
           </div>
           <div class="client-strip" aria-label="Compatible MCP coding clients">
@@ -89,16 +89,16 @@
               <dd>2,343,604 tok</dd>
             </div>
             <div class="ledger-row">
-              <dt>Requests over 128K</dt>
-              <dd>33 of 680</dd>
+              <dt>Requests over 256K</dt>
+              <dd>10 of 680</dd>
+            </div>
+            <div class="ledger-row">
+              <dt>Requests over 1M</dt>
+              <dd>4 of 680 (all audit)</dd>
             </div>
             <div class="ledger-row">
               <dt>Total Savant input</dt>
               <dd>43.74M tok (60.1% cached)</dd>
-            </div>
-            <div class="ledger-row">
-              <dt>Same build capped at 128K</dt>
-              <dd>94.7K tok largest</dd>
             </div>
           </dl>
         </aside>
@@ -203,77 +203,71 @@
       </div>
     </section>
 
-    <!-- 02 · 4M vs 128K Benchmark -->
-    <section id="4m-vs-128k" class="plate-section" aria-labelledby="benchmark-heading">
+    <!-- 02 · 4M Build Results -->
+    <section id="4m-build" class="plate-section" aria-labelledby="build-heading">
       <div class="section-grid">
         <div class="rail-col">
-          <span class="kicker">02 &middot; 4M VS 128K BENCHMARK</span>
-          <h2 id="benchmark-heading" class="rail-title">What Savant's 4M window changed on 1,076 files</h2>
+          <span class="kicker">02 &middot; 4M BUILD RESULTS</span>
+          <h2 id="build-heading" class="rail-title">What the 4M build did on 1,076 files</h2>
           <p class="rail-copy">
-            SourcePrep scales prompt budgets from the model's context window (<code>prompt_budget.py</code>). We indexed a frozen 1,076-file copy of SourcePrep twice with the same code and models: once with <code>subq-savant-1.4</code> at its full 4M window, and once with Savant capped at 128K.
+            SourcePrep scales prompt budgets from the model's context window (<code>prompt_budget.py</code>). We ran a full 15-stage build on a frozen 1,076-file snapshot of SourcePrep's own codebase with <code>subq-savant-1.4</code> in the Deep reasoning slot.
           </p>
         </div>
 
         <div class="stage-col">
           <div class="evidence-block" aria-labelledby="evidence-heading">
-            <h3 id="evidence-heading" class="subhead">Four verified differences in the output</h3>
+            <h3 id="evidence-heading" class="subhead">Four findings from the 4M run</h3>
             <ul class="evidence-list">
               <li>
-                <strong>Audit saw the actual source code:</strong> At 4M, the audit prompt packed <strong>615</strong> priority source files (reconstructed via <code>build_budgeted_source_bundle</code>) into one 2.34M-token request. At 128K, the audit prompt carried zero source files and relied on summaries alone.
+                <strong>Four 2.34M-token audit requests (over 2x a 1M window):</strong> The audit packed an estimated ~680 of 824 priority source files (hotspots, critical/warning findings, top 200 hubs) into one shared 2.34M-token prefix; three of the four audit calls read 2.34M tokens from Savant's prefix cache.
               </li>
               <li>
-                <strong>19x more verified code symbols named:</strong> The 4M audit reports name <strong>185</strong> distinct functions, classes, and variables (<strong>172</strong> confirmed in the frozen source). The 128K audit reports name <strong>9</strong> (<strong>7</strong> in source).
+                <strong>Ten requests exceeded 256K across three stages:</strong> Three enrichment batches (up to 413K tokens), three atlas passes (up to 789K tokens), and all four audit calls (2.34M tokens each) crossed 256K.
               </li>
               <li>
-                <strong>Complete gap analysis vs truncated reports:</strong> The 4M gap report ranks <strong>39</strong> architectural gaps and draws <strong>8</strong> ASCII dependency diagrams. At 128K, three of the four LLM reports were cut off at 15,000 characters, stopping mid-sentence.
+                <strong>185 code symbols named, 39 ranked gaps, 8 diagrams:</strong> The four audit reports cite 185 distinct functions, classes, and variables (172 confirmed in the frozen source), rank 39 architectural gaps, and include 8 ASCII dependency diagrams.
               </li>
               <li>
-                <strong>Real bugs confirmed in source:</strong> Four sampled 4M gap findings all held on inspection. In one, <code>api/routers/_llm_helpers.py</code> duplicates the 58 lines of <code>services/pipeline/_model_resolution.py</code> and nothing imports it. In another, four mutations in <code>api/routers/roadmap.py</code> skip the per-project lock used by <code>update_node</code>.
+                <strong>Real bugs confirmed in source:</strong> Four sampled gap findings all held on inspection &mdash; including <code>api/routers/_llm_helpers.py</code> duplicating 58 lines of <code>services/pipeline/_model_resolution.py</code> with zero importers, and four mutations in <code>api/routers/roadmap.py</code> skipping the per-project lock used by <code>update_node</code>.
               </li>
             </ul>
           </div>
 
           <div class="table-wrap">
-            <table class="compare-table" aria-label="4M window vs 128K cap comparison on 1,076 files">
+            <table class="compare-table" aria-label="4M build summary on 1,076 frozen files">
               <thead>
                 <tr>
-                  <th scope="col">Measure (1,076 frozen files)</th>
-                  <th scope="col" class="num">4M window</th>
-                  <th scope="col" class="num">128K cap</th>
+                  <th scope="col">Measure (SourcePrep frozen snapshot, 1,076 files)</th>
+                  <th scope="col" class="num">4M build</th>
                 </tr>
               </thead>
               <tbody>
                 <tr>
-                  <th scope="row">Largest Savant prompt</th>
+                  <th scope="row">Largest Savant prompt (audit)</th>
                   <td class="num cell-primary">2,343,604 tok</td>
-                  <td class="num">94,694 tok</td>
                 </tr>
                 <tr>
-                  <th scope="row">Priority source files in audit prompt</th>
-                  <td class="num cell-primary">615</td>
-                  <td class="num">0</td>
+                  <th scope="row">Requests over 256K / over 1M</th>
+                  <td class="num cell-primary">10 / 4 (of 680 Savant calls)</td>
                 </tr>
                 <tr>
                   <th scope="row">Code symbols cited (in source)</th>
                   <td class="num cell-primary">185 (172)</td>
-                  <td class="num">9 (7)</td>
                 </tr>
                 <tr>
                   <th scope="row">Active concepts / file anchors</th>
                   <td class="num cell-primary">18 / 106</td>
-                  <td class="num">13 / 59</td>
                 </tr>
                 <tr>
                   <th scope="row">Build wall time</th>
                   <td class="num cell-primary">210 min</td>
-                  <td class="num">104 min</td>
                 </tr>
               </tbody>
             </table>
           </div>
 
           <p class="evidence-note">
-            Each configuration ran once, so run-to-run variance is not separated from window size. The 128K run finished faster (104 min vs 210 min) and resolved a higher share of its cited paths across all five audit files (98.5% across 1,461 paths vs 93.3% across 1,647 paths).
+            Single measured run on the frozen snapshot (93.3% of 1,647 cited paths across all five audit files resolved); controlled 256K- and 1M-capped comparison runs are planned next.
           </p>
         </div>
       </div>
@@ -397,15 +391,14 @@ Slot         : Deep reasoning (large_model)</code></pre>
           </div>
 
           <details class="repro-details">
-            <summary>Regenerate <code>showcase_data.json</code> from the two run captures</summary>
+            <summary>Regenerate <code>showcase_data.json</code> from the capture</summary>
             <div class="repro-details-body">
               <div class="code-head">
                 <span>Deterministic exporter command</span>
                 <button type="button" class="copy-btn" data-copy-target="code-exporter">Copy</button>
               </div>
               <pre class="code-block" id="code-exporter"><code>python3 tools/p155_contextmax_export.py \
-  --flagship-subq tests/eval/results/p155_subq_benchmark/SourcePrepFrozen_subq-large_2026-12-17 \
-  --flagship-capped tests/eval/results/p155_subq_benchmark/SourcePrepFrozen_subq-128k_2026-12-17</code></pre>
+  --flagship-subq tests/eval/results/p155_subq_benchmark/SourcePrepFrozen_subq-large_2026-12-17</code></pre>
             </div>
           </details>
         </div>

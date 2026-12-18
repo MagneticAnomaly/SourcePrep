@@ -334,6 +334,8 @@ def _summarize_capture(cap_dir: Path) -> dict[str, Any]:
         (row["max_prompt_tokens"] for row in stage_rows if row["is_subq"]), default=0
     )
     subq_totals["requests_over_128k"] = _count_subq_requests_over(cap_dir, 131_072)
+    subq_totals["requests_over_256k"] = _count_subq_requests_over(cap_dir, 262_144)
+    subq_totals["requests_over_1m"] = _count_subq_requests_over(cap_dir, 1_048_576)
 
     return {
         "label": capture.get("label"),

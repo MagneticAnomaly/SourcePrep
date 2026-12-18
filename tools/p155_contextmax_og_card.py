@@ -138,11 +138,10 @@ def load_card_figures(data_path: Path) -> dict[str, Any]:
     data = json.loads(data_path.read_text(encoding="utf-8"))
     flagship = data.get("flagship") or {}
     full = flagship.get("subq_run")
-    capped = flagship.get("capped_run")
-    if flagship.get("status") != "complete" or not full or not capped:
+    if flagship.get("status") != "complete" or not full:
         raise SystemExit(
-            f"{_display_path(data_path)} has no complete flagship run pair; run "
-            "tools/p155_contextmax_export.py with --flagship-subq and --flagship-capped first."
+            f"{_display_path(data_path)} has no complete flagship run; run "
+            "tools/p155_contextmax_export.py with --flagship-subq first."
         )
     totals = full["subq_totals"]
     modules = ((data.get("artifacts") or {}).get("atlas") or {}).get("module_count")
@@ -151,11 +150,12 @@ def load_card_figures(data_path: Path) -> dict[str, Any]:
         "files": full.get("files_indexed"),
         "modules": int(modules) if modules else 0,
         "largest_full": int(totals.get("largest_request_tokens") or 0),
-        "largest_capped": int(capped["subq_totals"].get("largest_request_tokens") or 0),
+        "frontier_1m": 1_048_576,
         "prompt_tokens": int(totals["prompt_tokens"]),
         "requests": int(totals["calls"]),
         "cache_hit_pct": totals["cache_hit_pct"],
-        "requests_over_128k": totals.get("requests_over_128k"),
+        "requests_over_256k": totals.get("requests_over_256k"),
+        "requests_over_1m": totals.get("requests_over_1m"),
     }
     missing = [key for key, value in figures.items() if value in (None, 0)]
     if missing:
@@ -171,13 +171,14 @@ def build_card_html(figures: dict[str, Any], logo_path: Path) -> str:
     logo_b64 = base64.b64encode(logo_path.read_bytes()).decode("ascii")
     window = figures["window"]
     full_pct = min(100.0, figures["largest_full"] / window * 100)
-    capped_pct = min(100.0, figures["largest_capped"] / window * 100)
+    frontier_pct = min(100.0, figures["frontier_1m"] / window * 100)
     files = f"{figures['files']:,}"
     stats = [
         (f"{_fmt_tokens(figures['prompt_tokens'])} tok",
          f"Savant input in {figures['requests']:,} requests"),
         (f"{figures['cache_hit_pct']}% cached", "Input read from the prefix cache"),
-        (f"{figures['requests_over_128k']:,} requests", "Larger than a 128K window"),
+        (f"{figures['requests_over_256k']:,} requests",
+         f"Over 256K ({figures['requests_over_1m']:,} audit calls over 1M)"),
         (f"{files} files", f"Indexed into {figures['modules']:,} modules"),
     ]
     stats_html = "\n".join(
@@ -213,19 +214,19 @@ def build_card_html(figures: dict[str, Any], logo_path: Path) -> str:
       agent then queries the result locally.</p>
     </div>
     <div class="panel">
-      <div class="panel-title">Largest Savant request</div>
+      <div class="panel-title">Prompt size vs Savant's 4M window</div>
       <div class="row">
-        <div class="row-head"><span class="row-label is-full">Full 4M window</span>
+        <div class="row-head"><span class="row-label is-full">Peak audit request (4M build)</span>
           <span class="row-value">{_fmt_tokens(figures['largest_full'])} tok</span></div>
         <div class="track"><div class="fill is-full" style="width:{full_pct:.2f}%"></div></div>
       </div>
       <div class="row">
-        <div class="row-head"><span class="row-label">Capped at 128K</span>
-          <span class="row-value">{_fmt_tokens(figures['largest_capped'])} tok</span></div>
-        <div class="track"><div class="fill is-capped" style="width:{capped_pct:.2f}%"></div></div>
+        <div class="row-head"><span class="row-label">1M frontier ceiling (reference)</span>
+          <span class="row-value">{_fmt_tokens(figures['frontier_1m'])} tok</span></div>
+        <div class="track"><div class="fill is-capped" style="width:{frontier_pct:.2f}%"></div></div>
       </div>
-      <p class="panel-note">One build of {files} files, run twice. Each bar is the request's
-      share of Savant's {window:,}-token window.</p>
+      <p class="panel-note">One {files}-file build compared to a 1M window (1,048,576 tok). The
+      peak audit prompt is over 2&times; a 1M window inside Savant's {window:,}-token context.</p>
     </div>
   </div>
   <div class="stats">
