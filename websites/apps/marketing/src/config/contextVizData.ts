@@ -29,7 +29,7 @@ export const QUERY_CONTEXT_SCALE_MAX = 215_000;
 export const QUERY_CONTEXT_META = {
   kicker: 'PROMPT SIZE PER TASK',
   description:
-    'Tokens added to a cross-file prompt as a repository grows, comparing whole-file grep reads against SourcePrep context.',
+    'Tokens added to a cross-file prompt as a repository grows: whole-file grep reads vs. SourcePrep context.',
   legend: {
     naive: 'Whole-file reads & grep',
     direct: 'Direct hits + repo map',

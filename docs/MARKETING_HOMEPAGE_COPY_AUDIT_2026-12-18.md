@@ -418,3 +418,15 @@ Close the broadsheet architecture narrative before the Get Started CTA strip and
   - `lead`: shorten `"connect every coding tool you use"` to `"connect your coding tools"` to remove the echo with `"every AI client"` in `headline`.
   - `techNote`: change `"7 MCP tools · Ollama or BYOK · Single background daemon"` to `"7 MCP tools · Local Ollama or cloud BYOK"` to avoid repeating `daemon` below `headline` and `Runs locally` in `calloutNote`.
 - Locked choice: **Set 1 with the tightened `lead` and `techNote`**.
+
+---
+
+## Pass 2 cleanup (2026-12-18)
+
+The hero (`packages/ui/src/components/marketing/heroes/yale.tsx`) and footer (`packages/ui/src/components/site/SiteFooter.tsx`) were left unchanged.
+
+* Removed four redundant header bars and one row prefix: `diagnosticSuite.railHeader` ("HOW ONE REQUEST RUNS") in `DiagnosticWorkbench.tsx`, `immuneSystem.dashboardTitle` ("Dashboard UI") in `MemorySystemPlate.tsx`, `ecosystem.llmChoice.badge` ("Model choice") and `ecosystem.mcpClients.badge` ("MCP standard") in `ProtocolMatrix.tsx`, and the `Example:` span in `QueryContextLedger.tsx` (all four object fields were also removed from `broadsheetContent.ts`).
+* Trimmed filler words and shorthand in `broadsheetContent.ts`: updated Beat 1 to `"1. Use your agent as usual"` and `"Describe a bug or new feature in your client."`, and cut redundant modifiers (`once`, `normal`, `on its own`, `In the background,`, `Automatic`, `automatically`, `every`, `privately`, `bring your own`, and repeated `local`).
+* Replaced the `, comparing ...` participial clause in `QUERY_CONTEXT_META.description` (`contextVizData.ts`) with a colon, and rewrote the screen-reader paragraph in `page.tsx` to drop `local/private` and `BYOK`.
+* Converted the two left-column titles in `MemorySystemPlate.tsx` from styled `<div>` tags to `<h3>` headings matching Sections 01 and 04, set `first:pt-0` on beats in `DiagnosticWorkbench.tsx`, set `mt-0` on both `<h3>` elements and `mt-16` on the Get Started strip in `ProtocolMatrix.tsx`, and set body paragraphs in both components to `text-text-muted`.
+* Updated the third legend `<dt>` in `QueryContextLedger.tsx` from `"LOD signature rule"` to `"Caller and neighbor signature rule"`.

@@ -1,7 +1,7 @@
 "use client";
 
 import { broadsheetContent } from '@/config/broadsheetContent';
-import { AnimatedDesktop, claudeDesktopDemo } from '@prep/ui';
+import { AnimatedDesktop, claudeDesktopFeaturedDemos } from '@prep/ui';
 import { ArrowRight } from 'lucide-react';
 import { MobileCollapsibleDetails } from './MobileCollapsibleDetails';
 
@@ -58,13 +58,9 @@ export function DiagnosticWorkbench() {
         <div className="w-full min-w-0 mt-2 md:mt-4 pt-2 md:pt-8 md:border-t md:border-border grid grid-cols-12 gap-x-0 lg:gap-x-14 gap-y-8 items-start">
           {/* Left Column (cols 1–4) */}
           <div className="col-span-12 lg:col-span-4 flex flex-col">
-            <div className="pb-3 border-b border-border text-xs font-mono text-text-muted">
-              <span className="uppercase tracking-wider font-semibold">{diagnosticSuite.railHeader}</span>
-            </div>
-
             <div className="flex flex-col divide-y divide-border/40 mb-5">
               {diagnosticSuite.beats.map((beat) => (
-                <div key={beat.title} className="py-3.5 flex flex-col gap-1">
+                <div key={beat.title} className="py-3.5 first:pt-0 flex flex-col gap-1">
                   <h3 className="font-heading text-lg font-medium text-text">
                     {beat.title}
                   </h3>
@@ -87,7 +83,7 @@ export function DiagnosticWorkbench() {
 
           {/* Right Column: Live Claude Desktop Animation (cols 5–12) */}
           <div className="col-span-12 lg:col-span-8">
-            <AnimatedDesktop script={claudeDesktopDemo} className="w-full" />
+            <AnimatedDesktop scripts={claudeDesktopFeaturedDemos} className="w-full" />
           </div>
         </div>
       </MobileCollapsibleDetails>

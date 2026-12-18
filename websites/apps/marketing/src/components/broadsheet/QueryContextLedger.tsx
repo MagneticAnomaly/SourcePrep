@@ -42,7 +42,7 @@ export function QueryContextLedger() {
             <dd className="text-text leading-snug">{QUERY_CONTEXT_META.legend.direct}</dd>
           </div>
           <div className="flex items-center gap-3">
-            <dt className="sr-only">LOD signature rule</dt>
+            <dt className="sr-only">Caller and neighbor signature rule</dt>
             <span aria-hidden="true" className="w-6 h-1 bg-primary/40 shrink-0 rounded-none" />
             <dd className="leading-snug">{QUERY_CONTEXT_META.legend.signatures}</dd>
           </div>
@@ -74,7 +74,6 @@ export function QueryContextLedger() {
               {/* Row Header */}
               <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 mb-5">
                 <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 min-w-0">
-                  <span className="font-mono text-xs text-text-muted">Example:</span>
                   <h3 className="font-heading text-xl font-medium text-text">{row.archetype}</h3>
                   <span className="font-sans text-sm text-text-muted">{row.humanScale}</span>
                 </div>

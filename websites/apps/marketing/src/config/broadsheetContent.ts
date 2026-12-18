@@ -36,7 +36,7 @@ export const broadsheetContent = {
   diagnosticSuite: {
     kicker: 'BACKGROUND MCP',
     headline: 'Your AI queries the code graph while you work.',
-    lead: 'Connect once over MCP. Ask a normal question in Claude, Codex, or Cursor, and your agent pulls the relevant files and call paths on its own.',
+    lead: 'Connect over MCP. Ask a question in Claude, Codex, or Cursor, and your agent pulls the relevant files and call paths.',
     techNote: 'Local MCP server (stdio / SSE) · never edits source files',
     techLinks: [
       { label: 'MCP docs', href: `${DOCS_URL}/mcp` },
@@ -44,15 +44,14 @@ export const broadsheetContent = {
     calloutLabel: 'INTERFACE',
     calloutValue: 'MCP',
     calloutNote: 'Local stdio or SSE server',
-    railHeader: 'HOW ONE REQUEST RUNS',
     beats: [
       {
-        title: '1. You ask in plain English',
-        body: 'Describe a bug or refactor in your client the same way you already prompt.',
+        title: '1. Use your agent as usual',
+        body: 'Describe a bug or new feature in your client.',
       },
       {
         title: '2. Your agent queries the graph',
-        body: 'In the background, your client calls SourcePrep to trace UI components and backend handlers.',
+        body: 'Your client calls SourcePrep to trace UI components and backend handlers.',
       },
       {
         title: '3. SourcePrep returns exact context',
@@ -70,7 +69,7 @@ export const broadsheetContent = {
     kicker: 'DASHBOARD & MEMORY',
     headline: 'Manage multiple repositories and keep agent memory current.',
     lead: 'Add repositories, boost or mute folders in search, and check index health in the local dashboard while the file watcher syncs changes.',
-    techNote: 'Automatic file watcher · background graph enrichment · local code index',
+    techNote: 'File watcher · background graph enrichment · local code index',
     techLinks: [
       { label: 'Dashboard', href: `${DOCS_URL}/dashboard` },
       { label: 'Folder & file weighting', href: `${DOCS_URL}/guides/path-weights` },
@@ -82,7 +81,7 @@ export const broadsheetContent = {
     narrative: [
       {
         heading: 'Persistent Agent Memory',
-        body: 'File-linked observations persist across sessions in SQLite and automatically flag [STALE] when a commit modifies those files.',
+        body: 'File-linked observations persist across sessions in SQLite and are flagged [STALE] when a commit modifies those files.',
       },
       {
         heading: 'Architectural Rules & Audit Triage',
@@ -94,7 +93,6 @@ export const broadsheetContent = {
       { label: 'Rules & memory MCP tools', href: `${DOCS_URL}/mcp` },
       { label: 'Audit Enrichment docs', href: `${DOCS_URL}/guides/audit-enrichment` },
     ] as DocLink[],
-    dashboardTitle: 'Dashboard UI',
     dashboardCaption: 'Folder search weights (×0.6, ×1.0), Fast Sync and Deep Enrichment stages, stale file counts, and live process logs.',
     dashboardImage: '/images/og-image-dashboard.png',
     dashboardAlt: 'SourcePrep local dashboard showing multi-project index status, knowledge sources, and graph enrichment',
@@ -103,7 +101,7 @@ export const broadsheetContent = {
   // Chapter 4: LLMs, MCP Clients & Local Install
   ecosystem: {
     kicker: 'LLMS, MCP & INSTALL',
-    headline: 'One local daemon for your models and every AI client.',
+    headline: 'One local daemon for your models and AI clients.',
     lead: 'Install on macOS or Windows (Linux planned). Choose how models run and connect your coding tools.',
     techNote: '7 MCP tools · Local Ollama or cloud BYOK',
     techLinks: [
@@ -113,17 +111,15 @@ export const broadsheetContent = {
     calloutValue: 'Apache 2.0',
     calloutNote: 'Open source · Runs locally',
     llmChoice: {
-      badge: 'Model choice',
       title: 'Local Ollama or your own API keys',
-      summary: 'Run privately on local Ollama models, or bring your own API keys for Ollama Cloud, Anthropic, OpenAI, or Google.',
+      summary: 'Run local Ollama models, or use your own API keys for Ollama Cloud, Anthropic, OpenAI, or Google.',
     },
     mcpClients: {
-      badge: 'MCP standard',
       title: 'One server across your editors and CLIs',
       summary: 'Connect Claude Code, OpenAI Codex, Cursor, Antigravity, Devin Desktop, VS Code + Copilot, and any MCP-compatible tool to the same local index.',
       link: { label: 'MCP setup guides', href: `${DOCS_URL}/mcp` } as DocLink,
     },
     dispatchLabel: 'GET STARTED',
-    dispatchNote: 'Code indexes, embeddings, and project memory stay in local SQLite on your machine.',
+    dispatchNote: 'Code indexes, embeddings, and project memory stay in SQLite on your machine.',
   },
 };

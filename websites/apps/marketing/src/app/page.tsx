@@ -49,7 +49,7 @@ export default function Page() {
         <h2>What is SourcePrep?</h2>
         <p>
           SourcePrep is an Apache-2.0 local codebase intelligence MCP server for AI coding agents.
-          It builds a local code index in Rust using tree-sitter and ONNX embeddings, then pairs that graph with local/private LLMs via Ollama or cloud BYOK APIs (Ollama Cloud, Anthropic, OpenAI, Google).
+          It builds a code index in Rust with Tree-sitter and ONNX embeddings, and uses local Ollama models or your own cloud API keys (Ollama Cloud, Anthropic, OpenAI, Google).
           Connect one MCP server to Claude Code, OpenAI Codex, Cursor, Antigravity, Devin Desktop, VS Code with Copilot, and any MCP-compatible tool.
         </p>
       </section>

@@ -59,12 +59,7 @@ export function ProtocolMatrix() {
       >
         <div className="mt-2 md:mt-4 pt-2 md:pt-8 md:border-t md:border-border grid grid-cols-1 md:grid-cols-2 gap-8 md:gap-12">
           <div>
-            <div className="pb-2.5 border-b border-border/50 font-mono text-xs">
-              <span className="text-text-muted uppercase tracking-wider">
-                {ecosystem.llmChoice.badge}
-              </span>
-            </div>
-            <h3 className="font-heading text-xl font-medium text-text mt-4 mb-2.5">
+            <h3 className="font-heading text-xl font-medium text-text mt-0 mb-2.5">
               {ecosystem.llmChoice.title}
             </h3>
             <p className="font-sans text-sm text-text-muted leading-relaxed">
@@ -73,15 +68,10 @@ export function ProtocolMatrix() {
           </div>
 
           <div className="md:border-l md:border-border md:pl-10">
-            <div className="pb-2.5 border-b border-primary/40 font-mono text-xs">
-              <span className="text-primary font-semibold uppercase tracking-wider">
-                {ecosystem.mcpClients.badge}
-              </span>
-            </div>
-            <h3 className="font-heading text-xl font-medium text-text mt-4 mb-2.5">
+            <h3 className="font-heading text-xl font-medium text-text mt-0 mb-2.5">
               {ecosystem.mcpClients.title}
             </h3>
-            <p className="font-sans text-sm text-text leading-relaxed mb-3">
+            <p className="font-sans text-sm text-text-muted leading-relaxed mb-3">
               {ecosystem.mcpClients.summary}
             </p>
             <a
@@ -95,7 +85,7 @@ export function ProtocolMatrix() {
       </MobileCollapsibleDetails>
 
       {/* Combined Get Started Strip — Always Visible */}
-      <div className="mt-16 md:mt-16 pt-12 border-t border-border grid grid-cols-12 gap-x-0 md:gap-x-8 lg:gap-x-12 gap-y-6 items-start">
+      <div className="mt-16 pt-12 border-t border-border grid grid-cols-12 gap-x-0 md:gap-x-8 lg:gap-x-12 gap-y-6 items-start">
         <div className="col-span-12 md:col-span-3">
           <span className="font-mono text-xs font-semibold tracking-widest uppercase text-primary block mb-1.5">
             {ecosystem.dispatchLabel}

@@ -60,18 +60,20 @@ export function MemorySystemPlate() {
           {/* Left Column (cols 1–5) */}
           <div className="col-span-12 lg:col-span-5 min-w-0 flex flex-col gap-6">
             <div className="space-y-2">
-              <div className="flex items-center gap-2 text-xs font-mono text-primary font-bold uppercase tracking-wider">
-                <Bookmark aria-hidden="true" className="w-3.5 h-3.5" /> {immuneSystem.narrative[0].heading}
-              </div>
-              <p className="font-sans text-sm text-text leading-relaxed">
+              <h3 className="flex items-center gap-2 font-heading text-xl font-medium text-text">
+                <Bookmark aria-hidden="true" className="w-4 h-4 text-primary shrink-0" />
+                <span>{immuneSystem.narrative[0].heading}</span>
+              </h3>
+              <p className="font-sans text-sm text-text-muted leading-relaxed">
                 {immuneSystem.narrative[0].body}
               </p>
             </div>
 
             <div className="space-y-2 pt-5 border-t border-border/50">
-              <div className="flex items-center gap-2 text-xs font-mono text-primary font-bold uppercase tracking-wider">
-                <ShieldAlert aria-hidden="true" className="w-3.5 h-3.5" /> {immuneSystem.narrative[1].heading}
-              </div>
+              <h3 className="flex items-center gap-2 font-heading text-xl font-medium text-text">
+                <ShieldAlert aria-hidden="true" className="w-4 h-4 text-primary shrink-0" />
+                <span>{immuneSystem.narrative[1].heading}</span>
+              </h3>
               <p className="font-sans text-sm text-text-muted leading-relaxed">
                 {immuneSystem.narrative[1].body}
               </p>
@@ -91,10 +93,6 @@ export function MemorySystemPlate() {
 
           {/* Right Column: Dashboard UI (cols 6–12) */}
           <div className="col-span-12 lg:col-span-7 min-w-0">
-            <div className="pb-2.5 mb-2.5 border-b border-border font-mono text-xs text-text font-semibold">
-              {immuneSystem.dashboardTitle}
-            </div>
-
             <div className="border border-border overflow-hidden bg-background">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
