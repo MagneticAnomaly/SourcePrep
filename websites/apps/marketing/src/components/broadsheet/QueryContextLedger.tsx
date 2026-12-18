@@ -16,7 +16,7 @@ function toPct(tokens: number): string {
 export function QueryContextLedger() {
   return (
     <div
-      className="mt-2 md:mt-4 pt-6 md:pt-8 border-t border-border grid grid-cols-12 gap-x-0 md:gap-x-8 lg:gap-x-12 gap-y-8"
+      className="mt-2 md:mt-4 pt-2 md:pt-8 md:border-t md:border-border grid grid-cols-12 gap-x-0 md:gap-x-8 lg:gap-x-12 gap-y-8"
       aria-label="Expected codebase context per coding query across repository sizes"
     >
       {/* Left Rail (cols 1–3) */}

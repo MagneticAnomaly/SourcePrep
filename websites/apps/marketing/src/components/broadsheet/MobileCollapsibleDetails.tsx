@@ -56,12 +56,12 @@ export function MobileCollapsibleDetails({
   }, [isMobile, isOpen]);
 
   return (
-    <div className={`mb-6 md:mb-0 ${className}`.trim()}>
+    <div className={`mb-8 md:mb-0 ${className}`.trim()}>
       <button
         type="button"
         aria-expanded={isOpen}
         onClick={() => setIsOpen((prev) => !prev)}
-        className="md:hidden mt-6 w-full flex items-center gap-2.5 py-3.5 px-3 min-h-[44px] border-y border-border/70 bg-surface/25 font-mono text-xs uppercase tracking-wider text-primary hover:text-text hover:bg-surface/50 transition-colors text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary focus-visible:outline-offset-2"
+        className="md:hidden mt-7 w-full flex items-center gap-2.5 py-3.5 px-3.5 min-h-[44px] border-y border-border/70 bg-surface/25 font-mono text-xs uppercase tracking-wider text-primary hover:text-text hover:bg-surface/50 transition-colors text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary focus-visible:outline-offset-2"
       >
         <ChevronDown
           aria-hidden="true"
@@ -76,7 +76,7 @@ export function MobileCollapsibleDetails({
         ref={panelRef}
         className={isMobile === null ? (isOpen ? 'block' : 'hidden md:block') : 'block'}
       >
-        <div className="pt-2 pb-6 md:pt-0 md:pb-0">{children}</div>
+        <div className="pt-4 pb-10 md:pt-0 md:pb-0">{children}</div>
       </div>
     </div>
   );

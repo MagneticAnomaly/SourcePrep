@@ -9,10 +9,10 @@ export function DiagnosticWorkbench() {
   const { diagnosticSuite } = broadsheetContent;
 
   return (
-    <section id="background-mcp" className="scroll-mt-14 border-b border-border pt-16 pb-20 md:py-20">
+    <section id="background-mcp" className="scroll-mt-14 border-b border-border pt-20 pb-24 md:py-24 lg:py-28">
       {/* 12-Column Architectural Header */}
-      <div className="w-full min-w-0 grid grid-cols-12 gap-x-0 md:gap-x-8 lg:gap-x-12 pb-4 md:pb-8">
-        <div className="col-span-12 md:col-span-3 flex items-baseline justify-between md:block mb-3 md:mb-0">
+      <div className="w-full min-w-0 grid grid-cols-12 gap-x-0 md:gap-x-8 lg:gap-x-12 pb-2 md:pb-8">
+        <div className="col-span-12 md:col-span-3 flex items-baseline justify-between md:block mb-2.5 md:mb-0">
           <span className="font-mono text-xs font-semibold tracking-widest uppercase text-primary flex items-center">
             <span className="text-primary/60 mr-1.5">02</span>
             <span>{diagnosticSuite.kicker}</span>
@@ -55,7 +55,7 @@ export function DiagnosticWorkbench() {
         openLabel="Watch Claude Desktop demo"
         closeLabel="Hide Claude Desktop demo"
       >
-        <div className="w-full min-w-0 mt-2 md:mt-4 pt-6 md:pt-8 border-t border-border grid grid-cols-12 gap-x-0 lg:gap-x-14 gap-y-8 items-start">
+        <div className="w-full min-w-0 mt-2 md:mt-4 pt-2 md:pt-8 md:border-t md:border-border grid grid-cols-12 gap-x-0 lg:gap-x-14 gap-y-8 items-start">
           {/* Left Column (cols 1–4) */}
           <div className="col-span-12 lg:col-span-4 flex flex-col">
             <div className="pb-3 border-b border-border text-xs font-mono text-text-muted">
