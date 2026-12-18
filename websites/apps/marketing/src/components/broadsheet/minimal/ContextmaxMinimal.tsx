@@ -67,7 +67,9 @@ export function ContextmaxMinimal({ content }: { content: ContextmaxMinimalConte
               </h1>
               <p className="font-sans text-base md:text-lg text-text-muted leading-relaxed max-w-2xl mb-7">
                 {hero.lead.beforeModel}
-                <code className="font-mono text-[0.9em] text-text bg-surface px-1.5 py-0.5 border border-border">
+                {/* nowrap: the model id has hyphens, and a line break at one
+                    would split its box in two. */}
+                <code className="whitespace-nowrap font-mono text-[0.9em] text-text bg-surface px-1.5 py-0.5 border border-border">
                   {hero.lead.model}
                 </code>
                 {hero.lead.afterModel}

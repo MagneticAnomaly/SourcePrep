@@ -168,10 +168,10 @@ export const contextmaxMinimalContent = {
       'With SubQ Savant, SourcePrep reads your codebase in 4M context and builds a compact epistemic framework for agents.',
     lead: {
       beforeModel:
-        'SourcePrep is an open-source MCP server that maps how your files, symbols, and call chains connect. One build sends your repository through ',
+        'SourcePrep is an open-source MCP server that maps how your files, symbols, and call chains connect. Prep your repo with ',
       model,
       afterModel:
-        ' at 4M context and stores an architecture map, design rules, and audit findings on your machine. Claude Code, Cursor, and Codex query that index without re-sending your source code on every turn.',
+        ' at 4M context, and SourcePrep stores an architecture map, design rules, and audit findings on your machine. Claude Code, Cursor, and Codex query that index without re-sending your source code on every turn.',
     },
     primaryCta: { label: 'See what fits in 4M', href: '#whole-codebase' },
     secondaryCta: { label: 'View source on GitHub', href: GITHUB_REPO_URL, newTab: true },
