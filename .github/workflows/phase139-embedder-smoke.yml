@@ -10,6 +10,8 @@ on:
       - 'src/prep/services/rss_sampler.py'
       - 'tests/test_phase139_embedder_memory.py'
       - 'tests/test_embedder_factory.py'
+      - 'pyproject.toml'
+      - 'src/prep/core/walker.py'
       - '.github/workflows/phase139-embedder-smoke.yml'
   pull_request:
     paths:
@@ -50,29 +52,23 @@ jobs:
           python-version: ${{ matrix.python-version }}
           cache: 'pip'
 
-      - name: Install minimal deps (no Rust engine — pure Python paths)
+      # prep.core imports prep_engine (via prep.core.walker), so the
+      # embedder modules cannot be imported without the Rust engine.
+      # prep-engine is not on PyPI yet: build it from engine/. The wheel is
+      # not abi3, so it must target the job's interpreter (the manylinux
+      # container on Linux has python3.11; Windows builds on the host).
+      - name: Build the engine wheel
+        uses: PyO3/maturin-action@v1
+        with:
+          args: --release --out dist --interpreter ${{ runner.os == 'Windows' && 'python' || format('python{0}', matrix.python-version) }}
+          working-directory: engine
+          sccache: true
+
+      - name: Install package and engine
         shell: bash
         run: |
           python -m pip install --upgrade pip
-          # Install only what the embedder needs. The Rust engine and
-          # full daemon are out of scope for this smoke job.
-          pip install \
-            "onnxruntime>=1.16" \
-            "tokenizers>=0.15" \
-            "huggingface-hub>=0.20" \
-            "psutil>=5.9" \
-            "numpy>=1.24" \
-            "pytest>=8" \
-            "pytest-asyncio>=0.23" \
-            "pydantic>=2" \
-            "fastapi" \
-            "typer" \
-            "requests"
-
-      - name: Install package (no extras, no engine)
-        shell: bash
-        run: |
-          pip install -e . --no-deps || pip install -e .
+          pip install -e . engine/dist/prep_engine-*.whl "pytest>=8" "pytest-asyncio>=0.23"
 
       - name: Run Phase 139 unit tests
         shell: bash
