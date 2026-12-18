@@ -15,32 +15,6 @@ export default function Page() {
           <div className="broadsheet-hero-slot my-auto w-full min-w-0">
             {showDevToolbar ? <DevMarketingHero /> : <MarketingHero variant="yale" />}
           </div>
-          <nav
-            aria-label="Broadsheet chapters"
-            className="mt-auto border-t border-border/40 pt-4 flex flex-wrap items-center justify-between gap-x-6 gap-y-2 font-mono text-[11px] uppercase tracking-wider text-text-muted"
-          >
-            <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
-              <a href="#code-graph" className="hover:text-primary transition-colors">
-                <span className="text-primary/80 mr-1.5">01</span>Code Graph
-              </a>
-              <a href="#background-mcp" className="hover:text-primary transition-colors">
-                <span className="text-primary/80 mr-1.5">02</span>Background MCP
-              </a>
-              <a href="#dashboard-memory" className="hover:text-primary transition-colors">
-                <span className="text-primary/80 mr-1.5">03</span>Dashboard &amp; Memory
-              </a>
-              <a href="#llms-mcp-install" className="hover:text-primary transition-colors">
-                <span className="text-primary/80 mr-1.5">04</span>MCP &amp; Install
-              </a>
-            </div>
-            <a
-              href="#code-graph"
-              className="hidden sm:inline-flex items-center gap-1.5 text-text-muted hover:text-primary transition-colors"
-            >
-              <span>Read broadsheet</span>
-              <span aria-hidden="true">&darr;</span>
-            </a>
-          </nav>
         </div>
       </div>
 
