@@ -25,6 +25,15 @@
       "port": 3000
     },
     {
+      "name": "marketing-review-3020",
+      "runtimeExecutable": "bash",
+      "runtimeArgs": [
+        "-lc",
+        "source ~/.nvm/nvm.sh && nvm use 20 >/dev/null && cd websites/apps/marketing && NEXT_DIST_DIR=.cache/next-review-3020 npx next dev -p 3020"
+      ],
+      "port": 3020
+    },
+    {
       "name": "docs-site",
       "runtimeExecutable": "bash",
       "runtimeArgs": [
