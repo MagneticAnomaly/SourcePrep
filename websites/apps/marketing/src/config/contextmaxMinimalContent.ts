@@ -4,23 +4,22 @@ import rawShowcaseData from './contextmaxData.json';
 import type { ExhibitRailCopy, MinimalChapter, RefLinkItem } from './minimalContent';
 
 /**
- * Copy for the short review copy of the SubQ Savant showcase, at
- * `/contextmax/minimal`.
+ * Copy for the SubQ Savant showcase at `/contextmax`.
  *
- * The full page at `/contextmax` reports the four builds in detail. This one
- * keeps four things a competition judge has to find quickly: the whole
- * codebase went into one 4M request, agents query the result over MCP, how the
- * build is run against SubQ's limits, and how to run it yourself. Detail is a
- * link away: a docs page, the README, or the full page.
+ * The page keeps four things a competition judge has to find quickly: the
+ * whole codebase went into one 4M request, agents query the result over MCP,
+ * how the build is run against SubQ's limits, and how to run it yourself.
+ * Detail is a link away: a docs page or the README.
  *
  * Every figure is read from `contextmaxData.json`, the file
- * `tools/p155_contextmax_export.py` writes, so a re-export updates both pages.
- * The two exceptions are the `llm_client.py` line counts, which the full page
- * also writes out by hand.
+ * `tools/p155_contextmax_export.py` writes, so a re-export updates the page.
+ * The two exceptions are the `llm_client.py` line counts, which are written
+ * out by hand.
  *
- * Lines that are the same as the full page's are repeated here on purpose, so
- * the two can be edited apart during review. The headline is the exception:
- * it is frozen (see `hero.headline`).
+ * The longer page this replaced on 2026-12-18 is kept as legacy in
+ * `ContextmaxShowcase.tsx` and is not routed. It reads the same data file and
+ * repeats some of these lines, so the two can be edited apart. The headline is
+ * the exception: it is frozen (see `hero.headline`).
  *
  * Import this module from the route (a server component) and pass the result
  * down as a prop. A client component that imports it would put the whole data
@@ -157,16 +156,14 @@ function bar(r: WindowRun): WindowBar {
   };
 }
 
-const fullPage = '/contextmax';
-
 export const contextmaxMinimalContent = {
   hero: {
     backLabel: 'SourcePrep',
     tag: 'SUBQ CONTEXTMAXXING · #BUILTWITHSAVANT',
     // The showcase headline, which is frozen: the project owner chose it and it
-    // changes only when they ask. The same sentence is on the full page, the
-    // static page and the share card, and tests/test_contextmax_headline.py
-    // fails when any of them differs.
+    // changes only when they ask. The same sentence is in the legacy full
+    // page, the static page and the share card, and
+    // tests/test_contextmax_headline.py fails when any of them differs.
     headline:
       'With SubQ Savant, SourcePrep reads your codebase in 4M context and builds a compact epistemic framework for agents.',
     lead: {
@@ -247,9 +244,8 @@ export const contextmaxMinimalContent = {
       kicker: 'SAME SNAPSHOT, THREE WINDOWS',
       note: `A report built from cut files gives the cut’s line count as the file’s length. Our first 4M build cut long files and gave llm_client.py 788 lines, and the file has 2,685. The whole-codebase build states a large file’s length ${lengthsRight} times and gets all ${lengthsRight} right.`,
       links: [
-        { label: 'All four builds', href: `${fullPage}#4m-build` },
         {
-          label: 'Table in the README',
+          label: 'All four builds, in the README',
           href: `${GITHUB_REPO_URL}#measured-on-sourcepreps-own-code`,
           newTab: true,
         },
@@ -306,7 +302,6 @@ export const contextmaxMinimalContent = {
       { label: 'Graph Enrichment docs', href: `${DOCS_URL}/how-it-works/graph-enrichment` },
       { label: 'Code Graph docs', href: `${DOCS_URL}/how-it-works/code-graph` },
       { label: 'BYOK Batching docs', href: `${DOCS_URL}/guides/byok-batching` },
-      { label: 'Per-stage usage', href: `${fullPage}#telemetry` },
     ],
     callout: {
       label: 'SAVANT INPUT',
@@ -341,9 +336,13 @@ export const contextmaxMinimalContent = {
 
   closing: {
     label: 'FULL RESULTS',
-    note: 'The full page has all four builds, the per-stage usage, and the compiled output.',
+    note: 'The README has all four builds side by side, with the limits of the comparison.',
     primaryCta: { label: 'View source on GitHub', href: GITHUB_REPO_URL, newTab: true },
-    secondaryCta: { label: 'See every measurement', href: fullPage },
+    secondaryCta: {
+      label: 'See all four builds',
+      href: `${GITHUB_REPO_URL}#measured-on-sourcepreps-own-code`,
+      newTab: true,
+    },
     links: [
       { label: 'MCP setup docs', href: `${DOCS_URL}/mcp` },
       { label: 'Research bibliography', href: '/research' },

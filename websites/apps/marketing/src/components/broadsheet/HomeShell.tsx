@@ -5,9 +5,9 @@ import { MarketingHero } from '@prep/ui';
 import { DevMarketingHero } from '@/app/DevMarketingHero';
 
 /**
- * Everything the homepage variants share: the hero plate, the crawler-only
- * summary, and the page container. `/` and `/minimal` both render through this,
- * so the hero cannot drift between the two while they are under review.
+ * The top of the homepage and its container: the hero plate, the crawler-only
+ * summary, and the page container. The chapters below the hero are passed in,
+ * so the homepage and the legacy `YaleBroadsheet` page share one hero.
  */
 export function HomeShell({ children }: { children: ReactNode }) {
   const showDevToolbar = process.env.NODE_ENV !== 'production';

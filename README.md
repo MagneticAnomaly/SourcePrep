@@ -180,7 +180,7 @@ The 4M whole-codebase build made 729 Savant requests, 64.6% of their input read 
 
 Each build ran once. The gap counts do not follow the window, and the per-file defects in every report come from the enrichment stage, which reads each file whole at any size. Whole files go in without line numbers, because the numbered prompt is about 4.2M tokens, so the whole-codebase reports cite none. The first 4M build predates the whole-file audit and sent a priority selection.
 
-The page at [sourceprep.io/contextmax](https://sourceprep.io/contextmax) shows the same figures with the per-stage usage, and [`docs/Phase155_UltraLongContextScaling/15_CONTEXTMAX_COMPETITION_PLAN_2026-12-17.md`](docs/Phase155_UltraLongContextScaling/15_CONTEXTMAX_COMPETITION_PLAN_2026-12-17.md) is the run record.
+The page at [sourceprep.io/contextmax](https://sourceprep.io/contextmax) summarizes these figures, and [`docs/Phase155_UltraLongContextScaling/15_CONTEXTMAX_COMPETITION_PLAN_2026-12-17.md`](docs/Phase155_UltraLongContextScaling/15_CONTEXTMAX_COMPETITION_PLAN_2026-12-17.md) is the run record.
 
 ---
 

@@ -2,13 +2,13 @@ import { GITHUB_REPO_URL } from '@/lib/links';
 import { DOCS_URL, type DocLink } from './broadsheetContent';
 
 /**
- * Copy for the minimalist homepage variant at `/minimal`.
+ * Copy for the homepage at `/`.
  *
- * It is the same four-chapter argument as `broadsheetContent.ts`, with each
- * chapter cut to a headline, one lead, one callout and one piece of evidence.
- * A line that is unchanged from the full page is repeated here on purpose, so
- * the two variants can be edited apart during review. Whichever page is not
- * published is deleted with its config.
+ * Four chapters, each a headline, one lead, one callout and one piece of
+ * evidence. It is the same argument as `broadsheetContent.ts`, the copy of the
+ * longer page this replaced on 2026-12-18. That page is kept as legacy in
+ * `YaleBroadsheet.tsx` and is not routed. A line the two share is repeated
+ * here on purpose, so they can be edited apart.
  *
  * Every claim keeps a reference. Each chapter's `links` and each exhibit
  * rail's `links` point at the docs page or the /research section that backs

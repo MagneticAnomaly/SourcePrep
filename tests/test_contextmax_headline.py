@@ -21,12 +21,13 @@ HEADLINE = (
     "epistemic framework for agents."
 )
 
-FULL_PAGE = REPO / "websites/apps/marketing/src/components/broadsheet/ContextmaxShowcase.tsx"
+# The page served at /contextmax. Its copy is in a config module.
+LIVE_PAGE_COPY = REPO / "websites/apps/marketing/src/config/contextmaxMinimalContent.ts"
 STATIC_PAGE = REPO / "websites/contextmax/index.html"
 SHARE_CARD_SCRIPT = REPO / "tools/p155_contextmax_og_card.py"
-# The short review page at /contextmax/minimal. Only one of the two pages will
-# be published, so this file is checked while it exists.
-REVIEW_PAGE_COPY = REPO / "websites/apps/marketing/src/config/contextmaxMinimalContent.ts"
+# The longer page that /contextmax served until 2026-12-18. It is kept as legacy
+# and no route renders it, so it is checked while the file exists.
+LEGACY_PAGE = REPO / "websites/apps/marketing/src/components/broadsheet/ContextmaxShowcase.tsx"
 
 FROZEN = (
     "The showcase headline is frozen and {where} no longer carries it word for word. "
@@ -59,17 +60,17 @@ def _share_card_headline() -> str:
     raise AssertionError(f"{SHARE_CARD_SCRIPT} no longer assigns HEADLINE")
 
 
-def _review_page_headline() -> str:
-    source = REVIEW_PAGE_COPY.read_text(encoding="utf-8")
+def _live_page_headline() -> str:
+    source = LIVE_PAGE_COPY.read_text(encoding="utf-8")
     hero = source.find("hero: {")
-    assert hero != -1, f"{REVIEW_PAGE_COPY} has no hero block"
+    assert hero != -1, f"{LIVE_PAGE_COPY} has no hero block"
     match = re.search(r"headline:\s*'([^']*)'", source[hero:])
-    assert match, f"{REVIEW_PAGE_COPY} has no hero.headline"
+    assert match, f"{LIVE_PAGE_COPY} has no hero.headline"
     return _one_line(match.group(1))
 
 
 COPIES = {
-    "the full page (ContextmaxShowcase.tsx)": lambda: _h1(FULL_PAGE, "contextmax-hero-title"),
+    "the page at /contextmax (contextmaxMinimalContent.ts)": _live_page_headline,
     "the static page (websites/contextmax/index.html)": lambda: _h1(STATIC_PAGE, "hero-title"),
     "the share card script (HEADLINE)": _share_card_headline,
 }
@@ -80,9 +81,9 @@ def test_showcase_headline_is_unchanged(where: str) -> None:
     assert COPIES[where]() == HEADLINE, FROZEN.format(where=where)
 
 
-def test_review_page_carries_the_same_headline() -> None:
-    if not REVIEW_PAGE_COPY.is_file():
-        pytest.skip("the short review page has been removed")
-    assert _review_page_headline() == HEADLINE, FROZEN.format(
-        where="the short review page (contextmaxMinimalContent.ts)"
+def test_legacy_page_carries_the_same_headline() -> None:
+    if not LEGACY_PAGE.is_file():
+        pytest.skip("the legacy page has been removed")
+    assert _h1(LEGACY_PAGE, "contextmax-hero-title") == HEADLINE, FROZEN.format(
+        where="the legacy page (ContextmaxShowcase.tsx)"
     )

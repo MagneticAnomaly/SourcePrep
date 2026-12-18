@@ -21,13 +21,15 @@ const STRIP_LINK = 'text-primary hover:underline font-medium';
 const NEW_TAB = { target: '_blank', rel: 'noopener noreferrer' } as const;
 
 /**
- * The short review copy of the SubQ Savant showcase (`/contextmax/minimal`).
+ * The SubQ Savant showcase (`/contextmax`).
  *
- * Same plate and grid as `ContextmaxShowcase`, with the five data sections cut
- * to four chapters: each is a headline, one lead, its references and one
- * figure. Two chapters keep an exhibit, the audit request at three window
- * sizes and the Claude Desktop demo. The telemetry table, the output tabs and
- * the reproduce snippets stay on the full page, which this one links to.
+ * Four chapters under the hero plate: each is a headline, one lead, its
+ * references and one figure. Two chapters keep an exhibit, the audit request
+ * at three window sizes and the Claude Desktop demo.
+ *
+ * `ContextmaxShowcase` is the longer page this replaced, kept as legacy and
+ * not routed. It has the same plate and grid, and adds a telemetry table,
+ * output tabs and reproduce snippets.
  *
  * The copy arrives as a prop from the route, which builds it on the server
  * from `contextmaxData.json`, so the data file is not sent to the browser.
@@ -185,12 +187,13 @@ export function ContextmaxMinimal({ content }: { content: ContextmaxMinimalConte
                 >
                   {closing.primaryCta.label} <ArrowRight aria-hidden="true" className="w-4 h-4" />
                 </a>
-                <Link
+                <a
                   href={closing.secondaryCta.href}
                   className={`${CTA_SECONDARY} px-7 py-3.5 text-sm`}
+                  {...NEW_TAB}
                 >
                   {closing.secondaryCta.label} <ArrowRight aria-hidden="true" className="w-4 h-4" />
-                </Link>
+                </a>
               </div>
 
               <div className="font-sans text-xs flex flex-wrap gap-x-6 gap-y-2">

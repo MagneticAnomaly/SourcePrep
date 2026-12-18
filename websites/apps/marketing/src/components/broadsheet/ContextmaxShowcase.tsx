@@ -252,6 +252,12 @@ function severityBadgeClass(severity: string): string {
   return 'border-border bg-surface text-text-muted';
 }
 
+/**
+ * Legacy: the longer SubQ Savant showcase, replaced at `/contextmax` by
+ * `ContextmaxMinimal` on 2026-12-18. It is kept for reference and no route
+ * renders it, so it is not part of a build or a deploy. Its h1 is still the
+ * frozen showcase headline, and tests/test_contextmax_headline.py checks it.
+ */
 export function ContextmaxShowcase() {
   const [activeArtifactTab, setActiveArtifactTab] = useState<ArtifactTabId>('atlas');
   const [copiedId, setCopiedId] = useState<string | null>(null);
