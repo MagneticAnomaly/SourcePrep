@@ -56,12 +56,12 @@ export function MobileCollapsibleDetails({
   }, [isMobile, isOpen]);
 
   return (
-    <div className={`mb-8 md:mb-0 ${className}`.trim()}>
+    <div className={className ? className.trim() : undefined}>
       <button
         type="button"
         aria-expanded={isOpen}
         onClick={() => setIsOpen((prev) => !prev)}
-        className={`md:hidden mt-7 w-full flex items-center gap-2.5 py-3.5 px-0 min-h-[44px] bg-background font-mono text-xs uppercase tracking-wider text-primary hover:text-text transition-colors text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary focus-visible:outline-offset-2 ${
+        className={`md:hidden mt-5 w-full flex items-center gap-2.5 py-3.5 px-0 min-h-[44px] bg-background font-mono text-xs uppercase tracking-wider text-primary hover:text-text transition-colors text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary focus-visible:outline-offset-2 ${
           isOpen ? 'border-t border-border/70' : 'border-y border-border/70'
         }`}
       >
@@ -78,7 +78,7 @@ export function MobileCollapsibleDetails({
         ref={panelRef}
         className={isMobile === null ? (isOpen ? 'block' : 'hidden md:block') : 'block'}
       >
-        <div className="pt-4 pb-10 md:pt-0 md:pb-0">{children}</div>
+        <div className="pt-4 pb-4 md:pt-0 md:pb-0">{children}</div>
       </div>
     </div>
   );

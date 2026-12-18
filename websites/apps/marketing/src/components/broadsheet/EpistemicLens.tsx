@@ -9,7 +9,7 @@ export function EpistemicLens() {
   const { mechanism } = broadsheetContent;
 
   return (
-    <section id="code-graph" className="scroll-mt-14 border-b border-border pt-20 pb-24 md:py-24 lg:py-28">
+    <section id="code-graph" className="scroll-mt-14 border-b border-border py-14 md:py-24 lg:py-28">
       {/* 12-Column Architectural Header */}
       <div className="grid grid-cols-12 gap-x-0 md:gap-x-8 lg:gap-x-12 pb-2 md:pb-8">
         <div className="col-span-12 md:col-span-3 flex items-baseline justify-between md:block mb-2.5 md:mb-0">

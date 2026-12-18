@@ -11,7 +11,7 @@ export function ProtocolMatrix() {
   const { ecosystem } = broadsheetContent;
 
   return (
-    <section id="llms-mcp-install" className="scroll-mt-14 pt-20 pb-20 md:py-24 lg:py-28">
+    <section id="llms-mcp-install" className="scroll-mt-14 py-14 md:py-24 lg:py-28">
       {/* 12-Column Architectural Header */}
       <div className="grid grid-cols-12 gap-x-0 md:gap-x-8 lg:gap-x-12 pb-2 md:pb-8">
         <div className="col-span-12 md:col-span-3 flex items-baseline justify-between md:block mb-2.5 md:mb-0">
@@ -57,7 +57,7 @@ export function ProtocolMatrix() {
         openLabel="See LLM options & MCP clients"
         closeLabel="Hide LLM & client details"
       >
-        <div className="mt-2 md:mt-4 pt-2 md:pt-8 md:border-t md:border-border grid grid-cols-1 md:grid-cols-2 gap-8 md:gap-12">
+        <div className="md:mt-4 md:pt-8 md:border-t md:border-border grid grid-cols-1 md:grid-cols-2 gap-8 md:gap-12">
           <div>
             <h3 className="font-heading text-xl font-medium text-text mt-0 mb-2.5">
               {ecosystem.llmChoice.title}
@@ -85,7 +85,7 @@ export function ProtocolMatrix() {
       </MobileCollapsibleDetails>
 
       {/* Combined Get Started Strip — Always Visible */}
-      <div className="mt-16 pt-12 border-t border-border grid grid-cols-12 gap-x-0 md:gap-x-8 lg:gap-x-12 gap-y-6 items-start">
+      <div className="mt-10 pt-8 md:mt-16 md:pt-12 border-t border-border grid grid-cols-12 gap-x-0 md:gap-x-8 lg:gap-x-12 gap-y-6 items-start">
         <div className="col-span-12 md:col-span-3">
           <span className="font-mono text-xs font-semibold tracking-widest uppercase text-primary block mb-1.5">
             {ecosystem.dispatchLabel}

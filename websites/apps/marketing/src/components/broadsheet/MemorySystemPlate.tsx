@@ -8,7 +8,7 @@ export function MemorySystemPlate() {
   const { immuneSystem } = broadsheetContent;
 
   return (
-    <section id="dashboard-memory" className="scroll-mt-14 border-b border-border pt-20 pb-24 md:py-24 lg:py-28">
+    <section id="dashboard-memory" className="scroll-mt-14 border-b border-border py-14 md:py-24 lg:py-28">
       {/* 12-Column Architectural Header */}
       <div className="w-full min-w-0 grid grid-cols-12 gap-x-0 md:gap-x-8 lg:gap-x-12 pb-2 md:pb-8">
         <div className="col-span-12 md:col-span-3 flex items-baseline justify-between md:block mb-2.5 md:mb-0">
@@ -56,7 +56,7 @@ export function MemorySystemPlate() {
         openLabel="View dashboard & memory details"
         closeLabel="Hide dashboard & memory"
       >
-        <div className="w-full min-w-0 mt-2 md:mt-4 pt-2 md:pt-8 md:border-t md:border-border grid grid-cols-12 gap-x-0 lg:gap-x-14 gap-y-8 items-start">
+        <div className="w-full min-w-0 md:mt-4 md:pt-8 md:border-t md:border-border grid grid-cols-12 gap-x-0 lg:gap-x-14 gap-y-8 items-start">
           {/* Left Column (cols 1–5) */}
           <div className="col-span-12 lg:col-span-5 min-w-0 flex flex-col gap-6">
             <div className="space-y-2">
