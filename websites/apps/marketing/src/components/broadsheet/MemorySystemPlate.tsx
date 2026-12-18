@@ -8,12 +8,13 @@ export function MemorySystemPlate() {
   const { immuneSystem } = broadsheetContent;
 
   return (
-    <section id="dashboard-memory" className="scroll-mt-14 border-b border-border py-10 md:py-14">
+    <section id="dashboard-memory" className="scroll-mt-14 border-b border-border pt-16 pb-20 md:py-20">
       {/* 12-Column Architectural Header */}
       <div className="w-full min-w-0 grid grid-cols-12 gap-x-0 md:gap-x-8 lg:gap-x-12 pb-4 md:pb-8">
-        <div className="col-span-12 md:col-span-3 flex items-baseline justify-between md:block mb-2 md:mb-0">
-          <span className="font-mono text-xs font-semibold tracking-widest uppercase text-primary flex items-center gap-2">
-            {immuneSystem.kicker}
+        <div className="col-span-12 md:col-span-3 flex items-baseline justify-between md:block mb-3 md:mb-0">
+          <span className="font-mono text-xs font-semibold tracking-widest uppercase text-primary flex items-center">
+            <span className="text-primary/60 mr-1.5">03</span>
+            <span>{immuneSystem.kicker}</span>
           </span>
           <span className="md:hidden font-mono text-xs font-semibold text-primary">
             {immuneSystem.calloutValue}

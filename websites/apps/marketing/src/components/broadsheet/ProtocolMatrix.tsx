@@ -11,12 +11,13 @@ export function ProtocolMatrix() {
   const { ecosystem } = broadsheetContent;
 
   return (
-    <section id="llms-mcp-install" className="scroll-mt-14 pt-10 md:pt-14 pb-10 md:pb-14">
+    <section id="llms-mcp-install" className="scroll-mt-14 pt-16 pb-16 md:pt-20 md:pb-20">
       {/* 12-Column Architectural Header */}
       <div className="grid grid-cols-12 gap-x-0 md:gap-x-8 lg:gap-x-12 pb-4 md:pb-8">
-        <div className="col-span-12 md:col-span-3 flex items-baseline justify-between md:block mb-2 md:mb-0">
-          <span className="font-mono text-xs font-semibold tracking-widest uppercase text-primary flex items-center gap-2">
-            {ecosystem.kicker}
+        <div className="col-span-12 md:col-span-3 flex items-baseline justify-between md:block mb-3 md:mb-0">
+          <span className="font-mono text-xs font-semibold tracking-widest uppercase text-primary flex items-center">
+            <span className="text-primary/60 mr-1.5">04</span>
+            <span>{ecosystem.kicker}</span>
           </span>
           <span className="md:hidden font-mono text-xs text-text-muted">{ecosystem.calloutValue}</span>
         </div>
@@ -94,7 +95,7 @@ export function ProtocolMatrix() {
       </MobileCollapsibleDetails>
 
       {/* Combined Get Started Strip — Always Visible */}
-      <div className="mt-8 md:mt-10 pt-8 border-t border-border grid grid-cols-12 gap-x-0 md:gap-x-8 lg:gap-x-12 gap-y-6 items-start">
+      <div className="mt-12 md:mt-14 pt-10 border-t border-border grid grid-cols-12 gap-x-0 md:gap-x-8 lg:gap-x-12 gap-y-6 items-start">
         <div className="col-span-12 md:col-span-3">
           <span className="font-mono text-xs font-semibold tracking-widest uppercase text-primary block mb-1.5">
             {ecosystem.dispatchLabel}

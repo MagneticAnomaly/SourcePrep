@@ -9,12 +9,13 @@ export function DiagnosticWorkbench() {
   const { diagnosticSuite } = broadsheetContent;
 
   return (
-    <section id="background-mcp" className="scroll-mt-14 border-b border-border py-10 md:py-14">
+    <section id="background-mcp" className="scroll-mt-14 border-b border-border pt-16 pb-20 md:py-20">
       {/* 12-Column Architectural Header */}
       <div className="w-full min-w-0 grid grid-cols-12 gap-x-0 md:gap-x-8 lg:gap-x-12 pb-4 md:pb-8">
-        <div className="col-span-12 md:col-span-3 flex items-baseline justify-between md:block mb-2 md:mb-0">
-          <span className="font-mono text-xs font-semibold tracking-widest uppercase text-primary flex items-center gap-2">
-            {diagnosticSuite.kicker}
+        <div className="col-span-12 md:col-span-3 flex items-baseline justify-between md:block mb-3 md:mb-0">
+          <span className="font-mono text-xs font-semibold tracking-widest uppercase text-primary flex items-center">
+            <span className="text-primary/60 mr-1.5">02</span>
+            <span>{diagnosticSuite.kicker}</span>
           </span>
           <span className="md:hidden font-mono text-xs text-text-muted">{diagnosticSuite.calloutValue}</span>
         </div>
