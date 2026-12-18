@@ -119,11 +119,12 @@ function getFolderExcludeState(
   return 'partial';
 }
 
-/** Match a path against a minimal glob pattern subset used by DEFAULT_EXCLUDE_FILE_GLOBS.
- *  Supports: leading `**​/` (match at any depth), literal path segments, and a
- *  trailing `*.ext` pattern on the basename. Directory segments are matched as
- *  path components, not substrings — so pattern `**​/.cursor/rules/*.mdc` won't
- *  falsely match `a.cursor/rules/x.mdc`. */
+// Match a path against a minimal glob pattern subset used by DEFAULT_EXCLUDE_FILE_GLOBS.
+// Supports: leading `**/` (match at any depth), literal path segments, and a
+// trailing `*.ext` pattern on the basename. Directory segments are matched as
+// path components, not substrings — so pattern `**/.cursor/rules/*.mdc` won't
+// falsely match `a.cursor/rules/x.mdc`. (Line comments, not a JSDoc block: a
+// literal `**/` would close a block comment.)
 function pathMatchesGlob(path: string, raw: string): boolean {
   const pathSegs = path.split('/');
   const fileName = pathSegs[pathSegs.length - 1] ?? '';
@@ -139,7 +140,7 @@ function pathMatchesGlob(path: string, raw: string): boolean {
   if (!basenameMatches) return false;
 
   // Directory gate: the pattern's directory segments must appear contiguously
-  // somewhere in the path's directory segments (so `**​/.cursor/rules/` needs
+  // somewhere in the path's directory segments (so `**/.cursor/rules/` needs
   // `.cursor` followed by `rules` as actual segments, not as a substring).
   const dirPat = patternSegs.slice(0, -1);
   if (dirPat.length === 0) return true;
