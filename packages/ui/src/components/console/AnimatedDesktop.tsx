@@ -658,15 +658,10 @@ export function AnimatedDesktop({
                 {group.items.map(thought => (
                   <div
                     key={thought.id}
-                    className="flex items-center gap-1.5 text-[11.5px] leading-snug"
+                    className="text-xs leading-snug"
                     style={{ color: C.textDim }}
                   >
-                    <span
-                      className="w-1.5 h-1.5 rounded-full shrink-0"
-                      style={{ backgroundColor: C.border }}
-                      aria-hidden
-                    />
-                    <span>{thought.text}</span>
+                    {thought.text}
                   </div>
                 ))}
               </div>
@@ -721,7 +716,7 @@ export function AnimatedDesktop({
               {[0, 1, 2].map(i => (
                 <span
                   key={i}
-                  className="w-[5px] h-[5px] rounded-full motion-safe:animate-bounce"
+                  className="w-[5px] h-[5px] rounded-full motion-safe:animate-pulse"
                   style={{
                     backgroundColor: C.accent,
                     animationDelay: `${i * 160}ms`,
@@ -730,7 +725,7 @@ export function AnimatedDesktop({
                 />
               ))}
             </div>
-            <span className="text-[11.5px]" style={{ color: C.textDim }}>
+            <span className="text-xs" style={{ color: C.textDim }}>
               {(mcpActive?.label ?? 'Thinking') +
                 (thinkSeconds > 0 ? ` ${thinkSeconds}s` : '') +
                 (mcpActive ? ' ›' : '')}
@@ -752,23 +747,12 @@ export function AnimatedDesktop({
             {composerText || 'Reply to Claude...'}
           </div>
           <div className="mt-2 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center shrink-0">
               <Icon d={ICON_PATHS.plus} size={16} style={{ color: C.textMuted }} />
-              <span
-                className="inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-[11px] whitespace-nowrap shrink-0"
-                style={{ backgroundColor: C.windowBg, color: C.textDim }}
-              >
-                <span
-                  className="w-[6px] h-[6px] rounded-full shrink-0"
-                  style={{ backgroundColor: C.green }}
-                  aria-hidden
-                />
-                <span>SourcePrep</span>
-              </span>
             </div>
             <div className="flex items-center gap-2.5 shrink-0">
               <span
-                className="inline-flex items-center gap-1 text-[11.5px] whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1 text-xs whitespace-nowrap shrink-0"
                 style={{ color: C.textDim }}
               >
                 <span>Sonnet 4.6</span>
