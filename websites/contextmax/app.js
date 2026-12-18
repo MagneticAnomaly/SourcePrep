@@ -418,6 +418,15 @@ function renderHeroLedger(data) {
     Math.max(0, ...full.stages.filter((st) => st.is_subq).map((st) => st.max_prompt_tokens || 0));
   const over256k = s.requests_over_256k ?? 10;
   const over1m = s.requests_over_1m ?? 4;
+  const whole = (data.flagship.window_runs || []).find((r) => r.key === '4m_whole');
+  const filesRow =
+    whole && whole.audit_files_included
+      ? `
+    <div class="ledger-row">
+      <dt>Source files in that prompt</dt>
+      <dd>${auditFilesLabel(whole, true)}</dd>
+    </div>`
+      : '';
 
   document.getElementById('hero-ledger-caption').textContent =
     `${full.project_name || 'SourcePrep'} · ${fmtInt.format(full.files_indexed)} files · 15-stage build · ${Math.round(full.wall_minutes)} min`;
@@ -426,7 +435,7 @@ function renderHeroLedger(data) {
     <div class="ledger-row">
       <dt>Largest Savant prompt</dt>
       <dd>${fmtInt.format(largestRequest)} tok</dd>
-    </div>
+    </div>${filesRow}
     <div class="ledger-row">
       <dt>Requests over 256K</dt>
       <dd>${fmtInt.format(over256k)} of ${fmtInt.format(s.calls)}</dd>
@@ -440,6 +449,59 @@ function renderHeroLedger(data) {
       <dd>${fmtTokens(s.prompt_tokens)} tok (${s.cache_hit_pct}% cached)</dd>
     </div>
   `;
+}
+
+/* How many files a build's audit request held: "7, cut", "~680, cut" (an estimate), "1,071, whole". */
+function auditFilesLabel(run, withTotal = false) {
+  const shape = run.audit_mode === 'whole' ? 'whole' : 'cut';
+  const count = run.audit_files_included
+    ? fmtInt.format(run.audit_files_included)
+    : run.audit_files_estimate
+      ? `~${fmtInt.format(run.audit_files_estimate)}`
+      : 'n/a';
+  if (withTotal && run.audit_files_indexed) {
+    return `${count} of ${fmtInt.format(run.audit_files_indexed)}, ${shape}`;
+  }
+  return `${count}, ${shape}`;
+}
+
+function renderWindowRuns(data) {
+  const runs = (data.flagship && data.flagship.window_runs) || [];
+  const head = document.getElementById('window-runs-head');
+  const tbody = document.getElementById('window-runs-tbody');
+  if (!head || !tbody || runs.length < 2) return;
+
+  const cellClass = (run) => (run.key === '4m_whole' ? 'num cell-primary' : 'num');
+  const indexed = runs.map((r) => r.audit_files_indexed).find(Boolean);
+  const rows = [
+    ['Largest audit request, tokens', (r) => fmtInt.format(r.audit_request_tokens)],
+    ['Share of the window', (r) => `${r.audit_window_share_pct}%`],
+    [
+      indexed ? `Files in the audit request, of ${fmtInt.format(indexed)}` : 'Files in the audit request',
+      (r) => auditFilesLabel(r),
+    ],
+    [
+      "File lengths stated correctly / as a cut's length",
+      (r) => `${r.file_lengths_correct ?? 'n/a'} / ${r.file_lengths_from_a_cut ?? 'n/a'}`,
+    ],
+    ['Line numbers cited in the reports', (r) => `${r.line_numbers_cited ?? 'n/a'}`],
+    ['Gaps listed', (r) => fmtInt.format(r.gaps_listed)],
+    ['Savant input, tokens', (r) => fmtTokens(r.savant_prompt_tokens)],
+    ['Build wall time, minutes', (r) => `${Math.round(r.wall_minutes)}`],
+  ];
+
+  head.innerHTML =
+    `<th scope="col">Same snapshot, <code>${esc(data.meta.model_id)}</code></th>` +
+    runs.map((r) => `<th scope="col" class="num">${esc(r.label)}</th>`).join('');
+  tbody.innerHTML = rows
+    .map(
+      ([label, cell]) => `
+      <tr>
+        <th scope="row">${esc(label)}</th>
+        ${runs.map((r) => `<td class="${cellClass(r)}">${esc(cell(r))}</td>`).join('')}
+      </tr>`,
+    )
+    .join('');
 }
 
 function renderTelemetry(data) {
@@ -641,6 +703,7 @@ async function init() {
     const data = await resp.json();
 
     renderHeroLedger(data);
+    renderWindowRuns(data);
     renderTelemetry(data);
     renderArtifacts(data);
   } catch (err) {

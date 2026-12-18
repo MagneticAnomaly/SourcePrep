@@ -76,6 +76,25 @@ interface McpPreview {
   payload: Record<string, unknown>;
 }
 
+/** One build of the frozen snapshot at one window setting (Section 02's comparison table). */
+interface WindowRun {
+  key: string;
+  label: string;
+  window_tokens: number;
+  wall_minutes: number;
+  savant_prompt_tokens: number;
+  audit_request_tokens: number;
+  audit_window_share_pct: number | null;
+  audit_mode: string;
+  audit_files_included: number | null;
+  audit_files_estimate: number | null;
+  audit_files_indexed: number | null;
+  gaps_listed: number;
+  file_lengths_correct: number | null;
+  file_lengths_from_a_cut: number | null;
+  line_numbers_cited: number | null;
+}
+
 interface ShowcaseData {
   meta: {
     context_window: number;
@@ -89,6 +108,7 @@ interface ShowcaseData {
     status: string;
     target_repo?: string;
     subq_run?: RunCapture | null;
+    window_runs?: WindowRun[];
   };
   artifacts: {
     note: string;
@@ -181,8 +201,26 @@ const MCP_CLIENT_SNIPPET = `{
   }
 }`;
 
-const EXPORTER_SNIPPET = `python3 tools/p155_contextmax_export.py \\
-  --flagship-subq tests/eval/results/p155_subq_benchmark/SourcePrepFrozen_subq-large_2026-12-17`;
+const EXPORTER_SNIPPET = `R=tests/eval/results/p155_subq_benchmark
+python3 tools/p155_contextmax_export.py \\
+  --flagship-subq $R/SourcePrepFrozen_subq-whole_2026-12-18 \\
+  --flagship-priority $R/SourcePrepFrozen_subq-large_2026-12-17 \\
+  --control-1m $R/SourcePrepFrozen_subq-1m_2026-12-18 \\
+  --control-256k $R/SourcePrepFrozen_subq-256k_2026-12-18`;
+
+/** How many files a build's audit request held: "7, cut", "~680, cut" (an estimate), "1,071, whole". */
+function auditFilesLabel(run: WindowRun, withTotal = false): string {
+  const shape = run.audit_mode === 'whole' ? 'whole' : 'cut';
+  const count = run.audit_files_included
+    ? fmtInt.format(run.audit_files_included)
+    : run.audit_files_estimate
+      ? `~${fmtInt.format(run.audit_files_estimate)}`
+      : 'n/a';
+  if (withTotal && run.audit_files_indexed) {
+    return `${count} of ${fmtInt.format(run.audit_files_indexed)}, ${shape}`;
+  }
+  return `${count}, ${shape}`;
+}
 
 function parseAtlasSections(content: string): Array<{ label: string; body: string }> | null {
   const blocks = String(content || '')
@@ -291,11 +329,18 @@ export function ContextmaxShowcase() {
         .join(' · ')
     : `${data.frozen_benchmark.repo_label} · ${subqTotals.calls} Savant requests`;
 
+  const windowRuns = flagshipComplete ? (data.flagship?.window_runs ?? []) : [];
+  const wholeRun = windowRuns.find((r) => r.key === '4m_whole');
+  const auditFilesIndexed = windowRuns.map((r) => r.audit_files_indexed).find(Boolean);
+
   const ledgerRows: Array<{ label: string; value: string }> = [
     {
       label: 'Largest Savant prompt',
       value: `${fmtInt.format(peakPromptTokens)} tok`,
     },
+    ...(wholeRun?.audit_files_included
+      ? [{ label: 'Source files in that prompt', value: auditFilesLabel(wholeRun, true) }]
+      : []),
     {
       label: 'Requests over 256K',
       value: `${fmtInt.format(over256k)} of ${fmtInt.format(subqTotals.calls)}`,
@@ -310,27 +355,33 @@ export function ContextmaxShowcase() {
     },
   ];
 
-  const summaryRows: Array<{ metric: string; value: string }> = [
+  // One row per measure, one cell per build, smallest window first.
+  const windowRunRows: Array<{ metric: string; cell: (run: WindowRun) => string }> = [
     {
-      metric: 'Largest Savant prompt (audit)',
-      value: `${fmtInt.format(peakPromptTokens)} tok`,
+      metric: 'Largest audit request, tokens',
+      cell: (r) => fmtInt.format(r.audit_request_tokens),
     },
     {
-      metric: 'Requests over 256K / over 1M',
-      value: `${fmtInt.format(over256k)} / ${fmtInt.format(over1m)} (of ${fmtInt.format(subqTotals.calls)} Savant calls)`,
+      metric: 'Share of the window',
+      cell: (r) => (r.audit_window_share_pct === null ? 'n/a' : `${r.audit_window_share_pct}%`),
     },
     {
-      metric: 'Code symbols cited (in source)',
-      value: '185 (172)',
+      metric: auditFilesIndexed
+        ? `Files in the audit request, of ${fmtInt.format(auditFilesIndexed)}`
+        : 'Files in the audit request',
+      cell: (r) => auditFilesLabel(r),
     },
     {
-      metric: 'Active concepts / file anchors',
-      value: '18 / 106',
+      metric: "File lengths stated correctly / as a cut's length",
+      cell: (r) => `${r.file_lengths_correct ?? 'n/a'} / ${r.file_lengths_from_a_cut ?? 'n/a'}`,
     },
     {
-      metric: 'Build wall time',
-      value: `${Math.round(telemetryRun.wall_minutes)} min`,
+      metric: 'Line numbers cited in the reports',
+      cell: (r) => `${r.line_numbers_cited ?? 'n/a'}`,
     },
+    { metric: 'Gaps listed', cell: (r) => fmtInt.format(r.gaps_listed) },
+    { metric: 'Savant input, tokens', cell: (r) => fmtTokens(r.savant_prompt_tokens) },
+    { metric: 'Build wall time, minutes', cell: (r) => `${Math.round(r.wall_minutes)}` },
   ];
 
   const atlasSections = parseAtlasSections(data.artifacts.atlas.content);
@@ -553,19 +604,20 @@ export function ContextmaxShowcase() {
                 02 &middot; 4M BUILD RESULTS
               </span>
               <h2 className="font-heading text-2xl lg:text-3xl font-medium text-text leading-tight mb-4">
-                What the 4M build did on 1,076 files
+                Only the 4M window fit the whole codebase in one request
               </h2>
               <p className="font-sans text-sm text-text-muted leading-relaxed mb-5">
-                SourcePrep scales prompt budgets from the model&rsquo;s context window (
-                <code className="font-mono text-xs text-text bg-surface px-1 py-0.5 border border-border">
-                  prompt_budget.py
-                </code>
-                ). We ran a full 15-stage build on a frozen 1,076-file snapshot of SourcePrep&rsquo;s
-                own codebase with{' '}
+                We built the same frozen 1,076-file snapshot of SourcePrep&rsquo;s own code four
+                times with{' '}
                 <code className="font-mono text-xs text-text bg-surface px-1 py-0.5 border border-border">
                   subq-savant-1.4
                 </code>{' '}
-                in the Deep reasoning slot.
+                in the Deep reasoning slot. Two builds used the full 4M window. Two capped it, at
+                1M and at 256K. SourcePrep sizes each prompt from the model&rsquo;s window (
+                <code className="font-mono text-xs text-text bg-surface px-1 py-0.5 border border-border">
+                  prompt_budget.py
+                </code>
+                ), so the cap changes how much source a request carries.
               </p>
               <div className="flex flex-col gap-2 font-mono text-xs border-t border-border/50 pt-4">
                 <a
@@ -584,77 +636,117 @@ export function ContextmaxShowcase() {
             </div>
 
             <div className="col-span-12 md:col-span-9 min-w-0 md:border-l md:border-border md:pl-8 lg:pl-10 space-y-6">
+              <h3 className="font-heading text-lg font-medium text-text">
+                What each window let the audit read
+              </h3>
               <ul className="list-disc pl-5 space-y-3 text-sm text-text">
                 <li>
-                  <strong>Four 2.34M-token audit requests (over 2x a 1M window):</strong> The audit
-                  packed an estimated ~680 of 824 priority source files (hotspots, critical/warning
-                  findings, top 200 hubs) into one shared 2.34M-token prefix; three of the four
-                  audit calls read 2.34M tokens from Savant&rsquo;s prefix cache.
+                  <strong>At 4M, the audit read every file whole.</strong> One 3.22M-token prompt
+                  held all 1,071 indexed files, uncut, and filled 76.9% of the window. Our first 4M
+                  build had sent about 680 files cut at 30,000 characters and used 55.9%, so we
+                  changed the audit to send whole files whenever the codebase fits.
                 </li>
                 <li>
-                  <strong>Ten requests exceeded 256K across three stages:</strong> Three
-                  enrichment batches (up to 413K tokens), three atlas passes (up to 789K tokens),
-                  and all four audit calls (2.34M tokens each) crossed 256K.
+                  <strong>At 1M it read 106 files. At 256K it read 7.</strong> Files over 30,000
+                  characters were cut there, and the requests were 740K and 139K tokens. Both
+                  figures are SourcePrep&rsquo;s own limits for those window sizes, and the 256K
+                  request used 53.2% of its window.
                 </li>
                 <li>
-                  <strong>185 code symbols named, 39 ranked gaps, 8 diagrams:</strong> The four
-                  audit reports cite <strong className="font-mono tabular-nums">185</strong>{' '}
-                  distinct functions, classes, and variables (172 confirmed in the frozen source),
-                  rank <strong className="font-mono tabular-nums">39</strong> architectural gaps,
-                  and include <strong className="font-mono tabular-nums">8</strong> ASCII
-                  dependency diagrams.
+                  <strong>Whole files removed a measurable error.</strong> A report built from cut
+                  files gives the cut&rsquo;s line count as the file&rsquo;s length. The first 4M
+                  build gave{' '}
+                  <code className="font-mono text-xs bg-surface px-1.5 py-0.5 border border-border break-all">
+                    llm_client.py
+                  </code>{' '}
+                  788 lines, and the file has 2,685. The whole-codebase build gives the real length
+                  all 35 times it states one for a large file. Each of the other three builds
+                  states a cut&rsquo;s length at least once.
                 </li>
                 <li>
-                  <strong>Real bugs confirmed in source:</strong> Four sampled gap findings all held
-                  on inspection &mdash; including{' '}
+                  <strong>Findings checked against the source.</strong> We checked five findings
+                  from the whole-codebase build against the frozen files. Three hold in full and
+                  two in part. For example,{' '}
                   <code className="font-mono text-xs bg-surface px-1.5 py-0.5 border border-border break-all">
-                    api/routers/_llm_helpers.py
+                    core/stage_manifest.py
                   </code>{' '}
-                  duplicating 58 lines of{' '}
-                  <code className="font-mono text-xs bg-surface px-1.5 py-0.5 border border-border break-all">
-                    services/pipeline/_model_resolution.py
-                  </code>{' '}
-                  with zero importers, and four mutations in{' '}
-                  <code className="font-mono text-xs bg-surface px-1.5 py-0.5 border border-border break-all">
-                    api/routers/roadmap.py
-                  </code>{' '}
-                  skipping the per-project lock used by{' '}
+                  writes{' '}
                   <code className="font-mono text-xs bg-surface px-1.5 py-0.5 border border-border">
-                    update_node
+                    group_reasoning
+                  </code>{' '}
+                  in{' '}
+                  <code className="font-mono text-xs bg-surface px-1.5 py-0.5 border border-border">
+                    to_dict
+                  </code>{' '}
+                  and never reads it back in{' '}
+                  <code className="font-mono text-xs bg-surface px-1.5 py-0.5 border border-border">
+                    from_dict
                   </code>
                   .
                 </li>
               </ul>
 
-              <div className="overflow-x-auto border border-border">
-                <table className="w-full border-collapse text-left text-xs sm:text-sm">
-                  <thead>
-                    <tr className="bg-surface border-b border-border text-xs font-semibold text-text-muted">
-                      <th scope="col" className="px-3.5 py-2.5">
-                        SourcePrep frozen snapshot (1,076 files)
-                      </th>
-                      <th scope="col" className="px-3.5 py-2.5 text-right whitespace-nowrap text-primary">
-                        4M build
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border/50">
-                    {summaryRows.map((row) => (
-                      <tr key={row.metric}>
-                        <td className="px-3.5 py-2.5 text-text">{row.metric}</td>
-                        <td className="px-3.5 py-2.5 text-right font-mono font-semibold text-primary tabular-nums whitespace-nowrap">
-                          {row.value}
-                        </td>
+              {windowRuns.length > 1 && (
+                <div className="overflow-x-auto border border-border">
+                  <table className="w-full min-w-[600px] border-collapse text-left text-xs sm:text-sm">
+                    <thead>
+                      <tr className="bg-surface border-b border-border text-xs font-semibold text-text-muted">
+                        <th
+                          scope="col"
+                          className="px-3 py-2.5 max-sm:sticky max-sm:left-0 max-sm:z-[1] max-sm:w-32 max-sm:min-w-32 max-sm:max-w-32 max-sm:bg-surface"
+                        >
+                          Same snapshot,{' '}
+                          <code className="font-mono text-[0.7rem]">subq-savant-1.4</code>
+                        </th>
+                        {windowRuns.map((run) => (
+                          <th
+                            key={run.key}
+                            scope="col"
+                            className={`px-3 py-2.5 text-right min-w-[94px] ${
+                              run.key === '4m_whole' ? 'text-primary' : ''
+                            }`}
+                          >
+                            {run.label}
+                          </th>
+                        ))}
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody className="divide-y divide-border/50">
+                      {windowRunRows.map((row) => (
+                        <tr key={row.metric}>
+                          <th
+                            scope="row"
+                            className="px-3 py-2.5 font-semibold text-text max-sm:sticky max-sm:left-0 max-sm:z-[1] max-sm:w-32 max-sm:min-w-32 max-sm:max-w-32 max-sm:bg-background"
+                          >
+                            {row.metric}
+                          </th>
+                          {windowRuns.map((run) => (
+                            <td
+                              key={run.key}
+                              className={`px-3 py-2.5 text-right font-mono tabular-nums whitespace-nowrap ${
+                                run.key === '4m_whole'
+                                  ? 'font-semibold text-primary bg-primary/5'
+                                  : 'text-text-muted'
+                              }`}
+                            >
+                              {row.cell(run)}
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
 
               <p className="border-l-2 border-text-muted pl-4 py-1 font-sans text-sm text-text-muted leading-relaxed">
-                Single measured run on the frozen snapshot (93.3% of 1,647 cited paths across all
-                five audit files resolved); controlled 256K- and 1M-capped comparison runs are
-                planned next.
+                Each build ran once, and Savant answered in all four, so the capped builds show
+                what SourcePrep sends at those sizes. The gap counts do not follow the window. The
+                per-file defects in every report come from the enrichment stage, which reads each
+                file whole at any size. Whole files go without line numbers because the numbered
+                prompt is about 4.2M tokens, over the window, so the whole-codebase reports cite
+                none. The audit indexes 1,071 of the snapshot&rsquo;s 1,076 files and leaves out
+                five dot-directory config files.
               </p>
             </div>
           </div>
@@ -675,12 +767,14 @@ export function ContextmaxShowcase() {
                 <code className="font-mono text-xs text-text bg-surface px-1 py-0.5 border border-border">
                   subq-savant-1.4
                 </code>{' '}
-                during the 4M SourcePrep build.{' '}
+                during the 4M whole-codebase build. Ten requests were over 256K tokens: three
+                enrichment batches (up to 413K), three atlas passes (up to 795K), and the four
+                audit calls (3.22M each).{' '}
                 <code className="font-mono text-xs text-text bg-surface px-1 py-0.5 border border-border">
                   PrefixCacheGate
                 </code>{' '}
                 sends one shared prefix first before fanning out parallel calls, yielding 75.0%
-                cache hits on the 2.34M-token audit and 83.0% on clustering.
+                cache hits on the audit and 86.1% on clustering.
               </p>
             </div>
 

@@ -937,6 +937,44 @@ code, pre, .num, .mono {
   background: #fafcff;
 }
 
+/* Four builds side by side: tighter cells, and a floor so the columns scroll instead of crushing. */
+.compare-table-runs {
+  min-width: 600px;
+}
+
+.compare-table-runs th,
+.compare-table-runs td {
+  padding: 10px 12px;
+}
+
+.compare-table-runs thead th.num {
+  white-space: normal;
+  min-width: 94px;
+}
+
+/* On a phone the table scrolls sideways: the measure names stay put and the 4M column
+   comes first, so the row being read keeps its label. */
+@media (max-width: 640px) {
+  .compare-table-runs thead th:first-child,
+  .compare-table-runs tbody th {
+    position: sticky;
+    left: -1px; /* covers the collapsed table border, which scrolls away */
+    z-index: 1;
+    width: 128px;
+    min-width: 128px;
+    max-width: 128px;
+    box-shadow: 1px 0 0 var(--border-subtle);
+  }
+
+  .compare-table-runs tbody th {
+    background: var(--bg);
+  }
+}
+
+.compare-table-runs thead th code {
+  font-size: 0.74rem;
+}
+
 /* Section 03: Telemetry Table with Inline Cache Bars */
 .telemetry-table {
   width: 100%;

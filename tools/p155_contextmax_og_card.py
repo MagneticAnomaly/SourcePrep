@@ -117,7 +117,7 @@ h1 {
 
 
 def _fmt_tokens(value: int) -> str:
-    """Format a token count the way the showcase page does (2.34M, 94.7K)."""
+    """Format a token count the way the showcase page does (3.22M, 139.4K)."""
     if value >= 1_000_000:
         return f"{value / 1_000_000:.2f}M"
     if value >= 1_000:
@@ -158,6 +158,10 @@ def load_card_figures(data_path: Path) -> dict[str, Any]:
         "requests_over_1m": totals.get("requests_over_1m"),
     }
     missing = [key for key, value in figures.items() if value in (None, 0)]
+    # The same snapshot built at other window settings, when the export has them.
+    figures["window_runs"] = {
+        str(run.get("key")): run for run in flagship.get("window_runs") or [] if run.get("key")
+    }
     if missing:
         raise SystemExit(
             f"{_display_path(data_path)} is missing {', '.join(missing)}; regenerate it with "
@@ -166,13 +170,61 @@ def load_card_figures(data_path: Path) -> dict[str, Any]:
     return figures
 
 
+def _panel(figures: dict[str, Any]) -> tuple[str, list[tuple[str, int, bool]], str]:
+    """Return the bar panel's title, its rows as (label, tokens, is the 4M build) and its note.
+
+    With the capped builds in the data the bars are three measured audit requests. Without
+    them the one measured request is set against the size of a 1M window.
+    """
+    files = f"{figures['files']:,}"
+    runs = figures.get("window_runs") or {}
+    whole, at_1m, at_256k = (runs.get(key) for key in ("4m_whole", "1m", "256k"))
+    measured = whole and at_1m and at_256k and all(
+        run.get("audit_request_tokens") and run.get("audit_files_included")
+        for run in (whole, at_1m, at_256k)
+    )
+    if measured:
+        rows = [
+            ("4M window, whole codebase", int(whole["audit_request_tokens"]), True),
+            ("Window capped at 1M", int(at_1m["audit_request_tokens"]), False),
+            ("Window capped at 256K", int(at_256k["audit_request_tokens"]), False),
+        ]
+        note = (
+            f"The same {files}-file snapshot built at three window settings. At 4M one audit "
+            f"request held all {whole['audit_files_included']:,} indexed files, whole. The capped "
+            f"builds sent {at_1m['audit_files_included']:,} and {at_256k['audit_files_included']:,}."
+        )
+        return "Audit request vs Savant's 4M window", rows, note
+
+    multiple = figures["largest_full"] // figures["frontier_1m"]
+    rows = [
+        ("Peak audit request (4M build)", figures["largest_full"], True),
+        ("1M frontier ceiling (reference)", figures["frontier_1m"], False),
+    ]
+    note = (
+        f"One {files}-file build compared to a 1M window ({figures['frontier_1m']:,} tok). The "
+        f"peak audit prompt is over {multiple}x a 1M window inside Savant's "
+        f"{figures['window']:,}-token context."
+    )
+    return "Prompt size vs Savant's 4M window", rows, note
+
+
 def build_card_html(figures: dict[str, Any], logo_path: Path) -> str:
     """Return the card as a self-contained HTML document (fonts excepted)."""
     logo_b64 = base64.b64encode(logo_path.read_bytes()).decode("ascii")
     window = figures["window"]
-    full_pct = min(100.0, figures["largest_full"] / window * 100)
-    frontier_pct = min(100.0, figures["frontier_1m"] / window * 100)
     files = f"{figures['files']:,}"
+    panel_title, panel_rows, panel_note = _panel(figures)
+    rows_html = "\n".join(
+        f'      <div class="row">\n'
+        f'        <div class="row-head"><span class="row-label{" is-full" if is_full else ""}">'
+        f"{html.escape(label)}</span>\n"
+        f'          <span class="row-value">{_fmt_tokens(tokens)} tok</span></div>\n'
+        f'        <div class="track"><div class="fill {"is-full" if is_full else "is-capped"}" '
+        f'style="width:{min(100.0, tokens / window * 100):.2f}%"></div></div>\n'
+        f"      </div>"
+        for label, tokens, is_full in panel_rows
+    )
     stats = [
         (f"{_fmt_tokens(figures['prompt_tokens'])} tok",
          f"Savant input in {figures['requests']:,} requests"),
@@ -214,19 +266,9 @@ def build_card_html(figures: dict[str, Any], logo_path: Path) -> str:
       agent then queries the result locally.</p>
     </div>
     <div class="panel">
-      <div class="panel-title">Prompt size vs Savant's 4M window</div>
-      <div class="row">
-        <div class="row-head"><span class="row-label is-full">Peak audit request (4M build)</span>
-          <span class="row-value">{_fmt_tokens(figures['largest_full'])} tok</span></div>
-        <div class="track"><div class="fill is-full" style="width:{full_pct:.2f}%"></div></div>
-      </div>
-      <div class="row">
-        <div class="row-head"><span class="row-label">1M frontier ceiling (reference)</span>
-          <span class="row-value">{_fmt_tokens(figures['frontier_1m'])} tok</span></div>
-        <div class="track"><div class="fill is-capped" style="width:{frontier_pct:.2f}%"></div></div>
-      </div>
-      <p class="panel-note">One {files}-file build compared to a 1M window (1,048,576 tok). The
-      peak audit prompt is over 2&times; a 1M window inside Savant's {window:,}-token context.</p>
+      <div class="panel-title">{html.escape(panel_title)}</div>
+{rows_html}
+      <p class="panel-note">{html.escape(panel_note)}</p>
     </div>
   </div>
   <div class="stats">

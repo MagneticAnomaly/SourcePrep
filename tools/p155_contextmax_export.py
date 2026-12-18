@@ -351,6 +351,125 @@ def _summarize_capture(cap_dir: Path) -> dict[str, Any]:
     }
 
 
+# Counts made by reading each run's four written audit reports against the frozen source
+# copy (commit ab8b64c3). A capture alone cannot reproduce them, so they are recorded here
+# by capture label. Method and limits: "256K control result" in
+# docs/Phase155_UltraLongContextScaling/15_CONTEXTMAX_COMPETITION_PLAN_2026-12-17.md.
+# The first 4M run predates the audit_source_bundle event, so its file count is the
+# estimate from the same document.
+_REPORT_CHECKS: dict[str, dict[str, int]] = {
+    "SourcePrepFrozen_subq-256k_2026-12-18": {
+        "file_lengths_correct": 6,
+        "file_lengths_from_a_cut": 3,
+        "line_numbers_cited": 17,
+    },
+    "SourcePrepFrozen_subq-1m_2026-12-18": {
+        "file_lengths_correct": 4,
+        "file_lengths_from_a_cut": 1,
+        "line_numbers_cited": 13,
+    },
+    "SourcePrepFrozen_subq-large_2026-12-17": {
+        "file_lengths_correct": 7,
+        "file_lengths_from_a_cut": 9,
+        "line_numbers_cited": 1,
+        "audit_files_estimate": 680,
+        "audit_files_indexed": 1071,
+        "audit_max_chars_per_file": 30_000,
+    },
+    "SourcePrepFrozen_subq-whole_2026-12-18": {
+        "file_lengths_correct": 35,
+        "file_lengths_from_a_cut": 0,
+        "line_numbers_cited": 0,
+    },
+}
+
+_GAP_ID_RE = re.compile(r"GAP-(\d+)")
+_WRITTEN_AUDIT_REPORTS = (
+    "AUDIT_SUMMARY.md",
+    "ARCHITECTURE_ANALYSIS.md",
+    "GAP_ANALYSIS.md",
+    "TECH_DEBT_REPORT.md",
+)
+
+
+def _audit_source_bundle(cap_dir: Path) -> dict[str, Any]:
+    """Return what the run's audit recorded about the source it sent, or an empty dict.
+
+    The telemetry file accumulates across builds of one project, so the last event is the
+    captured run's.
+    """
+    path = cap_dir / "sourceprep_snapshot" / "pipeline_telemetry.jsonl"
+    if not path.is_file():
+        return {}
+    last: Any = None
+    with path.open(encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            try:
+                row = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(row, dict) and row.get("event") == "audit_source_bundle":
+                last = row.get("payload")
+    return last if isinstance(last, dict) else {}
+
+
+def _window_run(cap_dir: Path, *, key: str, label: str, listed_window: int) -> dict[str, Any]:
+    """Summarize one build of the frozen snapshot for the window comparison table."""
+    summary = _summarize_capture(cap_dir)
+    totals = summary["subq_totals"]
+    checks = _REPORT_CHECKS.get(str(summary.get("label")), {})
+    bundle = _audit_source_bundle(cap_dir)
+    window = int(bundle.get("window_tokens") or listed_window)
+
+    audit_tokens = max(
+        (row["max_prompt_tokens"] for row in summary["stages"] if row["is_subq"] and row["stage"] == "audit"),
+        default=0,
+    )
+
+    report_chars = 0
+    gaps_listed = 0
+    audit_dir = cap_dir / "sourceprep_snapshot" / "audit"
+    for name in _WRITTEN_AUDIT_REPORTS:
+        report = audit_dir / name
+        if not report.is_file():
+            continue
+        text = report.read_text(encoding="utf-8", errors="replace")
+        report_chars += len(text)
+        if name == "GAP_ANALYSIS.md":
+            gaps_listed = len(set(_GAP_ID_RE.findall(text)))
+
+    return {
+        "key": key,
+        "label": label,
+        "capture": summary.get("label"),
+        "window_tokens": window,
+        "capped": window < listed_window,
+        "wall_minutes": summary.get("wall_minutes"),
+        "savant_calls": totals["calls"],
+        "savant_prompt_tokens": totals["prompt_tokens"],
+        "savant_cached_tokens": totals["cached_tokens"],
+        "savant_cache_hit_pct": totals["cache_hit_pct"],
+        "largest_request_tokens": totals["largest_request_tokens"],
+        "requests_over_256k": totals["requests_over_256k"],
+        "requests_over_1m": totals["requests_over_1m"],
+        "audit_request_tokens": audit_tokens,
+        "audit_window_share_pct": round((audit_tokens / window) * 100, 1) if window else None,
+        "audit_mode": bundle.get("mode") or "priority",
+        "audit_files_included": bundle.get("files_included"),
+        "audit_files_estimate": checks.get("audit_files_estimate"),
+        "audit_files_indexed": bundle.get("files_indexed") or checks.get("audit_files_indexed"),
+        "audit_source_chars": bundle.get("source_chars"),
+        "audit_max_chars_per_file": (
+            bundle.get("max_chars_per_file") or checks.get("audit_max_chars_per_file")
+        ),
+        "gaps_listed": gaps_listed,
+        "audit_report_chars": report_chars,
+        "file_lengths_correct": checks.get("file_lengths_correct"),
+        "file_lengths_from_a_cut": checks.get("file_lengths_from_a_cut"),
+        "line_numbers_cited": checks.get("line_numbers_cited"),
+    }
+
+
 def _extract_artifacts(cap_dir: Path, *, is_flagship: bool = False) -> dict[str, Any]:
     snap = cap_dir / "sourceprep_snapshot"
     atlas_raw = _read_json(snap / "atlas.json")
@@ -392,9 +511,13 @@ def _extract_artifacts(cap_dir: Path, *, is_flagship: bool = False) -> dict[str,
         )
 
     all_findings = findings_raw.get("findings") or []
+    # The sample leaves out large_files findings. When a file node has no size the analyzer
+    # falls back to line count x 40 and states the result as the file's byte size, which is
+    # wrong for the files it lists first. They still count in the totals.
     preferred = [
         f for f in all_findings
         if f.get("severity") in ("critical", "high", "warning")
+        and f.get("analyzer") != "large_files"
     ]
     findings_sample = []
     for f in preferred[:12]:
@@ -592,6 +715,9 @@ def build_showcase_data(
     frozen_baseline_dir: Path,
     flagship_subq_dir: Path | None = None,
     flagship_capped_dir: Path | None = None,
+    flagship_priority_dir: Path | None = None,
+    control_1m_dir: Path | None = None,
+    control_256k_dir: Path | None = None,
 ) -> dict[str, Any]:
     scope = compute_sourceprep_scope()
     subq_summary = _summarize_capture(frozen_subq_dir)
@@ -614,10 +740,24 @@ def build_showcase_data(
             if flagship_capped_dir and flagship_capped_dir.exists()
             else None
         )
+        # The same frozen snapshot built at each window setting. The flagship is the first
+        # column, so a narrow screen shows it without scrolling; the rest go largest first.
+        listed_window = 4_194_304
+        window_runs = [
+            _window_run(cap, key=key, label=label, listed_window=listed_window)
+            for key, label, cap in (
+                ("4m_whole", "4M, whole codebase", flagship_subq_dir),
+                ("4m_priority", "4M, selected files", flagship_priority_dir),
+                ("1m", "1M cap", control_1m_dir),
+                ("256k", "256K cap", control_256k_dir),
+            )
+            if cap is not None and cap.exists()
+        ]
         flagship = {
             "status": "complete",
             "subq_run": flagship_subq,
             "capped_run": flagship_capped,
+            "window_runs": window_runs if len(window_runs) > 1 else [],
         }
     else:
         flagship = {
@@ -686,12 +826,44 @@ def build_showcase_data(
     return sanitized
 
 
+# Left out of the written JSON at any depth. Neither page shows a cost or a 128K figure,
+# and the static page serves this file beside it, so the file carries neither.
+_UNPUBLISHED_KEYS = frozenset({"cost_usd", "requests_over_128k", "window_ladder"})
+
+
+def _published(obj: Any) -> Any:
+    """Return ``obj`` without the keys in ``_UNPUBLISHED_KEYS``."""
+    if isinstance(obj, dict):
+        return {k: _published(v) for k, v in obj.items() if k not in _UNPUBLISHED_KEYS}
+    if isinstance(obj, list):
+        return [_published(v) for v in obj]
+    return obj
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--frozen-subq", type=Path, default=DEFAULT_FROZEN_SUBQ)
     parser.add_argument("--frozen-baseline", type=Path, default=DEFAULT_FROZEN_BASELINE)
     parser.add_argument("--flagship-subq", type=Path, default=None)
     parser.add_argument("--flagship-capped", type=Path, default=None)
+    parser.add_argument(
+        "--flagship-priority",
+        type=Path,
+        default=None,
+        help="Capture of the earlier 4M build whose audit sent a priority selection of files.",
+    )
+    parser.add_argument(
+        "--control-1m",
+        type=Path,
+        default=None,
+        help="Capture of the same snapshot built with the window capped at 1,048,576 tokens.",
+    )
+    parser.add_argument(
+        "--control-256k",
+        type=Path,
+        default=None,
+        help="Capture of the same snapshot built with the window capped at 262,144 tokens.",
+    )
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT)
     parser.add_argument(
         "--marketing-out",
@@ -716,6 +888,9 @@ def main() -> int:
         frozen_baseline_dir=args.frozen_baseline,
         flagship_subq_dir=args.flagship_subq,
         flagship_capped_dir=args.flagship_capped,
+        flagship_priority_dir=args.flagship_priority,
+        control_1m_dir=args.control_1m,
+        control_256k_dir=args.control_256k,
     )
 
     if args.sourceprep_scope_report:
@@ -724,7 +899,7 @@ def main() -> int:
         print("SourcePrep Full Live Scope:", json.dumps(scope["full_live_scope"], indent=2))
         print("Window Ladder:", json.dumps(scope["window_ladder"], indent=2))
 
-    serialized = json.dumps(data, indent=2) + "\n"
+    serialized = json.dumps(_published(data), indent=2) + "\n"
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(serialized, encoding="utf-8")
     print(f"Wrote {args.out.relative_to(REPO_ROOT)} ({args.out.stat().st_size:,} bytes)")

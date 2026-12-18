@@ -21,63 +21,63 @@
   "sourceprep_scope": {
     "core_scope": {
       "description": "src/, packages/, docs/ (excluding historical Phase/superpowers logs), tools/, public/, root manifests",
-      "files": 1213,
-      "bytes": 13397376,
-      "megabytes": 13.4,
-      "est_tokens": 3525625,
-      "est_millions": 3.53
+      "files": 1218,
+      "bytes": 13540458,
+      "megabytes": 13.54,
+      "est_tokens": 3563278,
+      "est_millions": 3.56
     },
     "full_live_scope": {
       "description": "Core scope plus websites/ (marketing, docs, support, payments)",
-      "files": 1377,
-      "bytes": 14270927,
-      "megabytes": 14.27,
-      "est_tokens": 3755507,
-      "est_millions": 3.76
+      "files": 1382,
+      "bytes": 14412622,
+      "megabytes": 14.41,
+      "est_tokens": 3792795,
+      "est_millions": 3.79
     },
     "buckets": [
       {
         "bucket": "src",
         "files": 466,
-        "bytes": 7231301,
+        "bytes": 7231693,
         "megabytes": 7.23,
-        "est_tokens": 1902974,
+        "est_tokens": 1903077,
         "est_millions": 1.9,
         "included_in_core": true
       },
       {
         "bucket": "packages",
-        "files": 550,
-        "bytes": 3581897,
-        "megabytes": 3.58,
-        "est_tokens": 942604,
-        "est_millions": 0.94,
+        "files": 553,
+        "bytes": 3624092,
+        "megabytes": 3.62,
+        "est_tokens": 953708,
+        "est_millions": 0.95,
         "included_in_core": true
       },
       {
         "bucket": "docs_core",
-        "files": 61,
-        "bytes": 937934,
-        "megabytes": 0.94,
-        "est_tokens": 246825,
-        "est_millions": 0.25,
+        "files": 63,
+        "bytes": 1029344,
+        "megabytes": 1.03,
+        "est_tokens": 270880,
+        "est_millions": 0.27,
         "included_in_core": true
       },
       {
         "bucket": "websites",
         "files": 164,
-        "bytes": 873551,
+        "bytes": 872164,
         "megabytes": 0.87,
-        "est_tokens": 229882,
+        "est_tokens": 229517,
         "est_millions": 0.23,
         "included_in_core": false
       },
       {
         "bucket": "tools",
         "files": 21,
-        "bytes": 457577,
-        "megabytes": 0.46,
-        "est_tokens": 120415,
+        "bytes": 466662,
+        "megabytes": 0.47,
+        "est_tokens": 122806,
         "est_millions": 0.12,
         "included_in_core": true
       },
@@ -153,50 +153,6 @@
         "est_millions": 0.0,
         "included_in_core": true
       }
-    ],
-    "window_ladder": [
-      {
-        "label": "128K Standard",
-        "model_note": "Typical RAG / small-window ceiling",
-        "context_window": 131072,
-        "input_budget": 109880,
-        "output_reserve": 8192,
-        "core_passes_needed": 33,
-        "full_live_passes_needed": 35,
-        "fits_single_pass_core": false,
-        "fits_single_pass_full": false,
-        "augmenter_visibility": "Truncated (first 30 + last 20 lines, no repo tree)",
-        "group_max_size": 15,
-        "group_summary_chars": 200
-      },
-      {
-        "label": "1M Frontier",
-        "model_note": "Dense 1M transformer window",
-        "context_window": 1048576,
-        "input_budget": 891289,
-        "output_reserve": 52428,
-        "core_passes_needed": 4,
-        "full_live_passes_needed": 5,
-        "fits_single_pass_core": false,
-        "fits_single_pass_full": false,
-        "augmenter_visibility": "Full files (4,000 lines) + 64K shared repo tree",
-        "group_max_size": 60,
-        "group_summary_chars": 1500
-      },
-      {
-        "label": "4M SubQ Savant",
-        "model_note": "SubQ Savant 1.4 sparse attention",
-        "context_window": 4194304,
-        "input_budget": 3565158,
-        "output_reserve": 65536,
-        "core_passes_needed": 1,
-        "full_live_passes_needed": 2,
-        "fits_single_pass_core": true,
-        "fits_single_pass_full": false,
-        "augmenter_visibility": "Full files (4,000 lines) + 64K shared repo tree",
-        "group_max_size": 120,
-        "group_summary_chars": 1500
-      }
     ]
   },
   "frozen_benchmark": {
@@ -237,10 +193,8 @@
         "cached_tokens": 4823808,
         "completion_tokens": 453362,
         "reasoning_tokens": 287645,
-        "cost_usd": 0.7652,
         "cache_hit_pct": 49.6,
         "largest_request_tokens": 653033,
-        "requests_over_128k": 13,
         "requests_over_256k": 6,
         "requests_over_1m": 0
       },
@@ -249,8 +203,7 @@
         "prompt_tokens": 10810175,
         "cached_tokens": 4823808,
         "completion_tokens": 487905,
-        "reasoning_tokens": 287645,
-        "cost_usd": 0.7652
+        "reasoning_tokens": 287645
       },
       "stages": [
         {
@@ -266,7 +219,6 @@
           "reasoning_tokens": 0,
           "visible_output_tokens": 5196,
           "max_prompt_tokens": 95474,
-          "cost_usd": 0.0,
           "span_seconds": 0.0
         },
         {
@@ -282,7 +234,6 @@
           "reasoning_tokens": 0,
           "visible_output_tokens": 23232,
           "max_prompt_tokens": 378125,
-          "cost_usd": 0.0,
           "span_seconds": 42.9
         },
         {
@@ -298,7 +249,6 @@
           "reasoning_tokens": 34350,
           "visible_output_tokens": 36213,
           "max_prompt_tokens": 486511,
-          "cost_usd": 0.1574,
           "span_seconds": 1155.7
         },
         {
@@ -314,7 +264,6 @@
           "reasoning_tokens": 0,
           "visible_output_tokens": 859,
           "max_prompt_tokens": 2988,
-          "cost_usd": 0.0,
           "span_seconds": 95.6
         },
         {
@@ -330,7 +279,6 @@
           "reasoning_tokens": 0,
           "visible_output_tokens": 4208,
           "max_prompt_tokens": 24993,
-          "cost_usd": 0.0,
           "span_seconds": 188.6
         },
         {
@@ -346,7 +294,6 @@
           "reasoning_tokens": 33795,
           "visible_output_tokens": 14511,
           "max_prompt_tokens": 101394,
-          "cost_usd": 0.1189,
           "span_seconds": 164.2
         },
         {
@@ -362,7 +309,6 @@
           "reasoning_tokens": 110185,
           "visible_output_tokens": 59793,
           "max_prompt_tokens": 67588,
-          "cost_usd": 0.1654,
           "span_seconds": 771.7
         },
         {
@@ -378,7 +324,6 @@
           "reasoning_tokens": 4278,
           "visible_output_tokens": 5790,
           "max_prompt_tokens": 388655,
-          "cost_usd": 0.0856,
           "span_seconds": 80.4
         },
         {
@@ -394,7 +339,6 @@
           "reasoning_tokens": 0,
           "visible_output_tokens": 1048,
           "max_prompt_tokens": 4099,
-          "cost_usd": 0.0,
           "span_seconds": 82.4
         },
         {
@@ -410,7 +354,6 @@
           "reasoning_tokens": 79864,
           "visible_output_tokens": 27886,
           "max_prompt_tokens": 166598,
-          "cost_usd": 0.1295,
           "span_seconds": 1691.8
         },
         {
@@ -426,7 +369,6 @@
           "reasoning_tokens": 25173,
           "visible_output_tokens": 21524,
           "max_prompt_tokens": 653033,
-          "cost_usd": 0.1083,
           "span_seconds": 145.4
         }
       ]
@@ -466,10 +408,8 @@
         "cached_tokens": 0,
         "completion_tokens": 0,
         "reasoning_tokens": 0,
-        "cost_usd": 0.0,
         "cache_hit_pct": 0.0,
         "largest_request_tokens": 0,
-        "requests_over_128k": 0,
         "requests_over_256k": 0,
         "requests_over_1m": 0
       },
@@ -478,8 +418,7 @@
         "prompt_tokens": 9937963,
         "cached_tokens": 0,
         "completion_tokens": 208063,
-        "reasoning_tokens": 0,
-        "cost_usd": 0.0
+        "reasoning_tokens": 0
       },
       "stages": [
         {
@@ -495,7 +434,6 @@
           "reasoning_tokens": 0,
           "visible_output_tokens": 4071,
           "max_prompt_tokens": 95474,
-          "cost_usd": 0.0,
           "span_seconds": 0.0
         },
         {
@@ -511,7 +449,6 @@
           "reasoning_tokens": 0,
           "visible_output_tokens": 23665,
           "max_prompt_tokens": 378125,
-          "cost_usd": 0.0,
           "span_seconds": 52.4
         },
         {
@@ -527,7 +464,6 @@
           "reasoning_tokens": 0,
           "visible_output_tokens": 44413,
           "max_prompt_tokens": 341351,
-          "cost_usd": 0.0,
           "span_seconds": 109.9
         },
         {
@@ -543,7 +479,6 @@
           "reasoning_tokens": 0,
           "visible_output_tokens": 1286,
           "max_prompt_tokens": 5026,
-          "cost_usd": 0.0,
           "span_seconds": 74.2
         },
         {
@@ -559,7 +494,6 @@
           "reasoning_tokens": 0,
           "visible_output_tokens": 18906,
           "max_prompt_tokens": 79822,
-          "cost_usd": 0.0,
           "span_seconds": 37.8
         },
         {
@@ -575,7 +509,6 @@
           "reasoning_tokens": 0,
           "visible_output_tokens": 5100,
           "max_prompt_tokens": 19907,
-          "cost_usd": 0.0,
           "span_seconds": 49.0
         },
         {
@@ -591,7 +524,6 @@
           "reasoning_tokens": 0,
           "visible_output_tokens": 10841,
           "max_prompt_tokens": 105709,
-          "cost_usd": 0.0,
           "span_seconds": 39.7
         },
         {
@@ -607,7 +539,6 @@
           "reasoning_tokens": 0,
           "visible_output_tokens": 20871,
           "max_prompt_tokens": 27536,
-          "cost_usd": 0.0,
           "span_seconds": 19.7
         },
         {
@@ -623,7 +554,6 @@
           "reasoning_tokens": 0,
           "visible_output_tokens": 5240,
           "max_prompt_tokens": 324697,
-          "cost_usd": 0.0,
           "span_seconds": 52.0
         },
         {
@@ -639,7 +569,6 @@
           "reasoning_tokens": 0,
           "visible_output_tokens": 920,
           "max_prompt_tokens": 2922,
-          "cost_usd": 0.0,
           "span_seconds": 53.5
         },
         {
@@ -655,7 +584,6 @@
           "reasoning_tokens": 0,
           "visible_output_tokens": 50778,
           "max_prompt_tokens": 147444,
-          "cost_usd": 0.0,
           "span_seconds": 160.6
         },
         {
@@ -671,7 +599,6 @@
           "reasoning_tokens": 0,
           "visible_output_tokens": 21972,
           "max_prompt_tokens": 564809,
-          "cost_usd": 0.0,
           "span_seconds": 65.2
         }
       ]
@@ -695,11 +622,11 @@
   "flagship": {
     "status": "complete",
     "subq_run": {
-      "label": "SourcePrepFrozen_subq-large_2026-12-17",
+      "label": "SourcePrepFrozen_subq-whole_2026-12-18",
       "project_name": "SourcePrep (frozen 2026-12-17)",
-      "wall_minutes": 210.2,
+      "wall_minutes": 158.1,
       "files_indexed": 1076,
-      "rate_limit_429_count": 2,
+      "rate_limit_429_count": 6,
       "zero_output_stages": [],
       "slots": {
         "small_model": {
@@ -724,25 +651,22 @@
         }
       },
       "subq_totals": {
-        "calls": 680,
-        "prompt_tokens": 43739056,
-        "cached_tokens": 26304256,
-        "completion_tokens": 2046677,
-        "reasoning_tokens": 1035657,
-        "cost_usd": 3.0299,
-        "cache_hit_pct": 60.1,
-        "largest_request_tokens": 2343604,
-        "requests_over_128k": 33,
+        "calls": 729,
+        "prompt_tokens": 51025089,
+        "cached_tokens": 32951680,
+        "completion_tokens": 2011851,
+        "reasoning_tokens": 1040757,
+        "cache_hit_pct": 64.6,
+        "largest_request_tokens": 3224974,
         "requests_over_256k": 10,
         "requests_over_1m": 4
       },
       "all_totals": {
-        "calls": 2100,
-        "prompt_tokens": 51948115,
-        "cached_tokens": 26304256,
-        "completion_tokens": 2707612,
-        "reasoning_tokens": 1035657,
-        "cost_usd": 3.0299
+        "calls": 2149,
+        "prompt_tokens": 59249863,
+        "cached_tokens": 32951680,
+        "completion_tokens": 2673013,
+        "reasoning_tokens": 1040757
       },
       "stages": [
         {
@@ -754,12 +678,11 @@
           "cached_tokens": 0,
           "uncached_tokens": 3143181,
           "cache_hit_pct": 0.0,
-          "completion_tokens": 98025,
+          "completion_tokens": 98385,
           "reasoning_tokens": 0,
-          "visible_output_tokens": 98025,
+          "visible_output_tokens": 98385,
           "max_prompt_tokens": 208347,
-          "cost_usd": 0.0,
-          "span_seconds": 110.4
+          "span_seconds": 154.9
         },
         {
           "stage": "catalogue",
@@ -770,183 +693,286 @@
           "cached_tokens": 0,
           "uncached_tokens": 4812304,
           "cache_hit_pct": 0.0,
-          "completion_tokens": 537544,
+          "completion_tokens": 540793,
           "reasoning_tokens": 0,
-          "visible_output_tokens": 537544,
+          "visible_output_tokens": 540793,
           "max_prompt_tokens": 230394,
-          "cost_usd": 0.0,
-          "span_seconds": 372.7
+          "span_seconds": 346.8
         },
         {
           "stage": "enrichment",
           "model": "subq-savant-1.4",
           "is_subq": true,
           "calls": 33,
-          "prompt_tokens": 4251304,
-          "cached_tokens": 432384,
-          "uncached_tokens": 3818920,
-          "cache_hit_pct": 10.2,
-          "completion_tokens": 754381,
-          "reasoning_tokens": 252112,
-          "visible_output_tokens": 502269,
-          "max_prompt_tokens": 413144,
-          "cost_usd": 0.7634,
-          "span_seconds": 6466.1
+          "prompt_tokens": 4248743,
+          "cached_tokens": 407808,
+          "uncached_tokens": 3840935,
+          "cache_hit_pct": 9.6,
+          "completion_tokens": 692573,
+          "reasoning_tokens": 237400,
+          "visible_output_tokens": 455173,
+          "max_prompt_tokens": 413169,
+          "span_seconds": 3571.7
         },
         {
           "stage": "group_reasoning",
           "model": "glm-5.3-flash:cloud",
           "is_subq": false,
           "calls": 2,
-          "prompt_tokens": 107341,
+          "prompt_tokens": 105285,
           "cached_tokens": 0,
-          "uncached_tokens": 107341,
+          "uncached_tokens": 105285,
           "cache_hit_pct": 0.0,
-          "completion_tokens": 6200,
+          "completion_tokens": 5323,
           "reasoning_tokens": 0,
-          "visible_output_tokens": 6200,
-          "max_prompt_tokens": 102223,
-          "cost_usd": 0.0,
-          "span_seconds": 1648.4
+          "visible_output_tokens": 5323,
+          "max_prompt_tokens": 100407,
+          "span_seconds": 278.6
         },
         {
           "stage": "group_reasoning",
           "model": "subq-savant-1.4",
           "is_subq": true,
-          "calls": 82,
-          "prompt_tokens": 1296784,
+          "calls": 79,
+          "prompt_tokens": 1182743,
           "cached_tokens": 0,
-          "uncached_tokens": 1296784,
+          "uncached_tokens": 1182743,
           "cache_hit_pct": 0.0,
-          "completion_tokens": 170798,
-          "reasoning_tokens": 80203,
-          "visible_output_tokens": 90595,
-          "max_prompt_tokens": 97434,
-          "cost_usd": 0.2151,
-          "span_seconds": 1624.1
+          "completion_tokens": 185365,
+          "reasoning_tokens": 98011,
+          "visible_output_tokens": 87354,
+          "max_prompt_tokens": 98079,
+          "span_seconds": 251.1
         },
         {
           "stage": "clustering",
           "model": "glm-5.3-flash:cloud",
           "is_subq": false,
           "calls": 2,
-          "prompt_tokens": 138324,
+          "prompt_tokens": 155951,
           "cached_tokens": 0,
-          "uncached_tokens": 138324,
+          "uncached_tokens": 155951,
           "cache_hit_pct": 0.0,
-          "completion_tokens": 17858,
+          "completion_tokens": 15452,
           "reasoning_tokens": 0,
-          "visible_output_tokens": 17858,
-          "max_prompt_tokens": 127839,
-          "cost_usd": 0.0,
-          "span_seconds": 316.7
+          "visible_output_tokens": 15452,
+          "max_prompt_tokens": 144305,
+          "span_seconds": 287.4
         },
         {
           "stage": "clustering",
           "model": "subq-savant-1.4",
           "is_subq": true,
-          "calls": 282,
-          "prompt_tokens": 18530624,
-          "cached_tokens": 15380096,
-          "uncached_tokens": 3150528,
-          "cache_hit_pct": 83.0,
-          "completion_tokens": 202923,
-          "reasoning_tokens": 133057,
-          "visible_output_tokens": 69866,
-          "max_prompt_tokens": 132777,
-          "cost_usd": 0.5703,
-          "span_seconds": 297.3
+          "calls": 335,
+          "prompt_tokens": 21923127,
+          "cached_tokens": 18869760,
+          "uncached_tokens": 3053367,
+          "cache_hit_pct": 86.1,
+          "completion_tokens": 207896,
+          "reasoning_tokens": 126178,
+          "visible_output_tokens": 81718,
+          "max_prompt_tokens": 135731,
+          "span_seconds": 270.6
         },
         {
           "stage": "deepening",
           "model": "subq-savant-1.4",
           "is_subq": true,
           "calls": 198,
-          "prompt_tokens": 3347511,
-          "cached_tokens": 0,
-          "uncached_tokens": 3347511,
-          "cache_hit_pct": 0.0,
-          "completion_tokens": 508629,
-          "reasoning_tokens": 305484,
-          "visible_output_tokens": 203145,
-          "max_prompt_tokens": 85528,
-          "cost_usd": 0.5891,
-          "span_seconds": 927.0
+          "prompt_tokens": 3490903,
+          "cached_tokens": 28416,
+          "uncached_tokens": 3462487,
+          "cache_hit_pct": 0.8,
+          "completion_tokens": 517366,
+          "reasoning_tokens": 313851,
+          "visible_output_tokens": 203515,
+          "max_prompt_tokens": 85300,
+          "span_seconds": 1139.2
         },
         {
           "stage": "atlas",
           "model": "subq-savant-1.4",
           "is_subq": true,
           "calls": 7,
-          "prompt_tokens": 2288028,
-          "cached_tokens": 387840,
-          "uncached_tokens": 1900188,
-          "cache_hit_pct": 17.0,
-          "completion_tokens": 25225,
-          "reasoning_tokens": 16131,
+          "prompt_tokens": 2296162,
+          "cached_tokens": 387200,
+          "uncached_tokens": 1908962,
+          "cache_hit_pct": 16.9,
+          "completion_tokens": 21828,
+          "reasoning_tokens": 12734,
           "visible_output_tokens": 9094,
-          "max_prompt_tokens": 789235,
-          "cost_usd": 0.2065,
-          "span_seconds": 138.2
+          "max_prompt_tokens": 794583,
+          "span_seconds": 95.3
         },
         {
           "stage": "atlas",
           "model": "glm-5.3-flash:cloud",
           "is_subq": false,
           "calls": 2,
-          "prompt_tokens": 7909,
+          "prompt_tokens": 8053,
           "cached_tokens": 0,
-          "uncached_tokens": 7909,
+          "uncached_tokens": 8053,
           "cache_hit_pct": 0.0,
-          "completion_tokens": 1308,
+          "completion_tokens": 1209,
           "reasoning_tokens": 0,
-          "visible_output_tokens": 1308,
-          "max_prompt_tokens": 7612,
-          "cost_usd": 0.0,
-          "span_seconds": 139.8
+          "visible_output_tokens": 1209,
+          "max_prompt_tokens": 7759,
+          "span_seconds": 97.3
         },
         {
           "stage": "concepts",
           "model": "subq-savant-1.4",
           "is_subq": true,
-          "calls": 74,
-          "prompt_tokens": 4650508,
-          "cached_tokens": 3074048,
-          "uncached_tokens": 1576460,
-          "cache_hit_pct": 66.1,
-          "completion_tokens": 337211,
-          "reasoning_tokens": 226541,
-          "visible_output_tokens": 110670,
-          "max_prompt_tokens": 215342,
-          "cost_usd": 0.357,
-          "span_seconds": 1054.1
+          "calls": 73,
+          "prompt_tokens": 4983634,
+          "cached_tokens": 3584384,
+          "uncached_tokens": 1399250,
+          "cache_hit_pct": 71.9,
+          "completion_tokens": 323816,
+          "reasoning_tokens": 218632,
+          "visible_output_tokens": 105184,
+          "max_prompt_tokens": 225073,
+          "span_seconds": 1639.1
         },
         {
           "stage": "audit",
           "model": "subq-savant-1.4",
           "is_subq": true,
           "calls": 4,
-          "prompt_tokens": 9374297,
-          "cached_tokens": 7029888,
-          "uncached_tokens": 2344409,
+          "prompt_tokens": 12899777,
+          "cached_tokens": 9674112,
+          "uncached_tokens": 3225665,
           "cache_hit_pct": 75.0,
-          "completion_tokens": 47510,
-          "reasoning_tokens": 22129,
-          "visible_output_tokens": 25381,
-          "max_prompt_tokens": 2343604,
-          "cost_usd": 0.3285,
-          "span_seconds": 247.5
+          "completion_tokens": 63007,
+          "reasoning_tokens": 33951,
+          "visible_output_tokens": 29056,
+          "max_prompt_tokens": 3224974,
+          "span_seconds": 726.6
         }
       ]
     },
-    "capped_run": null
+    "capped_run": null,
+    "window_runs": [
+      {
+        "key": "4m_whole",
+        "label": "4M, whole codebase",
+        "capture": "SourcePrepFrozen_subq-whole_2026-12-18",
+        "window_tokens": 4194304,
+        "capped": false,
+        "wall_minutes": 158.1,
+        "savant_calls": 729,
+        "savant_prompt_tokens": 51025089,
+        "savant_cached_tokens": 32951680,
+        "savant_cache_hit_pct": 64.6,
+        "largest_request_tokens": 3224974,
+        "requests_over_256k": 10,
+        "requests_over_1m": 4,
+        "audit_request_tokens": 3224974,
+        "audit_window_share_pct": 76.9,
+        "audit_mode": "whole",
+        "audit_files_included": 1071,
+        "audit_files_estimate": null,
+        "audit_files_indexed": 1071,
+        "audit_source_chars": 12087122,
+        "audit_max_chars_per_file": null,
+        "gaps_listed": 66,
+        "audit_report_chars": 107686,
+        "file_lengths_correct": 35,
+        "file_lengths_from_a_cut": 0,
+        "line_numbers_cited": 0
+      },
+      {
+        "key": "4m_priority",
+        "label": "4M, selected files",
+        "capture": "SourcePrepFrozen_subq-large_2026-12-17",
+        "window_tokens": 4194304,
+        "capped": false,
+        "wall_minutes": 210.2,
+        "savant_calls": 680,
+        "savant_prompt_tokens": 43739056,
+        "savant_cached_tokens": 26304256,
+        "savant_cache_hit_pct": 60.1,
+        "largest_request_tokens": 2343604,
+        "requests_over_256k": 10,
+        "requests_over_1m": 4,
+        "audit_request_tokens": 2343604,
+        "audit_window_share_pct": 55.9,
+        "audit_mode": "priority",
+        "audit_files_included": null,
+        "audit_files_estimate": 680,
+        "audit_files_indexed": 1071,
+        "audit_source_chars": null,
+        "audit_max_chars_per_file": 30000,
+        "gaps_listed": 39,
+        "audit_report_chars": 92609,
+        "file_lengths_correct": 7,
+        "file_lengths_from_a_cut": 9,
+        "line_numbers_cited": 1
+      },
+      {
+        "key": "1m",
+        "label": "1M cap",
+        "capture": "SourcePrepFrozen_subq-1m_2026-12-18",
+        "window_tokens": 1048576,
+        "capped": true,
+        "wall_minutes": 165.3,
+        "savant_calls": 846,
+        "savant_prompt_tokens": 48216922,
+        "savant_cached_tokens": 33194752,
+        "savant_cache_hit_pct": 68.8,
+        "largest_request_tokens": 740035,
+        "requests_over_256k": 11,
+        "requests_over_1m": 0,
+        "audit_request_tokens": 740035,
+        "audit_window_share_pct": 70.6,
+        "audit_mode": "priority",
+        "audit_files_included": 106,
+        "audit_files_estimate": null,
+        "audit_files_indexed": 1071,
+        "audit_source_chars": 1850254,
+        "audit_max_chars_per_file": 30000,
+        "gaps_listed": 20,
+        "audit_report_chars": 89674,
+        "file_lengths_correct": 4,
+        "file_lengths_from_a_cut": 1,
+        "line_numbers_cited": 13
+      },
+      {
+        "key": "256k",
+        "label": "256K cap",
+        "capture": "SourcePrepFrozen_subq-256k_2026-12-18",
+        "window_tokens": 262144,
+        "capped": true,
+        "wall_minutes": 154.7,
+        "savant_calls": 1334,
+        "savant_prompt_tokens": 16791003,
+        "savant_cached_tokens": 10098048,
+        "savant_cache_hit_pct": 60.1,
+        "largest_request_tokens": 221168,
+        "requests_over_256k": 0,
+        "requests_over_1m": 0,
+        "audit_request_tokens": 139432,
+        "audit_window_share_pct": 53.2,
+        "audit_mode": "priority",
+        "audit_files_included": 7,
+        "audit_files_estimate": null,
+        "audit_files_indexed": 1071,
+        "audit_source_chars": 119793,
+        "audit_max_chars_per_file": 30000,
+        "gaps_listed": 30,
+        "audit_report_chars": 84129,
+        "file_lengths_correct": 6,
+        "file_lengths_from_a_cut": 3,
+        "line_numbers_cited": 17
+      }
+    ]
   },
   "artifacts": {
     "note": "Artifacts below were compiled by SubQ Savant 1.4 during the 4M-window build of the frozen 1,076-file SourcePrep repository.",
     "atlas": {
       "file_count": 1076,
-      "module_count": 258,
-      "char_count": 4844,
+      "module_count": 295,
+      "char_count": 4367,
       "segments": [
         "packages-ui",
         "_root",
@@ -955,182 +981,47 @@
         "packages-paperclip-plugin-prep",
         "packages-vscode-webview-ui"
       ],
-      "content": "IDENTITY: SourcePrep is a multi-project code documentation and RAG platform, served by a FastAPI daemon that exposes semantic search, trace/code graph, pipeline, settings, project registry, and related APIs to a shared React UI, a dashboard, a VS Code extension/webview, and a Paperclip plugin.\n\nSTACK: Python backend built around FastAPI (src/prep/server.py defines the SourcePrep FastAPI app; the API is described as \"Code Documentation and RAG - Multi-project semantic search platform\"). TypeScript and React front ends in packages/ui, src/prep/dashboard, and packages/vscode/webview-ui; UI styling uses Tailwind CSS utilities merged with clsx and tailwind-merge (packages/ui/src/lib/utils.ts), with class-variance-authority, Radix UI Slot, and lucide-react in packages/ui/src/components/primitives/Button.tsx. Storybook is configured at packages/ui/.storybook/main.ts. VS Code integration lives in packages/vscode and its webview package. Persistence is SQLite-backed: ProjectRegistry uses registry.db in WAL mode, and SettingsStore uses prep_settings.db for namespaced global and per-project settings. File language counts: .tsx 416, .py 389, .ts 159, .md 82, .json 25, .js 5.\n\nWORKSPACE MAP:\nUi (packages/ui, 479 files): shared UI and design system, tagged ui, storybook, testing, accessibility, design-system; entry points include packages/ui/src/components/watch/index.ts, packages/ui/src/components/trace/index.ts, packages/ui/src/components/context/index.ts, and packages/ui/src/components/search/index.ts.\nProject Root (_root, 468 files): Python daemon, services, and configuration core, tagged configuration, persistence, pipeline, llm, api; contains hub files src/prep/server.py, src/prep/core/project_registry.py, and src/prep/services/project_helpers.py.\nDashboard (src/prep/dashboard, 87 files): dashboard surface, tagged ui, dashboard, testing, pipeline, configuration.\nVscode (packages/vscode, 20 files): VS Code extension surface, tagged vscode-extension, ui, webview, api-client, api-contract.\nPaperclip Plugin Prep (packages/paperclip-plugin-prep, 12 files): Paperclip plugin integration, tagged integration, paperclip-plugin, ui, configuration, plugin.\nWebview Ui (packages/vscode/webview-ui, 10 files): VS Code webview UI, tagged ui, vscode, webview, vscode-extension, bootstrap.\n\nCROSS-CUTTING: The analyzed workspace has 1076 files, 9957 graph nodes, and 19052 graph edges. Edge types are contains 8692, imports 7270, references 2172, calls 426, inherits 234. Directory dependencies point both ways between packages and src and between packages and tools: packages -> tools, src; src -> packages; tools -> packages, src. Shared domains across segments are ui, configuration, testing, pipeline, vscode-extension, webview.\n\nThe highest-connectivity hub files are src/prep/services/project_helpers.py (184 edges), packages/ui/src/types.ts (176 edges), src/prep/core/project_registry.py (172 edges), packages/ui/src/lib/utils.ts (158 edges), and src/prep/server.py (126 edges). These tie the backend project, settings, and pipeline surfaces to shared UI types and utilities. The graph reports 94 import cycles. Test locations are __tests__/ (78 files), test_scheduler.py (1 file), and tests/ (1 file). UI entry points are packages/ui/src/components/watch/index.ts, packages/ui/src/components/trace/index.ts, packages/ui/src/components/context/index.ts, packages/ui/src/components/search/index.ts, and packages/ui/.storybook/main.ts.\n\nLongest import chains include packages/ui/src/components/trace/index.ts -> packages/ui/src/components/trace/GraphEnrichmentPipeline.tsx -> packages/ui/src/components/trace/RecoverStagePanel.tsx -> packages/ui/src/api/client.ts -> packages/ui/src/components/enterprise/EnterpriseAdminPanel.tsx -> packages/ui/src/types.ts -> packages/ui/src/types/layout.ts; packages/ui/src/components/watch/index.ts -> packages/ui/src/components/watch/WatchControlPanel.tsx -> packages/ui/src/components/watch/WatchStatusIndicator.tsx -> packages/ui/src/types.ts -> packages/ui/src/types/layout.ts; and packages/ui/src/components/context/index.ts -> packages/ui/src/components/context/CopyButton.tsx -> packages/ui/src/components/primitives/Button.tsx -> packages/ui/src/lib/utils.ts.\n\nBackend coordination is concentrated in the Project Root segment: src/prep/server.py wires FastAPI middleware and routers; src/prep/core/project_registry.py owns SQLite project records and .sourceprep/project.json pointers; src/prep/services/project_helpers.py provides registry, status, scope, and staleness helpers; src/prep/services/settings_store.py persists global and per-project settings; src/prep/services/pipeline/scheduler.py manages compute slots and LLM concurrency; src/prep/core/llm_client.py handles multi-provider LLM calls; and src/prep/services/cancellation.py provides cooperative pause/cancel tokens."
+      "content": "IDENTITY: SourcePrep is a multi-project code documentation and RAG platform: a FastAPI daemon (prep) that indexes repositories into semantic search, trace graph and knowledge indexes and serves them to a React dashboard, a VS Code extension and MCP endpoints.\n\nSTACK: Languages by file count: .tsx 416, .py 389, .ts 159, .md 82, .json 25, .js 5. Backend: Python with FastAPI (prep.server), Starlette middleware for CORS, host/origin guards, admission control and client-disconnect handling; SQLite for the project registry (registry.db), settings store (prep_settings.db), concept store, observation store, token telemetry, pipeline history and pipeline journal. Frontend: TypeScript/React (.tsx), Tailwind CSS class merging via clsx and tailwind-merge (cn in packages/ui/src/lib/utils.ts), Radix UI (@radix-ui/react-slot), class-variance-authority and lucide-react; Storybook configured through packages/ui/.storybook/main.ts. LLM providers named in the client and UI types: ollama, openai, openai-compatible, anthropic, google (lm-studio also appears in the UI provider type). Packaging includes a VS Code extension (packages/vscode) and a Paperclip plugin (packages/paperclip-plugin-prep).\n\nWORKSPACE MAP:\nUi (packages/ui, 479 files): ui, storybook, testing, accessibility, barrel\nProject Root (_root, 468 files): api, configuration, pipeline, llm, concurrency\nDashboard (src/prep/dashboard, 87 files): ui, testing, pipeline, dashboard, settings\nVscode (packages/vscode, 20 files): daemon-lifecycle, file-system, infrastructure, licensing, vscode\nPaperclip Plugin Prep (packages/paperclip-plugin-prep, 12 files): paperclip-plugin, ui, build, integration, plugin\nWebview Ui (packages/vscode/webview-ui, 10 files): vscode-extension, ui, api-client, bootstrap, context\n\nCROSS-CUTTING: The scanned tree holds 1076 files, which the graph expands to 9957 nodes and 19161 edges. The edge mix is contains 8692, imports 7258, references 2172, calls 465, inherits 234, so most coupling is structural containment and module imports rather than call-level or inheritance links. Shared domains across segments are ui, testing and pipeline: the UI package and the dashboard both carry ui and testing, while the dashboard, the UI package and the Python pipeline share pipeline. Directory dependencies are bidirectional between packages and src (packages -> tools, src; src -> packages; tools -> packages, src), and there are 84 import cycles, so the frontend package and the Python service layer cannot be treated as a one-way stack. The five hub files, by edge count, are src/prep/services/project_helpers.py (186 edges), packages/ui/src/types.ts (176 edges), src/prep/core/project_registry.py (172 edges), packages/ui/src/lib/utils.ts (158 edges) and src/prep/server.py (125 edges) \u2014 project state, shared types, registry persistence, class-name merging and the API composition root respectively. Entry points are barrel and bootstrap files: packages/ui/src/components/index.ts, packages/ui/src/components/trace/AtlasLensPanel/index.ts, packages/ui/src/components/architecture/index.ts, packages/ui/.storybook/main.ts and packages/ui/src/components/project/index.ts. The longest import chains run from a UI barrel through AtlasLensPanel and RoleLens.tsx into packages/ui/src/types.ts and then across the language boundary into src/prep/api/routers/projects/crud.py, src/prep/services/pipeline/scheduler.py and the discovery modules (__init__.py, openai_discovery.py, base.py); a second chain starts at the architecture barrel through ArchitectureDiagramDetail.tsx and FileNode.tsx to IssueBadge.tsx. Tests live in __tests__/ (78 files), with TEST_STATUS.md and test_coverage.py as single-file test-related artifacts. Runtime coordination is centered on the scheduler and LLM client: the scheduler tracks compute slots with AIMD-derived limits, holds, priority levels and a dedicated embedding slot, while the LLM client resolves its scheduler node by endpoint id, reports throughput outcomes and parses/repairs model output. Cooperative pause and cancel flow through CancellationToken in src/prep/services/cancellation.py. Project persistence is SQLite-backed: ProjectRegistry stores projects, builds and settings rows and maintains a .sourceprep/project.json pointer per project root, and SettingsStore keeps namespaced global and per-project JSON values with dot-path access."
     },
     "concepts": [
       {
-        "title": "Pipeline is fifteen declared stages in three ordered groups",
-        "category": "architecture",
-        "confidence": 0.92,
-        "content": "Each pipeline run is described by one stage enum partitioned into fast sync, deep enrichment and finalize groups, so the dashboard, reset endpoints and recovery code agree on what finished means. Every stage also declares the files and directories it produces, letting a partial reset preserve artifacts from stages that are not being reset instead of guessing from filenames. Adding a stage without declaring its output",
-        "anchors": [
-          {
-            "file": "src/prep/services/pipeline/stages.py",
-            "line_start": null,
-            "line_end": null,
-            "symbol": ""
-          },
-          {
-            "file": "src/prep/services/pipeline/orchestrator.py",
-            "line_start": null,
-            "line_end": null,
-            "symbol": ""
-          },
-          {
-            "file": "src/prep/api/routers/pipeline.py",
-            "line_start": null,
-            "line_end": null,
-            "symbol": ""
-          },
-          {
-            "file": "src/prep/services/pipeline/workers/__init__.py",
-            "line_start": null,
-            "line_end": null,
-            "symbol": ""
-          },
-          {
-            "file": "src/prep/services/cancellation.py",
-            "line_start": null,
-            "line_end": null,
-            "symbol": ""
-          },
-          {
-            "file": "src/prep/services/pipeline/holds.py",
-            "line_start": null,
-            "line_end": null,
-            "symbol": ""
-          }
-        ],
-        "anchor_count": 6
-      },
-      {
-        "title": "Pipeline run truth and rollback are owned by the journal and attempt record",
-        "category": "architecture",
-        "confidence": 0.92,
-        "content": "The backend state machine and its SQLite journal decide whether a stage completed, failed, was skipped or was stopped, while the dashboard reducer carries snapshots and drops stale group runs rather than inventing state. A journal records verdicts with heartbeats, checkpoints snapshot files a stage is about to rewrite, and a rebuild attempt records each file's pre-attempt state so a stop restores exactly what that at",
-        "anchors": [
-          {
-            "file": "src/prep/services/pipeline/state_machine.py",
-            "line_start": null,
-            "line_end": null,
-            "symbol": ""
-          },
-          {
-            "file": "src/prep/services/pipeline_journal.py",
-            "line_start": null,
-            "line_end": null,
-            "symbol": ""
-          },
-          {
-            "file": "packages/ui/src/components/trace/stageResolver.ts",
-            "line_start": null,
-            "line_end": null,
-            "symbol": ""
-          },
-          {
-            "file": "src/prep/dashboard/src/state/enrichmentReducer.ts",
-            "line_start": null,
-            "line_end": null,
-            "symbol": ""
-          },
-          {
-            "file": "src/prep/services/pipeline_checkpoint.py",
-            "line_start": null,
-            "line_end": null,
-            "symbol": ""
-          },
-          {
-            "file": "src/prep/services/pipeline/rebuild_attempt.py",
-            "line_start": null,
-            "line_end": null,
-            "symbol": ""
-          }
-        ],
-        "anchor_count": 6
-      },
-      {
-        "title": "Trace graph is JSONL nodes and edges plus a manifest, read through a query index",
-        "category": "architecture",
-        "confidence": 0.92,
-        "content": "The structural trace is built once into line-delimited node and edge files plus a manifest, then served through an index that answers symbol search, neighbors, impact and coverage queries. Readers re-apply the live exclude policy, so a policy upgrade takes effect without rebuilding the graph. Because the manifest records hashes rather than file sizes, consumers that need sizes must stat the tree themselves.",
-        "anchors": [
-          {
-            "file": "src/prep/core/trace/__init__.py",
-            "line_start": null,
-            "line_end": null,
-            "symbol": ""
-          },
-          {
-            "file": "src/prep/core/trace/builder.py",
-            "line_start": null,
-            "line_end": null,
-            "symbol": ""
-          },
-          {
-            "file": "src/prep/core/trace/index.py",
-            "line_start": null,
-            "line_end": null,
-            "symbol": ""
-          },
-          {
-            "file": "src/prep/core/trace/loaders.py",
-            "line_start": null,
-            "line_end": null,
-            "symbol": ""
-          },
-          {
-            "file": "src/prep/core/trace/models.py",
-            "line_start": null,
-            "line_end": null,
-            "symbol": ""
-          },
-          {
-            "file": "packages/ui/src/types.ts",
-            "line_start": null,
-            "line_end": null,
-            "symbol": ""
-          }
-        ],
-        "anchor_count": 6
-      },
-      {
-        "title": "Derived analysis is an immutable overlay over base artifacts, written atomically",
-        "category": "architecture",
+        "title": "One daemon owns all state; every client is a thin HTTP surface",
+        "category": "product",
         "confidence": 0.65,
-        "content": "Enrichment, audit events and security records are stored beside the structural graph and keyed back to it, never edited into the base files, so a bad analysis pass can be discarded without losing observed structure. Writes go to a sibling temp file that is fsynced and renamed into place, so concurrent dashboard, MCP and stage readers see either the old file or the new one, never a truncated one. The cost is that read",
+        "content": "The daemon is the only process that owns indexes, registry rows and stores; the React dashboard, VS Code extension, Paperclip plugin worker and MCP server all reach it through its HTTP API. That single-owner shape keeps concurrent writers out of SQLite and lets every surface see the same state without a synchronization protocol. A client that opens a store directly forks the truth and can read stale or half-written d",
         "anchors": [
           {
-            "file": "src/prep/core/augmenter.py",
+            "file": "src/prep/server.py",
             "line_start": null,
             "line_end": null,
             "symbol": ""
           },
           {
-            "file": "src/prep/core/trace/loaders.py",
+            "file": "src/prep/mcp/server.py",
             "line_start": null,
             "line_end": null,
             "symbol": ""
           },
           {
-            "file": "src/prep/core/trace/maintenance.py",
+            "file": "packages/vscode/src/client.ts",
             "line_start": null,
             "line_end": null,
             "symbol": ""
           },
           {
-            "file": "src/prep/core/repo_policy.py",
+            "file": "packages/paperclip-plugin-prep/src/worker/index.ts",
             "line_start": null,
             "line_end": null,
             "symbol": ""
           },
           {
-            "file": "src/prep/core/repo_profile.py",
+            "file": "packages/ui/src/api/client.ts",
             "line_start": null,
             "line_end": null,
             "symbol": ""
           },
           {
-            "file": "src/prep/core/watcher.py",
+            "file": "src/prep/api/envelope.py",
             "line_start": null,
             "line_end": null,
             "symbol": ""
@@ -1139,10 +1030,82 @@
         "anchor_count": 6
       },
       {
-        "title": "HTTP middleware order is a security boundary: host and origin guards run outermost",
+        "title": "One canonical daemon data directory, resolved once and never relative",
+        "category": "constraint",
+        "confidence": 0.92,
+        "content": "Every daemon-wide store, including the project registry, settings, concepts, observations, telemetry, pipeline history and journal, hangs off one data_dir() function that reads $PREP_DATA_DIR or falls back to an XDG-style default. A CWD-relative root would silently scatter state depending on where the process launched, so a relative value is rejected with an error rather than expanded. New persistence code must route",
+        "anchors": [
+          {
+            "file": "src/prep/core/paths.py",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "src/prep/core/project_registry.py",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "src/prep/services/settings_store.py",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "src/prep/services/project_helpers.py",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "src/prep/services/config_manager.py",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          }
+        ],
+        "anchor_count": 5
+      },
+      {
+        "title": "Project config is trusted by digest; approval never relaxes data protection",
         "category": "security",
+        "confidence": 0.92,
+        "content": "Cloned repositories can carry project-local configuration that names custom endpoints, shell hooks, out-of-tree include paths or network relaxations, so reads go through a confined reader that refuses symlinks, FIFOs and device nodes. Sensitive fields are hashed into a canonical digest and compared with a global fail-closed trust store; editing any gated value invalidates the approval instead of inheriting it. Approv",
+        "anchors": [
+          {
+            "file": "src/prep/core/config_trust.py",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "src/prep/core/team_config.py",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "src/prep/core/fs_confined.py",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "src/prep/api/routers/projects/crud.py",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          }
+        ],
+        "anchor_count": 4
+      },
+      {
+        "title": "Middleware order is a security invariant: host and origin guards wrap admission",
+        "category": "architecture",
         "confidence": 0.65,
-        "content": "The daemon assembles its HTTP stack by registration order: pure-ASGI admission and client-disconnect layers are added first, followed by token verification, and finally the origin and loopback-host guards that therefore execute outermost. That order is deliberate, because a request from a rebinding or cross-site page must be rejected before it reaches expensive work or occupies an admission slot. Health and event-str",
+        "content": "Starlette makes the last-added middleware outermost, so the loopback-host and origin guards are registered after admission control and disconnect detection and therefore run first on every request. Admission must reject or queue before a body is read, while disconnect detection has to sit outside the usual HTTP middleware wrapper to observe raw disconnect messages. Reordering these registrations silently opens a cros",
         "anchors": [
           {
             "file": "src/prep/server.py",
@@ -1167,87 +1130,9 @@
             "line_start": null,
             "line_end": null,
             "symbol": ""
-          }
-        ],
-        "anchor_count": 4
-      },
-      {
-        "title": "Security-sensitive decisions fail closed and require positive proof",
-        "category": "security",
-        "confidence": 0.92,
-        "content": "Project-local configuration is attacker-controlled input: fields that widen what leaves the machine are canonicalized, hashed and admitted only with a stored approval, while stricter data-loss rules and safe in-project settings apply immediately. Model locality is proven per call from three independent signals, a known on-device runtime, a model tag that is not a cloud tag, and a literal loopback host; any missing or",
-        "anchors": [
-          {
-            "file": "src/prep/core/config_trust.py",
-            "line_start": null,
-            "line_end": null,
-            "symbol": ""
           },
           {
-            "file": "src/prep/core/team_config.py",
-            "line_start": null,
-            "line_end": null,
-            "symbol": ""
-          },
-          {
-            "file": "src/prep/core/fs_confined.py",
-            "line_start": null,
-            "line_end": null,
-            "symbol": ""
-          },
-          {
-            "file": "src/prep/core/model_locality.py",
-            "line_start": null,
-            "line_end": null,
-            "symbol": ""
-          },
-          {
-            "file": "src/prep/core/llm_client.py",
-            "line_start": null,
-            "line_end": null,
-            "symbol": ""
-          },
-          {
-            "file": "src/prep/core/archeology/build.py",
-            "line_start": null,
-            "line_end": null,
-            "symbol": ""
-          }
-        ],
-        "anchor_count": 6
-      },
-      {
-        "title": "All tiers ship the same product; only team config and audit logging are gated",
-        "category": "product",
-        "confidence": 0.92,
-        "content": "An ordered tier enum, Ed25519-signed license tokens and a cached feature map answer per-capability availability, and the only entries above free are shared team configuration and enterprise audit logging. Every tier reports the same unlimited project count, encoding an open-core position that paid plans sell hosted services and convenience rather than capability. Routers and the daemon consult the gate, and a refusal",
-        "anchors": [
-          {
-            "file": "src/prep/core/feature_gate.py",
-            "line_start": null,
-            "line_end": null,
-            "symbol": ""
-          },
-          {
-            "file": "src/prep/core/licensing.py",
-            "line_start": null,
-            "line_end": null,
-            "symbol": ""
-          },
-          {
-            "file": "packages/ui/src/components/team/LicenseStatusCard.tsx",
-            "line_start": null,
-            "line_end": null,
-            "symbol": ""
-          },
-          {
-            "file": "src/prep/api/routers/license.py",
-            "line_start": null,
-            "line_end": null,
-            "symbol": ""
-          },
-          {
-            "file": "src/prep/core/lemon_squeezy.py",
+            "file": "src/prep/api/routers/folders.py",
             "line_start": null,
             "line_end": null,
             "symbol": ""
@@ -1256,11 +1141,62 @@
         "anchor_count": 5
       },
       {
-        "title": "Server is a composition facade with lazy router imports and legacy re-exports",
+        "title": "One scheduler arbitrates compute slots from normalized provider capacity signals",
         "category": "architecture",
         "confidence": 0.65,
-        "content": "The daemon composition root imports routers at the bottom of its module after helpers, configuration and singletons exist, while each router that needs those globals imports the server lazily inside a function. This closes the import cycle without letting a router execute against a half-initialized server, and compatibility facades preserve old import paths after subsystems were split into subpackages. A top-level se",
+        "content": "Every LLM-consuming stage competes for capacity on a compute node managed by one scheduler that tracks active stages, applies AIMD-derived limits, honors token buckets and priority holds, and persists learned ceilings across restarts. Provider responses feed that loop: discovery adapters normalize rate-limit header families into one saturation hint without keying on provider name, and the provider-profile matcher cla",
         "anchors": [
+          {
+            "file": "src/prep/services/pipeline/scheduler.py",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "src/prep/services/pipeline/holds.py",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "src/prep/services/pipeline/discovery/__init__.py",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "src/prep/services/pipeline/provider_profile.py",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "src/prep/services/cancellation.py",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "src/prep/services/pipeline/workers/__init__.py",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          }
+        ],
+        "anchor_count": 6
+      },
+      {
+        "title": "The daemon entrypoint also serves as a shared library for routers",
+        "category": "architecture",
+        "confidence": 0.65,
+        "content": "Composition happens in one module that builds the app, installs middleware and exception handlers, and then imports and mounts router modules, which is why routers import it lazily inside functions instead of at file top. The projects package in turn assembles eleven sub-routers into one composite router and re-exports models and helpers so historical import paths keep working. The cost is that an entrypoint behaves ",
+        "anchors": [
+          {
+            "file": "src/prep/server.py",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
           {
             "file": "src/prep/api/routers/projects/helpers.py",
             "line_start": null,
@@ -1274,25 +1210,103 @@
             "symbol": ""
           },
           {
-            "file": "src/prep/api/routers/roadmap.py",
-            "line_start": null,
-            "line_end": null,
-            "symbol": ""
-          },
-          {
-            "file": "src/prep/server.py",
-            "line_start": null,
-            "line_end": null,
-            "symbol": ""
-          },
-          {
-            "file": "src/prep/services/build_orchestrator.py",
-            "line_start": null,
-            "line_end": null,
-            "symbol": ""
-          },
-          {
             "file": "src/prep/api/routers/projects/__init__.py",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "src/prep/api/routers/queue.py",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          }
+        ],
+        "anchor_count": 5
+      },
+      {
+        "title": "Pipeline state is a guarded state machine over a durable journal, served from a cache",
+        "category": "architecture",
+        "confidence": 0.65,
+        "content": "A pipeline group run moves through nine lifecycle states under a guarded transition table, and every transition is written to a SQLite journal before work begins so a crash cannot lose what was in flight. The journal is the durable authority while the in-memory machine is the live overlay, and assembling status from both is too expensive for dashboard polling, so the router serves a version-tagged cache with one in-f",
+        "anchors": [
+          {
+            "file": "src/prep/services/pipeline/state_machine.py",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "src/prep/services/pipeline/orchestrator.py",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "src/prep/services/pipeline_journal.py",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "src/prep/services/pipeline/recovery.py",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "src/prep/services/pipeline/resume.py",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "src/prep/services/pipeline_checkpoint.py",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          }
+        ],
+        "anchor_count": 6
+      },
+      {
+        "title": "Fifteen stages in three groups are the canonical pipeline vocabulary",
+        "category": "architecture",
+        "confidence": 0.92,
+        "content": "Every pipeline concept is expressed against one registry of fifteen stages grouped into fast sync, deep enrichment and finalize, each with a build type, queue type, model slot, output spec and manifest name. Stage identity crosses three languages by hand, so the registry is the only place a stage may be added or reordered, and the dashboard, UAT harness and recovery all read derived tables. Adding a stage without upd",
+        "anchors": [
+          {
+            "file": "src/prep/services/pipeline/stages.py",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "tools/phase145_uat/constants.py",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "packages/ui/src/components/trace/stageResolver.ts",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "packages/ui/src/types.ts",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "packages/ui/src/components/trace/GraphEnrichmentPipeline.tsx",
+            "line_start": null,
+            "line_end": null,
+            "symbol": ""
+          },
+          {
+            "file": "packages/ui/src/components/navigation/SidebarPipelineQueue.tsx",
             "line_start": null,
             "line_end": null,
             "symbol": ""
@@ -1301,47 +1315,27 @@
         "anchor_count": 6
       }
     ],
-    "active_concept_count": 18,
+    "active_concept_count": 16,
     "audit": {
       "severity_counts": {
-        "critical": 94,
-        "warning": 251,
-        "info": 511
+        "critical": 102,
+        "warning": 273,
+        "info": 518
       },
-      "total_finding_count": 856,
+      "total_finding_count": 893,
       "findings": [
-        {
-          "severity": "critical",
-          "analyzer": "large_files",
-          "category": "size",
-          "title": "Large file: docs/MASTER_TODO.md (~2038 lines)",
-          "description": "docs/MASTER_TODO.md is 81,520 bytes (~2038 lines). Language: markdown, Role: documentation. Summary: Master cross-phase orchestrator tracking sprints S-00 through S-29, strategy ledger (API envelope, stable IDs, licensing, watcher), and extensive sprint notes/audits from 2026-02 onward.",
-          "file_paths": [
-            "docs/MASTER_TODO.md"
-          ]
-        },
-        {
-          "severity": "warning",
-          "analyzer": "large_files",
-          "category": "size",
-          "title": "Large file: docs/API.md (~1249 lines)",
-          "description": "docs/API.md is 49,960 bytes (~1249 lines). Language: markdown, Role: documentation. Summary: Authoritative HTTP API contract for the Prep daemon: conventions, response envelope, error codes, and endpoint-by-endpoint specifications for projects, search, context, trace, watch, scope, and licensing.",
-          "file_paths": [
-            "docs/API.md"
-          ]
-        },
         {
           "severity": "critical",
           "analyzer": "circular_deps",
           "category": "architecture",
           "title": "Circular dependency: 140 files",
-          "description": "Import cycle detected: src/prep/core/deepening.py \u2192 src/prep/core/knowledge.py \u2192 src/prep/core/group_reasoning.py \u2192 src/prep/core/deep_analysis.py \u2192 src/prep/core/todo_scanner.py \u2192 src/prep/api/routers/roadmap.py \u2192 src/prep/api/routers/pre_edit.py \u2192 src/prep/api/routers/mcp_sse.py \u2192 ... (140 total). Circular dependenci",
+          "description": "Import cycle detected: src/prep/core/group_reasoning.py \u2192 src/prep/core/deepening.py \u2192 src/prep/core/deep_analysis.py \u2192 src/prep/core/inferred_edges.py \u2192 src/prep/core/knowledge.py \u2192 src/prep/services/remote_sync.py \u2192 src/prep/core/security_health.py \u2192 src/prep/api/routers/settings.py \u2192 ... (140 total). Circular depend",
           "file_paths": [
-            "src/prep/core/deepening.py",
-            "src/prep/core/knowledge.py",
             "src/prep/core/group_reasoning.py",
+            "src/prep/core/deepening.py",
             "src/prep/core/deep_analysis.py",
-            "src/prep/core/todo_scanner.py"
+            "src/prep/core/inferred_edges.py",
+            "src/prep/core/knowledge.py"
           ]
         },
         {
@@ -1349,11 +1343,11 @@
           "analyzer": "circular_deps",
           "category": "architecture",
           "title": "Circular dependency: 4 files",
-          "description": "Import cycle detected: packages/ui/src/components/trace/pipelineRollup.ts \u2192 packages/ui/src/components/trace/GraphEnrichmentPipeline.tsx \u2192 packages/ui/src/components/trace/freezeGreen.ts \u2192 packages/ui/src/components/trace/stageResolver.ts. Circular dependencies make the codebase harder to reason about, test in isolatio",
+          "description": "Import cycle detected: packages/ui/src/components/trace/pipelineRollup.ts \u2192 packages/ui/src/components/trace/freezeGreen.ts \u2192 packages/ui/src/components/trace/GraphEnrichmentPipeline.tsx \u2192 packages/ui/src/components/trace/stageResolver.ts. Circular dependencies make the codebase harder to reason about, test in isolatio",
           "file_paths": [
             "packages/ui/src/components/trace/pipelineRollup.ts",
-            "packages/ui/src/components/trace/GraphEnrichmentPipeline.tsx",
             "packages/ui/src/components/trace/freezeGreen.ts",
+            "packages/ui/src/components/trace/GraphEnrichmentPipeline.tsx",
             "packages/ui/src/components/trace/stageResolver.ts"
           ]
         },
@@ -1362,10 +1356,10 @@
           "analyzer": "circular_deps",
           "category": "architecture",
           "title": "Circular dependency: 2 files",
-          "description": "Import cycle detected: src/prep/core/walker.py \u2192 src/prep/core/repo_profile.py. Circular dependencies make the codebase harder to reason about, test in isolation, and can cause runtime import errors.",
+          "description": "Import cycle detected: src/prep/core/repo_profile.py \u2192 src/prep/core/walker.py. Circular dependencies make the codebase harder to reason about, test in isolation, and can cause runtime import errors.",
           "file_paths": [
-            "src/prep/core/walker.py",
-            "src/prep/core/repo_profile.py"
+            "src/prep/core/repo_profile.py",
+            "src/prep/core/walker.py"
           ]
         },
         {
@@ -1373,90 +1367,114 @@
           "analyzer": "circular_deps",
           "category": "architecture",
           "title": "Circular dependency: 2 files",
-          "description": "Import cycle detected: src/prep/core/sarif.py \u2192 src/prep/core/enrichment.py. Circular dependencies make the codebase harder to reason about, test in isolation, and can cause runtime import errors.",
+          "description": "Import cycle detected: src/prep/core/enrichment.py \u2192 src/prep/core/sarif.py. Circular dependencies make the codebase harder to reason about, test in isolation, and can cause runtime import errors.",
           "file_paths": [
-            "src/prep/core/sarif.py",
-            "src/prep/core/enrichment.py"
+            "src/prep/core/enrichment.py",
+            "src/prep/core/sarif.py"
           ]
         },
         {
           "severity": "critical",
           "analyzer": "misplaced_imports",
           "category": "architecture",
-          "title": "Dependency bottleneck: src/prep/services/project_helpers.py imported by module:pipeline-orchestration:374",
-          "description": "61 files in module 'module:pipeline-orchestration:374' import from 'src/prep/services/project_helpers.py' (module 'module:api:26:lifecycle:67'). This file may contain shared utilities that should be extracted into their own module.",
+          "title": "Dependency bottleneck: src/prep/services/project_helpers.py imported by module:pipeline:69:concurrency:49",
+          "description": "54 files in module 'module:pipeline:69:concurrency:49' import from 'src/prep/services/project_helpers.py' (module 'module:api:19:build:5'). This file may contain shared utilities that should be extracted into their own module.",
           "file_paths": [
             "src/prep/services/project_helpers.py",
-            "src/prep/services/pipeline/orchestrator.py",
-            "src/prep/services/auto_run.py",
-            "src/prep/services/pipeline/post_flight.py",
-            "src/prep/services/pipeline_budget.py"
+            "src/prep/services/pipeline/orchestrator.py"
           ]
         },
         {
           "severity": "critical",
           "analyzer": "misplaced_imports",
           "category": "architecture",
-          "title": "Dependency bottleneck: src/prep/core/project_registry.py imported by module:pipeline-orchestration:374",
-          "description": "51 files in module 'module:pipeline-orchestration:374' import from 'src/prep/core/project_registry.py' (module 'module:api:26:agent-memory:53'). This file may contain shared utilities that should be extracted into their own module.",
+          "title": "Dependency bottleneck: src/prep/core/project_registry.py imported by module:pipeline:69:concurrency:49",
+          "description": "48 files in module 'module:pipeline:69:concurrency:49' import from 'src/prep/core/project_registry.py' (module 'module:api:19:agents:28'). This file may contain shared utilities that should be extracted into their own module.",
           "file_paths": [
             "src/prep/core/project_registry.py",
-            "src/prep/services/pipeline/orchestrator.py",
-            "src/prep/services/pipeline/post_flight.py"
+            "src/prep/services/pipeline/orchestrator.py"
           ]
         },
         {
           "severity": "warning",
           "analyzer": "misplaced_imports",
           "category": "architecture",
-          "title": "High cross-module coupling: module:pipeline-orchestration:374 \u2192 module:pipeline:71 (51 imports)",
-          "description": "Module 'module:pipeline-orchestration:374' has 51 import edges into module 'module:pipeline:71'. This may indicate tight coupling or a missing abstraction boundary.",
+          "title": "High cross-module coupling: module:pipeline:69:batching:40 \u2192 module:llm:171 (39 imports)",
+          "description": "Module 'module:pipeline:69:batching:40' has 39 import edges into module 'module:llm:171'. This may indicate tight coupling or a missing abstraction boundary.",
           "file_paths": [
-            "src/prep/services/pipeline/state_machine.py",
-            "src/prep/services/pipeline_metadata.py",
-            "src/prep/services/pipeline/resume.py",
-            "src/prep/services/pipeline_checkpoint.py",
-            "src/prep/services/pipeline/recovery.py"
-          ]
-        },
-        {
-          "severity": "warning",
-          "analyzer": "misplaced_imports",
-          "category": "architecture",
-          "title": "High cross-module coupling: module:api:26:concurrency:15 \u2192 module:pipeline:71 (46 imports)",
-          "description": "Module 'module:api:26:concurrency:15' has 46 import edges into module 'module:pipeline:71'. This may indicate tight coupling or a missing abstraction boundary.",
-          "file_paths": [
-            "src/prep/api/routers/pipeline.py",
-            "src/prep/services/pipeline/health.py",
-            "src/prep/services/pipeline_metadata.py",
-            "src/prep/services/pipeline/recovery.py",
-            "src/prep/services/pipeline/manifest_store.py"
-          ]
-        },
-        {
-          "severity": "warning",
-          "analyzer": "misplaced_imports",
-          "category": "architecture",
-          "title": "High cross-module coupling: module:api:26:github-integration:9 \u2192 module:roadmap:53 (40 imports)",
-          "description": "Module 'module:api:26:github-integration:9' has 40 import edges into module 'module:roadmap:53'. This may indicate tight coupling or a missing abstraction boundary.",
-          "file_paths": [
-            "src/prep/core/github_webhook.py",
-            "src/prep/core/roadmap_miner.py",
-            "src/prep/core/github_sync.py",
-            "src/prep/core/goalposts_models.py",
-            "src/prep/core/github_push.py"
+            "src/prep/core/prompt_budget.py",
+            "src/prep/core/batch_strategy.py",
+            "src/prep/core/model_capabilities.py",
+            "src/prep/core/augmenter.py",
+            "src/prep/core/context_config.py"
           ]
         },
         {
           "severity": "critical",
           "analyzer": "misplaced_imports",
           "category": "architecture",
-          "title": "Dependency bottleneck: src/prep/server.py imported by module:api:26:composition:31",
-          "description": "32 files in module 'module:api:26:composition:31' import from 'src/prep/server.py' (module 'module:daemon:359'). This file may contain shared utilities that should be extracted into their own module.",
+          "title": "Dependency bottleneck: src/prep/server.py imported by module:api:19:enrichment:18",
+          "description": "32 files in module 'module:api:19:enrichment:18' import from 'src/prep/server.py' (module 'module:daemon:316'). This file may contain shared utilities that should be extracted into their own module.",
           "file_paths": [
             "src/prep/server.py",
             "src/prep/api/routers/trace_routes/query.py",
             "src/prep/api/routers/trace_routes/enrichment.py"
+          ]
+        },
+        {
+          "severity": "warning",
+          "analyzer": "misplaced_imports",
+          "category": "architecture",
+          "title": "High cross-module coupling: module:ui:134:accessibility:92 \u2192 module:ui:134:accessibility:133 (31 imports)",
+          "description": "Module 'module:ui:134:accessibility:92' has 31 import edges into module 'module:ui:134:accessibility:133'. This may indicate tight coupling or a missing abstraction boundary.",
+          "file_paths": [
+            "packages/ui/src/components/primitives/SettingsSection.tsx",
+            "packages/ui/src/components/primitives/PanelLoading.tsx",
+            "packages/ui/src/components/primitives/NumberField.tsx",
+            "packages/ui/src/components/primitives/InfoTooltip.tsx",
+            "packages/ui/src/components/primitives/Toast.tsx"
+          ]
+        },
+        {
+          "severity": "warning",
+          "analyzer": "misplaced_imports",
+          "category": "architecture",
+          "title": "High cross-module coupling: module:concepts:35 \u2192 module:llm:171 (28 imports)",
+          "description": "Module 'module:concepts:35' has 28 import edges into module 'module:llm:171'. This may indicate tight coupling or a missing abstraction boundary.",
+          "file_paths": [
+            "src/prep/core/concept_synthesizer.py",
+            "src/prep/services/token_telemetry.py",
+            "src/prep/core/prompt_budget.py",
+            "src/prep/core/model_capabilities.py",
+            "src/prep/core/concept_seeder.py"
+          ]
+        },
+        {
+          "severity": "warning",
+          "analyzer": "misplaced_imports",
+          "category": "architecture",
+          "title": "High cross-module coupling: module:atlas:249 \u2192 module:llm:171 (27 imports)",
+          "description": "Module 'module:atlas:249' has 27 import edges into module 'module:llm:171'. This may indicate tight coupling or a missing abstraction boundary.",
+          "file_paths": [
+            "src/prep/services/token_telemetry.py",
+            "src/prep/core/prompt_budget.py",
+            "src/prep/core/model_capabilities.py",
+            "src/prep/core/atlas/generator.py",
+            "src/prep/core/context_config.py"
+          ]
+        },
+        {
+          "severity": "critical",
+          "analyzer": "misplaced_imports",
+          "category": "architecture",
+          "title": "Dependency bottleneck: packages/ui/src/types.ts imported by module:ui:134:accessibility:114",
+          "description": "24 files in module 'module:ui:134:accessibility:114' import from 'packages/ui/src/types.ts' (module 'module:ui-types:180'). This file may contain shared utilities that should be extracted into their own module.",
+          "file_paths": [
+            "packages/ui/src/types.ts",
+            "packages/ui/src/stories/llm/EndpointManager.stories.tsx",
+            "packages/ui/src/components/dashboard/LLMStatusWidget.tsx",
+            "packages/ui/src/components/llm/models/AIModelsPanel.tsx",
+            "packages/ui/src/stories/llm/AIModelsSettings.stories.tsx"
           ]
         }
       ]
@@ -1522,9 +1540,9 @@
       "description": "Returns workspace map, module boundaries, hub files, and index counts compiled during the 4M build.",
       "payload": {
         "file_count": 1076,
-        "module_count": 258,
-        "active_concepts": 18,
-        "audit_findings": 856,
+        "module_count": 295,
+        "active_concepts": 16,
+        "audit_findings": 893,
         "segments": [
           "packages-ui",
           "_root",
@@ -1533,7 +1551,7 @@
           "packages-paperclip-plugin-prep",
           "packages-vscode-webview-ui"
         ],
-        "atlas_excerpt": "IDENTITY: SourcePrep is a multi-project code documentation and RAG platform, served by a FastAPI daemon that exposes semantic search, trace/code graph, pipeline, settings, project registry, and related APIs to a shared React UI, a dashboard, a VS Code extension/webview, and a Paperclip plugin.\n\nSTACK: Python backend built around FastAPI (src/prep/server.py defines the SourcePrep FastAPI app; the API is described as \"Code Documentation and RAG - Multi-project semantic search p..."
+        "atlas_excerpt": "IDENTITY: SourcePrep is a multi-project code documentation and RAG platform: a FastAPI daemon (prep) that indexes repositories into semantic search, trace graph and knowledge indexes and serves them to a React dashboard, a VS Code extension and MCP endpoints.\n\nSTACK: Languages by file count: .tsx 416, .py 389, .ts 159, .md 82, .json 25, .js 5. Backend: Python with FastAPI (prep.server), Starlette middleware for CORS, host/origin guards, admission control and client-disconnect..."
       }
     },
     {
@@ -1541,7 +1559,7 @@
       "latency_note": "Local SQLite FTS5 + vector lookup (zero LLM tokens)",
       "description": "Returns architectural rules and design rationale anchored to files in the repository.",
       "payload": {
-        "title": "Pipeline is fifteen declared stages in three ordered groups",
+        "title": "Fifteen stages in three groups are the canonical pipeline vocabulary",
         "category": "architecture",
         "confidence": 0.92,
         "anchors": [
@@ -1552,37 +1570,37 @@
             "symbol": ""
           },
           {
-            "file": "src/prep/services/pipeline/orchestrator.py",
+            "file": "tools/phase145_uat/constants.py",
             "line_start": null,
             "line_end": null,
             "symbol": ""
           },
           {
-            "file": "src/prep/api/routers/pipeline.py",
+            "file": "packages/ui/src/components/trace/stageResolver.ts",
             "line_start": null,
             "line_end": null,
             "symbol": ""
           },
           {
-            "file": "src/prep/services/pipeline/workers/__init__.py",
+            "file": "packages/ui/src/types.ts",
             "line_start": null,
             "line_end": null,
             "symbol": ""
           },
           {
-            "file": "src/prep/services/cancellation.py",
+            "file": "packages/ui/src/components/trace/GraphEnrichmentPipeline.tsx",
             "line_start": null,
             "line_end": null,
             "symbol": ""
           },
           {
-            "file": "src/prep/services/pipeline/holds.py",
+            "file": "packages/ui/src/components/navigation/SidebarPipelineQueue.tsx",
             "line_start": null,
             "line_end": null,
             "symbol": ""
           }
         ],
-        "rationale": "Each pipeline run is described by one stage enum partitioned into fast sync, deep enrichment and finalize groups, so the dashboard, reset endpoints and recovery code agree on what finished means. Every stage also declares the files and directories it produces, letting a partial reset preserve artifacts from stages that are not being reset instead of guessing from filenames. Adding a stage without declaring its output"
+        "rationale": "Every pipeline concept is expressed against one registry of fifteen stages grouped into fast sync, deep enrichment and finalize, each with a build type, queue type, model slot, output spec and manifest name. Stage identity crosses three languages by hand, so the registry is the only place a stage may be added or reordered, and the dashboard, UAT harness and recovery all read derived tables. Adding a stage without upd"
       }
     },
     {
@@ -1590,45 +1608,49 @@
       "latency_note": "Local trace graph + audit index read (zero LLM tokens)",
       "description": "Surfaces coupling hotspots, import cycles, and size findings ready for fixes.",
       "payload": {
-        "total_finding_count": 856,
+        "total_finding_count": 893,
         "severity_counts": {
-          "critical": 94,
-          "warning": 251,
-          "info": 511
+          "critical": 102,
+          "warning": 273,
+          "info": 518
         },
         "findings": [
           {
             "severity": "critical",
-            "analyzer": "large_files",
-            "category": "size",
-            "title": "Large file: docs/MASTER_TODO.md (~2038 lines)",
-            "description": "docs/MASTER_TODO.md is 81,520 bytes (~2038 lines). Language: markdown, Role: documentation. Summary: Master cross-phase orchestrator tracking sprints S-00 through S-29, strategy ledger (API envelope, stable IDs, licensing, watcher), and extensive sprint notes/audits from 2026-02 onward.",
+            "analyzer": "circular_deps",
+            "category": "architecture",
+            "title": "Circular dependency: 140 files",
+            "description": "Import cycle detected: src/prep/core/group_reasoning.py \u2192 src/prep/core/deepening.py \u2192 src/prep/core/deep_analysis.py \u2192 src/prep/core/inferred_edges.py \u2192 src/prep/core/knowledge.py \u2192 src/prep/services/remote_sync.py \u2192 src/prep/core/security_health.py \u2192 src/prep/api/routers/settings.py \u2192 ... (140 total). Circular depend",
             "file_paths": [
-              "docs/MASTER_TODO.md"
-            ]
-          },
-          {
-            "severity": "warning",
-            "analyzer": "large_files",
-            "category": "size",
-            "title": "Large file: docs/API.md (~1249 lines)",
-            "description": "docs/API.md is 49,960 bytes (~1249 lines). Language: markdown, Role: documentation. Summary: Authoritative HTTP API contract for the Prep daemon: conventions, response envelope, error codes, and endpoint-by-endpoint specifications for projects, search, context, trace, watch, scope, and licensing.",
-            "file_paths": [
-              "docs/API.md"
+              "src/prep/core/group_reasoning.py",
+              "src/prep/core/deepening.py",
+              "src/prep/core/deep_analysis.py",
+              "src/prep/core/inferred_edges.py",
+              "src/prep/core/knowledge.py"
             ]
           },
           {
             "severity": "critical",
             "analyzer": "circular_deps",
             "category": "architecture",
-            "title": "Circular dependency: 140 files",
-            "description": "Import cycle detected: src/prep/core/deepening.py \u2192 src/prep/core/knowledge.py \u2192 src/prep/core/group_reasoning.py \u2192 src/prep/core/deep_analysis.py \u2192 src/prep/core/todo_scanner.py \u2192 src/prep/api/routers/roadmap.py \u2192 src/prep/api/routers/pre_edit.py \u2192 src/prep/api/routers/mcp_sse.py \u2192 ... (140 total). Circular dependenci",
+            "title": "Circular dependency: 4 files",
+            "description": "Import cycle detected: packages/ui/src/components/trace/pipelineRollup.ts \u2192 packages/ui/src/components/trace/freezeGreen.ts \u2192 packages/ui/src/components/trace/GraphEnrichmentPipeline.tsx \u2192 packages/ui/src/components/trace/stageResolver.ts. Circular dependencies make the codebase harder to reason about, test in isolatio",
             "file_paths": [
-              "src/prep/core/deepening.py",
-              "src/prep/core/knowledge.py",
-              "src/prep/core/group_reasoning.py",
-              "src/prep/core/deep_analysis.py",
-              "src/prep/core/todo_scanner.py"
+              "packages/ui/src/components/trace/pipelineRollup.ts",
+              "packages/ui/src/components/trace/freezeGreen.ts",
+              "packages/ui/src/components/trace/GraphEnrichmentPipeline.tsx",
+              "packages/ui/src/components/trace/stageResolver.ts"
+            ]
+          },
+          {
+            "severity": "warning",
+            "analyzer": "circular_deps",
+            "category": "architecture",
+            "title": "Circular dependency: 2 files",
+            "description": "Import cycle detected: src/prep/core/repo_profile.py \u2192 src/prep/core/walker.py. Circular dependencies make the codebase harder to reason about, test in isolation, and can cause runtime import errors.",
+            "file_paths": [
+              "src/prep/core/repo_profile.py",
+              "src/prep/core/walker.py"
             ]
           }
         ]
