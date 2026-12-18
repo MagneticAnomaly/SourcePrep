@@ -7,9 +7,12 @@ including sandboxed hosts that cannot exec a local binary at all.
 """
 
 
+from tests.route_paths import app_route_paths
+
+
 def _daemon_paths():
     from prep.server import app
-    return {r.path for r in app.routes if hasattr(r, "path")}
+    return app_route_paths(app)
 
 
 def test_daemon_exposes_mcp_sse_endpoint():

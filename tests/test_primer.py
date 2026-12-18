@@ -24,8 +24,10 @@ def repo_with_primer(tmp_path: Path) -> Path:
     repo = tmp_path / "test_repo"
     repo.mkdir()
     
-    # Create a primer file (AGENTS.md)
-    (repo / "AGENTS.md").write_text(
+    # Create a primer file. PREP_PRIMER.md rather than AGENTS.md: Prep writes
+    # AGENTS.md itself, so the default exclude globs keep it out of the index
+    # (repo_profile.PREP_OUTPUT_FILE_GLOBS).
+    (repo / "PREP_PRIMER.md").write_text(
         "# Project Context\n\n"
         "This is a Python project using FastAPI.\n"
         "Always use type hints and follow PEP8.\n"
@@ -113,9 +115,9 @@ class TestPrimerScoreBoost:
         # Search with low min_score to see all results
         results = idx.search("python project", k=10, min_score=0.0)
         
-        # Find the AGENTS.md result
-        primer_results = [r for r in results if "AGENTS.md" in r.doc.get("source_path", "")]
-        other_results = [r for r in results if "AGENTS.md" not in r.doc.get("source_path", "")]
+        # Find the PREP_PRIMER.md result
+        primer_results = [r for r in results if "PREP_PRIMER.md" in r.doc.get("source_path", "")]
+        other_results = [r for r in results if "PREP_PRIMER.md" not in r.doc.get("source_path", "")]
         
         assert len(primer_results) > 0, "Primer should be in results"
         
@@ -154,7 +156,7 @@ class TestPrimerAlwaysInclude:
         idx._manifest["config"] = idx._manifest.get("config", {})
         idx._manifest["config"]["primer"] = {
             "enabled": True,
-            "filenames": ["AGENTS.md"],
+            "filenames": ["PREP_PRIMER.md"],
             "always_include": True,
             "max_primer_chars": 2000,
         }
@@ -164,7 +166,7 @@ class TestPrimerAlwaysInclude:
         
         # Check that primer is in context
         assert "PRIMER" in result["context"], "Primer header should be in context"
-        assert "AGENTS.md" in result["context"], "Primer file should be in context"
+        assert "PREP_PRIMER.md" in result["context"], "Primer file should be in context"
         
         # Check that primer chunk is marked
         primer_chunks = [c for c in result["chunks"] if c.get("is_primer")]
@@ -180,7 +182,7 @@ class TestPrimerAlwaysInclude:
         idx._manifest["config"] = idx._manifest.get("config", {})
         idx._manifest["config"]["primer"] = {
             "enabled": True,
-            "filenames": ["AGENTS.md"],
+            "filenames": ["PREP_PRIMER.md"],
             "always_include": True,
             "max_primer_chars": 100,  # Very small
         }
@@ -204,16 +206,16 @@ class TestPrimerAlwaysInclude:
         idx._manifest["config"] = idx._manifest.get("config", {})
         idx._manifest["config"]["primer"] = {
             "enabled": True,
-            "filenames": ["AGENTS.md"],
+            "filenames": ["PREP_PRIMER.md"],
             "always_include": True,
         }
         
         # Get context
         result = idx.get_context_structured("Python FastAPI", k=10, min_score=0.0)
         
-        # Count AGENTS.md occurrences - should only appear once (as primer)
-        agents_count = result["context"].count("AGENTS.md")
-        assert agents_count == 1, f"AGENTS.md should appear exactly once, found {agents_count}"
+        # Count PREP_PRIMER.md occurrences - should only appear once (as primer)
+        primer_count = result["context"].count("PREP_PRIMER.md")
+        assert primer_count == 1, f"PREP_PRIMER.md should appear exactly once, found {primer_count}"
 
 
 class TestGetPrimerChunks:
@@ -228,7 +230,7 @@ class TestGetPrimerChunks:
         chunks = idx.get_primer_chunks()
         
         assert len(chunks) > 0
-        assert all("AGENTS.md" in c.get("source_path", "") for c in chunks)
+        assert all("PREP_PRIMER.md" in c.get("source_path", "") for c in chunks)
     
     def test_returns_empty_when_no_primer(self, repo_without_primer: Path, fake_embedder: FakeEmbedder):
         """Should return empty list when no primer files exist."""

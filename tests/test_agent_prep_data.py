@@ -254,6 +254,8 @@ class TestSaveObservation:
             "Found a bug in auth",
             file_path=None,
             category="note",
+            created_by=None,
+            visibility="shared",
         )
         assert obs_id == "obs-uuid-1234"
 

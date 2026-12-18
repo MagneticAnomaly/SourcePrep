@@ -55,7 +55,7 @@ class TestSeedConceptsRouting:
             result = seed_concepts("proj-1", prefer_swarm=False)
 
         assert result["mode"] == "sequential"
-        seq_mock.assert_called_once_with("proj-1")
+        seq_mock.assert_called_once_with("proj-1", progress_callback=None)
         swarm_mock.assert_not_called()
 
     def test_swarm_fallback_routes_to_sequential(self):
@@ -70,7 +70,7 @@ class TestSeedConceptsRouting:
             result = seed_concepts("proj-1")
 
         assert result["mode"] == "sequential"
-        seq_mock.assert_called_once_with("proj-1")
+        seq_mock.assert_called_once_with("proj-1", progress_callback=None)
 
     def test_swarm_unexpected_exception_falls_back(self):
         """An unexpected exception in swarm should still trigger fallback,

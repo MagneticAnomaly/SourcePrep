@@ -333,9 +333,10 @@ def test_resolve_project_single_project(mock_get):
 @patch("prep.cli._get_json")
 def test_resolve_project_no_projects(mock_get):
     from prep.cli import _resolve_project
-    from click.exceptions import Exit
+    import typer
     mock_get.return_value = {"projects": []}
-    with pytest.raises(Exit):
+    # typer.Exit, not click's: Typer 0.29 no longer subclasses click.exceptions.Exit.
+    with pytest.raises(typer.Exit):
         _resolve_project("http://localhost:8400")
 
 

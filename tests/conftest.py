@@ -93,6 +93,22 @@ def _isolate_audit_log(monkeypatch):
     monkeypatch.setattr(_audit_mod, "audit_log", _audit_mod.AuditLog())
     yield
 
+
+@pytest.fixture(autouse=True)
+def _reset_clean_shutdown_snapshot(monkeypatch):
+    """Start every test with no clean-shutdown snapshot taken.
+
+    ``RecoveryManager.startup_recovery`` takes the snapshot once per process
+    and ``check_clean_shutdown_marker`` answers from it from then on, so a
+    test that runs startup recovery would otherwise decide what every later
+    test's marker check returns.
+    """
+    from prep.services.pipeline import recovery as _recovery_mod
+
+    monkeypatch.setattr(_recovery_mod, "_clean_shutdown_snapshot_taken", False)
+    monkeypatch.setattr(_recovery_mod, "_clean_shutdown_at_startup", {})
+    yield
+
 @pytest.fixture
 def saved_endpoints():
     """Save LLM endpoints into the settings store and return the setter.

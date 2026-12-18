@@ -1,38 +1,29 @@
 """Tests for BYOK batch profiles and strategy."""
 
-import importlib.util
 import json
-import sys
-from pathlib import Path
 
-# Load batch modules directly from file to avoid prep.core.__init__'s
-# heavy dependency chain (fastapi, etc.)
-_CORE = Path(__file__).resolve().parent.parent / "src" / "prep" / "core"
-
-def _load_module(name: str, filepath: Path):
-    spec = importlib.util.spec_from_file_location(name, filepath)
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[name] = mod
-    spec.loader.exec_module(mod)
-    return mod
-
-_bp = _load_module("prep.core.batch_profiles", _CORE / "batch_profiles.py")
-_bs = _load_module("prep.core.batch_strategy", _CORE / "batch_strategy.py")
-
-BatchProfile = _bp.BatchProfile
-BatchProfileName = _bp.BatchProfileName
-BatchStage = _bp.BatchStage
-PROFILE_LARGE = _bp.PROFILE_LARGE
-PROFILE_STANDARD = _bp.PROFILE_STANDARD
-PROFILE_COMPACT = _bp.PROFILE_COMPACT
-PROFILE_OFF = _bp.PROFILE_OFF
-PROFILES = _bp.PROFILES
-detect_profile = _bp.detect_profile
-resolve_profile = _bp.resolve_profile
-
-BatchStrategy = _bs.BatchStrategy
-BatchedResponseParser = _bs.BatchedResponseParser
-create_batch_strategy = _bs.create_batch_strategy
+# Plain imports. Loading these files under their own names into sys.modules
+# (as this file once did, to skip prep.core's imports) left the
+# prep.core.batch_profiles attribute and sys.modules["prep.core.batch_profiles"]
+# as two different modules for every later test, so a monkeypatch of one
+# missed code that imports the other (test_augmenter's narrative test).
+from prep.core.batch_profiles import (
+    PROFILE_COMPACT,
+    PROFILE_LARGE,
+    PROFILE_OFF,
+    PROFILE_STANDARD,
+    PROFILES,
+    BatchProfile,
+    BatchProfileName,
+    BatchStage,
+    detect_profile,
+    resolve_profile,
+)
+from prep.core.batch_strategy import (
+    BatchedResponseParser,
+    BatchStrategy,
+    create_batch_strategy,
+)
 
 
 # ── Profile detection ─────────────────────────────────────────────

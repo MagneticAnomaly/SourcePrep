@@ -146,14 +146,16 @@ def test_list_concepts_as_of_past(store: ConceptStore) -> None:
     time.sleep(0.05)
     t3 = time.time()
 
+    # kind=None: save() files these as module_rationale, and list_concepts()
+    # returns only kind="concept" by default (Phase 125b layers).
     # Query at t2: should see "Old Design" (still valid), not "New Design" (not yet created)
-    results = store.list_concepts("proj-1", as_of=t2)
+    results = store.list_concepts("proj-1", as_of=t2, kind=None)
     titles = {c.title for c in results}
     assert "Old Design" in titles
     assert "New Design" not in titles
 
     # Query at t3: "New Design" exists and is valid; "Old Design" has valid_to set before t3
-    results = store.list_concepts("proj-1", as_of=t3)
+    results = store.list_concepts("proj-1", as_of=t3, kind=None)
     titles = {c.title for c in results}
     assert "New Design" in titles
     assert "Old Design" not in titles
@@ -164,7 +166,7 @@ def test_list_concepts_default_shows_only_current(store: ConceptStore) -> None:
     cid_old = store.save("proj-1", "Expired", "Was valid", anchors=["src/old.py"])
     store.mark_stale_batch("proj-1", ["src/old.py"], "deleted")
 
-    results = store.list_concepts("proj-1", include_stale=False)
+    results = store.list_concepts("proj-1", include_stale=False, kind=None)
     titles = {c.title for c in results}
     assert "Current" in titles
     assert "Expired" not in titles

@@ -977,16 +977,12 @@ def test_readonly_tools_have_idempotent_hint():
 # =============================================================================
 
 
-def test_resources_list_has_all_types():
+async def test_resources_list_has_all_types():
     """Resource list should include all 7 resource types."""
-    import asyncio
-
     server = MCPServer(daemon_url="http://127.0.0.1:8400", project_id="test-project")
     server._resolve_project_id = AsyncMock(return_value="test-project")
 
-    result = asyncio.get_event_loop().run_until_complete(
-        server.handle_resources_list({})
-    )
+    result = await server.handle_resources_list({})
     resource_names = {r["name"] for r in result["resources"]}
     expected = {
         "Codebase Atlas",
@@ -1000,26 +996,20 @@ def test_resources_list_has_all_types():
     assert expected.issubset(resource_names), f"Missing: {expected - resource_names}"
 
 
-def test_resources_have_audience_annotations():
+async def test_resources_have_audience_annotations():
     """All resources should have audience annotations."""
-    import asyncio
-
     server = MCPServer(daemon_url="http://127.0.0.1:8400", project_id="test-project")
     server._resolve_project_id = AsyncMock(return_value="test-project")
 
-    result = asyncio.get_event_loop().run_until_complete(
-        server.handle_resources_list({})
-    )
+    result = await server.handle_resources_list({})
     for resource in result["resources"]:
         annotations = resource.get("annotations", {})
         assert "audience" in annotations, f"Resource {resource['name']} missing audience annotation"
         assert isinstance(annotations["audience"], list)
 
 
-def test_prompts_list_has_all_prompts():
+async def test_prompts_list_has_all_prompts():
     """Prompt list should include onboard, review, plan, investigate, health."""
-    import asyncio
-
     server = MCPServer.__new__(MCPServer)
     server._client_name = "claude-code"
     server._client_version = ""
@@ -1029,17 +1019,14 @@ def test_prompts_list_has_all_prompts():
     server._notification_callback = None
     server._last_atlas_signal = {}
 
-    result = asyncio.get_event_loop().run_until_complete(
-        server.handle_prompts_list({})
-    )
+    result = await server.handle_prompts_list({})
     prompt_names = {p["name"] for p in result["prompts"]}
     expected = {"prep-onboard", "prep-review", "prep-plan", "prep-investigate", "prep-health"}
     assert expected.issubset(prompt_names), f"Missing: {expected - prompt_names}"
 
 
-def test_prompt_onboard_returns_messages_with_resources():
+async def test_prompt_onboard_returns_messages_with_resources():
     """The onboard prompt should return messages with embedded resources."""
-    import asyncio
     from unittest.mock import AsyncMock
 
     server = MCPServer.__new__(MCPServer)
@@ -1052,9 +1039,7 @@ def test_prompt_onboard_returns_messages_with_resources():
     server._last_atlas_signal = {}
     server._resolve_project_id = AsyncMock(return_value="test-project")
 
-    result = asyncio.get_event_loop().run_until_complete(
-        server.handle_prompts_get({"name": "prep-onboard", "arguments": {}})
-    )
+    result = await server.handle_prompts_get({"name": "prep-onboard", "arguments": {}})
     assert "messages" in result
     assert len(result["messages"]) > 0
     assert result["messages"][0]["role"] == "user"
@@ -1066,10 +1051,8 @@ def test_prompt_onboard_returns_messages_with_resources():
     assert "resource" in content_types
 
 
-def test_prompt_investigate_uses_query():
+async def test_prompt_investigate_uses_query():
     """The investigate prompt should use the query argument."""
-    import asyncio
-
     server = MCPServer.__new__(MCPServer)
     server._client_name = "claude-code"
     server._client_version = ""
@@ -1079,18 +1062,15 @@ def test_prompt_investigate_uses_query():
     server._notification_callback = None
     server._last_atlas_signal = {}
 
-    result = asyncio.get_event_loop().run_until_complete(
-        server.handle_prompts_get({
-            "name": "prep-investigate",
-            "arguments": {"query": "authentication flow"},
-        })
-    )
+    result = await server.handle_prompts_get({
+        "name": "prep-investigate",
+        "arguments": {"query": "authentication flow"},
+    })
     assert "authentication flow" in result["messages"][0]["content"]["text"]
 
 
-def test_prompt_health_embeds_audit_resource():
+async def test_prompt_health_embeds_audit_resource():
     """The health prompt should embed audit and health resources."""
-    import asyncio
     from unittest.mock import AsyncMock
 
     server = MCPServer.__new__(MCPServer)
@@ -1103,9 +1083,7 @@ def test_prompt_health_embeds_audit_resource():
     server._last_atlas_signal = {}
     server._resolve_project_id = AsyncMock(return_value="test-project")
 
-    result = asyncio.get_event_loop().run_until_complete(
-        server.handle_prompts_get({"name": "prep-health", "arguments": {}})
-    )
+    result = await server.handle_prompts_get({"name": "prep-health", "arguments": {}})
     content = result["messages"][0]["content"]
     assert isinstance(content, list)
     resource_uris = [

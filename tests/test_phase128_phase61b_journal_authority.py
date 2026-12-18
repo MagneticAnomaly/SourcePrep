@@ -72,8 +72,8 @@ def _drive_phase61b(
     with patch.object(rec, "_resolve_idx_dir", return_value=idx_dir), \
          patch("prep.services.project_helpers.get_registry",
                return_value=fake_registry), \
-         patch("prep.services.project_helpers.get_project_activity_status",
-               return_value="active"), \
+         patch("prep.services.auto_run.automation_allowed",
+               return_value=True), \
          patch.object(ManifestStore, "sync_downstream_mtimes", _spy_sync), \
          patch.object(_journal, "has_recent_completed_run",
                       return_value=journal_says_complete):

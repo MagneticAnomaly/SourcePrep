@@ -66,9 +66,6 @@ def _drive_phase61b(idx_dir: Path):
         triggered.append(pid)
         return True
 
-    def _fake_status(pid: str) -> str:
-        return "active"
-
     real_sync = ManifestStore.sync_downstream_mtimes
 
     def _spy_sync(self, baseline_stage, target_stages):
@@ -78,8 +75,8 @@ def _drive_phase61b(idx_dir: Path):
     with patch.object(rec, "_resolve_idx_dir", return_value=idx_dir), \
          patch("prep.services.project_helpers.get_registry",
                return_value=fake_registry), \
-         patch("prep.services.project_helpers.get_project_activity_status",
-               side_effect=_fake_status), \
+         patch("prep.services.auto_run.automation_allowed",
+               return_value=True), \
          patch.object(ManifestStore, "sync_downstream_mtimes", _spy_sync):
         RecoveryManager.auto_recover_stale_pipelines(
             is_deep_auto_fn=lambda pid: True,

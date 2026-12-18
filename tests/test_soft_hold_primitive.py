@@ -1,6 +1,22 @@
 """Phase 127 sub-phase 1: soft-hold primitive correctness."""
 from __future__ import annotations
 
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _no_ollama_probe(monkeypatch):
+    """Keep the developer's local Ollama out of these tests.
+
+    A new ``cloud:default_ollama`` slot seeds its capacity from a live probe
+    of localhost:11434 (``/api/ps`` counts loaded models). Where one model is
+    loaded, the second project's ``acquire`` is refused and it is never active
+    to be held. 5 is what the probe answers when no Ollama is reachable.
+    """
+    from prep.services.pipeline import ollama_probe
+
+    monkeypatch.setattr(ollama_probe, "probe_ollama_concurrency", lambda host, timeout=1.5: 5)
+
 
 def _fresh_scheduler():
     """Return a fresh PipelineScheduler instance for testing.
