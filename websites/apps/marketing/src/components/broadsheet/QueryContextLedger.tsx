@@ -5,6 +5,8 @@ import {
   QUERY_CONTEXT_ROWS,
   QUERY_CONTEXT_SCALE_MAX,
 } from '@/config/contextVizData';
+import { broadsheetContent } from '@/config/broadsheetContent';
+import { ArrowRight } from 'lucide-react';
 
 function toPct(tokens: number): string {
   const pct = Math.min(100, (tokens / QUERY_CONTEXT_SCALE_MAX) * 100);
@@ -14,7 +16,7 @@ function toPct(tokens: number): string {
 export function QueryContextLedger() {
   return (
     <div
-      className="mt-16 md:mt-20 pt-12 md:pt-14 border-t border-border grid grid-cols-12 gap-x-0 md:gap-x-8 lg:gap-x-12 gap-y-10"
+      className="mt-2 md:mt-4 pt-6 md:pt-8 border-t border-border grid grid-cols-12 gap-x-0 md:gap-x-8 lg:gap-x-12 gap-y-8"
       aria-label="Expected codebase context per coding query across repository sizes"
     >
       {/* Left Rail (cols 1–3) */}
@@ -45,18 +47,30 @@ export function QueryContextLedger() {
             <dd className="leading-snug">{QUERY_CONTEXT_META.legend.signatures}</dd>
           </div>
         </dl>
+
+        <div className="pt-4 border-t border-border/40 flex flex-wrap gap-x-4 gap-y-1 font-mono text-xs">
+          {broadsheetContent.mechanism.ledgerLinks.map((link) => (
+            <a
+              key={link.href}
+              href={link.href}
+              className="inline-flex items-center gap-1 text-primary hover:underline underline-offset-4"
+            >
+              {link.label} <ArrowRight className="w-3 h-3" />
+            </a>
+          ))}
+        </div>
       </div>
 
       {/* Right Stage (cols 4–12) */}
       <div className="col-span-12 md:col-span-9 min-w-0 md:border-l md:border-border md:pl-8 lg:pl-12">
-        <div className="pb-3 mb-7 border-b border-border/40 flex items-baseline justify-between gap-4 font-mono text-[11px] uppercase tracking-wider text-text-muted">
+        <div className="pb-3 mb-4 border-b border-border/40 flex items-baseline justify-between gap-4 font-mono text-[11px] uppercase tracking-wider text-text-muted">
           <span>Example codebases</span>
           <span>Prompt reduction</span>
         </div>
 
         <div className="divide-y divide-border/40">
           {QUERY_CONTEXT_ROWS.map((row) => (
-            <div key={row.id} className="py-8 md:py-9 first:pt-0 last:pb-8">
+            <div key={row.id} className="py-5 md:py-6 first:pt-0 last:pb-5">
               {/* Row Header */}
               <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 mb-5">
                 <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 min-w-0">

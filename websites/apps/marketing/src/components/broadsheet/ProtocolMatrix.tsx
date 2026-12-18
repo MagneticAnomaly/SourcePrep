@@ -5,27 +5,29 @@ import { broadsheetContent, DOCS_URL, HOW_IT_WORKS_URL } from '@/config/broadshe
 import { IS_BETA_MODE } from '@/lib/beta';
 import { GITHUB_REPO_URL } from '@/lib/links';
 import { ArrowRight } from 'lucide-react';
+import { MobileCollapsibleDetails } from './MobileCollapsibleDetails';
 
 export function ProtocolMatrix() {
   const { ecosystem } = broadsheetContent;
 
   return (
-    <section id="llms-mcp-install" className="scroll-mt-14 pt-20 md:pt-24 pb-16 md:pb-24">
+    <section id="llms-mcp-install" className="scroll-mt-14 pt-10 md:pt-14 pb-10 md:pb-14">
       {/* 12-Column Architectural Header */}
-      <div className="grid grid-cols-12 gap-x-0 md:gap-x-8 lg:gap-x-12 pb-12">
-        <div className="col-span-12 md:col-span-3">
+      <div className="grid grid-cols-12 gap-x-0 md:gap-x-8 lg:gap-x-12 pb-4 md:pb-8">
+        <div className="col-span-12 md:col-span-3 flex items-baseline justify-between md:block mb-2 md:mb-0">
           <span className="font-mono text-xs font-semibold tracking-widest uppercase text-primary flex items-center gap-2">
             {ecosystem.kicker}
           </span>
+          <span className="md:hidden font-mono text-xs text-text-muted">{ecosystem.calloutValue}</span>
         </div>
         <div className="col-span-12 md:col-span-7 md:pr-8">
-          <h2 className="font-heading text-4xl sm:text-5xl lg:text-6xl font-medium text-text tracking-tight leading-[1.1] mb-6">
+          <h2 className="font-heading text-3xl sm:text-4xl lg:text-5xl font-medium text-text tracking-tight leading-[1.1] mb-3 md:mb-4">
             {ecosystem.headline}
           </h2>
-          <p className="font-sans text-lg md:text-xl text-text-muted leading-relaxed font-normal max-w-2xl">
+          <p className="font-sans text-base md:text-lg text-text-muted leading-relaxed font-normal max-w-2xl">
             {ecosystem.lead}
           </p>
-          <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-xs text-text-muted">
+          <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-xs text-text-muted">
             <span>{ecosystem.techNote}</span>
             {ecosystem.techLinks.map((link) => (
               <a
@@ -38,7 +40,7 @@ export function ProtocolMatrix() {
             ))}
           </div>
         </div>
-        <div className="col-span-12 md:col-span-2 mt-8 md:mt-0 md:pl-8 md:border-l md:border-border flex flex-col justify-between">
+        <div className="hidden md:flex md:col-span-2 md:pl-8 md:border-l md:border-border flex-col justify-between">
           <span className="font-mono text-xs text-text-muted uppercase tracking-wider">{ecosystem.calloutLabel}</span>
           <div className="font-mono text-2xl sm:text-3xl font-bold text-text mt-3 leading-none">
             {ecosystem.calloutValue}
@@ -49,27 +51,19 @@ export function ProtocolMatrix() {
         </div>
       </div>
 
-      {/* Open Architectural Columns: LLM Choice & MCP Clients (No Card Boxes) */}
-      <div className="mt-8 pt-10 border-t border-border">
-        <div className="grid grid-cols-12 gap-x-0 md:gap-x-8 lg:gap-x-12 gap-y-12">
-          {/* Column 1: Editorial Rail (cols 1–3) */}
-          <div className="col-span-12 md:col-span-3">
-            <span className="font-mono text-xs text-text-muted uppercase tracking-wider block mb-3 font-semibold">
-              {ecosystem.railHeading}
-            </span>
-            <p className="font-sans text-sm text-text-muted leading-relaxed">
-              {ecosystem.railNote}
-            </p>
-          </div>
-
-          {/* Column 2: Local/private or cloud/BYOK LLMs (cols 4–7) */}
-          <div className="col-span-12 md:col-span-4 md:border-l md:border-border md:pl-8 lg:pl-10">
-            <div className="pb-3 border-b border-border/50 font-mono text-xs">
+      {/* Open Architectural Columns: LLM Choice & MCP Clients (Collapsible on Mobile, No Card Boxes) */}
+      <MobileCollapsibleDetails
+        openLabel="See LLM options & supported editors"
+        closeLabel="Hide LLM & editor details"
+      >
+        <div className="mt-2 md:mt-4 pt-6 md:pt-8 border-t border-border grid grid-cols-1 md:grid-cols-2 gap-8 md:gap-12">
+          <div>
+            <div className="pb-2.5 border-b border-border/50 font-mono text-xs">
               <span className="text-text-muted uppercase tracking-wider">
                 {ecosystem.llmChoice.badge}
               </span>
             </div>
-            <h3 className="font-heading text-xl font-medium text-text mt-5 mb-3">
+            <h3 className="font-heading text-xl font-medium text-text mt-4 mb-2.5">
               {ecosystem.llmChoice.title}
             </h3>
             <p className="font-sans text-sm text-text-muted leading-relaxed">
@@ -77,17 +71,16 @@ export function ProtocolMatrix() {
             </p>
           </div>
 
-          {/* Column 3: One MCP Server Across Editors & CLIs (cols 8–12) */}
-          <div className="col-span-12 md:col-span-5 md:border-l md:border-border md:pl-8 lg:pl-10">
-            <div className="pb-3 border-b border-primary/40 font-mono text-xs">
+          <div className="md:border-l md:border-border md:pl-10">
+            <div className="pb-2.5 border-b border-primary/40 font-mono text-xs">
               <span className="text-primary font-semibold uppercase tracking-wider">
                 {ecosystem.mcpClients.badge}
               </span>
             </div>
-            <h3 className="font-heading text-xl font-medium text-text mt-5 mb-3">
+            <h3 className="font-heading text-xl font-medium text-text mt-4 mb-2.5">
               {ecosystem.mcpClients.title}
             </h3>
-            <p className="font-sans text-sm text-text leading-relaxed mb-4">
+            <p className="font-sans text-sm text-text leading-relaxed mb-3">
               {ecosystem.mcpClients.summary}
             </p>
             <a
@@ -98,12 +91,12 @@ export function ProtocolMatrix() {
             </a>
           </div>
         </div>
-      </div>
+      </MobileCollapsibleDetails>
 
-      {/* Combined Get Started Strip — 12-Column Yale Footer Band */}
-      <div className="mt-14 pt-12 border-t border-border grid grid-cols-12 gap-x-0 md:gap-x-8 lg:gap-x-12 gap-y-8 items-start">
+      {/* Combined Get Started Strip — Always Visible */}
+      <div className="mt-8 md:mt-10 pt-8 border-t border-border grid grid-cols-12 gap-x-0 md:gap-x-8 lg:gap-x-12 gap-y-6 items-start">
         <div className="col-span-12 md:col-span-3">
-          <span className="font-mono text-xs font-semibold tracking-widest uppercase text-primary block mb-2">
+          <span className="font-mono text-xs font-semibold tracking-widest uppercase text-primary block mb-1.5">
             {ecosystem.dispatchLabel}
           </span>
           <p className="font-sans text-xs text-text-muted leading-relaxed">

@@ -26,28 +26,10 @@ export const broadsheetContent = {
     calloutLabel: 'CODE PARSER',
     calloutValue: '8 langs',
     calloutNote: 'Rust + Tree-sitter AST + Markdown',
-    contrastHeading: 'GREP VS. CODE GRAPH',
-    contrastNote: 'Text matches miss callers and bloat prompts.',
-    comparison: {
-      naive: {
-        title: 'Grep and file reads',
-        badge: 'Text search',
-        statA: { label: 'Context pulled', value: 'Whole files' },
-        statB: { label: 'Call graph', value: 'None' },
-        summary: 'Matches literal strings without scope, misses indirect callers, and fills the prompt with unrelated files.',
-      },
-      epistemic: {
-        title: 'Structural Code Graph',
-        badge: 'Graph + vector search',
-        statA: { label: 'Single lookup', value: '~1.5K tokens' },
-        statB: { label: 'Full assembly', value: '5K–12.5K cap' },
-        summary: 'Traces callers and dependents across the code graph, returning full code for direct hits and compact signatures for neighbors.',
-        links: [
-          { label: 'Smart Search', href: `${DOCS_URL}/how-it-works/smart-search` },
-          { label: 'Context Compression', href: `${DOCS_URL}/how-it-works/compression` },
-        ] as DocLink[],
-      },
-    },
+    ledgerLinks: [
+      { label: 'Smart Search', href: `${DOCS_URL}/how-it-works/smart-search` },
+      { label: 'Context Compression', href: `${DOCS_URL}/how-it-works/compression` },
+    ] as DocLink[],
   },
 
   // Chapter 2: Background MCP workflow inside the user's AI tool
@@ -55,7 +37,7 @@ export const broadsheetContent = {
     kicker: 'BACKGROUND MCP',
     headline: 'Your AI queries SourcePrep automatically over MCP.',
     lead: 'Connect once. As you work in Claude, Codex, or Cursor, your agent queries SourcePrep automatically.',
-    techNote: 'Local MCP server (stdio / SSE) · never edits your source files, safe to auto-approve',
+    techNote: 'Local MCP server (stdio / SSE) · never edits source files',
     techLinks: [
       { label: 'MCP docs', href: `${DOCS_URL}/mcp` },
     ] as DocLink[],
@@ -130,8 +112,6 @@ export const broadsheetContent = {
     calloutLabel: 'LICENSE',
     calloutValue: 'Apache 2.0',
     calloutNote: 'Open source · Local SQLite',
-    railHeading: 'LLMS & MCP',
-    railNote: 'Bring local models or cloud keys without giving up a local code index.',
     llmChoice: {
       badge: 'Model choice',
       title: 'Local/private or cloud/BYOK LLMs',
