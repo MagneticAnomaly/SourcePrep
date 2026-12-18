@@ -118,7 +118,12 @@ jobs:
       - name: Narrow GPL-guard regression test
         # The narrow igraph/leidenalg-absent guard from the Phase 144 GPL
         # replacement. Runs alongside the broad pip-licenses gate.
-        run: python -m pytest tests/test_no_gpl_deps.py -v
+        #
+        # --noconftest: the fixtures in tests/conftest.py import prep.core,
+        # which imports prep_engine, and this job does not build the engine.
+        # With them both tests error in setup. The test itself only checks
+        # that two modules cannot be imported.
+        run: python -m pytest --noconftest tests/test_no_gpl_deps.py -v
 
   npm-license-check:
     name: npm ls (workspace deps)
