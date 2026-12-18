@@ -150,7 +150,7 @@ export default function Page() {
         <div className="mt-12 prose max-w-none">
           <AnchorHeading id="global-config" level="h2">Daemon-wide State</AnchorHeading>
           <p>
-            Default location: <code>~/.local/share/sourceprep/</code> on macOS and Windows (Linux planned).
+            Default location: <code>~/.local/share/sourceprep/</code> on macOS, Windows, and Linux.
             Override with <code>PREP_DATA_DIR</code> (must be an absolute path).
           </p>
           <p className="text-sm text-text-muted">

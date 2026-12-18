@@ -43,7 +43,7 @@ The vendor knows the data model (a code index), so the dashboard is opinionated 
 - Runs on the developer's machine: a Python daemon on `127.0.0.1:8400` hosts the Rust engine, the MCP server and the HTTP API. The dashboard is a browser tab or the Tauri desktop app.
 - It is usually a secondary, half-visible window beside an IDE or terminal where an agent is working.
 - Builds can be long (45–90 minutes per rebuild on large repos) and the enrichment pipeline calls LLMs; Ollama Cloud is the primary target, with local models and BYOK frontier APIs supported. Stalls, daemon restarts and a daemon that is down are normal conditions the UI must survive.
-- Supported desktop OSes today: macOS and Windows, self-distributed. Linux and the Microsoft Store are planned. The Mac App Store is never an option — sandboxing blocks the filesystem access the indexer needs.
+- Supported OSes: macOS, Windows and Linux, self-distributed. Nothing is publicly released yet, so all three are named together (decided 2026-12-18). Build state: `release.yml` builds the macOS and Windows desktop installers and its Linux desktop job is still commented out; the engine wheel and the headless Docker image already build on Linux. The Microsoft Store is planned. The Mac App Store is never an option — sandboxing blocks the filesystem access the indexer needs.
 
 ## Capabilities and Constraints
 
@@ -62,7 +62,7 @@ The vendor knows the data model (a code index), so the dashboard is opinionated 
 - **Marketing home hero and tagline** are off-limits for autonomous edits; suggest, don't change.
 - **Licensing:** Apache-2.0 permanently, contributions under DCO, no CLA, no source-available flip, no capability paywall.
 - **Privacy:** code and indexes stay on the machine; the desktop app and daemon send no telemetry or phone-home. Cloud LLM use is the user's opt-in.
-- **Platform claims:** never claim the Mac App Store; Linux is "planned".
+- **Platform claims:** never claim the Mac App Store. Name macOS, Windows and Linux together; do not single Linux out as "planned" (decided 2026-12-18).
 
 ## Evidence on Hand
 

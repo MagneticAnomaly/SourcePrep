@@ -187,7 +187,7 @@ The page at [sourceprep.io/contextmax](https://sourceprep.io/contextmax) shows t
 ## Installation
 
 ### Prerequisites
-- **OS:** macOS 11+ or Windows 10+ (Linux planned).
+- **OS:** macOS 11+, Windows 10+, or Linux.
 - **Build from source:** Python 3.11+, Node 20+, and a Rust toolchain (installing prebuilt local wheels requires Python 3.11+ only).
 - **Optional LLM:** Local Ollama / LM Studio, or a BYOK cloud API key.
 

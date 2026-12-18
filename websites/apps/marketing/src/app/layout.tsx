@@ -44,7 +44,7 @@ const structuredData = {
       url: 'https://sourceprep.io',
       downloadUrl: 'https://sourceprep.io/download',
       softwareHelp: 'https://docs.sourceprep.io',
-      operatingSystem: 'macOS, Windows',
+      operatingSystem: 'macOS, Windows, Linux',
       applicationCategory: 'DeveloperApplication',
       license: 'https://www.apache.org/licenses/LICENSE-2.0',
       isAccessibleForFree: true,

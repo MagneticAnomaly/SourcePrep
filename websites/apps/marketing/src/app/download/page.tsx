@@ -74,7 +74,7 @@ export default function Page() {
         {/* Also available */}
         <div className="flex flex-wrap gap-4 mb-24 text-sm text-text-subtle">
           <span className="px-4 py-2 rounded-full border border-border bg-surface">Open source (Apache 2.0). No account or license required.</span>
-          <span className="px-4 py-2 rounded-full border border-border bg-surface">macOS &amp; Windows</span>
+          <span className="px-4 py-2 rounded-full border border-border bg-surface">macOS, Windows &amp; Linux</span>
         </div>
 
         {/* Quick Start */}

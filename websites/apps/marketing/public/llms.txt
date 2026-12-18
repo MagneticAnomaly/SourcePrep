@@ -21,7 +21,7 @@ SourcePrep is developed by [Magnetic Anomaly LLC](https://magneticanomaly.llc/) 
 
 ## Supported Clients & Platforms
 
-- **Platforms**: macOS and Windows (Linux planned).
+- **Platforms**: macOS, Windows, and Linux.
 - **MCP Clients**: Claude Code, OpenAI Codex, Gemini CLI, Cursor, Devin Desktop (Windsurf), Antigravity, VS Code + GitHub Copilot, Zed, Cline, Roo, Paperclip, and any standard stdio/SSE MCP client.
 
 ## Licensing & Pricing

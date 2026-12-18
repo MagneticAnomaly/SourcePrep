@@ -64,7 +64,7 @@ const faqSchema = {
       name: 'Which editors, CLI agents, and file types are supported?',
       acceptedAnswer: {
         '@type': 'Answer',
-        text: 'SourcePrep runs as a local MCP daemon on macOS and Windows (Linux planned) for Claude Code, OpenAI Codex, Gemini CLI, Cursor, Devin Desktop (Windsurf), Antigravity, VS Code with GitHub Copilot, Zed, Cline, and Roo. AST parsing covers Python, TypeScript/TSX, JavaScript, Go, Rust, Java, C, C++, plus Markdown.',
+        text: 'SourcePrep runs as a local MCP daemon on macOS, Windows, and Linux for Claude Code, OpenAI Codex, Gemini CLI, Cursor, Devin Desktop (Windsurf), Antigravity, VS Code with GitHub Copilot, Zed, Cline, and Roo. AST parsing covers Python, TypeScript/TSX, JavaScript, Go, Rust, Java, C, C++, plus Markdown.',
       },
     },
     {

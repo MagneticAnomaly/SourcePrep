@@ -205,7 +205,7 @@ const faqs: FAQItem[] = [
       <div className="space-y-4">
         <p>
           SourcePrep runs as a local daemon exposing an MCP server, so connected tools share one
-          index on macOS and Windows (Linux support is planned). Supported clients include{' '}
+          index on macOS, Windows, and Linux. Supported clients include{' '}
           <strong className="text-text">Claude Code</strong>, <strong className="text-text">OpenAI Codex</strong>,{' '}
           <strong className="text-text">Gemini CLI</strong>, <strong className="text-text">Cursor</strong>,{' '}
           <strong className="text-text">Devin Desktop (Windsurf)</strong>,{' '}

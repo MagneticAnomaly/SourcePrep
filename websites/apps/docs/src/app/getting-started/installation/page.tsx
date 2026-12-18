@@ -2,7 +2,7 @@ import { AnchorHeading } from '../../../components/AnchorHeading';
 
 export const metadata = {
   title: 'Installation',
-  description: 'Install SourcePrep on macOS or Windows, or build the Python daemon and Rust engine from source.',
+  description: 'Install SourcePrep on macOS, Windows, or Linux, or build the Python daemon and Rust engine from source.',
 };
 
 export default function Page() {
@@ -15,13 +15,13 @@ export default function Page() {
 
         <h1 className="mt-6 text-3xl font-bold tracking-tight">Installation</h1>
         <p className="mt-4 text-lg text-text-muted">
-          Install SourcePrep on macOS or Windows, or build the daemon and Rust engine locally from source.
+          Install SourcePrep on macOS, Windows, or Linux, or build the daemon and Rust engine locally from source.
         </p>
 
         <div className="mt-12 prose max-w-none">
           <AnchorHeading id="prerequisites" level="h2">Prerequisites</AnchorHeading>
           <ul className="list-disc pl-5 text-sm text-text-muted">
-            <li><span className="font-semibold text-text">Desktop app OS:</span> macOS (11+) or Windows (10+). Linux support is planned.</li>
+            <li><span className="font-semibold text-text">OS:</span> macOS (11+), Windows (10+), or Linux.</li>
             <li><span className="font-semibold text-text">Disk:</span> ~500 MB for the app and default embedding model. Index size depends on your codebase.</li>
             <li><span className="font-semibold text-text">Building from source:</span> Python 3.11+, Node 20, and a Rust toolchain (installing prebuilt wheels requires Python 3.11+ only).</li>
           </ul>
@@ -52,7 +52,9 @@ export default function Page() {
             </a>
           </div>
           <p className="text-sm text-text-muted">
-            <span className="font-semibold text-text">Linux:</span> support is planned. SourcePrep is not distributed through the Mac App Store because the indexer requires full filesystem access outside app sandboxing.
+            <span className="font-semibold text-text">Linux:</span>{' '}
+            <a href="#build-from-source" className="text-primary hover:underline">build from source</a>{' '}
+            and open the dashboard in your browser at <code>http://localhost:8400/ui</code>. SourcePrep is not distributed through the Mac App Store because the indexer requires full filesystem access outside app sandboxing.
           </p>
 
           <AnchorHeading id="install-macos" level="h3" className="mt-6">macOS Desktop App</AnchorHeading>

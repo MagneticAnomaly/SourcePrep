@@ -7,7 +7,7 @@ See [sourceprep.io/llms.txt](https://sourceprep.io/llms.txt) for product overvie
 ## Getting Started
 
 - [Getting Started](https://docs.sourceprep.io/getting-started): Overview of installing SourcePrep, indexing a repository, and connecting an AI client.
-- [Installation](https://docs.sourceprep.io/getting-started/installation): Install SourcePrep on macOS or Windows, or build from source.
+- [Installation](https://docs.sourceprep.io/getting-started/installation): Install SourcePrep on macOS, Windows, or Linux, or build from source.
 - [Quick Start](https://docs.sourceprep.io/getting-started/quick-start): Add a project, build the structural index, and run your first MCP search.
 
 ## How It Works

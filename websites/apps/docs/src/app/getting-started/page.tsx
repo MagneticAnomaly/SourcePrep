@@ -39,7 +39,7 @@ export default function Page() {
 
           <AnchorHeading id="install" level="h2">1. Install</AnchorHeading>
           <p>
-            Desktop installers (<code>.dmg</code> and <code>.msi</code>) at <a href="https://sourceprep.io/download" className="text-primary hover:underline">sourceprep.io/download</a> are currently in closed beta, or you can build from source via <a href="https://github.com/MagneticAnomaly/SourcePrep" className="text-primary hover:underline">MagneticAnomaly/SourcePrep</a>. macOS and Windows are supported today; Linux support is planned.
+            Desktop installers (<code>.dmg</code> and <code>.msi</code>) at <a href="https://sourceprep.io/download" className="text-primary hover:underline">sourceprep.io/download</a> are currently in closed beta, or you can build from source via <a href="https://github.com/MagneticAnomaly/SourcePrep" className="text-primary hover:underline">MagneticAnomaly/SourcePrep</a>. SourcePrep runs on macOS, Windows, and Linux.
           </p>
           <p className="text-sm text-text-muted">
             See the full <a href="/getting-started/installation" className="text-primary hover:underline">Installation Guide</a> for desktop setup and step-by-step source build instructions.

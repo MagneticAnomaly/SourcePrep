@@ -102,7 +102,7 @@ export const broadsheetContent = {
   ecosystem: {
     kicker: 'LLMS, MCP & INSTALL',
     headline: 'One local daemon for your models and AI clients.',
-    lead: 'Install on macOS or Windows (Linux planned). Choose how models run and connect your coding tools.',
+    lead: 'Install on macOS, Windows, or Linux. Choose how models run and connect your coding tools.',
     techNote: '7 MCP tools · Local Ollama or cloud BYOK',
     techLinks: [
       { label: 'IDE & CLI setup docs', href: `${DOCS_URL}/mcp` },

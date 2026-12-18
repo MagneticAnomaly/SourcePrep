@@ -244,7 +244,7 @@ export default function Page() {
           <div className="flex flex-wrap justify-center gap-x-8 gap-y-2 text-sm text-text-muted">
             <span>Local-first indexing</span>
             <span>Local Ollama or BYOK cloud APIs</span>
-            <span>macOS &amp; Windows (Linux planned)</span>
+            <span>macOS, Windows &amp; Linux</span>
             <span>MCP integration</span>
           </div>
         </div>
