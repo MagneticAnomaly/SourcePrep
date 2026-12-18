@@ -15,7 +15,7 @@ Open `http://127.0.0.1:8765/`.
 ## Page Structure
 
 1. **Hero Plate**: Shared headline, concise 3-sentence lead, MCP client strip, and 4-row Hero Ledger hydrated from `flagship.subq_run` (`Largest Savant prompt`, `Requests over 256K`, `Requests over 1M`, `Total Savant input`).
-2. **01 &middot; How SourcePrep Works (`#how-it-works`)**: 3 plain-English steps beside a vanilla HTML/CSS/JS Claude Desktop demo (`verify_webhook_token`, `prep_impact`, `prep_observe` `[STALE]` note, Play/Replay button, `prefers-reduced-motion` support) and a 3-card build-once pipeline strip.
+2. **01 &middot; How SourcePrep Works (`#how-it-works`)**: 3 plain-English steps beside a vanilla HTML/CSS/JS Claude Desktop demo (`Save button spins forever`, `prep`, `prep_search`, Play/Replay button, `prefers-reduced-motion` support) and a 3-card build-once pipeline strip.
 3. **02 &middot; 4M Build Results (`#4m-build`)**: Four verified findings from the 1,076-file 4M build (`~680` of `824` priority source files packed into four `2.34M`-token audit calls, `10` calls over `256K` / `4` over `1M`, `185`/`172` code symbols, `39` gaps + `8` ASCII dependency diagrams, `_llm_helpers.py` &amp; `roadmap.py` findings), compact 5-row summary table, and 1-sentence note written directly in `index.html`.
 4. **03 &middot; Telemetry (`#telemetry`)**: The 7 Savant stages (`is_subq && prompt_tokens > 0`) plus `SubQ Savant total`, with `Peak prompt` and inline cache-% progress bars in the Cached column, and a 1-sentence footnote computed from `all_totals - subq_totals`.
 5. **04 &middot; Compiled Output (`#artifacts`)**: 4 ARIA tabs hydrated from `showcase_data.json` (`Codebase Atlas`, top 3 `Design Concepts`, `Audit Findings` with Critical/Warning/Info counts and top 3 findings, and `MCP Payloads`).

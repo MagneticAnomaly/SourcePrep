@@ -358,7 +358,7 @@ export function AnimatedDesktop({
           {[
             currentScript.title && currentScript.title !== 'claude — desktop'
               ? currentScript.title
-              : 'Delete legacy verifier?',
+              : 'Save button spins forever',
             'Payment retry question',
             'Onboarding email',
           ].map((t, i) => (

@@ -127,13 +127,11 @@ function setupCopyButtons() {
 /* --------------------------------------------------------------------------
  * Claude Desktop MCP Workflow Demo (claudeDesktopDemo)
  * ------------------------------------------------------------------------ */
-const DEMO_USER_PROMPT = 'Grep shows zero callers for verify_webhook_token — safe to delete?';
-const DEMO_THOUGHT_IMPACT =
-  'prep_impact · webhooks/compat.py alias verify_sig → workers/webhook_retry.py, billing/sync.py';
-const DEMO_THOUGHT_OBSERVE =
-  'prep_observe · [STALE] rotation note (webhooks/compat.py edited since saved) · 9s ›';
+const DEMO_USER_PROMPT =
+  'The Save button on the settings page spins forever — nothing ever persists. Find the bug and fix it.';
+const DEMO_FROZEN_THOUGHT = 'Using prep: Prep: Code Search 2s ›';
 const DEMO_RESPONSE =
-  "Not safe yet. Grep misses the alias: `webhooks/compat.py` re-exports `verify_webhook_token` as `verify_sig`, and two background jobs still call it — `workers/webhook_retry.py` and `billing/sync.py`.\n\nA recorded note also guards this path: \"Keep legacy verifier during key rotation for queued 72h retries.\" It's flagged [STALE] because `webhooks/compat.py` changed since it was saved.\n\nSafe plan: point both jobs at `verify_v2_signature` with a fallback window, let the retry queue drain, then delete `verify_webhook_token`.";
+  "Found it. The settings page calls `PUT /api/settings`, but `settings_router.py` only registers a `POST` route — the save dies with a silent 405, so the spinner never hears back.\n\nI added the `PUT` handler next to the existing one and pointed `saveSettings()` at it. Saving now returns a clean 200 and the spinner closes.";
 
 function setupDesktopDemo() {
   const messagesEl = document.getElementById('desktop-messages');
@@ -178,8 +176,7 @@ function setupDesktopDemo() {
       <div class="desktop-user-row">
         <div class="desktop-user-bubble">${esc(DEMO_USER_PROMPT)}</div>
       </div>
-      <div class="desktop-thought">${esc(DEMO_THOUGHT_IMPACT)}</div>
-      <div class="desktop-thought">${esc(DEMO_THOUGHT_OBSERVE)}</div>
+      <div class="desktop-thought">${esc(DEMO_FROZEN_THOUGHT)}</div>
       <div class="desktop-assistant">${renderInlineCode(DEMO_RESPONSE)}</div>
     `;
   }
@@ -231,8 +228,10 @@ function setupDesktopDemo() {
       `;
       messagesEl.appendChild(activity);
     }
-    const suffix = seconds > 0 ? ` ${seconds}s ›` : ' ›';
-    activity.querySelector('.desktop-activity-label').textContent = `${label}${suffix}`;
+    const isTool = label !== 'Thinking';
+    const timePart = seconds > 0 ? ` ${seconds}s` : '';
+    const arrowPart = isTool ? ' ›' : '';
+    activity.querySelector('.desktop-activity-label').textContent = `${label}${timePart}${arrowPart}`;
   }
 
   function showUserAndThinking(token) {
@@ -245,28 +244,22 @@ function setupDesktopDemo() {
 
     scheduleTimeout(() => {
       if (token !== runToken) return;
-      showActivity('Using prep_impact: tracing verify_webhook_token callers', 2);
-    }, 650);
+      showActivity('Using prep: Prep: Codebase Context', 1);
+    }, 800);
 
     scheduleTimeout(() => {
       if (token !== runToken) return;
-      const activity = messagesEl.querySelector('.desktop-activity');
-      if (activity) activity.remove();
-      const thought1 = document.createElement('div');
-      thought1.className = 'desktop-thought';
-      thought1.textContent = DEMO_THOUGHT_IMPACT;
-      messagesEl.appendChild(thought1);
-      showActivity('Using prep_observe: checking recorded notes', 5);
+      showActivity('Using prep: Prep: Code Search', 2);
     }, 2200);
 
     scheduleTimeout(() => {
       if (token !== runToken) return;
       const activity = messagesEl.querySelector('.desktop-activity');
       if (activity) activity.remove();
-      const thought2 = document.createElement('div');
-      thought2.className = 'desktop-thought';
-      thought2.textContent = DEMO_THOUGHT_OBSERVE;
-      messagesEl.appendChild(thought2);
+      const thought = document.createElement('div');
+      thought.className = 'desktop-thought';
+      thought.textContent = DEMO_FROZEN_THOUGHT;
+      messagesEl.appendChild(thought);
       streamAssistantResponse(token);
     }, 3700);
   }

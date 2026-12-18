@@ -123,8 +123,7 @@ export default function Page() {
           <AnimatedCLI script={impactExtractServiceDemo} />
         </div>
         <p className="text-xs text-text-muted text-center italic mt-2">
-          Example agent session: calling <code>prep_impact</code> to trace indirect callers of{' '}
-          <code>verify_webhook_token</code> across aliased re-exports.
+          Example agent session: querying SourcePrep over MCP to trace a cross-layer bug across UI and backend routes.
         </p>
       </section>
 

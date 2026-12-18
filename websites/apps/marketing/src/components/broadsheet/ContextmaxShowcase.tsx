@@ -139,11 +139,11 @@ type ArtifactTabId = (typeof ARTIFACT_TABS)[number]['id'];
 const HOW_IT_WORKS_STEPS = [
   {
     title: 'Ask in your AI tool',
-    body: 'Ask whether an unused-looking function is safe to delete or how a module behaves.',
+    body: 'Ask your coding agent to trace a bug or refactor across the codebase.',
   },
   {
-    title: 'Agent traces callers and [STALE] notes',
-    body: 'SourcePrep checks indirect aliases, callers, and file-linked [STALE] observations from SQLite.',
+    title: 'Agent maps context and routes',
+    body: 'SourcePrep maps connected UI and backend files, call chains, and recorded notes from local SQLite.',
   },
   {
     title: 'Grounded answer in seconds',
