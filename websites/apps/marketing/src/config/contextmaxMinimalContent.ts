@@ -279,7 +279,7 @@ export const contextmaxMinimalContent = {
   pipeline: {
     id: 'pipeline',
     kicker: '15-STAGE BUILD',
-    headline: 'One build, paced against SubQ’s limits.',
+    headline: 'Using Savant, here’s what we accomplished.',
     lead: `Rust Tree-sitter parses the code and a local ONNX model embeds it, using no LLM tokens. Savant then reasons over packed source and graph context in ${savantStages} of the 15 stages. The scheduler paces those requests against SubQ’s limits of ${
       limits.concurrent_requests
     } concurrent requests and ${millions(
