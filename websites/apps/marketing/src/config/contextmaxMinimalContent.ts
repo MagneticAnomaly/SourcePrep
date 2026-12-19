@@ -203,7 +203,7 @@ export const contextmaxMinimalContent = {
   wholeCodebase: {
     id: 'whole-codebase',
     kicker: 'UNIFIED EPISTEMOLOGY',
-    headline: 'Build the SourcePrep atlas and relational code epistemology in one cohesive pass.',
+    headline: 'Build SourcePrep’s atlas and relational code epistemology in one cohesive pass.',
     lead: `SourcePrep sizes each prompt from the model’s window. At 4M the audit read all ${int.format(
       filesWhole,
     )} indexed files whole, in one ${tokens(whole.audit_request_tokens)}-token prompt. Capped at 1M it read ${int.format(
