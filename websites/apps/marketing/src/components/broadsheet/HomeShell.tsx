@@ -13,7 +13,7 @@ export function HomeShell({ children }: { children: ReactNode }) {
   const showDevToolbar = process.env.NODE_ENV !== 'production';
 
   return (
-    <div className="min-h-screen bg-background text-text">
+    <div className="broadsheet-page min-h-screen bg-background text-text">
       {/* Hero Plate. The space above the hero, and its centring in a tall
           window, come from the .broadsheet-hero-plate rules in globals.css. */}
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">

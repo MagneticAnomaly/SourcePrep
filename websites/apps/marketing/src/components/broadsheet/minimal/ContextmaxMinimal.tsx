@@ -7,12 +7,16 @@ import type { ContextmaxMinimalContent } from '@/config/contextmaxMinimalContent
 import { MobileCollapsibleDetails } from '../MobileCollapsibleDetails';
 import { ChapterHeader } from './ChapterHeader';
 import { ContextmaxWindowChart } from './ContextmaxWindowChart';
-import { EXHIBIT_GRID, EXHIBIT_STAGE, ExhibitRail } from './RefLinks';
-
-const SECTION = 'scroll-mt-14';
-const SECTION_RULED = `${SECTION} border-b border-border`;
-const BAND_MAIN = 'cm-band-main';
-const BAND_DETAILS = 'cm-band-details border-t border-border';
+import {
+  BAND_DETAILS,
+  BAND_DETAILS_COLLAPSIBLE,
+  BAND_MAIN,
+  BAND_SECTION,
+  BAND_SECTION_RULED,
+  EXHIBIT_GRID,
+  EXHIBIT_STAGE,
+  ExhibitRail,
+} from './RefLinks';
 
 const CTA_PRIMARY =
   'inline-flex items-center justify-center gap-2 rounded-none bg-primary font-semibold text-background hover:bg-primary-hover transition-colors whitespace-nowrap';
@@ -40,14 +44,14 @@ export function ContextmaxMinimal({ content }: { content: ContextmaxMinimalConte
   const { hero, wholeCodebase, windowChart, mcp, demoRail, pipeline, runIt, closing } = content;
 
   return (
-    <div className="contextmax-page min-h-screen bg-background text-text">
+    <div className="broadsheet-page min-h-screen bg-background text-text">
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
         {/* Hero Plate */}
         <section
           aria-labelledby="contextmax-hero-title"
-          className="cm-hero border-b border-border"
+          className="bs-hero border-b border-border"
         >
-          <div className="cm-hero-eyebrow flex flex-wrap items-center justify-between gap-4">
+          <div className="bs-hero-eyebrow flex flex-wrap items-center justify-between gap-4">
             <Link
               href="/"
               className="font-mono text-xs uppercase tracking-wider text-text-muted hover:text-primary transition-colors"
@@ -120,14 +124,9 @@ export function ContextmaxMinimal({ content }: { content: ContextmaxMinimalConte
         </section>
 
         {/* 01 — the whole codebase in one request, with the three-window chart */}
-        <section id={wholeCodebase.id} className={SECTION_RULED}>
+        <section id={wholeCodebase.id} className={BAND_SECTION_RULED}>
           <div className={BAND_MAIN}>
-            <ChapterHeader
-              chapter={wholeCodebase}
-              calloutTone="primary"
-              headlineSize="section"
-              padBottom={false}
-            />
+            <ChapterHeader chapter={wholeCodebase} calloutTone="primary" headlineSize="section" />
           </div>
           <div className={BAND_DETAILS}>
             <ContextmaxWindowChart chart={windowChart} />
@@ -135,11 +134,11 @@ export function ContextmaxMinimal({ content }: { content: ContextmaxMinimalConte
         </section>
 
         {/* 02 — the local index over MCP, with the Claude Desktop demo */}
-        <section id={mcp.id} className={SECTION_RULED}>
+        <section id={mcp.id} className={BAND_SECTION_RULED}>
           <div className={BAND_MAIN}>
-            <ChapterHeader chapter={mcp} headlineSize="section" padBottom={false} />
+            <ChapterHeader chapter={mcp} headlineSize="section" />
           </div>
-          <div className={`${BAND_DETAILS} cm-band-details-collapsible`}>
+          <div className={BAND_DETAILS_COLLAPSIBLE}>
             <MobileCollapsibleDetails
               flush
               openLabel="Watch Claude Desktop demo"
@@ -156,21 +155,16 @@ export function ContextmaxMinimal({ content }: { content: ContextmaxMinimalConte
         </section>
 
         {/* 03 — the 15-stage build and how it is run against SubQ's limits */}
-        <section id={pipeline.id} className={SECTION_RULED}>
+        <section id={pipeline.id} className={BAND_SECTION_RULED}>
           <div className={BAND_MAIN}>
-            <ChapterHeader
-              chapter={pipeline}
-              calloutTone="primary"
-              headlineSize="section"
-              padBottom={false}
-            />
+            <ChapterHeader chapter={pipeline} calloutTone="primary" headlineSize="section" />
           </div>
         </section>
 
         {/* 04 — run it yourself, then where to go next */}
-        <section id={runIt.id} className={SECTION}>
+        <section id={runIt.id} className={BAND_SECTION}>
           <div className={BAND_MAIN}>
-            <ChapterHeader chapter={runIt} headlineSize="section" padBottom={false} />
+            <ChapterHeader chapter={runIt} headlineSize="section" />
           </div>
 
           <div

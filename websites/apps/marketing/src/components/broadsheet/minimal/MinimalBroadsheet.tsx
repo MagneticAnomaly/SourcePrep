@@ -9,10 +9,16 @@ import { IS_BETA_MODE } from '@/lib/beta';
 import { MobileCollapsibleDetails } from '../MobileCollapsibleDetails';
 import { ChapterHeader } from './ChapterHeader';
 import { MinimalContextLedger } from './MinimalContextLedger';
-import { EXHIBIT_ROW, EXHIBIT_STAGE, ExhibitRail } from './RefLinks';
-
-const SECTION = 'scroll-mt-14 py-14 md:py-24 lg:py-28';
-const SECTION_RULED = `${SECTION} border-b border-border`;
+import {
+  BAND_DETAILS,
+  BAND_DETAILS_COLLAPSIBLE,
+  BAND_MAIN,
+  BAND_SECTION,
+  BAND_SECTION_RULED,
+  EXHIBIT_GRID,
+  EXHIBIT_STAGE,
+  ExhibitRail,
+} from './RefLinks';
 
 const STRIP_LINK = 'text-primary hover:underline font-medium';
 
@@ -36,53 +42,75 @@ export function MinimalBroadsheet() {
   return (
     <div className="flex flex-col">
       {/* 01 — Code graph vs. text search, with the prompt-size chart */}
-      <section id={codeGraph.id} className={SECTION_RULED}>
-        <ChapterHeader chapter={codeGraph} calloutTone="primary" />
-        <MobileCollapsibleDetails
-          openLabel="Compare prompt size vs. grep"
-          closeLabel="Hide prompt comparison"
-        >
-          <MinimalContextLedger />
-        </MobileCollapsibleDetails>
+      <section id={codeGraph.id} className={BAND_SECTION_RULED}>
+        <div className={BAND_MAIN}>
+          <ChapterHeader chapter={codeGraph} calloutTone="primary" />
+        </div>
+        <div className={BAND_DETAILS_COLLAPSIBLE}>
+          <MobileCollapsibleDetails
+            flush
+            openLabel="Compare prompt size vs. grep"
+            closeLabel="Hide prompt comparison"
+          >
+            <MinimalContextLedger />
+          </MobileCollapsibleDetails>
+        </div>
       </section>
 
       {/* 02 — Background MCP, with the live Claude Desktop demo */}
-      <section id={backgroundMcp.id} className={SECTION_RULED}>
-        <ChapterHeader chapter={backgroundMcp} />
-        <MobileCollapsibleDetails
-          openLabel="Watch Claude Desktop demo"
-          closeLabel="Hide Claude Desktop demo"
-        >
-          <div className={EXHIBIT_ROW}>
-            <ExhibitRail rail={demoRail} />
-            <div className={EXHIBIT_STAGE}>
-              <AnimatedDesktop scripts={claudeDesktopFeaturedDemos} className="w-full" />
+      <section id={backgroundMcp.id} className={BAND_SECTION_RULED}>
+        <div className={BAND_MAIN}>
+          <ChapterHeader chapter={backgroundMcp} />
+        </div>
+        <div className={BAND_DETAILS_COLLAPSIBLE}>
+          <MobileCollapsibleDetails
+            flush
+            openLabel="Watch Claude Desktop demo"
+            closeLabel="Hide Claude Desktop demo"
+          >
+            <div className={EXHIBIT_GRID}>
+              <ExhibitRail rail={demoRail} />
+              <div className={EXHIBIT_STAGE}>
+                <AnimatedDesktop scripts={claudeDesktopFeaturedDemos} className="w-full" />
+              </div>
             </div>
-          </div>
-        </MobileCollapsibleDetails>
+          </MobileCollapsibleDetails>
+        </div>
       </section>
 
       {/* 03 — Dashboard and agent memory, with the dashboard screenshot */}
-      <section id={dashboardMemory.id} className={SECTION_RULED}>
-        <ChapterHeader chapter={dashboardMemory} calloutTone="primary" />
-        <MobileCollapsibleDetails openLabel="View the dashboard" closeLabel="Hide the dashboard">
-          <div className={EXHIBIT_ROW}>
-            <ExhibitRail rail={dashboardRail} />
-            <div className={EXHIBIT_STAGE}>
-              <div className="border border-border overflow-hidden bg-background">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={dashboard.image} alt={dashboard.alt} className="w-full h-auto block" />
+      <section id={dashboardMemory.id} className={BAND_SECTION_RULED}>
+        <div className={BAND_MAIN}>
+          <ChapterHeader chapter={dashboardMemory} calloutTone="primary" />
+        </div>
+        <div className={BAND_DETAILS_COLLAPSIBLE}>
+          <MobileCollapsibleDetails
+            flush
+            openLabel="View the dashboard"
+            closeLabel="Hide the dashboard"
+          >
+            <div className={EXHIBIT_GRID}>
+              <ExhibitRail rail={dashboardRail} />
+              <div className={EXHIBIT_STAGE}>
+                <div className="border border-border overflow-hidden bg-background">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={dashboard.image} alt={dashboard.alt} className="w-full h-auto block" />
+                </div>
               </div>
             </div>
-          </div>
-        </MobileCollapsibleDetails>
+          </MobileCollapsibleDetails>
+        </div>
       </section>
 
       {/* 04 — Models, clients, license, then the ask */}
-      <section id={install.id} className={SECTION}>
-        <ChapterHeader chapter={install} />
+      <section id={install.id} className={BAND_SECTION}>
+        <div className={BAND_MAIN}>
+          <ChapterHeader chapter={install} />
+        </div>
 
-        <div className="mt-8 pt-8 md:mt-4 md:pt-10 border-t border-border grid grid-cols-12 gap-x-0 md:gap-x-8 lg:gap-x-12 gap-y-6 items-start">
+        <div
+          className={`${BAND_DETAILS} grid grid-cols-12 gap-x-0 md:gap-x-8 lg:gap-x-12 gap-y-6 items-start`}
+        >
           <div className="col-span-12 md:col-span-3">
             <span className="font-mono text-xs font-semibold tracking-widest uppercase text-primary block mb-1.5">
               {getStarted.label}

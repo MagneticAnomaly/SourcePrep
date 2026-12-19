@@ -45,17 +45,24 @@ export function RefLinks({ links, className = '' }: { links: RefLinkItem[]; clas
 }
 
 /**
+ * Shared broadsheet section & architectural band classes (tokens live in
+ * `globals.css` under `.broadsheet-page`). Outer `<section>` owns only anchor
+ * scroll offset and section dividers; `.bs-band-main` and `.bs-band-details`
+ * own symmetrical vertical rhythm.
+ */
+export const BAND_SECTION = 'scroll-mt-14';
+export const BAND_SECTION_RULED = `${BAND_SECTION} border-b border-border`;
+export const BAND_MAIN = 'bs-band-main';
+export const BAND_DETAILS = 'bs-band-details border-t border-border';
+export const BAND_DETAILS_COLLAPSIBLE = `${BAND_DETAILS} bs-band-details-collapsible`;
+
+/**
  * A chapter's one exhibit: a narrow rail (cols 1–3) with a note and its
  * references, and the exhibit itself in the stage (cols 4–12), divided by the
  * same hairline as the prompt-size chart. Below `lg` the rail stacks on top.
- *
- * `EXHIBIT_GRID` is layout-only for pages whose band wrapper owns vertical
- * rhythm and top dividers; `EXHIBIT_ROW` keeps the legacy spacing for
- * `MinimalBroadsheet`.
  */
 export const EXHIBIT_GRID =
   'w-full min-w-0 grid grid-cols-12 gap-x-0 lg:gap-x-12 gap-y-6';
-export const EXHIBIT_ROW = `md:mt-4 md:pt-8 md:border-t md:border-border ${EXHIBIT_GRID}`;
 export const EXHIBIT_STAGE =
   'col-span-12 lg:col-span-9 min-w-0 lg:border-l lg:border-border lg:pl-12';
 
