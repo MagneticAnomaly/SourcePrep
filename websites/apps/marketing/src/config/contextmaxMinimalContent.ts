@@ -174,7 +174,7 @@ export const contextmaxMinimalContent = {
         ' at 4M context, and SourcePrep stores an architecture map, design rules, and audit findings on your machine. Claude Code, Cursor, and Codex query that index without re-sending your source code on every turn.',
     },
     primaryCta: { label: 'Using SubQ in SourcePrep', href: '#whole-codebase' },
-    secondaryCta: { label: 'View source on GitHub', href: GITHUB_REPO_URL, newTab: true },
+    secondaryCta: { label: 'View SourcePrep on GitHub', href: GITHUB_REPO_URL, newTab: true },
     worksWithLabel: 'Works with',
     clients: [
       { name: 'Claude Code', src: '/logos/claude.svg', width: 18, height: 18 },
@@ -337,7 +337,7 @@ export const contextmaxMinimalContent = {
   closing: {
     label: 'FULL RESULTS',
     note: 'The README has all four builds side by side, with the limits of the comparison.',
-    primaryCta: { label: 'View source on GitHub', href: GITHUB_REPO_URL, newTab: true },
+    primaryCta: { label: 'View SourcePrep on GitHub', href: GITHUB_REPO_URL, newTab: true },
     secondaryCta: {
       label: 'See all four builds',
       href: `${GITHUB_REPO_URL}#measured-on-sourcepreps-own-code`,
