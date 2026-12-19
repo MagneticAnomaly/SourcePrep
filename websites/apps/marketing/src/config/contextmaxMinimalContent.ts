@@ -233,7 +233,7 @@ export const contextmaxMinimalContent = {
     sizeHeading: 'Request size',
     bars: [bar(whole), bar(capped1m), bar(capped256k)],
     rail: {
-      kicker: 'SAME SNAPSHOT, THREE WINDOWS',
+      kicker: 'COHESIVE, RELATIONAL CONTEXT',
       note: `A report built from cut files gives the cut’s line count as the file’s length. Our first build at 4M cut long files and gave llm_client.py 788 lines, and the file has 2,685. The whole-codebase build states a large file’s length ${lengthsRight} times and gets all ${lengthsRight} right.`,
       links: [
         {
