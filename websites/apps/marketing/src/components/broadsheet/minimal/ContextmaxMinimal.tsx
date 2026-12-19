@@ -75,7 +75,7 @@ export function ContextmaxMinimal({ content }: { content: ContextmaxMinimalConte
                 {hero.lead.afterModel}
               </p>
 
-              <div className="flex flex-wrap items-center gap-3 mb-8">
+              <div className="flex flex-wrap items-center gap-3">
                 <a href={hero.primaryCta.href} className={`${CTA_PRIMARY} px-4 py-2.5 text-sm`}>
                   {hero.primaryCta.label} <ArrowRight aria-hidden="true" className="w-4 h-4" />
                 </a>
@@ -86,30 +86,6 @@ export function ContextmaxMinimal({ content }: { content: ContextmaxMinimalConte
                 >
                   {hero.secondaryCta.label}
                 </a>
-              </div>
-
-              <div className="pt-5 border-t border-border/50 flex flex-wrap items-center gap-x-5 gap-y-3">
-                <span className="font-mono text-xs text-text-muted uppercase tracking-wider">
-                  {hero.worksWithLabel}
-                </span>
-                <ul className="flex flex-wrap items-center gap-x-5 gap-y-2">
-                  {hero.clients.map((client) => (
-                    <li
-                      key={client.name}
-                      className="inline-flex items-center gap-2 text-xs font-medium text-text-muted"
-                    >
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
-                        src={client.src}
-                        alt=""
-                        width={client.width}
-                        height={client.height}
-                        className="h-4 w-auto grayscale opacity-85"
-                      />
-                      <span>{client.name}</span>
-                    </li>
-                  ))}
-                </ul>
               </div>
             </div>
 

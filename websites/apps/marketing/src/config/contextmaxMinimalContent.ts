@@ -175,14 +175,6 @@ export const contextmaxMinimalContent = {
     },
     primaryCta: { label: 'Using SubQ in SourcePrep', href: '#whole-codebase' },
     secondaryCta: { label: 'View SourcePrep on GitHub', href: GITHUB_REPO_URL, newTab: true },
-    worksWithLabel: 'Works with',
-    clients: [
-      { name: 'Claude Code', src: '/logos/claude.svg', width: 18, height: 18 },
-      { name: 'Cursor', src: '/logos/cursor.svg', width: 16, height: 18 },
-      { name: 'VS Code', src: '/logos/vscode.svg', width: 18, height: 18 },
-      { name: 'Windsurf', src: '/logos/windsurf.svg', width: 18, height: 18 },
-      { name: 'Gemini CLI', src: '/logos/gemini.svg', width: 18, height: 18 },
-    ],
     ledger: {
       title: 'Measured on SourcePrep’s Code',
       caption: `${int.format(flagship.files_indexed)} files · 15-stage build · ${minutes} min`,
