@@ -755,7 +755,7 @@ export function AnimatedDesktop({
                 className="inline-flex items-center gap-1 text-xs whitespace-nowrap shrink-0"
                 style={{ color: C.textDim }}
               >
-                <span>Sonnet 4.6</span>
+                <span>Opus 5.5</span>
                 <Icon d={ICON_PATHS.chevronDown} size={11} style={{ color: C.textMuted }} />
               </span>
               <Icon d={ICON_PATHS.mic} size={15} style={{ color: C.textMuted }} />
