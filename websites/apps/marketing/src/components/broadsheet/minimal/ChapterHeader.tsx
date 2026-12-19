@@ -56,7 +56,7 @@ export function ChapterHeader({
     <div className="w-full min-w-0 grid grid-cols-12 gap-x-0 md:gap-x-8 lg:gap-x-12 pb-2 md:pb-8">
       <div className="col-span-12 md:col-span-3 flex items-baseline justify-between md:block mb-2.5 md:mb-0">
         <span className="font-mono text-xs font-semibold tracking-widest uppercase text-primary flex items-center">
-          <span className="text-primary/60 mr-1.5">{number}</span>
+          {number ? <span className="text-primary/60 mr-1.5">{number}</span> : null}
           <span>{kicker}</span>
         </span>
         <span className={`md:hidden font-mono text-xs ${mobileValueTone}`}>

@@ -34,7 +34,7 @@ export interface ChapterCallout {
 
 export interface MinimalChapter {
   id: string;
-  number: string;
+  number?: string;
   kicker: string;
   headline: string;
   lead: string;

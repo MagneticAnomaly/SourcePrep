@@ -202,8 +202,7 @@ export const contextmaxMinimalContent = {
   // 01 — use of the window: the audit request at 4M, at 1M and at 256K.
   wholeCodebase: {
     id: 'whole-codebase',
-    number: '01',
-    kicker: 'WHOLE-CODEBASE READ',
+    kicker: 'UNIFIED EPISTEMOLOGY',
     headline: 'Build the SourcePrep atlas and relational code epistemology in one cohesive pass.',
     lead: `SourcePrep sizes each prompt from the model’s window. At 4M the audit read all ${int.format(
       filesWhole,
@@ -249,7 +248,6 @@ export const contextmaxMinimalContent = {
   // 02 — usefulness: what the build leaves behind and how an agent reads it.
   mcp: {
     id: 'mcp',
-    number: '02',
     kicker: 'LOCAL INDEX OVER MCP',
     headline: 'Use prep before grep.',
     lead: 'SourcePrep stores an architecture map, design rules, and audit findings in a `.sourceprep/` folder. When you ask your agent to trace a bug or plan a refactor, it asks SourcePrep which files connect and what a change would break. Instead of grep at every new prompt, your agent already knows where to look, or at least which sub-atlas and/or role-scope to grep next.',
@@ -280,7 +278,6 @@ export const contextmaxMinimalContent = {
   // 03 — execution: the pipeline, the pacing and the cache.
   pipeline: {
     id: 'pipeline',
-    number: '03',
     kicker: '15-STAGE BUILD',
     headline: 'One build, paced against SubQ’s limits.',
     lead: `Rust Tree-sitter parses the code and a local ONNX model embeds it, using no LLM tokens. Savant then reasons over packed source and graph context in ${savantStages} of the 15 stages. The scheduler paces those requests against SubQ’s limits of ${
@@ -306,7 +303,6 @@ export const contextmaxMinimalContent = {
   // 04 — reproduce: the setup, then the ask.
   runIt: {
     id: 'run-it',
-    number: '04',
     kicker: 'RUN IT YOURSELF',
     headline: 'Add your SubQ key and build your own repository.',
     lead: `SourcePrep is open source under Apache 2.0 and runs on macOS, Windows, and Linux. Add https://api.subq.ai/v1 as an OpenAI-compatible endpoint, set Deep reasoning to ${model}, and start a build. Requests go from your machine to Subquadratic under your own key.`,
