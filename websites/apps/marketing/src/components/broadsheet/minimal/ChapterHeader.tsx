@@ -11,6 +11,12 @@ export interface ChapterHeaderProps {
    * type (the /contextmax review copy), so no chapter outranks it.
    */
   headlineSize?: 'display' | 'section';
+  /**
+   * Keep the legacy bottom padding used by `MinimalBroadsheet`. Pages with
+   * explicit band wrappers (such as `ContextmaxMinimal`) pass `false` so the
+   * enclosing band owns symmetrical top and bottom spacing.
+   */
+  padBottom?: boolean;
 }
 
 const HEADLINE_SIZE = {
@@ -46,6 +52,7 @@ export function ChapterHeader({
   chapter,
   calloutTone = 'text',
   headlineSize = 'display',
+  padBottom = true,
 }: ChapterHeaderProps) {
   const { number, kicker, headline, lead, links, callout } = chapter;
   const valueTone = calloutTone === 'primary' ? 'text-primary' : 'text-text';
@@ -53,7 +60,11 @@ export function ChapterHeader({
     calloutTone === 'primary' ? 'font-semibold text-primary' : 'text-text-muted';
 
   return (
-    <div className="w-full min-w-0 grid grid-cols-12 gap-x-0 md:gap-x-8 lg:gap-x-12 pb-2 md:pb-8">
+    <div
+      className={`w-full min-w-0 grid grid-cols-12 gap-x-0 md:gap-x-8 lg:gap-x-12${
+        padBottom ? ' pb-2 md:pb-8' : ''
+      }`}
+    >
       <div className="col-span-12 md:col-span-3 flex items-baseline justify-between md:block mb-2.5 md:mb-0">
         <span className="font-mono text-xs font-semibold tracking-widest uppercase text-primary flex items-center">
           {number ? <span className="text-primary/60 mr-1.5">{number}</span> : null}

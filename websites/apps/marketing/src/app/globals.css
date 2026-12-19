@@ -83,3 +83,52 @@ h4 {
     padding-top: 2rem;
   }
 }
+
+/* ContextMax (/contextmax) architectural section rhythm.
+   Hierarchy (mobile -> md desktop at 768px):
+     eyebrow (hero top band): 24px -> 32px (top and bottom around eyebrow stay equal)
+     details band:            32px -> 48px (bottom is consistent; top defaults equal, overrideable via --cm-details-top)
+     main band:               48px -> 64px (top always equals bottom) */
+.contextmax-page {
+  --cm-space-eyebrow: 1.5rem;
+  --cm-space-details-top: 2rem;
+  --cm-space-details-bottom: 2rem;
+  --cm-space-main: 3rem;
+}
+
+@media (min-width: 768px) {
+  .contextmax-page {
+    --cm-space-eyebrow: 2rem;
+    --cm-space-details-top: 3rem;
+    --cm-space-details-bottom: 3rem;
+    --cm-space-main: 4rem;
+  }
+}
+
+.cm-hero {
+  padding-block-start: var(--cm-space-eyebrow);
+  padding-block-end: var(--cm-space-main);
+}
+
+.cm-hero-eyebrow {
+  margin-block-end: var(--cm-space-eyebrow);
+}
+
+.cm-band-main {
+  padding-block: var(--cm-space-main);
+}
+
+.cm-band-details {
+  padding-block-start: var(--cm-details-top, var(--cm-space-details-top));
+  padding-block-end: var(--cm-space-details-bottom);
+}
+
+@media (max-width: 767px) {
+  .cm-band-details-collapsible {
+    --cm-details-top: 0px;
+  }
+
+  .cm-band-details-collapsible:has(> div > button[aria-expanded='false']) {
+    padding-block-end: 0px;
+  }
+}

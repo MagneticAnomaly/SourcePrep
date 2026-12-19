@@ -48,9 +48,14 @@ export function RefLinks({ links, className = '' }: { links: RefLinkItem[]; clas
  * A chapter's one exhibit: a narrow rail (cols 1–3) with a note and its
  * references, and the exhibit itself in the stage (cols 4–12), divided by the
  * same hairline as the prompt-size chart. Below `lg` the rail stacks on top.
+ *
+ * `EXHIBIT_GRID` is layout-only for pages whose band wrapper owns vertical
+ * rhythm and top dividers; `EXHIBIT_ROW` keeps the legacy spacing for
+ * `MinimalBroadsheet`.
  */
-export const EXHIBIT_ROW =
-  'w-full min-w-0 md:mt-4 md:pt-8 md:border-t md:border-border grid grid-cols-12 gap-x-0 lg:gap-x-12 gap-y-6';
+export const EXHIBIT_GRID =
+  'w-full min-w-0 grid grid-cols-12 gap-x-0 lg:gap-x-12 gap-y-6';
+export const EXHIBIT_ROW = `md:mt-4 md:pt-8 md:border-t md:border-border ${EXHIBIT_GRID}`;
 export const EXHIBIT_STAGE =
   'col-span-12 lg:col-span-9 min-w-0 lg:border-l lg:border-border lg:pl-12';
 

@@ -7,10 +7,12 @@ import type { ContextmaxMinimalContent } from '@/config/contextmaxMinimalContent
 import { MobileCollapsibleDetails } from '../MobileCollapsibleDetails';
 import { ChapterHeader } from './ChapterHeader';
 import { ContextmaxWindowChart } from './ContextmaxWindowChart';
-import { EXHIBIT_ROW, EXHIBIT_STAGE, ExhibitRail } from './RefLinks';
+import { EXHIBIT_GRID, EXHIBIT_STAGE, ExhibitRail } from './RefLinks';
 
-const SECTION = 'scroll-mt-14 py-14 md:py-16';
+const SECTION = 'scroll-mt-14';
 const SECTION_RULED = `${SECTION} border-b border-border`;
+const BAND_MAIN = 'cm-band-main';
+const BAND_DETAILS = 'cm-band-details border-t border-border';
 
 const CTA_PRIMARY =
   'inline-flex items-center justify-center gap-2 rounded-none bg-primary font-semibold text-background hover:bg-primary-hover transition-colors whitespace-nowrap';
@@ -38,14 +40,14 @@ export function ContextmaxMinimal({ content }: { content: ContextmaxMinimalConte
   const { hero, wholeCodebase, windowChart, mcp, demoRail, pipeline, runIt, closing } = content;
 
   return (
-    <div className="min-h-screen bg-background text-text">
+    <div className="contextmax-page min-h-screen bg-background text-text">
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
         {/* Hero Plate */}
         <section
           aria-labelledby="contextmax-hero-title"
-          className="border-b border-border pt-8 pb-6 md:pt-12 md:pb-10"
+          className="cm-hero border-b border-border"
         >
-          <div className="mb-8 flex flex-wrap items-center justify-between gap-4">
+          <div className="cm-hero-eyebrow flex flex-wrap items-center justify-between gap-4">
             <Link
               href="/"
               className="font-mono text-xs uppercase tracking-wider text-text-muted hover:text-primary transition-colors"
@@ -119,36 +121,61 @@ export function ContextmaxMinimal({ content }: { content: ContextmaxMinimalConte
 
         {/* 01 — the whole codebase in one request, with the three-window chart */}
         <section id={wholeCodebase.id} className={SECTION_RULED}>
-          <ChapterHeader chapter={wholeCodebase} calloutTone="primary" headlineSize="section" />
-          <ContextmaxWindowChart chart={windowChart} />
+          <div className={BAND_MAIN}>
+            <ChapterHeader
+              chapter={wholeCodebase}
+              calloutTone="primary"
+              headlineSize="section"
+              padBottom={false}
+            />
+          </div>
+          <div className={BAND_DETAILS}>
+            <ContextmaxWindowChart chart={windowChart} />
+          </div>
         </section>
 
         {/* 02 — the local index over MCP, with the Claude Desktop demo */}
         <section id={mcp.id} className={SECTION_RULED}>
-          <ChapterHeader chapter={mcp} headlineSize="section" />
-          <MobileCollapsibleDetails
-            openLabel="Watch Claude Desktop demo"
-            closeLabel="Hide Claude Desktop demo"
-          >
-            <div className={EXHIBIT_ROW}>
-              <ExhibitRail rail={demoRail} />
-              <div className={EXHIBIT_STAGE}>
-                <AnimatedDesktop script={claudeDesktopDemo} className="w-full" />
+          <div className={BAND_MAIN}>
+            <ChapterHeader chapter={mcp} headlineSize="section" padBottom={false} />
+          </div>
+          <div className={`${BAND_DETAILS} cm-band-details-collapsible`}>
+            <MobileCollapsibleDetails
+              flush
+              openLabel="Watch Claude Desktop demo"
+              closeLabel="Hide Claude Desktop demo"
+            >
+              <div className={EXHIBIT_GRID}>
+                <ExhibitRail rail={demoRail} />
+                <div className={EXHIBIT_STAGE}>
+                  <AnimatedDesktop script={claudeDesktopDemo} className="w-full" />
+                </div>
               </div>
-            </div>
-          </MobileCollapsibleDetails>
+            </MobileCollapsibleDetails>
+          </div>
         </section>
 
         {/* 03 — the 15-stage build and how it is run against SubQ's limits */}
         <section id={pipeline.id} className={SECTION_RULED}>
-          <ChapterHeader chapter={pipeline} calloutTone="primary" headlineSize="section" />
+          <div className={BAND_MAIN}>
+            <ChapterHeader
+              chapter={pipeline}
+              calloutTone="primary"
+              headlineSize="section"
+              padBottom={false}
+            />
+          </div>
         </section>
 
         {/* 04 — run it yourself, then where to go next */}
         <section id={runIt.id} className={SECTION}>
-          <ChapterHeader chapter={runIt} headlineSize="section" />
+          <div className={BAND_MAIN}>
+            <ChapterHeader chapter={runIt} headlineSize="section" padBottom={false} />
+          </div>
 
-          <div className="mt-8 pt-8 md:mt-4 md:pt-10 border-t border-border grid grid-cols-12 gap-x-0 md:gap-x-8 lg:gap-x-12 gap-y-6 items-start">
+          <div
+            className={`${BAND_DETAILS} grid grid-cols-12 gap-x-0 md:gap-x-8 lg:gap-x-12 gap-y-6 items-start`}
+          >
             <div className="col-span-12 md:col-span-3">
               <span className="font-mono text-xs font-semibold tracking-widest uppercase text-primary block mb-1.5">
                 {closing.label}

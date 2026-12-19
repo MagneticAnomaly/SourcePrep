@@ -1,6 +1,6 @@
 import type { WindowBar } from '@/config/contextmaxMinimalContent';
 import type { ExhibitRailCopy } from '@/config/minimalContent';
-import { EXHIBIT_ROW, EXHIBIT_STAGE, ExhibitRail } from './RefLinks';
+import { EXHIBIT_GRID, EXHIBIT_STAGE, ExhibitRail } from './RefLinks';
 
 export interface WindowChartCopy {
   filesHeading: string;
@@ -21,7 +21,7 @@ export interface WindowChartCopy {
  */
 export function ContextmaxWindowChart({ chart }: { chart: WindowChartCopy }) {
   return (
-    <div className={`${EXHIBIT_ROW} mt-8`}>
+    <div className={EXHIBIT_GRID}>
       <ExhibitRail rail={chart.rail} className="order-2 lg:order-1" />
 
       <div className={`${EXHIBIT_STAGE} order-1 lg:order-2`}>
