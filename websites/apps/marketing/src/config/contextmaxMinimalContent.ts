@@ -184,7 +184,7 @@ export const contextmaxMinimalContent = {
       { name: 'Gemini CLI', src: '/logos/gemini.svg', width: 18, height: 18 },
     ],
     ledger: {
-      title: 'Measured on SourcePrep’s Own Code',
+      title: 'Measured on SourcePrep’s Code',
       caption: `${int.format(flagship.files_indexed)} files · 15-stage build · ${minutes} min`,
       rows: [
         {
