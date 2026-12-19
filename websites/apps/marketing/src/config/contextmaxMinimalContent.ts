@@ -49,20 +49,18 @@ interface ShowcaseData {
   flagship: {
     subq_run: {
       wall_minutes: number;
-      files_indexed: number;
       subq_totals: {
         calls: number;
         prompt_tokens: number;
         cache_hit_pct: number;
         largest_request_tokens: number;
-        requests_over_1m: number;
       };
       stages: Array<{ stage: string; is_subq: boolean; prompt_tokens: number }>;
     };
     window_runs: WindowRun[];
   };
   artifacts: {
-    atlas: { module_count: number };
+    atlas: { module_count: number; char_count: number | null };
     active_concept_count: number;
     audit: { total_finding_count: number };
   };
@@ -83,6 +81,12 @@ function tokens(n: number): string {
 function millions(n: number): string {
   const m = n / 1_000_000;
   return `${Number.isInteger(m) ? m : m.toFixed(1)}M`;
+}
+
+/** 4000 -> "4K", 4367 -> "4.4K". */
+function thousands(n: number): string {
+  const k = n / 1_000;
+  return `${Number.isInteger(k) ? k : k.toFixed(1)}K`;
 }
 
 /**
@@ -121,6 +125,7 @@ const cutAt = need(capped1m.audit_max_chars_per_file, 'audit_max_chars_per_file 
 const sourceChars = need(whole.audit_source_chars, 'audit_source_chars for the 4M build');
 const lengthsRight = need(whole.file_lengths_correct, 'file_lengths_correct for the 4M build');
 const wholeShare = need(whole.audit_window_share_pct, 'audit_window_share_pct for the 4M build');
+const atlasChars = need(data.artifacts.atlas.char_count, 'artifacts.atlas.char_count');
 
 /** Stages in which Savant did the reasoning, counted once each. */
 const savantStages = new Set(
@@ -173,27 +178,27 @@ export const contextmaxMinimalContent = {
       afterModel:
         ' at 4M context, and SourcePrep stores an architecture map, design rules, and audit findings on your machine. Claude Code, Cursor, and Codex query that index without re-sending your source code on every turn.',
     },
-    primaryCta: { label: 'Using SubQ in SourcePrep', href: '#whole-codebase' },
+    primaryCta: { label: 'See the 4M read', href: '#whole-codebase' },
     secondaryCta: { label: 'View SourcePrep on GitHub', href: GITHUB_REPO_URL, newTab: true },
     ledger: {
       title: 'Measured on SourcePrep’s Code',
-      caption: `${int.format(flagship.files_indexed)} files · 15-stage build · ${minutes} min`,
+      caption: `${model} · 15-stage build · ${int.format(savant.calls)} calls`,
       rows: [
         {
           label: 'Largest Savant prompt',
           value: `${int.format(savant.largest_request_tokens)} tok`,
         },
         {
-          label: 'Source files in that prompt',
-          value: `${int.format(filesWhole)} of ${int.format(filesIndexed)}, whole`,
-        },
-        {
-          label: 'Requests over 1M',
-          value: `${int.format(savant.requests_over_1m)} of ${int.format(savant.calls)} (all audit)`,
+          label: 'Uncut files in one prompt',
+          value: `${int.format(filesWhole)} of ${int.format(filesIndexed)}`,
         },
         {
           label: 'Total Savant input',
           value: `${tokens(savant.prompt_tokens)} tok (${savant.cache_hit_pct}% cached)`,
+        },
+        {
+          label: 'Compiled codebase atlas',
+          value: `${int.format(data.artifacts.atlas.module_count)} modules (${thousands(atlasChars)} chars)`,
         },
       ],
     },
@@ -268,7 +273,7 @@ export const contextmaxMinimalContent = {
 
   demoRail: {
     kicker: 'UNDER THE HOOD',
-    note: 'Keep prompting the way you do now. The “Using prep” lines in the demo are your agent calling SourcePrep on its own.',
+    note: 'Keep prompting the way you do now. The “Using prep” lines in the demo are your agent calling SourcePrep on its own, with zero Savant calls at query time.',
     links: [
       { label: 'Audit Enrichment docs', href: `${DOCS_URL}/guides/audit-enrichment` },
       { label: 'Smart Search docs', href: `${DOCS_URL}/how-it-works/smart-search` },
