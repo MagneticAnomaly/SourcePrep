@@ -173,7 +173,7 @@ export const contextmaxMinimalContent = {
       afterModel:
         ' at 4M context, and SourcePrep stores an architecture map, design rules, and audit findings on your machine. Claude Code, Cursor, and Codex query that index without re-sending your source code on every turn.',
     },
-    primaryCta: { label: 'See what fits in 4M', href: '#whole-codebase' },
+    primaryCta: { label: 'Using SubQ in SourcePrep', href: '#whole-codebase' },
     secondaryCta: { label: 'View source on GitHub', href: GITHUB_REPO_URL, newTab: true },
     worksWithLabel: 'Works with',
     clients: [
