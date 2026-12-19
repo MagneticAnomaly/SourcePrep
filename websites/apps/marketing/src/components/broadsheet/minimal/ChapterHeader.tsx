@@ -18,6 +18,24 @@ const HEADLINE_SIZE = {
   section: 'text-2xl lg:text-3xl leading-tight',
 } as const;
 
+const INLINE_CODE_CLASS =
+  'whitespace-nowrap font-mono text-[0.9em] text-text bg-surface px-1.5 py-0.5 border border-border';
+
+function renderInlineCode(text: string) {
+  if (!text.includes('`')) return text;
+  const parts = text.split(/(`[^`]+`)/g);
+  return parts.map((part, index) => {
+    if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
+      return (
+        <code key={index} className={INLINE_CODE_CLASS}>
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    return part;
+  });
+}
+
 /**
  * The 12-column chapter header of the broadsheet (kicker rail, headline and
  * lead, callout column), with the same classes as the full homepage chapters.
@@ -53,7 +71,7 @@ export function ChapterHeader({
           {headline}
         </h2>
         <p className="font-sans text-base md:text-lg text-text-muted leading-relaxed font-normal max-w-2xl">
-          {lead}
+          {renderInlineCode(lead)}
         </p>
         <RefLinks links={links} className="mt-3" />
       </div>

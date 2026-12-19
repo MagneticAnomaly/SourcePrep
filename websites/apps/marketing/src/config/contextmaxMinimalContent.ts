@@ -252,7 +252,7 @@ export const contextmaxMinimalContent = {
     number: '02',
     kicker: 'LOCAL INDEX OVER MCP',
     headline: 'Use prep before grep.',
-    lead: 'SourcePrep stores an architecture map, design rules, and audit findings in a .sourceprep folder. When you ask your agent to trace a bug or plan a refactor, it asks SourcePrep which files connect and what a change would break. Instead of grep at every new prompt, your agent already knows where to look, or at least which sub-atlas and/or role-scope to grep next.',
+    lead: 'SourcePrep stores an architecture map, design rules, and audit findings in a `.sourceprep/` folder. When you ask your agent to trace a bug or plan a refactor, it asks SourcePrep which files connect and what a change would break. Instead of grep at every new prompt, your agent already knows where to look, or at least which sub-atlas and/or role-scope to grep next.',
     links: [
       { label: 'MCP tools reference', href: `${DOCS_URL}/mcp#tools-reference` },
       { label: 'Connect your editor', href: `${DOCS_URL}/mcp/ides` },
