@@ -204,7 +204,7 @@ export const contextmaxMinimalContent = {
     id: 'whole-codebase',
     number: '01',
     kicker: 'WHOLE-CODEBASE READ',
-    headline: 'Build the whole SourcePrep atlas and relational code epistemology in one pass.',
+    headline: 'Build the SourcePrep atlas and relational code epistemology in one cohesive pass.',
     lead: `SourcePrep sizes each prompt from the model’s window. At 4M the audit read all ${int.format(
       filesWhole,
     )} indexed files whole, in one ${tokens(whole.audit_request_tokens)}-token prompt. Capped at 1M it read ${int.format(
@@ -251,7 +251,7 @@ export const contextmaxMinimalContent = {
     id: 'mcp',
     number: '02',
     kicker: 'LOCAL INDEX OVER MCP',
-    headline: 'Your AI queries SourcePrep automatically over MCP.',
+    headline: 'Use prep before grep.',
     lead: 'The build stores an architecture map, design rules, and audit findings on your machine. When you ask your agent to trace a bug or plan a refactor, it asks SourcePrep which files connect and what a change would break. Each answer is read from the local index, with zero Savant calls at query time.',
     links: [
       { label: 'MCP tools reference', href: `${DOCS_URL}/mcp#tools-reference` },
